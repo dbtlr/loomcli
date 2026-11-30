@@ -5,28 +5,29 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use loomcli_core::{
-    ArgumentNode, CommandGraph, CommandNode, OptionGroupKind, OptionNode, Polarity, WordPosition,
+    CommandGraph, CommandNode, Error, OptionGroupKind, OptionNode, Polarity, WordPosition,
 };
 
+use super::judge;
 use crate::aliases::alias_spellings;
-use crate::closed_set::{Schema, closed_set};
 
-/// Cobra's directive numbers, of which the answer writes three: `0` leaves the shell its default,
-/// file names included, `1` reports an error, and `4` turns file completion off.
-const SHELL_DEFAULT: u8 = 0;
+/// Cobra's directive numbers. Filters are instructions to the shell instead of words to insert.
+pub(super) const SHELL_DEFAULT: u8 = 0;
 const ERROR_DIRECTIVE: u8 = 1;
-const FILES_OFF: u8 = 4;
+pub(super) const FILES_OFF: u8 = 4;
+pub(super) const FILTER_EXTENSIONS: u8 = 8;
+pub(super) const DIRECTORIES_ONLY: u8 = 16;
 
 /// One offered word and the display text shown beside it, if any.
-struct Offer {
-    word: String,
-    description: Option<String>,
+pub(super) struct Offer {
+    pub(super) word: String,
+    pub(super) description: Option<String>,
 }
 
 /// The offered words of one position and the directive the answer ends with.
-struct Offers {
-    offers: Vec<Offer>,
-    directive: u8,
+pub(super) struct Offers {
+    pub(super) offers: Vec<Offer>,
+    pub(super) directive: u8,
 }
 
 /// The marker Cobra's scripts read as help text rather than as a word.
@@ -103,7 +104,7 @@ fn in_place(
 }
 
 /// The names and matching visible aliases of a Command's listed children.
-fn child_offers(command: &CommandNode, prefix: &str) -> Vec<Offer> {
+pub(super) fn child_offers(command: &CommandNode, prefix: &str) -> Vec<Offer> {
     command
         .children
         .iter()
@@ -237,55 +238,34 @@ fn description_of(option: &OptionNode) -> Option<String> {
     }
 }
 
-fn schema_of(option: &OptionNode) -> Option<&Schema> {
-    match option {
-        OptionNode::String(node) => node.schema.as_ref(),
-        OptionNode::Content(node) => node.schema.as_ref(),
-        OptionNode::Boolean(node) => node.schema.as_ref(),
-        OptionNode::Count(node) => node.schema.as_ref(),
-        _ => None,
-    }
-}
-
-/// The values of an input's closed set as offered words, or the shell's default with none.
-fn value_offers(schema: Option<&Schema>, lead: &str, prefix: &str) -> Offers {
-    let Some(values) = closed_set(schema) else {
-        return Offers {
-            directive: SHELL_DEFAULT,
-            offers: Vec::new(),
-        };
-    };
-    let offers = values
-        .into_iter()
-        .filter(|value| !value.is_empty() && value.starts_with(prefix))
-        .map(|value| Offer {
-            word: format!("{lead}{value}"),
-            description: None,
-        })
-        .collect();
-    Offers {
-        directive: FILES_OFF,
-        offers,
-    }
+fn filters_files(directive: u8) -> bool {
+    matches!(directive, FILTER_EXTENSIONS | DIRECTORIES_ONLY)
 }
 
 /// What one position offers before the prefix filter and the exactness rule apply.
-fn offers_at(graph: &CommandGraph, position: &WordPosition) -> Offers {
-    match position {
+fn offers_at(graph: &CommandGraph, position: &WordPosition) -> Result<Offers, Error> {
+    Ok(match position {
         WordPosition::Command {
             command,
             argument,
             prefix,
+            typed,
             ..
         } => {
             let mut children = child_offers(command, prefix);
             let Some(argument) = argument else {
-                return Offers {
+                return Ok(Offers {
                     directive: FILES_OFF,
                     offers: children,
-                };
+                });
             };
-            let values = value_offers(argument_schema(argument), "", prefix);
+            let values = judge::argument(graph, argument, typed, prefix)?;
+            if filters_files(values.directive) && !children.is_empty() {
+                return Ok(Offers {
+                    directive: FILES_OFF,
+                    offers: children,
+                });
+            }
             children.extend(values.offers);
             Offers {
                 directive: values.directive,
@@ -317,10 +297,13 @@ fn offers_at(graph: &CommandGraph, position: &WordPosition) -> Offers {
             lead,
             prefix,
             ..
-        } => value_offers(schema_of(option), lead, prefix),
+        } => judge::option(option, lead, prefix)?,
         WordPosition::Argument {
-            argument, prefix, ..
-        } => value_offers(argument_schema(argument), "", prefix),
+            argument,
+            prefix,
+            typed,
+            ..
+        } => judge::argument(graph, argument, typed, prefix)?,
         WordPosition::Passthrough { .. } => Offers {
             directive: SHELL_DEFAULT,
             offers: Vec::new(),
@@ -330,11 +313,7 @@ fn offers_at(graph: &CommandGraph, position: &WordPosition) -> Offers {
             directive: ERROR_DIRECTIVE,
             offers: Vec::new(),
         },
-    }
-}
-
-fn argument_schema(argument: &ArgumentNode) -> Option<&Schema> {
-    argument.schema.as_ref()
+    })
 }
 
 /// The part of the word being completed, which every offered word must start with.
@@ -359,15 +338,29 @@ fn line(offer: &Offer) -> String {
     }
 }
 
-/// The answer `__complete` writes for one located word, in Cobra's line protocol: one line per
-/// offered word in graph order with repeats removed, then `:` and the directive. Only exact words
-/// that start with the typed prefix are offered.
-#[must_use]
-pub fn answer(graph: &CommandGraph, position: &WordPosition) -> String {
-    let Offers { directive, offers } = offers_at(graph, position);
-    let prefix = typed_prefix(position);
+/// The answer `__complete` writes for one located word, in Cobra's line protocol. A file answer
+/// can start with the lead of an attached option value. The following lines hold exact words in
+/// graph order with repeats removed, then `:` and the directive. File filters skip prefix matching.
+///
+/// # Errors
+///
+/// A hint stored under an incompatible descriptor is an ordinary declaration failure.
+pub fn answer(graph: &CommandGraph, position: &WordPosition) -> Result<String, Error> {
+    let Offers { directive, offers } = offers_at(graph, position)?;
+    let prefix = if filters_files(directive) {
+        String::new()
+    } else {
+        typed_prefix(position)
+    };
     let mut seen: HashSet<String> = HashSet::new();
     let mut text = String::new();
+    if let WordPosition::Value { lead, prefix, .. } = position
+        && !lead.is_empty()
+        && (filters_files(directive) || (directive == SHELL_DEFAULT && !prefix.is_empty()))
+    {
+        text.push_str(lead);
+        text.push('\n');
+    }
     for offer in &offers {
         if !offer.word.starts_with(&prefix)
             || !is_exact(&offer.word)
@@ -377,5 +370,5 @@ pub fn answer(graph: &CommandGraph, position: &WordPosition) -> String {
         }
         text.push_str(&line(offer));
     }
-    format!("{text}:{directive}\n")
+    Ok(format!("{text}:{directive}\n"))
 }

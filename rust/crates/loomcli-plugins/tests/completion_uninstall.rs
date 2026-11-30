@@ -250,3 +250,29 @@ async fn fails_with_no_shell_and_changes_nothing_when_one_shells_plugins_file_is
     );
     assert_eq!((tree(&b.home), tree(&b.data), tree(&b.state)), before);
 }
+
+#[tokio::test]
+async fn uninstall_reads_every_other_shell_before_transferring_any_directories() {
+    let b = Sandbox::new();
+    for shell in ["bash", "zsh", "fish"] {
+        let result = completion_run(&b, &["install", shell]).await;
+        assert_eq!(result.status, 0, "{}", result.stderr);
+    }
+    let fish_script = b.script("fish");
+    let blocked = fish_script.parent().unwrap();
+    fs::rename(blocked, b.root.join("saved-fish-completions")).unwrap();
+    fs::write(blocked, "A file where the completion folder was.").unwrap();
+
+    let before = (tree(&b.home), tree(&b.data), tree(&b.state));
+    let result = completion_run(&b, &["uninstall", "bash"]).await;
+    assert_eq!(result.status, 1);
+    assert_eq!(result.stdout, "");
+    assert_eq!(
+        result.stderr,
+        format!(
+            "Cannot reach {} because a file sits where one of its folders is needed. Remove or rename that file, then run the command again.\n",
+            fish_script.display()
+        )
+    );
+    assert_eq!((tree(&b.home), tree(&b.data), tree(&b.state)), before);
+}

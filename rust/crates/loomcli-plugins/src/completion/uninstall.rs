@@ -131,11 +131,16 @@ fn sits_under(script: &Path, folder: &Path) -> Result<bool, Error> {
 /// Hands each folder a shell's plugin's file records it created to the plugin's file of another
 /// installed shell whose script sits under it, before the shell's file is deleted. That folder
 /// still holds the other shell's script, or its folders, after this uninstall, and the other
-/// shell's uninstall removes it once it is empty.
+/// shell's uninstall removes it once it is empty. Read all the other records first so a failed
+/// read leaves every shell's record as it was.
 fn hand_over_folders(run: &ChildRun, record: &Path, shell: Shell) -> Result<(), Error> {
     let mut remaining = shell_record(record, shell).directories()?;
-    for heir in SHELLS.into_iter().filter(|other| *other != shell) {
-        let scripts = scripts_of(record, heir)?;
+    let heirs = SHELLS
+        .into_iter()
+        .filter(|other| *other != shell)
+        .map(|heir| scripts_of(record, heir).map(|scripts| (heir, scripts)))
+        .collect::<Result<Vec<_>, _>>()?;
+    for (heir, scripts) in heirs {
         let mut held: Vec<PathBuf> = Vec::new();
         for folder in &remaining {
             let mut under = false;

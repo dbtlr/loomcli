@@ -368,12 +368,11 @@ to suppress siblings only for exclusive groups.
 
 An MCP tool projects a requirement in `allOf` when it exposes every member and the members
 have no environment binding or potentially binding extensions. MCP's own extensions and
-completion's value hint (`@loomcli/plugins/completion/input`) do not bind values. No Rust crate
-defines that hint yet: the MCP plugin names its identity ahead of the completion plugin gaining
-it. The constraint uses `dependentRequired` when the
-trigger is a scalar string or content option and each needed option is one too or a Boolean of
-`both` polarity. Otherwise it uses `anyOf` with the negated trigger claim and an `allOf` of the
-needed options' named-value presence predicates. Excluding the trigger removes the constraint.
+completion's `COMPLETION_INPUT` value hint do not bind values. The constraint uses
+`dependentRequired` when the trigger is a scalar string or content option and each needed
+option is one too or a Boolean of `both` polarity. Otherwise it uses `anyOf` with the negated
+trigger claim and an `allOf` of the needed options' named-value presence predicates.
+Excluding the trigger removes the constraint.
 Excluding a needed option while keeping the trigger raises
 `@loomcli/plugins/mcp/required-input-excluded` at graph build, even when the trigger is hidden
 and can be supplied by the server's sources.
@@ -397,6 +396,68 @@ and can be supplied by the server's sources.
 An argument builder has no `hidden`, `deprecated`, `control`, `env`, or spelling setter, so the reference's `ArgumentKeyConstraint` is a type error. A standalone `stdin()` takes `Stdin::new().description(text).required()`.
 
 Without a variadic, words fill arguments from the start in declaration order. After a variadic, only unconditionally required scalar string arguments are allowed. Core fills those arguments from the end first, then fills the arguments before the variadic from the start. The variadic receives the words between. The required-before-optional rule applies through the variadic, so an optional variadic can precede a required scalar argument.
+
+### Completion value hints
+
+`loomcli_plugins::completion::extension` exposes two single-value descriptors with the
+`completion-extension` feature. `COMPLETION_INPUT` is an
+`Extension<OptionTarget, CompletionInputHint>` with identity `@loomcli/plugins/completion/input`.
+`COMPLETION_ARGUMENT` is an `Extension<ArgumentTarget, CompletionArgumentHint>` with identity
+`@loomcli/plugins/completion/argument`. A Command library can declare either hint with the
+extension feature alone. `completion()` registers both descriptors when installed. Help and
+MCP depend on the extension feature for the Command argument hint and the option descriptor's
+identity, respectively.
+
+Both hint types are `#[non_exhaustive]` enums. Each value selects one variant.
+
+| Variant | Extension value in `inspect()` | What completion offers |
+| --- | --- | --- |
+| `Files` | `{ "files": true }` | File and directory names, as with an input that declares no hint |
+| `Extensions(Vec<String>)` | `{ "extensions": ["json", "yaml"] }` | Directory names and file names ending in a dot followed by a listed extension. The match is case-sensitive. |
+| `Directories` | `{ "directories": true }` | Directory names |
+| `Nothing` | `{ "none": true }` | No words or file names for the input |
+| `Commands` (argument only) | `{ "commands": true }` | The listed children of the Command the argument's earlier words reach |
+
+`CompletionInputHint::extensions(names)` and `CompletionArgumentHint::extensions(names)`
+each take `impl IntoIterator<Item = impl Into<String>>`. An extension list contains at least
+one name. Each name omits its leading dot and starts
+with an ASCII letter or digit. The rest may contain ASCII letters, digits, `.`, `_`, `+`, and
+`-`, as in `tar.gz`. An empty list or malformed name raises `@loomcli/core/invalid-extension-value`
+at the declaration that carries it. The compiler rejects a descriptor on the wrong target or
+`Commands` as an option's hint.
+
+```rust
+use loomcli_core::{Arg, Command, Opt};
+use loomcli_plugins::completion::extension::{
+	COMPLETION_ARGUMENT, COMPLETION_INPUT, CompletionArgumentHint, CompletionInputHint,
+};
+
+let load = Command::new("load")
+	.option("config", Opt::string().extend([COMPLETION_INPUT.value(
+		CompletionInputHint::extensions(["json", "yaml"]),
+	)]))
+	.argument("folder", Arg::string().extend([
+		COMPLETION_ARGUMENT.value(CompletionArgumentHint::Directories),
+	]));
+```
+
+For derived inputs, `extensions = [...]` on the field takes the same descriptor values.
+The hint applies to each word of an arity option. A closed set in the input's schema takes
+precedence over the hint. When a word can start either an argument or a child Command, matching
+children take precedence over a file extension or directory filter.
+
+`Commands` starts at the application root and routes through the words `locate` has already
+assigned to that argument. Canonical names and aliases route, including those of hidden or
+deprecated Commands. An unknown word yields no matches. The offered children follow the
+ordinary Command completion rules for visibility, aliases, and prefix matching.
+When the position also offers children of the current Command, those come first and each word
+appears once.
+`help().command(true)` adds `CompletionArgumentHint::Commands` to its `command` argument,
+so installing both plugins completes a Command path after `help`.
+
+The hint affects shell completion only. It leaves input validation and binding alone and is
+inert without the completion plugin. `inspect()` reports it as an ordinary extension value,
+and the manifest omits it. [Value hints reference](../../../docs/plugins/completion.md#value-hints)
 
 ### Input sources
 
@@ -1816,17 +1877,17 @@ the corresponding member. A stated destination stream is shared through its `Arc
 | Feature | Module | Also enables |
 | --- | --- | --- |
 | `background`, `color`, `dotenv`, `interaction`, `plain`, `theme`, `verbose` | the plugin | |
-| `completion` | `completion` | `installation`, `dep:rustix` (Unix) |
+| `completion` | `completion` | `completion-extension`, `installation`, `dep:rustix` (Unix) |
 | `config` | `config` | `config-extension`, `dep:unicode-general-category` |
 | `config-toml` | `config::toml` | `config`, `dep:toml` |
 | `config-yaml` | `config::yaml` | `config`, `dep:saphyr-parser` |
 | `external-commands` | `external_commands` | `dep:rustix` (Unix) |
 | `format` | `format` | `format-views` |
-| `help` | `help` | `help-extension`, `help-views`, `manifest-extension` |
+| `help` | `help` | `completion-extension`, `help-extension`, `help-views`, `manifest-extension` |
 | `logging` | `logging` | `logging-extension`, `dep:jiff` |
 | `manifest` | `manifest` | `manifest-extension` |
 | `manpage` | `manpage` | `markdown`, `installation`, `help-views` |
-| `mcp` | `mcp` | `mcp-extension`, `installation`, `dep:loomcli-mcp`, `dep:tokio`, `dep:loomcli-validators`, `tokio/net`, `tokio/macros` |
+| `mcp` | `mcp` | `completion-extension`, `mcp-extension`, `installation`, `dep:loomcli-mcp`, `dep:tokio`, `dep:loomcli-validators`, `tokio/net`, `tokio/macros` |
 | `self-update` | `self_update` | `installation`, `dep:loomcli-validators`, `dep:reqwest`, `dep:url`, `dep:jiff`, `dep:rustix` (Unix) |
 | `service` | `service` | `installation`, `format-views`, `logging-extension`, `dep:tokio` |
 | `skills` | `skills` | `installation`, `format-views`, `help-views`, `dep:loomcli-validators` |
@@ -1834,7 +1895,7 @@ the corresponding member. A stated destination stream is shared through its `Arc
 | `version` | `version` | `version-views`, `format-views` |
 | `markdown` | internal Markdown parser | `dep:regex` |
 | `installation` | internal installation record writer | `dep:sha2` |
-| `config-extension`, `manifest-extension`, `mcp-extension` | `<plugin>::extension` | |
+| `completion-extension`, `config-extension`, `manifest-extension`, `mcp-extension` | `<plugin>::extension` | |
 | `help-extension` | `help::extension` | `manifest-extension` |
 | `logging-extension` | `logging::extension` | `dep:rustix` (Unix) |
 | `format-views`, `version-views` | `<plugin>::views` | |

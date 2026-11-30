@@ -31,7 +31,13 @@ fn lines_with<'a>(first: &[&'a str], rest: &[&'a str]) -> Vec<&'a str> {
 
 /// The answer for the words, on a graph built without a run.
 fn answered(graph: &CommandGraph, words: &[&str]) -> String {
-    answer(graph, &locate(graph, words))
+    answer(graph, &locate(graph, words)).unwrap()
+}
+
+#[tokio::test]
+async fn an_attached_file_value_reports_its_lead_once_the_value_starts() {
+    assert_eq!(complete(&["--file=doc"]).await, framed(&["--file="], 0));
+    assert_eq!(complete(&["--file="]).await, framed(&[], 0));
 }
 
 #[tokio::test]
@@ -430,7 +436,7 @@ fn a_description_reads_each_line_break_as_a_space_with_every_control_character_r
         prefix: String::new(),
     };
     assert_eq!(
-        answer(&graph, &position),
+        answer(&graph, &position).unwrap(),
         framed(
             &[
                 "one\tLine one. Line two.",

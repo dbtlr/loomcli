@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use loomcli_core::{Error, Host, InputError, InputIdentity, InputKind, InputProblem};
 
 use super::messages;
-use super::name::{identifier, posix_quoted, powershell_quoted};
 use super::paths::{dirname, join};
 use super::scripts::{bash_script, fish_script, powershell_script, zsh_installed_script};
 use crate::installation::{absolute_variable, exists, required_home};
+use crate::shell_quoting::{identifier, posix_quoted, powershell_quoted};
 
 /// The shells completion installs for on Linux and macOS, in the order `uninstall` with no shell
 /// follows. `pwsh` is PowerShell 7, which runs the script `completion powershell` prints.

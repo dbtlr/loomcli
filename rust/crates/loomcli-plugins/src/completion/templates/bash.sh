@@ -206,9 +206,13 @@ __@@ID@@_process_completion_results() {
     done <<<"${out}"
 
     if (((directive & shellCompDirectiveFilterFileExt) != 0)); then
-        __@@ID@@_filter_file_extensions
+        __@@ID@@_offer_filtered_files extensions
     elif (((directive & shellCompDirectiveFilterDirs) != 0)); then
-        __@@ID@@_filter_directories
+        __@@ID@@_offer_filtered_files dirs
+    elif (((directive & shellCompDirectiveNoFileComp) == 0)) && [[ ${completions[0]-} == -* ]]; then
+        # No Command name starts with -, so the first word is the lead of a
+        # value attached to its option, and every file name is listed.
+        __@@ID@@_offer_filtered_files any
     else
         __@@ID@@_handle_completion_types
         # Without compopt the compspec carries no default file completion, so
@@ -244,19 +248,26 @@ __@@ID@@_quote() {
 }
 
 # Lists the file names that start with the word under the cursor into the
-# caller's names array; a directory ends in /. Like readline's own, it reads
-# the part of the word after the last = or : that is a word break. The dequoted
-# word is expanded as a quoted pattern with only a trailing * unquoted, so
-# nothing in it is expanded or run and no $HOME or ~ in it is rewritten.
+# caller's names array; a directory ends in /. A word that starts with the lead
+# given as the first argument, such as -c, lists the names for the rest of it,
+# and any other word lists nothing. Without a lead, like readline's own, it
+# reads the part of the word after the last = or : that is a word break. The
+# dequoted word is expanded as a quoted pattern with only a trailing * unquoted,
+# so nothing in it is expanded or run and no $HOME or ~ in it is rewritten.
 __@@ID@@_file_names() {
-    local word=$cur dequoted candidate failglob=0
+    local lead=$1 word=$cur dequoted candidate failglob=0
 
     names=()
-    if [[ $COMP_WORDBREAKS == *=* ]]; then
-        word=${word##*=}
-    fi
-    if [[ $COMP_WORDBREAKS == *:* ]]; then
-        word=${word##*:}
+    if [[ -n $lead ]]; then
+        [[ $word == "$lead"* ]] || return 1
+        word=${word#"$lead"}
+    else
+        if [[ $COMP_WORDBREAKS == *=* ]]; then
+            word=${word##*=}
+        fi
+        if [[ $COMP_WORDBREAKS == *:* ]]; then
+            word=${word##*:}
+        fi
     fi
     __@@ID@@_dequote "$word" || return 1
     if shopt -q failglob; then
@@ -276,13 +287,14 @@ __@@ID@@_file_names() {
 
 # Offers the file names __@@ID@@_file_names lists: all of them (any), only the
 # directories (dirs), or the directories and the names that end in an offered
-# extension, compared as strings (extensions). Each is escaped by
-# __@@ID@@_quote, because the compspec has no filenames option to quote it, and
-# a sole directory takes no space after it.
+# extension, compared as strings (extensions). Each is offered behind the lead
+# given as the second argument, if any, and escaped by __@@ID@@_quote, because
+# the compspec has no filenames option to quote it. A sole directory takes no
+# space after it.
 __@@ID@@_offer_files() {
-    local kind=$1 names=() name filter keep quoted
+    local kind=$1 lead=$2 names=() name filter keep quoted
 
-    __@@ID@@_file_names || return 1
+    __@@ID@@_file_names "$lead" || return 1
     for name in "${names[@]}"; do
         keep=1
         if [[ $name != */ && $kind != any ]]; then
@@ -294,7 +306,7 @@ __@@ID@@_offer_files() {
             fi
         fi
         if ((keep)); then
-            __@@ID@@_quote "$name"
+            __@@ID@@_quote "$lead$name"
             COMPREPLY+=("$quoted")
         fi
     done
@@ -304,39 +316,23 @@ __@@ID@@_offer_files() {
     return 0
 }
 
-# File completion filtered by the offered extensions.
-__@@ID@@_filter_file_extensions() {
-    local fullFilter="" filter
+# Under directive 8 or 16, or under 0 after the lead of an attached value, the
+# script lists the file names itself, so the compspec's default file completion
+# is turned off, and nothing else is listed when no name qualifies. A first word
+# that starts with - is the lead of a value attached to its option, such as
+# --config= or -c, and the rest are extensions.
+__@@ID@@_offer_filtered_files() {
+    local lead=''
 
-    if declare -F _filedir >/dev/null 2>&1; then
-        for filter in "${completions[@]}"; do
-            fullFilter+="$filter|"
-        done
-        __@@ID@@_debug "File filtering extensions: $fullFilter"
-        _filedir "$fullFilter"
-        return
+    if [[ $(type -t compopt) == builtin ]]; then
+        compopt +o default
     fi
-    __@@ID@@_offer_files extensions
-}
-
-# File completion for directories only, inside the offered directory if any.
-__@@ID@@_filter_directories() {
-    local subdir=${completions[0]}
-
-    if [[ -n $subdir ]]; then
-        __@@ID@@_debug "Listing directories in $subdir"
-        pushd -- "$subdir" >/dev/null 2>&1 || return
-    else
-        __@@ID@@_debug "Listing directories in ."
+    if [[ ${completions[0]-} == -* ]]; then
+        lead=${completions[0]}
+        completions=("${completions[@]:1}")
     fi
-    if declare -F _filedir >/dev/null 2>&1; then
-        _filedir -d
-    else
-        __@@ID@@_offer_files dirs
-    fi
-    if [[ -n $subdir ]]; then
-        popd >/dev/null 2>&1
-    fi
+    __@@ID@@_debug "Listing the files for the lead '$lead' and the extensions ${completions[*]}"
+    __@@ID@@_offer_files "$1" "$lead"
 }
 
 __@@ID@@_handle_completion_types() {

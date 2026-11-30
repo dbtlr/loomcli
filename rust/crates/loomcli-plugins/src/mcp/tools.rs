@@ -435,12 +435,11 @@ fn named_presence(option: &OptionNode) -> Schema {
     schema
 }
 
-/// MCP's extensions and the completion value hint carry no source bindings. The hint's identity is
-/// named here ahead of the completion plugin defining it.
+/// MCP's extensions and the completion value hint carry no source bindings.
 const UNBOUND_EXTENSIONS: [&str; 3] = [
     "@loomcli/plugins/mcp/input",
     "@loomcli/plugins/mcp/argument",
-    "@loomcli/plugins/completion/input",
+    crate::completion::extension::COMPLETION_INPUT.identity(),
 ];
 
 /// Another plugin's extension may hold a configuration binding, so an uncertain requirement stays

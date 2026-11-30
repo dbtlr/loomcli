@@ -39,7 +39,7 @@ default = []
 # Plugins.
 background = []
 color = []
-completion = ["installation", "dep:rustix"]
+completion = ["completion-extension", "installation", "dep:rustix"]
 # The configuration plugin reads JSON. Each reader feature adds one optional parser.
 config = ["config-extension", "dep:unicode-general-category"]
 config-toml = ["config", "dep:toml"]
@@ -48,12 +48,12 @@ dotenv = []
 external-commands = ["dep:rustix"]
 format = ["format-views"]
 # Help supplies its details and examples to the manifest's collecting extension.
-help = ["help-extension", "help-views", "manifest-extension"]
+help = ["completion-extension", "help-extension", "help-views", "manifest-extension"]
 interaction = []
 logging = ["logging-extension", "dep:jiff"]
 manifest = ["manifest-extension"]
 manpage = ["markdown", "installation", "help-views"]
-mcp = ["mcp-extension", "installation", "dep:loomcli-mcp", "dep:tokio", "dep:loomcli-validators", "tokio/net", "tokio/macros"]
+mcp = ["completion-extension", "mcp-extension", "installation", "dep:loomcli-mcp", "dep:tokio", "dep:loomcli-validators", "tokio/net", "tokio/macros"]
 plain = []
 self-update = ["installation", "dep:loomcli-validators", "dep:reqwest", "dep:url", "dep:jiff", "dep:rustix"]
 # Service status declares the formatter's JSON view and reads the logging file fact.
@@ -71,6 +71,7 @@ markdown = ["dep:regex"]
 # self-update, and service share. It digests what it installs with SHA-256 through sha2.
 installation = ["dep:sha2"]
 # Extension descriptor modules.
+completion-extension = []
 config-extension = []
 # Help's examples are the manifest's CommandExample, the one type both descriptors take.
 help-extension = ["manifest-extension"]
@@ -113,3 +114,9 @@ subtle = { workspace = true }
 
 [target.'cfg(unix)'.dev-dependencies]
 rustix = { workspace = true, features = ["fs", "process"] }
+
+# The shell tests start this executable again as the CLI the generated scripts call.
+[[test]]
+name = "completion_shells"
+harness = false
+required-features = ["completion", "help"]

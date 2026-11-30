@@ -30,19 +30,6 @@ struct Completed {
     received: Option<Vec<String>>,
 }
 
-fn bash_available() -> bool {
-    match Process::new("bash").args(["-c", "true"]).output() {
-        Ok(_) => true,
-        Err(_) => {
-            assert!(
-                std::env::var_os("LOOM_REQUIRE_SHELLS").is_none(),
-                "LOOM_REQUIRE_SHELLS is set, but bash not installed."
-            );
-            false
-        }
-    }
-}
-
 /// Single-quotes text for Bash.
 fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
@@ -160,9 +147,6 @@ fn call(program_words: &[&str]) -> Vec<String> {
 
 #[tokio::test]
 async fn kit_tab_lists_the_visible_commands() {
-    if !bash_available() {
-        return;
-    }
     let done = tab(&["kit", ""], &answer_for(&[""]).await);
     assert_eq!(
         words_of(&done.reply),
@@ -173,9 +157,6 @@ async fn kit_tab_lists_the_visible_commands() {
 
 #[tokio::test]
 async fn kit_paths_f_t_tab_inserts_the_value_attached_to_the_value_letter() {
-    if !bash_available() {
-        return;
-    }
     let done = tab(
         &["kit", "paths", "-qft"],
         &answer_for(&["paths", "-qft"]).await,
@@ -186,9 +167,6 @@ async fn kit_paths_f_t_tab_inserts_the_value_attached_to_the_value_letter() {
 
 #[tokio::test]
 async fn kit_paths_qf_tab_lists_the_values_the_groups_last_value_letter_awaits() {
-    if !bash_available() {
-        return;
-    }
     let done = tab(
         &["kit", "paths", "-qf", ""],
         &answer_for(&["paths", "-qf", ""]).await,
@@ -198,9 +176,6 @@ async fn kit_paths_qf_tab_lists_the_values_the_groups_last_value_letter_awaits()
 
 #[tokio::test]
 async fn kit_backups_v_verb_tab_inserts_the_counted_verbose_again() {
-    if !bash_available() {
-        return;
-    }
     let done = tab(
         &["kit", "backups", "-v", "--verb"],
         &answer_for(&["backups", "-v", "--verb"]).await,
@@ -210,9 +185,6 @@ async fn kit_backups_v_verb_tab_inserts_the_counted_verbose_again() {
 
 #[tokio::test]
 async fn kit_backups_backup_equals_tab_lists_the_values_of_the_option_with_an_implied_value() {
-    if !bash_available() {
-        return;
-    }
     // Bash splits the line at `=`, a word break, and the script glues the words back together.
     let done = tab_line(
         "kit backups --backup=",
@@ -226,9 +198,6 @@ async fn kit_backups_backup_equals_tab_lists_the_values_of_the_option_with_an_im
 
 #[tokio::test]
 async fn kit_backups_backup_tab_lists_what_the_next_word_may_be_and_no_value() {
-    if !bash_available() {
-        return;
-    }
     let done = tab(
         &["kit", "backups", "--backup", ""],
         &answer_for(&["backups", "--backup", ""]).await,
@@ -238,9 +207,6 @@ async fn kit_backups_backup_tab_lists_what_the_next_word_may_be_and_no_value() {
 
 #[tokio::test]
 async fn kit_stats_depth_m_tab_inserts_max_three_levels_below_the_root() {
-    if !bash_available() {
-        return;
-    }
     let done = tab(
         &["kit", "stats", "depth", "m"],
         &answer_for(&["stats", "depth", "m"]).await,
@@ -250,9 +216,6 @@ async fn kit_stats_depth_m_tab_inserts_max_three_levels_below_the_root() {
 
 #[tokio::test]
 async fn a_misplaced_option_earlier_in_the_line_inserts_and_lists_nothing() {
-    if !bash_available() {
-        return;
-    }
     let done = tab(
         &["kit", "-q", "paths", "-"],
         &answer_for(&["-q", "paths", "-"]).await,
@@ -262,18 +225,12 @@ async fn a_misplaced_option_earlier_in_the_line_inserts_and_lists_nothing() {
 
 #[tokio::test]
 async fn an_unknown_command_earlier_in_the_line_inserts_and_lists_nothing() {
-    if !bash_available() {
-        return;
-    }
     let done = tab(&["kit", "nope", "a"], &answer_for(&["nope", "a"]).await);
     assert!(done.reply.is_empty(), "{:?}", done.reply);
 }
 
 #[tokio::test]
 async fn an_unclosed_quote_under_the_cursor_inserts_and_lists_nothing_without_a_call() {
-    if !bash_available() {
-        return;
-    }
     let done = tab(&["kit", "keys", "\"p"], &answer_for(&["keys", "p"]).await);
     assert!(done.reply.is_empty(), "{:?}", done.reply);
     assert_eq!(done.received, None);
@@ -281,9 +238,6 @@ async fn an_unclosed_quote_under_the_cursor_inserts_and_lists_nothing_without_a_
 
 #[tokio::test]
 async fn a_callback_that_exits_nonzero_inserts_and_lists_nothing() {
-    if !bash_available() {
-        return;
-    }
     let done = tab(&["kit", "--file", "a"], &Stub::Fails);
     assert!(done.reply.is_empty(), "{:?}", done.reply);
     assert_eq!(done.received, Some(call(&["--file", "a"])));
@@ -291,18 +245,12 @@ async fn a_callback_that_exits_nonzero_inserts_and_lists_nothing() {
 
 #[tokio::test]
 async fn an_answer_whose_directive_line_is_a_bare_colon_inserts_and_lists_nothing() {
-    if !bash_available() {
-        return;
-    }
     let done = tab(&["kit", "--file", "a"], &Stub::Prints(":\n".to_owned()));
     assert!(done.reply.is_empty(), "{:?}", done.reply);
 }
 
 #[tokio::test]
 async fn a_closed_set_value_that_starts_with_a_shell_metacharacter_is_inserted_as_quoted_text() {
-    if !bash_available() {
-        return;
-    }
     for (typed, argument, value) in [
         ("\\$", "$", "$(touch sentinel)"),
         ("\\`", "`", "`touch sentinel`"),
@@ -321,9 +269,6 @@ async fn a_closed_set_value_that_starts_with_a_shell_metacharacter_is_inserted_a
 
 #[tokio::test]
 async fn the_listed_values_leave_out_the_one_holding_a_newline_and_every_other_unsafe_value() {
-    if !bash_available() {
-        return;
-    }
     let done = tab(&["kit", "keys", ""], &answer_for(&["keys", ""]).await);
     let mut listed: Vec<String> = done.reply.iter().map(|word| unquoted(word)).collect();
     listed.sort();
@@ -340,9 +285,6 @@ async fn the_listed_values_leave_out_the_one_holding_a_newline_and_every_other_u
 #[tokio::test]
 async fn several_values_that_share_a_prefix_insert_the_prefix_after_a_typed_escape_as_quoted_text()
 {
-    if !bash_available() {
-        return;
-    }
     for (typed, argument, prefix) in [("\\$", "$", "$(touch sentinel)"), ("a\\ ", "a ", "a b")] {
         let done = tab(
             &["kit", "odd", "values", typed],

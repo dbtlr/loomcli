@@ -14,6 +14,74 @@ __loom_@@ID@@_debug()
     fi
 }
 
+# Offers the file names in the folder the word under the cursor names: all of
+# them (any), only the folders (dirs), or the folders and the names that end in
+# one of the extensions in the caller's lines array, compared as strings
+# (extensions). The folder part of the word, through its last /, moves to
+# IPREFIX and is inserted as typed. Its quoting is removed with (Q), which
+# expands nothing, and only a leading ~/ is read as the home folder. The folder
+# is listed by a glob in which only the trailing * is live, so no substitution,
+# parameter, glob qualifier, or tilde in the typed text is evaluated. A dot-name
+# is listed only when the typed name starts with a dot. Each name is quoted by
+# compquote, which escapes a leading ~ or = too, and inserted as quoted with
+# compadd -Q, so the inserted word is the name; the listing shows the name. The
+# operator's styles for the files or directories tag, such as matcher-list and
+# format, reach compadd through _description, which only reads styles and runs
+# before emulate because it needs the completion system's options. compadd -f
+# tests each name in that folder, so a folder is shown and inserted with a /.
+__loom_@@ID@@_offer_files()
+{
+    local -a expl
+    if [[ $1 == dirs ]]; then
+        _description directories expl directory
+    else
+        _description files expl file
+    fi
+    emulate -L zsh
+    local kind=$1 typed=$PREFIX lead=$IPREFIX folder name filter keep
+    local -a found names shown where
+
+    compset -P '*/'
+    folder=${(Q)typed[1,$#typed-$#PREFIX]}
+    # A ~/ after the lead of an attached value reaches the program as typed.
+    if [[ -z $lead && ${typed[1,2]} == '~/' && -n $HOME ]]; then
+        folder=${HOME%/}/${folder[3,-1]}
+    fi
+    if [[ ${(Q)PREFIX} == .* ]]; then
+        found=("$folder"*(ND))
+    else
+        found=("$folder"*(N))
+    fi
+    for name in "${found[@]}"; do
+        name=${name:t}
+        keep=1
+        if [[ $kind != any && ! -d $folder$name ]]; then
+            keep=0
+            if [[ $kind == extensions ]]; then
+                for filter in "${lines[@]}"; do
+                    [[ $name == *."$filter" ]] && keep=1
+                done
+            fi
+        fi
+        (( keep )) && names+=("$name")
+    done
+    [[ -n $folder ]] && where=(-W "$folder")
+    __loom_@@ID@@_debug "Offering ${#names[@]} file names in '${folder}'"
+    shown=("${(@V)names}")
+    compquote names
+    compadd -Q -f "${expl[@]}" "${where[@]}" -d shown -- "${names[@]}"
+}
+
+# Whether a word is the lead of a value attached to its option and nothing
+# after it: -- and a name that starts with an ASCII letter or digit and holds
+# ASCII letters, digits, _, ., and -, or - and ASCII letters, and then =. The
+# word is matched as text, so nothing in it runs.
+__loom_@@ID@@_bare_lead()
+{
+    emulate -L zsh -o extendedglob
+    [[ $1 == (--[A-Za-z0-9][-A-Za-z0-9_.]#|-[A-Za-z]##)= ]]
+}
+
 _loom_@@ID@@()
 {
     local shellCompDirectiveError=1
@@ -23,8 +91,8 @@ _loom_@@ID@@()
     local shellCompDirectiveFilterDirs=16
     local shellCompDirectiveKeepOrder=32
 
-    local out directive comp lastLine filter subdir result
-    local -a completions request describe globs
+    local out directive comp lastLine
+    local -a completions request describe
 
     __loom_@@ID@@_debug "\n========= starting completion logic =========="
     __loom_@@ID@@_debug "CURRENT: ${CURRENT}, words[*]: ${words[*]}"
@@ -89,30 +157,34 @@ _loom_@@ID@@()
         fi
     done <<< "$out"
 
-    if [ $((directive & shellCompDirectiveFilterFileExt)) -ne 0 ]; then
-        # File extension filtering. Each extension is quoted as a pattern,
-        # so no glob qualifier in it runs.
-        for filter in "${lines[@]}"; do
-            globs+=(-g "*.${(b)filter}")
-        done
-        __loom_@@ID@@_debug "File filtering patterns: ${globs[*]}"
-        _files "${globs[@]}"
-    elif [ $((directive & shellCompDirectiveFilterDirs)) -ne 0 ]; then
-        # File completion for directories only
-        subdir="${lines[1]}"
-        if [ -n "$subdir" ]; then
-            __loom_@@ID@@_debug "Listing directories in $subdir"
-            pushd -q -- "${subdir}" >/dev/null 2>&1 || return 1
-        else
-            __loom_@@ID@@_debug "Listing directories in ."
-        fi
+    # Under directive 0 the answer writes no lead for a word that ends at it,
+    # such as --path= or -p=, so such a typed word is read as the lead itself.
+    if [ $((directive & (shellCompDirectiveNoFileComp | shellCompDirectiveFilterFileExt | shellCompDirectiveFilterDirs))) -eq 0 ] &&
+        (( ${#lines} == 0 )) && __loom_@@ID@@_bare_lead "$PREFIX"; then
+        lines=("$PREFIX")
+    fi
 
-        _files -/
-        result=$?
-        if [ -n "$subdir" ]; then
-            popd -q >/dev/null 2>&1
+    if [ $((directive & shellCompDirectiveFilterFileExt)) -ne 0 ] || [ $((directive & shellCompDirectiveFilterDirs)) -ne 0 ] ||
+        { [ $((directive & shellCompDirectiveNoFileComp)) -eq 0 ] && [[ ${lines[1]-} == -* ]]; }; then
+        # The script lists the file names itself. A first word that starts
+        # with - is the lead of a value attached to its option, such as
+        # --config= or -c: it moves from PREFIX to IPREFIX as a literal, so the
+        # names after it are listed, and a word without it lists nothing. No
+        # Command name starts with -, so under directive 0 such a word is a
+        # lead too, and every name is listed.
+        if [[ ${lines[1]-} == -* ]]; then
+            compset -P "${(b)lines[1]}" || return 1
+            shift lines
         fi
-        return $result
+        if [ $((directive & shellCompDirectiveFilterFileExt)) -ne 0 ]; then
+            __loom_@@ID@@_debug "File extensions: ${lines[*]}"
+            __loom_@@ID@@_offer_files extensions
+        elif [ $((directive & shellCompDirectiveFilterDirs)) -ne 0 ]; then
+            __loom_@@ID@@_offer_files dirs
+        else
+            __loom_@@ID@@_offer_files any
+        fi
+        return
     else
         if [ $((directive & shellCompDirectiveKeepOrder)) -ne 0 ]; then
             __loom_@@ID@@_debug "Activating keep order."
@@ -147,7 +219,7 @@ _loom_@@ID@@()
 
                 # We must return the result of this command, so it must be the
                 # last command, or else we must store its result to return it.
-                _files
+                __loom_@@ID@@_offer_files any
             fi
         fi
     fi

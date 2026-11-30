@@ -163,7 +163,7 @@ fn refresh_notice_is_offered_by_no_completion() {
         .plugins((self_update().plugin(),))
         .inspect()
         .unwrap();
-    let offered = answer(&graph, &locate(&graph, &["self-update", "--"]));
+    let offered = answer(&graph, &locate(&graph, &["self-update", "--"])).unwrap();
     assert!(offered.contains("--check"), "{offered}");
     assert!(!offered.contains("refresh"), "{offered}");
 }

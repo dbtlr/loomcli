@@ -106,6 +106,54 @@ function __@@ID@@_requires_order_preservation
 end
 
 
+# Replaces the offered words in __@@ID@@_comp_results with the names that start with the word under
+# the cursor: every name (any), its directories (dirs), or its directories and the files that end
+# in an offered extension (extensions). A first offered word that starts with - is the lead of a
+# value attached to its option, such as --config= or -c: the names are listed for the rest of the
+# word, each written behind the lead, and a word without the lead lists nothing. Fish expands a
+# variable's value before a trailing *, so a wildcard, a command, or a tilde in the typed word is
+# read as text.
+function __@@ID@@_filtered_files --argument-names kind
+    set -l typed (commandline -ct | string unescape --style=script | string collect)
+    set -l extensions
+    for comp in $__@@ID@@_comp_results
+        set -a extensions (string split --max 1 \t -- $comp)[1]
+    end
+
+    set -l lead ''
+    if string match -q -- '-*' "$extensions[1]"
+        set lead $extensions[1]
+        set -e extensions[1]
+        set -l length (string length -- "$lead")
+        set -l head (string sub --length $length -- "$typed")
+        if test "$head" != "$lead"
+            set --global __@@ID@@_comp_results
+            return
+        end
+        set typed (string sub --start (math $length + 1) -- "$typed")
+    end
+
+    set -l found
+    for file in $typed*
+        if string match -q -r -- '[[:cntrl:]]' "$file"
+            continue
+        end
+        if test -d "$file"
+            set -a found "$lead$file/"
+        else if test $kind = any
+            set -a found "$lead$file"
+        else if test $kind = extensions
+            for extension in $extensions
+                if string match -q -- "*.$extension" "$file"
+                    set -a found "$lead$file"
+                    break
+                end
+            end
+        end
+    end
+    set --global __@@ID@@_comp_results $found
+end
+
 # This function does two things:
 # - Obtain the completions and store them in the global __@@ID@@_comp_results
 # - Return false if file completion should be performed
@@ -151,14 +199,28 @@ function __@@ID@@_prepare_completions
 
     set -l filefilter (math (math --scale 0 $directive / $shellCompDirectiveFilterFileExt) % 2)
     set -l dirfilter (math (math --scale 0 $directive / $shellCompDirectiveFilterDirs) % 2)
-    if test $filefilter -eq 1; or test $dirfilter -eq 1
-        __@@ID@@_debug "File extension filtering or directory filtering not supported"
-        # Do full file completion instead
-        return 1
+    if test $dirfilter -eq 1
+        __@@ID@@_debug "Listing the directories the word names"
+        __@@ID@@_filtered_files dirs
+        return 0
+    end
+    if test $filefilter -eq 1
+        __@@ID@@_debug "Listing the files and directories the word names"
+        __@@ID@@_filtered_files extensions
+        return 0
     end
 
     set -l nospace (math (math --scale 0 $directive / $shellCompDirectiveNoSpace) % 2)
     set -l nofiles (math (math --scale 0 $directive / $shellCompDirectiveNoFileComp) % 2)
+
+    # No Command name starts with -, so where files are allowed a first word that starts with - is
+    # the lead of a value attached to its option, and every name after it is listed.
+    set -l first (string split --max 1 \t -- "$__@@ID@@_comp_results[1]")[1]
+    if test $nofiles -eq 0; and string match -q -- '-*' "$first"
+        __@@ID@@_debug "Listing every name after the lead"
+        __@@ID@@_filtered_files any
+        return 0
+    end
 
     __@@ID@@_debug "nospace: $nospace, nofiles: $nofiles"
 

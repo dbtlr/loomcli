@@ -14,10 +14,11 @@ mod mcp_support;
 
 use help_support::{dispatch, run};
 use loomcli_core::{
-    Application, Command, CommandTarget, Done, Extension, ExtensionValue, FailureFacts, Group,
-    NoInputs, NoResult, Opt, OptionTarget, Polarity,
+    Application, Command, CommandTarget, Done, ExtensionValue, FailureFacts, Group, NoInputs,
+    NoResult, Opt, OptionTarget, Polarity,
 };
 use loomcli_plugins::completion::completion;
+use loomcli_plugins::completion::extension::{COMPLETION_INPUT, CompletionInputHint};
 use loomcli_plugins::help::help;
 use loomcli_plugins::manifest::manifest;
 use loomcli_plugins::manpage::test_support::man_pages;
@@ -25,11 +26,6 @@ use loomcli_plugins::mcp::extension::{MCP_COMMAND, MCP_INPUT, McpCommandFacts, M
 use loomcli_plugins::mcp::mcp;
 use mcp_support::{tool_named, tools_of};
 use serde_json::{Value, json};
-
-// This identity is a completion hint in the reference. The Rust completion plugin has no
-// public descriptor for these hints, so the fixture declares the reference's extension value.
-const COMPLETION_INPUT: Extension<OptionTarget, Value> =
-    Extension::new("@loomcli/plugins/completion/input");
 
 fn opted() -> ExtensionValue<CommandTarget> {
     MCP_COMMAND.value(McpCommandFacts::new())
@@ -52,7 +48,7 @@ fn application() -> Application<NoInputs, NoResult, Group> {
                     "host",
                     Opt::string()
                         .description("The server.")
-                        .extend([COMPLETION_INPUT.value(json!({"none": true}))]),
+                        .extend([COMPLETION_INPUT.value(CompletionInputHint::Nothing)]),
                 )
                 .option(
                     "pretty",
