@@ -6,7 +6,7 @@ The reference's fixtures install `version()`, `verbose()`, `manifest()`, and oth
 
 | Reference file | Status | Notes |
 | --- | --- | --- |
-| `visible-aliases.test.ts` | ported, the help cases | `visible_aliases.rs` checks the Command and option rows, the singular and plural masthead, wrap and style, and the alias whose spelling the option already accepts. |
+| `visible-aliases.test.ts` | ported, the help cases | `visible_aliases.rs` checks the Command and option rows, the singular and plural masthead, wrap and style, and the alias whose spelling the option already accepts. The LM-595 and LM-672 witnesses keep commas between alias names and use semicolons between facts. |
 | `plain-switch.test.ts` (visible alias) | ported | `visible_aliases.rs` checks the marked option through its alias on a terminal, then checks the alias on its help row. |
 | `option-groups.test.ts` | partly ported here | `option_groups.rs`: help and manifest agree on visible groups, and help lists a set's groups in group call order. The completion, runtime and MCP cases use their own seams. |
 | `option-requires.test.ts` | partly ported here | `option_requires.rs`: help lists requirements in declaration order and omits groups with a hidden trigger or dependency. Other projections are mapped with their plugins. |
@@ -29,6 +29,7 @@ The reference's fixtures install `version()`, `verbose()`, `manifest()`, and oth
 | `help-wrap.test.ts` | partly ported, 34 of 35 cases in `help_wrap.rs` | The version-line case belongs to the version package. |
 | `help-accepted.test.ts` | ported, 3 tests in `help_accepted.rs` | The `sparse-enum` and `sparse-any` options are left out: a JSON array has no holes, so a sparse schema has no Rust form. Every other option of the `shapes` fixture is ported with its expected cell. |
 | `content-help.test.ts` | partly ported, the help half of 1 test (3 cases) in `help_facts.rs` | The man page half belongs to the manpage package. |
+| `conditional-input.test.ts` (LM-672 help case) | ported | `help_facts.rs` checks conditional requiredness in the usage form and argument rows and the separator between the option's conditional and repeatable facts. |
 | `markdown-details.test.ts` | ported, 4 tests in `help_markdown.rs` | The block and inline cases of `markdown-cases.ts` (22 and 15) run through the shipped view with the reference's page around them. The packed-consumer check has no Rust counterpart. |
 | `markdown-parser.test.ts` | partly ported, the 11 help cases: 10 in `help_markdown.rs` and 1 in `src/help/details.rs` | Ported: empty Markdown omitting Details and the pointer (3 sources), the compact pointer, the source help supplies to the manifest, the whitespace fault on both descriptors (2 values), the six themed-byte cases (blocks, a level 2 heading and ordered markers, marker characters, disabled modifiers, a plain paragraph run, address-only links), and the marked-string case as a unit test of the details renderer. The parser cases are in `src/markdown/tests.rs` (see `markdown.md`). |
 | `extension-facts.test.ts` | partly ported, the help case in `help_facts.rs` | The value with every field passes each descriptor's call and reads back equal, and the stored command value publishes its keys in the reference's order. The configuration, manifest, and MCP cases belong to those packages. |

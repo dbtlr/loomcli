@@ -2,15 +2,16 @@
 //! skills, each judged before anything is written.
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
-use loomcli_core::{Build, Error, LogFields};
+use loomcli_core::{Build, CommandGraph, Error, LogFields, ReleaseFacts};
 
 use super::folder::{FolderSkill, Missing, check_folder_skills, folder_fault, read_skills_folder};
 use super::global::ChildRun;
 use super::judge::judged;
 use super::selection::{REFERENCES, owns_reference};
-use super::{Declared, Skill, SkillFile};
-use super::{messages, references};
+use super::{Declared, Skill, SkillFile, SkillFolder};
+use super::{graphs, messages, references};
 use crate::PACKAGE_NAME;
 use crate::installation::FolderFile;
 
@@ -154,14 +155,20 @@ async fn load_skills(declared: &Declared, build: Build) -> Result<Vec<LoadedSkil
     Ok(loaded)
 }
 
-/// Shares the loader and generated file set across both install scopes and status.
-pub(super) async fn load_for_run<R>(
-    run: &ChildRun<'_, R>,
+struct LoadedSkills {
+    skills: Vec<LoadedSkill>,
+    left_out: Vec<(String, String)>,
+}
+
+/// Loads the complete file sets shared by installs, status, and a read outside a run.
+async fn load_with_references(
     declared: &Declared,
-) -> Result<Vec<LoadedSkill>, Error> {
-    let mut loaded = load_skills(declared, run.host.release.build).await?;
+    build: Build,
+    graph: &CommandGraph,
+) -> Result<LoadedSkills, Error> {
+    let mut skills = load_skills(declared, build).await?;
     let mut left_out = Vec::new();
-    for skill in &mut loaded {
+    for skill in &mut skills {
         let Some(selection) = declared
             .selections
             .iter()
@@ -173,13 +180,13 @@ pub(super) async fn load_for_run<R>(
             continue;
         }
         skill.files.retain(|file| {
-            let owned = owns_reference(&file.path, run.name);
+            let owned = owns_reference(&file.path, &graph.name);
             if owned {
                 left_out.push((file.path.clone(), skill.name.clone()));
             }
             !owned
         });
-        for reference in references::render(run.graph, &selection.paths, true, Some(&skill.name))? {
+        for reference in references::render(graph, &selection.paths, true, Some(&skill.name))? {
             let mut file =
                 FolderFile::new(format!("{REFERENCES}{}", reference.name), reference.content)
                     .mode(PLAIN_MODE);
@@ -187,11 +194,52 @@ pub(super) async fn load_for_run<R>(
             skill.files.push(file);
         }
     }
-    for (path, skill) in left_out {
+    Ok(LoadedSkills { skills, left_out })
+}
+
+/// Reports omitted files on a run and returns the file sets with installation metadata.
+pub(super) async fn load_for_run<R>(
+    run: &ChildRun<'_, R>,
+    declared: &Declared,
+) -> Result<Vec<LoadedSkill>, Error> {
+    let loaded = load_with_references(declared, run.host.release.build, run.graph).await?;
+    for (path, skill) in loaded.left_out {
         run.log.trace(
             messages::SKILL_FILE_LEFT_OUT,
             LogFields::new().field("path", &path).field("skill", &skill),
         );
     }
-    Ok(loaded)
+    Ok(loaded.skills)
+}
+
+/// Reads every declared skill in install order from the application that built `graph`.
+/// Each folder includes its generated command references and the executable bits an install uses.
+/// This reads the source folder or the embedded copy for this build and calls each loader without
+/// writing a file or reading an installation record. An unregistered or copied graph gives `None`.
+///
+/// # Errors
+///
+/// Returns a loader's error or the same declaration fault an install reports for invalid files.
+pub async fn skill_folders(graph: &Arc<CommandGraph>) -> Result<Option<Vec<SkillFolder>>, Error> {
+    let Some(declared) = graphs::declaration(graph) else {
+        return Ok(None);
+    };
+    let loaded = load_with_references(&declared, ReleaseFacts::baked().build, graph).await?;
+    let folders = loaded
+        .skills
+        .into_iter()
+        .map(|skill| SkillFolder {
+            name: skill.name,
+            files: skill
+                .files
+                .into_iter()
+                .map(|file| SkillFile {
+                    executable: file.mode == Some(EXECUTABLE_MODE),
+                    path: file.path,
+                    content: file.content.into(),
+                })
+                .collect(),
+        })
+        .collect();
+    Ok(Some(folders))
 }

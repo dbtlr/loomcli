@@ -11,8 +11,9 @@ use super::pages::{findable, page_file, page_name};
 use super::roff::{Fill, Font, escape, escape_text, escape_unbroken, in_font, request, text_line};
 use crate::help::accepted::accepted;
 use crate::help::cells::{
-    Fact, OptionCellParts, UsageStyle, argument_facts, command_alias_line, command_facts,
-    delimiter_literal, option_cell_parts, single_line, split_noun, unbound_option_facts,
+    Fact, OptionCellParts, PlainCell, UsageStyle, argument_facts, command_alias_line,
+    command_facts, delimiter_literal, option_cell_parts, right_cell, single_line, split_noun,
+    unbound_option_facts,
 };
 use crate::help::extension::{CommandExample, HELP_ARGUMENT};
 use crate::help::messages::{CHILD_NAME_ESCAPE, TERMINAL_NEED_LABEL, TERMINAL_NEED_TEXT};
@@ -41,24 +42,7 @@ pub struct ManPage {
 /// line, the accepted-values sentence, then the facts in one parenthesis, with one space between
 /// the text parts and two before the parenthesis.
 fn entry_text(description: Option<&str>, accepts: Option<&str>, facts: &[Fact]) -> String {
-    let written: Vec<String> = [description.map(single_line), accepts.map(str::to_owned)]
-        .into_iter()
-        .flatten()
-        .collect();
-    let text = written.join(" ");
-    let parenthesis = if facts.is_empty() {
-        String::new()
-    } else {
-        let listed: Vec<&str> = facts.iter().map(Fact::text).collect();
-        format!("({})", listed.join(", "))
-    };
-    // As help's right cell does, a description of "" is still a written part and keeps the gutter.
-    let cell = match (written.is_empty(), parenthesis.is_empty()) {
-        (_, true) => text,
-        (true, false) => parenthesis,
-        (false, false) => format!("{text}  {parenthesis}"),
-    };
-    escape(&cell)
+    escape(&right_cell(description, accepts, facts, &PlainCell))
 }
 
 /// One entry: `.TP`, its tag, and its text, a filled paragraph. An extra line follows a `.br`, and

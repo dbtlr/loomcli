@@ -9,8 +9,12 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+skills = ["dep:loomcli-plugins", "loomcli-plugins/skills"]
+
 [dependencies]
 loomcli-core = { path = "../loomcli-core" }
+loomcli-plugins = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tokio-util = { workspace = true }
 

@@ -180,6 +180,7 @@ pub(super) fn plugin(declared: Declared) -> Plugin {
                     Some(&selection.skill),
                 )?;
             }
+            super::graphs::record(graph, &selections);
             Ok(())
         })
         .commands([Command::new("skills")

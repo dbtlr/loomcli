@@ -61,7 +61,7 @@ impl KeptGraphs {
         if let Some(graph) = &*kept {
             return Ok(Arc::clone(graph));
         }
-        let graph = Arc::new(build(application)?);
+        let graph = build(application)?;
         judge_graph(&graph, &application.plugins, &mut Err)?;
         *kept = Some(Arc::clone(&graph));
         Ok(graph)
@@ -89,7 +89,7 @@ pub(crate) fn check(application: &Arc<ApplicationDeclaration>) -> Vec<Declaratio
 /// The graph of one build: the plugins' Commands are already attached to the root, and every
 /// `on_command_attach` hook runs here, root first and depth first, its contributions meeting the
 /// hook rules before the root is judged. The graph's link holds the declaration the hooks left.
-fn build(application: &Arc<ApplicationDeclaration>) -> Result<CommandGraph, DeclarationError> {
+fn build(application: &Arc<ApplicationDeclaration>) -> Result<Arc<CommandGraph>, DeclarationError> {
     let application = &attach_hooks(application)?;
     let root = &application.root;
     root.check_finished(&[], None)?;
@@ -106,7 +106,7 @@ fn build(application: &Arc<ApplicationDeclaration>) -> Result<CommandGraph, Decl
         Some(application.description.clone()),
         &globals_entries,
     )?;
-    Ok(CommandGraph {
+    Ok(Arc::new_cyclic(|graph| CommandGraph {
         configuration: application
             .configuration
             .as_ref()
@@ -128,8 +128,9 @@ fn build(application: &Arc<ApplicationDeclaration>) -> Result<CommandGraph, Decl
                 globals: globals_entries,
                 root: grammar,
             },
+            graph: graph.clone(),
         }),
-    })
+    }))
 }
 
 /// One Command's node and the parser's reading of it, and the same for each Command below it. The

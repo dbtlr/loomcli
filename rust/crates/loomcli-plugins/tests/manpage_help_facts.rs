@@ -131,9 +131,9 @@ fn each_epilog_is_parsed_on_its_own_so_a_fence_one_leaves_open_ends_with_it() {
 #[test]
 fn man_pages_name_a_content_bound_with_the_right_source_noun() {
     for (bound, facts) in [
-        (0, "min: 0 sources, max: 0 sources"),
-        (1, "min: 1 source, max: 1 source"),
-        (2, "min: 2 sources, max: 2 sources"),
+        (0, "min: 0 sources; max: 0 sources"),
+        (1, "min: 1 source; max: 1 source"),
+        (2, "min: 2 sources; max: 2 sources"),
     ] {
         let graph = Application::new("count")
             .description("Count sources.")
@@ -158,11 +158,11 @@ fn man_pages_name_a_content_bound_with_the_right_source_noun() {
             .unwrap();
         let root = &man_pages(&graph).unwrap()[0].text;
         assert!(
-            root.contains(&format!("The files.  (file path, {facts})")),
+            root.contains(&format!("The files.  (file path; {facts})")),
             "{bound}: {root}"
         );
         assert!(
-            root.contains(&format!("The additional files.  (file path, {facts},")),
+            root.contains(&format!("The additional files.  (file path; {facts};")),
             "{bound}: {root}"
         );
     }

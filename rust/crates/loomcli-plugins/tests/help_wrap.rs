@@ -1079,7 +1079,7 @@ async fn a_wrapped_binding_fact_prints_its_labels_names_and_separators_dim_on_ev
             "\u{1b}[90mOPTIONS\u{1b}[39m",
             "      \u{1b}[33m--listen\u{1b}[39m \u{1b}[90;3m<listen>\u{1b}[39;23m",
             "          Where the server listens.",
-            "          \u{1b}[90m(env: APP_LISTEN APP_ADDRESS,\u{1b}[39m",
+            "          \u{1b}[90m(env: APP_LISTEN APP_ADDRESS;\u{1b}[39m",
             "          \u{1b}[90mconfig: server.listen address)\u{1b}[39m",
         ])
     );
@@ -1106,7 +1106,7 @@ async fn a_list_bindings_delimiter_literal_never_breaks_and_the_row_fits_40_and_
         lines(&[
             "OPTIONS",
             "      --word <word>  A word to count.",
-            "                     (repeatable, env:",
+            "                     (repeatable; env:",
             "                     APP_WORDS as a list",
             "                     separated by \" \")",
         ])

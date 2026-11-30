@@ -102,6 +102,7 @@ mod commands;
 pub mod extension;
 mod folder;
 mod global;
+mod graphs;
 mod judge;
 mod load;
 mod markdown;
@@ -125,6 +126,7 @@ use loomcli_core::{AnyPlugin, Error, Plugin};
 pub use crate::installation::RefreshContext;
 use crate::installation::{Refresh, refresh_by_running};
 
+pub use load::skill_folders;
 pub use references::{CommandReference, command_references};
 use selection::{Selection, collect_paths};
 
@@ -185,6 +187,16 @@ impl SkillFile {
     }
 }
 
+/// One declared skill and the files an install writes for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SkillFolder {
+    /// The skill name, also the name of its installed folder.
+    pub name: String,
+    /// The judged author files, followed by any generated command references.
+    pub files: Vec<SkillFile>,
+}
+
 /// The future a loader answers.
 type LoadFuture = Pin<Box<dyn Future<Output = Result<Vec<SkillFile>, Error>> + Send>>;
 
@@ -226,8 +238,8 @@ impl Skill {
         }
     }
 
-    /// A skill whose files `loader` computes for install, update, and status. A loader failure
-    /// ends the Command before it writes any files.
+    /// A skill whose files `loader` computes for install, update, status, and [`skill_folders`].
+    /// A loader failure ends the read before any files are written.
     pub fn loaded(
         name: impl Into<String>,
         loader: impl Fn() -> Result<Vec<SkillFile>, Error> + Send + Sync + 'static,
@@ -303,7 +315,8 @@ pub fn skills(skills: Vec<Skill>) -> Skills {
 
 impl Skills {
     /// A folder whose subfolders are skills, each named for its subfolder, read from disk when a
-    /// skills Command installs, updates, or reports status. The path is absolute, such as
+    /// skills Command installs, updates, or reports status, or [`skill_folders`] reads it.
+    /// The path is absolute, such as
     /// `Path::new(env!("CARGO_MANIFEST_DIR")).join("skills")`; a relative path fails the Command,
     /// because no run resolves it. A source or development run reads the folder where it stands. A
     /// distributed run reads it too unless [`Skills::embedded_folder`] gave it a copy, and when the

@@ -8,7 +8,11 @@
 mod contexts;
 mod hook_values;
 pub mod key;
+#[cfg(feature = "skills")]
+mod messages;
 mod mock;
+#[cfg(feature = "skills")]
+mod skills;
 
 pub use loomcli_core::__private::unit::MiddlewareProbe;
 
@@ -25,6 +29,8 @@ pub use mock::{
     KeyEntry, MockFields, MockProcess, MockTerminal, Program, ProgramAnswer, ProgramCall,
     StreamName, Write, mock_process,
 };
+#[cfg(feature = "skills")]
+pub use skills::assert_skills_match;
 
 use loomcli_core::{
     Application, CommandGraph, CommandNode, DeclarationError, FailureFacts, OptionNode, State,

@@ -49,6 +49,7 @@ The reference's documents under `docs/core`, `docs/plugins`, `docs/libs`, and `d
 | `onShutdown`, `onSuspend`, `onResume` | `context.on_shutdown`, `on_suspend`, `on_resume`; handlers are synchronous. |
 | `mockProcess` and the context builders | `mock_process(MockFields)`, `action_context`, `middleware_context`, `failure_hook_context`, `provider_context`, `view_context`. |
 | `assertAssembles` | `assert_assembles(&app)`, plus `assert_described(&app)` for the `undescribed` rule. |
+| `assertSkillsMatch` | `assert_skills_match(&app, directory, skills).await`, with `loomcli-testing`'s `skills` feature. |
 | A provider and module mocking in tests | `Provider::new` or `Provider::persistent`, shared through a factory function, and `RunOptions::substitute(&provider, opener)` in tests. |
 | `__LOOM_RELEASE__` | `LOOM_RELEASE`, set by `cargo loom build` and baked by core's build script. |
 | A skills folder baked in by `loom build` | Embedded data: `SkillFile::embedded(path, include_bytes!(…))`. |

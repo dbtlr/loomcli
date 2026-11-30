@@ -4,7 +4,7 @@ Reference tests live in `typescript/packages/plugins/tests`. The Rust tests driv
 
 | Reference file | Status | Notes |
 | --- | --- | --- |
-| `visible-aliases.test.ts` | ported, the man page cases | `visible_aliases.rs` checks canonical filenames, entry text, and the alias paragraph. |
+| `visible-aliases.test.ts` | ported, the man page cases | `visible_aliases.rs` checks canonical filenames, entry text, and the alias paragraph. The LM-595 and LM-672 witnesses keep commas between alias names and use semicolons between facts. |
 | `manpage-pages.test.ts` (visible alias paragraph) | ported | `manpage_pages.rs` checks the paragraph break between an alias and details. |
 | `manpage-pages.test.ts` (option-group additions) | ported, 4 of 4 | `manpage_pages.rs`: exclusive, one-required, required-together, and the stdin caveat. |
 | `option-requires.test.ts` | partly ported here | `option_requires.rs`: requirements are roff paragraphs after the option entries, in declaration order, and hidden members on either side suppress them. |
