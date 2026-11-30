@@ -5,10 +5,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use loomcli_core::{
-    CommandGraph, CommandNode, Error, OptionGroupKind, OptionNode, Polarity, WordPosition,
+    CommandGraph, CommandNode, Context, Error, OptionGroupKind, OptionNode, Polarity, WordPosition,
 };
 
-use super::judge;
+use super::completer::CompleterContext;
+use super::named::{self, Completers};
+use super::values;
 use crate::aliases::alias_spellings;
 
 /// Cobra's directive numbers. Filters are instructions to the shell instead of words to insert.
@@ -28,6 +30,17 @@ pub(super) struct Offer {
 pub(super) struct Offers {
     pub(super) offers: Vec<Offer>,
     pub(super) directive: u8,
+    pub(super) completer: Option<String>,
+}
+
+impl Offers {
+    pub(super) fn new(directive: u8, offers: Vec<Offer>) -> Self {
+        Self {
+            offers,
+            directive,
+            completer: None,
+        }
+    }
 }
 
 /// The marker Cobra's scripts read as help text rather than as a word.
@@ -254,22 +267,16 @@ fn offers_at(graph: &CommandGraph, position: &WordPosition) -> Result<Offers, Er
         } => {
             let mut children = child_offers(command, prefix);
             let Some(argument) = argument else {
-                return Ok(Offers {
-                    directive: FILES_OFF,
-                    offers: children,
-                });
+                return Ok(Offers::new(FILES_OFF, children));
             };
-            let values = judge::argument(graph, argument, typed, prefix)?;
+            let values = values::argument(graph, argument, typed, prefix)?;
             if filters_files(values.directive) && !children.is_empty() {
-                return Ok(Offers {
-                    directive: FILES_OFF,
-                    offers: children,
-                });
+                return Ok(Offers::new(FILES_OFF, children));
             }
             children.extend(values.offers);
             Offers {
-                directive: values.directive,
                 offers: children,
+                ..values
             }
         }
         WordPosition::Option {
@@ -279,9 +286,9 @@ fn offers_at(graph: &CommandGraph, position: &WordPosition) -> Result<Offers, Er
             counts,
             booleans,
             ..
-        } => Offers {
-            directive: FILES_OFF,
-            offers: option_offers(
+        } => Offers::new(
+            FILES_OFF,
+            option_offers(
                 graph,
                 command,
                 prefix,
@@ -291,28 +298,22 @@ fn offers_at(graph: &CommandGraph, position: &WordPosition) -> Result<Offers, Er
                     booleans,
                 },
             ),
-        },
+        ),
         WordPosition::Value {
             option,
             lead,
             prefix,
             ..
-        } => judge::option(option, lead, prefix)?,
+        } => values::option(option, lead, prefix)?,
         WordPosition::Argument {
             argument,
             prefix,
             typed,
             ..
-        } => judge::argument(graph, argument, typed, prefix)?,
-        WordPosition::Passthrough { .. } => Offers {
-            directive: SHELL_DEFAULT,
-            offers: Vec::new(),
-        },
+        } => values::argument(graph, argument, typed, prefix)?,
+        WordPosition::Passthrough { .. } => Offers::new(SHELL_DEFAULT, Vec::new()),
         // The word sits nowhere the grammar reads, so the answer reports an error.
-        _ => Offers {
-            directive: ERROR_DIRECTIVE,
-            offers: Vec::new(),
-        },
+        _ => Offers::new(ERROR_DIRECTIVE, Vec::new()),
     })
 }
 
@@ -346,7 +347,47 @@ fn line(offer: &Offer) -> String {
 ///
 /// A hint stored under an incompatible descriptor is an ordinary declaration failure.
 pub fn answer(graph: &CommandGraph, position: &WordPosition) -> Result<String, Error> {
-    let Offers { directive, offers } = offers_at(graph, position)?;
+    Ok(render(position, offers_at(graph, position)?))
+}
+
+/// Resolves the named part of the offers in the run before rendering the answer.
+pub(super) async fn answer_with(
+    run: &Context,
+    mut position: WordPosition,
+    completers: &Completers,
+) -> Result<String, Error> {
+    let mut offers = offers_at(&run.graph, &position)?;
+    if let Some(name) = offers.completer.take() {
+        let (lead, word, typed) = match &mut position {
+            WordPosition::Value {
+                lead,
+                prefix,
+                typed,
+                ..
+            } => (lead.as_str(), prefix, typed),
+            WordPosition::Argument { prefix, typed, .. }
+            | WordPosition::Command { prefix, typed, .. } => ("", prefix, typed),
+            _ => return Ok(render(&position, offers)),
+        };
+        let context = CompleterContext {
+            word: word.clone(),
+            typed: std::mem::take(typed),
+            host: Arc::clone(&run.host),
+            signal: run.signal.clone(),
+        };
+        if let Some(named) = named::offers(completers, &name, lead, context, run).await {
+            offers.offers.extend(named);
+        } else if offers.offers.is_empty() {
+            offers.directive = ERROR_DIRECTIVE;
+        }
+    }
+    Ok(render(&position, offers))
+}
+
+fn render(position: &WordPosition, answer: Offers) -> String {
+    let Offers {
+        directive, offers, ..
+    } = answer;
     let prefix = if filters_files(directive) {
         String::new()
     } else {
@@ -370,5 +411,5 @@ pub fn answer(graph: &CommandGraph, position: &WordPosition) -> Result<String, E
         }
         text.push_str(&line(offer));
     }
-    Ok(format!("{text}:{directive}\n"))
+    format!("{text}:{directive}\n")
 }

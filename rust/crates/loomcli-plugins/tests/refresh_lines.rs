@@ -48,7 +48,7 @@ const KINDS: &[Kind] = &[
         skipped: "Skipped the completion refresh: nothing is installed.",
         warning: "Completion was not refreshed after the update.",
         refresh: |ctx| Box::pin(refresh_completion(ctx)),
-        plugin: completion,
+        plugin: || completion().plugin(),
         install: &["completion", "install", "bash"],
     },
     Kind {

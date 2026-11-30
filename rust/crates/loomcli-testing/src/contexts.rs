@@ -56,7 +56,7 @@ fn node_at(graph: &CommandGraph, path: &[String], builder: &str) -> Arc<CommandN
 }
 
 /// The process a context runs on: the stated one, or a fresh mock no one reads.
-fn process_or_mock(process: Option<Arc<dyn ProcessHandle>>) -> Arc<dyn ProcessHandle> {
+pub(crate) fn process_or_mock(process: Option<Arc<dyn ProcessHandle>>) -> Arc<dyn ProcessHandle> {
     process.unwrap_or_else(|| mock_process(MockFields::new()) as Arc<dyn ProcessHandle>)
 }
 

@@ -4,6 +4,8 @@ use std::path::Path;
 
 use loomcli_core::{escape_control_characters, nowrap};
 
+pub(super) const COMPLETER_FAILED: &str = "A completer failed, so completion offered no values.";
+
 /// Every path, name, and answer a sentence repeats, escaped as a failure message quotes text.
 fn shown(text: &str) -> String {
     escape_control_characters(text)

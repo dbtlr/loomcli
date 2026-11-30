@@ -1,99 +1,88 @@
-//! What a value position offers from its schema or its value hint.
+//! The graph-build check that every Values hint names a registered completer.
 
-use loomcli_core::{ArgumentNode, CommandGraph, Error, OptionNode, TypedInputs, read_extension};
-
-use crate::closed_set::{Schema, closed_set};
-
-use super::answer::{
-    DIRECTORIES_ONLY, FILES_OFF, FILTER_EXTENSIONS, Offer, Offers, SHELL_DEFAULT, child_offers,
+use loomcli_core::{
+    CommandGraph, CommandNode, DeclarationError, DiagnosticParts, DiagnosticRule, Error,
+    OptionNode, diagnostic_rule, escape_control_characters, read_extension,
 };
+
 use super::extension::{
     COMPLETION_ARGUMENT, COMPLETION_INPUT, CompletionArgumentHint, CompletionInputHint,
 };
+use super::named::Completers;
 
-pub(super) fn option(option: &OptionNode, lead: &str, prefix: &str) -> Result<Offers, Error> {
-    if let Some(values) = closed_offers(option_schema(option), lead, prefix) {
-        return Ok(values);
+const UNKNOWN_COMPLETER: DiagnosticRule = diagnostic_rule(
+    "@loomcli/plugins/completion/unknown-completer",
+    "Completer not defined",
+    "A Values hint takes its values from the completer of that name. An unregistered name leaves the input with no values at Tab time and no run to say why, so the graph build reports it even on an input whose closed set wins at Tab time.",
+);
+
+/// Checks all hints at graph build, including on inputs whose schemas take precedence at Tab.
+pub(super) fn check_completers(graph: &CommandGraph, completers: &Completers) -> Result<(), Error> {
+    for option in &graph.globals {
+        check_option(option, None, completers)?;
     }
-    let hint = read_extension(option, &COMPLETION_INPUT)?.map(|hint| match hint {
-        CompletionInputHint::Files => CompletionArgumentHint::Files,
-        CompletionInputHint::Extensions(names) => CompletionArgumentHint::Extensions(names),
-        CompletionInputHint::Directories => CompletionArgumentHint::Directories,
-        CompletionInputHint::Nothing => CompletionArgumentHint::Nothing,
-    });
-    Ok(hinted_offers(hint, Vec::new))
+    check_command(&graph.root, completers)
 }
 
-pub(super) fn argument(
-    graph: &CommandGraph,
-    argument: &ArgumentNode,
-    typed: &TypedInputs,
-    prefix: &str,
-) -> Result<Offers, Error> {
-    if let Some(values) = closed_offers(argument.schema.as_ref(), "", prefix) {
-        return Ok(values);
+fn check_command(command: &CommandNode, completers: &Completers) -> Result<(), Error> {
+    for option in &command.options {
+        check_option(option, Some(command), completers)?;
     }
-    let hint = read_extension(argument, &COMPLETION_ARGUMENT)?;
-    let path = typed.arguments.get(&argument.name);
-    Ok(hinted_offers(hint, || {
-        reached_offers(graph, path.map_or(&[], Vec::as_slice), prefix)
-    }))
-}
-
-fn option_schema(option: &OptionNode) -> Option<&Schema> {
-    match option {
-        OptionNode::String(node) => node.schema.as_ref(),
-        OptionNode::Content(node) => node.schema.as_ref(),
-        OptionNode::Boolean(node) => node.schema.as_ref(),
-        OptionNode::Count(node) => node.schema.as_ref(),
-        _ => None,
-    }
-}
-
-fn closed_offers(schema: Option<&Schema>, lead: &str, prefix: &str) -> Option<Offers> {
-    let offers = closed_set(schema)?
-        .into_iter()
-        .filter(|value| !value.is_empty() && value.starts_with(prefix))
-        .map(|value| word(format!("{lead}{value}")))
-        .collect();
-    Some(Offers {
-        directive: FILES_OFF,
-        offers,
-    })
-}
-
-fn hinted_offers(
-    hint: Option<CompletionArgumentHint>,
-    commands: impl FnOnce() -> Vec<Offer>,
-) -> Offers {
-    let (directive, offers) = match hint {
-        None | Some(CompletionArgumentHint::Files) => (SHELL_DEFAULT, Vec::new()),
-        Some(CompletionArgumentHint::Extensions(names)) => {
-            (FILTER_EXTENSIONS, names.into_iter().map(word).collect())
+    for argument in &command.arguments {
+        if let Some(CompletionArgumentHint::Values(name)) =
+            read_extension(argument, &COMPLETION_ARGUMENT)?
+            && !completers.contains_key(&name)
+        {
+            return Err(missing_completer(
+                &name,
+                "Argument",
+                &argument.name,
+                Some(command),
+            ));
         }
-        Some(CompletionArgumentHint::Directories) => (DIRECTORIES_ONLY, Vec::new()),
-        Some(CompletionArgumentHint::Nothing) => (FILES_OFF, Vec::new()),
-        Some(CompletionArgumentHint::Commands) => (FILES_OFF, commands()),
+    }
+    for child in &command.children {
+        check_command(child, completers)?;
+    }
+    Ok(())
+}
+
+fn check_option(
+    option: &OptionNode,
+    command: Option<&CommandNode>,
+    completers: &Completers,
+) -> Result<(), Error> {
+    if let Some(CompletionInputHint::Values(name)) = read_extension(option, &COMPLETION_INPUT)?
+        && !completers.contains_key(&name)
+    {
+        return Err(missing_completer(&name, "Option", option.name(), command));
+    }
+    Ok(())
+}
+
+fn missing_completer(name: &str, kind: &str, input: &str, command: Option<&CommandNode>) -> Error {
+    let input = quoted(input);
+    let subject = match command {
+        None => format!("Global option {input}"),
+        Some(command) if command.path.is_empty() => format!("{kind} {input} of the root Command"),
+        Some(command) => format!(
+            "{kind} {input} of Command {}",
+            quoted(&command.path.join(" "))
+        ),
     };
-    Offers { directive, offers }
+    let name = quoted(name);
+    DeclarationError::new(
+        UNKNOWN_COMPLETER,
+        DiagnosticParts::new(format!(
+            "{subject} names completer {name}, which the completion plugin does not register."
+        ))
+        .correction(format!(
+            "Register a completer named {name} with completion().completer, or name one it registers."
+        )),
+    )
+    .into()
 }
 
-fn word(word: String) -> Offer {
-    Offer {
-        word,
-        description: None,
-    }
-}
-
-fn reached_offers(graph: &CommandGraph, path: &[String], prefix: &str) -> Vec<Offer> {
-    let mut reached = &graph.root;
-    for word in path {
-        let Some(child) = reached.children.iter().find(|child| {
-            child.name.as_deref() == Some(word.as_str()) || child.aliases.contains(word)
-        }) else {
-            return Vec::new();
-        };
-        reached = child;
-    }
-    child_offers(reached, prefix)
+fn quoted(text: &str) -> String {
+    format!("\"{}\"", escape_control_characters(text))
 }

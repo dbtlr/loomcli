@@ -417,6 +417,7 @@ Both hint types are `#[non_exhaustive]` enums. Each value selects one variant.
 | `Directories` | `{ "directories": true }` | Directory names |
 | `Nothing` | `{ "none": true }` | No words or file names for the input |
 | `Commands` (argument only) | `{ "commands": true }` | The listed children of the Command the argument's earlier words reach |
+| `Values(String)` | `{ "values": "task" }` | Values the named completer returns at Tab time |
 
 `CompletionInputHint::extensions(names)` and `CompletionArgumentHint::extensions(names)`
 each take `impl IntoIterator<Item = impl Into<String>>`. An extension list contains at least
@@ -458,6 +459,73 @@ so installing both plugins completes a Command path after `help`.
 The hint affects shell completion only. It leaves input validation and binding alone and is
 inert without the completion plugin. `inspect()` reports it as an ordinary extension value,
 and the manifest omits it. [Value hints reference](../../../docs/plugins/completion.md#value-hints)
+
+### Named completers
+
+With the `completion` feature, `loomcli_plugins::completion::completion()` returns a
+`Completion` settings builder. `completion().completer(name, handler)` registers a named completer. Calls
+for different names accumulate, and the last registration for a name supplies its handler.
+`Completion` converts into `AnyPlugin` for `Application::plugins`, and `.plugin()` builds
+the `Plugin` directly.
+An input refers to the function by name with `Values(name)` on either hint type. The graph
+stores the name as plain data, so a Command library needs only `completion-extension` to
+declare the hint.
+
+```rust
+use loomcli_core::{Application, Arg, Command, Opt};
+use loomcli_plugins::completion::{CompleterContext, CompletionValue, completion};
+use loomcli_plugins::completion::extension::{COMPLETION_ARGUMENT, CompletionArgumentHint};
+
+let show = Command::new("show")
+	.option("project", Opt::string())
+	.argument("id", Arg::string().extend([
+		COMPLETION_ARGUMENT.value(CompletionArgumentHint::Values("task".into())),
+	]))
+	.action(|_| async { Ok(()) });
+let completion = completion().completer("task", |ctx: CompleterContext| async move {
+	let project = ctx.typed.options.get("project").and_then(|words| words.first());
+	let value = match project.map(String::as_str) {
+		Some("cli") => CompletionValue::new("T-1").description("Fix the build."),
+		_ => CompletionValue::new("T-2"),
+	};
+	Ok([value])
+});
+let app = Application::new("tasks").plugins((completion,)).command(show);
+```
+
+A handler is `Fn(CompleterContext) -> Fut + Send + Sync + 'static`. `Fut` implements
+`Future<Output = Result<I, Error>> + Send + 'static`. `I` implements `IntoIterator`, and
+its item type implements `Into<CompletionValue>`. `String` and `&str` convert to values
+without descriptions. `CompletionValue::new(value)` takes text convertible to `String`.
+Its optional `.description(text)` sets the text displayed beside the value.
+The `#[non_exhaustive]` `CompleterContext` owns `word: String`, `typed: TypedInputs`,
+`host: Arc<Host>`, and `signal: RunSignal`. `word` is the position's prefix, so `--id=ab`
+gives `ab`. `typed` includes the previous words of the input being completed and of other
+inputs, as [locate](#locating-a-word) reports them. The host and signal belong to the run.
+
+Only `__complete` calls a named completer, for an option value or an argument, including
+an argument that shares its position with child Commands. A closed set in the input's
+schema takes precedence. The answer offers values starting with `word`, under the same
+exact-or-omitted rules as a closed set. Empty values are omitted before the lead is attached.
+Matching child Commands come first, followed by the raw completer values in iteration order.
+The answer offers a word once and ends with directive `4`, including when the handler returns
+an empty collection.
+
+A handler that returns `Err` supplies no values and emits the `warn` event
+`A completer failed, so completion offered no values.` with fields `completer` and `error`.
+When the answer has no matching child Commands, a failed completer yields
+directive `1`. When children match, the answer offers them with directive `4`. Run cancellation
+ends the wait and yields the same answer without a warning.
+
+A `Values` hint takes any nonempty name. An empty name raises
+`@loomcli/core/invalid-extension-value`. When the plugin is installed, a hint that names an
+unregistered completer raises `@loomcli/plugins/completion/unknown-completer` at graph build,
+even if the input has a closed set. The build reports the first undefined name. It checks
+global options, then the root Command's options and arguments, then each child Command's
+options and arguments in graph order. The sentence names the input and ends with
+`names completer "<name>", which the completion plugin does not register.`
+The correction reads `Register a completer named "<name>" with completion().completer, or name one it registers.`
+[Named completers reference](../../../docs/plugins/completion.md#named-completers)
 
 ### Input sources
 
@@ -1424,9 +1492,29 @@ options.
 The manifest writes both fields after `multiple` on string entries. Content, Boolean, and
 counted entries omit them in both projections. The graph's `schema` describes one word and
 its `default` keeps the declared array shape. `WordPosition::Value` reads each unfinished
-arity occurrence one word at a time. Its `typed` view flattens each retained occurrence's words
-in order, including the words already read for the open occurrence. An attached value on an
-arity spelling gives `WordPosition::None`.
+arity occurrence one word at a time. An attached value on an arity spelling gives
+`WordPosition::None`.
+
+### Locating a word
+
+Every `WordPosition` variant with a prefix carries `typed: TypedInputs`.
+`loomcli_core::TypedInputs` is a `#[non_exhaustive]` struct with `options` and `arguments`, each
+a `BTreeMap<String, Vec<String>>`. Both maps use the input's declared name as the key. The
+keys iterate in name order, and each list holds that input's words in the order the parser
+read them. The position reports the word being completed as `prefix`. The maps contain only
+earlier words, before validation, input sources, or defaults.
+
+- `options` includes global and local option words under their canonical names, including
+  words given by aliases and attached spellings. An own option that routing still holds
+  unbound uses its name on the reached Command. Booleans, counts, and implied values add no
+  words. A last-wins option retains only its latest completed occurrence. An arity option
+  flattens its retained occurrences and appends any words already read for an open
+  occurrence. The list length modulo the arity gives the index of the next word.
+- `arguments` uses the parser's positional slots. A variadic argument includes each of its
+  words so far. Arguments after a variadic depend on the end of a complete line and have no
+  entry in an unfinished invocation.
+
+[Graph inspection reference](../../../docs/core/graph-inspection.md#locating-a-word)
 
 ## 8. The plugin contract
 
@@ -1835,8 +1923,9 @@ extra, or changed file in install order, then in sorted path order. A link in pl
 skill folder counts as a difference. The assertion ignores sibling folders and any dot entry
 within a skill unless the skill supplies a file at that path.
 
-The context builders return the core type one author function receives. They use the hidden
-`__private::unit` seam and need no Application or run.
+The context builders return the type one author function receives. They use the hidden
+`__private::unit` seam, and `completer_context` the completion plugin's hidden `test_support`
+seam, and need no Application or run.
 
 | Builder | Values | Notes |
 | --- | --- | --- |
@@ -1845,6 +1934,7 @@ The context builders return the core type one author function receives. They use
 | `failure_hook_context(FailureHookValues::new(app, path))` | `.invoked_by(…)`, `.view(name, media_type)`, `.graph(graph)`, `.on_log`, `.received(reader)`, `.run(id)` | `run` defaults to the 32 zeroes of `log_event`. `command` is the graph's node at the path, or its root. `received` returns `None` unless the test supplies a reader. |
 | `provider_context(ProviderValues::new(globals))` | `.process`, `.graph`, `.provide(&provider, value)`, `.on_log` | `options` holds the globals' values |
 | `environment_context(EnvironmentValues::new())` | `.process(handle)`, `.on_log(hook)` | `cwd` and `env` come from the process handle. `warn` writes to its stderr. The test calls the hook with the context and receives its additions directly. |
+| `completer_context(CompleterValues::new())` | `.word(text)`, `.typed(TypedInputs)`, `.process(handle)` | With the testing crate's `completion` feature. The word and maps start empty. The host comes from the process handle. The test calls the completer with the context and receives its values directly. |
 | `view_context(ViewValues::new())` | `.columns(n)`, `.background(b)`, `.color()` | core's own measures; the test calls `View::render(&data, &ctx)` (or `DeclaredView::render`), or `render_head`, `render_row(&row, index, &ctx)`, and `render_tail(count, &ctx)` on a `RowView` or `DeclaredRowView`, each the view's own function with no registry read |
 
 A built context writes through core's output onto its process handle, by default a fresh mock no test reads, so a test that reads what the function wrote states a mock and reads its streams. Its host is captured from that handle, its log reaches the hooks `.on_log(hook)` attaches, in order, each event naming the graph's application (a failure hook context's stated one) at version `0.0.0` and the routed path, with no stderr in its destination and a hook's `Err` dropped, a handler registered on it is never called, its signal is cancelled only by `ctx.cancel()`, and `ctx.invoke` resolves cancelled with 130. An unstated graph is an Application named `app` whose root runs an action. `piped_content(bytes)` and `file_content(cwd, path)` build the `Content` a test gives a content input.
@@ -1887,7 +1977,7 @@ the corresponding member. A stated destination stream is shared through its `Arc
 | Feature | Module | Also enables |
 | --- | --- | --- |
 | `background`, `color`, `dotenv`, `interaction`, `plain`, `theme`, `verbose` | the plugin | |
-| `completion` | `completion` | `completion-extension`, `installation`, `dep:rustix` (Unix) |
+| `completion` | `completion` | `completion-extension`, `installation`, `dep:rustix` (Unix), `dep:tokio`, `tokio/macros` |
 | `config` | `config` | `config-extension`, `dep:unicode-general-category` |
 | `config-toml` | `config::toml` | `config`, `dep:toml` |
 | `config-yaml` | `config::yaml` | `config`, `dep:saphyr-parser` |

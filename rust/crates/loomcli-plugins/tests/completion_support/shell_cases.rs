@@ -25,6 +25,7 @@ pub fn run(shell: Shell) {
     }
     help(shell);
     installed(shell);
+    named_completer(shell);
     match shell {
         Shell::Bash | Shell::BashCompletion(_) => bash_literals(shell),
         Shell::Zsh => zsh_lists_files(),
@@ -440,6 +441,35 @@ fn installed_commands(test: &Sandbox, shell: Shell) {
     let mut session = test.open_installed(shell);
     assert!(!session.startup.contains('?'), "{}", session.startup);
     names(&session.complete("kit "), COMMANDS);
+}
+
+fn named_completer(shell: Shell) {
+    let test = Sandbox::new("kit").with_fixture("dynamic");
+    test.files(&["q-local.json", "task-1-local.json"]);
+    test.install(shell);
+    let mut session = test.open_installed(shell);
+    for line in ["kit task --id ", "kit task --id=", "kit task "] {
+        let result = session.complete(line);
+        names(&result, &["task-1", "task-2", "zeta"]);
+        for description in ["Fix the build.", "Write the docs."] {
+            assert!(result.listing.contains(description), "{line:?}: {result:?}");
+        }
+    }
+    names(
+        &session.complete("kit task --id=task-"),
+        &["task-1", "task-2"],
+    );
+    session.inserts("kit task --id=ze", "kit task --id=zeta");
+    let typed = "kit task --id task-1";
+    if cfg!(target_os = "linux") && shell.is_bash() {
+        let result = session.complete(typed);
+        assert_eq!(result.line, "kit task --id task-1 ", "{result:?}");
+    } else {
+        session.inserts(typed, typed);
+    }
+    let result = session.complete("kit task --id q");
+    assert_eq!(result.line.trim_end(), "kit task --id q", "{result:?}");
+    assert!(result.listed.is_empty(), "{result:?}");
 }
 
 fn bash_literals(shell: Shell) {

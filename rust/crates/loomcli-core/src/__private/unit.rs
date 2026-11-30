@@ -103,6 +103,12 @@ impl UnitRun {
         Arc::clone(&self.state.host)
     }
 
+    /// The signal the context reads, which starts live and has no process run to cancel it.
+    #[must_use]
+    pub fn signal(&self) -> RunSignal {
+        self.signal.clone()
+    }
+
     fn out<R>(&self, channel: Channel) -> Out<R> {
         Out {
             run: Arc::clone(&self.state),

@@ -80,9 +80,9 @@ fn notes() -> GroupApplication {
 loomcli_testing::assert_assembles(&notes());
 ```
 
-That application needs the features `background`, `color`, `completion`, `config-toml`, `dotenv`, `format`, `help`, `interaction`, `logging`, `manifest`, `manpage`, `mcp`, `self-update`, `service`, `skills`, `suggestions`, `theme`, `verbose`, and `version`. A plugin with settings returns a settings builder (`Help`, `Format`, `Version`, `Manifest`, `Mcp`) that converts into a plugin in the list. `.plugin()` converts it explicitly. A root with an action may declare arguments beside the Commands its plugins attach.
+That application needs the features `background`, `color`, `completion`, `config-toml`, `dotenv`, `format`, `help`, `interaction`, `logging`, `manifest`, `manpage`, `mcp`, `self-update`, `service`, `skills`, `suggestions`, `theme`, `verbose`, and `version`. A plugin with settings returns a settings builder (`Help`, `Format`, `Version`, `Manifest`, `Mcp`, `Completion`) that converts into a plugin in the list. `.plugin()` converts it explicitly. A root with an action may declare arguments beside the Commands its plugins attach.
 
-A plugin that defines extensions keeps their descriptors in its `extension` module behind a feature of its own (`help-extension`, `manifest-extension`, `mcp-extension`, `config-extension`), and a plugin that declares views keeps them in its `views` module (`help-views`, `version-views`, `format-views`). A crate that supplies values to a plugin's extensions, such as a plugin crate that adds help sections, turns on the extension feature alone, and the application that installs the plugin turns on the plugin.
+A plugin that defines extensions keeps their descriptors in its `extension` module behind a feature of its own (`help-extension`, `manifest-extension`, `mcp-extension`, `config-extension`, `completion-extension`, `skills-extension`), and a plugin that declares views keeps them in its `views` module (`help-views`, `version-views`, `format-views`). A crate that supplies values to a plugin's extensions, such as a plugin crate that adds help sections, turns on the extension feature alone, and the application that installs the plugin turns on the plugin.
 
 ## Help and version
 
@@ -225,8 +225,9 @@ Feature `mcp`; `mcp()`, with `.authorize(hook)`, `.max_body_bytes(limit)`, and `
 
 ### Completion
 
-Feature `completion`; `completion()`.
+Feature `completion`; `completion()`, which returns the `Completion` settings builder.
 
+- **Author:** an input declares a value hint through `completion::extension` (feature `completion-extension`): files, files with given extensions, directories, nothing, Commands for an argument, or `Values(name)` for values a named completer computes. `completion().completer(name, handler)` registers that completer, an async function of a `CompleterContext` (the word so far and the words already typed for each input) that returns the values to offer; a hint that names no registered completer is a build fault.
 - **Operator:** `app completion bash`, `zsh`, `fish`, `nu`, and `powershell` print a completion script. `app completion install` installs the script for the login shell and adds a startup line when the shell needs one. Nushell 0.117 and later load the installed script from the vendor autoload folder. `update` and `uninstall` keep the script current or remove it.
 - **How it works:** the Bash, Zsh, Fish, and PowerShell scripts are Cobra's, ported, and the Nushell script is Loom's own, speaking the same protocol. Each completion asks the application itself through the hidden `completion __complete -- <words>`, which reads the partial command line with the parser's own grammar, so a candidate never disagrees with the parser.
 

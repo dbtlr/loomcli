@@ -5,6 +5,8 @@
 //! stdout, stderr, and exit code, reading nothing from the real environment, terminal, clock, or
 //! home folder.
 
+#[cfg(feature = "completion")]
+mod completer;
 mod contexts;
 mod hook_values;
 pub mod key;
@@ -16,6 +18,8 @@ mod skills;
 
 pub use loomcli_core::__private::unit::MiddlewareProbe;
 
+#[cfg(feature = "completion")]
+pub use completer::{CompleterValues, completer_context};
 pub use contexts::{
     ActionValues, EnvironmentValues, FailureHookValues, MiddlewareValues, ProviderValues,
     ViewValues, action_context, environment_context, failure_hook_context, file_content,
