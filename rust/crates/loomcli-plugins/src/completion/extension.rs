@@ -3,7 +3,7 @@
 use loomcli_core::{ArgumentTarget, Extension, Issue, OptionTarget};
 use serde::{Deserialize, Serialize};
 
-/// One static value hint on an option. A closed set in its schema takes precedence.
+/// One value hint on an option. A closed set in its schema takes precedence.
 ///
 /// The Commands hint requires the words of an argument.
 ///
@@ -11,6 +11,20 @@ use serde::{Deserialize, Serialize};
 /// use loomcli_plugins::completion::extension::{COMPLETION_INPUT, CompletionArgumentHint};
 ///
 /// COMPLETION_INPUT.value(CompletionArgumentHint::Commands);
+/// ```
+///
+/// A named completer takes a string and occupies the whole hint.
+///
+/// ```compile_fail
+/// use loomcli_plugins::completion::extension::CompletionInputHint;
+///
+/// CompletionInputHint::Values(3);
+/// ```
+///
+/// ```compile_fail
+/// use loomcli_plugins::completion::extension::CompletionInputHint;
+///
+/// CompletionInputHint::Values { files: true, values: "task".into() };
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -27,6 +41,8 @@ pub enum CompletionInputHint {
     /// Offer no words or file names for this value.
     #[serde(rename = "none", with = "enabled")]
     Nothing,
+    /// Offer values from the completer registered under this name.
+    Values(String),
 }
 
 impl CompletionInputHint {
@@ -37,7 +53,13 @@ impl CompletionInputHint {
     }
 }
 
-/// One static value hint on an argument. A closed set in its schema takes precedence.
+/// One value hint on an argument. A closed set in its schema takes precedence.
+///
+/// ```compile_fail
+/// use loomcli_plugins::completion::extension::CompletionArgumentHint;
+///
+/// CompletionArgumentHint::Values(vec!["task".to_owned()]);
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
@@ -56,6 +78,8 @@ pub enum CompletionArgumentHint {
     /// Offer the listed children reached from the root by the argument's earlier words.
     #[serde(with = "enabled")]
     Commands,
+    /// Offer values from the completer registered under this name.
+    Values(String),
 }
 
 impl CompletionArgumentHint {
@@ -70,6 +94,7 @@ impl CompletionArgumentHint {
 pub const COMPLETION_INPUT: Extension<OptionTarget, CompletionInputHint> =
     Extension::new("@loomcli/plugins/completion/input").check(|hint| match hint {
         CompletionInputHint::Extensions(names) => check_extensions(names),
+        CompletionInputHint::Values(name) => check_name(name),
         _ => Ok(()),
     });
 
@@ -77,8 +102,16 @@ pub const COMPLETION_INPUT: Extension<OptionTarget, CompletionInputHint> =
 pub const COMPLETION_ARGUMENT: Extension<ArgumentTarget, CompletionArgumentHint> =
     Extension::new("@loomcli/plugins/completion/argument").check(|hint| match hint {
         CompletionArgumentHint::Extensions(names) => check_extensions(names),
+        CompletionArgumentHint::Values(name) => check_name(name),
         _ => Ok(()),
     });
+
+fn check_name(name: &str) -> Result<(), Vec<Issue>> {
+    if name.is_empty() {
+        return Err(vec![Issue::new("Supply a nonempty completer name.")]);
+    }
+    Ok(())
+}
 
 fn check_extensions(names: &[String]) -> Result<(), Vec<Issue>> {
     if names.is_empty() {

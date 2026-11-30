@@ -18,11 +18,15 @@ pub mod extension;
 #[cfg(feature = "completion")]
 mod answer;
 #[cfg(feature = "completion")]
+mod completer;
+#[cfg(feature = "completion")]
 mod install;
 #[cfg(feature = "completion")]
 mod judge;
 #[cfg(feature = "completion")]
 mod messages;
+#[cfg(feature = "completion")]
+mod named;
 #[cfg(feature = "completion")]
 mod paths;
 #[cfg(feature = "completion")]
@@ -41,16 +45,22 @@ mod startup;
 mod uninstall;
 #[cfg(feature = "completion")]
 mod update;
+#[cfg(feature = "completion")]
+mod values;
 
 #[cfg(feature = "completion")]
-pub use plugin::{RefreshContext, completion, refresh_completion};
+pub use completer::{CompleterContext, CompletionValue};
+#[cfg(feature = "completion")]
+pub use plugin::{Completion, RefreshContext, completion, refresh_completion};
 
-/// The plugin's parts for the crate's integration tests, which cannot reach a private module. Not
-/// part of any contract.
+/// The plugin's parts for the crate's integration tests, which cannot reach a private module, and
+/// the seam `loomcli-testing`'s `completer_context` builds on. Hidden, and not part of the plugin's
+/// own contract: authors reach these parts through `loomcli-testing`.
 #[cfg(feature = "completion")]
 #[doc(hidden)]
 pub mod test_support {
     pub use super::answer::answer;
+    pub use super::completer::completer_context;
     pub use super::scripts::{
         bash_script, fish_script, nu_script, powershell_script, zsh_installed_script, zsh_script,
     };

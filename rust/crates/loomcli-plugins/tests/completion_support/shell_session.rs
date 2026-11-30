@@ -150,10 +150,10 @@ pub fn fixture(name: &str) -> ExitCode {
 }
 
 fn run_fixture(name: &str) -> ExitCode {
-    if name == "app" {
-        help_kit().main()
-    } else {
-        kit_named(name).main()
+    match name {
+        "app" => help_kit().main(),
+        "dynamic" => crate::dynamic::kit().main(),
+        _ => kit_named(name).main(),
     }
 }
 
@@ -163,6 +163,7 @@ pub struct Sandbox {
     pub cwd: PathBuf,
     bin: PathBuf,
     name: String,
+    fixture: Option<&'static str>,
     pub before: Vec<String>,
     pub callback: Option<&'static str>,
     pub default_zsh_fpath: Option<OsString>,
@@ -185,10 +186,16 @@ impl Sandbox {
             cwd,
             bin,
             name: name.into(),
+            fixture: None,
             before: Vec::new(),
             callback: None,
             default_zsh_fpath: None,
         }
+    }
+
+    pub fn with_fixture(mut self, fixture: &'static str) -> Self {
+        self.fixture = Some(fixture);
+        self
     }
 
     pub fn files(&self, paths: &[&str]) {
@@ -236,7 +243,10 @@ impl Sandbox {
             .env("XDG_DATA_HOME", self.home.join(".local/share"))
             .env("XDG_STATE_HOME", self.home.join(".local/state"))
             .env("ZDOTDIR", &self.home)
-            .env("LOOM_COMPLETION_FIXTURE", &self.name)
+            .env(
+                "LOOM_COMPLETION_FIXTURE",
+                self.fixture.unwrap_or(&self.name),
+            )
             .env("LOOM_COMPLETION_TRACE", self.root.path.join("requests"));
         if let Some(callback) = self.callback {
             command.env("LOOM_COMPLETION_ANSWER", callback);

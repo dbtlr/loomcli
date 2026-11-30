@@ -1,10 +1,14 @@
-use std::sync::Arc;
+use std::{future::Future, sync::Arc};
 
 use loomcli_core::{
-    Arg, Command, Context, Error, Issue, Plugin, ValidationContext, Validator, View, locate,
+    AnyPlugin, Arg, Command, Context, Error, Issue, Plugin, ValidationContext, Validator, View,
+    locate,
 };
 
-use super::answer::answer;
+use super::answer::answer_with;
+use super::completer::{CompleterContext, CompletionValue};
+use super::judge::check_completers;
+use super::named::Completers;
 use super::run::ChildRun;
 use super::scripts::{bash_script, fish_script, nu_script, powershell_script, zsh_script};
 use super::shells::{SHELL_NAMES, Shell};
@@ -102,16 +106,21 @@ fn shell_argument(context: &Context) -> Result<Option<Shell>, Error> {
 
 /// The hidden Command the scripts call. The words arrive after a bare `--`, so the parser never
 /// reads one of them as an option.
-fn answer_command() -> Command<loomcli_core::NoInputs, loomcli_core::NoResult, loomcli_core::Done> {
+fn answer_command(
+    completers: Arc<Completers>,
+) -> Command<loomcli_core::NoInputs, loomcli_core::NoResult, loomcli_core::Done> {
     Command::new("__complete")
         .passthrough(loomcli_core::Passthrough::new())
         .description("Answer a completion script.")
         .hidden()
-        .action(|context: Context| async move {
-            let words: Vec<&str> = context.passthrough.iter().map(String::as_str).collect();
-            let position = locate(&context.graph, &words);
-            let text = answer(&context.graph, &position)?;
-            context.out.render(&text, &exact_text()).await
+        .action(move |context: Context| {
+            let completers = Arc::clone(&completers);
+            async move {
+                let words: Vec<&str> = context.passthrough.iter().map(String::as_str).collect();
+                let position = locate(&context.graph, &words);
+                let text = answer_with(&context, position, &completers).await?;
+                context.out.render(&text, &exact_text()).await
+            }
         })
 }
 
@@ -160,24 +169,107 @@ fn uninstall_command() -> Command<loomcli_core::NoInputs, loomcli_core::NoResult
         })
 }
 
-/// A plugin that prints Bash, Zsh, Fish, Nushell, and PowerShell completion scripts, installs them
-/// into the operator's shell on Linux and macOS, and answers them. Registers its value-hint
-/// descriptors.
-pub fn completion() -> Plugin {
-    let group = Command::new("completion")
-        .description("Print or install a shell completion script.")
-        .command(shell_command("bash", "Bash", bash_script))
-        .command(shell_command("zsh", "Zsh", zsh_script))
-        .command(shell_command("fish", "Fish", fish_script))
-        .command(shell_command("nu", "Nushell", nu_script))
-        .command(shell_command("powershell", "PowerShell", powershell_script))
-        .command(install_command())
-        .command(update_command())
-        .command(uninstall_command())
-        .command(answer_command());
-    Plugin::new(format!("{PACKAGE_NAME}/completion"))
-        .commands([group])
-        .extensions((COMPLETION_INPUT, COMPLETION_ARGUMENT))
+/// The completion plugin's settings builder.
+#[must_use]
+pub struct Completion {
+    completers: Completers,
+}
+
+/// The plugin that prints, installs, and answers shell completion scripts. Starts with no named
+/// completers and registers both completion value-hint descriptors when installed.
+pub fn completion() -> Completion {
+    Completion {
+        completers: Completers::new(),
+    }
+}
+
+impl Completion {
+    /// Registers the handler an input names with a `Values` hint. Registration replaces any
+    /// handler already registered under this name.
+    ///
+    /// ```
+    /// use loomcli_plugins::completion::completion;
+    ///
+    /// let _plugin = completion().completer("tasks", |ctx| async move {
+    ///     let mut words = ctx.typed.options.get("project").cloned().unwrap_or_default();
+    ///     words.extend(ctx.typed.arguments.get("ref").into_iter().flatten().cloned());
+    ///     words.push(ctx.word);
+    ///     Ok(words)
+    /// });
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use loomcli_plugins::completion::completion;
+    ///
+    /// completion().completer("tasks", "task-1");
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use loomcli_plugins::completion::completion;
+    ///
+    /// completion().completer("tasks", |_| async { Ok([1, 2]) });
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use loomcli_plugins::completion::completion;
+    ///
+    /// struct TaskValue { text: &'static str }
+    /// completion().completer("tasks", |_| async { Ok([TaskValue { text: "task-1" }]) });
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use loomcli_plugins::completion::completion;
+    ///
+    /// completion().completer("tasks", |_| async { Ok("task-1") });
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use loomcli_plugins::completion::completion;
+    ///
+    /// completion().completer("tasks", |word: String| async move { Ok([word]) });
+    /// ```
+    pub fn completer<F, Fut, I>(mut self, name: impl Into<String>, handler: F) -> Self
+    where
+        F: Fn(CompleterContext) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<I, Error>> + Send + 'static,
+        I: IntoIterator,
+        I::Item: Into<CompletionValue>,
+    {
+        self.completers.insert(
+            name.into(),
+            Box::new(move |context| {
+                let answer = handler(context);
+                Box::pin(async move { Ok(answer.await?.into_iter().map(Into::into).collect()) })
+            }),
+        );
+        self
+    }
+
+    /// Builds the plugin with these settings.
+    pub fn plugin(self) -> Plugin {
+        let completers = Arc::new(self.completers);
+        let group = Command::new("completion")
+            .description("Print or install a shell completion script.")
+            .command(shell_command("bash", "Bash", bash_script))
+            .command(shell_command("zsh", "Zsh", zsh_script))
+            .command(shell_command("fish", "Fish", fish_script))
+            .command(shell_command("nu", "Nushell", nu_script))
+            .command(shell_command("powershell", "PowerShell", powershell_script))
+            .command(install_command())
+            .command(update_command())
+            .command(uninstall_command())
+            .command(answer_command(Arc::clone(&completers)));
+        Plugin::new(format!("{PACKAGE_NAME}/completion"))
+            .commands([group])
+            .extensions((COMPLETION_INPUT, COMPLETION_ARGUMENT))
+            .on_graph_built(move |graph| check_completers(graph, &completers))
+    }
+}
+
+impl From<Completion> for AnyPlugin {
+    fn from(settings: Completion) -> Self {
+        settings.plugin().into()
+    }
 }
 
 #[cfg(test)]

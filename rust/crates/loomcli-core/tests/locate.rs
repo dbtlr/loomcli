@@ -38,11 +38,33 @@ fn kit() -> App {
     // A parent with an action and children that declares the root's -a under its own name.
     let mid = Command::new("mid")
         .option("any", Opt::boolean().short('a'))
+        .option("project", Opt::string().aliases(["proj"]))
+        .option("task", Opt::string())
+        .option("json", Opt::boolean())
         .command(Command::new("leaf").action(report))
         .action(report);
     let cache = Command::new("cache")
         .command(Command::new("clear").action(report))
         .command(Command::new("list").alias("l").action(report));
+    let typed = Command::new("typed")
+        .hidden()
+        .option(
+            "tag",
+            Opt::string().aliases(["label"]).multiple().short('t'),
+        )
+        .option("point", Opt::string().arity(2).multiple().short('p'))
+        .option("backup", Opt::string().implied("simple").short('b'))
+        .option("many", Opt::string().implied("all").multiple())
+        .option("verbose", Opt::count().short('v'))
+        .option("sort", Opt::boolean().short('s'))
+        .argument("first", Arg::string())
+        .argument("rest", Arg::string().variadic())
+        .action(report);
+    let pass = Command::new("pass")
+        .hidden()
+        .option("mode", Opt::string())
+        .passthrough(loomcli_core::Passthrough::new())
+        .action(report);
     Application::new("kit")
         .global_option("file", Opt::string().short('f'))
         .global_option("color", Opt::boolean().polarity(Polarity::Both))
@@ -51,18 +73,20 @@ fn kit() -> App {
         .command(keys)
         .command(paths)
         .command(debug)
+        .command(typed)
+        .command(pass)
         .command(cache)
         .command(mid)
         .action(report)
 }
 
-/// How a reduced position keeps the Booleans the earlier words gave: only the `booleans` mode
-/// keeps them, and every mode drops the counts.
+/// Additional facts the reference fixture includes in its reduced position.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Own,
     Booleans,
     Counts,
+    Typed,
 }
 
 /// One position with every node reduced to its path or name.
@@ -151,6 +175,20 @@ fn reduce(graph: &CommandGraph, position: &WordPosition, mode: Mode) -> Value {
     reduced.insert("kind".into(), json!(kind));
     reduced.insert("command".into(), json!(command.path));
     reduced.insert("own".into(), json!(own));
+    if mode == Mode::Typed {
+        let typed = match position {
+            WordPosition::Command { typed, .. }
+            | WordPosition::Option { typed, .. }
+            | WordPosition::Value { typed, .. }
+            | WordPosition::Argument { typed, .. }
+            | WordPosition::Passthrough { typed, .. } => typed,
+            _ => return Value::Object(reduced),
+        };
+        reduced.insert(
+            "typed".into(),
+            json!({"arguments": typed.arguments, "options": typed.options}),
+        );
+    }
     Value::Object(reduced)
 }
 
@@ -771,4 +809,177 @@ fn reported_spelling_names_each_option_by_the_spelling_a_problem_names_it_by() {
             "verbose": "--verbose",
         })
     );
+}
+
+fn assert_typed(cases: &[(&[&str], Value, Value, Value)]) {
+    let words = cases.iter().map(|(words, ..)| *words).collect::<Vec<_>>();
+    let positions = locate_all_in(&kit(), &words, Mode::Typed);
+    for ((words, position, options, arguments), actual) in cases.iter().zip(positions) {
+        let mut expected = position.clone();
+        expected["typed"] = json!({ "options": options, "arguments": arguments });
+        assert_eq!(actual, expected, "{words:?}");
+    }
+}
+
+fn argument_at(argument: &str) -> Value {
+    json!({ "kind": "argument", "command": ["typed"], "argument": argument, "own": true, "prefix": "" })
+}
+
+#[test]
+fn locate_reports_raw_option_words_by_declared_name() {
+    assert_typed(&[
+        (
+            &[
+                "typed", "--tag", "a", "--tag=b", "-tc", "-st", "d", "--label", "e", "",
+            ],
+            argument_at("first"),
+            json!({"tag": ["a", "b", "c", "d", "e"]}),
+            json!({}),
+        ),
+        (
+            &["typed", "-p", "1", "2", "--point", "3", "4", ""],
+            argument_at("first"),
+            json!({"point": ["1", "2", "3", "4"]}),
+            json!({}),
+        ),
+        (
+            &["typed", "--backup", ""],
+            argument_at("first"),
+            json!({}),
+            json!({}),
+        ),
+        (
+            &["typed", "--backup=v", ""],
+            argument_at("first"),
+            json!({"backup": ["v"]}),
+            json!({}),
+        ),
+        (
+            &["typed", "--many", "--many=a", ""],
+            argument_at("first"),
+            json!({"many": ["a"]}),
+            json!({}),
+        ),
+        (
+            &["typed", "-vs", "-vv", ""],
+            argument_at("first"),
+            json!({}),
+            json!({}),
+        ),
+        (
+            &["--file", "f.txt", "typed", "--tag", "a", "--tag", ""],
+            awaiting(&["typed"], "tag", ""),
+            json!({"file": ["f.txt"], "tag": ["a"]}),
+            json!({}),
+        ),
+        (
+            &["-ff.txt", ""],
+            command(&[], ""),
+            json!({"file": ["f.txt"]}),
+            json!({}),
+        ),
+    ]);
+}
+
+#[test]
+fn locate_reports_raw_argument_words_by_slot() {
+    assert_typed(&[
+        (
+            &["typed", "x", ""],
+            argument_at("rest"),
+            json!({}),
+            json!({"first": ["x"]}),
+        ),
+        (
+            &["typed", "x", "y", "z", "--tag", "t", "w", ""],
+            argument_at("rest"),
+            json!({"tag": ["t"]}),
+            json!({"first": ["x"], "rest": ["y", "z", "w"]}),
+        ),
+        (
+            &["typed", "x", "--", "y", ""],
+            argument_at("rest"),
+            json!({}),
+            json!({"first": ["x"], "rest": ["y"]}),
+        ),
+        (&["typed", ""], argument_at("first"), json!({}), json!({})),
+    ]);
+}
+
+#[test]
+fn locate_reports_no_typed_words_without_a_position() {
+    assert_eq!(
+        locate_all_in(
+            &kit(),
+            &[&["typed", "--bogus", ""], &["typed", "--tag", "--x"]],
+            Mode::Typed
+        ),
+        [none(), none()],
+    );
+}
+
+#[test]
+fn locate_reports_typed_words_at_option_and_passthrough_positions() {
+    assert_typed(&[
+        (
+            &["typed", "--tag", "a", "--"],
+            option(&["typed"], "--", &["tag"]),
+            json!({"tag": ["a"]}),
+            json!({}),
+        ),
+        (
+            &["pass", "--mode", "m", "--", "x", ""],
+            json!({"kind": "passthrough", "command": ["pass"], "own": true, "prefix": ""}),
+            json!({"mode": ["m"]}),
+            json!({}),
+        ),
+    ]);
+}
+
+#[test]
+fn locate_reports_held_options_under_the_reached_commands_names() {
+    assert_typed(&[
+        (
+            &["mid", "--project", "foo", "--json", "--"],
+            option(&["mid"], "--", &["project", "json"]),
+            json!({"project": ["foo"]}),
+            json!({}),
+        ),
+        (
+            &["mid", "--proj=foo", "--task", ""],
+            awaiting(&["mid"], "task", ""),
+            json!({"project": ["foo"]}),
+            json!({}),
+        ),
+        (
+            &["mid", "--project", "foo", ""],
+            command(&["mid"], ""),
+            json!({"project": ["foo"]}),
+            json!({}),
+        ),
+    ]);
+}
+
+#[test]
+fn locate_reports_words_of_an_open_arity_occurrence_after_completed_ones() {
+    assert_typed(&[
+        (
+            &["typed", "-p", "1", ""],
+            awaiting(&["typed"], "point", ""),
+            json!({"point": ["1"]}),
+            json!({}),
+        ),
+        (
+            &["typed", "-p", "1", "2", "--point", "3", ""],
+            awaiting(&["typed"], "point", ""),
+            json!({"point": ["1", "2", "3"]}),
+            json!({}),
+        ),
+        (
+            &["typed", "-p", ""],
+            awaiting(&["typed"], "point", ""),
+            json!({}),
+            json!({}),
+        ),
+    ]);
 }

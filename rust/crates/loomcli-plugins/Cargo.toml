@@ -39,7 +39,7 @@ default = []
 # Plugins.
 background = []
 color = []
-completion = ["completion-extension", "installation", "dep:rustix"]
+completion = ["completion-extension", "installation", "dep:rustix", "dep:tokio", "tokio/macros"]
 # The configuration plugin reads JSON. Each reader feature adds one optional parser.
 config = ["config-extension", "dep:unicode-general-category"]
 config-toml = ["config", "dep:toml"]

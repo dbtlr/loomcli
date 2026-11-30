@@ -642,7 +642,10 @@ An opener reads settings from global options through `context.globals::<G>()` ra
 - The mock sets its configuration ceiling to its working directory. To let the project walk reach
   a parent inside the test's workspace, set `MockFields::ceiling(path)`.
 - `action_context`, `middleware_context`, `failure_hook_context`, `provider_context`,
-  `environment_context`, and `view_context` build the context one function receives.
+  `environment_context`, and `view_context` build the context one function receives;
+  `completer_context` (feature `completion`) builds a named completer's.
+- `assert_skills_match(&app, directory, skills).await` (feature `skills`) panics at the first file that
+  differs between a committed copy of the application's skills and a fresh install.
 - `log_event`, `log_destination`, and `progress_event` build values with fixed defaults for testing
   a log hook or a progress observer.
 

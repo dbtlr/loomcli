@@ -8,6 +8,9 @@ mod cases;
 #[cfg(unix)]
 mod completion_support;
 #[cfg(unix)]
+#[path = "completion_support/dynamic.rs"]
+mod dynamic;
+#[cfg(unix)]
 #[path = "completion_support/nu_cases.rs"]
 mod nu_cases;
 #[cfg(unix)]
