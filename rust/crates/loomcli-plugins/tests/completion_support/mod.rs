@@ -13,6 +13,9 @@ use loomcli_core::{
     Outcome, Polarity, ProcessHandle, RunOptions, ValidationContext, Validator,
 };
 use loomcli_plugins::completion::completion;
+use loomcli_plugins::completion::extension::{
+    COMPLETION_ARGUMENT, COMPLETION_INPUT, CompletionArgumentHint, CompletionInputHint,
+};
 use loomcli_testing::{MockFields, mock_process};
 use serde_json::{Value, json};
 
@@ -66,6 +69,10 @@ pub fn modes() -> Vec<String> {
 /// The reference's completion fixture application `kit`, with `--help` declared by hand because
 /// the help plugin is not part of this feature set.
 pub fn kit() -> Application<NoInputs, NoResult, Group> {
+    kit_named("kit")
+}
+
+pub fn kit_named(name: &str) -> Application<NoInputs, NoResult, Group> {
     let paths = Command::new("paths")
         .passthrough(loomcli_core::Passthrough::new())
         .description("Walk\tall paths.")
@@ -131,6 +138,14 @@ pub fn kit() -> Application<NoInputs, NoResult, Group> {
                 .action(nothing),
         )
         .command(
+            Command::new("words")
+                .argument(
+                    "value",
+                    Arg::string().validate(shaped(["true", "false", "null", "tree"])),
+                )
+                .action(nothing),
+        )
+        .command(
             Command::new("colon")
                 .description("One: two \\ three.")
                 .action(nothing),
@@ -180,7 +195,29 @@ pub fn kit() -> Application<NoInputs, NoResult, Group> {
                 .description("Depth.")
                 .command(Command::new("max").description("Max.").action(nothing)),
         );
-    Application::new("kit")
+    let input = |letter, hint| {
+        Opt::string()
+            .short(letter)
+            .extend([COMPLETION_INPUT.value(hint)])
+    };
+    let scan = Command::new("scan")
+        .hidden()
+        .option(
+            "config",
+            input('c', CompletionInputHint::extensions(["json"])),
+        )
+        .option("into", input('i', CompletionInputHint::Directories))
+        .option("path", Opt::string().short('p'))
+        .option("data", input('d', CompletionInputHint::Files))
+        .option("label", input('l', CompletionInputHint::Nothing))
+        .option("verbose", Opt::count().short('v'))
+        .argument(
+            "table",
+            Arg::string()
+                .extend([COMPLETION_ARGUMENT.value(CompletionArgumentHint::extensions(["csv"]))]),
+        )
+        .action(nothing);
+    Application::new(name)
         .description("Completion fixture.")
         .plugins((completion(),))
         .global_option("file", Opt::string().description("The document."))
@@ -208,6 +245,36 @@ pub fn kit() -> Application<NoInputs, NoResult, Group> {
         .command(quotes)
         .command(backups)
         .command(stats)
+        .command(scan)
+}
+
+#[cfg(feature = "help")]
+pub fn help_kit() -> Application<NoInputs, NoResult, Group> {
+    use loomcli_plugins::help::help;
+
+    Application::new("app")
+        .plugins((help().command(true), completion()))
+        .command(
+            Command::new("task")
+                .description("Work with tasks.")
+                .command(
+                    Command::new("show")
+                        .description("Show a task.")
+                        .action(nothing),
+                )
+                .command(
+                    Command::new("shelve")
+                        .description("Shelve a task.")
+                        .action(nothing),
+                )
+                .command(Command::new("shred").hidden().action(nothing)),
+        )
+        .command(
+            Command::new("team")
+                .description("Work with teams.")
+                .action(nothing),
+        )
+        .command(Command::new("tidy").hidden().action(nothing))
 }
 
 /// What a run on the mock process left.
@@ -269,13 +336,17 @@ pub struct TempDir {
 
 impl TempDir {
     pub fn new(prefix: &str) -> Self {
+        Self::under(&std::env::temp_dir(), prefix)
+    }
+
+    pub fn under(parent: &std::path::Path, prefix: &str) -> Self {
         use std::sync::atomic::{AtomicU64, Ordering};
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!(
+        let path = parent.join(format!(
             "{prefix}-{}-{}-{nanos}",
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::Relaxed)
@@ -291,7 +362,10 @@ pub fn chmod_tree(path: &std::path::Path) {
     let Ok(metadata) = std::fs::symlink_metadata(path) else {
         return;
     };
-    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+    if metadata.file_type().is_symlink() {
+        return;
+    }
+    if !metadata.is_dir() {
         let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644));
         return;
     }

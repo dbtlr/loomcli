@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use loomcli_core::Env;
 
 use super::children::resolve;
+use crate::shell_quoting::fish_quoted;
 
 /// The folder `man` searches, the parent of the pages' `man1`, and the line that adds it.
 pub(super) struct Advice {
@@ -64,11 +65,6 @@ fn double_quoted(folder: &str) -> String {
         quoted.push(character);
     }
     quoted
-}
-
-/// The folder as a Fish single-quoted string, which reads `\\` and `\'` as escapes.
-fn fish_quoted(folder: &str) -> String {
-    format!("'{}'", folder.replace('\\', "\\\\").replace('\'', "\\'"))
 }
 
 /// Whether the login shell is Fish: the last segment of `SHELL`, after the last `/` or `\`.

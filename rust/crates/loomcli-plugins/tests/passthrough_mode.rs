@@ -117,7 +117,10 @@ fn completion_after_the_delimiter_offers_argument_values() {
         .action(|_: Context| async { Ok(()) })
         .inspect()
         .unwrap();
-    assert_eq!(answer(&graph, &locate(&graph, &["--", "a"])), "alpha\n:4\n");
+    assert_eq!(
+        answer(&graph, &locate(&graph, &["--", "a"])).unwrap(),
+        "alpha\n:4\n"
+    );
 }
 
 #[test]
@@ -188,7 +191,11 @@ fn completion_can_offer_a_child_and_the_first_argument() {
         (&closed, &["n"][..], "notes\n:4\n"),
         (&closed, &["x"][..], ":4\n"),
     ] {
-        assert_eq!(answer(graph, &locate(graph, words)), expected, "{words:?}");
+        assert_eq!(
+            answer(graph, &locate(graph, words)).unwrap(),
+            expected,
+            "{words:?}"
+        );
     }
 }
 

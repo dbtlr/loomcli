@@ -2,7 +2,7 @@
 //! `fish_completions.go`, and `powershell_completions.go` (Copyright 2013-2023 The Cobra Authors,
 //! Apache License, Version 2.0; see `licenses/`). Each lives in `templates/` as the reference's
 //! script text with the parts derived from the application name left as placeholders, so the
-//! script is the reference's character for character.
+//! script matches the reference at `v0.20.0` character for character.
 //!
 //! The changes from Cobra, which the templates carry and `licenses/NOTICE` states:
 //!
@@ -16,7 +16,7 @@
 //! - Each shell removes quoting from a word without evaluating it, and an unclosed quote under the
 //!   cursor offers nothing without a call.
 
-use super::name::{fish_quoted, identifier, posix_quoted, powershell_quoted};
+use crate::shell_quoting::{fish_quoted, identifier, posix_quoted, powershell_quoted};
 
 const BASH: &str = include_str!("templates/bash.sh");
 const ZSH: &str = include_str!("templates/zsh.zsh");

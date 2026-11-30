@@ -26,7 +26,7 @@ mod change_events;
 mod closed_set;
 #[cfg(feature = "color")]
 pub mod color;
-#[cfg(feature = "completion")]
+#[cfg(any(feature = "completion", feature = "completion-extension"))]
 pub mod completion;
 #[cfg(any(feature = "config", feature = "config-extension"))]
 pub mod config;
@@ -116,6 +116,10 @@ pub mod rule;
 pub mod self_update;
 #[cfg(feature = "service")]
 pub mod service;
+#[cfg(any(feature = "completion", feature = "manpage"))]
+// The man page uses only `fish_quoted`; the other quoting forms serve the completion scripts.
+#[cfg_attr(not(feature = "completion"), allow(dead_code))]
+mod shell_quoting;
 #[cfg(feature = "skills")]
 pub mod skills;
 #[cfg(feature = "step")]

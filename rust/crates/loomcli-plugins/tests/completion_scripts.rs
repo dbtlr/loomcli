@@ -1,8 +1,7 @@
 //! Ports the scripts suite of `completion.test.ts`: each script read as text, the installed Zsh
 //! file against the printed one, the printed bytes against the conformance corpus, and every script
-//! sourced by the real shell that is installed, for every portable name, to prove that sourcing
-//! runs nothing. The pseudo-terminal suites of `completion-shells.test.ts` are not ported (see the
-//! test map).
+//! sourced by its shell for every portable name, to prove that sourcing runs nothing.
+//! `completion_shells.rs` drives the scripts with Tab in each shell.
 
 #![cfg(feature = "completion")]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -85,23 +84,6 @@ fn sealed(process: &mut Process, home: &Path) {
     process.env("XDG_CONFIG_HOME", home.join(".config"));
     process.env("XDG_DATA_HOME", home.join(".local/share"));
     process.env("XDG_STATE_HOME", home.join(".local/state"));
-}
-
-/// Whether the shell runs here. A missing shell skips its case, unless `LOOM_REQUIRE_SHELLS` is
-/// set, when it fails the case, as it fails the conformance suites.
-fn shell_runs(shell: &str) -> bool {
-    let home = TempDir::new("loom-shell-home");
-    let mut probe = Process::new(shell);
-    probe.args(["-c", "true"]);
-    sealed(&mut probe, &home.path);
-    if probe.output().is_ok() {
-        return true;
-    }
-    assert!(
-        std::env::var_os("LOOM_REQUIRE_SHELLS").is_none(),
-        "LOOM_REQUIRE_SHELLS is set, but {shell} not installed."
-    );
-    false
 }
 
 /// What sourcing a script left.
@@ -208,7 +190,9 @@ fn the_powershell_script_inserts_a_space_after_a_sole_word_unless_directive_2_is
     );
     assert!(re(r"if \(\$Values\.Count -eq 1\) \{\n\s+\$After = \$Space\n").is_match(&text));
     assert!(
-        text.contains("__kit_result (($_.Name | __kit_quote) + $After) $_.Name 'ParameterValue'")
+        text.contains(
+            "__kit_result ((__kit_insert $_.Name $Kept) + $After) $_.Name 'ParameterValue'"
+        )
     );
 }
 
@@ -244,9 +228,6 @@ fn the_installed_zsh_file_differs_from_the_printed_script_in_its_autoload_check_
 
 #[test]
 fn the_bash_script_escapes_every_tilde_in_a_word_it_inserts_which_printf_q_may_leave_bare() {
-    if !shell_runs("bash") {
-        return;
-    }
     let result = source_script(
         &SCRIPTS[0],
         &bash_script("kit"),
@@ -290,9 +271,6 @@ const PORTABLE_NAMES: [&str; 7] = [
 #[test]
 fn each_script_sources_without_running_anything_for_every_portable_name() {
     for entry in &SCRIPTS {
-        if !shell_runs(entry.shell) {
-            continue;
-        }
         for name in PORTABLE_NAMES {
             let result = source_script(entry, &(entry.script)(name), "");
             assert_eq!(result.stderr, "", "{} {name}", entry.title);

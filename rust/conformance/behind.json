@@ -37,51 +37,9 @@
       ]
     },
     {
-      "id": "jsonkit-completion-protocol-after-help",
-      "parts": [
-        "stdout"
-      ]
-    },
-    {
-      "id": "jsonkit-completion-protocol-after-help-nested",
-      "parts": [
-        "stdout"
-      ]
-    },
-    {
-      "id": "jsonkit-completion-protocol-after-help-prefix",
-      "parts": [
-        "stdout"
-      ]
-    },
-    {
-      "id": "jsonkit-completion-script-bash",
-      "parts": [
-        "stdout"
-      ]
-    },
-    {
-      "id": "jsonkit-completion-script-fish",
-      "parts": [
-        "stdout"
-      ]
-    },
-    {
-      "id": "jsonkit-completion-script-powershell",
-      "parts": [
-        "stdout"
-      ]
-    },
-    {
       "id": "jsonkit-completion-script-unknown-shell",
       "parts": [
         "stderr"
-      ]
-    },
-    {
-      "id": "jsonkit-completion-script-zsh",
-      "parts": [
-        "stdout"
       ]
     },
     {
@@ -514,12 +472,6 @@
     },
     {
       "id": "textstat-manifest-with-files",
-      "parts": [
-        "stdout"
-      ]
-    },
-    {
-      "id": "textstat-usage-completion-not-installed",
       "parts": [
         "stdout"
       ]

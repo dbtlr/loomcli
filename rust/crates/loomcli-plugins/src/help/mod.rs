@@ -45,6 +45,7 @@ mod plugin {
     use super::pager::{Show, show_page};
     use super::views::{HelpPage, HelpVariant, help_page};
     use crate::PACKAGE_NAME;
+    use crate::completion::extension::{COMPLETION_ARGUMENT, CompletionArgumentHint};
     use crate::manifest::extension::{MANIFEST_COMMAND, ManifestCommandFacts};
 
     /// The help plugin's options.
@@ -215,7 +216,8 @@ mod plugin {
                     .description(
                         "The command to show help for, as you would type it. The application itself when left out.",
                     )
-                    .variadic(),
+                    .variadic()
+                    .extend([COMPLETION_ARGUMENT.value(CompletionArgumentHint::Commands)]),
             )
             .action(move |context: Context| async move {
                 let words: Vec<String> = context.argument("command")?;

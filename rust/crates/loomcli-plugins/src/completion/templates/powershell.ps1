@@ -10,13 +10,20 @@ function __@@ID@@_debug {
 }
 
 # A word as the text of a CompletionResult: bare when it holds only ASCII
-# letters, digits, and - _ . / : =, and otherwise in single quotes, where each
-# ' and each of U+2018 through U+201B, which PowerShell also reads as a single
-# quote, is written twice.
+# letters, digits, and - _ . / : =, unless it starts with one - and holds a .,
+# which PowerShell splits at that . when it passes the word bare to a program,
+# and otherwise in single quotes, where each ' and each of U+2018 through
+# U+201B, which PowerShell also reads as a single quote, is written twice.
 filter __@@ID@@_quote {
-    if ($_ -cmatch '\A[A-Za-z0-9_./:=-]+\z') {
+    if ($_ -cmatch '\A[A-Za-z0-9_./:=-]+\z' -and $_ -cnotmatch '\A-[^-].*\.') {
         return $_
     }
+    $_ | __@@ID@@_single
+}
+
+# A word in single quotes, where each ' and each of U+2018 through U+201B is
+# written twice.
+filter __@@ID@@_single {
     $Quoted = "'"
     foreach ($Character in $_.ToCharArray()) {
         $Code = [int]$Character
@@ -47,6 +54,17 @@ function __@@ID@@_word($Element) {
         return $Element.Value
     }
     $Element.Extent.Text
+}
+
+# The text an offered word or file name is inserted as. PowerShell replaces
+# only the part of a split word after its parameter, which stays on the line
+# as typed, so after such a kept parameter the rest of the word is inserted
+# single-quoted, which joins it to the parameter as one word.
+function __@@ID@@_insert($Word, $Kept) {
+    if ($Kept -eq '') {
+        return $Word | __@@ID@@_quote
+    }
+    $Word.Substring($Kept.Length) | __@@ID@@_single
 }
 
 # One offered word or file name as a CompletionResult, or as its text alone
@@ -88,6 +106,7 @@ function __@@ID@@_result($Text, $Label, $Type, $Tip) {
         $Program = __@@ID@@_word $Elements[0]
         $Words = @()
         $Current = ''
+        $Kept = ''
         for ($Index = 1; $Index -lt $Elements.Count; $Index++) {
             $Extent = $Elements[$Index].Extent
             if ($Extent.EndOffset -lt $CursorPosition) {
@@ -99,6 +118,18 @@ function __@@ID@@_result($Text, $Label, $Type, $Tip) {
                 # word that does not parse, such as an unclosed quote, offers
                 # nothing.
                 $Typed = $Extent.Text.Substring(0, $CursorPosition - $Extent.StartOffset)
+                # PowerShell's parser splits a bare word that starts with one -
+                # at its first ., so a cut word that starts with . and touches
+                # the parameter before it, as in -pnotes., is read with it as
+                # one word: the parameter as typed, and the cut word read as
+                # any other cut word is.
+                $Before = $Elements[$Index - 1]
+                if ($Index -gt 1 -and $Typed.StartsWith('.', [System.StringComparison]::Ordinal) -and
+                    $Before -is [System.Management.Automation.Language.CommandParameterAst] -and
+                    $Before.Extent.EndOffset -eq $Extent.StartOffset) {
+                    $Kept = $Before.Extent.Text
+                    $Words = @($Words | Select-Object -SkipLast 1)
+                }
                 $Errors = $null
                 $Parsed = [System.Management.Automation.Language.Parser]::ParseInput("x $Typed", [ref]$null, [ref]$Errors)
                 if ($Errors.Count -gt 0) {
@@ -106,9 +137,9 @@ function __@@ID@@_result($Text, $Label, $Type, $Tip) {
                     return ""
                 }
                 $Cut = $Parsed.Find({ $args[0] -is [System.Management.Automation.Language.CommandAst] }, $false).CommandElements
-                $Current = $Typed
+                $Current = $Kept + $Typed
                 if ($Cut.Count -eq 2) {
-                    $Current = __@@ID@@_word $Cut[1]
+                    $Current = $Kept + (__@@ID@@_word $Cut[1])
                 }
             }
             break
@@ -267,37 +298,68 @@ function __@@ID@@_result($Text, $Label, $Type, $Tip) {
             $Space = ""
         }
 
+        # Under directive 0 the answer writes no lead for a word that ends at
+        # it, such as --path= or -p=, so such a typed word is read as the lead
+        # itself: -- and a name that starts with an ASCII letter or digit and
+        # holds ASCII letters, digits, _, ., and -, or - and ASCII letters, and
+        # then =, matched as text.
+        if ($Values.Count -eq 0 -and
+            (($Directive -band ($ShellCompDirectiveNoFileComp -bor $ShellCompDirectiveFilterFileExt -bor $ShellCompDirectiveFilterDirs)) -eq 0) -and
+            $Current -cmatch '\A(--[A-Za-z0-9][A-Za-z0-9_.-]*|-[A-Za-z]+)=\z') {
+            $Values = @(New-Object -TypeName PSCustomObject -Property @{
+                Name = $Current
+                Description = " "
+            })
+        }
+
+        # No Command name starts with -, so where files are allowed a first
+        # word that starts with - is the lead of a value attached to its
+        # option, and every name after it is listed.
+        $AnyFile = (($Directive -band $ShellCompDirectiveNoFileComp) -eq 0) -and
+            (($Directive -band $ShellCompDirectiveFilterFileExt) -eq 0) -and
+            (($Directive -band $ShellCompDirectiveFilterDirs) -eq 0) -and
+            $Values.Count -gt 0 -and $Values[0].Name.StartsWith("-", [System.StringComparison]::Ordinal)
         if ((($Directive -band $ShellCompDirectiveFilterFileExt) -ne 0 ) -or
-           (($Directive -band $ShellCompDirectiveFilterDirs) -ne 0 ))  {
+           (($Directive -band $ShellCompDirectiveFilterDirs) -ne 0 ) -or $AnyFile)  {
             # List the folder the word under the cursor names, read literally:
-            # its directories, and under FilterFileExt its files that end in an
-            # offered extension, compared as strings. Under FilterDirs, an
-            # offered word names the folder to list in.
+            # its directories, under FilterFileExt its files that end in an
+            # offered extension, compared as strings, and after the lead of a
+            # value under directive 0 every name.
             $DirectoriesOnly = ($Directive -band $ShellCompDirectiveFilterDirs) -ne 0
-            $Split = $Current.LastIndexOfAny([char[]]@([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar))
-            $Folder = $Current.Substring(0, $Split + 1)
-            $Leaf = $Current.Substring($Split + 1)
+            # A first offered word that starts with - is the lead of a value
+            # attached to its option, such as --config= or -c: the names after
+            # it are listed, each inserted behind it, and a word without it
+            # lists nothing.
+            $Lead = ""
+            $Typed = $Current
+            if ($Values.Count -gt 0 -and $Values[0].Name.StartsWith("-", [System.StringComparison]::Ordinal)) {
+                $Lead = $Values[0].Name
+                $Values = @($Values | Select-Object -Skip 1)
+                if (-not $Typed.StartsWith($Lead, [System.StringComparison]::Ordinal)) {
+                    return ""
+                }
+                $Typed = $Typed.Substring($Lead.Length)
+            }
+            $Split = $Typed.LastIndexOfAny([char[]]@([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar))
+            $Folder = $Typed.Substring(0, $Split + 1)
+            $Leaf = $Typed.Substring($Split + 1)
             $Base = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath
             $Extensions = @()
-            if ($DirectoriesOnly) {
-                if ($Values.Count -gt 0) {
-                    $Base = [System.IO.Path]::Combine($Base, $Values[0].Name)
-                }
-            } else {
+            if (-not $DirectoriesOnly) {
                 $Extensions = @($Values | ForEach-Object { "." + $_.Name })
             }
             __@@ID@@_debug "Listing $Folder in $Base for extensions $Extensions"
             $Entries = @(Get-ChildItem -LiteralPath ([System.IO.Path]::Combine($Base, $Folder)) -Force:($Leaf.StartsWith('.')) -ErrorAction Ignore | Where-Object {
                 $Entry = $_
                 $Entry.Name.StartsWith($Leaf, [System.StringComparison]::Ordinal) -and
-                    ($Entry.PSIsContainer -or @($Extensions | Where-Object { $Entry.Name.EndsWith($_, [System.StringComparison]::Ordinal) }).Count -gt 0)
+                    ($AnyFile -or $Entry.PSIsContainer -or @($Extensions | Where-Object { $Entry.Name.EndsWith($_, [System.StringComparison]::Ordinal) }).Count -gt 0)
             })
             if ($Entries.Count -eq 0) {
                 return ""
             }
             # A sole file takes a space after it, and a directory none.
             $Entries | ForEach-Object {
-                $Text = $Folder + $_.Name
+                $Text = $Lead + $Folder + $_.Name
                 $Type = 'ProviderItem'
                 $After = ""
                 if ($_.PSIsContainer) {
@@ -306,7 +368,7 @@ function __@@ID@@_result($Text, $Label, $Type, $Tip) {
                 } elseif ($Entries.Count -eq 1) {
                     $After = $Space
                 }
-                __@@ID@@_result (($Text | __@@ID@@_quote) + $After) $_.Name $Type $_.Name
+                __@@ID@@_result ((__@@ID@@_insert $Text $Kept) + $After) $_.Name $Type $_.Name
             }
             return
         }
@@ -339,7 +401,7 @@ function __@@ID@@_result($Text, $Label, $Type, $Tip) {
             $After = $Space
         }
         $Values | ForEach-Object {
-            __@@ID@@_result (($_.Name | __@@ID@@_quote) + $After) $_.Name 'ParameterValue' $_.Description
+            __@@ID@@_result ((__@@ID@@_insert $_.Name $Kept) + $After) $_.Name 'ParameterValue' $_.Description
         }
     } catch {
         __@@ID@@_debug "Completion failed: $_"

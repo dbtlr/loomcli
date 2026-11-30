@@ -297,7 +297,7 @@ fn man_description_opens_with_the_alias_paragraph() {
 
 fn completed(app: &App, words: &[&str]) -> String {
     let graph = app.inspect().unwrap();
-    answer(&graph, &locate(&graph, words))
+    answer(&graph, &locate(&graph, words)).unwrap()
 }
 
 fn offering(lines: &[&str]) -> String {
