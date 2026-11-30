@@ -27,12 +27,13 @@ pub enum Shell {
     BashCompletion(&'static str),
     Zsh,
     Fish,
+    Nu,
     Pwsh,
 }
 
 impl Shell {
     pub fn suites() -> Vec<Self> {
-        let mut all = vec![Self::Bash, Self::Zsh, Self::Fish, Self::Pwsh];
+        let mut all = vec![Self::Bash, Self::Zsh, Self::Fish, Self::Nu, Self::Pwsh];
         let package = [
             "/usr/share/bash-completion/bash_completion",
             "/etc/bash_completion",
@@ -55,6 +56,7 @@ impl Shell {
             Self::Bash | Self::BashCompletion(_) => "bash",
             Self::Zsh => "zsh",
             Self::Fish => "fish",
+            Self::Nu => "nu",
             Self::Pwsh => "pwsh",
         }
     }
@@ -65,6 +67,7 @@ impl Shell {
             Self::BashCompletion(_) => "Bash with bash-completion",
             Self::Zsh => "Zsh",
             Self::Fish => "Fish",
+            Self::Nu => "Nushell",
             Self::Pwsh => "PowerShell",
         }
     }
@@ -74,6 +77,7 @@ impl Shell {
             Self::Bash | Self::BashCompletion(_) => "bash",
             Self::Zsh => "zsh",
             Self::Fish => "fish",
+            Self::Nu => "nu",
             Self::Pwsh => "pwsh",
         }
     }
@@ -92,7 +96,7 @@ impl Shell {
 
 pub fn verify_shells() {
     let sandbox = Sandbox::new("kit");
-    for shell in [Shell::Bash, Shell::Zsh, Shell::Fish, Shell::Pwsh] {
+    for shell in [Shell::Bash, Shell::Zsh, Shell::Fish, Shell::Nu, Shell::Pwsh] {
         let mut command = Command::new(shell.executable());
         if shell == Shell::Pwsh {
             command.args([
@@ -127,15 +131,25 @@ pub fn fixture(name: &str) -> ExitCode {
                 .unwrap();
             writeln!(file, "{}", serde_json::to_string(&words[3..]).unwrap()).unwrap();
         }
-        match std::env::var("LOOM_COMPLETION_ANSWER").ok().as_deref() {
-            Some("nonzero") => return ExitCode::FAILURE,
+        let status = match std::env::var("LOOM_COMPLETION_ANSWER").ok().as_deref() {
+            Some("nonzero") => ExitCode::FAILURE,
             Some("bad-directive") => {
                 print!("cache\n:\n");
-                return ExitCode::SUCCESS;
+                ExitCode::SUCCESS
             }
-            _ => {}
+            _ => run_fixture(name),
+        };
+        if let Some(path) = std::env::var_os("LOOM_COMPLETION_ANSWERED") {
+            std::io::stdout().flush().unwrap();
+            let mut marker = fs::OpenOptions::new().append(true).open(path).unwrap();
+            marker.write_all(b".").unwrap();
         }
+        return status;
     }
+    run_fixture(name)
+}
+
+fn run_fixture(name: &str) -> ExitCode {
     if name == "app" {
         help_kit().main()
     } else {
@@ -299,7 +313,7 @@ print -rn -- "${(j.:.)secure}"
         );
     }
 
-    fn printed(&self, shell: Shell) -> PathBuf {
+    pub fn printed(&self, shell: Shell) -> PathBuf {
         let output = self.invoke(&["completion", shell.print_child()]);
         assert!(
             output.status.success(),
@@ -342,7 +356,11 @@ print -rn -- "${(j.:.)secure}"
     }
 
     fn terminal(&self, shell: Shell, script: Option<&Path>) -> (Pty, String) {
-        let mut command = Pty::command(shell.executable());
+        let mut command = Pty::command(if shell == Shell::Nu {
+            "/bin/sh"
+        } else {
+            shell.executable()
+        });
         let setup = self.root.path.join(format!("setup.{}", shell.name()));
         let setup_quoted = posix_quoted(setup.to_str().unwrap());
         let own_startup = script.is_none();
@@ -364,6 +382,18 @@ print -rn -- "${(j.:.)secure}"
                 }
                 command.args(["-i", "-C", &format!("source {setup_quoted}")]);
             }
+            Shell::Nu => {
+                command
+                    .args([
+                        "-c",
+                        r#"stty cols 200 rows 50; exec "$@""#,
+                        "sh",
+                        shell.executable(),
+                        "--config",
+                    ])
+                    .arg(&setup)
+                    .args(["--env-config", "/dev/null"]);
+            }
             Shell::Pwsh => unreachable!(),
         }
         let mut lines = Vec::new();
@@ -376,7 +406,13 @@ print -rn -- "${(j.:.)secure}"
             if shell == Shell::Zsh {
                 lines.push("autoload -U compinit; compinit -u -D".into());
             }
-            lines.push(format!("source {}", posix_quoted(path.to_str().unwrap())));
+            let path = path.to_str().unwrap();
+            let quoted = if shell == Shell::Nu {
+                serde_json::to_string(path).unwrap()
+            } else {
+                posix_quoted(path)
+            };
+            lines.push(format!("source {quoted}"));
         }
         fs::write(&setup, lines.join("\n") + "\n").unwrap();
         self.command(&mut command);
@@ -386,9 +422,18 @@ print -rn -- "${(j.:.)secure}"
         if own_startup && shell == Shell::Zsh {
             command.env("FPATH", self.secure_zsh_fpath());
         }
+        if shell == Shell::Nu {
+            // The driver reports a fixed cursor position so Reedline has room for its menu.
+            let answered = self.root.path.join("answered");
+            fs::write(&answered, "").unwrap();
+            command
+                .env("TERM", "xterm")
+                .env("LOOM_PTY_REPORTS_CURSOR", "1")
+                .env("LOOM_COMPLETION_ANSWERED", answered);
+        }
         let mut pty = Pty::open(command).unwrap();
         let startup = pty.expect(PROMPT).unwrap();
-        if shell != Shell::Fish {
+        if !matches!(shell, Shell::Fish | Shell::Nu) {
             pty.send(format!("source {setup_quoted}\n")).unwrap();
             pty.expect(PROMPT).unwrap();
         }
@@ -434,6 +479,7 @@ end
 bind \x1d __loom_readback
 "#
         }
+        Shell::Nu => include_str!("nu-config.nu"),
         Shell::Pwsh => unreachable!(),
     }
 }
@@ -460,7 +506,13 @@ impl Session<'_> {
             return result;
         };
         terminal.send(line).unwrap();
-        terminal.send(b"\t\x1d").unwrap();
+        if self.shell == Shell::Nu {
+            // Reedline completes asynchronously and discards a read-back sent during completion.
+            terminal.tab_and_settle("../answered").unwrap();
+            terminal.send(b"\x1d").unwrap();
+        } else {
+            terminal.send(b"\t\x1d").unwrap();
+        }
         let block = terminal.expect(&format!("{READBACK}*{PROMPT}")).unwrap();
         let block = String::from_utf8_lossy(&block);
         let inserted = block
@@ -475,24 +527,30 @@ impl Session<'_> {
         } else {
             inserted
         };
-        let listing = if self.shell == Shell::Fish {
-            fish_listing(self.sandbox, self.script.as_deref(), line)
-        } else {
-            block
+        let listing = match self.shell {
+            Shell::Fish => fish_listing(self.sandbox, self.script.as_deref(), line),
+            Shell::Nu => nu_listing(&block),
+            _ => block
                 .split('\n')
                 .skip(1)
                 .take_while(|line| !line.contains(PROMPT) && !line.contains(READBACK))
                 .map(plain)
                 .collect::<Vec<_>>()
-                .join("\n")
+                .join("\n"),
         };
-        let listed = if self.shell == Shell::Fish {
-            listing
+        let listed = match self.shell {
+            Shell::Fish => listing
                 .lines()
                 .map(|entry| entry.split('\t').next().unwrap().to_owned())
-                .collect()
-        } else {
-            tabular_words(&listing)
+                .collect(),
+            Shell::Nu => {
+                let columns = Regex::new(r"\s{2,}").unwrap();
+                listing
+                    .lines()
+                    .filter_map(|row| columns.split(row).next().map(str::to_owned))
+                    .collect()
+            }
+            _ => tabular_words(&listing),
         };
         Completed {
             line: inserted.to_owned(),
@@ -510,6 +568,23 @@ impl Session<'_> {
             self.shell.title()
         );
     }
+}
+
+/// Reads the menu after the last erase. Reedline indents its signature hint by two spaces.
+fn nu_listing(block: &str) -> String {
+    let painted = block.split_once(READBACK).unwrap().0;
+    let Some((_, menu)) = painted.rsplit_once("\x1b[J") else {
+        return String::new();
+    };
+    let controls =
+        Regex::new(r"\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-9;?]*[A-Za-z]|[78])").unwrap();
+    controls
+        .replace_all(menu, "")
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty() && !line.starts_with("  "))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn plain(line: &str) -> String {

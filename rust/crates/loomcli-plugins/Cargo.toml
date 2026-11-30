@@ -4,7 +4,7 @@ description = "Every first-party Loom CLI plugin and the pack views, one Cargo f
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-# The completion plugin's scripts are ported from Cobra (Apache-2.0); see src/completion/licenses/NOTICE.
+# The Bash, Zsh, Fish, and PowerShell scripts derive from Cobra (Apache-2.0). See src/completion/licenses/NOTICE.
 license = "MIT AND Apache-2.0"
 
 [lints]

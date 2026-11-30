@@ -1,26 +1,24 @@
-//! The four completion scripts, ported from Cobra's `bash_completionsV2.go`, `zsh_completions.go`,
-//! `fish_completions.go`, and `powershell_completions.go` (Copyright 2013-2023 The Cobra Authors,
-//! Apache License, Version 2.0; see `licenses/`). Each lives in `templates/` as the reference's
-//! script text with the parts derived from the application name left as placeholders, so the
-//! script matches the reference at `v0.20.0` character for character.
+//! Cobra's Bash, Zsh, Fish, and PowerShell scripts (Copyright 2013-2023 The Cobra Authors,
+//! Apache License, Version 2.0, see `licenses/`) and Loom's Nushell script. Each template
+//! reproduces the `v0.20.0` script, with placeholders for the application name.
 //!
 //! The changes from Cobra, which the templates carry and `licenses/NOTICE` states:
 //!
 //! - Every `eval` is removed: the program is called with an argument array, and no answer runs as
 //!   source, so pressing Tab never runs a typed word.
-//! - The application name enters a script only as data: single-quoted in the shell's own quoting,
-//!   or encoded into function identifiers by [`identifier`], and only the Application's portable
-//!   name.
+//! - The application's portable name appears in the shell's own quoting or in function
+//!   identifiers encoded by [`identifier`].
 //! - ActiveHelp handling is removed. The request carries every word, the last cut at the cursor.
 //!   A nonzero exit, or an answer whose last line is not `:` and decimal digits, offers nothing.
 //! - Each shell removes quoting from a word without evaluating it, and an unclosed quote under the
 //!   cursor offers nothing without a call.
 
-use crate::shell_quoting::{fish_quoted, identifier, posix_quoted, powershell_quoted};
+use crate::shell_quoting::{fish_quoted, identifier, nu_quoted, posix_quoted, powershell_quoted};
 
 const BASH: &str = include_str!("templates/bash.sh");
 const ZSH: &str = include_str!("templates/zsh.zsh");
 const FISH: &str = include_str!("templates/fish.fish");
+const NU: &str = include_str!("templates/nu.nu");
 const POWERSHELL: &str = include_str!("templates/powershell.ps1");
 
 /// The Bash script printed by `completion bash`, for the application `name`.
@@ -63,6 +61,14 @@ pub fn fish_script(name: &str) -> String {
     FISH.replace("@@ID@@", &identifier(name))
         .replace("@@QUOTED@@", &fish_quoted(name))
         .replace("@@SPACED@@", &fish_quoted(&format!("{name} ")))
+}
+
+/// The Nushell script printed by `completion nu`. Its root extern loads the application-specific
+/// completer without taking Nushell's global external completer slot.
+#[must_use]
+pub fn nu_script(name: &str) -> String {
+    NU.replace("@@ID@@", &identifier(name))
+        .replace("@@QUOTED@@", &nu_quoted(name))
 }
 
 /// The PowerShell script printed by `completion powershell`.

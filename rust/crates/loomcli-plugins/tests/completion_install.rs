@@ -1,6 +1,7 @@
-//! Ports `completion-install.test.ts`, part one: installing Bash, Zsh, and Fish, the record against
+//! Ports `completion-install.test.ts`: installing Bash, Zsh, Fish, and Nushell, the record against
 //! the disk, the startup line, the checks that run before a write, and the files the record does
-//! not list. The umask cases are in `completion_umask.rs`; startup files the plugin cannot change
+//! not list. This file also covers Nushell's vendor autoload lifecycle. The umask cases are in
+//! `completion_umask.rs`; startup files the plugin cannot change
 //! and `update` in `completion_startup.rs`; `uninstall` in `completion_uninstall.rs`; PowerShell in
 //! `completion_pwsh.rs`.
 
@@ -136,7 +137,7 @@ async fn exits_2_for_an_unknown_or_unset_shell_with_the_pinned_sentence_and_writ
         assert_eq!(
             lines(&result.stderr)[0],
             format!(
-                "jsonkit: jsonkit cannot tell your shell from SHELL ({shown}). Name it: jsonkit completion install bash, zsh, fish, or pwsh."
+                "jsonkit: jsonkit cannot tell your shell from SHELL ({shown}). Name it: jsonkit completion install bash, zsh, fish, pwsh, or nu."
             ),
             "{shell:?}"
         );
@@ -146,7 +147,7 @@ async fn exits_2_for_an_unknown_or_unset_shell_with_the_pinned_sentence_and_writ
 }
 
 #[tokio::test]
-async fn exits_2_for_a_shell_argument_outside_the_four_with_the_one_of_sentence() {
+async fn exits_2_for_an_unsupported_shell_argument_with_the_one_of_sentence() {
     let b = Sandbox::new();
     for shell in ["tcsh", "powershell"] {
         for verb in ["install", "uninstall"] {
@@ -155,7 +156,7 @@ async fn exits_2_for_a_shell_argument_outside_the_four_with_the_one_of_sentence(
             assert_eq!(result.stdout, "", "{verb} {shell}");
             assert_eq!(
                 lines(&result.stderr)[0],
-                "jsonkit: Argument \"shell\": Expected one of: bash, zsh, fish, pwsh.",
+                "jsonkit: Argument \"shell\": Expected one of: bash, zsh, fish, pwsh, nu.",
                 "{verb} {shell}"
             );
         }
@@ -544,9 +545,10 @@ async fn needs_no_home_when_absolute_variables_name_every_path() {
 
 #[tokio::test]
 async fn refuses_completion_on_win32_with_exit_1_naming_the_print_command() {
-    let cases: [(&[&str], &str); 6] = [
+    let cases: [(&[&str], &str); 7] = [
         (&["install", "zsh"], "zsh"),
         (&["install", "pwsh"], "powershell"),
+        (&["install", "nu"], "nu"),
         (&["install"], "powershell"),
         (&["update"], "powershell"),
         (&["uninstall", "bash"], "bash"),
@@ -562,7 +564,7 @@ async fn refuses_completion_on_win32_with_exit_1_naming_the_print_command() {
         assert_eq!(
             lines(&result.stderr),
             [format!(
-                "jsonkit completion installs bash, zsh, fish, and pwsh completion on Linux and macOS. Print the script with jsonkit completion {printer} and load it yourself."
+                "jsonkit completion installs bash, zsh, fish, pwsh, and nu completion on Linux and macOS. Print the script with jsonkit completion {printer} and load it yourself."
             )],
             "{words:?}"
         );
@@ -687,4 +689,156 @@ async fn fails_update_for_every_shell_when_one_shells_script_was_edited() {
         ]
     );
     assert_eq!(b.trees(), before);
+}
+
+#[tokio::test]
+async fn nushell_installs_one_vendor_autoload_file_and_leaves_its_config_alone() {
+    let b = Sandbox::new();
+    let script = b.script("nu");
+    let config = b.config.join("nushell/config.nu");
+    let config_text = "$env.config.show_banner = false\n";
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(&config, config_text).unwrap();
+
+    let result = completion_run(&b, &["install", "nu"]).await;
+    assert_eq!(result.status, 0, "{}", result.stderr);
+    assert_eq!(result.stdout, "");
+    assert_eq!(
+        result.stderr,
+        format!(
+            "✔ Installed the nu completion script in {}.\nℹ Open a new shell to use it.\n",
+            script.display()
+        )
+    );
+    let printed = completion_run(&b, &["nu"]).await;
+    assert_eq!(printed.status, 0, "{}", printed.stderr);
+    assert_eq!(printed.stderr, "");
+    assert!(printed.stdout.contains("export extern \"jsonkit\""));
+    assert_eq!(fs::read_to_string(&script).unwrap(), printed.stdout);
+    assert_subset(
+        &b.recorded("nu"),
+        &json!({ "files": [{ "path": script, "digest": digest(&printed.stdout) }], "lines": [] }),
+    );
+    assert!(names_in(&b.home).is_empty());
+    assert_eq!(fs::read_to_string(&config).unwrap(), config_text);
+
+    let again = completion_run(&b, &["install", "nu"]).await;
+    assert_eq!(again.status, 0);
+    assert_eq!(again.stdout, "");
+    assert_eq!(
+        again.stderr,
+        format!("ℹ {} is unchanged.\n", script.display())
+    );
+}
+
+#[tokio::test]
+async fn nushell_uses_the_platform_data_folder_unless_xdg_data_home_is_absolute() {
+    for (platform, variable, folder) in [
+        ("darwin", None, "Library/Application Support"),
+        ("darwin", Some(""), "Library/Application Support"),
+        (
+            "darwin",
+            Some("relative/data"),
+            "Library/Application Support",
+        ),
+        ("linux", None, ".local/share"),
+    ] {
+        let b = Sandbox::new();
+        let scenario = Scenario::new().platform(platform);
+        let scenario = match variable {
+            Some(value) => scenario.env("XDG_DATA_HOME", value),
+            None => scenario.unset("XDG_DATA_HOME"),
+        };
+        let result = run(&b, &["completion", "install", "nu"], scenario).await;
+        assert_eq!(result.status, 0, "{}", result.stderr);
+        let path = b
+            .home
+            .join(folder)
+            .join("nushell/vendor/autoload/jsonkit.nu");
+        assert_eq!(fs::read_to_string(path).unwrap(), printed(&b, "nu").await);
+    }
+    let b = Sandbox::new();
+    let result = run(
+        &b,
+        &["completion", "install", "nu"],
+        Scenario::new().platform("darwin"),
+    )
+    .await;
+    assert_eq!(result.status, 0, "{}", result.stderr);
+    assert!(b.script("nu").is_file());
+}
+
+#[tokio::test]
+async fn nushell_install_follows_shell_when_the_argument_is_omitted() {
+    let b = Sandbox::new();
+    let result = run(
+        &b,
+        &["completion", "install"],
+        Scenario::new().env("SHELL", "/usr/bin/nu"),
+    )
+    .await;
+    assert_eq!(result.status, 0, "{}", result.stderr);
+    assert!(b.script("nu").is_file());
+    assert!(b.record_path("nu").is_file());
+}
+
+#[tokio::test]
+async fn nushell_update_rewrites_the_script_at_the_recorded_path() {
+    let b = Sandbox::new();
+    let script = b.script("nu");
+    let config = b.config.join("nushell/config.nu");
+    let config_text = "$env.config.show_banner = false\n";
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(&config, config_text).unwrap();
+    let install = completion_run(&b, &["install", "nu"]).await;
+    assert_eq!(install.status, 0, "{}", install.stderr);
+    fs::write(&script, "old nu\n").unwrap();
+    b.edit_record("nu", |record| {
+        record["files"] = json!([{ "path": script, "digest": digest("old nu\n") }]);
+    });
+
+    let result = run(
+        &b,
+        &["completion", "update"],
+        Scenario::new().unset("XDG_DATA_HOME"),
+    )
+    .await;
+    assert_eq!(result.status, 0, "{}", result.stderr);
+    assert_eq!(result.stdout, "");
+    assert_eq!(
+        result.stderr,
+        format!(
+            "✔ Updated the nu completion script in {}.\n",
+            script.display()
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(&script).unwrap(),
+        printed(&b, "nu").await
+    );
+    assert!(names_in(&b.home).is_empty());
+    assert_eq!(fs::read_to_string(config).unwrap(), config_text);
+}
+
+#[tokio::test]
+async fn nushell_uninstall_removes_the_script_and_record_and_preserves_config() {
+    for words in [&["uninstall", "nu"][..], &["uninstall"][..]] {
+        let b = Sandbox::new();
+        let config = b.config.join("nushell/config.nu");
+        let config_text = "$env.config.show_banner = false\n";
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        fs::write(&config, config_text).unwrap();
+        let install = completion_run(&b, &["install", "nu"]).await;
+        assert_eq!(install.status, 0, "{}", install.stderr);
+        let result = completion_run(&b, words).await;
+        assert_eq!(result.status, 0, "{}", result.stderr);
+        assert_eq!(result.stdout, "");
+        assert_eq!(
+            result.stderr,
+            format!("ℹ Removed {}.\n", b.script("nu").display())
+        );
+        assert!(!b.script("nu").exists());
+        assert!(!b.record_path("nu").exists());
+        assert_eq!(fs::read_to_string(config).unwrap(), config_text);
+    }
 }

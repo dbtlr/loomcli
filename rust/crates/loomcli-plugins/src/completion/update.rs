@@ -67,7 +67,7 @@ struct Planned {
 fn plan_shell(run: &ChildRun, recorded: ShellRecord, script: PathBuf) -> Result<Planned, Error> {
     let mut steps = Vec::with_capacity(recorded.lines.len());
     for entry in &recorded.lines {
-        steps.push(if recorded.shell == Shell::Fish {
+        steps.push(if matches!(recorded.shell, Shell::Fish | Shell::Nu) {
             dropped()
         } else {
             line_step(

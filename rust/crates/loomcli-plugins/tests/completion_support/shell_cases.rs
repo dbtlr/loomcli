@@ -1,4 +1,4 @@
-//! The four-shell coverage from completion-shells.test.ts at v0.20.0.
+//! The shared coverage from completion-shells.test.ts at v0.20.0.
 
 use std::ffi::OsString;
 use std::fs;
@@ -14,17 +14,22 @@ const COMMANDS: &[&str] = &["cache", "completion", "keys", "paths"];
 
 pub fn run(shell: Shell) {
     grammar(shell);
-    unexpanded_words(shell);
+    if shell != Shell::Nu {
+        unexpanded_words(shell);
+    }
     file_fallback(shell);
-    static_hints(shell);
-    attached_file_values(shell);
-    bare_leads(shell);
+    if shell != Shell::Nu {
+        static_hints(shell);
+        attached_file_values(shell);
+        bare_leads(shell);
+    }
     help(shell);
     installed(shell);
     match shell {
         Shell::Bash | Shell::BashCompletion(_) => bash_literals(shell),
         Shell::Zsh => zsh_lists_files(),
         Shell::Fish => fish_hides_control_characters(),
+        Shell::Nu => crate::nu_cases::run(),
         Shell::Pwsh => powershell_reads_words(),
     }
     println!("{} completion passed", shell.title());
@@ -43,7 +48,7 @@ fn unquoted(word: &str) -> String {
         .into_owned()
 }
 
-fn list(result: &Completed, expected: &[&str]) {
+pub fn list(result: &Completed, expected: &[&str]) {
     assert_list(result.listed.clone(), expected, result);
 }
 
@@ -54,7 +59,7 @@ fn assert_list(mut actual: Vec<String>, expected: &[&str], result: &Completed) {
     assert_eq!(actual, expected, "{result:?}");
 }
 
-fn names(result: &Completed, expected: &[&str]) {
+pub fn names(result: &Completed, expected: &[&str]) {
     let actual = result
         .listed
         .iter()
@@ -73,7 +78,7 @@ fn names(result: &Completed, expected: &[&str]) {
     assert_list(actual, expected, result);
 }
 
-fn unchanged(session: &mut Session<'_>, typed: &str) {
+pub fn unchanged(session: &mut Session<'_>, typed: &str) {
     let result = session.complete(typed);
     assert_eq!(result.line, typed, "{result:?}");
     list(&result, &[]);

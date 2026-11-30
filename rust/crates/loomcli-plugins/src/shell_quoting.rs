@@ -1,6 +1,6 @@
 //! The two forms in which an application name enters a completion script, so the name reaches the
-//! shell as data and never as source: a function identifier and a single-quoted string, in Bash and
-//! Zsh, Fish, or PowerShell quoting. Each script takes the Application's name, which core's
+//! shell as data and never as source: a function identifier and a string in the shell's own
+//! quoting. Each script takes the Application's name, which core's
 //! portable name rule already keeps to the POSIX portable filename set, starting with neither `-`
 //! nor `.`, so no newline, quote, or leading `-` reaches a script.
 
@@ -30,6 +30,12 @@ pub fn posix_quoted(name: &str) -> String {
 #[must_use]
 pub fn fish_quoted(name: &str) -> String {
     format!("'{}'", name.replace('\\', "\\\\").replace('\'', "\\'"))
+}
+
+/// The name as a Nushell double-quoted string, which reads escaped backslashes and double quotes.
+#[must_use]
+pub fn nu_quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 /// Whether PowerShell's single quotes end at the character: `'` or U+2018 through U+201B.

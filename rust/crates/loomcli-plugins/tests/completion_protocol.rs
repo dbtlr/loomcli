@@ -12,7 +12,8 @@ use std::sync::Arc;
 use completion_support::{complete, framed, nothing, run_kit, shaped};
 use loomcli_core::{Application, Command, CommandGraph, Opt, Polarity, WordPosition, locate};
 use loomcli_plugins::completion::test_support::{
-    answer, bash_script, fish_script, identifier, powershell_quoted, powershell_script, zsh_script,
+    answer, bash_script, fish_script, identifier, nu_script, powershell_quoted, powershell_script,
+    zsh_script,
 };
 
 /// A function that makes a script for an application name.
@@ -72,6 +73,7 @@ async fn the_completion_group_offers_its_shells_and_installing_children_and_neve
                 "bash\tPrint the Bash completion script.",
                 "zsh\tPrint the Zsh completion script.",
                 "fish\tPrint the Fish completion script.",
+                "nu\tPrint the Nushell completion script.",
                 "powershell\tPrint the PowerShell completion script.",
                 "install\tInstall completion for your shell.",
                 "update\tBring installed completion up to date with this version.",
@@ -82,7 +84,7 @@ async fn the_completion_group_offers_its_shells_and_installing_children_and_neve
     );
     assert_eq!(
         complete(&["completion", "install", ""]).await,
-        framed(&["bash", "zsh", "fish", "pwsh"], 4)
+        framed(&["bash", "zsh", "fish", "pwsh", "nu"], 4)
     );
     assert_eq!(complete(&["completion", "_"]).await, framed(&[], 4));
 }
@@ -452,9 +454,10 @@ fn a_description_reads_each_line_break_as_a_space_with_every_control_character_r
 
 #[tokio::test]
 async fn each_shell_command_prints_its_script_for_the_application_name_in_one_exact_write() {
-    let shells: [(&str, Script); 4] = [
+    let shells: [(&str, Script); 5] = [
         ("bash", bash_script),
         ("fish", fish_script),
+        ("nu", nu_script),
         ("powershell", powershell_script),
         ("zsh", zsh_script),
     ];
@@ -474,7 +477,7 @@ async fn the_completion_group_lists_its_visible_shells_when_the_subcommand_is_mi
     assert_ne!(ran.status, 0);
     assert_eq!(ran.stdout, "");
     assert!(
-        ran.stderr.contains("bash, zsh, fish, powershell"),
+        ran.stderr.contains("bash, zsh, fish, nu, powershell"),
         "{}",
         ran.stderr
     );

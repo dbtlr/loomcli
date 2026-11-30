@@ -14,7 +14,8 @@ use std::process::Command as Process;
 
 use completion_support::TempDir;
 use loomcli_plugins::completion::test_support::{
-    bash_script, fish_script, identifier, powershell_script, zsh_installed_script, zsh_script,
+    bash_script, fish_script, identifier, nu_quoted, nu_script, powershell_script,
+    zsh_installed_script, zsh_script,
 };
 use regex::Regex;
 
@@ -148,6 +149,19 @@ fn each_script_evaluates_nothing() {
         assert!(!re(r"compgen\s+-[WfdG]").is_match(&text), "{}", entry.title);
         assert!(!text.contains("_activeHelp_"), "{}", entry.title);
     }
+}
+
+#[test]
+fn nushell_registers_a_root_extern_and_passes_words_without_evaluation() {
+    let text = nu_script("my-app");
+    assert!(
+        text.contains(r#"export extern "my-app" [ ...arguments: glob@"__my_2d_app_complete" ]"#)
+    );
+    assert!(text.contains(r#"let program = "my-app""#));
+    assert!(!text.replace(r#""my-app""#, "").contains("my-app"));
+    assert!(!re(r"\b(?:source|eval|nu -c|nu --commands)\b").is_match(&text));
+    assert_eq!(nu_quoted("plain"), r#""plain""#);
+    assert_eq!(nu_quoted(r#"a"b\c"#), r#""a\"b\\c""#);
 }
 
 #[test]

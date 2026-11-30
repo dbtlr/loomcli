@@ -1,5 +1,5 @@
-//! `completion install`: one shell's script written to a file and, for every shell but Fish, one
-//! startup line that loads it, both recorded in the shell's plugin's file. Every check runs before
+//! `completion install`: one shell's script written to a file with a startup line when needed.
+//! The shell's plugin file records both. Every check runs before
 //! anything is written, and a startup file the plugin cannot change gets the line printed instead.
 
 use std::path::{Path, PathBuf};
@@ -24,7 +24,8 @@ use crate::installation::{Installed, InstalledLine, StartupLine, record_director
 
 /// Where a shell's script goes, and how its startup file is found.
 enum Place {
-    Fish {
+    Autoload {
+        shell: Shell,
         script: PathBuf,
     },
     File {
@@ -41,16 +42,15 @@ enum Place {
 impl Place {
     fn script(&self) -> &Path {
         match self {
-            Place::Fish { script } | Place::File { script, .. } | Place::Profile { script, .. } => {
-                script
-            }
+            Place::Autoload { script, .. }
+            | Place::File { script, .. }
+            | Place::Profile { script, .. } => script,
         }
     }
 
     fn shell(&self) -> Shell {
         match self {
-            Place::Fish { .. } => Shell::Fish,
-            Place::File { shell, .. } => *shell,
+            Place::Autoload { shell, .. } | Place::File { shell, .. } => *shell,
             Place::Profile { .. } => Shell::Pwsh,
         }
     }
@@ -61,7 +61,8 @@ impl Place {
 fn place_of(run: &ChildRun, shell: Shell) -> Result<Place, Error> {
     let (host, name) = (&run.host, run.name.as_str());
     Ok(match shell {
-        Shell::Fish => Place::Fish {
+        Shell::Fish | Shell::Nu => Place::Autoload {
+            shell,
             script: script_path(shell, name, host)?,
         },
         Shell::Pwsh => {
@@ -88,10 +89,10 @@ struct Startup {
     line: String,
 }
 
-/// The startup file of the place, asking PowerShell for its profile; none for Fish.
+/// The startup file of the place. PowerShell reports its profile. Autoload needs no startup file.
 async fn startup_of(run: &ChildRun, place: &Place) -> Result<Option<Startup>, Error> {
     match place {
-        Place::Fish { .. } => Ok(None),
+        Place::Autoload { .. } => Ok(None),
         Place::File {
             shell,
             script,
@@ -141,7 +142,7 @@ fn other_lines(run: &ChildRun, others: &[&StartupLine]) -> Result<LinePlacement,
 
 /// The plan for the startup lines: the new startup file judged first, which fails as not a file,
 /// then each recorded line in another file, then the new line, written and recorded in a file the
-/// plugin may change, and printed with no line recorded in one it may not. Fish lists none.
+/// plugin may change, and printed with no line recorded in one it may not. Autoload lists no line.
 fn plan_lines(
     run: &ChildRun,
     startup: Option<&Startup>,

@@ -1,4 +1,4 @@
-//! Drives the four printed and installed scripts through the shells that use them.
+//! Drives the printed and installed scripts through the shells that use them.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -7,6 +7,9 @@
 mod cases;
 #[cfg(unix)]
 mod completion_support;
+#[cfg(unix)]
+#[path = "completion_support/nu_cases.rs"]
+mod nu_cases;
 #[cfg(unix)]
 #[path = "../../../test-support/pty/mod.rs"]
 mod pty;

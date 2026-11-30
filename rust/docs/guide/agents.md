@@ -266,7 +266,7 @@ async fn main() {
 
 ## Completion
 
-The completion plugin prints a script for Bash, Zsh, Fish, or PowerShell, and `completion install` installs it for the login shell. The scripts are Cobra's protocol, ported: each one runs the hidden `completion __complete -- <words>`, and the application answers with one candidate per line, a tab and its description where it has one, and a last line of `:` and a directive. The answer comes from core's `locate`, which reads the partial command line with the parser's own grammar, so a candidate never disagrees with what the run would accept. An agent can call the same protocol to list what may come next:
+The completion plugin prints a script for Bash, Zsh, Fish, Nushell, or PowerShell, and `completion install` installs it for the login shell. The scripts use Cobra's protocol. Each runs the hidden `completion __complete -- <words>`, and the application answers with one candidate per line, a tab and its description where it has one, and a last line of `:` and a directive. The answer comes from core's `locate`, which reads the partial command line with the parser's own grammar, so a candidate never disagrees with what the run would accept. An agent can call the same protocol to list what may come next:
 
 ```text
 $ jsonkit completion __complete -- g

@@ -22,7 +22,10 @@ use loomcli_core::{
     Application, Command, Context, Group, LogDestination, LogEvent, NoInputs, NoResult, Plugin,
     ProcessHandle, RunOptions,
 };
-use loomcli_plugins::completion::{RefreshContext, refresh_completion, test_support::bash_script};
+use loomcli_plugins::completion::{
+    RefreshContext, refresh_completion,
+    test_support::{bash_script, nu_script},
+};
 use loomcli_testing::{MockFields, ProgramAnswer, ProgramCall, mock_process};
 use serde_json::{Value, json};
 
@@ -47,6 +50,7 @@ fn refresh_application(
     path: &str,
     events: Arc<Mutex<Vec<Value>>>,
     resolved: Arc<AtomicBool>,
+    name: Option<&'static str>,
 ) -> App {
     let observer = Plugin::new("observer").on_log(move |event: &LogEvent, _: &LogDestination| {
         events.lock().unwrap().push(json!({
@@ -66,13 +70,17 @@ fn refresh_application(
                     let path = path.clone();
                     let resolved = Arc::clone(&resolved);
                     async move {
-                        refresh_completion(RefreshContext::new(
+                        let refresh = RefreshContext::new(
                             Path::new(&path),
                             &context.host,
                             &context.signal,
                             &context.log,
-                        ))
-                        .await?;
+                        );
+                        let refresh = match name {
+                            Some(name) => refresh.name(name),
+                            None => refresh,
+                        };
+                        refresh_completion(refresh).await?;
                         resolved.store(true, Ordering::SeqCst);
                         context.out.print("resolved").await
                     }
@@ -88,7 +96,7 @@ where
 {
     let events = Arc::new(Mutex::new(Vec::new()));
     let resolved = Arc::new(AtomicBool::new(false));
-    let app = refresh_application(path, Arc::clone(&events), Arc::clone(&resolved));
+    let app = refresh_application(path, Arc::clone(&events), Arc::clone(&resolved), None);
     let process = mock_process(
         MockFields::new()
             .argv(["refresh"])
@@ -232,6 +240,15 @@ fn replacing_binary(
 #[tokio::test]
 async fn a_refresh_after_a_binary_replacement_rewrites_a_recorded_script_to_the_replaced_binarys_version()
  {
+    assert_replacement_refresh("bash", "jsonkit/completion/jsonkit.bash", bash_script).await;
+    assert_replacement_refresh("nu", "nushell/vendor/autoload/jsonkit.nu", nu_script).await;
+}
+
+async fn assert_replacement_refresh(
+    shell: &str,
+    script_path: &str,
+    script_content: fn(&str) -> String,
+) {
     let root = TempDir::new("loom-completion-update");
     let (home, data, state, bin) = (
         root.path.join("home"),
@@ -243,12 +260,12 @@ async fn a_refresh_after_a_binary_replacement_rewrites_a_recorded_script_to_the_
     for directory in [&home, &data, &state, &bin, &installation] {
         fs::create_dir_all(directory).unwrap();
     }
-    // The old version installed its Bash script, so the record lists it and the file holds it.
-    let script = data.join("jsonkit/completion/jsonkit.bash");
+    // The old version installed the script, so the record lists it and the file holds it.
+    let script = data.join(script_path);
     fs::create_dir_all(script.parent().unwrap()).unwrap();
     fs::write(&script, "old script\n").unwrap();
     fs::write(
-        installation.join("completion.bash.json"),
+        installation.join(format!("completion.{shell}.json")),
         format!(
             "{}\n",
             json!({
@@ -267,7 +284,12 @@ async fn a_refresh_after_a_binary_replacement_rewrites_a_recorded_script_to_the_
     let binary_text = binary.to_string_lossy().into_owned();
     let events = Arc::new(Mutex::new(Vec::new()));
     let resolved = Arc::new(AtomicBool::new(false));
-    let app = refresh_application(&binary_text, Arc::clone(&events), Arc::clone(&resolved));
+    let app = refresh_application(
+        &binary_text,
+        Arc::clone(&events),
+        Arc::clone(&resolved),
+        Some("jsonkit"),
+    );
     let process = mock_process(
         MockFields::new()
             .argv(["refresh"])
@@ -285,13 +307,16 @@ async fn a_refresh_after_a_binary_replacement_rewrites_a_recorded_script_to_the_
     assert_eq!(code.get(), 0, "{}", process.stderr_text());
     assert!(
         process.stderr_text().contains(&format!(
-            "Updated the bash completion script in {}.",
+            "Updated the {shell} completion script in {}.",
             script.display()
         )),
         "{}",
         process.stderr_text()
     );
-    assert_eq!(fs::read_to_string(&script).unwrap(), bash_script("jsonkit"));
+    assert_eq!(
+        fs::read_to_string(&script).unwrap(),
+        script_content("jsonkit")
+    );
     assert!(resolved.load(Ordering::SeqCst));
     assert_eq!(
         *events.lock().unwrap(),

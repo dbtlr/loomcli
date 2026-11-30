@@ -86,6 +86,16 @@ impl Pty {
         writeln!(self.input, "{step}")
     }
 
+    /// Presses Tab and waits for the callback's marker file to grow and the terminal to quiet.
+    /// Use a path without whitespace, relative to the terminal's working directory.
+    #[allow(
+        dead_code,
+        reason = "Only the Nushell tests use the driver's settle command."
+    )]
+    pub fn tab_and_settle(&mut self, marker: &str) -> io::Result<()> {
+        writeln!(self.input, "settle 400 {marker} 5")
+    }
+
     /// Reads output up to and including the first match of a zsh glob. The remaining bytes
     /// stay in the driver's buffer for the next call. A closed child or missing match fails
     /// with the output available at the time.
