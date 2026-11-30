@@ -4,6 +4,8 @@ use std::path::Path;
 
 use loomcli_core::{escape_control_characters, nowrap};
 
+use crate::help::cells::labeled_aliases;
+
 /// Text escaped as a failure message quotes it.
 pub(super) fn shown(text: &str) -> String {
     escape_control_characters(text)
@@ -357,14 +359,9 @@ pub(super) fn root_is_index(skill: Option<&str>, application: &str) -> (String, 
     }
 }
 
-pub(super) fn reference_aliases(aliases: &[String], heading: bool) -> String {
-    let label = match (aliases.len() == 1, heading) {
-        (true, true) => "Alias",
-        (true, false) => "alias",
-        (false, true) => "Aliases",
-        (false, false) => "aliases",
-    };
-    format!("{label}: {}", shown(&aliases.join(", ")))
+pub(super) fn reference_aliases(aliases: &[String], heading: bool) -> Option<String> {
+    let (label, names) = labeled_aliases(aliases, heading)?;
+    Some(format!("{label}{}", shown(&names)))
 }
 
 pub(super) const SKILL_FILE_LEFT_OUT: &str = "Left out {path}, which the skill {skill} supplies, because the plugin owns that name for its command references.";

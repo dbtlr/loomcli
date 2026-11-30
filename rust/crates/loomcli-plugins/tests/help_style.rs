@@ -251,7 +251,7 @@ async fn help_measures_wide_and_combining_placeholders_and_escapes_literal_data_
                 "  界é  Wide.",
                 "",
                 "OPTIONS",
-                "  -F, --field <界界>  Fields.  (required, repeatable, deprecated: Use new.)",
+                "  -F, --field <界界>  Fields.  (required; repeatable; deprecated: Use new.)",
                 "      --mode <mode>   Literal default.  (default: \u{e001}red\u{e002}x\u{e003})",
                 "      --no-quiet      (default: true)",
                 "      --[no-]cache",
@@ -279,7 +279,7 @@ async fn themed_option_cells_separate_spellings_placeholders_facts_and_warning_t
     for expected in [
         "\u{1b}[33;1mwide\u{1b}[39;22m \u{1b}[90m·\u{1b}[39m Literal \u{e001}red\u{e002}.\n",
         "  \u{1b}[33mwide\u{1b}[39m \u{1b}[90;3m<界é...>\u{1b}[39;23m \u{1b}[33m--field\u{1b}[39m \u{1b}[90;3m<界界>...\u{1b}[39;23m \u{1b}[90;3m[options]\u{1b}[39;23m\n",
-        "  \u{1b}[33m-F\u{1b}[90m,\u{1b}[39m \u{1b}[33m--field\u{1b}[39m \u{1b}[90;3m<界界>\u{1b}[39;23m  Fields.  \u{1b}[90m(required,\u{1b}[39m \u{1b}[90mrepeatable,\u{1b}[39m \u{1b}[93mdeprecated: Use new.\u{1b}[90m)\u{1b}[39m\n",
+        "  \u{1b}[33m-F\u{1b}[90m,\u{1b}[39m \u{1b}[33m--field\u{1b}[39m \u{1b}[90;3m<界界>\u{1b}[39;23m  Fields.  \u{1b}[90m(required;\u{1b}[39m \u{1b}[90mrepeatable;\u{1b}[39m \u{1b}[93mdeprecated: Use new.\u{1b}[90m)\u{1b}[39m\n",
         "      \u{1b}[33m--mode\u{1b}[39m \u{1b}[90;3m<mode>\u{1b}[39;23m   Literal default.  \u{1b}[90m(default: \u{e001}red\u{e002}x\u{e003})\u{1b}[39m\n",
         "      \u{1b}[33m--[no-]cache\u{1b}[39m\n",
         "  \u{1b}[33m-x\u{1b}[39m \u{1b}[90;3m<é>\u{1b}[39;23m              Short.\n",

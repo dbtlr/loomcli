@@ -22,6 +22,7 @@ must_use_candidate = "warn"
 [workspace.dependencies]
 opentelemetry = { version = "0.33.1", default-features = false, features = ["logs"] }
 conformance-harness = { path = "conformance/harness" }
+loomcli-plugins = { path = "crates/loomcli-plugins" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", default-features = false }

@@ -622,10 +622,10 @@ async fn a_right_cell_carries_the_description_then_the_facts_in_one_parenthesis(
             "  depth  How deep to walk.  (default: 1)",
             "",
             "OPTIONS",
-            "  -F, --field <field>                A field to keep.  (required, repeatable)",
-            "      --legacy-field <legacy-field>  A field to keep, the old way.  (required, repeatable, deprecated: Use --field instead.)",
+            "  -F, --field <field>                A field to keep.  (required; repeatable)",
+            "      --legacy-field <legacy-field>  A field to keep, the old way.  (required; repeatable; deprecated: Use --field instead.)",
             "      --mode <mode>                  How to print.  (default: plain)",
-            "      --tags <tags>                  The tags to keep.  (repeatable, default: one two)",
+            "      --tags <tags>                  The tags to keep.  (repeatable; default: one two)",
             "      --limit <limit>                How many rows.  (default: 3)",
             r"      --label <label>                The label.  (default: a\nb)",
             "      --count <count>                How many items.  (default: 10)",
@@ -634,7 +634,7 @@ async fn a_right_cell_carries_the_description_then_the_facts_in_one_parenthesis(
             "      --note <note>                  A note.",
             "      --source <source>              (required)",
             "      --plain",
-            "      --no-legacy-quiet              Print nothing, the old way.  (default: true, deprecated: Use --quiet instead.)",
+            "      --no-legacy-quiet              Print nothing, the old way.  (default: true; deprecated: Use --quiet instead.)",
             "  -h, --help                         Show this help.",
             "  -V, --version                      Print the version.",
         ])
@@ -656,10 +656,10 @@ async fn a_counted_option_ends_with_an_ellipsis_and_an_implied_value_brackets_it
             "",
             "OPTIONS",
             "  -b, --backup[=<control>]  How to back up each file. Use none, simple, or numbered.  (implied: simple)",
-            "      --suffix[=<suffix>]   The backup suffix.  (default: ~, implied: .bak)",
+            "      --suffix[=<suffix>]   The backup suffix.  (default: ~; implied: .bak)",
             "  -c[<color>]               (implied: auto)",
-            r"      --tag[=<tag>]         (required, repeatable, implied: a\nb)",
-            "  -m[<mode>]                (required, implied: fast)",
+            r"      --tag[=<tag>]         (required; repeatable; implied: a\nb)",
+            "  -m[<mode>]                (required; implied: fast)",
             "  -v, --verbose...          Say more.",
             "  -q...",
             "      --level...            (deprecated: Use -v instead.)",
@@ -730,7 +730,7 @@ async fn the_action_form_holds_the_arguments_then_the_node_required_options() {
             "",
             "OPTIONS",
             "  -o, --out <out>    The output path.  (required)",
-            "      --tag <tag>    A tag to apply.  (required, repeatable)",
+            "      --tag <tag>    A tag to apply.  (required; repeatable)",
             "      --mode <mode>  How to run.",
             "",
             "GLOBAL OPTIONS",
@@ -942,7 +942,7 @@ async fn a_hidden_option_leaves_the_action_form_and_both_option_sections_and_dep
             "  run  Run one job.",
             "",
             "OPTIONS",
-            "      --mode <mode>  How to print.  (default: plain, deprecated: Use --style instead.)",
+            "      --mode <mode>  How to print.  (default: plain; deprecated: Use --style instead.)",
             "",
             "GLOBAL OPTIONS",
             "      --key <key>  The key to use.",
@@ -1000,10 +1000,10 @@ async fn an_option_row_lists_its_variables_and_its_configuration_key_never_a_val
         "  app [options]",
         "",
         "OPTIONS",
-        "      --region[=<region>]  The region to use.  (default: eu, implied: us, env: APP_REGION APP_ZONE, config: cloud.region)",
+        "      --region[=<region>]  The region to use.  (default: eu; implied: us; env: APP_REGION APP_ZONE; config: cloud.region)",
         "      --cache              Use the cache.  (env: APP_CACHE)",
         "      --retries <retries>  (config: retries)",
-        "      --old <old>          (env: APP_OLD, config: old, deprecated: Use --region instead.)",
+        "      --old <old>          (env: APP_OLD; config: old; deprecated: Use --region instead.)",
         "      --token <token>      The access token.",
         "  -h, --help               Show this help.",
         "  -V, --version            Print the version.",
@@ -1024,8 +1024,8 @@ async fn a_multiple_options_env_fact_names_its_delimiter_as_a_json_string_on_bot
         "  app [options]",
         "",
         "OPTIONS",
-        "      --field <field>    A field to print.  (repeatable, env: APP_FIELDS FIELDS as a list separated by \",\")",
-        "      --word <word>      (repeatable, env: APP_WORDS as a list separated by \" \")",
+        "      --field <field>    A field to print.  (repeatable; env: APP_FIELDS FIELDS as a list separated by \",\")",
+        "      --word <word>      (repeatable; env: APP_WORDS as a list separated by \" \")",
         "      --secret <secret>  (repeatable)",
         "  -h, --help             Show this help.",
         "  -V, --version          Print the version.",
@@ -1035,7 +1035,7 @@ async fn a_multiple_options_env_fact_names_its_delimiter_as_a_json_string_on_bot
     assert!(
         compact
             .stdout
-            .contains("(repeatable, env: APP_FIELDS FIELDS as a list separated by \",\")")
+            .contains("(repeatable; env: APP_FIELDS FIELDS as a list separated by \",\")")
     );
     assert!(!compact.stdout.contains("APP_SECRETS"));
     assert!(!compact.stdout.contains("\";\""));
@@ -1137,7 +1137,7 @@ async fn arity_placeholders_group_an_occurrence_and_describe_bindings() {
     assert!(
         rendered
             .stdout
-            .contains("default: 800 600, env: BOX_SIZE as 2 values separated by \"x\""),
+            .contains("default: 800 600; env: BOX_SIZE as 2 values separated by \"x\""),
         "{rendered:?}"
     );
 }

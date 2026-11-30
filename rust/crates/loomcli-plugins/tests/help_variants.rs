@@ -353,7 +353,7 @@ async fn short_h_renders_while_a_required_argument_is_missing_and_a_local_option
             "",
             "OPTIONS",
             "  -o, --out <out>    The output path.  (required)",
-            "      --tag <tag>    A tag to apply.  (required, repeatable)",
+            "      --tag <tag>    A tag to apply.  (required; repeatable)",
             "      --mode <mode>  How to run.",
             "",
             "GLOBAL OPTIONS",

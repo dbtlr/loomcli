@@ -112,6 +112,7 @@ impl RunState {
 pub struct GraphLink {
     pub(crate) application: std::sync::Arc<crate::application::declaration::ApplicationDeclaration>,
     pub(crate) grammar: crate::invocation::parse::Grammar,
+    pub(crate) graph: std::sync::Weak<crate::inspection::CommandGraph>,
 }
 
 impl std::fmt::Debug for GraphLink {
@@ -125,6 +126,15 @@ impl PartialEq for GraphLink {
     fn eq(&self, _other: &Self) -> bool {
         true
     }
+}
+
+/// Borrows the original graph's identity without keeping it alive.
+/// A by-value copy returns `None`.
+#[must_use]
+pub fn downgrade_graph(
+    graph: &crate::CommandGraph,
+) -> Option<std::sync::Weak<crate::CommandGraph>> {
+    std::ptr::eq(graph, graph.link.graph.as_ptr()).then(|| graph.link.graph.clone())
 }
 
 /// Where `out.render` writes: the run's output and the destination of the caller's channel.

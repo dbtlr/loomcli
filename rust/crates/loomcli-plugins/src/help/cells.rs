@@ -254,6 +254,20 @@ pub(crate) fn option_cell_parts(option: &OptionNode, help: &OptionHelp) -> Optio
     }
 }
 
+/// The unstyled option label, using the long spelling when the option has one.
+#[cfg(feature = "skills")]
+pub(crate) fn option_label(option: &OptionNode, help: &OptionHelp) -> String {
+    let parts = option_cell_parts(option, help);
+    let mut label = parts.long.or(parts.short).unwrap_or_default();
+    if parts.trailing_ellipsis {
+        label.push_str("...");
+    } else if let Some(value) = parts.value {
+        label.push_str(value.separator);
+        label.push_str(&value.text());
+    }
+    label
+}
+
 /// How a usage form styles its words: the routed path, an option's spelling, and every other word.
 pub(crate) trait UsageStyle {
     /// The routed path.
@@ -374,14 +388,6 @@ pub(crate) struct Fact {
     delimiter: Option<(String, String)>,
 }
 
-#[cfg(feature = "manpage")]
-impl Fact {
-    /// The fact's text, which a binding fact prints before its names.
-    pub(crate) fn text(&self) -> &str {
-        &self.text
-    }
-}
-
 /// A fact help prints dim.
 fn dim_fact(text: impl Into<String>) -> Fact {
     Fact {
@@ -392,26 +398,25 @@ fn dim_fact(text: impl Into<String>) -> Fact {
     }
 }
 
-fn labeled_aliases(
-    names: &[String],
-    singular: &'static str,
-    plural: &'static str,
-) -> Option<(&'static str, String)> {
-    let label = match names {
-        [] => return None,
-        [_] => singular,
-        _ => plural,
+/// The label and comma-separated alias names for a Command's own page or a row fact.
+pub(crate) fn labeled_aliases(names: &[String], heading: bool) -> Option<(&'static str, String)> {
+    let label = match (names, heading) {
+        ([], _) => return None,
+        ([_], true) => "Alias: ",
+        ([_], false) => "alias: ",
+        (_, true) => "Aliases: ",
+        (_, false) => "aliases: ",
     };
     Some((label, names.join(", ")))
 }
 
 /// The label and names printed in a Command's masthead or DESCRIPTION.
 pub(crate) fn command_alias_line(command: &CommandNode) -> Option<(&'static str, String)> {
-    labeled_aliases(&command.visible_aliases, "Alias: ", "Aliases: ")
+    labeled_aliases(&command.visible_aliases, true)
 }
 
 fn alias_fact(names: &[String]) -> Option<Fact> {
-    let (label, names) = labeled_aliases(names, "alias: ", "aliases: ")?;
+    let (label, names) = labeled_aliases(names, false)?;
     Some(dim_fact(format!("{label}{names}")))
 }
 
@@ -480,9 +485,9 @@ fn content_facts(
     let routing = if !stdin {
         "file path"
     } else if collected {
-        "files and piped stdin; - places stdin"
+        "files and piped stdin, - places stdin"
     } else {
-        "file or piped stdin; - selects stdin"
+        "file or piped stdin, - selects stdin"
     };
     let mut facts = vec![dim_fact(routing)];
     if let Some(min) = min {
@@ -714,11 +719,11 @@ impl CellWriter for ViewContext {
     }
 }
 
-/// Writes the right cell as unstyled text for a command reference.
-#[cfg(feature = "skills")]
+/// Writes the right cell as unstyled text for a man page or command reference.
+#[cfg(any(feature = "manpage", feature = "skills"))]
 pub(crate) struct PlainCell;
 
-#[cfg(feature = "skills")]
+#[cfg(any(feature = "manpage", feature = "skills"))]
 impl CellWriter for PlainCell {
     fn fact(&self, fact: &Fact) -> String {
         write_fact(fact, str::to_owned, str::to_owned)
@@ -733,6 +738,15 @@ impl CellWriter for PlainCell {
     }
 }
 
+/// The parenthesis shared by the projections, with the caller's styling for its punctuation.
+pub(crate) fn fact_parenthesis(facts: &[String], mark: impl Fn(&str) -> String) -> String {
+    if facts.is_empty() {
+        return String::new();
+    }
+    let separator = format!("{} ", mark(";"));
+    format!("{}{}{}", mark("("), facts.join(&separator), mark(")"))
+}
+
 /// The right cell of one row: the description on one line, then the accepted-values sentence,
 /// then the facts that apply in one parenthesis. One space separates the description from the
 /// sentence and two spaces separate the text from the parenthesis; a member with no text has the
@@ -743,17 +757,8 @@ pub(crate) fn right_cell(
     facts: &[Fact],
     writer: &impl CellWriter,
 ) -> String {
-    let parenthesis = if facts.is_empty() {
-        String::new()
-    } else {
-        let listed: Vec<String> = facts.iter().map(|fact| writer.fact(fact)).collect();
-        format!(
-            "{}{}{}",
-            writer.mark("("),
-            listed.join(&format!("{} ", writer.mark(","))),
-            writer.mark(")")
-        )
-    };
+    let listed: Vec<String> = facts.iter().map(|fact| writer.fact(fact)).collect();
+    let parenthesis = fact_parenthesis(&listed, |mark| writer.mark(mark));
     let written: Vec<String> = [description.map(single_line), accepts.map(str::to_owned)]
         .into_iter()
         .flatten()

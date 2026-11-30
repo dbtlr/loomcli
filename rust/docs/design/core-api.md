@@ -1825,6 +1825,16 @@ its stream tasks finish normally while the runtime is active.
 
 **The testing crate.** `loomcli-testing` holds what an author's tests call. `assert_assembles(&app)` panics with `The application does not assemble: N faults.` and each `check()` fault's Developer Diagnostic after a blank line. `assert_described(&app)` panics naming each declaration of the built graph with no description, the Application, each global option, and each Command with its options, arguments, and stdin, depth first, as `Option "force" of Command "remote add" has no description.`, above one correction sentence. `mock_process(fields)` is the sealed process handle of section 10.
 
+The testing crate's `skills` feature enables `loomcli-plugins/skills` and adds
+`assert_skills_match(&application, directory, skills).await`. The assertion inspects the application
+and reads its `skill_folders`. `None` checks every declared skill, and `Some(&[])` checks no skill
+folders. An undeclared name, an application without the skills plugin, and an application that
+declares no skills each panic with a correction. An assembly error or a loader failure panics with
+its diagnostic. The assertion compares bytes and executable bits and reports the first missing,
+extra, or changed file in install order, then in sorted path order. A link in place of a file or a
+skill folder counts as a difference. The assertion ignores sibling folders and any dot entry
+within a skill unless the skill supplies a file at that path.
+
 The context builders return the core type one author function receives. They use the hidden
 `__private::unit` seam and need no Application or run.
 
@@ -1890,12 +1900,12 @@ the corresponding member. A stated destination stream is shared through its `Arc
 | `mcp` | `mcp` | `completion-extension`, `mcp-extension`, `installation`, `dep:loomcli-mcp`, `dep:tokio`, `dep:loomcli-validators`, `tokio/net`, `tokio/macros` |
 | `self-update` | `self_update` | `installation`, `dep:loomcli-validators`, `dep:reqwest`, `dep:url`, `dep:jiff`, `dep:rustix` (Unix) |
 | `service` | `service` | `installation`, `format-views`, `logging-extension`, `dep:tokio` |
-| `skills` | `skills` | `installation`, `format-views`, `help-views`, `dep:loomcli-validators` |
+| `skills` | `skills` | `skills-extension`, `installation`, `format-views`, `help-views`, `dep:loomcli-validators` |
 | `suggestions` | `suggestions` | `dep:unicode-normalization` |
 | `version` | `version` | `version-views`, `format-views` |
 | `markdown` | internal Markdown parser | `dep:regex` |
 | `installation` | internal installation record writer | `dep:sha2` |
-| `completion-extension`, `config-extension`, `manifest-extension`, `mcp-extension` | `<plugin>::extension` | |
+| `completion-extension`, `config-extension`, `manifest-extension`, `mcp-extension`, `skills-extension` | `<plugin>::extension` | |
 | `help-extension` | `help::extension` | `manifest-extension` |
 | `logging-extension` | `logging::extension` | `dep:rustix` (Unix) |
 | `format-views`, `version-views` | `<plugin>::views` | |
@@ -1980,18 +1990,35 @@ the state the manager reported and the status run's host, signal, log, and `invo
 
 `skills(listed).select_commands(skill, paths)` selects Command paths for a named skill, whether the
 skill comes from the list or the skills folder. Each path is a sequence of canonical Command names.
-An empty path selects the root. An empty list selects no Commands. A later call for the same skill
-replaces its selection. The final graph checks every path and reports a declaration fault if two
-visible Commands selected by one skill give the same reference name. Hidden Commands and their
-descendants give no reference.
+Each path selects the Command and its descendants. An empty path selects the whole application. An
+empty list selects no Commands. A later call for the same skill replaces its selection. The plugin's
+`on_graph_built` hook checks every path and reports a declaration fault if a path names no Command or
+a reference file name also belongs to another selected Command or the index. Hidden Commands and
+their descendants give no reference.
 
-`skills::extension::SKILL_COMMAND` attaches `SkillCommandFacts::new(guidance)` to a Command. The
+`skills::extension::SKILL_COMMAND` attaches `SkillCommandFacts::new(guidance)` to a Command. A
+Command library can enable `skills-extension` to declare guidance without enabling the plugin. The
 guidance is nonblank Markdown and a later value replaces the earlier one. A generated command
 reference carries the guidance along with the Command's manifest details, examples, and failures.
 
 `skills::command_references(graph, paths, guidance)` returns the same generated Markdown from a
 built graph. Each `CommandReference` has a file name and its text. The index comes first, followed
 by the selected Commands in graph order. The Boolean selects whether to include skill guidance.
+During install, update, and status, the plugin renders from the graph in the action context.
+
+`skills::skill_folders(graph: &Arc<CommandGraph>)` resolves to `Result<Option<Vec<SkillFolder>>, Error>`.
+It returns the declared skills in install order, each with its name and every `SkillFile` an install
+writes, including generated command references. It reads the absolute skills folder and awaits each
+loader as install does. It writes nothing. It returns `None` if the graph's application has no skills
+plugin or the graph is a copy. The plugin's `on_graph_built` hook validates the selections and keeps
+a weak, process-wide record of the graph allocation and the declaration that built it.
+
+Command references reuse help's usage forms and cells, including the passthrough row and a scalar
+arity option's placeholders, default, and environment delimiter. A Command's visible aliases and
+terminal need appear on its page and in the index. Option entries use the canonical long spelling
+when available and the short spelling for a short-only option. The index also lists visible global
+options. Help, man page, and command reference rows use `; ` between facts and `, ` between names
+within a fact.
 
 ## 13. Lint rules and TypeScript-only type rules
 

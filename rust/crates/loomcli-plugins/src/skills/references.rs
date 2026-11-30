@@ -8,7 +8,7 @@ use super::markdown::{authored, code_span, shown_text};
 use super::messages;
 use super::selection::{INDEX, collect_paths, reference_name, selected_commands};
 use crate::help::cells::{
-    Fact, PlainCell, UsageStyle, option_cell_parts, option_facts, right_cell,
+    Fact, PlainCell, UsageStyle, fact_parenthesis, option_facts, option_label, right_cell,
 };
 use crate::help::messages::{TERMINAL_NEED_LABEL, TERMINAL_NEED_TEXT};
 use crate::help::page::{
@@ -88,21 +88,8 @@ fn cell(description: Option<&str>, accepts: Option<&str>, facts: &[Fact]) -> Str
 }
 
 fn option_entry(option: &ReadOption) -> String {
-    let parts = option_cell_parts(&option.node, &option.help);
-    let mut label = parts.long.or(parts.short).unwrap_or_default();
-    if parts.trailing_ellipsis {
-        label.push_str("...");
-    } else if let Some(value) = parts.value {
-        label.push_str(value.separator);
-        let word = format!("{}{}{}", value.before, value.placeholder, value.after);
-        label.push_str(
-            &std::iter::repeat_n(word.as_str(), value.words)
-                .collect::<Vec<_>>()
-                .join(" "),
-        );
-    }
     item(
-        &label,
+        &option_label(&option.node, &option.help),
         &cell(
             option_description(&option.node),
             option_accepts(option).as_deref(),
@@ -148,11 +135,8 @@ impl UsageStyle for PlainUsage {
 
 fn opening(graph: &CommandGraph, command: &CommandNode) -> Vec<String> {
     let mut blocks = vec![format!("# {}", inline(&path_of(graph, command)))];
-    if !command.visible_aliases.is_empty() {
-        blocks.push(paragraph(&messages::reference_aliases(
-            &command.visible_aliases,
-            true,
-        )));
+    if let Some(aliases) = messages::reference_aliases(&command.visible_aliases, true) {
+        blocks.push(paragraph(&aliases));
     }
     if command.needs_terminal {
         blocks.push(format!("{TERMINAL_NEED_LABEL}{TERMINAL_NEED_TEXT}"));
@@ -291,8 +275,8 @@ fn index_entry(graph: &CommandGraph, command: &CommandNode) -> String {
         entry.push_str(&format!(": {}", inline(description)));
     }
     let mut facts = Vec::new();
-    if !command.visible_aliases.is_empty() {
-        facts.push(messages::reference_aliases(&command.visible_aliases, false));
+    if let Some(aliases) = messages::reference_aliases(&command.visible_aliases, false) {
+        facts.push(aliases);
     }
     if command.needs_terminal {
         facts.push("needs a terminal".to_owned());
@@ -301,7 +285,8 @@ fn index_entry(graph: &CommandGraph, command: &CommandNode) -> String {
         facts.push("deprecated".to_owned());
     }
     if !facts.is_empty() {
-        entry.push_str(&format!(" ({})", facts.join(", ")));
+        entry.push(' ');
+        entry.push_str(&fact_parenthesis(&facts, str::to_owned));
     }
     entry
 }

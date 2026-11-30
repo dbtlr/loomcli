@@ -51,6 +51,26 @@ fn attaching(identity: &str, command: impl Into<loomcli_core::AnyCommand>) -> An
     Plugin::new(identity).commands([command.into()]).into()
 }
 
+fn completion_stand_in() -> AnyPlugin {
+    attaching(
+        "@loomcli/plugins/completion",
+        Command::new("completion")
+            .description("Print or install a shell completion script.")
+            .command(
+                Command::new("bash")
+                    .description("Print the bash completion script.")
+                    .action(noop),
+            ),
+    )
+}
+
+fn fields() -> loomcli_core::StringOpt {
+    Opt::string()
+        .control()
+        .multiple()
+        .description("Select top-level fields of json and jsonl output, as a comma list.")
+}
+
 /// The content input every jsonkit Command that reads the document declares.
 fn file() -> loomcli_core::ContentOpt {
     Opt::content()
@@ -59,6 +79,17 @@ fn file() -> loomcli_core::ContentOpt {
         .required()
         .short('f')
         .stdin()
+}
+
+fn compact() -> loomcli_core::BooleanOpt {
+    Opt::boolean().description("Print the JSON on one line.")
+}
+
+fn indent() -> loomcli_core::StringOpt {
+    Opt::string()
+        .description("Indent nested JSON by this many spaces, from 0 to 8.")
+        .default("2")
+        .extend([HELP_INPUT.value(HelpInputFacts::placeholder("spaces"))])
 }
 
 fn read(section: &str) -> loomcli_core::ExtensionValue<loomcli_core::CommandTarget> {
@@ -71,13 +102,6 @@ fn jsonkit() -> App {
     let doctor = Command::new("doctor")
         .description("Check the host this application runs on.")
         .action(noop);
-    let completion = Command::new("completion")
-        .description("Print or install a shell completion script.")
-        .command(
-            Command::new("bash")
-                .description("Print the bash completion script.")
-                .action(noop),
-        );
     let mcp = Command::new("mcp")
         .description(
             "Serve this application's tools to an MCP client, over stdin and stdout or, with --http, over HTTP.",
@@ -107,7 +131,7 @@ fn jsonkit() -> App {
                 .short('M'),
         ),
         attaching("@loom/doctor", doctor),
-        attaching("@loomcli/plugins/completion", completion),
+        completion_stand_in(),
         attaching("@loomcli/plugins/mcp", mcp),
         attaching("@loomcli/plugins/manpage", manpage),
         global(
@@ -143,6 +167,9 @@ fn jsonkit() -> App {
         )])
         .argument("path", Arg::string().description("Dot path to read.").required())
         .option("file", file())
+        .option("compact", compact())
+        .option("indent", indent())
+        .exclusive(&["compact", "indent"])
         .action(noop);
     let keys = Command::new("keys")
         .description("List the keys at a path.")
@@ -162,6 +189,9 @@ fn jsonkit() -> App {
                 .required()
                 .short('F'),
         )
+        .option("compact", compact())
+        .option("indent", indent())
+        .exclusive(&["compact", "indent"])
         .action(noop);
     let max =
         Command::new("max")
@@ -192,6 +222,9 @@ fn jsonkit() -> App {
             Arg::string().description("Dot path to read.").required(),
         )
         .option("file", file())
+        .option("compact", compact())
+        .option("indent", indent())
+        .exclusive(&["compact", "indent"])
         .action(noop);
     let debug = Command::new("debug")
         .description("Dump the parsed document.")
@@ -228,6 +261,7 @@ fn jsonkit() -> App {
                 .short('o')
                 .validate(one_of(&["records", "json", "jsonl"])),
         )
+        .option("fields", fields())
         .command(get)
         .command(keys)
         .command(select)
@@ -238,8 +272,7 @@ fn jsonkit() -> App {
         .action(noop)
 }
 
-/// textstat's shape: one root Command with a variadic content argument and sectioned options,
-/// whose page folds the globals of its plugins into OPTIONS.
+/// textstat's root Command with a variadic content argument, sectioned options, and completion.
 fn textstat() -> App {
     let installed: Vec<AnyPlugin> = vec![
         help().into(),
@@ -272,6 +305,7 @@ fn textstat() -> App {
                 .description("Explain the selected command and exit.")
                 .short('e'),
         ),
+        completion_stand_in(),
     ];
     let section = |path: &[&str]| HELP_INPUT.value(HelpInputFacts::new().section(path));
     Application::new("textstat")
@@ -279,6 +313,12 @@ fn textstat() -> App {
         .description("Count bytes, words, or lines across text sources.")
         .extend([HELP_COMMAND.value(
             HelpCommandFacts::new()
+                .option_sections(&[
+                    &["Counting", "Measure"],
+                    &["Counting", "Filter"],
+                    &["Counting", "Summary"],
+                    &["Options"],
+                ])
                 .details(
                     "Textstat counts files and piped text in order. Use - to place stdin among the files.",
                 )
@@ -338,6 +378,7 @@ fn textstat() -> App {
                 .short('f')
                 .validate(one_of(&["table", "json", "jsonl"])),
         )
+        .option("fields", fields())
         .action(noop)
 }
 

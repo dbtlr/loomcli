@@ -59,7 +59,7 @@ self-update = ["installation", "dep:loomcli-validators", "dep:reqwest", "dep:url
 # Service status declares the formatter's JSON view and reads the logging file fact.
 # Tokio supplies the manager read timeouts and launchd's unload polling delay.
 service = ["installation", "format-views", "logging-extension", "dep:tokio"]
-skills = ["installation", "format-views", "help-views", "dep:loomcli-validators"]
+skills = ["skills-extension", "installation", "format-views", "help-views", "dep:loomcli-validators"]
 suggestions = ["dep:unicode-normalization"]
 theme = []
 verbose = []
@@ -78,6 +78,7 @@ help-extension = ["manifest-extension"]
 logging-extension = ["dep:rustix"]
 manifest-extension = []
 mcp-extension = []
+skills-extension = []
 # Declared-view modules.
 format-views = []
 # The page renders Details through the Markdown parser and prints an option's configuration path.

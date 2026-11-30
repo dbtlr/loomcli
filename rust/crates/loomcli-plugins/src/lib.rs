@@ -122,6 +122,12 @@ pub mod service;
 mod shell_quoting;
 #[cfg(feature = "skills")]
 pub mod skills;
+#[cfg(all(feature = "skills-extension", not(feature = "skills")))]
+pub mod skills {
+    //! Command guidance declarations for generated skill references.
+
+    pub mod extension;
+}
 #[cfg(feature = "step")]
 pub mod step;
 #[cfg(feature = "suggestions")]

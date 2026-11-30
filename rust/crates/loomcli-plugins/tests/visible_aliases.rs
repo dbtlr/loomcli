@@ -113,7 +113,7 @@ async fn group_help_lists_visible_aliases_as_each_members_first_fact() {
             "  clear   Empty the cache.\n",
             "  list    List the cache.  (alias: ls)\n",
             "  remove  Remove an entry.  (aliases: rm, delete)\n",
-            "  old     List it.  (alias: ol, deprecated: Use list instead.)\n",
+            "  old     List it.  (alias: ol; deprecated: Use list instead.)\n",
         ),
     );
 }
@@ -127,7 +127,7 @@ async fn help_lists_option_aliases_using_the_options_first_long_form() {
             "OPTIONS\n",
             "      --min-bytes <min-bytes>  The smallest size.  (alias: --minimum)\n",
             "      --[no-]color             Color the rows.  (alias: --colour)\n",
-            "      --no-quiet               (alias: --no-silent, default: true)\n",
+            "      --no-quiet               (alias: --no-silent; default: true)\n",
             "      --verbose...             (aliases: --loud, --chatty)\n",
             "\nGLOBAL OPTIONS\n",
             "      --profile <profile>  The profile.  (alias: --prof)\n",
@@ -242,7 +242,7 @@ fn man_pages_keep_aliases_on_the_canonical_pages_and_rows() {
             ".TP\n",
             r"\fBold\fR",
             "\n",
-            "List it.  (alias: ol, deprecated: Use list instead.)\n",
+            "List it.  (alias: ol; deprecated: Use list instead.)\n",
         ),
     );
     contains(
@@ -261,7 +261,7 @@ fn man_pages_keep_aliases_on_the_canonical_pages_and_rows() {
             ".TP\n",
             r"\fB\-\-no\-quiet\fR",
             "\n",
-            r"(alias: \-\-no\-silent, default: true)",
+            r"(alias: \-\-no\-silent; default: true)",
             "\n",
             ".TP\n",
             r"\fB\-\-verbose\fR...",
@@ -293,6 +293,51 @@ fn man_description_opens_with_the_alias_paragraph() {
         ".SH \"DESCRIPTION\"\nAlias: ol\n.PP\nDeprecated: Use list instead.\n.SH",
     );
     assert!(!man_page(&pages, "store-cache-clear.1").contains("DESCRIPTION"));
+}
+
+#[tokio::test]
+async fn help_and_man_pages_separate_facts_but_keep_alias_names_together() {
+    let app = Application::new("notes")
+        .plugins((help(),))
+        .version("1.0.0")
+        .command(
+            Command::new("edit")
+                .description("Edit a note.")
+                .deprecated("Use open instead.")
+                .visible_alias("e")
+                .visible_alias("ed")
+                .needs_terminal()
+                .action(noop),
+        )
+        .command(
+            Command::new("find")
+                .description("Find notes.")
+                .option(
+                    "name",
+                    Opt::string().required().visible_aliases(["nm", "nme"]),
+                )
+                .action(noop),
+        );
+    let root_help = render_at(&app, &["--help"], None, None).await;
+    contains(
+        &root_help,
+        "Edit a note.  (aliases: e, ed; deprecated: Use open instead.)",
+    );
+    let find_help = render_at(&app, &["find", "--help"], None, None).await;
+    contains(
+        &find_help,
+        "--name <name>  (aliases: --nm, --nme; required)",
+    );
+
+    let pages = man_pages(&app.inspect().unwrap()).unwrap();
+    contains(
+        man_page(&pages, "notes.1"),
+        "Edit a note.  (aliases: e, ed; deprecated: Use open instead.)",
+    );
+    contains(
+        man_page(&pages, "notes-find.1"),
+        r"(aliases: \-\-nm, \-\-nme; required)",
+    );
 }
 
 fn completed(app: &App, words: &[&str]) -> String {

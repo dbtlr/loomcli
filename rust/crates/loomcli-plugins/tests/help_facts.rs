@@ -25,9 +25,9 @@ use loomcli_testing::{MockFields, mock_process};
 #[tokio::test]
 async fn help_names_a_content_bound_with_the_right_source_noun() {
     for (bound, facts) in [
-        (0, "min: 0 sources, max: 0 sources"),
-        (1, "min: 1 source, max: 1 source"),
-        (2, "min: 2 sources, max: 2 sources"),
+        (0, "min: 0 sources; max: 0 sources"),
+        (1, "min: 1 source; max: 1 source"),
+        (2, "min: 2 sources; max: 2 sources"),
     ] {
         let application = Application::new("count")
             .plugins((help(),))
@@ -61,14 +61,42 @@ async fn help_names_a_content_bound_with_the_right_source_noun() {
             panic!("the help takeover completes");
         };
         assert!(
-            output.contains(&format!("The files.  (file path, {facts})")),
+            output.contains(&format!("The files.  (file path; {facts})")),
             "{output}"
         );
         assert!(
-            output.contains(&format!("The additional files.  (file path, {facts},")),
+            output.contains(&format!("The additional files.  (file path; {facts};")),
             "{output}"
         );
     }
+}
+
+#[tokio::test]
+async fn help_names_conditionally_required_arguments_and_separates_option_facts() {
+    let app = Application::new("clone")
+        .plugins((help(),))
+        .argument("url", Arg::string().required_when_non_interactive())
+        .argument(
+            "files",
+            Arg::string().required_when_non_interactive().variadic(),
+        )
+        .option(
+            "tag",
+            Opt::string().multiple().required_when_non_interactive(),
+        )
+        .action(noop);
+    let result = run(&app, &["--help"]).await;
+    assert_eq!(result.status, 0);
+    assert!(result.stderr.is_empty());
+    assert_eq!(
+        result.stdout,
+        concat!(
+            "clone\n\nUSAGE\n  clone <url> <files...> [options]\n\n",
+            "ARGUMENTS\n  url    (required when not interactive)\n  files  (required when not interactive)\n\n",
+            "OPTIONS\n      --tag <tag>  (required when not interactive; repeatable)\n",
+            "  -h, --help       Show this help.\n",
+        )
+    );
 }
 
 #[tokio::test]

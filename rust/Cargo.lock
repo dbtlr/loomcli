@@ -851,6 +851,7 @@ name = "loomcli-testing"
 version = "0.0.0"
 dependencies = [
  "loomcli-core",
+ "loomcli-plugins",
  "serde",
  "serde_json",
  "tokio",
