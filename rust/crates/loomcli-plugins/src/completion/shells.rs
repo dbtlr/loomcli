@@ -7,7 +7,9 @@ use loomcli_core::{Error, Host, InputError, InputIdentity, InputKind, InputProbl
 
 use super::messages;
 use super::paths::{dirname, join};
-use super::scripts::{bash_script, fish_script, powershell_script, zsh_installed_script};
+use super::scripts::{
+    bash_script, fish_script, nu_script, powershell_script, zsh_installed_script,
+};
 use crate::installation::{absolute_variable, exists, required_home};
 use crate::shell_quoting::{identifier, posix_quoted, powershell_quoted};
 
@@ -23,13 +25,15 @@ pub enum Shell {
     Fish,
     /// PowerShell 7.
     Pwsh,
+    /// Nushell.
+    Nu,
 }
 
-/// The four shells in `uninstall`'s order.
-pub const SHELLS: [Shell; 4] = [Shell::Bash, Shell::Zsh, Shell::Fish, Shell::Pwsh];
+/// The shells in `uninstall`'s order.
+pub const SHELLS: [Shell; 5] = [Shell::Bash, Shell::Zsh, Shell::Fish, Shell::Pwsh, Shell::Nu];
 
-/// The four shell names `install` and `uninstall` accept.
-pub const SHELL_NAMES: [&str; 4] = ["bash", "zsh", "fish", "pwsh"];
+/// The shell names `install` and `uninstall` accept.
+pub const SHELL_NAMES: [&str; 5] = ["bash", "zsh", "fish", "pwsh", "nu"];
 
 impl Shell {
     /// The shell's name as the operator types it.
@@ -40,6 +44,7 @@ impl Shell {
             Shell::Zsh => "zsh",
             Shell::Fish => "fish",
             Shell::Pwsh => "pwsh",
+            Shell::Nu => "nu",
         }
     }
 
@@ -64,7 +69,7 @@ fn login_shell(name: &str, host: &Host) -> Result<Option<Shell>, Error> {
     }
 }
 
-/// The usage error of a login shell that names none of the four, or none at all: the `shell`
+/// The usage error of a login shell that names no supported shell: the `shell`
 /// argument is missing.
 fn unknown_shell(name: &str, login: Option<&str>) -> InputError {
     InputError::new(
@@ -76,8 +81,8 @@ fn unknown_shell(name: &str, login: Option<&str>) -> InputError {
     )
 }
 
-/// The shell `install` acts on: its argument, else the last segment of `SHELL` when it names one of
-/// the four. An unset, empty, or any other `SHELL` is the operator's usage error.
+/// The shell `install` acts on: its argument, else the last segment of `SHELL` when supported.
+/// An unset, empty, or unsupported `SHELL` is the operator's usage error.
 pub(super) fn selected_shell(
     name: &str,
     host: &Host,
@@ -99,6 +104,21 @@ fn data_folder(name: &str, host: &Host) -> Result<String, Error> {
     match absolute_variable(host, "XDG_DATA_HOME") {
         Some(folder) => Ok(folder.to_owned()),
         None => Ok(join(&[&home_text(name, host)?, ".local", "share"])),
+    }
+}
+
+/// Nushell uses the platform's data folder when `XDG_DATA_HOME` is absent or relative.
+fn nu_data_folder(name: &str, host: &Host) -> Result<String, Error> {
+    if host.platform != "darwin" {
+        return data_folder(name, host);
+    }
+    match absolute_variable(host, "XDG_DATA_HOME") {
+        Some(folder) => Ok(folder.to_owned()),
+        None => Ok(join(&[
+            &home_text(name, host)?,
+            "Library",
+            "Application Support",
+        ])),
     }
 }
 
@@ -138,6 +158,13 @@ pub(super) fn script_path(shell: Shell, name: &str, host: &Host) -> Result<PathB
             "completion",
             &format!("{name}.pwsh.ps1"),
         ]),
+        Shell::Nu => join(&[
+            &nu_data_folder(name, host)?,
+            "nushell",
+            "vendor",
+            "autoload",
+            &format!("{name}.nu"),
+        ]),
     };
     Ok(PathBuf::from(path))
 }
@@ -149,6 +176,7 @@ pub(super) fn script_content(shell: Shell, name: &str) -> String {
         Shell::Zsh => zsh_installed_script(name),
         Shell::Fish => fish_script(name),
         Shell::Pwsh => powershell_script(name),
+        Shell::Nu => nu_script(name),
     }
 }
 
@@ -163,8 +191,8 @@ fn darwin_bash_startup(home: &str) -> Result<String, Error> {
     Ok(join(&[home, ".bash_profile"]))
 }
 
-/// The startup file of Bash or Zsh, which the plugin computes. Fish loads the script from its own
-/// folder, and PowerShell reports its own startup file, which `profile.rs` asks it for.
+/// The startup file of Bash or Zsh, which the plugin computes. Fish and Nushell load their scripts
+/// from their own folders. PowerShell reports its startup file through `profile.rs`.
 pub(super) fn startup_path(shell: Shell, name: &str, host: &Host) -> Result<PathBuf, Error> {
     if shell == Shell::Zsh {
         let folder = match absolute_variable(host, "ZDOTDIR") {
@@ -185,8 +213,8 @@ fn marker(name: &str) -> String {
     format!("# added by {name} completion install")
 }
 
-/// The line a shell's startup file holds to load the script at `script`. Fish has none, because it
-/// loads the script from its own folder.
+/// The line a shell's startup file holds to load the script at `script`. An empty string represents
+/// a shell that loads the script from its own folder.
 #[must_use]
 pub fn startup_line(shell: Shell, name: &str, script: &Path) -> String {
     let script_text = script.to_string_lossy();
@@ -206,12 +234,13 @@ pub fn startup_line(shell: Shell, name: &str, script: &Path) -> String {
                 marker(name)
             )
         }
-        Shell::Pwsh | Shell::Fish => {
+        Shell::Pwsh => {
             let quoted = powershell_quoted(&script_text);
             format!(
                 "if (Test-Path -LiteralPath {quoted}) {{ . {quoted} }} {}",
                 marker(name)
             )
         }
+        Shell::Fish | Shell::Nu => String::new(),
     }
 }

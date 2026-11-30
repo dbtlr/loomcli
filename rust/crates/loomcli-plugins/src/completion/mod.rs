@@ -2,10 +2,10 @@
 //! updating, and removing them.
 //!
 //! `completion()` contributes one Command, `completion`, with a child per shell that prints its
-//! script (`bash`, `zsh`, `fish`, `powershell`), `install`, `update`, and `uninstall`, and the
-//! hidden `__complete` the scripts call. The scripts are Cobra's, ported by the reference and
-//! copied here as templates (`templates/`, under the Apache License, Version 2.0; see
-//! `licenses/`). `__complete` reads the partial command line with core's `locate`, so an offered
+//! script (`bash`, `zsh`, `fish`, `nu`, `powershell`), `install`, `update`, and `uninstall`, and the
+//! hidden `__complete` the scripts call. The templates come from the reference. The four Cobra
+//! derivatives are under the Apache License, Version 2.0 (see `licenses/`). Loom wrote the
+//! Nushell template. `__complete` reads the partial command line with core's `locate`, so an offered
 //! word never disagrees with the parser, and writes one word per line then `:` and the directive.
 //! Installing goes through the installed-files module, one plugin's file per shell,
 //! `completion.<shell>.json`, in the application's installation record.
@@ -52,9 +52,11 @@ pub use plugin::{RefreshContext, completion, refresh_completion};
 pub mod test_support {
     pub use super::answer::answer;
     pub use super::scripts::{
-        bash_script, fish_script, powershell_script, zsh_installed_script, zsh_script,
+        bash_script, fish_script, nu_script, powershell_script, zsh_installed_script, zsh_script,
     };
     pub use super::shells::{Shell, startup_line};
     pub use super::startup::{denies_write, owned_by_another};
-    pub use crate::shell_quoting::{fish_quoted, identifier, posix_quoted, powershell_quoted};
+    pub use crate::shell_quoting::{
+        fish_quoted, identifier, nu_quoted, posix_quoted, powershell_quoted,
+    };
 }

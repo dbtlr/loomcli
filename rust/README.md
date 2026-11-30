@@ -185,7 +185,7 @@ $ wordlen count Ada --min 0 --format json
 {"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"wordlen: Option \"min\": Expected a whole number of at least 1.\n"}],"isError":true,"structuredContent":{"exitCode":2,"failure":{"code":"invalid-input","exitCode":2,"message":"Option \"min\": Expected a whole number of at least 1.","hints":[]}}}}
 ```
 
-`wordlen mcp install` registers the server with Claude Code and Codex, and `wordlen mcp config` prints a client configuration. `wordlen completion bash` (or `zsh`, `fish`, `powershell`) prints a completion script, and `wordlen completion install` installs it. The scripts ask the application itself, which reads the partial command line with the parser's own grammar:
+`wordlen mcp install` registers the server with Claude Code and Codex, and `wordlen mcp config` prints a client configuration. `wordlen completion bash` (or `zsh`, `fish`, `nu`, `powershell`) prints a completion script, and `wordlen completion install` installs it. The scripts ask the application itself, which reads the partial command line with the parser's own grammar:
 
 ```text
 $ wordlen completion __complete -- count --format ''

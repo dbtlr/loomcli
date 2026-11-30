@@ -6,7 +6,7 @@ use loomcli_core::{
 
 use super::answer::answer;
 use super::run::ChildRun;
-use super::scripts::{bash_script, fish_script, powershell_script, zsh_script};
+use super::scripts::{bash_script, fish_script, nu_script, powershell_script, zsh_script};
 use super::shells::{SHELL_NAMES, Shell};
 use crate::PACKAGE_NAME;
 
@@ -45,7 +45,7 @@ fn exact_text() -> View<String> {
     View::new(|text: &String, context| context.style.escape(text))
 }
 
-/// The four shell names `install` and `uninstall` accept.
+/// The shell names `install` and `uninstall` accept.
 struct ShellInput;
 
 impl Validator for ShellInput {
@@ -123,7 +123,9 @@ fn install_command() -> Command<loomcli_core::NoInputs, loomcli_core::NoResult, 
         .argument(
             "shell",
             Arg::string()
-                .description("The shell: bash, zsh, fish, or pwsh. Your login shell when left out.")
+                .description(
+                    "The shell: bash, zsh, fish, pwsh, or nu. Your login shell when left out.",
+                )
                 .validate(ShellInput),
         )
         .action(|context: Context| async move {
@@ -148,7 +150,7 @@ fn uninstall_command() -> Command<loomcli_core::NoInputs, loomcli_core::NoResult
             "shell",
             Arg::string()
                 .description(
-                    "The shell: bash, zsh, fish, or pwsh. Every installed shell when left out.",
+                    "The shell: bash, zsh, fish, pwsh, or nu. Every installed shell when left out.",
                 )
                 .validate(ShellInput),
         )
@@ -158,14 +160,16 @@ fn uninstall_command() -> Command<loomcli_core::NoInputs, loomcli_core::NoResult
         })
 }
 
-/// A plugin that prints Bash, Zsh, Fish, and PowerShell completion scripts, installs them into the
-/// operator's shell on Linux and macOS, and answers them. Registers its value-hint descriptors.
+/// A plugin that prints Bash, Zsh, Fish, Nushell, and PowerShell completion scripts, installs them
+/// into the operator's shell on Linux and macOS, and answers them. Registers its value-hint
+/// descriptors.
 pub fn completion() -> Plugin {
     let group = Command::new("completion")
         .description("Print or install a shell completion script.")
         .command(shell_command("bash", "Bash", bash_script))
         .command(shell_command("zsh", "Zsh", zsh_script))
         .command(shell_command("fish", "Fish", fish_script))
+        .command(shell_command("nu", "Nushell", nu_script))
         .command(shell_command("powershell", "PowerShell", powershell_script))
         .command(install_command())
         .command(update_command())
@@ -184,11 +188,11 @@ mod tests {
 
     /// The published schema of the `shell` argument is the catalog `one_of`'s, `$schema` first.
     #[test]
-    fn the_shell_argument_publishes_a_string_enum_of_the_four_shells() {
+    fn the_shell_argument_publishes_a_string_enum_of_the_supported_shells() {
         let schema = ShellInput.input_schema().expect("a schema");
         assert_eq!(
             serde_json::to_string(&schema).expect("JSON"),
-            r#"{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string","enum":["bash","zsh","fish","pwsh"]}"#
+            r#"{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string","enum":["bash","zsh","fish","pwsh","nu"]}"#
         );
     }
 }

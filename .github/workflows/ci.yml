@@ -471,6 +471,9 @@ jobs:
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
 
+      - name: Install the tools mise.toml pins
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+
       - name: Install the shells the Rust completion tests run
         run: |
           sudo apt-get update && sudo apt-get install -y zsh fish bash-completion
@@ -531,6 +534,9 @@ jobs:
       # and the components it pins.
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
+
+      - name: Install the tools mise.toml pins
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
 
       - name: Install the shells the Rust completion tests run
         run: |

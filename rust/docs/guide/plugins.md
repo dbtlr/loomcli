@@ -227,8 +227,8 @@ Feature `mcp`; `mcp()`, with `.authorize(hook)`, `.max_body_bytes(limit)`, and `
 
 Feature `completion`; `completion()`.
 
-- **Operator:** `app completion bash`, `zsh`, `fish`, and `powershell` print a completion script; `app completion install` installs the script for the login shell and adds its startup line, and `update` and `uninstall` keep it current or remove it.
-- **How it works:** the scripts are Cobra's, ported. Each completion asks the application itself through the hidden `completion __complete -- <words>`, which reads the partial command line with the parser's own grammar, so a candidate never disagrees with the parser.
+- **Operator:** `app completion bash`, `zsh`, `fish`, `nu`, and `powershell` print a completion script. `app completion install` installs the script for the login shell and adds a startup line when the shell needs one. Nushell 0.117 and later load the installed script from the vendor autoload folder. `update` and `uninstall` keep the script current or remove it.
+- **How it works:** the Bash, Zsh, Fish, and PowerShell scripts are Cobra's, ported, and the Nushell script is Loom's own, speaking the same protocol. Each completion asks the application itself through the hidden `completion __complete -- <words>`, which reads the partial command line with the parser's own grammar, so a candidate never disagrees with the parser.
 
 ### Man pages
 

@@ -71,7 +71,7 @@ pub(super) fn startup_not_a_file(name: &str, startup: &Path) -> String {
 
 pub(super) fn installs_not_on_windows(name: &str, printer: &str) -> String {
     format!(
-        "{n} completion installs bash, zsh, fish, and pwsh completion on Linux and macOS. Print the script with {n} completion {printer} and load it yourself.",
+        "{n} completion installs bash, zsh, fish, pwsh, and nu completion on Linux and macOS. Print the script with {n} completion {printer} and load it yourself.",
         n = shown(name),
     )
 }
@@ -96,7 +96,7 @@ pub(super) fn record_unreadable(name: &str, record: &Path, verb: Verb) -> String
 pub(super) fn shell_unknown(name: &str, login: Option<&str>) -> String {
     let value = login.map_or_else(|| "(unset)".to_owned(), shown);
     format!(
-        "{n} cannot tell your shell from SHELL ({value}). Name it: {n} completion install bash, zsh, fish, or pwsh.",
+        "{n} cannot tell your shell from SHELL ({value}). Name it: {n} completion install bash, zsh, fish, pwsh, or nu.",
         n = shown(name),
     )
 }

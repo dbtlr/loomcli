@@ -72,6 +72,7 @@ impl Sandbox {
         match shell {
             "bash" => self.data.join("jsonkit/completion/jsonkit.bash"),
             "fish" => self.config.join("fish/completions/jsonkit.fish"),
+            "nu" => self.data.join("nushell/vendor/autoload/jsonkit.nu"),
             "pwsh" => self.data.join("jsonkit/completion/jsonkit.pwsh.ps1"),
             "zsh" => self.data.join("jsonkit/completion/zsh/_loom_jsonkit"),
             other => panic!("no script for {other}"),
