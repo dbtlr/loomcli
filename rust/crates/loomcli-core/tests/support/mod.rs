@@ -101,6 +101,7 @@ pub fn assert_matches(actual: &Value, expected: &Value) {
 }
 
 pub mod faults;
+#[path = "../../../../test-support/mock_screen.rs"]
 pub mod screen;
 pub mod streaming;
 pub mod streams;

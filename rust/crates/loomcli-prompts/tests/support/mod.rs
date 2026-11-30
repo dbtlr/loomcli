@@ -4,6 +4,7 @@
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
 
 pub mod progress;
+#[path = "../../../../test-support/mock_screen.rs"]
 pub mod screen;
 
 use std::future::Future;
