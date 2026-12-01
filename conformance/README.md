@@ -76,14 +76,14 @@ The script uses the workspace's built examples and never rebuilds them. Repeat c
 
 ## Cases
 
-The shared set has 734 cases.
+The shared set has 733 cases.
 
 | Group file               | Cases | Covers |
 | ------------------------ | ----: | ------ |
 | `jsonkit-help`           |    77 | Root, every command (nested, hidden, deprecated, plugin), `-h` and `--help`, the `help` command, held faults, color |
 | `jsonkit-meta`           |    23 | `--version`, `--explain`, `doctor` |
 | `jsonkit-usage`          |   100 | Every usage failure class, validation issues, option value forms, `--`, plain words such as `-5`, the layout set's range and exclusivity |
-| `jsonkit-actions`        |    99 | Each command's results over fixtures and stdin, `--compact` and `--indent`, exit 65 failures, the translator, `-v`, `-vv`, `-q` |
+| `jsonkit-actions`        |    98 | Each command's results over fixtures and stdin, `--compact` and `--indent`, exit 65 failures, the translator, `-v`, `-vv`, `-q` |
 | `jsonkit-formats`        |    40 | `json`, `jsonl`, `ndjson`, `records`, `list`, `table`, failures under a format, incomplete sequences |
 | `jsonkit-manifest`       |    26 | `--manifest` at the root and at commands |
 | `jsonkit-completion`     |    66 | The four scripts, the hidden `completion __complete -- words...` protocol |

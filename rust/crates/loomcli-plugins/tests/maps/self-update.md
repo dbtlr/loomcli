@@ -43,7 +43,9 @@ The toolchain, `@loomcli/loom`, is `cargo loom` in Rust and is not in this tree 
 | `packages/loom/tests/build.test.ts` | not applicable | `loom build`: its targets, the application module, release facts, and artifacts. `cargo loom build` is the toolchain's. Core's reading of the baked facts is ported in the core map (`release-facts.test.ts`). |
 | `packages/loom/tests/bundle-notices.test.ts` | not applicable | Checks the license notices a JavaScript bundle must carry for the modules it holds. |
 | `packages/loom/tests/changelog.test.ts` | not applicable | `loom changelog`: the version bump table, fragment ordering and checks, and the cut. |
+| `packages/loom/tests/cancellation.test.ts` | not applicable | A SIGTERM, SIGINT, or SIGQUIT during `pr check`, `loom init`, and `release cut`: the exit code, nothing printed, and the lock, stage, scratch folder, and child processes cleaned up. These are the toolchain's own commands. |
 | `packages/loom/tests/docs.test.ts` | not applicable | `loom docs`: writes a reference page for each non-hidden Command and removes only the stale files it owns. |
+| `packages/loom/tests/host.test.ts` | not applicable | `loom init` reads the authored exports by running Bun through the host, and names a Bun that cannot start as the reason. The toolchain's own reading of an application. |
 | `packages/loom/tests/init-checks.test.ts` | not applicable | `loom init`'s checks of `package.json` before it asks a question or writes a file. |
 | `packages/loom/tests/init-files.test.ts` | not applicable | `loom init`'s sentences for a file it cannot read, write, or remove. |
 | `packages/loom/tests/init.test.ts` | not applicable | `loom init`: the scaffold it writes for a new application and the pieces it adds to an existing one, including the packed install and the terminal cases. |
@@ -55,6 +57,7 @@ The toolchain, `@loomcli/loom`, is `cargo loom` in Rust and is not in this tree 
 | `packages/loom/tests/managed.test.ts` | not applicable | The checksum header `loom init` writes in a managed file and the drift warning that follows an edit. |
 | `packages/loom/tests/manifest-keys.test.ts` | not applicable | How the toolchain's repository reader treats dependency names such as `constructor` and a participant whose `package.json` is not valid JSON. Rust reads `Cargo.toml`. |
 | `packages/loom/tests/manifest-reader.test.ts` | not applicable | The toolchain's one `package.json` reader and the line and column it names for broken JSON. The Rust JSON-with-comments reader is covered under `packages/json/tests/scan.test.ts` in `maps/config.md`. |
+| `packages/loom/tests/message-voice.test.ts` | not applicable | Holds every sentence the `loom` bin says to an operator to the voice test. The Rust library crates each hold their own sentences with a voice test (`crates/loomcli-core/tests/README.md`); the toolchain's sentences go with it. |
 | `packages/loom/tests/npm-launcher.test.ts` | not applicable | The npm launcher packages `loom build --target npm` writes for a compiled binary, and how the launcher starts it. |
 | `packages/loom/tests/npm-options.test.ts` | not applicable | The options and the `npm` key of the configuration file that turn the launcher packages on. |
 | `packages/loom/tests/path-relation.test.ts` | not applicable | How one path stands to another, which the build's overlap guards read. |
