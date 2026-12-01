@@ -2139,53 +2139,79 @@ within a fact.
 | `views({ default })` keyof | The default lives inside the record (`ResultViews`, `RowViews`, and a hook's `AttachedViews`); a missing name fails where the result renders, as in the reference. |
 | `Command` state parameter, `ActionHandler<typeof cmd>` | The state parameter `S`, bounded in each method's `where` clause so the `on_unimplemented` message shows; a handler names `Context<I, R>`; a group's builder returns `GroupCommand<I, R>`. |
 | Another installed copy of core (`foreign-value`) | Two semver-incompatible copies of `loomcli-core` are distinct types: a compile error. |
-| `MessagePackages` declaration merging | `message_package!` at a crate's root lists its message modules and makes `crate::MessagePackage` ([§14](#14-localization)). |
-| `PhrasebookSentences<Package>` and `phrasebook()` | One trait per message module, implemented by the translator; `Phrasebook<P>` takes only module implementations of package `P`: a compile error. |
+| `MessagePackages` declaration merging | `message_registry!` at a crate's root lists its message modules and makes `crate::Messages` and `crate::phrasebooks` ([§14](#14-localization)). |
+| `PhrasebookSentences<Package>` and `phrasebook()` | One trait per message module, implemented by the translator. Each module function returns a `PhrasebookModule` of its package, and `Phrasebook::module` takes one package's modules, so another package's module is a compile error. |
 | `phrases(package).module(key, sentences)` | The `messages` attribute makes each sentence's name a phrase constructor. |
+| Message-module export shape and `message-import` (voice checks) | The `messages` attribute: a compile error. |
 
 ## 14. Localization
 
-This section is the shape [ADR-0007](../decisions/0007-a-message-module-becomes-phrases-through-an-attribute-and-a-phrasebook-implements-its-trait.md) proposes, ahead of the code that builds it (LM-662 and LM-663). What an operator sees follows the reference's [localization page](../../../docs/core/localization.md) and [ADR-0200](../../../docs/decisions/0200-loom-says-its-own-sentences-in-the-operators-language-through-phrasebooks-the-localization-plugin-installs.md).
+This section is the shape [ADR-0007](../decisions/0007-a-message-module-becomes-phrases-through-an-attribute-and-a-phrasebook-implements-its-trait.md) proposes, ahead of the code that builds it (LM-662 and LM-663). The record holds the full rules. What an operator sees follows the reference's [localization page](../../../docs/core/localization.md) and [ADR-0200](../../../docs/decisions/0200-loom-says-its-own-sentences-in-the-operators-language-through-phrasebooks-the-localization-plugin-installs.md).
 
-**Message modules.** A message module carries `#[loomcli_core::messages(module = "<key>")]`, the key being its concept module's name, or `common` for a crate's top-level `messages.rs`. Each sentence stays a `fn` of the values it repeats that returns `String`, or a `&str` `const`. The attribute keeps the English bodies private and gives each sentence's name to a constructor of the same visibility that returns a `Phrase`, taking a `&str` parameter as `impl Into<MessageText>`, a `&[T]` as `Vec<T>`, and another `&T` as `T::Owned`. Any other item in the module is a compile error, so shared phrasing and private helpers go in a `wording.rs` beside it.
+**Message modules.** A `messages.rs` holds its sentences in an inline `mod sentences`, which carries `#[loomcli_core::messages(module = "<key>")]`. The key is the concept module's name, or `common` for a crate's top-level file. A sentence is a `pub(…)` item: a `fn` returning `String`, or a `&str` `const`. Private items are helpers. The attribute generates a constructor of the same name for each sentence, so a call site keeps its spelling and now makes a `Phrase`. Shared phrasing goes in a `wording.rs`.
 
 ```rust
+// failures/messages.rs
 #[loomcli_core::messages(module = "failures")]
-pub(crate) mod messages {
+mod sentences {
     pub(crate) fn unknown_command(token: &str, candidates: &[String]) -> String { /* English */ }
     pub(crate) const RUN_CANCELLED: &str = "The run was cancelled.";
 }
 
-// The raising code keeps its spelling; the call now makes a phrase.
-let said: Phrase = messages::unknown_command(token, candidates.to_vec());
+// The raising code keeps its spelling, and the call now makes a phrase.
+let said: Phrase = messages::unknown_command(token, &candidates);
 ```
 
-**Phrases.** `Phrase` is `Clone + Send + Sync + 'static`, computes its English text on the first `text()` and keeps it, and does not implement `Display`. A phrase may stand for any `&str` parameter of another sentence; core renders the nested phrase first.
+The constructor takes the sentence's declared parameters, except that a `&str` parameter takes `impl Into<MessageText>`, so a phrase can stand there. Parameters come from a closed list:
+- `&str`
+- `Option<&str>`
+- `&Path` and `Option<&Path>`
+- `&[String]` and `&[&str]`
+- integers, `bool`, and `char`
+- a public package type that is `Clone + Send + Sync + 'static`.
 
-**The registry.** A crate declares its package once, at its root, listing every message module: `loomcli_core::message_package!("loomcli-core", { failures => failures::messages, … })`. It makes `crate::MessagePackage` and a public `messages` module with each module's phrasebook trait under its key in upper camel case, such as `loomcli_core::messages::Failures`. A community crate joins the same way.
+**Phrases.** `Phrase` is `Clone + Send + Sync + 'static`. A `const` sentence is a `const` phrase. A constructed phrase computes its English text on the first `text()` and keeps it. `Phrase` does not implement `Display`. `replace_value(from, to)` returns a copy with one value replaced.
 
-**Phrasebooks.** Each module trait has one method per sentence: `&self` and the English `fn`'s parameters, returning `Option<String>`, defaulting to `None`. A translator overrides what they translate; a misspelt name or a wrong parameter type fails to compile.
+**The registry.** A crate declares its registry once, at its root: `loomcli_core::message_registry!("loomcli-core", { failures => failures::messages, … })`. An entry may carry `#[cfg(…)]`. The declaration makes `crate::Messages` and a public `crate::phrasebooks` module. That module holds each module's trait under its key in upper camel case, such as `phrasebooks::Failures`, and its module function under the key, such as `phrasebooks::failures`. `loomcli-core`, `loomcli-validators`, `loomcli-prompts`, and `loomcli-plugins` declare one. `loomcli-mcp` and `loomcli-testing` do not.
+
+**Phrasebooks.** Each module trait has one method per sentence, named in snake case. A method takes `&self` and the sentence's declared parameters and returns `Option<String>`, defaulting to `None`. A translator overrides what they translate. A misspelled name or a wrong parameter type fails to compile.
 
 ```rust
 struct German;
-impl loomcli_core::messages::Failures for German {
+impl loomcli_core::phrasebooks::Failures for German {
     fn unknown_command(&self, token: &str, _candidates: &[String]) -> Option<String> {
         Some(format!("Unbekannter Befehl {token}."))
     }
 }
-let de_core = Phrasebook::<loomcli_core::MessagePackage>::new().module(German);
+let de_core = Phrasebook::new().module(loomcli_core::phrasebooks::failures(German));
 app.plugins((localization().language("de", (de_core, de_plugins)),))
 ```
 
-A sentence's name and parameters are a public trait method, so renaming one or changing its parameters is breaking; a reworded English body is not.
+A module function returns a `PhrasebookModule` of its package. `Phrasebook::module` takes only modules of one package. A sentence's name and parameters are a public trait method, so renaming one or changing its parameters is breaking. A reworded English body is not.
 
-**What takes text.** `MessageText`, plain text or a phrase, converts from `&str`, `String`, `&String`, and `Phrase`. `Out`'s lanes through `Message::new`, `Log`'s levels and phrase-valued fields, the failure classes' constructors and the failure derive, `IntoHints`, `Issue::new`, and `issue_code`'s message closure take `impl Into<MessageText>`. A failure's `message()`, an issue's `message`, log events, the failure form, codes, records, the manifest, and MCP text stay English. `ViewContext::localize(&Phrase)` renders a phrase in the run's language for a view.
+**What takes text.** `MessageText` is plain text, a phrase, or `MessageText::lines(…)`. It converts from everything `Message` accepts today, and from `Phrase` and `&Phrase`. The following take `impl Into<MessageText>`:
+- `Out`'s lanes, through `Message`
+- `Log`'s levels
+- the failure classes' message parameter
+- `IntoHints`
+- `Issue::new`
 
-**The locale.** `Host::locale` is the canonical BCP 47 tag that `resolve_locale(&Env)` gives at entry, from the first non-empty `LC_ALL`, `LC_MESSAGES`, or `LANG`, under the reference's rules for `C`, `POSIX`, modifiers, and codesets. A hand-written parser canonicalizes the tag with CLDR alias tables captured from the reference runtime's CLDR version, so `iw_IL` reads `he-IL`. A refused tag reads `en`. `MockFields::locale` and `ProcessFields`' locale go through the same rule. The run's language is the tag's first subtag.
+`LogFields::phrase` adds a field the `-v` line renders. `issue_code` takes `fn(&P) -> MessageText`. A plugin reads `FailureFacts::lines()`, `Issue::phrase()`, and `Phrase::replace_value`.
 
-**Installing.** `Plugin::phrasebooks(language, books)` takes one phrasebook or a tuple; the first that holds a sentence wins, then installation order. `loomcli_plugins::localization::localization()` (feature `localization`) takes `.language(tag, books)` per language. A key that is not two or three lowercase letters is `@loomcli/core/phrasebook-language`.
+These stay English:
+- a failure's `message()` and an issue's `message`
+- log events
+- the failure form and failure codes
+- records and the manifest
+- MCP protocol errors and `structuredContent`
 
-**The voice test.** `loomcli-voice`, unpublished, at `rust/tools/voice`, reads a crate's `src` with `syn` for banned words, escaping, outside text, gathering, and registry. Each crate's `tests/message_voice.rs` pins its exceptions per check, file, and site, and a pin that matches nothing fails. The attribute holds export shape and message import.
+A failed MCP tool call's `content` and `invoke`'s captured `messages` render for a person. `ViewContext::localize(&Phrase)` renders a phrase for a view. Fixed labels become `const` sentences said through `localize`. In `loomcli-testing`, an unstated `ViewValues::localize` returns the English text.
+
+**The locale.** `Host::locale` is the canonical BCP 47 tag that `resolve_locale(&Env)` gives at entry. It comes from the first non-empty `LC_ALL`, `LC_MESSAGES`, or `LANG`, under the reference's rules for `C`, `POSIX`, modifiers, and codesets. A hand-written parser canonicalizes it with CLDR alias data captured from the reference runtime's CLDR version, so `iw_IL` reads `he-IL`. A refused tag reads `en`. `ProcessFields` and `MockFields` take `locale` under the same rule, and an empty value defers to the environment. The run's language is the tag's first subtag.
+
+**Installing.** `Plugin::phrasebooks(language, books)` takes one phrasebook or a tuple. A repeated language appends. The first phrasebook that holds a sentence wins, then installation order. `loomcli_plugins::localization::localization()` (feature `localization`) takes `.language(tag, books)`. A key that is not a canonical language subtag is `@loomcli/core/phrasebook-language`, whose sentence names the canonical form, such as `he` for `iw`.
+
+**The voice test.** `loomcli-voice` is unpublished and lives at `rust/tools/voice`. It reads a crate's `src` with `syn` and runs the banned words, escaping, outside text, gathering, and registry checks, with the Rust sites ADR-0007 tabulates. Each crate's `tests/message_voice.rs` pins its exceptions per check, file, and site, and a pin that matches nothing fails. The attribute holds export shape and message import.
 
 ## Naming differences
 
