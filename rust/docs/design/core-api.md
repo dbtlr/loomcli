@@ -2176,13 +2176,13 @@ The constructor takes the sentence's declared parameters, except that a `&str` p
 
 **The registry.** A crate declares its registry once, at its root: `loomcli_core::message_registry!("loomcli-core", { failures => failures::messages, … })`. An entry may carry `#[cfg(…)]`. The declaration makes `crate::Messages` and a public `crate::phrasebooks` module. That module holds each module's trait under its key in upper camel case, such as `phrasebooks::Failures`, and its module function under the key, such as `phrasebooks::failures`. `loomcli-core`, `loomcli-validators`, `loomcli-prompts`, and `loomcli-plugins` declare one. `loomcli-mcp` and `loomcli-testing` do not.
 
-**Phrasebooks.** Each module trait has one method per sentence, named in snake case. A method takes `&self` and the sentence's declared parameters and returns `Option<String>`, defaulting to `None`. A translator overrides what they translate. A misspelled name or a wrong parameter type fails to compile.
+**Phrasebooks.** Each module trait has one method per sentence, named in snake case. A method takes `&self` and the sentence's declared parameters and returns `Option<String>`, defaulting to `None`. A translator overrides what they translate. A misspelled name or a wrong parameter type fails to compile. An entry receives its values unescaped, apart from a nested phrase, which arrives rendered. It escapes each value it repeats through `escape_control_characters`, as the English sentence does.
 
 ```rust
 struct German;
 impl loomcli_core::phrasebooks::Failures for German {
     fn unknown_command(&self, token: &str, _candidates: &[String]) -> Option<String> {
-        Some(format!("Unbekannter Befehl {token}."))
+        Some(format!("Unbekannter Befehl „{}“.", loomcli_core::escape_control_characters(token)))
     }
 }
 let de_core = Phrasebook::new().module(loomcli_core::phrasebooks::failures(German));
