@@ -24,6 +24,9 @@ The reference's unit cases call a view through `viewContext` with the simple mea
 | `built-ins.test.ts` | not applicable | Tests the lazy loader of Node's `node:crypto`; Rust links everything ahead of time. |
 | `view-measures.test.ts` | not applicable | Tests the TypeScript test helper's simple measures, which the Rust tests replace with core's own. |
 | `views.test.ts` | not applicable | Overrides of the help page and the version line, which those packages own. |
+| `constants.test.ts` | not applicable | Checks that the package-name constant is the name `package.json` publishes. Rust has no such constant. |
+| `plugin-sibling-imports.test.ts` | not applicable | Scans the TypeScript sources so that a plugin imports a sibling plugin only through its declarations module. Rust plugins are features of one crate, each behind its own Cargo feature, and the compiler holds what a feature may use. |
+| `readme.test.ts` | not applicable | Checks that the npm package README names every `@loomcli/plugins/<subpath>` the manifest exports. Rust has no npm README; the plugins are Cargo features the crate documents. |
 
 Every example block of `docs/plugins/pack-views.md` is a test in `pack_docs.rs` (11 cases), with exact bytes with color off and with color on under a theme that sets `primary` to cyan and `dim` to bright black, as the Loom theme with `primary: style.cyan` resolves on a 16-color terminal.
 
