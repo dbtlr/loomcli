@@ -2189,7 +2189,7 @@ let de_core = Phrasebook::new().module(loomcli_core::phrasebooks::failures(Germa
 app.plugins((localization().language("de", (de_core, de_plugins)),))
 ```
 
-A module function returns a `PhrasebookModule` of its package. `Phrasebook::module` takes only modules of one package. A sentence's name and parameters are a public trait method, so renaming one or changing its parameters is breaking. A reworded English body is not.
+A module function returns a `PhrasebookModule` of its package. `Phrasebook::module` takes only modules of one package. A sentence's name and parameters are a public trait method, and a module key names a public trait and function. So renaming a sentence or a key, changing a sentence's parameters, or moving a sentence to another module is breaking. A reworded English body is not.
 
 **What takes text.** `MessageText` is plain text, a phrase, or `MessageText::lines(…)`. It converts from `String`, any `&T` where `T: AsRef<str>`, `Phrase`, and `&Phrase`, and `Message` converts from anything that converts into it. The following take `impl Into<MessageText>`:
 - `Out`'s lanes, through `Message`

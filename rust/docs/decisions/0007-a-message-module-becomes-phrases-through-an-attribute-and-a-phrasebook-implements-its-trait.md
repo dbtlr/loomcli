@@ -88,7 +88,7 @@ Nothing carries a phrase, and no dependency reads a locale.
   ```
 
   One translator type may implement several module traits, because each module function names its trait. No associated type or blanket impl is involved, so the form works in every crate under the orphan rule.
-- **Breaking changes.** A sentence's name and parameter types are a public trait method. Renaming a sentence, or changing its parameters, changes a public trait, which semver treats as breaking, as ADR-0200 records for the reference. Rewording the English body alone is not breaking.
+- **Breaking changes.** A sentence's name and parameter types are a public trait method. Renaming a sentence, or changing its parameters, changes a public trait, which semver treats as breaking, as ADR-0200 records for the reference. A module key names its trait and module function in `crate::phrasebooks`, so renaming a key, or moving a sentence to another module, is breaking too. Rewording the English body alone is not breaking.
 
 ### What takes text
 
