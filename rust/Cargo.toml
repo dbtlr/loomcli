@@ -46,3 +46,9 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 hyper = { version = "1", default-features = false }
 hyper-util = { version = "0.1", default-features = false }
 uuid = { version = "1", default-features = false }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.test]
+debug = "line-tables-only"
