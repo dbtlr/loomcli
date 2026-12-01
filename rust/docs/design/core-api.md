@@ -2172,11 +2172,11 @@ The constructor takes the sentence's declared parameters, except that a `&str` p
 - integers, `bool`, and `char`
 - a package type that is `Clone + Send + Sync + 'static` and exported from the crate's public surface.
 
-**Phrases.** `Phrase` is `Clone + Send + Sync + 'static`. A `const` sentence is a `const` phrase. A constructed phrase computes its English text on the first `text()` and keeps it. `Phrase` does not implement `Display`. `replace_value(from, to)` returns a copy with one value replaced.
+**Phrases.** `Phrase` is `Clone + Send + Sync + 'static`. A `const` sentence is a `const` phrase. A constructed phrase computes its English text on the first `text()` and keeps it. `Phrase` does not implement `Display`. `replace_value(from, to)` returns a copy with one value replaced. A phrase in a `&str` slot stays a phrase inside its outer phrase, as a `MessageText`. Core renders it first in the run's language, with its own fallback, so an English frame can carry a localized issue.
 
 **The registry.** A crate declares its registry once, at its root: `loomcli_core::message_registry!("loomcli-core", { failures => failures::messages, … })`. An entry may carry `#[cfg(…)]`. The declaration makes `crate::Messages` and a public `crate::phrasebooks` module. That module holds each module's trait under its key in upper camel case, such as `phrasebooks::Failures`, and its module function under the key, such as `phrasebooks::failures`. `loomcli-core`, `loomcli-validators`, `loomcli-prompts`, and `loomcli-plugins` declare one. `loomcli-mcp` and `loomcli-testing` do not.
 
-**Phrasebooks.** Each module trait has one method per sentence, named in snake case. A method takes `&self` and the sentence's declared parameters and returns `Option<String>`, defaulting to `None`. A translator overrides what they translate. A misspelled name or a wrong parameter type fails to compile. An entry receives its values unescaped, apart from a nested phrase, which arrives rendered. It escapes each value it repeats through `escape_control_characters`, as the English sentence does.
+**Phrasebooks.** Each module trait has one method per sentence, named in snake case. A method takes `&self` and the sentence's declared parameters and returns `Option<String>`, defaulting to `None`. A translator overrides what they translate. A misspelled name or a wrong parameter type fails to compile. An entry receives its values unescaped, apart from a nested phrase, which arrives rendered. It escapes each value it repeats through `escape_control_characters`, as the English sentence does, and repeats as written what the English sentence repeats as written, such as an issue's sentence, so a multi-line issue keeps its line breaks.
 
 ```rust
 struct German;
