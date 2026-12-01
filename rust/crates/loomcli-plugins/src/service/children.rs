@@ -15,9 +15,9 @@ use super::manager::{Manager, OnShutdown};
 use super::unit::UnitValues;
 use super::{Child, messages};
 use crate::installation::{
-    CommittedFile, InstallOutcome, InstallRequest, InstalledFile, Observed, PluginRecord,
-    RecordedRead, Refusal, RefusalReason, UninstallOutcome, digest_of, exists, home_of, observe,
-    record_directory, target_refusals,
+    CommittedFile, InstallOutcome, InstallRequest, InstallationError, InstalledFile, Observed,
+    PluginRecord, RecordedRead, Refusal, RefusalReason, UninstallOutcome, digest_of, exists,
+    home_of, observe, record_directory, target_refusals, write_failure,
 };
 
 /// The unit file's mode whatever the umask: the file holds the unit's environment values, and
@@ -286,10 +286,12 @@ async fn write_unit(
     }
 }
 
-/// Gives the unit file its mode when it holds another.
+/// Gives the unit file its mode when it holds another. A mode the run may not change fails with
+/// the installed-files module's write sentence for the unit.
 fn give_unit_mode(unit: &Path) -> Result<(), Error> {
     if matches!(observe(unit)?, Observed::File { mode, .. } if mode != UNIT_MODE) {
-        fs::set_permissions(unit, fs::Permissions::from_mode(UNIT_MODE))?;
+        fs::set_permissions(unit, fs::Permissions::from_mode(UNIT_MODE))
+            .map_err(|error| InstallationError::from(write_failure(unit, error)))?;
     }
     Ok(())
 }

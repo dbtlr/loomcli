@@ -17,6 +17,7 @@ import {
   uninstall,
 } from '../installation/files.js';
 import type { Refusal } from '../installation/files.js';
+import { writing } from '../installation/reach.js';
 import type { CommittedFile } from '../installation/record.js';
 import { singleLineOf } from '../lines.js';
 import type { Backend, Service } from './backend.js';
@@ -338,11 +339,16 @@ function readyInstall(run: ChildRun, settings: ServiceSettings) {
   return { files, prepared, request, unchanged };
 }
 
-/** Gives the unit file its mode when it holds another. */
+/**
+ * Gives the unit file its mode when it holds another. A mode the run may not change fails with the
+ * installed-files module's write sentence for the unit.
+ */
 function giveUnitMode(unit: string): void {
   const seen = observe(unit);
   if (seen.kind === 'file' && seen.mode !== unitMode) {
-    chmodSync(unit, unitMode);
+    writing(unit, () => {
+      chmodSync(unit, unitMode);
+    });
   }
 }
 
