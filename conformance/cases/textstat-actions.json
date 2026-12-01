@@ -98,6 +98,7 @@
     {"id":"textstat-count-words-invalid-utf8","app":"textstat","argv":["-m","words","latin1.txt"],"fixtures":["latin1.txt"]},
     {"id":"textstat-count-double-dash-total","app":"textstat","argv":["-t","--","-notes.txt","completion"],"fixtures":["-notes.txt","completion"]},
     {"id":"textstat-format-json-hyphen-file","app":"textstat","argv":["-f","json","--","-notes.txt"],"fixtures":["-notes.txt"]},
+    {"id":"textstat-completion-script-bash","app":"textstat","argv":["completion","bash"]},
     {"id":"textstat-completion-script-zsh","app":"textstat","argv":["completion","zsh"]},
     {"id":"textstat-completion-protocol-prefix-co","app":"textstat","argv":["completion","__complete","--","co"]},
     {"id":"textstat-completion-protocol-file-prefix","app":"textstat","argv":["completion","__complete","--","o"],"note":"Any other prefix leaves the shell its file names."},

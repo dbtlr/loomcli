@@ -91,8 +91,8 @@ The shared set has 734 cases.
 | `jsonkit-manpage`        |     8 | `manpage generate` into `{sandbox}` with the produced files |
 | `jsonkit-color`          |    27 | `FORCE_COLOR`, `NO_COLOR`, `--color`, `--no-color` |
 | `textstat-help`          |    24 | Help, version, explain, manifest, the completion pages |
-| `textstat-usage`         |    64 | Usage failures and option forms, `--` before a hyphenated file or a command name |
-| `textstat-actions`       |   101 | Counting, stdin placement, `TEXTSTAT_MIN_BYTES` and `TEXTSTAT_TOTAL`, configuration files, formats, color, completion |
+| `textstat-usage`         |    63 | Usage failures and option forms, `--` before a hyphenated file or a command name |
+| `textstat-actions`       |   102 | Counting, stdin placement, `TEXTSTAT_MIN_BYTES` and `TEXTSTAT_TOTAL`, configuration files, formats, color, completion |
 
 textstat has no `-v` or `-q`, no `--color` flag, no `help` command, and no `mcp` or `manpage`; the cases record those absences as usage failures. It installs `completion`.
 
