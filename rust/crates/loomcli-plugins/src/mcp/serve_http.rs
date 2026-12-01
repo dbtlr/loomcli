@@ -9,6 +9,9 @@ use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use dns_lookup::{
+    AddrInfoHints, AddrInfoIter, LookupError, LookupErrorKind, SockType, getaddrinfo,
+};
 use loomcli_core::{
     DiagnosticParts, DiagnosticRule, Error, FatalError, InternalError, Log, LogFields, Out,
     RunSignal, View, diagnostic_rule,
@@ -64,48 +67,119 @@ impl Listening for TcpListener {
     }
 }
 
-/// The name of an I/O error's system error, as the reference's sentences name a code, or
-/// `unknown` when it carries none Loom names.
-fn code_of(error: &io::Error) -> &'static str {
-    match error.kind() {
-        io::ErrorKind::AddrInUse => return "EADDRINUSE",
-        io::ErrorKind::PermissionDenied => return "EACCES",
-        io::ErrorKind::AddrNotAvailable => return "EADDRNOTAVAIL",
-        io::ErrorKind::OutOfMemory => return "ENOMEM",
-        io::ErrorKind::InvalidInput => return "EINVAL",
-        _ => {}
+/// The reference spelling of an I/O error's system code, or `unknown` when it carries none.
+#[cfg(unix)]
+fn code_of(error: &io::Error) -> String {
+    use nix::errno::Errno;
+
+    let Some(raw) = error.raw_os_error() else {
+        return "unknown".to_owned();
+    };
+    // libuv spells the shared ENOTSUP / EOPNOTSUPP code ENOTSUP on Linux.
+    if raw == Errno::ENOTSUP as i32 {
+        return "ENOTSUP".to_owned();
     }
-    match error.raw_os_error() {
-        // The descriptor limits share their numbers on Linux and macOS.
-        #[cfg(unix)]
-        Some(24) => "EMFILE",
-        #[cfg(unix)]
-        Some(23) => "ENFILE",
-        #[cfg(target_os = "linux")]
-        Some(105) => "ENOBUFS",
-        #[cfg(target_os = "macos")]
-        Some(55) => "ENOBUFS",
+    match Errno::from_raw(raw) {
+        // Node's getSystemErrorName spelling for a number it cannot name: a code, not a sentence.
+        Errno::UnknownErrno => format!("Unknown system error {}", -i64::from(raw)),
+        errno => format!("{errno:?}"),
+    }
+}
+
+// The non-Unix build falls back to the I/O kinds for the bind-specific messages.
+#[cfg(not(unix))]
+fn code_of(error: &io::Error) -> String {
+    match error.kind() {
+        io::ErrorKind::AddrInUse => "EADDRINUSE",
+        io::ErrorKind::PermissionDenied => "EACCES",
+        io::ErrorKind::AddrNotAvailable => "EADDRNOTAVAIL",
+        io::ErrorKind::OutOfMemory => "ENOMEM",
+        io::ErrorKind::InvalidInput => "EINVAL",
         _ => "unknown",
     }
+    .to_owned()
 }
 
 /// Binds the address, a name to the first address it resolves to, or fails with the sentence
 /// that names the address and why not.
 pub(super) async fn bind(name: &str, address: &HttpAddress) -> Result<TcpListener, Error> {
+    bind_with(name, address, lookup, TcpListener::bind).await
+}
+
+fn lookup(host: &str) -> Result<AddrInfoIter, LookupError> {
+    let hints = AddrInfoHints {
+        socktype: SockType::Stream.into(),
+        ..AddrInfoHints::default()
+    };
+    getaddrinfo(Some(host), None, Some(hints))
+}
+
+/// Node 22's DNSException names EAI_NONAME and EAI_NODATA ENOTFOUND. For EAI_SYSTEM, libuv
+/// uses the underlying errno. Other resolver errors keep their name.
+fn lookup_code(error: LookupError) -> String {
+    use LookupErrorKind as Kind;
+
+    let code = match error.kind() {
+        Kind::NoName | Kind::NoData => "ENOTFOUND",
+        Kind::Again => "EAI_AGAIN",
+        Kind::Badflags => "EAI_BADFLAGS",
+        Kind::Fail => "EAI_FAIL",
+        Kind::Family => "EAI_FAMILY",
+        Kind::Memory => "EAI_MEMORY",
+        Kind::Service => "EAI_SERVICE",
+        Kind::Socktype => "EAI_SOCKTYPE",
+        Kind::System => return code_of(&error.into()),
+        Kind::Unknown | Kind::IO => match error.error_num() {
+            // dns-lookup does not classify these statuses. libc omits the platform extensions
+            // from Linux and Darwin netdb.h, so use their header values here.
+            #[cfg(target_os = "linux")]
+            -9 => "EAI_ADDRFAMILY",
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            -101 => "EAI_CANCELED",
+            #[cfg(target_vendor = "apple")]
+            1 => "EAI_ADDRFAMILY",
+            #[cfg(target_vendor = "apple")]
+            12 => "EAI_BADHINTS",
+            #[cfg(target_vendor = "apple")]
+            13 => "EAI_PROTOCOL",
+            #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+            nix::libc::EAI_OVERFLOW => "EAI_OVERFLOW",
+            _ => return code_of(&error.into()),
+        },
+    };
+    code.to_owned()
+}
+
+async fn bind_with<F: Future<Output = io::Result<TcpListener>>>(
+    name: &str,
+    address: &HttpAddress,
+    lookup: impl FnOnce(&str) -> Result<AddrInfoIter, LookupError> + Send + 'static,
+    listen: impl FnOnce(SocketAddr) -> F,
+) -> Result<TcpListener, Error> {
     let fail = |code: &str| -> Error {
         FatalError::new(messages::bind_failed(name, &address.written, code)).into()
     };
     let resolved = match address.host.parse::<IpAddr>() {
         Ok(ip) => SocketAddr::new(ip, address.port),
-        Err(_) => tokio::net::lookup_host((address.host.as_str(), address.port))
-            .await
-            .ok()
-            .and_then(|mut addresses| addresses.next())
-            .ok_or_else(|| fail("ENOTFOUND"))?,
+        Err(_) => {
+            let host = address.host.clone();
+            let mut resolved = tokio::task::spawn_blocking(move || lookup(&host))
+                .await
+                .map_err(|_| fail("unknown"))?
+                .map_err(|error| fail(&lookup_code(error)))?;
+            let mut socket = resolved
+                .next()
+                .transpose()
+                .map_err(|error| fail(&code_of(&error)))?
+                .ok_or_else(|| fail("ENOTFOUND"))?
+                .sockaddr;
+            socket.set_port(address.port);
+            socket
+        }
     };
-    TcpListener::bind(resolved)
+    listen(resolved)
         .await
-        .map_err(|error| fail(code_of(&error)))
+        .map_err(|error| fail(&code_of(&error)))
 }
 
 /// Whether a bound address is loopback: in 127.0.0.0/8, `::1`, or an IPv4-mapped loopback
@@ -224,7 +298,8 @@ async fn announce<R: Send + Sync + 'static>(
 }
 
 /// Accepts each socket and hands it to the transport until `stopped` resolves, then closes the
-/// listener. An accept error is an `error` event, and the listener keeps serving.
+/// listener. An accept error is an `error` event, and the listener keeps serving; a connection
+/// aborted before its accept is no error.
 async fn accept_until_stopped<S: ToolSource, L: Listening>(
     mut listener: L,
     transport: &HttpTransport<S>,
@@ -238,6 +313,9 @@ async fn accept_until_stopped<S: ToolSource, L: Listening>(
             () = &mut stopped => return,
             accepted = listener.accept() => match accepted {
                 Ok(socket) => transport.watch(socket),
+                // A client that reset before its accept is skipped without a line, as libuv's
+                // accept loop skips ECONNABORTED.
+                Err(error) if error.kind() == io::ErrorKind::ConnectionAborted => {}
                 Err(error) => {
                     context_log.error(
                         messages::SERVER_ERROR_LINE,
@@ -271,7 +349,7 @@ where
         FatalError::new(messages::bind_failed(
             &context.name,
             &serving.address.written,
-            code_of(&error),
+            &code_of(&error),
         ))
         .into()
     })?;
@@ -358,6 +436,70 @@ mod tests {
         address.parse().unwrap()
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bind_failure_names_the_system_error() {
+        for (raw, code) in [
+            (nix::libc::EAFNOSUPPORT, "EAFNOSUPPORT"),
+            (nix::libc::EPERM, "EPERM"),
+        ] {
+            let app = Application::new("fixture").action(move |_: Context| async move {
+                bind_with("fixture", &named("0"), lookup, |_| async {
+                    Err(io::Error::from_raw_os_error(raw))
+                })
+                .await?;
+                Ok(())
+            });
+            let process = mock_process(MockFields::new());
+            app.run(RunOptions::new().process(process.clone())).await;
+            assert_eq!(process.exit_code().map(ExitCode::get), Some(1));
+            assert_eq!(process.stdout_text(), "");
+            assert_eq!(
+                process.stderr_text(),
+                format!(
+                    "fixture mcp cannot serve at 0, because listening failed with the system error {code}. Run it with another address, or free the one it names.\n"
+                )
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bind_distinguishes_temporary_and_permanent_lookup_errors() {
+        use nix::libc::{EAI_AGAIN, EAI_FAIL, EAI_NONAME};
+
+        let host_unresolved = "fixture mcp cannot serve at fixture.invalid:8080, because its host name does not resolve. Run it with an address, or with a host name that resolves.\n";
+        for (raw, code, stderr) in [
+            (EAI_AGAIN, "EAI_AGAIN", host_unresolved),
+            (EAI_NONAME, "ENOTFOUND", host_unresolved),
+            #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+            (nix::libc::EAI_NODATA, "ENOTFOUND", host_unresolved),
+            (
+                EAI_FAIL,
+                "EAI_FAIL",
+                "fixture mcp cannot serve at fixture.invalid:8080, because listening failed with the system error EAI_FAIL. Run it with another address, or free the one it names.\n",
+            ),
+        ] {
+            // The reference uses the same sentence for ENOTFOUND and EAI_AGAIN.
+            assert_eq!(lookup_code(LookupError::new(raw)), code);
+            let app = Application::new("fixture").action(move |_: Context| async move {
+                bind_with(
+                    "fixture",
+                    &named("fixture.invalid:8080"),
+                    move |_| Err(LookupError::new(raw)),
+                    |_| async { panic!("attempted to listen after lookup failed") },
+                )
+                .await?;
+                Ok(())
+            });
+            let process = mock_process(MockFields::new());
+            app.run(RunOptions::new().process(process.clone())).await;
+            assert_eq!(process.exit_code().map(ExitCode::get), Some(1));
+            assert_eq!(process.stdout_text(), "");
+            assert_eq!(process.stderr_text(), stderr);
+        }
+    }
+
     // What a bind tells the operator, from the reference's `mcp-http.test.ts`.
 
     #[test]
@@ -418,11 +560,11 @@ mod tests {
     }
 
     /// A listener that reports a bound address, cancels the run when it is asked for it if the
-    /// test says so, and fails its first accept with EMFILE when the test says so.
+    /// test says so, and can fail its first accept with a system error.
     struct FakeListener {
         bound: SocketAddr,
         cancel_on_bound: Option<CancellationToken>,
-        fail_first: bool,
+        fail_first: Option<i32>,
         accepts: Arc<AtomicUsize>,
     }
 
@@ -436,8 +578,10 @@ mod tests {
 
         async fn accept(&mut self) -> io::Result<TcpStream> {
             let count = self.accepts.fetch_add(1, Ordering::SeqCst);
-            if self.fail_first && count == 0 {
-                return Err(io::Error::from_raw_os_error(24));
+            if count == 0
+                && let Some(code) = self.fail_first
+            {
+                return Err(io::Error::from_raw_os_error(code));
             }
             pending().await
         }
@@ -547,7 +691,7 @@ mod tests {
         bound: &'static str,
         cancel_on_bound: bool,
         cancel_on_warning: bool,
-        fail_first: bool,
+        fail_first: Option<i32>,
     }
 
     /// What a lifecycle run wrote, and how many accepts the listener saw.
@@ -555,7 +699,7 @@ mod tests {
         stdout: String,
         stderr: String,
         /// Read by the accept-error case alone, which needs the verbose feature.
-        #[cfg_attr(not(feature = "verbose"), allow(dead_code))]
+        #[cfg_attr(not(all(feature = "verbose", unix)), allow(dead_code))]
         accepts: usize,
     }
 
@@ -613,7 +757,7 @@ mod tests {
         );
         if !run.cancel_on_bound && !run.cancel_on_warning {
             let started = std::time::Instant::now();
-            while accepts.load(Ordering::SeqCst) < usize::from(run.fail_first) + 1 {
+            while accepts.load(Ordering::SeqCst) < usize::from(run.fail_first.is_some()) + 1 {
                 assert!(
                     started.elapsed() < Duration::from_secs(10),
                     "the listener never accepted"
@@ -634,25 +778,45 @@ mod tests {
     }
 
     // The run installs the verbose plugin for -v, so the test compiles with its feature.
-    #[cfg(feature = "verbose")]
+    #[cfg(all(feature = "verbose", unix))]
     #[tokio::test]
     async fn logs_an_accept_error_and_continues_serving() {
+        for (raw, code) in [
+            (nix::libc::EMFILE, "EMFILE"),
+            (nix::libc::EAFNOSUPPORT, "EAFNOSUPPORT"),
+        ] {
+            let ran = lifecycle(Lifecycle {
+                argv: vec!["-v"],
+                bound: "127.0.0.1",
+                cancel_on_bound: false,
+                cancel_on_warning: false,
+                fail_first: Some(raw),
+            })
+            .await;
+            assert_eq!(ran.accepts, 2);
+            assert_eq!(
+                ran.stderr,
+                format!(
+                    "› The HTTP server could not accept a connection ({code}). It will keep serving; free system resources if this continues.\n"
+                )
+            );
+        }
+    }
+
+    // A client that reset before its accept writes no line at -v, as libuv skips ECONNABORTED.
+    #[cfg(all(feature = "verbose", unix))]
+    #[tokio::test]
+    async fn skips_a_connection_aborted_before_its_accept() {
         let ran = lifecycle(Lifecycle {
             argv: vec!["-v"],
             bound: "127.0.0.1",
             cancel_on_bound: false,
             cancel_on_warning: false,
-            fail_first: true,
+            fail_first: Some(nix::libc::ECONNABORTED),
         })
         .await;
         assert_eq!(ran.accepts, 2);
-        assert!(
-            ran.stderr.contains(
-                "The HTTP server could not accept a connection (EMFILE). It will keep serving; free system resources if this continues."
-            ),
-            "{}",
-            ran.stderr
-        );
+        assert_eq!(ran.stderr, "");
     }
 
     #[tokio::test]
@@ -662,7 +826,7 @@ mod tests {
             bound: "127.0.0.1",
             cancel_on_bound: true,
             cancel_on_warning: false,
-            fail_first: false,
+            fail_first: None,
         })
         .await;
         assert_eq!((ran.stdout.as_str(), ran.stderr.as_str()), ("", ""));
@@ -675,7 +839,7 @@ mod tests {
             bound: "192.0.2.1",
             cancel_on_bound: false,
             cancel_on_warning: true,
-            fail_first: false,
+            fail_first: None,
         })
         .await;
         assert!(ran.stderr.contains("can call"), "{}", ran.stderr);
