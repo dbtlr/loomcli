@@ -856,6 +856,50 @@ test('on a terminal, a lane view that rejects the finished text keeps the rows s
   await expect(shown(mock, 40)).resolves.toEqual(['first', 'second.', 'after']);
 });
 
+/** A `print` that falls back after its lane view throws shows the text the cursor received once. */
+test.each([
+  {
+    name: 'at a chunk and again at the final layout',
+    parts: ['par', 'tial'],
+    refuses: () => (message: string) => message === 'partial',
+    screen: ['par'],
+  },
+  {
+    name: 'only at the final layout',
+    parts: ['partial'],
+    // The view lays the text out once at the chunk and throws at the next layout, the final one.
+    refuses: () => {
+      let laidOut = 0;
+      return () => (laidOut += 1) > 1;
+    },
+    screen: ['partial'],
+  },
+])(
+  'on a terminal, a print whose lane view throws $name writes only what the cursor lacks',
+  async ({ parts, refuses, screen }) => {
+    const mock = terminal(40);
+    const refuse = refuses();
+    const code = await new Application('print', {
+      views: [
+        override(lanes.print, {
+          render: (message) => {
+            if (refuse(message)) {
+              throw refusal;
+            }
+            return message;
+          },
+        }),
+      ],
+    })
+      .action(async ({ out }) => {
+        await out.print(chunks(...parts)).catch(() => undefined);
+      })
+      .run({ process: mock });
+    expect(code).toBe(0);
+    await expect(shown(mock, 40)).resolves.toEqual(screen);
+  },
+);
+
 /** What a run writes when its action cancels the run and then calls `write`. */
 async function afterAbort(write: (out: Out) => Promise<void>) {
   const mock = mockProcess();

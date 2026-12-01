@@ -633,8 +633,10 @@ class StreamedMessage {
     const finished = `${this.#finish(closed ? rows : rows.slice(0, -1))}${after}`;
     const pieces: Piece[] = finished === '' ? [] : [{ open: false, text: finished }];
     const row = closed ? '' : (rows.at(-1) ?? '');
+    const grown = this.#grow(row, appends);
+    // Only what the cursor has yet to receive, which a failed final layout writes.
     this.#pending = visibleFrom(row, this.#head, false).text;
-    return [...pieces, ...this.#grow(row, appends)];
+    return [...pieces, ...grown];
   }
 
   /**
