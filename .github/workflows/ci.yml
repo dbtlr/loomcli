@@ -435,6 +435,16 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all --check
 
+      - name: Check each library crate in isolation
+        shell: bash
+        run: |
+          crates=$(cargo metadata --format-version 1 --no-deps | jq -er \
+            '.workspace_root as $root | .packages[] | select(.manifest_path | startswith($root + "/crates/")) | .name')
+          while IFS= read -r crate; do
+            cargo check -p "$crate" --lib
+            cargo check -p "$crate" --lib --all-features
+          done <<< "$crates"
+
       - name: Lint
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
