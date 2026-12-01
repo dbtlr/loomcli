@@ -10,7 +10,7 @@ mod help_support;
 
 use std::sync::Arc;
 
-use help_support::{dispatch, noop, run};
+use help_support::{dispatch, noop, page, run};
 use loomcli_core::{
     Application, Arg, InvocationOutcome, InvocationValues, InvokeOptions, Opt, Polarity,
     ProcessHandle, read_extension,
@@ -96,6 +96,33 @@ async fn help_names_conditionally_required_arguments_and_separates_option_facts(
             "OPTIONS\n      --tag <tag>  (required when not interactive; repeatable)\n",
             "  -h, --help       Show this help.\n",
         )
+    );
+}
+
+#[tokio::test]
+async fn piped_help_preserves_tabs_in_defaults_implied_values_and_deprecation_notes() {
+    let application = Application::new("kit")
+        .plugins((help(),))
+        .option(
+            "item",
+            Opt::string()
+                .default("first\tsecond\nthird")
+                .implied("implied\tvalue")
+                .deprecated("Use\t--other.\nSee the manual."),
+        )
+        .action(noop);
+    assert_eq!(
+        run(&application, &["--help"]).await,
+        page(&[
+            "kit",
+            "",
+            "USAGE",
+            "  kit [options]",
+            "",
+            "OPTIONS",
+            "      --item[=<item>]  (default: first\tsecond\\nthird; implied: implied\tvalue; deprecated: Use\t--other. See the manual.)",
+            "  -h, --help           Show this help.",
+        ]),
     );
 }
 

@@ -8,7 +8,7 @@ use std::io;
 use serde::Serialize;
 use serde_json::ser::{CompactFormatter, Formatter, PrettyFormatter};
 
-use crate::messages::ENCODE_FAILURE;
+use crate::messages::{ENCODE_FAILURE, INVALID_SERIALIZER_UTF8};
 
 /// The failure of a value that cannot be written as JSON, such as a map keyed by a non-string. Its
 /// message is fixed; the serializer's error is its `source`.
@@ -171,7 +171,7 @@ pub(crate) fn stringify<T: Serialize + ?Sized>(
     // serde_json writes valid UTF-8 and the formatter writes ASCII.
     String::from_utf8(bytes).map_err(|_| {
         EncodeError::from(<serde_json::Error as serde::ser::Error>::custom(
-            "the serializer wrote invalid UTF-8",
+            INVALID_SERIALIZER_UTF8.text(),
         ))
     })
 }
@@ -269,7 +269,7 @@ pub(crate) fn stringify_lines<T: Serialize + ?Sized>(value: &T) -> Result<String
     // serde_json writes valid UTF-8 and the formatter writes ASCII.
     String::from_utf8(bytes).map_err(|_| {
         EncodeError::from(<serde_json::Error as serde::ser::Error>::custom(
-            "the serializer wrote invalid UTF-8",
+            INVALID_SERIALIZER_UTF8.text(),
         ))
     })
 }

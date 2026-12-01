@@ -194,7 +194,7 @@ impl<R> Out<R> {
         &'a self,
         message: impl Into<MessageArguments<'a>>,
     ) -> impl Future<Output = Result<(), Error>> + Send + 'a {
-        self.message(Lane::Print, message.into(), self.channel.destination)
+        self.write_message(Lane::Print, message.into(), self.channel.destination)
     }
 
     /// Writes an informational message to stderr, hidden at verbosity -1.
@@ -202,7 +202,7 @@ impl<R> Out<R> {
         &'a self,
         message: impl Into<MessageArguments<'a>>,
     ) -> impl Future<Output = Result<(), Error>> + Send + 'a {
-        self.message(Lane::Info, message.into(), Stream::Stderr)
+        self.write_message(Lane::Info, message.into(), Stream::Stderr)
     }
 
     /// Writes a success message to stderr, hidden at verbosity -1.
@@ -210,7 +210,7 @@ impl<R> Out<R> {
         &'a self,
         message: impl Into<MessageArguments<'a>>,
     ) -> impl Future<Output = Result<(), Error>> + Send + 'a {
-        self.message(Lane::Success, message.into(), Stream::Stderr)
+        self.write_message(Lane::Success, message.into(), Stream::Stderr)
     }
 
     /// Writes a warning to stderr at every verbosity.
@@ -218,7 +218,7 @@ impl<R> Out<R> {
         &'a self,
         message: impl Into<MessageArguments<'a>>,
     ) -> impl Future<Output = Result<(), Error>> + Send + 'a {
-        self.message(Lane::Warn, message.into(), Stream::Stderr)
+        self.write_message(Lane::Warn, message.into(), Stream::Stderr)
     }
 
     /// Writes an error message to stderr at every verbosity.
@@ -226,10 +226,10 @@ impl<R> Out<R> {
         &'a self,
         message: impl Into<MessageArguments<'a>>,
     ) -> impl Future<Output = Result<(), Error>> + Send + 'a {
-        self.message(Lane::Error, message.into(), Stream::Stderr)
+        self.write_message(Lane::Error, message.into(), Stream::Stderr)
     }
 
-    fn message<'a>(
+    fn write_message<'a>(
         &'a self,
         lane: Lane,
         message: MessageArguments<'a>,

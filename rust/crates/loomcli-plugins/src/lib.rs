@@ -98,6 +98,7 @@ mod markdown;
 #[cfg(any(feature = "mcp", feature = "mcp-extension"))]
 pub mod mcp;
 #[cfg(any(
+    feature = "completion-extension",
     feature = "format-views",
     feature = "manifest",
     feature = "installation",
@@ -143,11 +144,11 @@ pub mod theme;
 pub mod verbose;
 #[cfg(any(feature = "version", feature = "version-views"))]
 pub mod version;
-#[cfg(feature = "installation")]
+#[cfg(any(feature = "config", feature = "installation"))]
 mod wording;
 
 loomcli_core::message_registry!("loomcli-plugins", {
-    #[cfg(any(feature = "format-views", feature = "manifest", feature = "installation", feature = "records", feature = "help-views"))]
+    #[cfg(any(feature = "completion-extension", feature = "format-views", feature = "manifest", feature = "installation", feature = "records", feature = "help-views"))]
     common => messages,
     #[cfg(feature = "background")]
     background => background::messages,

@@ -5,6 +5,7 @@ use loomcli_core::escape_control_characters;
 
 #[loomcli_core::messages(module = "logging")]
 mod sentences {
+    pub(super) const INVALID_BINDING: &str = "expected a variable name or false";
     pub(super) fn unresolved_directory(variable: &str) -> String {
         format!(
             "Cannot resolve the log directory because {} is not set.",

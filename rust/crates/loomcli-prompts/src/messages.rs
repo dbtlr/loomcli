@@ -63,6 +63,13 @@ mod sentences {
 
     pub(crate) const NO_SELECTABLE_CHOICE: &str = "No choice can be selected. Change the search.";
 
+    pub(crate) const QUESTION_UNLINKED: &str = "The question links no input.";
+
+    pub(crate) const QUESTION_REGION_CLOSED: &str =
+        "The question's region closed before it was answered.";
+
+    pub(crate) const SELECT_NO_VALUE: &str = "The select question answered no value.";
+
     pub(crate) fn choose_at_least(min: usize) -> String {
         format!("Choose at least {min}.")
     }

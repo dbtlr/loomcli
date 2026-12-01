@@ -1,16 +1,10 @@
 //! The sentences of the man page plugin.
 
-use crate::wording::shown_path;
-use loomcli_core::escape_control_characters;
+use crate::wording::{shown, shown_path};
 use std::path::Path;
 
 #[loomcli_core::messages(module = "manpage")]
 mod sentences {
-    /// Text escaped as a failure message quotes it.
-    fn shown(text: &str) -> String {
-        escape_control_characters(text)
-    }
-
     /// `1 man page`, or the count and `man pages` for every other count.
     fn pages(count: usize) -> String {
         if count == 1 {
@@ -52,7 +46,8 @@ mod sentences {
         format!(
             "{record} cannot be read, so {name} will not change the man pages it lists. Remove it and the pages it lists, then run {name} manpage {verb} again.",
             record = shown_path(record),
-            name = shown(name)
+            name = shown(name),
+            verb = shown(verb),
         )
     }
 

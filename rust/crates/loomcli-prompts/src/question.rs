@@ -297,7 +297,7 @@ pub(crate) fn stopped<I, R: 'static>(context: &Context<I, R>, stop: Stop) -> Err
 
 /// The error of a question whose region core closed for a failure or a return.
 pub(crate) fn region_closed() -> Error {
-    Error::from_foreign("The question's region closed before it was answered.".into())
+    Error::from_foreign(messages::QUESTION_REGION_CLOSED.text().into())
 }
 
 /// The first issue's message, or the sentence for a rejection with none.

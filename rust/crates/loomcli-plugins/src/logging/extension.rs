@@ -51,7 +51,7 @@ impl<'de> Deserialize<'de> for LogVariable {
             Binding::Name(name) => Ok(Self::Named(name)),
             Binding::Flag(false) => Ok(Self::Disabled),
             Binding::Flag(true) => Err(serde::de::Error::custom(
-                "expected a variable name or false",
+                super::messages::INVALID_BINDING.text(),
             )),
         }
     }

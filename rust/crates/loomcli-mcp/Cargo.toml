@@ -22,4 +22,5 @@ hyper-util = { workspace = true, features = ["tokio"] }
 uuid = { workspace = true, features = ["v4", "std"] }
 
 [dev-dependencies]
+loomcli-voice = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }

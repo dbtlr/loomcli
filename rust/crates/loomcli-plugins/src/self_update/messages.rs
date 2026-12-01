@@ -1,17 +1,11 @@
 //! The sentences of the self-update plugin.
 
 use super::request::NOT_FOUND;
-use crate::wording::nowrap_value;
-use loomcli_core::escape_control_characters;
+use crate::wording::{nowrap_value, shown};
 
 #[loomcli_core::messages(module = "self_update")]
 mod sentences {
     pub(super) const STARTED_REFRESH: &str = "Started a refresh of the update check.";
-
-    /// A value a sentence repeats, escaped as a failure message quotes text.
-    fn shown(text: &str) -> String {
-        escape_control_characters(text)
-    }
 
     /// The sentence of a binary that was not built as a release binary.
     pub(super) fn not_built(name: &str) -> String {
@@ -111,7 +105,7 @@ mod sentences {
             ),
             _ => "Run self-update again later.".to_owned(),
         };
-        let status = status.map_or_else(|| "no response".to_owned(), |code| code.to_string());
+        let status = status.map_or_else(|| "no response".to_owned(), |code: u16| code.to_string());
         format!("{name} could not download {url} ({status}). {correction}")
     }
 

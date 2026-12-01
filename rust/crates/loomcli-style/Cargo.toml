@@ -11,3 +11,6 @@ license = "MIT AND Unicode-3.0"
 workspace = true
 
 [dependencies]
+
+[dev-dependencies]
+loomcli-voice = { workspace = true }

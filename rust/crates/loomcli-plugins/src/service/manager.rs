@@ -87,7 +87,9 @@ fn answer_of(exit: ChildExit) -> Answer {
             stdout: stdout.text,
         },
         // A way of ending that core adds later started nothing the plugin can read.
-        _ => Answer::Missing(Arc::new(io::Error::other("the call did not end normally"))),
+        _ => Answer::Missing(Arc::new(io::Error::other(
+            messages::CALL_ENDED_ABNORMALLY.text().to_owned(),
+        ))),
     }
 }
 

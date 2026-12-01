@@ -7,11 +7,10 @@ use loomcli_core::{ContextualStyle, escape_control_characters};
 mod sentences {
     #[cfg(feature = "help")]
     pub(super) fn usage_hint(command: &[&str]) -> String {
-        let shown: Vec<String> = command
-            .iter()
-            .map(|word| escape_control_characters(word))
-            .collect();
-        format!("Run \"{}\" to see the usage.", shown.join(" "))
+        format!(
+            "Run \"{}\" to see the usage.",
+            escape_control_characters(&command.join(" "))
+        )
     }
 
     /// The `--` row that explains the escape for a child name.
@@ -54,11 +53,12 @@ mod sentences {
     pub(super) const CONFIG_FACT_LABEL: &str = "config:";
     pub(super) const LIST_NOUN: &str = "a list";
 
+    // The page has already styled the command and kept it whole.
     fn hint(command: &str, tail: &str, style: &ContextualStyle) -> String {
         format!(
             "{} {command} {}",
             style.dim().apply("Run"),
-            style.dim().apply(tail)
+            style.dim().apply(&escape_control_characters(tail))
         )
     }
 

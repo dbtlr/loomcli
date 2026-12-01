@@ -21,5 +21,6 @@ regex = { workspace = true }
 rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
+loomcli-voice = { workspace = true }
 loomcli-testing = { path = "../loomcli-testing" }
 tokio = { workspace = true, features = ["macros", "rt"] }

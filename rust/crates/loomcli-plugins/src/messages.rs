@@ -5,6 +5,10 @@ use loomcli_core::escape_control_characters;
 
 #[loomcli_core::messages(module = "common")]
 mod sentences {
+    #[cfg(feature = "completion-extension")]
+    pub(crate) const EXPECTED_TRUE: &str = "Expected true.";
+    #[cfg(any(feature = "format-views", feature = "manifest"))]
+    pub(crate) const INVALID_SERIALIZER_UTF8: &str = "the serializer wrote invalid UTF-8";
     /// The sentence both encode failures start with. The engine's reason differs between libraries and
     /// can hold data, so it stays on the error's source and out of the message.
     #[cfg(any(feature = "format-views", feature = "manifest"))]
@@ -22,22 +26,21 @@ mod sentences {
     pub(crate) const BINARY_REPLACED: &str = "Binary replaced.";
 
     #[cfg(feature = "help-views")]
-    fn joined_names(names: &[String]) -> String {
+    fn listed(names: &[String]) -> String {
         match names {
-            [only] => only.clone(),
-            [first, second] => format!("{first} and {second}"),
-            [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+            [only] => escape_control_characters(only),
+            [first, second] => format!(
+                "{} and {}",
+                escape_control_characters(first),
+                escape_control_characters(second)
+            ),
+            [rest @ .., last] => format!(
+                "{}, and {}",
+                escape_control_characters(&rest.join(", ")),
+                escape_control_characters(last)
+            ),
             [] => String::new(),
         }
-    }
-
-    #[cfg(feature = "help-views")]
-    fn listed(names: &[String]) -> String {
-        let names = names
-            .iter()
-            .map(|name| escape_control_characters(name))
-            .collect::<Vec<_>>();
-        joined_names(&names)
     }
 
     #[cfg(feature = "help-views")]

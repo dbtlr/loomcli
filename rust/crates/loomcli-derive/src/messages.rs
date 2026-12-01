@@ -77,7 +77,21 @@ pub(crate) fn expand(attr: TokenStream, mut module: ItemMod) -> syn::Result<Toke
                     return Err(invalid_export(item));
                 }
                 let name = &item.ident;
-                let method = format_ident!("{}", name.to_string().to_ascii_lowercase());
+                let sentence = name.unraw().to_string().to_ascii_lowercase();
+                if matches!(sentence.as_str(), "self" | "super" | "crate") {
+                    return Err(syn::Error::new(
+                        name.span(),
+                        format!(
+                            "sentence `{name}` uses a name reserved for Rust paths. Rename the sentence."
+                        ),
+                    ));
+                }
+                // Syn accepts `gen` as an identifier, but Rust reserves it in edition 2024.
+                let method = if sentence == "gen" || syn::parse_str::<Ident>(&sentence).is_err() {
+                    Ident::new_raw(&sentence, name.span())
+                } else {
+                    Ident::new(&sentence, name.span())
+                };
                 let visibility = &item.vis;
                 let attrs = &item.attrs;
                 let method_attrs = method_attributes(attrs);
@@ -85,7 +99,7 @@ pub(crate) fn expand(attr: TokenStream, mut module: ItemMod) -> syn::Result<Toke
                     #(#attrs)*
                     #visibility const #name: ::loomcli_core::Phrase = ::loomcli_core::Phrase::constant(
                         ::loomcli_core::__private::Sentence::new::<crate::Messages>(
-                            crate::__LOOM_MESSAGE_PACKAGE, #key, stringify!(#method),
+                            crate::__LOOM_MESSAGE_PACKAGE, #key, #sentence,
                         ),
                         #english::#name,
                         |module| module.downcast_ref::<::std::boxed::Box<dyn #book>>()?.#method(),
@@ -93,7 +107,7 @@ pub(crate) fn expand(attr: TokenStream, mut module: ItemMod) -> syn::Result<Toke
                 });
                 methods.push(quote! {
                     #(#method_attrs)*
-                    #[doc = concat!("Translates the `", stringify!(#method), "` sentence.")]
+                    #[doc = concat!("Translates the `", #sentence, "` sentence.")]
                     fn #method(&self) -> ::std::option::Option<::std::string::String> { None }
                 });
                 item.vis = parse_quote!(pub(super));

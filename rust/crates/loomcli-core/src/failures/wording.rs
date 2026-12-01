@@ -121,6 +121,7 @@ pub(crate) fn failure_reason(failure: &dyn Failure) -> String {
 /// The one message a distributed build shows an operator for a defect or a declaration fault: the
 /// application name and a fixed phrase, with no reason, class name, code, or path.
 pub(crate) fn generic_defect_text(application: &str) -> String {
+    let application = escape_control_characters(application);
     format!("{application}: {}\n", GENERIC_DEFECT.text())
 }
 
@@ -154,6 +155,7 @@ pub(crate) fn default_text(failure: &dyn Failure, application: &str) -> String {
 // The application name opens each line of a usage or working-directory failure and the generic
 // defect sentence. Other failures write their message alone.
 fn report_text(failure: &dyn Failure, application: &str, message: &str) -> String {
+    let application = escape_control_characters(application);
     if failure.is::<UsageError>() || failure.is::<WorkingDirectoryError>() {
         return message
             .split('\n')

@@ -4,14 +4,15 @@
 //!
 //! The author's type deserializes from the document through [`ValueDeserializer`], whose error
 //! records the path it failed at as it returns through each array item and object key. serde stops
-//! at its first failure, so each round removes one value. A message is serde's expectation in the
-//! reference schema library's words and never repeats the file's value.
+//! at its first failure, so each round removes one value. Loom words serde's expectations like the
+//! reference schema library and carries custom serde issues as written.
 
 use std::fmt;
 
 use serde::de::{self, DeserializeOwned, DeserializeSeed, IntoDeserializer, Visitor};
 
 use super::document::{Item, Step, Value};
+use super::wording;
 
 /// A deserialization failure: its message, and the path it failed at, outermost step first.
 #[derive(Debug)]
@@ -92,45 +93,37 @@ impl de::Error for DropError {
     }
 
     fn invalid_type(unexpected: de::Unexpected<'_>, expected: &dyn de::Expected) -> Self {
-        Self::new(format!(
-            "Invalid input: expected {}, received {}",
-            expected_noun(expected),
-            received_noun(&unexpected)
+        Self::new(wording::drop_invalid_type(
+            &expected_noun(expected),
+            received_noun(&unexpected),
         ))
     }
 
     fn invalid_value(_unexpected: de::Unexpected<'_>, expected: &dyn de::Expected) -> Self {
-        Self::new(format!(
-            "Invalid value: expected {}",
-            expected_noun(expected)
-        ))
+        Self::new(wording::drop_invalid_value(&expected_noun(expected)))
     }
 
     fn invalid_length(_length: usize, expected: &dyn de::Expected) -> Self {
         Self {
             invalid_length: true,
-            ..Self::new(format!("Invalid length: expected {expected}"))
+            ..Self::new(wording::drop_invalid_length(&expected.to_string()))
         }
     }
 
     fn unknown_variant(_variant: &str, expected: &'static [&'static str]) -> Self {
-        let listed: Vec<String> = expected.iter().map(|name| format!("\"{name}\"")).collect();
-        Self::new(format!(
-            "Invalid option: expected one of {}",
-            listed.join("|")
-        ))
+        Self::new(wording::drop_unknown_variant(expected))
     }
 
     fn unknown_field(field: &str, _expected: &'static [&'static str]) -> Self {
-        Self::new(format!("Unrecognized key: \"{field}\""))
+        Self::new(wording::drop_unknown_field(field))
     }
 
     fn missing_field(field: &'static str) -> Self {
-        Self::new(format!("Missing key: \"{field}\"")).within(Step::Key(field.to_owned()))
+        Self::new(wording::drop_missing_field(field)).within(Step::Key(field.to_owned()))
     }
 
     fn duplicate_field(field: &'static str) -> Self {
-        Self::new(format!("Duplicate key: \"{field}\""))
+        Self::new(wording::drop_duplicate_field(field))
     }
 }
 
@@ -188,9 +181,7 @@ impl<'de, 'a> de::MapAccess<'de> for Entries<'a> {
 
     fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, DropError> {
         let Some((key, value)) = self.value.take() else {
-            return Err(DropError::new(
-                "A value was read before its key.".to_owned(),
-            ));
+            return Err(DropError::new(wording::drop_value_before_key()));
         };
         seed.deserialize(ValueDeserializer(value))
             .map_err(|error| error.within(Step::Key(key.clone())))

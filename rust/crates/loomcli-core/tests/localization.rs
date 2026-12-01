@@ -31,6 +31,8 @@ mod notes {
         pub(crate) const CHECK_LATER: &str = "Check again later.";
         pub(crate) const EMPTY_TITLE: &str = "The title is empty.";
         pub(crate) const READ_TEMPLATE: &str = "Read {file} in {ms} ms.";
+        pub(crate) const TYPE: &str = "Type";
+        pub(crate) const GEN: &str = "Generation";
 
         pub(crate) fn saved(name: &str) -> String {
             format!(
@@ -68,6 +70,14 @@ impl phrasebooks::Notes for German {
 
     fn read_template(&self) -> Option<String> {
         Some("{file} in {ms} ms gelesen.".to_owned())
+    }
+
+    fn r#type(&self) -> Option<String> {
+        Some("Art".to_owned())
+    }
+
+    fn r#gen(&self) -> Option<String> {
+        Some("Erzeugung".to_owned())
     }
 
     fn saved(&self, name: &str) -> Option<String> {
@@ -126,6 +136,24 @@ fn posix_locale_resolution() {
             .collect();
         assert_eq!(resolve_locale(&env), expected, "{env:?}");
     }
+}
+
+#[tokio::test]
+async fn a_phrasebook_overrides_constants_named_after_rust_keywords() {
+    let plugin = Plugin::new("languages")
+        .phrasebooks("de", Phrasebook::new().module(phrasebooks::notes(German)));
+    let app = Application::new("notes")
+        .plugins([plugin])
+        .action(|cx: Context| async move {
+            cx.out.print(notes::TYPE).await?;
+            cx.out.print(notes::GEN).await
+        });
+    let mock = mock_process(MockFields::new().env("LANG", "de"));
+    assert_eq!(
+        app.run(RunOptions::new().process(mock.clone())).await.get(),
+        0
+    );
+    assert_eq!(mock.stdout_text(), "Art\nErzeugung\n");
 }
 
 #[tokio::test]
