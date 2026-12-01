@@ -1117,7 +1117,7 @@ impl Output {
     }
 
     /// A synchronous hook queues a rendered warning in call order, like a log line.
-    pub(super) fn warn_from_log(self: &Arc<Self>, text: &str) {
+    pub(super) fn warn_from_log(self: &Arc<Self>, text: crate::MessageText) {
         match self.render_message(Lane::Warn, Message::new(text), Stream::Stderr) {
             Ok(text) => self.carry(text),
             Err(error) => locked(&self.log_view_errors).push(error),

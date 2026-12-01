@@ -6,8 +6,8 @@ use std::io;
 use std::sync::{Arc, Mutex};
 
 use loomcli_core::{
-    BoxFuture, ChildStream, Error, Glyph, OutputStream, Stream, View, ViewContext, escape,
-    escape_control_characters,
+    BoxFuture, ChildStream, Error, Glyph, MessageText, OutputStream, Stream, View, ViewContext,
+    escape, escape_control_characters,
 };
 
 use crate::messages;
@@ -348,16 +348,16 @@ pub(crate) struct KeptLog {
 }
 
 impl KeptLog {
-    pub(crate) fn message(&self) -> Option<String> {
+    pub(crate) fn message(self) -> Option<MessageText> {
         if self.lines.is_empty() {
             return None;
         }
-        let mut text = self.lines.join("\n");
-        if self.dropped > 0 {
-            text.insert(0, '\n');
-            text.insert_str(0, &messages::dropped_log_lines(self.dropped));
-        }
-        Some(text)
+        let notice = (self.dropped > 0).then(|| messages::dropped_log_lines(self.dropped).into());
+        Some(MessageText::lines(
+            notice
+                .into_iter()
+                .chain(self.lines.into_iter().map(MessageText::from)),
+        ))
     }
 }
 

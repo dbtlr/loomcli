@@ -7,7 +7,7 @@ use loomcli_core::{Env, Error};
 
 use super::backend::{Reading, Unit, normalized};
 use super::manager::{Answer, Call, READ_LIMIT, READ_LIMIT_SECONDS, Read, SUCCEEDED};
-use super::messages::{self, UnreadableCall};
+use super::{UnreadableCall, messages};
 use crate::installation::exists;
 
 /// `systemctl stop`'s code for a unit that is not loaded.
@@ -124,7 +124,7 @@ pub(super) fn read_shown(stdout: &str, installed: bool) -> (String, bool, Option
 }
 
 /// The note `Linger=no` adds, or none for any other answer.
-async fn linger_notes(unit: &Unit<'_>) -> Result<Vec<String>, Error> {
+async fn linger_notes(unit: &Unit<'_>) -> Result<Vec<loomcli_core::MessageText>, Error> {
     let call = Call {
         program: "loginctl",
         args: vec![
@@ -140,14 +140,14 @@ async fn linger_notes(unit: &Unit<'_>) -> Result<Vec<String>, Error> {
             if code == SUCCEEDED
                 && shown_properties(&stdout).get("Linger").map(String::as_str) == Some("no") =>
         {
-            vec![messages::linger(unit.label)]
+            vec![messages::linger(unit.label).into()]
         }
         _ => Vec::new(),
     })
 }
 
 /// The note of a `show` call that could not report the unit.
-fn unreadable_note(unit: &Unit<'_>, name: &str, answer: &Read) -> String {
+fn unreadable_note(unit: &Unit<'_>, name: &str, answer: &Read) -> loomcli_core::Phrase {
     let report = status_command(name);
     let call = UnreadableCall {
         manager: "systemctl --user",
@@ -158,8 +158,12 @@ fn unreadable_note(unit: &Unit<'_>, name: &str, answer: &Read) -> String {
         Read::Answered(Answer::Missing(_)) => {
             messages::missing_sentence(unit.manager.name, "systemctl")
         }
-        Read::TimedOut => messages::timed_out(&call, READ_LIMIT_SECONDS),
-        Read::Answered(Answer::Exited { code, .. }) => messages::unreadable(&call, *code),
+        Read::TimedOut => {
+            messages::timed_out(call.manager, call.target, call.report, READ_LIMIT_SECONDS)
+        }
+        Read::Answered(Answer::Exited { code, .. }) => {
+            messages::unreadable(call.manager, call.target, call.report, *code)
+        }
     }
 }
 

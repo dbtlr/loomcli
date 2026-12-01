@@ -1,12 +1,12 @@
 //! Runs a program from PATH for the first unknown word of an argv invocation.
 
-mod messages;
+pub(crate) mod messages;
 mod search;
 mod system_error;
 
 use loomcli_core::{
-    Activation, ChildExit, ChildStream, ExitCode, InvokedBy, MiddlewareContext, Next, NoOptions,
-    Outcome, Plugin, SpawnOptions, is_portable_name,
+    Activation, ChildExit, ChildStream, ExitCode, InvokedBy, LogFields, MiddlewareContext, Next,
+    NoOptions, Outcome, Plugin, SpawnOptions, escape_control_characters, is_portable_name,
 };
 
 use crate::PACKAGE_NAME;
@@ -23,8 +23,10 @@ async fn middleware(ctx: MiddlewareContext<NoOptions>, next: Next) -> Outcome {
     let Some((program, rest)) = program_for(&ctx) else {
         return next.run().await.map(|_| ());
     };
-    let (template, fields) = messages::running(&program);
-    ctx.log.debug(template, fields);
+    ctx.log.debug(
+        messages::RUNNING,
+        LogFields::new().field("program", escape_control_characters(&program)),
+    );
     let ended = ctx
         .out
         .lend_terminal(|| async {

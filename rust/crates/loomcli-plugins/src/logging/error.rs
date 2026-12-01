@@ -84,7 +84,7 @@ impl fmt::Display for LoggingError {
             LoggingErrorKind::Append => messages::append(&path),
             LoggingErrorKind::Rotate => messages::rotate(&path),
         };
-        formatter.write_str(&sentence)
+        formatter.write_str(sentence.text())
     }
 }
 

@@ -10,19 +10,55 @@ use std::task::{Context, Poll, Waker};
 
 use loomcli_core::{
     ApplicationDirectory, ChainOutcome, ChildExit, DetachedSpawnOptions, DirectoryFacts,
-    DirectoryLookup, Env, Host, MiddlewareContext, Next, NoOptions, Outcome, application_directory,
+    DirectoryLookup, Env, Host, LogFields, MiddlewareContext, Next, NoOptions, Outcome, Phrase,
+    application_directory,
 };
 
 use super::cache::{
     CACHE_FILE, CacheEntry, CacheFound, CacheReading, Lookup, STALE, read_cache, write_cache,
 };
-use super::messages::{self, UpdateCheckSkip};
+use super::messages;
 use super::update::{release_binary, script_installation};
 use super::version::{Version, compare_versions, parse_version};
 use crate::change_events::file_written;
 
 /// The variable any operator sets to turn update notices off.
 const OPERATOR_OPT_OUT: &str = "NO_UPDATE_NOTIFIER";
+
+enum UpdateCheckSkip<'a> {
+    OptedOut(&'a str),
+    Stdout,
+    Stderr,
+    Ci,
+    SelfUpdate,
+    NotRelease(&'a str),
+    NotScript(&'a str),
+    NotAbsolute(String),
+}
+
+fn skipped(reason: UpdateCheckSkip<'_>) -> (Phrase, LogFields) {
+    let fields = LogFields::new();
+    match reason {
+        UpdateCheckSkip::OptedOut(variable) => (
+            messages::SKIPPED_OPTED_OUT,
+            fields.field("variable", variable),
+        ),
+        UpdateCheckSkip::Stdout => (messages::SKIPPED_STDOUT, fields),
+        UpdateCheckSkip::Stderr => (messages::SKIPPED_STDERR, fields),
+        UpdateCheckSkip::Ci => (messages::SKIPPED_CI, fields),
+        UpdateCheckSkip::SelfUpdate => (messages::SKIPPED_SELF_UPDATE, fields),
+        UpdateCheckSkip::NotRelease(name) => {
+            (messages::SKIPPED_NOT_RELEASE, fields.field("name", name))
+        }
+        UpdateCheckSkip::NotScript(name) => {
+            (messages::SKIPPED_NOT_SCRIPT, fields.field("name", name))
+        }
+        UpdateCheckSkip::NotAbsolute(variable) => (
+            messages::SKIPPED_NOT_ABSOLUTE,
+            fields.field("variable", variable),
+        ),
+    }
+}
 
 /// The plugin's Command, whose own runs show no notice.
 const COMMAND_NAME: &str = "self-update";
@@ -123,7 +159,7 @@ fn newer_version(reading: &CacheReading, running: &Version) -> Option<Version> {
 }
 
 /// The notice line for a newer release.
-fn notice_line(run: &Qualified, newer: &Version) -> String {
+fn notice_line(run: &Qualified, newer: &Version) -> loomcli_core::Phrase {
     messages::notice_line(&run.name, &newer.text, &run.channel, &run.running.text)
 }
 
@@ -155,13 +191,17 @@ async fn notify(run: &Qualified, context: &MiddlewareContext<NoOptions>, now: i6
     let path = run.directory.join(CACHE_FILE);
     let reading = match read_cache(&path, run.lookup(), now) {
         CacheFound::Read(reading) => {
-            let (template, fields) = messages::read_update_check(&path);
-            log.debug(template, fields);
+            log.debug(
+                messages::READ_UPDATE_CHECK,
+                LogFields::new().field("path", path.to_string_lossy()),
+            );
             reading
         }
         CacheFound::Ignored => {
-            let (template, fields) = messages::ignored_update_cache(&path);
-            log.trace(template, fields);
+            log.trace(
+                messages::IGNORED_UPDATE_CACHE,
+                LogFields::new().field("path", path.to_string_lossy()),
+            );
             STALE
         }
         CacheFound::Missing => STALE,
@@ -215,7 +255,7 @@ pub(crate) fn notice_middleware(
             ) {
                 Ok(run) => notify(&run, &context, clock()).await,
                 Err(reason) => {
-                    let (template, fields) = messages::skipped(reason);
+                    let (template, fields) = skipped(reason);
                     context.log.trace(template, fields);
                 }
             }

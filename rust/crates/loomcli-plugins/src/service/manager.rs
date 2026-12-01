@@ -106,7 +106,8 @@ impl Manager<'_> {
     }
 
     fn report_read_or_refusal(&self, call: &Call) {
-        let (template, fields) = messages::ran_call(&call.text());
+        let template = messages::RAN_CALL;
+        let fields = loomcli_core::LogFields::new().field("call", call.text());
         self.log.debug(template, fields);
     }
 
@@ -175,7 +176,7 @@ impl Manager<'_> {
                 if accepted.contains(&code) {
                     Ok((code, stdout))
                 } else {
-                    Err(FatalError::new(messages::exited(&call.text(), code, &call.report)).into())
+                    Err(FatalError::new(messages::exited(call.text(), code, &call.report)).into())
                 }
             }
         }

@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 
 use loomcli_core::{ChildExit, ChildStream, Error, FatalError, Host, RunSignal, SpawnOptions};
 
-use super::messages::{self, ProfileFault};
 use super::paths::{join, normalize};
 use super::startup::may_execute;
+use super::{ProfileFault, messages};
 
 /// The program the profile query runs, and the shell its failures name.
 const SHELL: &str = "pwsh";

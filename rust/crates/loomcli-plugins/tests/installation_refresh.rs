@@ -31,36 +31,36 @@ const WORK: &str = "/loom-test/work";
 const COMPLETION: Refresh = Refresh {
     words: &["completion", "update"],
     records: Vec::new,
-    skipped: "Skipped the refresh.",
-    warning: "Completion was not refreshed after the update.",
+    skipped: || "Skipped the refresh.".into(),
+    warning: || "Completion was not refreshed after the update.".into(),
     not_started: |path, name| {
         format!(
             "Completion was not refreshed because {path} could not start. Run {name} completion update.\n"
-        )
+        ).into()
     },
 };
 
 const MANPAGE: Refresh = Refresh {
     words: &["manpage", "update"],
     records: Vec::new,
-    skipped: "Skipped the refresh.",
-    warning: "Man pages were not refreshed after the update.",
+    skipped: || "Skipped the refresh.".into(),
+    warning: || "Man pages were not refreshed after the update.".into(),
     not_started: |path, name| {
         format!(
             "The man pages were not refreshed because {path} could not start. Run {name} manpage update.\n"
-        )
+        ).into()
     },
 };
 
 const SKILLS: Refresh = Refresh {
     words: &["skills", "update"],
     records: Vec::new,
-    skipped: "Skipped the refresh.",
-    warning: "Skills were not refreshed after the update.",
+    skipped: || "Skipped the refresh.".into(),
+    warning: || "Skills were not refreshed after the update.".into(),
     not_started: |path, name| {
         format!(
             "The skills were not refreshed because {path} could not start. Run {name} skills update.\n"
-        )
+        ).into()
     },
 };
 
@@ -210,7 +210,7 @@ async fn warns_with_the_exit_code(refresh: Refresh, path: &str) {
     assert_eq!(
         result.events,
         [
-            json!({ "fields": { "code": 1, "path": path }, "level": "warn", "message": refresh.warning })
+            json!({ "fields": { "code": 1, "path": path }, "level": "warn", "message": (refresh.warning)().english().into_owned() })
         ]
     );
 }
@@ -226,7 +226,7 @@ async fn writes_the_pinned_line_when_it_cannot_start(refresh: Refresh, path: &st
         panic!("not one event: {:?}", result.events);
     };
     assert_eq!(event["level"], "warn");
-    assert_eq!(event["message"], refresh.warning);
+    assert_eq!(event["message"], (refresh.warning)().english().into_owned());
     assert_eq!(event["fields"]["path"], path);
     assert!(event["fields"]["error"].is_string());
     assert!(event["fields"].get("code").is_none());
@@ -343,7 +343,7 @@ async fn skills_reports_the_shell_status_of_the_signal_for_a_child_with_no_sigte
     assert_eq!(
         result.events,
         [
-            json!({ "fields": { "code": 143, "path": path }, "level": "warn", "message": SKILLS.warning })
+            json!({ "fields": { "code": 143, "path": path }, "level": "warn", "message": (SKILLS.warning)().english().into_owned() })
         ]
     );
 }
@@ -366,9 +366,9 @@ async fn a_refresh_writes_the_new_binary_output_to_the_host_streams_and_gives_it
             &Refresh {
                 words: &["skills", "update"],
                 records: Vec::new,
-                skipped: "Skipped the refresh.",
-                warning: "The refresh failed.",
-                not_started: |_, _| "not started\n".to_owned(),
+                skipped: || "Skipped the refresh.".into(),
+                warning: || "The refresh failed.".into(),
+                not_started: |_, _| "not started\n".into(),
             },
         )
         .await;

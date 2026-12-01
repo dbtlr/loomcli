@@ -1,17 +1,86 @@
 //! The sentences of the files at the top of `src`, which several plugins share.
 
-/// The sentence both encode failures start with. The engine's reason differs between libraries and
-/// can hold data, so it stays on the error's source and out of the message.
-#[cfg(any(feature = "format-views", feature = "manifest"))]
-#[cfg_attr(not(feature = "format-views"), allow(dead_code))]
-pub(crate) const ENCODE_FAILURE: &str =
-    "The value cannot be encoded as JSON. Emit plain JSON data from the action.";
+#[cfg(feature = "help-views")]
+use loomcli_core::escape_control_characters;
 
-#[cfg(feature = "installation")]
-pub(crate) const FILE_WRITTEN: &str = "File written.";
-#[cfg(feature = "installation")]
-pub(crate) const FILE_REMOVED: &str = "File removed.";
-#[cfg(feature = "installation")]
-pub(crate) const PROGRAM_RUN: &str = "Program run.";
-#[cfg(all(feature = "installation", any(feature = "self-update", test)))]
-pub(crate) const BINARY_REPLACED: &str = "Binary replaced.";
+#[loomcli_core::messages(module = "common")]
+mod sentences {
+    /// The sentence both encode failures start with. The engine's reason differs between libraries and
+    /// can hold data, so it stays on the error's source and out of the message.
+    #[cfg(any(feature = "format-views", feature = "manifest"))]
+    #[cfg_attr(not(feature = "format-views"), allow(dead_code))]
+    pub(crate) const ENCODE_FAILURE: &str =
+        "The value cannot be encoded as JSON. Emit plain JSON data from the action.";
+
+    #[cfg(feature = "installation")]
+    pub(crate) const FILE_WRITTEN: &str = "File written.";
+    #[cfg(feature = "installation")]
+    pub(crate) const FILE_REMOVED: &str = "File removed.";
+    #[cfg(feature = "installation")]
+    pub(crate) const PROGRAM_RUN: &str = "Program run.";
+    #[cfg(all(feature = "installation", any(feature = "self-update", test)))]
+    pub(crate) const BINARY_REPLACED: &str = "Binary replaced.";
+
+    #[cfg(feature = "help-views")]
+    fn joined_names(names: &[String]) -> String {
+        match names {
+            [only] => only.clone(),
+            [first, second] => format!("{first} and {second}"),
+            [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+            [] => String::new(),
+        }
+    }
+
+    #[cfg(feature = "help-views")]
+    fn listed(names: &[String]) -> String {
+        let names = names
+            .iter()
+            .map(|name| escape_control_characters(name))
+            .collect::<Vec<_>>();
+        joined_names(&names)
+    }
+
+    #[cfg(feature = "help-views")]
+    fn caveat(accepts_stdin: bool) -> &'static str {
+        if accepts_stdin {
+            " (piped stdin does not count)"
+        } else {
+            ""
+        }
+    }
+
+    #[cfg(feature = "help-views")]
+    pub(crate) fn exclusive_group(members: &[String], stdin: bool) -> String {
+        format!("Use at most one of {}{}.", listed(members), caveat(stdin))
+    }
+
+    #[cfg(feature = "help-views")]
+    pub(crate) fn one_required_group(members: &[String], stdin: bool) -> String {
+        format!(
+            "Supply at least one of {}{}.",
+            listed(members),
+            caveat(stdin)
+        )
+    }
+
+    #[cfg(feature = "help-views")]
+    pub(crate) fn required_together_group(members: &[String], stdin: bool) -> String {
+        format!("Use {} together{}.", listed(members), caveat(stdin))
+    }
+
+    #[cfg(feature = "help-views")]
+    pub(crate) fn requires_group(option: &str, requires: &[String], stdin: bool) -> String {
+        format!(
+            "Use {} only with {}{}.",
+            escape_control_characters(option),
+            listed(requires),
+            caveat(stdin)
+        )
+    }
+
+    #[cfg(feature = "records")]
+    pub(crate) fn record_count(count: usize) -> String {
+        let noun = if count == 1 { "record" } else { "records" };
+        format!("{count} {noun}")
+    }
+}

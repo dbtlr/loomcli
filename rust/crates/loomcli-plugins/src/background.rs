@@ -5,7 +5,7 @@ use loomcli_core::{
 };
 use serde_json::{Map, json};
 
-mod messages;
+pub(crate) mod messages;
 
 use crate::PACKAGE_NAME;
 

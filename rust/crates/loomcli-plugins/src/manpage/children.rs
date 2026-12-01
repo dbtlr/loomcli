@@ -10,8 +10,8 @@ use std::path::{Component, Path, PathBuf};
 use loomcli_core::{CommandGraph, Error, FatalError, Host, Log, Out, RunSignal};
 
 use super::advice::advice;
-use super::messages::{self, WritingVerb};
 use super::page::{ManPage, man_pages};
+use super::{WritingVerb, messages};
 use crate::change_events::file_written;
 use crate::installation::{
     InstallOutcome, InstallRequest, InstalledFile, Observed, PluginRecord, RecordedRead, Refusal,
@@ -191,7 +191,7 @@ async fn refuse(run: &ChildRun<'_>, verb: WritingVerb, refused: &[Refusal]) -> R
             _ => run.out.warn(&messages::not_installed(name, path)).await?,
         }
     }
-    Err(FatalError::new(messages::in_the_way(name, verb)).into())
+    Err(FatalError::new(messages::in_the_way(name, verb.word())).into())
 }
 
 /// States each recorded page the set no longer holds: removed when unchanged, left in place when

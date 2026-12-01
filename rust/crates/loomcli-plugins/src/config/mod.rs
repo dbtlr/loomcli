@@ -52,7 +52,7 @@ mod links;
 #[cfg(feature = "config")]
 mod lookup;
 #[cfg(feature = "config")]
-mod messages;
+pub(crate) mod messages;
 #[cfg(feature = "config")]
 mod number;
 #[cfg(feature = "config")]
@@ -71,11 +71,15 @@ mod strict;
 pub mod toml;
 #[cfg(feature = "config")]
 mod unknown;
+#[cfg(feature = "config")]
+mod wording;
 #[cfg(feature = "config-yaml")]
 pub mod yaml;
 
 #[cfg(feature = "config")]
-pub use reading::ConfigurationReader;
+pub use reading::{
+    Clause as FileClause, ConfigurationReader, Position as FilePosition, ReaderFormat,
+};
 #[cfg(feature = "config")]
 pub use strict::Strict;
 

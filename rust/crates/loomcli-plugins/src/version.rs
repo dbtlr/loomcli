@@ -1,5 +1,8 @@
 //! The version plugin: `-V` and `--version` print the application's version and optional facts.
 
+#[cfg(feature = "version-views")]
+pub(crate) mod messages;
+
 #[cfg(feature = "version")]
 mod plugin {
     use loomcli_core::{
@@ -261,16 +264,22 @@ pub mod views {
                     Build::Distributed => "distributed",
                 };
                 let rows = [
-                    ("channel", facts.channel.as_deref()),
-                    ("build", Some(build)),
-                    ("asset", facts.asset.as_deref()),
-                    ("installation method", facts.installation_method.as_deref()),
-                    ("runtime", facts.runtime.as_deref()),
-                    ("platform", Some(facts.platform.as_str())),
+                    (super::messages::CHANNEL_LABEL, facts.channel.as_deref()),
+                    (super::messages::BUILD_LABEL, Some(build)),
+                    (super::messages::ASSET_LABEL, facts.asset.as_deref()),
+                    (
+                        super::messages::INSTALLATION_METHOD_LABEL,
+                        facts.installation_method.as_deref(),
+                    ),
+                    (super::messages::RUNTIME_LABEL, facts.runtime.as_deref()),
+                    (
+                        super::messages::PLATFORM_LABEL,
+                        Some(facts.platform.as_str()),
+                    ),
                 ];
                 let entries = rows.map(|(label, value)| RecordEntry {
                     align: Alignment::Left,
-                    label: label.to_owned(),
+                    label: context.style.escape(&context.localize(&label)),
                     value: context.style.primary().apply(&escape(value.unwrap_or(""))),
                 });
                 record_block(&entries, context)

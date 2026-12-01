@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use loomcli_core::{
     ApplicationDirectory, DirectoryFacts, DirectoryLookup, Error, FatalError, Host, Installation,
-    Log, Out, RunSignal, application_directory,
+    Log, LogFields, Out, RunSignal, application_directory,
 };
 
 use super::messages;
@@ -182,13 +182,18 @@ impl Request {
     }
 
     /// The line a run that named the running version prints, which replaces nothing.
-    fn installed_line(&self, checked: &Checked) -> String {
+    fn installed_line(&self, checked: &Checked) -> loomcli_core::Phrase {
         messages::installed_line(&self.name, &checked.binary.running.text)
     }
 }
 
 /// The line a resolved release that is not newer prints, which replaces nothing.
-fn not_newer_line(name: &str, running: &Version, found: &Version, channel: &str) -> String {
+fn not_newer_line(
+    name: &str,
+    running: &Version,
+    found: &Version,
+    channel: &str,
+) -> loomcli_core::Phrase {
     if compare_versions(found, running) == Ordering::Equal {
         messages::newest_line(name, &running.text, channel)
     } else {
@@ -284,9 +289,12 @@ async fn resolve(request: &Request, checked: &Checked) -> Result<Option<Resolved
         return Ok(None);
     }
     if request.named.is_none() && !request.check_only {
-        let (template, fields) =
-            messages::resolved(&found.version.text, request.channel_for(checked));
-        request.log.debug(template, fields);
+        request.log.debug(
+            messages::RESOLVED,
+            LogFields::new()
+                .field("channel", request.channel_for(checked))
+                .field("version", &found.version.text),
+        );
     }
     let (release, sums) = with_sums(&request.client, found).await?;
     let digest = listed_digest(&checked.binary.asset, &release, &sums)?;
@@ -294,7 +302,7 @@ async fn resolve(request: &Request, checked: &Checked) -> Result<Option<Resolved
 }
 
 /// The line a `--check` run prints for the release it resolved.
-fn check_line(request: &Request, checked: &Checked, found: &Version) -> String {
+fn check_line(request: &Request, checked: &Checked, found: &Version) -> loomcli_core::Phrase {
     let running = &checked.binary.running;
     if request.names_running(checked) {
         return request.installed_line(checked);
@@ -321,13 +329,15 @@ async fn download(
     if digest_of(&bytes) != format!("sha256:{}", resolved.digest) {
         return Err(FatalError::new(messages::mismatch(
             &checked.binary.asset,
-            &format!("v{}", release.version.text),
+            format!("v{}", release.version.text),
             &release.repository,
         ))
         .into());
     }
-    let (template, fields) = messages::verified(&checked.binary.asset);
-    request.log.debug(template, fields);
+    request.log.debug(
+        messages::VERIFIED,
+        LogFields::new().field("asset", &checked.binary.asset),
+    );
     Ok(bytes)
 }
 
@@ -360,9 +370,11 @@ fn place_binary(request: &Request, checked: &Checked, bytes: &[u8]) -> Result<()
             .signal
             .throw_if_cancelled()
             .err()
-            .unwrap_or_else(|| Error::from(io::Error::other(super::messages::RUN_CANCELLED)))),
+            .unwrap_or_else(|| {
+                Error::from(io::Error::other(super::messages::RUN_CANCELLED.text()))
+            })),
         Err(error) => Err(FatalError::with_cause(
-            messages::binary_write(&request.name, &directory_of(&checked.path)),
+            messages::binary_write(&request.name, directory_of(&checked.path)),
             Error::from(error),
         )
         .into()),

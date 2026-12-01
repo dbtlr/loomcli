@@ -12,23 +12,24 @@ use std::path::{Component, Path, PathBuf};
 
 use loomcli_core::{
     ContextualStyle, Host, InputError, InputIdentity, InputKind, InputProblem, InvokedBy, Issue,
-    LogFields, OptionGroupKind,
+    LogFields, OptionGroupKind, Phrase,
 };
 
 use super::document::Value;
 use super::messages;
 use super::reading::{
-    Clause, ConfigurationReader, Reading, choose_parser, parse_text, split_extension,
+    Clause, ConfigurationReader, ReaderFormat, Reading, choose_parser, has_reader, parse_text,
+    split_extension,
 };
 use super::strict;
 
 /// One line the lookup or the drop writes, by its level.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) enum Line {
-    Warn(String),
-    Info(String),
-    Debug((&'static str, LogFields)),
-    Trace((&'static str, LogFields)),
+    Warn(Phrase),
+    Info(Phrase),
+    Debug((Phrase, LogFields)),
+    Trace((Phrase, LogFields)),
 }
 
 /// One file the lookup reads: where it is and the name its labels and messages use.
@@ -230,9 +231,9 @@ fn read(file: &ConfigFile, readers: &[ConfigurationReader]) -> Reading {
 #[derive(Clone, Debug)]
 pub(crate) enum LookupFault {
     /// The file `--config` named cannot be used: the message after `File "<path>" `.
-    Named(String),
+    Named(Phrase),
     /// A discovered file cannot be used under strict configuration.
-    Broken(String),
+    Broken(Phrase),
     /// `--config` beside `--no-config`.
     Both,
 }
@@ -285,7 +286,7 @@ impl LookupFault {
 enum Outcome {
     Ended,
     File(UsableFile),
-    Broken(String),
+    Broken(Phrase),
 }
 
 /// One directory a discovered step looks in, with the candidates it tries there, in order.
@@ -297,6 +298,17 @@ struct Step {
 }
 
 impl Lookup<'_> {
+    fn format_names(&self) -> Vec<&'static str> {
+        std::iter::once("JSON")
+            .chain(
+                ReaderFormat::ORDER
+                    .into_iter()
+                    .filter(|format| has_reader(self.readers, *format))
+                    .map(ReaderFormat::name),
+            )
+            .collect()
+    }
+
     /// The working directory as the lookup compares it.
     fn cwd(&self) -> PathBuf {
         resolve(Path::new("/"), &self.host.cwd)
@@ -369,20 +381,23 @@ impl Lookup<'_> {
         match read(&file, self.readers) {
             Reading::Usable(object) => Some(Outcome::File(UsableFile { file, object })),
             Reading::Unusable { clause, at } => {
-                let step = messages::discovered_step(clause, self.readers)?;
+                if clause == Clause::DoesNotExist {
+                    return None;
+                }
+                let formats = self.format_names();
                 if self.strict {
                     return Some(Outcome::Broken(messages::strict_broken_file(
                         &file.shown,
                         clause,
                         at,
-                        &step,
+                        &formats,
                     )));
                 }
                 lines.push(Line::Warn(messages::skipped_unusable(
                     &file.shown,
                     clause,
                     at,
-                    &step,
+                    &formats,
                     self.style,
                 )));
                 Some(Outcome::Ended)
@@ -398,7 +413,10 @@ impl Lookup<'_> {
         let found = present.find(|file| {
             let exists = is_present(&file.path);
             if !exists {
-                lines.push(Line::Trace(messages::looked_for(&file.shown)));
+                lines.push(Line::Trace((
+                    messages::LOOKED_FOR,
+                    LogFields::new().field("file", &file.shown),
+                )));
             }
             exists
         })?;
@@ -480,11 +498,14 @@ impl Lookup<'_> {
             let file = ConfigFile::new(resolve(&self.cwd(), Path::new(named)), named);
             return match read(&file, self.readers) {
                 Reading::Usable(object) => {
-                    lines.push(Line::Debug(messages::read_from(&file.shown)));
+                    lines.push(Line::Debug((
+                        messages::READ_FROM,
+                        LogFields::new().field("file", &file.shown),
+                    )));
                     Ok(Some(UsableFile { file, object }))
                 }
                 Reading::Unusable { clause, at } => Err(LookupFault::Named(
-                    messages::named_file_issue(&file.shown, clause, at, self.readers),
+                    messages::named_file_issue(&file.shown, clause, at, &self.format_names()),
                 )),
             };
         }
@@ -494,7 +515,10 @@ impl Lookup<'_> {
                 // The variable's file always ends the lookup, so only a search is noticed.
                 let outcome = self.discovered(file, lines);
                 if outcome.is_none() {
-                    lines.push(Line::Trace(messages::looked_for(value)));
+                    lines.push(Line::Trace((
+                        messages::LOOKED_FOR,
+                        LogFields::new().field("file", value),
+                    )));
                 }
                 outcome
             }
@@ -512,7 +536,10 @@ impl Lookup<'_> {
         };
         match outcome {
             Some(Outcome::File(usable)) => {
-                lines.push(Line::Debug(messages::read_from(&usable.file.shown)));
+                lines.push(Line::Debug((
+                    messages::READ_FROM,
+                    LogFields::new().field("file", &usable.file.shown),
+                )));
                 Ok(Some(usable))
             }
             Some(Outcome::Broken(message)) => Err(LookupFault::Broken(message)),

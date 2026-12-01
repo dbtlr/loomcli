@@ -111,7 +111,7 @@ macro_rules! code {
 
 code!(
     /// `@loomcli/validators/text-nonempty`.
-    TEXT_NONEMPTY_ISSUE: NoParams = "text-nonempty", |_| messages::EXPECTED_NONEMPTY.to_owned()
+    TEXT_NONEMPTY_ISSUE: NoParams = "text-nonempty", |_| messages::EXPECTED_NONEMPTY
 );
 code!(
     /// `@loomcli/validators/text-min-length`.
@@ -141,7 +141,7 @@ code!(
 );
 code!(
     /// `@loomcli/validators/integer`.
-    INTEGER_ISSUE: NoParams = "integer", |_| messages::EXPECTED_INTEGER.to_owned()
+    INTEGER_ISSUE: NoParams = "integer", |_| messages::EXPECTED_INTEGER
 );
 code!(
     /// `@loomcli/validators/integer-range`.
@@ -160,7 +160,7 @@ code!(
 );
 code!(
     /// `@loomcli/validators/number`.
-    NUMBER_ISSUE: NoParams = "number", |_| messages::EXPECTED_NUMBER.to_owned()
+    NUMBER_ISSUE: NoParams = "number", |_| messages::EXPECTED_NUMBER
 );
 code!(
     /// `@loomcli/validators/number-range`.
@@ -182,7 +182,7 @@ code!(
 );
 code!(
     /// `@loomcli/validators/port`.
-    PORT_ISSUE: NoParams = "port", |_| messages::EXPECTED_PORT.to_owned()
+    PORT_ISSUE: NoParams = "port", |_| messages::EXPECTED_PORT
 );
 code!(
     /// `@loomcli/validators/one-of`.
@@ -192,7 +192,7 @@ code!(
 );
 code!(
     /// `@loomcli/validators/url`.
-    URL_ISSUE: NoParams = "url", |_| messages::EXPECTED_URL.to_owned()
+    URL_ISSUE: NoParams = "url", |_| messages::EXPECTED_URL
 );
 code!(
     /// `@loomcli/validators/url-scheme`.
@@ -202,15 +202,15 @@ code!(
 );
 code!(
     /// `@loomcli/validators/uuid`.
-    UUID_ISSUE: NoParams = "uuid", |_| messages::EXPECTED_UUID.to_owned()
+    UUID_ISSUE: NoParams = "uuid", |_| messages::EXPECTED_UUID
 );
 code!(
     /// `@loomcli/validators/date`.
-    DATE_ISSUE: NoParams = "date", |_| messages::EXPECTED_DATE.to_owned()
+    DATE_ISSUE: NoParams = "date", |_| messages::EXPECTED_DATE
 );
 code!(
     /// `@loomcli/validators/date-time`.
-    DATE_TIME_ISSUE: NoParams = "date-time", |_| messages::EXPECTED_DATE_TIME.to_owned()
+    DATE_TIME_ISSUE: NoParams = "date-time", |_| messages::EXPECTED_DATE_TIME
 );
 code!(
     /// `@loomcli/validators/date-layouts`.
@@ -226,7 +226,7 @@ code!(
 );
 code!(
     /// `@loomcli/validators/time`.
-    TIME_ISSUE: NoParams = "time", |_| messages::EXPECTED_TIME.to_owned()
+    TIME_ISSUE: NoParams = "time", |_| messages::EXPECTED_TIME
 );
 code!(
     /// `@loomcli/validators/time-layouts`.
@@ -254,12 +254,12 @@ code!(
 );
 code!(
     /// `@loomcli/validators/duration`.
-    DURATION_ISSUE: NoParams = "duration", |_| messages::EXPECTED_DURATION.to_owned()
+    DURATION_ISSUE: NoParams = "duration", |_| messages::EXPECTED_DURATION
 );
 code!(
     /// `@loomcli/validators/duration-capital-m`.
     DURATION_CAPITAL_M_ISSUE: NoParams = "duration-capital-m",
-    |_| messages::EXPECTED_DURATION_MINUTES.to_owned()
+    |_| messages::EXPECTED_DURATION_MINUTES
 );
 code!(
     /// `@loomcli/validators/duration-range`: the bounds are milliseconds.
@@ -281,7 +281,7 @@ code!(
 );
 code!(
     /// `@loomcli/validators/path`.
-    PATH_ISSUE: NoParams = "path", |_| messages::EXPECTED_PATH.to_owned()
+    PATH_ISSUE: NoParams = "path", |_| messages::EXPECTED_PATH
 );
 code!(
     /// `@loomcli/validators/path-readable`.
@@ -295,7 +295,7 @@ code!(
 );
 code!(
     /// `@loomcli/validators/bytes`.
-    BYTES_ISSUE: NoParams = "bytes", |_| messages::EXPECTED_SIZE.to_owned()
+    BYTES_ISSUE: NoParams = "bytes", |_| messages::EXPECTED_SIZE
 );
 code!(
     /// `@loomcli/validators/bytes-range`: the bounds are byte counts.
@@ -317,39 +317,39 @@ code!(
 );
 code!(
     /// `@loomcli/validators/host`.
-    HOST_ISSUE: NoParams = "host", |_| messages::EXPECTED_HOST.to_owned()
+    HOST_ISSUE: NoParams = "host", |_| messages::EXPECTED_HOST
 );
 code!(
     /// `@loomcli/validators/host-or-ip`.
-    HOST_OR_IP_ISSUE: NoParams = "host-or-ip", |_| messages::EXPECTED_HOST_OR_IP.to_owned()
+    HOST_OR_IP_ISSUE: NoParams = "host-or-ip", |_| messages::EXPECTED_HOST_OR_IP
 );
 code!(
     /// `@loomcli/validators/ip`.
-    IP_ISSUE: NoParams = "ip", |_| messages::EXPECTED_IP.to_owned()
+    IP_ISSUE: NoParams = "ip", |_| messages::EXPECTED_IP
 );
 code!(
     /// `@loomcli/validators/ip-v4`.
-    IP_V4_ISSUE: NoParams = "ip-v4", |_| messages::EXPECTED_IP_V4.to_owned()
+    IP_V4_ISSUE: NoParams = "ip-v4", |_| messages::EXPECTED_IP_V4
 );
 code!(
     /// `@loomcli/validators/ip-v6`.
-    IP_V6_ISSUE: NoParams = "ip-v6", |_| messages::EXPECTED_IP_V6.to_owned()
+    IP_V6_ISSUE: NoParams = "ip-v6", |_| messages::EXPECTED_IP_V6
 );
 code!(
     /// `@loomcli/validators/cidr`.
-    CIDR_ISSUE: NoParams = "cidr", |_| messages::EXPECTED_CIDR.to_owned()
+    CIDR_ISSUE: NoParams = "cidr", |_| messages::EXPECTED_CIDR
 );
 code!(
     /// `@loomcli/validators/cidr-v4`.
-    CIDR_V4_ISSUE: NoParams = "cidr-v4", |_| messages::EXPECTED_CIDR_V4.to_owned()
+    CIDR_V4_ISSUE: NoParams = "cidr-v4", |_| messages::EXPECTED_CIDR_V4
 );
 code!(
     /// `@loomcli/validators/cidr-v6`.
-    CIDR_V6_ISSUE: NoParams = "cidr-v6", |_| messages::EXPECTED_CIDR_V6.to_owned()
+    CIDR_V6_ISSUE: NoParams = "cidr-v6", |_| messages::EXPECTED_CIDR_V6
 );
 code!(
     /// `@loomcli/validators/cidr-host-bits`.
-    CIDR_HOST_BITS_ISSUE: NoParams = "cidr-host-bits", |_| messages::EXPECTED_NETWORK_ADDRESS.to_owned()
+    CIDR_HOST_BITS_ISSUE: NoParams = "cidr-host-bits", |_| messages::EXPECTED_NETWORK_ADDRESS
 );
 code!(
     /// `@loomcli/validators/key-value`.
@@ -359,7 +359,7 @@ code!(
 );
 code!(
     /// `@loomcli/validators/email`.
-    EMAIL_ISSUE: NoParams = "email", |_| messages::EXPECTED_EMAIL.to_owned()
+    EMAIL_ISSUE: NoParams = "email", |_| messages::EXPECTED_EMAIL
 );
 
 /// The largest count of bytes a safe integer holds.

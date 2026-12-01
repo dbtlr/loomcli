@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use loomcli_core::{Context, Error, Issue, ValueLink};
+use loomcli_core::{Context, Error, Issue, MessageText, ValueLink};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use super::{Item, ListState, item, prefill_issue, validate_chosen, waiting};
@@ -41,31 +41,31 @@ impl<T: Clone + PartialEq + Send + Sync + 'static> NumberedList<T> {
         Ok(Self(choices))
     }
 
-    fn choose(&self, numbers: &[usize], state: &ListState<T>) -> Result<Vec<Item<T>>, String> {
+    fn choose(&self, numbers: &[usize], state: &ListState<T>) -> Result<Vec<Item<T>>, MessageText> {
         let highest = self.0.len();
         if !state.multiple {
             return match numbers {
                 [n] if (1..=highest).contains(n) => Ok(vec![self.0[n - 1].clone()]),
-                _ => Err(messages::type_one_number(highest)),
+                _ => Err(messages::type_one_number(highest).into()),
             };
         }
         let mut seen = HashSet::new();
         let mut choices = Vec::new();
         for number in numbers {
             if !(1..=highest).contains(number) {
-                return Err(messages::type_numbers(highest));
+                return Err(messages::type_numbers(highest).into());
             }
             if seen.insert(*number) {
                 choices.push(self.0[number - 1].clone());
             }
         }
         if choices.len() < state.min {
-            return Err(messages::choose_at_least(state.min));
+            return Err(messages::choose_at_least(state.min).into());
         }
         if let Some(max) = state.max
             && choices.len() > max
         {
-            return Err(messages::choose_at_most(max));
+            return Err(messages::choose_at_most(max).into());
         }
         Ok(choices)
     }
@@ -88,7 +88,7 @@ fn prefilled<T: Clone + PartialEq + Send + Sync + 'static>(
     entries: &[ChoiceEntry<T>],
     state: &ListState<T>,
     supplied: bool,
-) -> (Vec<Item<T>>, Option<String>) {
+) -> (Vec<Item<T>>, Vec<MessageText>) {
     let mut chosen = Vec::new();
     let mut missing = Vec::new();
     let mut limited = Vec::new();
@@ -153,7 +153,7 @@ impl<I, R: 'static, C> AskingList<'_, I, R, C> {
 
     async fn attempt<T, O>(
         &self,
-        choices: Result<Vec<Item<T>>, String>,
+        choices: Result<Vec<Item<T>>, MessageText>,
         multiple: bool,
     ) -> Result<Option<Vec<O>>, Error>
     where
@@ -187,9 +187,7 @@ impl<I, R: 'static, C> AskingList<'_, I, R, C> {
         }
         let list = NumberedList::print(&state.choices, self.line).await?;
         let (picked, issue) = prefilled(&state.choices, state, state.supplied);
-        if let Some(issue) = issue {
-            self.line.reject(issue).await?;
-        }
+        self.line.reject_all(issue).await?;
         let mut defaults: Vec<usize> = picked
             .iter()
             .filter_map(|choice| list.0.iter().position(|other| choice.value == other.value))
@@ -229,13 +227,11 @@ impl<I, R: 'static, C> AskingList<'_, I, R, C> {
         // Under a source the choices are unknown until it answers, so a supplied value is checked
         // only against fixed choices, as the reference's `searchLines` does.
         let (mut defaults, issue) = if state.source.is_some() {
-            (Vec::new(), None)
+            (Vec::new(), Vec::new())
         } else {
             prefilled(&state.choices, state, state.supplied)
         };
-        if let Some(issue) = issue {
-            self.line.reject(issue).await?;
-        }
+        self.line.reject_all(issue).await?;
         self.line.print(QuestionLine::Search).await?;
         let mut term = self.read().await?;
         loop {
@@ -265,9 +261,7 @@ impl<I, R: 'static, C> AskingList<'_, I, R, C> {
             };
             let list = NumberedList::print(&entries, self.line).await?;
             if list.0.is_empty() {
-                self.line
-                    .reject(messages::NO_SELECTABLE_CHOICE.to_owned())
-                    .await?;
+                self.line.reject(messages::NO_SELECTABLE_CHOICE).await?;
                 self.line.print(QuestionLine::Search).await?;
                 term = self.read().await?;
             } else {
@@ -290,14 +284,16 @@ impl<I, R: 'static, C> AskingList<'_, I, R, C> {
         T: Clone + PartialEq + Send + Sync + 'static,
         C: Fn(&T, Option<&ValueLink>) -> Result<Result<O, Vec<Issue>>, Error>,
     {
-        let hint = labels(defaults)
-            .or_else(|| (state.multiple && state.min == 0).then(|| "none".to_owned()));
+        let hint = labels(defaults).or_else(|| {
+            (state.multiple && state.min == 0)
+                .then(|| self.context.out.__prompt_text(&messages::NONE.into()))
+        });
         loop {
             self.line.print(QuestionLine::Refine(hint.clone())).await?;
             let typed = self.read().await?;
             let chosen = if typed.is_empty() && hint.is_some() {
                 if state.multiple && defaults.len() < state.min {
-                    Err(messages::choose_at_least(state.min))
+                    Err(messages::choose_at_least(state.min).into())
                 } else {
                     Ok(defaults.to_vec())
                 }

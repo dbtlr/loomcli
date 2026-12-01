@@ -97,11 +97,12 @@ pub mod manpage;
 mod markdown;
 #[cfg(any(feature = "mcp", feature = "mcp-extension"))]
 pub mod mcp;
-// The sentences of the files at the top of `src`; a build of fewer plugins leaves some unread.
 #[cfg(any(
     feature = "format-views",
     feature = "manifest",
-    feature = "installation"
+    feature = "installation",
+    feature = "records",
+    feature = "help-views"
 ))]
 mod messages;
 #[cfg(any(feature = "help-views", feature = "manifest"))]
@@ -144,3 +145,40 @@ pub mod verbose;
 pub mod version;
 #[cfg(feature = "installation")]
 mod wording;
+
+loomcli_core::message_registry!("loomcli-plugins", {
+    #[cfg(any(feature = "format-views", feature = "manifest", feature = "installation", feature = "records", feature = "help-views"))]
+    common => messages,
+    #[cfg(feature = "background")]
+    background => background::messages,
+    #[cfg(feature = "completion")]
+    completion => completion::messages,
+    #[cfg(feature = "config")]
+    config => config::messages,
+    #[cfg(feature = "dotenv")]
+    dotenv => dotenv::messages,
+    #[cfg(feature = "external-commands")]
+    external_commands => external_commands::messages,
+    #[cfg(feature = "format")]
+    format => format::messages,
+    #[cfg(feature = "help-views")]
+    help => help::messages,
+    #[cfg(feature = "installation")]
+    installation => installation::messages,
+    #[cfg(any(feature = "logging", feature = "logging-extension"))]
+    logging => logging::messages,
+    #[cfg(feature = "manpage")]
+    manpage => manpage::messages,
+    #[cfg(feature = "mcp")]
+    mcp => mcp::messages,
+    #[cfg(feature = "self-update")]
+    self_update => self_update::messages,
+    #[cfg(feature = "service")]
+    service => service::messages,
+    #[cfg(feature = "skills")]
+    skills => skills::messages,
+    #[cfg(feature = "suggestions")]
+    suggestions => suggestions::messages,
+    #[cfg(feature = "version-views")]
+    version => version::messages,
+});

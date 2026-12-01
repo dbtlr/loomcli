@@ -5,7 +5,6 @@ use serde_json::Value;
 
 use super::extension::SKILL_COMMAND;
 use super::markdown::{authored, code_span, shown_text};
-use super::messages;
 use super::selection::{INDEX, collect_paths, reference_name, selected_commands};
 use crate::help::cells::{
     Fact, PlainCell, UsageStyle, fact_parenthesis, option_facts, option_label, right_cell,
@@ -83,7 +82,11 @@ fn item(label: &str, text: &str) -> String {
     }
 }
 
-fn cell(description: Option<&str>, accepts: Option<&str>, facts: &[Fact]) -> String {
+fn cell(
+    description: Option<&str>,
+    accepts: Option<&loomcli_core::MessageText>,
+    facts: &[Fact],
+) -> String {
     inline(&right_cell(description, accepts, facts, &PlainCell))
 }
 
@@ -92,7 +95,7 @@ fn option_entry(option: &ReadOption) -> String {
         &option_label(&option.node, &option.help),
         &cell(
             option_description(&option.node),
-            option_accepts(option).as_deref(),
+            option_accepts(option).as_ref(),
             &option_facts(&option.node, &option.help),
         ),
     )
@@ -135,11 +138,15 @@ impl UsageStyle for PlainUsage {
 
 fn opening(graph: &CommandGraph, command: &CommandNode) -> Vec<String> {
     let mut blocks = vec![format!("# {}", inline(&path_of(graph, command)))];
-    if let Some(aliases) = messages::reference_aliases(&command.visible_aliases, true) {
+    if let Some(aliases) = super::wording::reference_aliases(&command.visible_aliases, true) {
         blocks.push(paragraph(&aliases));
     }
     if command.needs_terminal {
-        blocks.push(format!("{TERMINAL_NEED_LABEL}{TERMINAL_NEED_TEXT}"));
+        blocks.push(format!(
+            "{}{}",
+            TERMINAL_NEED_LABEL.text(),
+            TERMINAL_NEED_TEXT.text()
+        ));
     }
     if let Some(deprecated) = &command.deprecated {
         blocks.push(format!("Deprecated: {}", inline(deprecated)));
@@ -174,7 +181,7 @@ fn arguments(command: &CommandNode) -> Result<Vec<String>, Error> {
         .map(|row| {
             item(
                 &format!("{}{}", row.lead, row.word),
-                &cell(row.description, row.accepts.as_deref(), &row.facts),
+                &cell(row.description, row.accepts.as_ref(), &row.facts),
             )
         })
         .collect();
@@ -187,8 +194,8 @@ fn input(graph: &CommandGraph, command: &CommandNode) -> Vec<String> {
     };
     [
         parts.summary.as_deref(),
-        Some(parts.sentence),
-        Some(&parts.example),
+        Some(parts.sentence.text()),
+        Some(parts.example.text()),
     ]
     .into_iter()
     .flatten()
@@ -227,7 +234,7 @@ fn reference(graph: &CommandGraph, command: &CommandNode, guidance: bool) -> Res
     section(&mut blocks, "Arguments", arguments(command)?);
     section(&mut blocks, "Input", input(graph, command));
     let mut options = list(local.iter().map(option_entry).collect());
-    options.extend(option_group_sentences(command).map(|sentence| paragraph(&sentence)));
+    options.extend(option_group_sentences(command).map(|sentence| paragraph(sentence.text())));
     section(&mut blocks, "Options", options);
     section(&mut blocks, "Result", result(command));
     if guidance && let Some(facts) = read_extension(command, &SKILL_COMMAND)? {
@@ -275,7 +282,7 @@ fn index_entry(graph: &CommandGraph, command: &CommandNode) -> String {
         entry.push_str(&format!(": {}", inline(description)));
     }
     let mut facts = Vec::new();
-    if let Some(aliases) = messages::reference_aliases(&command.visible_aliases, false) {
+    if let Some(aliases) = super::wording::reference_aliases(&command.visible_aliases, false) {
         facts.push(aliases);
     }
     if command.needs_terminal {

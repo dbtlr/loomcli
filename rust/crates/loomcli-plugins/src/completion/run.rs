@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use loomcli_core::{Error, FatalError, Host, Log, Out, RunSignal};
 
-use super::messages::{self, Verb};
 use super::shells::Shell;
+use super::{Verb, messages};
 use crate::installation::{
     CommittedFile, InstallOutcome, Installed, InstalledFile, PluginRecord, RecordedRead, Refusal,
     RefusalReason, StartupLine, StartupLinesOutcome, UninstalledLines, digest_of, exists,
@@ -29,19 +29,22 @@ impl ChildRun {
         self.host.uid
     }
 
-    pub async fn info(&self, message: &str) -> Result<(), Error> {
+    pub async fn info(&self, message: impl Into<loomcli_core::MessageText>) -> Result<(), Error> {
         self.out.info(message).await
     }
 
-    pub async fn success(&self, message: &str) -> Result<(), Error> {
+    pub async fn success(
+        &self,
+        message: impl Into<loomcli_core::MessageText>,
+    ) -> Result<(), Error> {
         self.out.success(message).await
     }
 
-    pub async fn warn(&self, message: &str) -> Result<(), Error> {
+    pub async fn warn(&self, message: impl Into<loomcli_core::MessageText>) -> Result<(), Error> {
         self.out.warn(message).await
     }
 
-    pub async fn print(&self, message: &str) -> Result<(), Error> {
+    pub async fn print(&self, message: impl Into<loomcli_core::MessageText>) -> Result<(), Error> {
         self.out.print(message).await
     }
 }
@@ -92,9 +95,12 @@ pub(super) fn read_shell(
 ) -> Result<ShellRecord, Error> {
     let file = shell_record(record, shell);
     match file.read()? {
-        RecordedRead::Refused(refused) => {
-            Err(FatalError::new(messages::record_unreadable(&run.name, &refused.path, verb)).into())
-        }
+        RecordedRead::Refused(refused) => Err(FatalError::new(messages::record_unreadable(
+            &run.name,
+            &refused.path,
+            verb.word(),
+        ))
+        .into()),
         RecordedRead::Read { files, lines, .. } => Ok(ShellRecord {
             files,
             lines,
@@ -175,9 +181,12 @@ pub(super) async fn refuse_in_the_way(
         }
     }
     match first {
-        Some(shell) => {
-            Err(FatalError::new(messages::scripts_in_the_way(&run.name, verb, shell.name())).into())
-        }
+        Some(shell) => Err(FatalError::new(messages::scripts_in_the_way(
+            &run.name,
+            verb.word(),
+            shell.name(),
+        ))
+        .into()),
         None => Ok(()),
     }
 }
@@ -200,11 +209,16 @@ pub(super) fn outcome_failure(
             FatalError::new(messages::record_unreadable(
                 &run.name,
                 &first.path,
-                Verb::Install,
+                Verb::Install.word(),
             ))
             .into()
         }
-        _ => FatalError::new(messages::scripts_in_the_way(&run.name, verb, shell.name())).into(),
+        _ => FatalError::new(messages::scripts_in_the_way(
+            &run.name,
+            verb.word(),
+            shell.name(),
+        ))
+        .into(),
     }
 }
 
@@ -212,7 +226,7 @@ pub(super) fn outcome_failure(
 /// line itself through `print`, the only thing these children write to stdout.
 #[derive(Clone)]
 pub(super) struct Notice {
-    pub sentence: String,
+    pub sentence: loomcli_core::Phrase,
     pub line: String,
 }
 

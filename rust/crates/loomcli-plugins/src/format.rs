@@ -6,7 +6,7 @@
 #[cfg(feature = "format")]
 mod fields;
 #[cfg(feature = "format")]
-mod messages;
+pub(crate) mod messages;
 #[cfg(feature = "format")]
 mod name;
 #[cfg(feature = "format-views")]
@@ -21,7 +21,6 @@ mod plugin {
     use serde::Serialize;
 
     use super::fields::{FieldList, PROVIDED_VIEWS, select_fields};
-    use super::messages;
     use super::name::FormatName;
     use super::views::{json, jsonl, jsonl_rows};
     use crate::PACKAGE_NAME;
@@ -86,13 +85,7 @@ mod plugin {
         let Some(result) = command.result() else {
             if !command.has_action() {
                 let names = ["json", "jsonl"].map(str::to_owned).to_vec();
-                declare_options(
-                    command,
-                    names,
-                    messages::GROUP_FORMAT_DESCRIPTION,
-                    short,
-                    true,
-                )?;
+                declare_options(command, names, "Select the output format.", short, true)?;
             }
             return Ok(());
         };
@@ -119,7 +112,10 @@ mod plugin {
         declare_options(
             command,
             names,
-            &messages::format_description(&result.default),
+            &format!(
+                "Select the output format, {} by default.",
+                loomcli_core::escape_control_characters(&result.default)
+            ),
             short,
             false,
         )
@@ -139,7 +135,7 @@ mod plugin {
         let mut fields = Opt::string()
             .control()
             .multiple()
-            .description(messages::FIELDS_DESCRIPTION)
+            .description("Select top-level fields of json and jsonl output, as a comma list.")
             .validate(FieldList);
         if let Some(letter) = short {
             option = option.short(letter);

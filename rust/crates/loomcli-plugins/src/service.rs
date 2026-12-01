@@ -47,7 +47,24 @@ mod backend;
 mod children;
 mod launchd;
 mod manager;
-mod messages;
+pub(crate) mod messages;
+
+/// The children whose record refusal a sentence names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Child {
+    Install,
+    Uninstall,
+}
+
+impl Child {
+    pub(super) fn word(self) -> &'static str {
+        match self {
+            Child::Install => "install",
+            Child::Uninstall => "uninstall",
+        }
+    }
+}
+
 mod route;
 mod settings;
 mod status;
@@ -354,4 +371,11 @@ fn service_command(settings: Service) -> Command<NoInputs, NoResult, Group> {
             Verb::Control(Control::Restart),
         ))
         .command(status_command(&settings))
+}
+
+/// The manager call a status note describes.
+struct UnreadableCall<'a> {
+    manager: &'a str,
+    target: &'a str,
+    report: &'a str,
 }

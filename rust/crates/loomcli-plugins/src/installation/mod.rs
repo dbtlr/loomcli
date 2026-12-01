@@ -140,7 +140,7 @@ mod disk;
 mod files;
 mod folders;
 mod lines;
-mod messages;
+pub(crate) mod messages;
 mod reach;
 mod record;
 mod refresh;
@@ -246,16 +246,15 @@ impl InstallationError {
 impl fmt::Display for InstallationError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            InstallationError::Cancelled(_) => formatter.write_str(messages::RUN_CANCELLED),
+            InstallationError::Cancelled(_) => formatter.write_str(messages::RUN_CANCELLED.text()),
             InstallationError::Io(error) => error.fmt(formatter),
-            InstallationError::UnreadableStartupFile(path) => {
-                formatter.write_str(&messages::startup_file_unreadable(&path.to_string_lossy()))
-            }
+            InstallationError::UnreadableStartupFile(path) => formatter
+                .write_str(messages::startup_file_unreadable(path.to_string_lossy()).text()),
             InstallationError::UnknownStartupEncoding(path) => {
-                formatter.write_str(&messages::startup_file_encoding(&path.to_string_lossy()))
+                formatter.write_str(messages::startup_file_encoding(path.to_string_lossy()).text())
             }
             InstallationError::StartupFileChanged(path) => {
-                formatter.write_str(&messages::startup_file_changed(&path.to_string_lossy()))
+                formatter.write_str(messages::startup_file_changed(path.to_string_lossy()).text())
             }
         }
     }
@@ -275,7 +274,7 @@ impl From<InstallationError> for loomcli_core::Error {
                 .get_ref()
                 .and_then(|source| source.downcast_ref::<reach::ReachFailure>())
             {
-                Some(failure) => loomcli_core::FatalError::new(failure.to_string()).into(),
+                Some(failure) => loomcli_core::FatalError::new(&failure.0).into(),
                 None => error.into(),
             },
             other => StartupFileError(other.to_string()).into(),

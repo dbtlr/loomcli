@@ -32,7 +32,7 @@ mod faults;
 #[cfg(feature = "mcp")]
 mod install;
 #[cfg(feature = "mcp")]
-mod messages;
+pub(crate) mod messages;
 #[cfg(feature = "mcp")]
 mod progress;
 #[cfg(feature = "mcp")]
@@ -213,6 +213,24 @@ mod plugin {
     impl From<Mcp> for AnyPlugin {
         fn from(settings: Mcp) -> Self {
             settings.plugin().into()
+        }
+    }
+}
+
+#[cfg(feature = "mcp")]
+/// Which child a sentence names.
+#[derive(Clone, Copy)]
+pub(super) enum Child {
+    Install,
+    Uninstall,
+}
+
+#[cfg(feature = "mcp")]
+impl Child {
+    fn word(self) -> &'static str {
+        match self {
+            Child::Install => "install",
+            Child::Uninstall => "uninstall",
         }
     }
 }

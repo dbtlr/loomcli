@@ -6,8 +6,8 @@ use std::path::Path;
 
 use loomcli_core::{Error, FatalError};
 
-use super::messages::{self, Child};
 use super::registration::{Agent, ChildRun, selected_agents};
+use super::{Child, messages};
 use crate::installation::{PluginRecord, RecordedRegistration};
 
 /// Removes one recorded registration, deletes its file, and says what the agent answered.
@@ -24,12 +24,15 @@ async fn remove_from(
     if answer.succeeded() {
         return run
             .out
-            .success(&messages::removed(&run.names(), agent.name()))
+            .success(&messages::removed(&run.registration, agent.name()))
             .await;
     }
     run.warn_output(&answer).await?;
     run.out
-        .info(&messages::no_longer_recorded(&run.names(), agent.name()))
+        .info(&messages::no_longer_recorded(
+            &run.registration,
+            agent.name(),
+        ))
         .await
 }
 
@@ -56,7 +59,8 @@ pub(super) async fn uninstall_registrations(
         return run
             .out
             .success(&messages::nothing_to_remove(
-                &run.names(),
+                run.name,
+                &run.registration,
                 named.map(Agent::name),
             ))
             .await;
@@ -68,14 +72,17 @@ pub(super) async fn uninstall_registrations(
         } else {
             unstarted.push(agent.name());
             run.out
-                .warn(&messages::stays_registered(&run.names(), agent.name()))
+                .warn(&messages::stays_registered(&run.registration, agent.name()))
                 .await?;
         }
     }
     if !unstarted.is_empty() {
-        return Err(
-            FatalError::new(messages::uninstall_incomplete(&run.names(), &unstarted)).into(),
-        );
+        return Err(FatalError::new(messages::uninstall_incomplete(
+            run.name,
+            &run.registration,
+            &unstarted,
+        ))
+        .into());
     }
     Ok(())
 }

@@ -106,7 +106,27 @@ mod graphs;
 mod judge;
 mod load;
 mod markdown;
-mod messages;
+pub(crate) mod messages;
+mod wording;
+
+/// The Commands that write the skills of a target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WritingVerb {
+    /// `skills install`.
+    Install,
+    /// `skills update`.
+    Update,
+}
+
+impl WritingVerb {
+    pub(super) fn word(self) -> &'static str {
+        match self {
+            WritingVerb::Install => "install",
+            WritingVerb::Update => "update",
+        }
+    }
+}
+
 mod project;
 mod references;
 mod selection;
@@ -412,15 +432,15 @@ impl From<Skills> for AnyPlugin {
 /// What the skills refresh runs and says.
 const REFRESH: Refresh = Refresh {
     words: &["skills", "update"],
-    warning: messages::SKILLS_REFRESH_FAILED,
-    not_started: messages::skills_not_refreshed,
+    warning: || messages::SKILLS_REFRESH_FAILED.into(),
+    not_started: |path, name| messages::skills_not_refreshed(path, name).into(),
     records: || {
         targets::TARGETS
             .into_iter()
             .map(global::record_name)
             .collect()
     },
-    skipped: messages::SKILLS_REFRESH_SKIPPED,
+    skipped: || messages::SKILLS_REFRESH_SKIPPED.into(),
 };
 
 /// An `after_replace` function for the self-update plugin: it runs the new binary with

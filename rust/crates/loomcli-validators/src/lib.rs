@@ -12,6 +12,29 @@
 //! steps, and [`issue_code`] declares the typed codes a rejection carries. Every sentence the
 //! catalog prints has a code under [`codes`], so a failure view rewords one sentence by reading its
 //! code from an issue.
+//!
+//! A catalog phrasebook implements the methods in [`phrasebooks::Common`]. A misspelled
+//! sentence fails to compile.
+//!
+//! ```compile_fail,E0407
+//! use loomcli_validators::phrasebooks::Common;
+//!
+//! impl Common for German {
+//!     fn expected_length_rang(&self, _min: usize, _max: usize) -> Option<String> { None }
+//! }
+//! struct German;
+//! ```
+//!
+//! So does a wrong parameter type.
+//!
+//! ```compile_fail,E0053
+//! use loomcli_validators::phrasebooks::Common;
+//!
+//! impl Common for German {
+//!     fn expected_length_range(&self, _min: &str, _max: usize) -> Option<String> { None }
+//! }
+//! struct German;
+//! ```
 
 mod address;
 mod bounds;
@@ -36,6 +59,8 @@ mod text;
 mod uri;
 
 pub mod codes;
+
+loomcli_core::message_registry!("loomcli-validators", { common => messages });
 
 pub use custom::{Custom, create_validator};
 pub use issues::{IssueCode, issue_code};

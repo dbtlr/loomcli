@@ -10,9 +10,11 @@ use loomcli_core::{
     ChildExit, Error, FatalError, Host, Log, NoResult, Out, RunSignal, SpawnOptions,
 };
 
-use super::messages::{self, Child, Names, shown};
+use super::Child;
+use super::messages;
 use crate::change_events::program_run;
 use crate::installation::{PluginRecord, RecordedRegistration, RegistrationRead, record_directory};
+use crate::wording::shown;
 
 /// One agent: the program that starts it and the words of each call the plugin makes. Each is one
 /// program with a registration command-line interface, so this table is the MCP plugin's own and
@@ -159,14 +161,6 @@ impl<'a> ChildRun<'a> {
         }
     }
 
-    /// The names a sentence of the run uses.
-    pub(super) fn names(&self) -> Names<'_> {
-        Names {
-            app: self.name,
-            registration: &self.registration,
-        }
-    }
-
     /// Runs one agent call with the host's environment and working directory, no shell and no
     /// input, its output captured, until it exits or the run signal ends it with `SIGTERM`. A
     /// program that cannot start answers `Unstarted`. A run signal that has been cancelled, before
@@ -229,7 +223,7 @@ impl<'a> ChildRun<'a> {
     /// Refuses a child on `win32`, before it reads anything.
     pub(super) fn refuse_windows(&self, child: Child) -> Result<(), Error> {
         if self.host.platform == "win32" {
-            return Err(FatalError::new(messages::not_on_windows(self.name, child)).into());
+            return Err(FatalError::new(messages::not_on_windows(self.name, child.word())).into());
         }
         Ok(())
     }
@@ -254,13 +248,15 @@ impl<'a> ChildRun<'a> {
                 RegistrationRead::Refused(refused) => {
                     return Err(FatalError::new(messages::record(
                         self.name,
-                        &refused.path.to_string_lossy(),
-                        child,
+                        refused.path.to_string_lossy(),
+                        child.word(),
                     ))
                     .into());
                 }
                 RegistrationRead::Read(registration) => {
-                    let (template, fields) = messages::checked_record(&file.path());
+                    let template = messages::CHECKED_RECORD;
+                    let fields =
+                        loomcli_core::LogFields::new().field("path", file.path().to_string_lossy());
                     self.log.trace(template, fields);
                     recorded.insert(*agent, registration);
                 }

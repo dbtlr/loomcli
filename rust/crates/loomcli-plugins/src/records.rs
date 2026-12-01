@@ -192,8 +192,11 @@ pub fn records<R: Serialize + 'static>(config: RecordsConfig<R>) -> RowView<R> {
         })
     })
     .tail(|count: usize, context: &ViewContext| {
-        let noun = if count == 1 { "record" } else { "records" };
-        let summary = context.style.dim().apply(&format!("{count} {noun}"));
+        let summary = context.style.dim().apply(
+            &context
+                .style
+                .escape(&context.localize(&crate::messages::record_count(count))),
+        );
         let before = if count == 0 { "" } else { "\n" };
         format!("{before}{summary}\n")
     })

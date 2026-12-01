@@ -117,6 +117,13 @@ impl<R> Out<R> {
         &self.run.output
     }
 
+    /// Renders text for the prompts library's view data.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn __prompt_text(&self, text: &MessageText) -> String {
+        text.render(&self.output().localizer).into_owned()
+    }
+
     /// Erases the result type for the prompts library, which only uses stderr.
     #[doc(hidden)]
     #[must_use]

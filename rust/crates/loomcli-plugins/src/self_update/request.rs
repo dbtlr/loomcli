@@ -8,7 +8,7 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::task::Poll;
 
-use loomcli_core::{Error, Log, RunSignal};
+use loomcli_core::{Error, Log, LogFields, RunSignal};
 use url::Url;
 
 use super::messages;
@@ -123,7 +123,7 @@ fn cancellation(signal: &RunSignal) -> Stop {
         Err(echo) => Stop::Failed(echo),
         // The signal resolved `cancelled`, so it reads cancelled; this arm is unreachable.
         Ok(()) => Stop::Failed(Error::from(io::Error::other(
-            super::messages::RUN_CANCELLED,
+            messages::RUN_CANCELLED.text(),
         ))),
     }
 }
@@ -158,8 +158,9 @@ impl Client {
     /// One request with no redirect followed, its failure before a response named for `start`.
     async fn request(&self, url: &Url, start: &Url) -> Result<TransportResponse, Stop> {
         until_cancelled(&self.signal, async {
-            let (template, fields) = messages::requested(url);
-            self.log.trace(template, fields);
+            let address = format!("{}{}", url.origin().ascii_serialization(), url.path());
+            self.log
+                .trace(messages::REQUESTED, LogFields::new().field("url", address));
             self.transport.get(url.as_str()).await
         })
         .await?

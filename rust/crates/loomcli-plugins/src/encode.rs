@@ -19,7 +19,7 @@ pub(crate) struct EncodeError {
 
 impl fmt::Display for EncodeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(ENCODE_FAILURE)
+        formatter.write_str(ENCODE_FAILURE.text())
     }
 }
 

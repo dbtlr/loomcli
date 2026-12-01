@@ -8,7 +8,7 @@ use loomcli_core::Error;
 
 use super::backend::{Reading, Unit, normalized};
 use super::manager::{Answer, Call, READ_LIMIT, READ_LIMIT_SECONDS, Read, SUCCEEDED};
-use super::messages::{self, UnreadableCall};
+use super::{UnreadableCall, messages};
 
 /// `launchctl`'s code for a service or domain that is not loaded.
 const NOT_LOADED: i32 = 113;
@@ -181,7 +181,7 @@ pub(super) fn read_printed(stdout: &str) -> (String, bool, Option<u64>) {
 }
 
 /// The note a domain with no login session adds, or none for any other answer.
-async fn session_notes(unit: &Unit<'_>) -> Result<Vec<String>, Error> {
+async fn session_notes(unit: &Unit<'_>) -> Result<Vec<loomcli_core::MessageText>, Error> {
     let call = Call {
         program: "launchctl",
         args: vec!["print".to_owned(), domain(unit)],
@@ -190,14 +190,14 @@ async fn session_notes(unit: &Unit<'_>) -> Result<Vec<String>, Error> {
     let answer = unit.manager.read(&call, READ_LIMIT).await?;
     Ok(match answer {
         Read::Answered(Answer::Exited { code, .. }) if code == NOT_LOADED => {
-            vec![messages::no_session(unit.label)]
+            vec![messages::no_session(unit.label).into()]
         }
         _ => Vec::new(),
     })
 }
 
 /// The note of a `print` call that could not report the agent.
-fn unreadable_note(unit: &Unit<'_>, name: &str, answer: &Read) -> String {
+fn unreadable_note(unit: &Unit<'_>, name: &str, answer: &Read) -> loomcli_core::Phrase {
     let report = format!("launchctl print {name}");
     let call = UnreadableCall {
         manager: "launchctl",
@@ -208,8 +208,12 @@ fn unreadable_note(unit: &Unit<'_>, name: &str, answer: &Read) -> String {
         Read::Answered(Answer::Missing(_)) => {
             messages::missing_sentence(unit.manager.name, "launchctl")
         }
-        Read::TimedOut => messages::timed_out(&call, READ_LIMIT_SECONDS),
-        Read::Answered(Answer::Exited { code, .. }) => messages::unreadable(&call, *code),
+        Read::TimedOut => {
+            messages::timed_out(call.manager, call.target, call.report, READ_LIMIT_SECONDS)
+        }
+        Read::Answered(Answer::Exited { code, .. }) => {
+            messages::unreadable(call.manager, call.target, call.report, *code)
+        }
     }
 }
 

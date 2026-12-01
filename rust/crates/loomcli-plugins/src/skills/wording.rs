@@ -1,0 +1,95 @@
+use std::path::Path;
+
+use crate::help::cells::labeled_aliases;
+use crate::wording::shown;
+
+pub(super) fn unknown_command_path(skill: Option<&str>, path: &[String]) -> (String, &'static str) {
+    let names: Vec<_> = path
+        .iter()
+        .map(|name| serde_json::Value::String(name.clone()).to_string())
+        .collect();
+    let path = shown(&format!("[{}]", names.join(", ")));
+    let sentence = skill.map_or_else(
+        || format!("The path {path} names no Command."),
+        |skill| {
+            format!(
+                "Skill \"{}\" selects the path {path}, which names no Command.",
+                shown(skill)
+            )
+        },
+    );
+    (
+        sentence,
+        "Name each Command on the path from the root down, such as [\"note\", \"add\"], or select [] for the whole application.",
+    )
+}
+
+pub(super) fn reference_name_taken(
+    skill: Option<&str>,
+    earlier: &str,
+    later: &str,
+    file: &str,
+) -> (String, &'static str) {
+    let commands = format!("Commands \"{}\" and \"{}\"", shown(earlier), shown(later));
+    let file = shown(file);
+    match skill {
+        None => (
+            format!("{commands} both give the file {file}."),
+            "Rename one of them, or hide one.",
+        ),
+        Some(skill) => (
+            format!(
+                "Skill \"{}\" selects {commands}, which both give the file references/commands/{file}.",
+                shown(skill)
+            ),
+            "Rename one of them, hide one, or select one of them alone.",
+        ),
+    }
+}
+
+pub(super) fn root_is_index(skill: Option<&str>, application: &str) -> (String, &'static str) {
+    let name = shown(application);
+    match skill {
+        None => (
+            format!("The root of {name} gives the file index.md, which is the name of the index."),
+            "Rename the application.",
+        ),
+        Some(skill) => (
+            format!(
+                "Skill \"{}\" selects the root of {name}, whose file references/commands/index.md is the name of the index.",
+                shown(skill)
+            ),
+            "Select the root's Commands by their own paths, such as [\"get\"], in place of [].",
+        ),
+    }
+}
+
+pub(super) fn reference_aliases(aliases: &[String], heading: bool) -> Option<String> {
+    let (label, names) = labeled_aliases(aliases, heading)?;
+    Some(format!("{}{}", label.text(), shown(&names)))
+}
+
+pub(super) fn selected_skill_missing(folder: &Path, name: &str) -> (String, String) {
+    let name = shown(name);
+    let folder = shown(&folder.to_string_lossy());
+    (
+        format!(
+            "The skills setting lists the skill {name} without files, and the skills folder {folder} holds no skill {name}."
+        ),
+        format!(
+            "Add a folder named {name}, holding its SKILL.md, to the skills folder, or give the entry its files."
+        ),
+    )
+}
+
+pub(super) fn directory_word(root: &Path) -> String {
+    let root = root.to_string_lossy();
+    if root
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"_./:-".contains(&byte))
+    {
+        shown(&root)
+    } else {
+        shown(&format!("'{}'", root.replace('\'', r"'\''")))
+    }
+}

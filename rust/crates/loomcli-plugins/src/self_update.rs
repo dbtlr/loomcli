@@ -57,7 +57,7 @@
 //! plugin.
 
 mod cache;
-mod messages;
+pub(crate) mod messages;
 mod notices;
 mod refresh;
 mod request;
@@ -274,7 +274,7 @@ impl From<SelfUpdate> for AnyPlugin {
 /// string.
 fn string_input(
     accepts: fn(&str) -> bool,
-    message: &'static str,
+    message: loomcli_core::Phrase,
 ) -> impl loomcli_core::Validator<Output = String> {
     let mut schema = serde_json::Map::new();
     schema.insert("type".to_owned(), serde_json::Value::from("string"));
@@ -282,7 +282,7 @@ fn string_input(
         if accepts(raw) {
             Ok(raw.to_owned())
         } else {
-            Err(vec![Issue::new(message)])
+            Err(vec![Issue::new(&message)])
         }
     })
     .input_schema(schema)
@@ -319,7 +319,7 @@ struct SelfUpdateInputs {
 }
 
 /// The usage error for an option given beside an input it cannot be given with.
-fn conflict(option: &str, sentence: &str, issue: &str) -> Error {
+fn conflict(option: &str, sentence: loomcli_core::Phrase, issue: loomcli_core::Phrase) -> Error {
     InputError::new(
         sentence,
         vec![InputProblem::Invalid {
@@ -408,7 +408,14 @@ async fn run(
         }
         Err(Stop::Request(failure)) => {
             let named = named.as_ref().map(|version| version.text.as_str());
-            let sentence = messages::request_failed(&name, &failure, named);
+            let sentence = messages::request_failed(
+                &name,
+                failure.url(),
+                failure.status(),
+                named,
+                matches!(failure, RequestError::Insecure { .. }),
+                matches!(failure, RequestError::TooMany { .. }),
+            );
             Err(match failure {
                 RequestError::NoResponse { cause, .. } => FatalError::with_cause(sentence, cause),
                 _ => FatalError::new(sentence),

@@ -248,7 +248,7 @@ pub(super) struct LinkedProblem {
 /// The strict read's ordered input problems. The file's issues use the file diagnostic text.
 /// A linked value keeps the option's spelling, issue paths, and source label.
 pub(super) fn failure(
-    file_lines: Vec<String>,
+    file_lines: Vec<loomcli_core::Phrase>,
     linked: Vec<LinkedProblem>,
     invoked_by: InvokedBy,
 ) -> InputError {
@@ -267,16 +267,24 @@ pub(super) fn failure(
         });
     }
     for problem in linked {
-        lines.extend(
-            problem.issues.iter().map(|issue| {
-                messages::strict_option_issue(&problem.spelling, &problem.label, issue)
-            }),
-        );
+        lines.extend(problem.issues.iter().map(|issue| {
+            messages::strict_option_issue(
+                &problem.spelling,
+                &problem.label,
+                loomcli_core::issue_path(issue).as_deref(),
+                issue
+                    .phrase()
+                    .map_or_else(|| (&issue.message).into(), loomcli_core::MessageText::from),
+            )
+        }));
         problems.push(InputProblem::Invalid {
             input: problem.input,
             spelling: problem.spelling,
             issues: problem.issues,
         });
     }
-    InputError::new(lines.join("\n"), problems)
+    InputError::new(
+        loomcli_core::MessageText::lines(lines.into_iter().map(Into::into)),
+        problems,
+    )
 }

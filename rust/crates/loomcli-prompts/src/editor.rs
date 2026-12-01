@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use loomcli_core::{
-    ChildExit, ChildStream, Context, Error, Failure, FatalError, KillSignal, ProcessSignal,
-    SpawnOptions, ValidationContext, ValueLink, question_validation_context,
+    ChildExit, ChildStream, Context, Error, Failure, FatalError, KillSignal, MessageText,
+    ProcessSignal, SpawnOptions, ValidationContext, ValueLink, question_validation_context,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -29,7 +29,7 @@ pub struct EditorError {
 }
 
 impl EditorError {
-    fn new(message: String, editor: &str, status: Option<i32>) -> Self {
+    fn new(message: impl Into<MessageText>, editor: &str, status: Option<i32>) -> Self {
         Self {
             base: FatalError::new(message),
             editor: editor.to_owned(),
@@ -178,7 +178,7 @@ pub(crate) async fn ask_editor<I, R: 'static, T>(
     context: &Context<I, R>,
     question: EditorQuestion<'_>,
     begun: Begun,
-    judge: impl Fn(&str, &ValidationContext) -> Result<T, String>,
+    judge: impl Fn(&str, &ValidationContext) -> Result<T, MessageText>,
 ) -> Result<T, Error> {
     let command = [
         context.host.env.get("VISUAL"),
@@ -215,9 +215,9 @@ pub(crate) async fn ask_editor<I, R: 'static, T>(
     };
     let validation = question_validation_context(context, question.link, question.message);
     let mut answered: Option<Shown> = None;
-    let frame = |editing: bool, issue: &Option<String>| {
+    let frame = |editing: bool, issue: &Option<MessageText>| {
         let mut frame = EditorFrame::new(question.message, editing);
-        frame.issue = issue.clone();
+        frame.issue = issue.as_ref().map(|text| context.out.__prompt_text(text));
         QuestionFrame::Editor(frame)
     };
     let plain = draw.is_line();
@@ -226,7 +226,7 @@ pub(crate) async fn ask_editor<I, R: 'static, T>(
         let mut file = PathBuf::new();
         let mut held: Vec<u8> = question.hint.clone().unwrap_or_default().into_bytes();
         let mut lost = false;
-        let mut issue: Option<String> = None;
+        let mut issue: Option<MessageText> = None;
         if let Some(line) = &line {
             line.editor_frame(frame(false, &None), false).await?;
         } else {
@@ -283,7 +283,7 @@ pub(crate) async fn ask_editor<I, R: 'static, T>(
             if let Err(error) = created {
                 return Err(EditorError::new(
                     messages::editor_file_unwritable(
-                        &context.host.tmpdir.to_string_lossy(),
+                        context.host.tmpdir.to_string_lossy(),
                         system_code(&error),
                     ),
                     &command,
@@ -412,9 +412,9 @@ pub(crate) async fn ask_editor<I, R: 'static, T>(
                     lost = true;
                     let code = system_code(&error);
                     issue = Some(if code == "ENOENT" {
-                        messages::ANSWER_FILE_REMOVED.to_owned()
+                        messages::ANSWER_FILE_REMOVED.into()
                     } else {
-                        messages::answer_file_unreadable(code)
+                        messages::answer_file_unreadable(code).into()
                     });
                 }
                 Ok(bytes) => {
@@ -422,7 +422,7 @@ pub(crate) async fn ask_editor<I, R: 'static, T>(
                     match String::from_utf8(bytes) {
                         Ok(text) => saved = text,
                         Err(_) => {
-                            issue = Some(messages::ANSWER_NOT_UTF8.to_owned());
+                            issue = Some(messages::ANSWER_NOT_UTF8.into());
                         }
                     }
                 }

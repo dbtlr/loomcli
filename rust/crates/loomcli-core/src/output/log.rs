@@ -245,7 +245,7 @@ pub struct LogDestination {
     pub(crate) warn: Option<Arc<LogWarning>>,
 }
 
-pub(crate) type LogWarning = dyn Fn(&str) + Send + Sync;
+pub(crate) type LogWarning = dyn Fn(MessageText) + Send + Sync;
 
 #[derive(Default)]
 pub(crate) struct LogRunScope {
@@ -256,9 +256,9 @@ pub(crate) struct LogRunScope {
 impl LogDestination {
     /// Queues a warning in the outermost run's warning lane, at every verbosity.
     /// An invocation by name captures it in its messages.
-    pub fn warn(&self, text: &str) {
+    pub fn warn(&self, text: impl Into<MessageText>) {
         if let Some(warn) = &self.warn {
-            warn(text);
+            warn(text.into());
         }
     }
 

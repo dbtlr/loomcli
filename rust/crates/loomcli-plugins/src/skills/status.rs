@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use loomcli_core::{Error, FatalError, ViewContext};
+use loomcli_core::{Error, FatalError, Phrase, ViewContext, width};
 use serde::Serialize;
 
 use super::Declared;
@@ -48,11 +48,13 @@ pub(super) struct SkillStatus {
     folder: String,
     files: Vec<String>,
     notes: Vec<String>,
+    #[serde(skip)]
+    note_phrase: Option<Phrase>,
 }
 
 pub(super) struct Report {
     pub(super) rows: Vec<SkillStatus>,
-    pub(super) notices: Vec<String>,
+    pub(super) notices: Vec<Phrase>,
 }
 
 #[derive(Clone, Copy)]
@@ -106,11 +108,8 @@ fn row_for(
     };
     let target = target.name();
     let (scope, note) = match scope {
-        Scope::Global(_) => ("global", messages::global_status_note(name, target, state)),
-        Scope::Project(root) => (
-            "project",
-            messages::project_status_note(name, target, root, state),
-        ),
+        Scope::Global(_) => ("global", global_status_note(name, target, state)),
+        Scope::Project(root) => ("project", project_status_note(name, target, root, state)),
     };
     Ok(SkillStatus {
         skill: skill.name.clone(),
@@ -119,7 +118,8 @@ fn row_for(
         state,
         folder: folder.to_string_lossy().into_owned(),
         files,
-        notes: note.into_iter().collect(),
+        notes: note.iter().map(|note| note.text().to_owned()).collect(),
+        note_phrase: note,
     })
 }
 
@@ -211,30 +211,68 @@ pub(super) async fn report<R>(
     Ok(report)
 }
 
+fn global_status_note(name: &str, target: &str, state: State) -> Option<Phrase> {
+    let install = format!("{name} skills install --agent {target}");
+    Some(match state {
+        State::Missing => messages::global_skill_missing(install),
+        State::Unmanaged => messages::global_skill_unmanaged(install),
+        State::Modified => messages::global_skill_modified(name, install),
+        State::Stale => messages::global_skill_outdated(name),
+        State::Current => return None,
+    })
+}
+
+fn project_status_note(
+    name: &str,
+    target: &str,
+    root: Option<&Path>,
+    state: State,
+) -> Option<Phrase> {
+    let mut install = format!("{name} skills install --project --agent {target}");
+    if let Some(root) = root {
+        install.push_str(" --directory ");
+        install.push_str(&super::wording::directory_word(root));
+    }
+    Some(match state {
+        State::Missing => messages::project_skill_missing(install),
+        State::Unmanaged => messages::project_skill_unmanaged(name, install),
+        State::Modified | State::Stale => messages::project_skill_outdated(install),
+        State::Current => return None,
+    })
+}
+
 pub(super) fn text(row: &SkillStatus, index: usize, context: &ViewContext) -> String {
-    let shown = |text: &str| context.style.escape(&messages::shown(text));
-    let modified = row.state == State::Modified;
-    let width = if modified { 9 } else { 8 };
+    let shown = |text: &str| context.style.escape(&crate::wording::shown(text));
+    let mut rows = vec![(
+        context.localize(&messages::FOLDER_LABEL),
+        shown(&row.folder),
+    )];
+    if row.state == State::Modified {
+        let label = context.localize(&messages::CHANGED_LABEL);
+        rows.extend(row.files.iter().map(|file| (label.clone(), shown(file))));
+    }
+    if let Some(note) = &row.note_phrase {
+        rows.push((
+            context.localize(&messages::NOTE_LABEL),
+            context.style.escape(&context.localize(note)),
+        ));
+    }
+    let column = rows
+        .iter()
+        .map(|(label, _)| width(label))
+        .max()
+        .unwrap_or_default()
+        + 2;
     let mut text = format!(
-        "{}{} for {}: {}\n  {:width$}{}\n",
+        "{}{} for {}: {}\n",
         if index == 0 { "" } else { "\n" },
         shown(&row.skill),
         row.target,
         row.state.name(),
-        "folder",
-        shown(&row.folder),
     );
-    if modified {
-        for file in &row.files {
-            text.push_str(&format!("  changed  {}\n", shown(file)));
-        }
-    }
-    for note in &row.notes {
-        text.push_str(&format!(
-            "  {:width$}{}\n",
-            "note",
-            context.style.escape(note)
-        ));
+    for (label, value) in rows {
+        let padding = " ".repeat(column - width(&label));
+        text.push_str(&format!("  {label}{padding}{value}\n"));
     }
     text
 }

@@ -1,7 +1,7 @@
 //! Accepted values: the sentence a row prints for the values its input accepts, authored through
 //! `accepts` or derived from a closed set of strings in the input's published schema.
 
-use loomcli_core::InputSchema;
+use loomcli_core::{InputSchema, MessageText, Phrase};
 
 use crate::closed_set::closed_set;
 
@@ -48,17 +48,19 @@ fn listed(value: &str) -> String {
 
 /// The sentence derived from an input's schema: `One of: a, b, c.` for a closed set of at most
 /// eight distinct strings, and nothing for anything else.
-fn derived(schema: &InputSchema) -> Option<String> {
+fn derived(schema: &InputSchema) -> Option<Phrase> {
     let distinct = closed_set(schema.as_ref())?;
     if distinct.is_empty() || distinct.len() > MAXIMUM_VALUES {
         return None;
     }
     let values: Vec<String> = distinct.iter().map(|value| listed(value)).collect();
-    Some(format!("One of: {}.", values.join(", ")))
+    Some(super::messages::accepted_values(values.join(", ")))
 }
 
 /// The accepted-values sentence of an input that takes a value: its authored `accepts`, which
 /// always wins, or the list derived from its schema.
-pub(crate) fn accepted(authored: Option<&str>, schema: &InputSchema) -> Option<String> {
-    authored.map(str::to_owned).or_else(|| derived(schema))
+pub(crate) fn accepted(authored: Option<&str>, schema: &InputSchema) -> Option<MessageText> {
+    authored
+        .map(MessageText::from)
+        .or_else(|| derived(schema).map(Into::into))
 }

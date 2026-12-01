@@ -36,10 +36,10 @@ pub async fn refresh_completion(context: RefreshContext<'_>) -> Result<(), Error
 /// The words, warning, and sentence of this plugin's refresh.
 const REFRESH: crate::installation::Refresh = crate::installation::Refresh {
     words: &["completion", "update"],
-    warning: messages::COMPLETION_REFRESH_FAILED,
-    not_started: messages::completion_not_refreshed,
+    warning: || messages::COMPLETION_REFRESH_FAILED.into(),
+    not_started: |path, name| messages::completion_not_refreshed(path, name).into(),
     records: || shells::SHELLS.into_iter().map(run::record_name).collect(),
-    skipped: messages::COMPLETION_REFRESH_SKIPPED,
+    skipped: || messages::COMPLETION_REFRESH_SKIPPED.into(),
 };
 
 /// The text as it is, with no markup resolved and no newline added, because another program reads

@@ -167,7 +167,7 @@ fn reading(state: &str, running: bool, pid: Option<u64>, notes: &[&str]) -> Read
         state: state.to_owned(),
         running,
         pid,
-        notes: notes.iter().map(|note| (*note).to_owned()).collect(),
+        notes: notes.iter().map(|note| (*note).into()).collect(),
     }
 }
 
@@ -284,5 +284,111 @@ fn the_output_row_keeps_the_path_and_absence_together() {
             nowrap("/u"),
             nowrap("/logs/notes.log (file missing)"),
         )
+    );
+}
+
+#[test]
+fn the_text_view_keeps_each_log_row_whole_for_line_breaking() {
+    let status = ServiceStatus {
+        label: "l.m".to_owned(),
+        unit: "/u".to_owned(),
+        installed: true,
+        running: false,
+        state: "inactive".to_owned(),
+        pid: None,
+        notes: Vec::new(),
+        note_phrases: Default::default(),
+        details: Vec::new(),
+        output: None,
+        logs: Some(ServiceLogs::Files {
+            files: vec![
+                ServiceFile {
+                    path: "/logs/my notes.jsonl".to_owned(),
+                    exists: true,
+                },
+                ServiceFile {
+                    path: "/logs/debug.jsonl".to_owned(),
+                    exists: false,
+                },
+            ],
+        }),
+    };
+    assert_eq!(
+        status_text(&status, &view_context(ViewValues::new())),
+        format!(
+            "l.m: inactive\n  unit  {}\n  log   {}\n  log   {}\n",
+            nowrap("/u"),
+            nowrap("/logs/my notes.jsonl"),
+            nowrap("/logs/debug.jsonl (no records yet)")
+        )
+    );
+}
+
+#[test]
+fn status_aligns_translated_labels_and_renders_the_note_separately() {
+    let reading = Reading {
+        notes: vec![super::messages::no_session("com.acme.notes").into()],
+        ..reading("active", true, Some(9), &[])
+    };
+    let state = state_of("/units/a.service", true, reading);
+    let status = ServiceStatus::of(&state, vec![ServiceDetail::new("connections", "3")]);
+    let context = view_context(ViewValues::new().localize(|phrase| match phrase.text() {
+        "unit" => "Einheit".to_owned(),
+        "note" => "Hinweis".to_owned(),
+        text if text.contains("com.acme.notes") => "Keine Sitzung.".to_owned(),
+        text => text.to_owned(),
+    }));
+    assert_eq!(
+        status_text(&status, &context),
+        format!(
+            "com.acme.notes: running (pid 9)\n  Einheit      {}\n  connections  3\n  Hinweis      Keine Sitzung.\n",
+            nowrap("/units/a.service"),
+        ),
+    );
+    assert_eq!(
+        serde_json::to_value(&status).unwrap()["notes"][0],
+        state.notes[0]
+    );
+}
+
+#[test]
+fn status_aligns_a_translated_label_by_display_width() {
+    let state = state_of("/u", true, reading("active", true, None, &[]));
+    let status = ServiceStatus::of(&state, vec![ServiceDetail::new("health", "ok")]);
+    let context = view_context(ViewValues::new().localize(|phrase| match phrase.text() {
+        "unit" => "設備".to_owned(),
+        text => text.to_owned(),
+    }));
+    assert_eq!(
+        status_text(&status, &context),
+        format!(
+            "com.acme.notes: running\n  設備    {}\n  health  ok\n",
+            nowrap("/u")
+        ),
+    );
+}
+
+#[test]
+fn status_localizes_the_output_label_and_the_missing_file_text() {
+    let state = state_of("/u", false, reading("not installed", false, None, &[]));
+    let status = ServiceStatus {
+        output: Some(ServiceFile {
+            path: "/logs/notes.log".to_owned(),
+            exists: false,
+        }),
+        ..ServiceStatus::of(&state, Vec::new())
+    };
+    let context = view_context(ViewValues::new().localize(|phrase| match phrase.text() {
+        "output" => "Ausgabe".to_owned(),
+        "/logs/notes.log (file missing)" => "/logs/notes.log (Datei fehlt)".to_owned(),
+        text => text.to_owned(),
+    }));
+    assert_eq!(
+        status_text(&status, &context),
+        format!(
+            "com.acme.notes: not installed\n  unit     {}\n  Ausgabe  {}\n",
+            nowrap("/u"),
+            nowrap("/logs/notes.log (Datei fehlt)")
+        ),
     );
 }
