@@ -8,7 +8,10 @@ use crate::json::format_with_indent;
 
 const DEFAULT_INDENT: i64 = 2;
 
-/// How to lay out a printed JSON value.
+/// How a Command that prints a JSON value lays it out. jq spells the same two settings
+/// `--compact-output` and `--indent n`. Every Command that prints JSON applies this set, so each
+/// one takes both options and their exclusive group, and `get` and `fetch`, which share one action,
+/// read one option type.
 #[derive(Inputs)]
 #[inputs(option_set, exclusive("compact", "indent"))]
 pub struct JsonLayout {
