@@ -732,6 +732,31 @@ async fn nushell_installs_one_vendor_autoload_file_and_leaves_its_config_alone()
 }
 
 #[tokio::test]
+async fn nushell_install_failure_prints_a_literal_style_delimiter_in_the_path() {
+    let b = Sandbox::new();
+    let data = b.root.join("icon\u{e002}-data");
+    fs::write(&data, "A file where the data folder is needed.").unwrap();
+    let script = data.join("nushell/vendor/autoload/jsonkit.nu");
+
+    let result = run(
+        &b,
+        &["completion", "install", "nu"],
+        Scenario::new().env("XDG_DATA_HOME", &data.to_string_lossy()),
+    )
+    .await;
+
+    assert_eq!(result.status, 1);
+    assert_eq!(result.stdout, "");
+    assert_eq!(
+        result.stderr,
+        format!(
+            "Cannot reach {} because a file sits where one of its folders is needed. Remove or rename that file, then run the command again.\n",
+            script.display()
+        )
+    );
+}
+
+#[tokio::test]
 async fn nushell_uses_the_platform_data_folder_unless_xdg_data_home_is_absolute() {
     for (platform, variable, folder) in [
         ("darwin", None, "Library/Application Support"),

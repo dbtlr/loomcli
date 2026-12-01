@@ -2,6 +2,8 @@
 
 use loomcli_core::escape_control_characters;
 
+use crate::wording::shown_path;
+
 pub(super) fn home_not_absolute(name: &str) -> String {
     format!(
         "{} cannot find your home folder because HOME is not an absolute path. Set HOME to an absolute path, then run the command again.",
@@ -41,10 +43,6 @@ pub(super) fn startup_file_changed(path: &str) -> String {
         "Startup file \"{}\" changed while its line was added.",
         escape_control_characters(path)
     )
-}
-
-fn shown_path(path: &std::path::Path) -> String {
-    loomcli_core::nowrap(&escape_control_characters(&path.to_string_lossy()))
 }
 
 pub(super) fn path_blocked(path: &std::path::Path) -> String {

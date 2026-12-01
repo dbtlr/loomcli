@@ -1,10 +1,8 @@
 //! jsonkit's view overrides.
 
-use loomcli_core::{FailureFacts, FailureView, FatalError};
+use loomcli_core::{FailureView, FatalError};
 
-/// A fatal failure prints its message alone, with no application-name prefix.
+/// Prints the localized fatal message alone. Core resolves the message's style frames for stderr.
 pub fn fatal_error() -> FailureView<FatalError> {
-    FailureView::new(|failure: &FatalError, context| {
-        format!("{}\n", context.view_context.style.escape(failure.message()))
-    })
+    FailureView::new(|_, context| format!("{}\n", context.message))
 }

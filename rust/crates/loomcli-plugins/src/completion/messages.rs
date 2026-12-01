@@ -2,18 +2,15 @@
 
 use std::path::Path;
 
-use loomcli_core::{escape_control_characters, nowrap};
+use loomcli_core::escape_control_characters;
+
+use crate::wording::shown_path;
 
 pub(super) const COMPLETER_FAILED: &str = "A completer failed, so completion offered no values.";
 
 /// Every path, name, and answer a sentence repeats, escaped as a failure message quotes text.
 fn shown(text: &str) -> String {
     escape_control_characters(text)
-}
-
-/// A filesystem path escaped as a failure message quotes text, and kept whole when a lane wraps.
-pub(super) fn shown_path(path: &Path) -> String {
-    nowrap(&shown(&path.to_string_lossy()))
 }
 
 /// Why PowerShell could not answer with its profile, as the failure sentence states it.

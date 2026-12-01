@@ -2,9 +2,10 @@
 
 use std::path::Path;
 
-use loomcli_core::{LogFields, escape_control_characters, nowrap};
+use loomcli_core::{LogFields, escape_control_characters};
 
 use super::status::ServiceConsoleCapture;
+use crate::wording::shown_path;
 
 pub(super) fn ran_call(call: &str) -> (&'static str, LogFields) {
     ("Ran {call}.", LogFields::new().field("call", call))
@@ -13,11 +14,6 @@ pub(super) fn ran_call(call: &str) -> (&'static str, LogFields) {
 /// Text escaped as a failure message quotes it.
 pub(super) fn shown(text: &str) -> String {
     escape_control_characters(text)
-}
-
-/// A file-system path escaped as a failure message quotes text, and kept whole when a lane wraps.
-pub(super) fn shown_path(path: &Path) -> String {
-    nowrap(&escape_control_characters(&path.to_string_lossy()))
 }
 
 /// The children whose record refusal a sentence names.

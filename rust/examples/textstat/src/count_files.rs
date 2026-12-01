@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use loomcli_core::{
     ContentKind, Context, Error, FailureFacts, FatalError, Log, LogFields, Outcome, RowsResult,
-    escape_control_characters,
+    escape, escape_control_characters,
 };
 
 use crate::application::TextstatInputs;
@@ -12,13 +12,15 @@ use crate::count_source::{Metric, count_source};
 use crate::row::Row;
 
 /// The reason a read failed, as one sentence ending in a period. A reason that already ends with
-/// one keeps it, so the fix that follows never reads after two periods.
+/// one keeps it, so the fix that follows never reads after two periods. A runtime reason can quote
+/// a path, so the message escapes its control characters and style delimiters.
 fn explain(error: &Error) -> String {
     let reason = match (error.foreign(), error.failure()) {
         (Some(foreign), _) => escape_control_characters(&foreign.to_string()),
         (None, Some(failure)) => escape_control_characters(failure.message()),
         (None, None) => "The source could not be read.".to_owned(),
     };
+    let reason = escape(&reason);
     if reason.ends_with('.') {
         reason
     } else {
@@ -45,7 +47,7 @@ async fn count_all(
         let counts = count_source(source, metric).await.map_err(|error| {
             let subject = match source.kind {
                 ContentKind::Stdin => "stdin".to_owned(),
-                _ => format!("file: {}", source.name),
+                _ => format!("file: {}", escape(&escape_control_characters(&source.name))),
             };
             FatalError::new(format!(
                 "Cannot read {subject}: {} Supply readable files, or pipe text to stdin.",

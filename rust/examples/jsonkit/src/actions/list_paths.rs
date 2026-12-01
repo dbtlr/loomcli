@@ -1,6 +1,8 @@
 //! The hidden `paths` action: a sequence of rows that can stop early.
 
-use loomcli_core::{Context, Error, FatalError, Outcome, RowSource, RowsResult};
+use loomcli_core::{
+    Context, Error, FatalError, Outcome, RowSource, RowsResult, escape, escape_control_characters,
+};
 use serde_json::Value;
 
 use crate::document_input::DocumentInputs;
@@ -62,7 +64,8 @@ impl Iterator for Walk {
                 // Nothing after the failure is reached.
                 self.pending.clear();
                 Some(Err(FatalError::new(format!(
-                    "Cannot walk {path}. Remove the \"{REFUSED}\" key from the document."
+                    "Cannot walk {}. Remove the \"{REFUSED}\" key from the document.",
+                    escape(&escape_control_characters(&path))
                 ))
                 .into()))
             }
