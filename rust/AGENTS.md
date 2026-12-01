@@ -38,6 +38,10 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 ```
 
+CI also checks each library under `crates/` in isolation. For each crate you touch, run
+`cargo check -p <crate> --lib` and `cargo check -p <crate> --lib --all-features` to catch missing
+dependency features that a workspace build can mask.
+
 A change to an example or to the operator surface also passes the conformance harness, which [../conformance/README.md](../conformance/README.md#running-the-harness) describes:
 
 ```sh
