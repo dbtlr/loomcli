@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
 import { applicationDirectory, FatalError } from '@loomcli/core';
@@ -26,8 +26,11 @@ import { servicePhrase } from './phrases.js';
 import { systemd } from './systemd.js';
 import type { ServiceSettings } from './types.js';
 
-/** The unit file's mode whatever the umask, because launchd refuses a plist its group or others can write. */
-const unitMode = 0o644;
+/**
+ * The unit file's mode whatever the umask: the file holds the unit's environment values, and launchd
+ * refuses a plist its group or others can write.
+ */
+const unitMode = 0o600;
 
 /** The plugin's file in the installation record, `service.json`. */
 const recordName = 'service';
@@ -335,13 +338,18 @@ function readyInstall(run: ChildRun, settings: ServiceSettings) {
   return { files, prepared, request, unchanged };
 }
 
-/** `install`: what `readyInstall` does, then the unit written unless unchanged, loaded, and started. */
+/**
+ * `install`: what `readyInstall` does, then the unit written unless unchanged, given the unit's mode
+ * either way, loaded, and started. An unchanged unit is not rewritten, so setting the mode here
+ * tightens one an earlier release wrote with a wider mode.
+ */
 async function installChild(run: ChildRun, settings: ServiceSettings): Promise<void> {
   const { files, prepared, request, unchanged } = readyInstall(run, settings);
   const { service } = prepared;
   await (unchanged
     ? run.info(servicePhrase('unitUnchanged', service.unit))
     : writeUnit(prepared, request, files));
+  chmodSync(service.unit, unitMode);
   await prepared.backend.install(service, !unchanged);
   await run.success(servicePhrase('startedService', run.label));
 }

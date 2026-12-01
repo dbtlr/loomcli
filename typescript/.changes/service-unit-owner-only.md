@@ -1,0 +1,1 @@
+- Fix the [service plugin](../docs/plugins/service.md) writing the systemd unit or launchd plist with mode `644`, which let other local users read the `environment` values in it. The plugin now writes the unit with mode `600`, and every `install` sets that mode, including one that finds a unit from an earlier release unchanged.

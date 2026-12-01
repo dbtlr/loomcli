@@ -1,5 +1,6 @@
 //! Ports the umask case of `service.test.ts`: under umask 002 the unit and the plist are written
-//! with mode 644, because launchd refuses a plist its group or others can write. The umask is
+//! with mode 600, because the unit holds its environment values and launchd refuses a plist its
+//! group or others can write. The umask is
 //! process-wide, so both runs share one test in a process of their own.
 
 #![cfg(feature = "service")]
@@ -15,7 +16,7 @@ use rustix::process::umask;
 use service_support::{Scenario, not_loaded, run, sandbox};
 
 #[tokio::test]
-async fn under_umask_002_the_unit_and_the_plist_are_written_with_mode_644() {
+async fn under_umask_002_the_unit_and_the_plist_are_written_with_mode_600() {
     let linux = sandbox();
     let previous = umask(Mode::from_raw_mode(0o002));
     let result = run(&linux, &["service", "install"], &Scenario::default()).await;
@@ -34,6 +35,6 @@ async fn under_umask_002_the_unit_and_the_plist_are_written_with_mode_644() {
         darwin.launchd_path("com.acme.notes"),
     ] {
         let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o644, "{}", path.display());
+        assert_eq!(mode, 0o600, "{}", path.display());
     }
 }

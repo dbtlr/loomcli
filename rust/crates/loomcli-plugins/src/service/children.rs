@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::io::ErrorKind;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use loomcli_core::{Build, Env, Error, FatalError, Host, Log, Out, RunSignal};
@@ -19,9 +20,9 @@ use crate::installation::{
     record_directory, target_refusals,
 };
 
-/// The unit file's mode whatever the umask, because launchd refuses a plist its group or others
-/// can write.
-const UNIT_MODE: u32 = 0o644;
+/// The unit file's mode whatever the umask: the file holds the unit's environment values, and
+/// launchd refuses a plist its group or others can write.
+const UNIT_MODE: u32 = 0o600;
 
 /// The plugin's file in the installation record, `service.json`.
 const RECORD_NAME: &str = "service";
@@ -285,7 +286,9 @@ async fn write_unit(
     }
 }
 
-/// `install`: the checks and refusals, then the unit written unless unchanged, loaded, and started.
+/// `install`: the checks and refusals, then the unit written unless unchanged, given the unit's
+/// mode either way, loaded, and started. An unchanged unit is not rewritten, so setting the mode
+/// here tightens one an earlier release wrote with a wider mode.
 pub(super) async fn install_child(
     run: &ChildRun<'_>,
     out: &Out,
@@ -307,6 +310,7 @@ pub(super) async fn install_child(
     } else {
         write_unit(&prepared, run, out, &text, &files).await?;
     }
+    fs::set_permissions(&unit.path, fs::Permissions::from_mode(UNIT_MODE))?;
     prepared.backend.install(unit, !unchanged).await?;
     out.success(&messages::started(run.label)).await
 }

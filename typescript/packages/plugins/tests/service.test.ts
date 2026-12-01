@@ -21,7 +21,7 @@
  *   quoting. An install after the label changed stops and disables the earlier unit and removes its
  *   file. An application with no description renders its name as the description. Every child but
  *   `status` leaves stdout empty. Under umask `002`, the unit and the plist are written with mode
- *   `644`.
+ *   `600`, and an install that finds a unit with mode `644` unchanged leaves it with mode `600`.
  * - Refusing. A source build and a development build each exit 1 with the pinned sentence and call
  *   nothing. An unrecorded file, a recorded file changed since, a symbolic link, and a directory at
  *   the unit's path each exit 1, write nothing, and call nothing after the refusal. `win32` exits 1
@@ -636,11 +636,11 @@ WantedBy=default.target
     expect(calls(box).slice(0, 2)).toEqual([`launchctl bootout ${old}`, `launchctl print ${old}`]);
   });
 
-  it('under umask 002 the unit and the plist are written with mode 644', async () => {
+  it('under umask 002 the unit and the plist are written with mode 600', async () => {
     const linux = sandbox();
     const fixtureResult6 = await run(linux, ['install'], { umask: 0o002 });
     expect(fixtureResult6.status).toBe(0);
-    expect(statSync(systemdPath(linux)).mode & 0o777).toBe(0o644);
+    expect(statSync(systemdPath(linux)).mode & 0o777).toBe(0o600);
     const darwin = sandbox();
     const fixtureResult7 = await run(darwin, ['install'], {
       answers: notLoaded,
@@ -648,7 +648,24 @@ WantedBy=default.target
       umask: 0o002,
     });
     expect(fixtureResult7.status).toBe(0);
-    expect(statSync(launchdPath(darwin)).mode & 0o777).toBe(0o644);
+    expect(statSync(launchdPath(darwin)).mode & 0o777).toBe(0o600);
+  });
+
+  it('an install that finds a unit with mode 644 unchanged leaves it with mode 600', async () => {
+    const linux = sandbox();
+    const linuxFirst = await run(linux, ['install']);
+    expect(linuxFirst.status).toBe(0);
+    chmodSync(systemdPath(linux), 0o644);
+    const linuxAgain = await run(linux, ['install']);
+    expect(linuxAgain.stderr).toContain('is unchanged.');
+    expect(statSync(systemdPath(linux)).mode & 0o777).toBe(0o600);
+    const darwin = sandbox();
+    const darwinFirst = await run(darwin, ['install'], { answers: notLoaded, platform: 'darwin' });
+    expect(darwinFirst.status).toBe(0);
+    chmodSync(launchdPath(darwin), 0o644);
+    const darwinAgain = await run(darwin, ['install'], { answers: notLoaded, platform: 'darwin' });
+    expect(darwinAgain.stderr).toContain('is unchanged.');
+    expect(statSync(launchdPath(darwin)).mode & 0o777).toBe(0o600);
   });
 
   it('an application with no description renders its name as the description', async () => {
