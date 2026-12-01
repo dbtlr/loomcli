@@ -22,6 +22,8 @@ mod sentences {
 
     /// The call that failed, such as `claude mcp add`, and how it ended.
     fn call_ended(agent: &str, verb: &str, code: Option<i32>) -> String {
+        let agent = shown(agent);
+        let verb = shown(verb);
         match code {
             None => format!("{agent} mcp {verb} could not start"),
             Some(code) => format!("{agent} mcp {verb} exited with code {code}"),
@@ -157,15 +159,16 @@ mod sentences {
         let agents: Vec<_> = agents.iter().map(|agent| shown(agent)).collect();
         let configurations = agents
             .iter()
-            .map(|agent| format!("{agent}'s"))
+            .map(|agent| format!("{}'s", shown(agent)))
             .collect::<Vec<_>>()
             .join(" and ");
         joined(&[
             format!("{app} mcp uninstall could not remove every registration."),
             format!(
                 "Make {} available and run {app} mcp uninstall again, or remove {} from {configurations} MCP configuration yourself.",
-                agents.join(" and "),
-                shown(registration)
+                shown(&agents.join(" and ")),
+                shown(registration),
+                configurations = shown(&configurations)
             ),
         ])
     }

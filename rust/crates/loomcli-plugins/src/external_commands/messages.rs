@@ -17,7 +17,10 @@ mod sentences {
             }
             None => "the system refused to start it. Check that it is a program this system can run, or remove it from PATH.".to_owned(),
         };
-        format!("{application} cannot run {program}, because {reason}")
+        format!(
+            "{application} cannot run {program}, because {}",
+            escape_control_characters(&reason)
+        )
     }
 
     pub(super) const RUNNING: &str = "Running {program}.";

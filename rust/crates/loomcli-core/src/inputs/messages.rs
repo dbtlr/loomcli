@@ -7,6 +7,7 @@ use super::{
 };
 use crate::failures::wording::quoted;
 use crate::inspection::OptionGroupKind;
+use crate::style::escape_control_characters;
 
 #[loomcli_core::messages(module = "inputs")]
 mod sentences {
@@ -19,7 +20,10 @@ mod sentences {
     }
 
     pub(super) fn aliases_beside_short_only(setter: &str) -> String {
-        format!("declares {setter} beside short_only, which removes every long spelling")
+        format!(
+            "declares {} beside short_only, which removes every long spelling",
+            escape_control_characters(setter)
+        )
     }
 
     /// One issue under its input's subject. A path segment may hold text the operator typed.
@@ -56,20 +60,16 @@ mod sentences {
         match fix {
             OptionFix::Spellings(spellings) => {
                 let names: Vec<String> = spellings.iter().map(|name| quoted(name)).collect();
-                format!("Supply {}.", names.join(" or "))
+                format!("Supply {}.", escape_control_characters(&names.join(" or ")))
             }
             OptionFix::Value {
                 collected: true,
                 arity: Some(arity),
-            } => {
-                format!("Supply at least one set of {arity} values.")
-            }
+            } => collected_arity(*arity),
             OptionFix::Value {
                 collected: false,
                 arity: Some(arity),
-            } => {
-                format!("Supply {arity} values.")
-            }
+            } => fixed_arity(*arity),
             OptionFix::Value {
                 collected: true,
                 arity: None,
@@ -79,6 +79,14 @@ mod sentences {
                 arity: None,
             } => "Supply a value.".to_owned(),
         }
+    }
+
+    fn collected_arity(arity: usize) -> String {
+        format!("Supply at least one set of {arity} values.")
+    }
+
+    fn fixed_arity(arity: usize) -> String {
+        format!("Supply {arity} values.")
     }
 
     /// The sentence of a required option left out.
@@ -139,9 +147,17 @@ mod sentences {
 
     fn joined_names(names: &[String]) -> String {
         match names {
-            [only] => only.clone(),
-            [first, second] => format!("{first} and {second}"),
-            [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+            [only] => escape_control_characters(only),
+            [first, second] => format!(
+                "{} and {}",
+                escape_control_characters(first),
+                escape_control_characters(second)
+            ),
+            [rest @ .., last] => format!(
+                "{}, and {}",
+                escape_control_characters(&rest.join(", ")),
+                escape_control_characters(last)
+            ),
             [] => String::new(),
         }
     }
@@ -187,11 +203,9 @@ mod sentences {
         let remove = quoted(spelling);
         let names: Vec<String> = needed.iter().map(|(name, _)| quoted(name)).collect();
         let lacking = joined_names(&names);
-        let (noun, pronoun) = if names.len() == 1 {
-            ("option", "it")
-        } else {
-            ("options", "them")
-        };
+        let singular = names.len() == 1;
+        let noun = if singular { "option" } else { "options" };
+        let pronoun = if singular { "it" } else { "them" };
         format!(
             "Option {trigger} requires {noun} {lacking}. Supply {pronoun} as well, or remove {remove}."
         )

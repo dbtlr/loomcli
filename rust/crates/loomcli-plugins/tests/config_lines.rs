@@ -317,3 +317,69 @@ async fn a_configuration_shape_issue_localizes_in_the_log_and_in_a_strict_failur
         assert_eq!(process.stderr_text(), read(".app.json") + line);
     }
 }
+
+#[cfg(feature = "localization")]
+#[tokio::test]
+async fn a_schema_issue_keeps_its_text_in_localized_drop_reports() {
+    use loomcli_core::{Phrasebook, Plugin};
+    use loomcli_plugins::config::Strict;
+    use loomcli_plugins::phrasebooks;
+
+    struct German;
+
+    impl phrasebooks::Config for German {
+        fn read_from(&self) -> Option<String> {
+            Some("Konfiguration aus {file} gelesen.".to_owned())
+        }
+
+        fn ignored_key_in(&self) -> Option<String> {
+            Some("{key} in {file} ignoriert: {issue}".to_owned())
+        }
+
+        fn rejected_value(&self, path: Option<&str>, file: &str, issue: &str) -> Option<String> {
+            let path = path?;
+            Some(format!("Konfigurationswert {path} in {file}: {issue}."))
+        }
+    }
+
+    let tree = Tree::new();
+    tree.write(&tree.cwd, ".app.json", r#"{"retries":"three"}"#);
+    for (strict, exit, line) in [
+        (
+            Strict::OFF,
+            0,
+            "› retries in .app.json ignoriert: Invalid input: expected int, received string\n",
+        ),
+        (
+            Strict::ALL,
+            2,
+            "app: Konfigurationswert retries in .app.json: Invalid input: expected int, received string.\n",
+        ),
+    ] {
+        let config = configuration(Settings::new(None).strict(strict));
+        let app = Application::new("app")
+            .plugins((
+                config.plugin,
+                verbose(),
+                Plugin::new("fixture-de")
+                    .phrasebooks("de", Phrasebook::new().module(phrasebooks::config(German))),
+            ))
+            .option(
+                "title",
+                Opt::string().extend([CONFIG_INPUT.value(ConfigInputFacts::path("title"))]),
+            )
+            .action(|_: Context| async { Ok(()) });
+        let process = mock_process(tree.fields().env("LC_ALL", "de").argv(["-v"]));
+        assert_eq!(
+            app.run(RunOptions::new().process(process.clone()))
+                .await
+                .get(),
+            exit
+        );
+        assert_eq!(process.stdout_text(), "");
+        assert_eq!(
+            process.stderr_text(),
+            format!("› Konfiguration aus .app.json gelesen.\n{line}")
+        );
+    }
+}

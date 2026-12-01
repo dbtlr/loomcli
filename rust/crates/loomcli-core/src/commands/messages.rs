@@ -1,6 +1,7 @@
 //! Messages for a Command's action-specific declarations.
 
 use crate::failures::wording::{command_sentence, command_subject, quoted};
+use crate::style::escape_control_characters;
 
 #[loomcli_core::messages(module = "commands")]
 mod sentences {
@@ -20,7 +21,8 @@ mod sentences {
         let alias = quoted(alias);
         format!(
             "{parent} attaches child {} with alias {alias}, which is also the name of child {alias}.",
-            quoted(child)
+            quoted(child),
+            parent = escape_control_characters(parent),
         )
     }
 
@@ -34,7 +36,8 @@ mod sentences {
             "{parent} attaches child {} with alias {}, which is also an alias of child {}.",
             quoted(child),
             quoted(alias),
-            quoted(sibling)
+            quoted(sibling),
+            parent = escape_control_characters(parent),
         )
     }
 
@@ -69,7 +72,8 @@ mod sentences {
             "Argument {} {reason} and follows variadic argument {} on {}.",
             quoted(name),
             quoted(variadic),
-            command_subject(command)
+            command_subject(command),
+            reason = escape_control_characters(reason),
         )
     }
 }

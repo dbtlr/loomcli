@@ -31,6 +31,9 @@ mod sentences {
             .iter()
             .map(|name| escape_control_characters(name))
             .collect();
-        format!("Did you mean one of these: {}?", shown.join(", "))
+        format!(
+            "Did you mean one of these: {}?",
+            escape_control_characters(&shown.join(", "))
+        )
     }
 }

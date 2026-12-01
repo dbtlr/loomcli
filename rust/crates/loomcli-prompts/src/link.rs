@@ -179,7 +179,7 @@ pub(crate) fn resolve_link<I, R: 'static>(
     }
     if !context.interactive {
         return Err(missing.map_or_else(
-            || Error::from_foreign("The question links no input.".into()),
+            || Error::from_foreign(messages::QUESTION_UNLINKED.text().into()),
             |link| missing_input_error(context, link),
         ));
     }

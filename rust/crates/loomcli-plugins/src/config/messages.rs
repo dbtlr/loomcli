@@ -1,16 +1,11 @@
 //! The sentences of the configuration plugin.
 
 use super::reading::{Clause, Position, ReaderFormat};
-use loomcli_core::{ContextualStyle, escape_control_characters, nowrap};
+use crate::wording::{nowrap_value, shown};
 use std::borrow::Cow;
 
 #[loomcli_core::messages(module = "config")]
 mod sentences {
-    /// A value a sentence repeats, escaped as a failure message quotes text.
-    fn shown(text: &str) -> String {
-        escape_control_characters(text)
-    }
-
     fn clause_text(clause: Clause) -> &'static str {
         match clause {
             Clause::DoesNotExist => "does not exist",
@@ -26,14 +21,7 @@ mod sentences {
     }
 
     fn unread_step(formats: &[&str]) -> String {
-        format!(
-            "Supply a {} file.",
-            formats
-                .iter()
-                .map(|format| shown(format))
-                .collect::<Vec<_>>()
-                .join(" or ")
-        )
+        format!("Supply a {} file.", shown(&formats.join(" or ")))
     }
 
     /// What the operator does about the file `--config` named.
@@ -69,21 +57,18 @@ mod sentences {
 
     /// Where a file stops parsing, or nothing when the parser named no place.
     fn where_at(at: Option<Position>) -> String {
-        at.map_or_else(String::new, |at| {
-            format!(" at line {}, column {}", at.line, at.column)
-        })
-    }
+        fn position(line: usize, column: usize) -> String {
+            format!(" at line {line}, column {column}")
+        }
 
-    /// A file escaped, marked up for the terminal, and kept whole when a lane wraps.
-    fn warned(file: &str, style: &ContextualStyle) -> String {
-        nowrap(&style.escape(&shown(file)))
+        at.map_or_else(String::new, |at| position(at.line, at.column))
     }
 
     /// The files a warning lists, in order.
-    fn warned_files(files: &[&str], style: &ContextualStyle) -> String {
+    fn warned_files(files: &[&str]) -> String {
         files
             .iter()
-            .map(|file| warned(file, style))
+            .map(|file| nowrap_value(file))
             .collect::<Vec<_>>()
             .join(", ")
     }
@@ -117,20 +102,16 @@ mod sentences {
             .collect();
         format!(
             "Options {} cannot be used together. Supply only one of them.",
-            quoted.join(" and ")
+            shown(&quoted.join(" and "))
         )
     }
 
     /// The warning of files that match the pattern after the one found.
-    pub(super) fn skipped_candidates(
-        skipped: &[&str],
-        found: &str,
-        style: &ContextualStyle,
-    ) -> String {
+    pub(super) fn skipped_candidates(skipped: &[&str], found: &str) -> String {
         format!(
             "Skipped {}: {} matches the same pattern first. Keep one of the files, and remove the others.",
-            warned_files(skipped, style),
-            warned(found, style)
+            warned_files(skipped),
+            nowrap_value(found)
         )
     }
 
@@ -140,12 +121,11 @@ mod sentences {
         clause: Clause,
         at: Option<Position>,
         formats: &[&str],
-        style: &ContextualStyle,
     ) -> String {
         let step = discovered_step(clause, formats).unwrap_or_default();
         format!(
             "Skipped {}: the file {}{}, so this run reads no configuration. {step}",
-            warned(file, style),
+            nowrap_value(file),
             clause_text(clause),
             where_at(at)
         )
@@ -213,10 +193,10 @@ mod sentences {
     }
 
     /// The notice that no file was found.
-    pub(super) fn no_file_notice(file: &str, app: &str, style: &ContextualStyle) -> String {
+    pub(super) fn no_file_notice(file: &str, app: &str) -> String {
         format!(
             "Found no configuration file. Create {} to configure {}.",
-            warned(file, style),
+            nowrap_value(file),
             shown(app)
         )
     }

@@ -1,8 +1,7 @@
 //! The sentences of the completion plugin.
 
 use super::ProfileFault;
-use crate::wording::shown_path;
-use loomcli_core::escape_control_characters;
+use crate::wording::{shown, shown_path};
 use std::path::Path;
 
 #[loomcli_core::messages(module = "completion")]
@@ -10,18 +9,16 @@ mod sentences {
     pub(super) const COMPLETER_FAILED: &str =
         "A completer failed, so completion offered no values.";
 
-    /// Every path, name, and answer a sentence repeats, escaped as a failure message quotes text.
-    fn shown(text: &str) -> String {
-        escape_control_characters(text)
-    }
-
     /// The clause and the correction of a profile failure.
     fn profile_fault(shell: &str, fault: &ProfileFault) -> String {
         let shell = shown(shell);
         let install = format!("Install {shell}, or name the shell you use.");
         match fault {
             ProfileFault::NotStarted => format!("{shell} could not start. {install}"),
-            ProfileFault::Exited(code) => format!("{shell} exited with code {code}. {install}"),
+            ProfileFault::Exited(code) => format!(
+                "{shell} exited with code {}. {install}",
+                shown(&code.to_string())
+            ),
             ProfileFault::Reported(answer) => format!(
                 "{shell} reported {}. Check that {shell} -NoProfile -Command $PROFILE prints the path of your profile.",
                 shown(answer)
@@ -212,6 +209,6 @@ mod sentences {
     /// The issue of a shell name `install` and `uninstall` do not accept, worded as the validators'
     /// one-of issue. The names are Loom's own.
     pub(super) fn shell_issue(shells: &[&str]) -> String {
-        format!("Expected one of: {}.", shells.join(", "))
+        format!("Expected one of: {}.", shown(&shells.join(", ")))
     }
 }

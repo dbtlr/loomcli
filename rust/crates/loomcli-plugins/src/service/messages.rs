@@ -6,6 +6,7 @@ use std::path::Path;
 
 #[loomcli_core::messages(module = "service")]
 mod sentences {
+    pub(super) const CALL_ENDED_ABNORMALLY: &str = "the call did not end normally";
     pub(super) const RAN_CALL: &str = "Ran {call}.";
 
     /// A build that is not distributed cannot install a service that would outlive it.

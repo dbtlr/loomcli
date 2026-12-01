@@ -778,6 +778,7 @@ dependencies = [
  "loomcli-derive",
  "loomcli-style",
  "loomcli-testing",
+ "loomcli-voice",
  "rustix",
  "serde",
  "serde_json",
@@ -792,6 +793,7 @@ version = "0.0.0"
 dependencies = [
  "loomcli-core",
  "loomcli-testing",
+ "loomcli-voice",
  "proc-macro2",
  "quote",
  "serde_json",
@@ -805,6 +807,7 @@ version = "0.0.0"
 dependencies = [
  "hyper",
  "hyper-util",
+ "loomcli-voice",
  "serde",
  "serde_json",
  "tokio",
@@ -825,6 +828,7 @@ dependencies = [
  "loomcli-prompts",
  "loomcli-testing",
  "loomcli-validators",
+ "loomcli-voice",
  "nix",
  "regex",
  "reqwest",
@@ -849,6 +853,7 @@ dependencies = [
  "loomcli-core",
  "loomcli-testing",
  "loomcli-validators",
+ "loomcli-voice",
  "regex",
  "serde",
  "serde_json",
@@ -859,6 +864,9 @@ dependencies = [
 [[package]]
 name = "loomcli-style"
 version = "0.0.0"
+dependencies = [
+ "loomcli-voice",
+]
 
 [[package]]
 name = "loomcli-testing"
@@ -866,6 +874,7 @@ version = "0.0.0"
 dependencies = [
  "loomcli-core",
  "loomcli-plugins",
+ "loomcli-voice",
  "serde",
  "serde_json",
  "tokio",
@@ -879,12 +888,21 @@ dependencies = [
  "jiff",
  "loomcli-core",
  "loomcli-testing",
+ "loomcli-voice",
  "regex",
  "rustix",
  "serde",
  "serde_json",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "loomcli-voice"
+version = "0.0.0"
+dependencies = [
+ "proc-macro2",
+ "syn 2.0.119",
 ]
 
 [[package]]

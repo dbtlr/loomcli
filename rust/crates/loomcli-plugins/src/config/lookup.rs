@@ -11,8 +11,8 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use loomcli_core::{
-    ContextualStyle, Host, InputError, InputIdentity, InputKind, InputProblem, InvokedBy, Issue,
-    LogFields, OptionGroupKind, Phrase,
+    Host, InputError, InputIdentity, InputKind, InputProblem, InvokedBy, Issue, LogFields,
+    OptionGroupKind, Phrase,
 };
 
 use super::document::Value;
@@ -82,7 +82,6 @@ pub(crate) struct Lookup<'a> {
     pub(crate) named: Option<&'a str>,
     /// Whether `--no-config` asked the run to read no file.
     pub(crate) ignored: bool,
-    pub(crate) style: &'a ContextualStyle,
 }
 
 /// A path resolved against a base and normalized lexically, as `node:path` resolves one: `.`
@@ -398,7 +397,6 @@ impl Lookup<'_> {
                     clause,
                     at,
                     &formats,
-                    self.style,
                 )));
                 Some(Outcome::Ended)
             }
@@ -426,7 +424,6 @@ impl Lookup<'_> {
             lines.push(Line::Warn(messages::skipped_candidates(
                 &names,
                 &found.shown,
-                self.style,
             )));
         }
         self.discovered(found, lines)
@@ -474,11 +471,7 @@ impl Lookup<'_> {
             }
         })?;
         let first = self.files_in(&step).into_iter().next()?;
-        Some(Line::Info(messages::no_file_notice(
-            &first.shown,
-            self.app,
-            self.style,
-        )))
+        Some(Line::Info(messages::no_file_notice(&first.shown, self.app)))
     }
 
     /// The one file a run reads, or `None` when it finds none it can use, with the lines the run

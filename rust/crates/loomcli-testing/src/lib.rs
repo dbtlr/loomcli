@@ -10,7 +10,6 @@ mod completer;
 mod contexts;
 mod hook_values;
 pub mod key;
-#[cfg(feature = "skills")]
 mod messages;
 mod mock;
 #[cfg(feature = "skills")]

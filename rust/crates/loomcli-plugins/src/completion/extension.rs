@@ -145,7 +145,9 @@ mod enabled {
         if bool::deserialize(deserializer)? {
             Ok(())
         } else {
-            Err(serde::de::Error::custom("Expected true."))
+            Err(serde::de::Error::custom(
+                crate::messages::EXPECTED_TRUE.text(),
+            ))
         }
     }
 }

@@ -913,7 +913,7 @@ fn validated_as<I, R, O: Clone + Send + Sync + 'static>(
 fn single<T>(mut values: Vec<T>) -> Result<T, Error> {
     values
         .pop()
-        .ok_or_else(|| Error::from_foreign("The select question answered no value.".into()))
+        .ok_or_else(|| Error::from_foreign(messages::SELECT_NO_VALUE.text().into()))
 }
 
 /// Asks for one of the choices, and returns its value. A linked question's choices hold `String`

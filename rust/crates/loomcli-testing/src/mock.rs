@@ -989,7 +989,7 @@ impl ChildProcess for MockChild {
                 Err(_) => None,
             };
             settled.unwrap_or_else(|| ChildExit::Unstarted {
-                error: Arc::new(io::Error::other("The mock's child ended without an exit.")),
+                error: Arc::new(io::Error::other(crate::messages::CHILD_WITHOUT_EXIT)),
             })
         })
     }

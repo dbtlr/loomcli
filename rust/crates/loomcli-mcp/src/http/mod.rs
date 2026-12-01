@@ -526,7 +526,7 @@ impl<S: ToolSource> Transport<S> {
                     tokio::select! {
                         biased;
                         () = shutdown.cancelled() => Err(Abort),
-                        answered = Arc::clone(&self).message(socket, &head.headers, classify(&text, &BODY_WORDING)) => answered,
+                        answered = Arc::clone(&self).handle_message(socket, &head.headers, classify(&text, &BODY_WORDING)) => answered,
                     }
                 }
             }
@@ -647,7 +647,7 @@ impl<S: ToolSource> Transport<S> {
     }
 
     /// Answers one message the body held.
-    async fn message(
+    async fn handle_message(
         self: Arc<Self>,
         socket: &Arc<SocketState>,
         headers: &HeaderMap,

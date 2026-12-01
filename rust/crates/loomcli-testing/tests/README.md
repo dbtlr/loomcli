@@ -17,7 +17,7 @@
 | `packages/testing/tests/environment-context.test.ts` | Ported in `loomcli-testing`'s `tests/hook_values.rs` (5): returns additions from supplied environment, observes warnings and logs, completes with no observer, reads a stated directory and environment, and uses sealed mock defaults for unstated facts (the Rust testing deviation). |
 | `packages/testing/tests/hook-values.test.ts` | Ported, all 12, in `loomcli-testing`'s `tests/hook_values.rs`: log event defaults, field overrides and an optional failure form, serialization through core, owned nested values and defect facts, destination defaults and independent environments, supplied streams and destinations, and progress defaults, overrides, and observation. A supplied destination log observes levels and bound fields through a built context. The log-line fixture also renders through the declared view. `LogDestination::warn` discards warnings by default and accepts a capture from the fixture builder. Progress builder cases use the existing core event and states. |
 | `packages/testing/tests/key.test.ts` | Ported in `loomcli-testing`'s `tests/key.rs`. |
-| `packages/testing/tests/message-voice.test.ts` | Not yet ported. The crate's sentences live in `src/messages.rs` under the message-module rule in `rust/AGENTS.md`; the voice test that reads them waits on LM-663. |
+| `packages/testing/tests/message-voice.test.ts` | Ported in [message_voice.rs](message_voice.rs). It checks test-harness text and pins where the harness relays a failure or Developer Diagnostic. |
 
 ## Skill assertions
 

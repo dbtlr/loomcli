@@ -58,6 +58,7 @@ pub(super) fn input_subject(subject: &InputSubject) -> String {
 }
 
 pub(super) fn issue_sentence(subject: &str, path: Option<&str>, issue: &str) -> String {
+    let subject = escape_control_characters(subject);
     format!("{subject}{}: {issue}", position(path))
 }
 

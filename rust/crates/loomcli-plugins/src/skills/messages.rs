@@ -28,7 +28,8 @@ mod sentences {
         format!(
             "{record} cannot be read, so {name} will not change the folders it lists. Remove it and the folders it lists, then run {name} skills {verb} again.",
             record = shown_path(record),
-            name = shown(name)
+            name = shown(name),
+            verb = shown(verb),
         )
     }
 
@@ -42,7 +43,8 @@ mod sentences {
         format!(
             "Installed {} for {target} in {}.",
             shown(name),
-            shown_path(folder)
+            shown_path(folder),
+            target = shown(target)
         )
     }
 
@@ -51,7 +53,8 @@ mod sentences {
         format!(
             "Installed {} for {target} in {}, replacing the copy that was there.",
             shown(name),
-            shown_path(folder)
+            shown_path(folder),
+            target = shown(target)
         )
     }
 
@@ -114,7 +117,8 @@ mod sentences {
         format!(
             "Updated {} for {target} in {}.",
             shown(name),
-            shown_path(folder)
+            shown_path(folder),
+            target = shown(target)
         )
     }
 

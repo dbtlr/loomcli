@@ -218,7 +218,7 @@ fn shapes() -> Command {
         )
         .option(
             "quoted-more",
-            one(json!({ "enum": ["i\u{85}j", "k\tl", "m\u{a0}n"] })),
+            one(json!({ "enum": ["i\u{85}j", "k\tl", "m\u{a0}n", "o\u{202e}p"] })),
         )
         .action(noop)
 }
@@ -391,7 +391,7 @@ async fn a_row_derives_its_accepted_values_from_a_closed_set_of_strings_at_every
         ),
         (
             "--quoted-more",
-            some("One of: \"i\\u0085j\", \"k\\tl\", \"m\u{a0}n\"."),
+            some("One of: \"i\\u0085j\", \"k\\tl\", \"m\u{a0}n\", o\u{202e}p."),
         ),
         ("--repeated", some("One of: a, b.")),
         ("--repeated-late", some("One of: b, a.")),

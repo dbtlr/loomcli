@@ -105,6 +105,7 @@ rustix = { workspace = true, features = ["fs"], optional = true }
 nix = { workspace = true, optional = true }
 
 [dev-dependencies]
+loomcli-voice = { workspace = true }
 conformance-harness = { workspace = true }
 futures-core = { workspace = true }
 # The completion tests read the printed scripts with the reference's regular expressions.

@@ -43,11 +43,13 @@ mod sentences {
 
     pub(super) fn unknown_fields(spelling: &str, unknown: &[&str], available: &[&str]) -> String {
         let fields = quoted(spelling);
-        let unknown = unknown
-            .iter()
-            .map(|name| quoted(name))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let unknown = escape_control_characters(
+            &unknown
+                .iter()
+                .map(|name| quoted(name))
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
         if available.is_empty() {
             return format!(
                 "Option {fields} names {unknown}, but the output holds no fields. Remove the option."

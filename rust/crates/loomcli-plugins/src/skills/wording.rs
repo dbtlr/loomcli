@@ -2,13 +2,14 @@ use std::path::Path;
 
 use crate::help::cells::labeled_aliases;
 use crate::wording::shown;
+use loomcli_core::escape_control_characters;
 
 pub(super) fn unknown_command_path(skill: Option<&str>, path: &[String]) -> (String, &'static str) {
     let names: Vec<_> = path
         .iter()
         .map(|name| serde_json::Value::String(name.clone()).to_string())
         .collect();
-    let path = shown(&format!("[{}]", names.join(", ")));
+    let path = escape_control_characters(&format!("[{}]", names.join(", ")));
     let sentence = skill.map_or_else(
         || format!("The path {path} names no Command."),
         |skill| {
@@ -66,7 +67,7 @@ pub(super) fn root_is_index(skill: Option<&str>, application: &str) -> (String, 
 
 pub(super) fn reference_aliases(aliases: &[String], heading: bool) -> Option<String> {
     let (label, names) = labeled_aliases(aliases, heading)?;
-    Some(format!("{}{}", label.text(), shown(&names)))
+    Some(format!("{}{}", shown(label.text()), shown(&names)))
 }
 
 pub(super) fn selected_skill_missing(folder: &Path, name: &str) -> (String, String) {
@@ -90,6 +91,6 @@ pub(super) fn directory_word(root: &Path) -> String {
     {
         shown(&root)
     } else {
-        shown(&format!("'{}'", root.replace('\'', r"'\''")))
+        escape_control_characters(&format!("'{}'", root.replace('\'', r"'\''")))
     }
 }
