@@ -21,6 +21,9 @@
     {"id":"textstat-manifest-short","app":"textstat","argv":["-M"]},
     {"id":"textstat-manifest-with-files","app":"textstat","argv":["one.txt","-M"],"fixtures":["one.txt"]},
     {"id":"textstat-manifest-held-fault","app":"textstat","argv":["--bogus","--manifest"]},
-    {"id":"textstat-manifest-no-color","app":"textstat","argv":["-M"],"env":{"NO_COLOR":"1"}}
+    {"id":"textstat-manifest-no-color","app":"textstat","argv":["-M"],"env":{"NO_COLOR":"1"}},
+    {"id":"textstat-help-completion-long","app":"textstat","argv":["completion","--help"]},
+    {"id":"textstat-help-completion-bash-short","app":"textstat","argv":["completion","bash","-h"]},
+    {"id":"textstat-manifest-completion","app":"textstat","argv":["completion","--manifest"]}
   ]
 }

@@ -73,6 +73,10 @@
     {"id":"jsonkit-help-with-format-flag","app":"jsonkit","argv":["--help","-o","json"]},
     {"id":"jsonkit-help-color-forced","app":"jsonkit","argv":["--help"],"env":{"FORCE_COLOR":"1"}},
     {"id":"jsonkit-help-color-forced-get","app":"jsonkit","argv":["get","--help"],"env":{"FORCE_COLOR":"3"}},
-    {"id":"jsonkit-help-no-color","app":"jsonkit","argv":["--help"],"env":{"NO_COLOR":"1"}}
+    {"id":"jsonkit-help-no-color","app":"jsonkit","argv":["--help"],"env":{"NO_COLOR":"1"}},
+    {"id":"jsonkit-help-held-layout-exclusive","app":"jsonkit","argv":["get","name","--compact","--indent","4","-f","doc.json","--help"],"fixtures":["doc.json"]},
+    {"id":"jsonkit-help-held-layout-indent-range","app":"jsonkit","argv":["select","-F","name","--indent","9","--help"]},
+    {"id":"jsonkit-help-held-layout-missing-value","app":"jsonkit","argv":["debug","--help","--indent"]},
+    {"id":"jsonkit-help-color-forced-layout-placeholder","app":"jsonkit","argv":["debug","--help"],"env":{"FORCE_COLOR":"1"},"note":"The layout set's placeholder, spaces, styled on a forced-color page."}
   ]
 }

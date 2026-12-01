@@ -25,6 +25,7 @@
     {"id":"jsonkit-manifest-root-no-color","app":"jsonkit","argv":["--manifest"],"env":{"NO_COLOR":"1"}},
     {"id":"jsonkit-manifest-root-color-forced","app":"jsonkit","argv":["--manifest"],"env":{"FORCE_COLOR":"1"}},
     {"id":"jsonkit-manifest-with-format-json","app":"jsonkit","argv":["get","--manifest","-o","json"]},
-    {"id":"jsonkit-manifest-unknown-command","app":"jsonkit","argv":["typo","--manifest"]}
+    {"id":"jsonkit-manifest-unknown-command","app":"jsonkit","argv":["typo","--manifest"]},
+    {"id":"jsonkit-manifest-held-layout-fault","app":"jsonkit","argv":["debug","--indent","9","--manifest"]}
   ]
 }

@@ -63,6 +63,9 @@
     {"id":"jsonkit-completion-protocol-path-through-option-first","app":"jsonkit","argv":["completion","__complete","--","-v",""]},
     {"id":"jsonkit-completion-protocol-path-through-option-value-first","app":"jsonkit","argv":["completion","__complete","--","-f","doc.json","s"]},
     {"id":"jsonkit-completion-protocol-unknown-command-words","app":"jsonkit","argv":["completion","__complete","--","typo",""]},
-    {"id":"jsonkit-completion-complete-without-separator","app":"jsonkit","argv":["completion","__complete","get"]}
+    {"id":"jsonkit-completion-complete-without-separator","app":"jsonkit","argv":["completion","__complete","get"]},
+    {"id":"jsonkit-completion-protocol-long-prefix-indent","app":"jsonkit","argv":["completion","__complete","--","get","--i"]},
+    {"id":"jsonkit-completion-protocol-option-value-indent","app":"jsonkit","argv":["completion","__complete","--","select","--indent",""]},
+    {"id":"jsonkit-completion-protocol-layout-exclusive-omits-indent","app":"jsonkit","argv":["completion","__complete","--","get","--compact","--"],"note":"An option exclusive of one already supplied is not offered."}
   ]
 }

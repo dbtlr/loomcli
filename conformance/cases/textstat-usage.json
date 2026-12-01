@@ -56,6 +56,14 @@
     {"id":"textstat-form-plain-word-negative-number","app":"textstat","argv":["-5"]},
     {"id":"textstat-form-hidden-timing-not-in-help","app":"textstat","argv":["--timing","--help"]},
     {"id":"textstat-form-files-with-space","app":"textstat","argv":["two words.txt"],"fixtures":["two words.txt"]},
-    {"id":"textstat-form-same-file-twice","app":"textstat","argv":["one.txt","one.txt"]}
+    {"id":"textstat-form-same-file-twice","app":"textstat","argv":["one.txt","one.txt"]},
+    {"id":"textstat-form-double-dash-hyphen-file","app":"textstat","argv":["--","-notes.txt"],"fixtures":["-notes.txt"]},
+    {"id":"textstat-form-double-dash-after-file","app":"textstat","argv":["one.txt","--","-notes.txt"],"fixtures":["one.txt","-notes.txt"]},
+    {"id":"textstat-form-double-dash-second-is-a-file","app":"textstat","argv":["--","-notes.txt","--"],"fixtures":["-notes.txt"],"note":"Only the first -- ends option parsing; a later one is a file path."},
+    {"id":"textstat-usage-hyphen-file-without-double-dash","app":"textstat","argv":["-notes.txt"],"fixtures":["-notes.txt"]},
+    {"id":"textstat-form-double-dash-completion-file","app":"textstat","argv":["--","completion"],"fixtures":["completion"]},
+    {"id":"textstat-form-file-then-completion-word","app":"textstat","argv":["one.txt","completion"],"fixtures":["one.txt","completion"],"note":"Once a word fills an argument, no later word routes."},
+    {"id":"textstat-usage-completion-bare","app":"textstat","argv":["completion"]},
+    {"id":"textstat-usage-completion-unknown-shell","app":"textstat","argv":["completion","tcsh"]}
   ]
 }

@@ -90,6 +90,16 @@
     {"id":"jsonkit-form-select-supplied-order","app":"jsonkit","argv":["select","-F","count","-F","name","-f","doc.json"],"fixtures":["doc.json"]},
     {"id":"jsonkit-form-case-sensitive-option","app":"jsonkit","argv":["get","name","-F","x","-f","doc.json"],"fixtures":["doc.json"]},
     {"id":"jsonkit-form-long-prefix-abbreviation","app":"jsonkit","argv":["get","name","--fi","doc.json"],"fixtures":["doc.json"]},
-    {"id":"jsonkit-form-env-ignored-option-value","app":"jsonkit","argv":["get","name","-f","doc.json"],"env":{"JSONKIT_FILE":"array.json"},"fixtures":["doc.json"]}
+    {"id":"jsonkit-form-env-ignored-option-value","app":"jsonkit","argv":["get","name","-f","doc.json"],"env":{"JSONKIT_FILE":"array.json"},"fixtures":["doc.json"]},
+    {"id":"jsonkit-usage-layout-exclusive","app":"jsonkit","argv":["get","name","--compact","--indent","4","-f","doc.json"],"fixtures":["doc.json"]},
+    {"id":"jsonkit-usage-layout-exclusive-default-spelled","app":"jsonkit","argv":["get","name","--compact","--indent","2","-f","doc.json"],"fixtures":["doc.json"],"note":"Spelling the default value still supplies the option."},
+    {"id":"jsonkit-usage-layout-exclusive-fetch","app":"jsonkit","argv":["fetch","name","--indent","4","--compact","-f","doc.json"],"fixtures":["doc.json"]},
+    {"id":"jsonkit-usage-layout-indent-above-range","app":"jsonkit","argv":["get","name","--indent","9","-f","doc.json"],"fixtures":["doc.json"]},
+    {"id":"jsonkit-usage-layout-indent-negative","app":"jsonkit","argv":["get","name","--indent=-1","-f","doc.json"],"fixtures":["doc.json"]},
+    {"id":"jsonkit-usage-layout-indent-not-a-number","app":"jsonkit","argv":["select","-F","name","--indent","two","-f","doc.json"],"fixtures":["doc.json"]},
+    {"id":"jsonkit-usage-layout-indent-fraction","app":"jsonkit","argv":["debug","--indent","1.5","-f","doc.json"],"fixtures":["doc.json"]},
+    {"id":"jsonkit-usage-layout-indent-missing-value","app":"jsonkit","argv":["get","name","-f","doc.json","--indent"],"fixtures":["doc.json"]},
+    {"id":"jsonkit-usage-layout-compact-value","app":"jsonkit","argv":["get","name","--compact=true","-f","doc.json"],"fixtures":["doc.json"]},
+    {"id":"jsonkit-usage-layout-not-on-keys","app":"jsonkit","argv":["keys","--compact","-f","doc.json"],"fixtures":["doc.json"],"note":"Only the Commands that print a JSON value apply the layout set."}
   ]
 }

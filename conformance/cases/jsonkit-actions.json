@@ -89,6 +89,16 @@
     {"id":"jsonkit-root-summary-stdin-true","app":"jsonkit","argv":[],"stdin":"true"},
     {"id":"jsonkit-root-summary-stdin-null","app":"jsonkit","argv":[],"stdin":"null"},
     {"id":"jsonkit-root-summary-stdin-one-item-array","app":"jsonkit","argv":[],"stdin":"[1]"},
-    {"id":"jsonkit-get-file-equals-hyphen-name","app":"jsonkit","argv":["get","name","-f=-nope.json"]}
+    {"id":"jsonkit-get-file-equals-hyphen-name","app":"jsonkit","argv":["get","name","-f=-nope.json"]},
+    {"id":"jsonkit-get-layout-compact","app":"jsonkit","argv":["get","user","--compact","-f","doc.json"],"fixtures":["doc.json"]},
+    {"id":"jsonkit-get-layout-compact-scalar","app":"jsonkit","argv":["get","name","--compact","-f","doc.json"],"fixtures":["doc.json"]},
+    {"id":"jsonkit-get-layout-indent-four","app":"jsonkit","argv":["get","user","--indent","4","-f","doc.json"],"fixtures":["doc.json"]},
+    {"id":"jsonkit-get-layout-indent-zero","app":"jsonkit","argv":["get","user","--indent","0","-f","doc.json"],"fixtures":["doc.json"],"note":"An indent of 0 prints one line, as JSON.stringify does."},
+    {"id":"jsonkit-get-layout-indent-eight-equals","app":"jsonkit","argv":["get","items","--indent=8","-f","doc.json"],"fixtures":["doc.json"]},
+    {"id":"jsonkit-fetch-layout-indent","app":"jsonkit","argv":["fetch","tags","--indent","4","-f","doc.json"],"fixtures":["doc.json"]},
+    {"id":"jsonkit-select-layout-compact","app":"jsonkit","argv":["select","-F","name","-F","tags","--compact","-f","doc.json"],"fixtures":["doc.json"]},
+    {"id":"jsonkit-debug-layout-indent-zero-stdin","app":"jsonkit","argv":["debug","--indent","0"],"stdin":"{\"a\": [1, {\"b\": 2}]}\n"},
+    {"id":"jsonkit-verbose-v-log-line-with-layout","app":"jsonkit","argv":["-v","get","user","--compact","-f","doc.json"],"fixtures":["doc.json"],"note":"The read line is a log event with the file as a field, shown at -v."},
+    {"id":"jsonkit-verbose-v-log-line-color","app":"jsonkit","argv":["-v","get","name","-f","doc.json"],"env":{"FORCE_COLOR":"1"},"fixtures":["doc.json"]}
   ]
 }
