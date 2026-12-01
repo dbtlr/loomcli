@@ -239,7 +239,7 @@ pub fn logging_application(settings: impl Into<AnyPlugin>) -> App {
             let label = ctx.argument::<Option<String>>("label")?.unwrap();
             for number in 1..=count {
                 ctx.log.info(
-                    &format!("{label}{number}"),
+                    format!("{label}{number}"),
                     loomcli_core::LogFields::new().field("payload", "x".repeat(size)),
                 );
             }

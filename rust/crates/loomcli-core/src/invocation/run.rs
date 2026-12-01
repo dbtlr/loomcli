@@ -21,10 +21,11 @@ use crate::diagnostics::developer::{
 };
 use crate::diagnostics::{DiagnosticParts, rules};
 use crate::failures::form::{FormScene, failure_form};
-use crate::failures::messages::{
-    core_text, foreign_failure, generic_defect_text, is_author_fault, quoted, reason_of, to_failure,
-};
 use crate::failures::translators::translated;
+use crate::failures::wording::{
+    core_text, display_message, foreign_failure, generic_defect_text, is_author_fault, quoted,
+    reason_of, rendered_core_text, to_failure,
+};
 use crate::failures::{
     Error, ExitCode, Failure, FailureExitCode, FailureFacts, FailureForm, FailureViewContext,
     InputError, InternalError, WorkingDirectoryError,
@@ -54,6 +55,7 @@ use crate::style::{
     background_before_query, capabilities, effective_columns,
 };
 use crate::support::BoxFuture;
+use crate::{MessageText, localization::Localizer};
 
 use super::chain::{ChainRun, run_chain};
 use super::lower::{NamedCall, lower_invocation};
@@ -269,7 +271,7 @@ pub(crate) fn entry_inside_runtime(application: &str) -> crate::failures::Declar
         rules::ENTRY_POINT,
         DiagnosticParts::new(format!(
             "Application {} called main inside a tokio runtime.",
-            crate::failures::messages::quoted(application)
+            crate::failures::wording::quoted(application)
         ))
         .finding(crate::diagnostics::Finding::new("main", vec![]).path(vec![]))
         .correction("Await main_async() from an async main, such as one under #[tokio::main], or call main() from a main that starts no runtime."),
@@ -626,15 +628,28 @@ async fn execute(
     } else {
         &application.overrides
     };
-    let output = Arc::new(Output::new(
-        Arc::clone(&host),
-        signal.clone(),
-        policy,
-        palette,
-        ViewRegistry::new(overrides),
-        progress,
-        plain,
-    ));
+    let language = crate::host::locale::language(&host.locale);
+    let localizer = Localizer::new(
+        application
+            .plugins
+            .iter()
+            .filter_map(|plugin| plugin.phrasebooks.get(language))
+            .flatten()
+            .cloned()
+            .collect(),
+    );
+    let output = Arc::new(
+        Output::new(
+            Arc::clone(&host),
+            signal.clone(),
+            policy,
+            palette,
+            ViewRegistry::new(overrides),
+            progress,
+            plain,
+        )
+        .with_localizer(localizer),
+    );
     entered.attach(&output);
     let log = match graph_source.caller() {
         Some(scope) => RunLog::nested(application, &output, &scope.log),
@@ -1274,8 +1289,11 @@ async fn report(
         scene.state.log.failure(failure, form(scene, failure, &[]));
     }
     let hinted = collect_hints(scene, reached, failure);
-    let hints: &[String] = hinted.as_ref().map_or(&[], Vec::as_slice);
-    let form = form(scene, failure, hints);
+    let english_hints = hinted.as_deref().map_or_else(
+        |_| Vec::new(),
+        |hints| render_hints(hints, &Localizer::ENGLISH),
+    );
+    let form = form(scene, failure, &english_hints);
     let (broken, plain) = match &hinted {
         Ok(hints) => report_own(scene, reached, failure, hints, &form, reports).await,
         Err(_) => report_unhinted(scene, failure, reports).await,
@@ -1294,6 +1312,13 @@ async fn report(
     (broken, form)
 }
 
+fn render_hints(hints: &[MessageText], localizer: &Localizer) -> Vec<String> {
+    hints
+        .iter()
+        .map(|hint| hint.render(localizer).into_owned())
+        .collect()
+}
+
 /// Every installed plugin's hints for one failure, in installation order, once graph build has
 /// finished. Each hook receives the failure and its context alone, so hints accumulate and no hook
 /// sees another's. A hook that fails ends the hooks: no later hook runs, and no hook's hints reach
@@ -1302,7 +1327,7 @@ fn collect_hints(
     scene: &Scene<'_>,
     reached: &Reached,
     failure: &dyn Failure,
-) -> Result<Vec<String>, Error> {
+) -> Result<Vec<MessageText>, Error> {
     let Some(graph) = &reached.graph else {
         return Ok(Vec::new());
     };
@@ -1381,7 +1406,7 @@ async fn report_own(
     scene: &Scene<'_>,
     reached: &Reached,
     failure: &dyn Failure,
-    hints: &[String],
+    hints: &[MessageText],
     form: &FailureForm,
     reports: &mut Reports,
 ) -> (bool, String) {
@@ -1410,7 +1435,7 @@ async fn report_own(
 async fn encode_report(
     scene: &Scene<'_>,
     failure: &dyn Failure,
-    hints: &[String],
+    hints: &[MessageText],
     (identity, encoding): (&str, &crate::failures::FailureEncoding),
     form: &FailureForm,
     reports: &mut Reports,
@@ -1424,7 +1449,8 @@ async fn encode_report(
         let _ = output.write_incomplete().await;
     }
     if let Some(fault) = diagnosed {
-        write_diagnostic(scene, fault, hints, reports).await;
+        let english = render_hints(hints, &Localizer::ENGLISH);
+        write_diagnostic(scene, fault, &english, reports).await;
     }
     match answer {
         Ok(text) => {
@@ -1475,19 +1501,21 @@ async fn render_failure(
     scene: &Scene<'_>,
     reached: &Reached,
     failure: &dyn Failure,
-    hints: &[String],
+    hints: &[MessageText],
     reports: &mut Reports,
 ) -> (bool, String) {
     let output = scene.output();
     if let Some(fault) = AuthorFault::of(failure).filter(|_| reports.development) {
-        write_diagnostic(scene, fault, hints, reports).await;
+        let english = render_hints(hints, &Localizer::ENGLISH);
+        write_diagnostic(scene, fault, &english, reports).await;
         return (false, String::new());
     }
     let context = FailureViewContext {
+        message: display_message(failure, &output.localizer),
         view_context: output.context(Stream::Stderr),
         application: scene.name().to_owned(),
         path: output.route(),
-        hints: hints.to_vec(),
+        hints: render_hints(hints, &output.localizer),
         invoked_by: scene.invoked_by,
         view: reached.selection().view,
         media_type: reached.selection().media_type,
@@ -1499,7 +1527,7 @@ async fn render_failure(
         .and_then(|view| view(failure, &context));
     match rendered {
         None => {
-            let text = core_text(failure, scene.name(), hints);
+            let text = rendered_core_text(failure, scene.name(), &context.message, &context.hints);
             let repeated =
                 is_author_fault(failure) && std::mem::replace(&mut reports.generic, true);
             if !repeated {

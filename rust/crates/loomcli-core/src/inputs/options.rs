@@ -820,7 +820,12 @@ impl OptionDecl {
                 .find(|list| !list.names(facts).is_empty())
         {
             let setter = list.setter();
-            return Some((setter, messages::aliases_beside_short_only(setter)));
+            return Some((
+                setter,
+                messages::aliases_beside_short_only(setter)
+                    .text()
+                    .to_owned(),
+            ));
         }
         if !global && let Some(mark) = self.marks().first() {
             return Some((

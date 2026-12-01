@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::failures::{Error, Failure, FailureClass, FailureKey, FailureView, FailureViewContext};
 use crate::marks::Background;
 use crate::style::{ContextualStyle, Glyph, Renderer};
+use crate::{Phrase, localization::Localizer};
 
 use super::{RowSource, messages};
 
@@ -22,6 +23,7 @@ pub struct ViewContext {
     pub style: ContextualStyle,
     /// The destination's capabilities and palette, which the operations below measure under.
     pub(crate) renderer: Renderer,
+    pub(crate) localizer: Localizer,
 }
 
 impl ViewContext {
@@ -31,13 +33,21 @@ impl ViewContext {
         columns: Option<u16>,
         style: ContextualStyle,
         renderer: Renderer,
+        localizer: Localizer,
     ) -> Self {
         Self {
             background,
             columns,
             style,
             renderer,
+            localizer,
         }
+    }
+
+    /// Renders a phrase in this run's language, falling back to its English text.
+    #[must_use]
+    pub fn localize(&self, phrase: &Phrase) -> String {
+        self.localizer.localize(phrase)
     }
 
     /// Expands tabs to the next tab stop, a multiple of eight counted from each line's start.
@@ -707,10 +717,14 @@ pub struct IncompleteResult {
 
 static INCOMPLETE: std::sync::LazyLock<DeclaredView<IncompleteResult>> =
     std::sync::LazyLock::new(|| {
-        View::new(|facts: &IncompleteResult, _: &ViewContext| {
+        View::new(|facts: &IncompleteResult, context: &ViewContext| {
             format!(
                 "{}\n",
-                messages::incomplete_output(&facts.path, facts.yielded, facts.written)
+                context.localize(&messages::incomplete_output(
+                    &facts.path,
+                    facts.yielded,
+                    facts.written
+                ))
             )
         })
         .declare(&format!("{CORE}/results/incomplete"))

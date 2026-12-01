@@ -153,21 +153,23 @@ fn sentence_members<'a>(
 }
 
 /// The reports of every broken group, each its default text's line and its problem.
-pub(crate) fn group_reports(context: &GroupContext<'_>) -> Vec<(Vec<String>, InputProblem)> {
+pub(crate) fn group_reports(
+    context: &GroupContext<'_>,
+) -> Vec<(Vec<crate::MessageText>, InputProblem)> {
     context
         .groups
         .iter()
         .filter_map(|group| {
             let kind = group.kind();
             let described = sentence_members(group, context)?;
-            let members: Vec<(String, Option<&str>)> = described
+            let members: super::GroupMembers = described
                 .into_iter()
                 .map(|name| {
                     let label = context
                         .labels
                         .iter()
                         .find(|(known, _)| known == name)
-                        .map(|(_, label)| label.as_str());
+                        .map(|(_, label)| label.clone());
                     ((context.spelling)(name), label)
                 })
                 .collect();
@@ -179,7 +181,7 @@ pub(crate) fn group_reports(context: &GroupContext<'_>) -> Vec<(Vec<String>, Inp
                 .map(|(_, spelling)| spelling.clone())
                 .collect();
             Some((
-                vec![messages::group_sentence(kind, &members)],
+                vec![messages::group_sentence(kind, &members).into()],
                 InputProblem::Group {
                     reason: kind,
                     inputs: group

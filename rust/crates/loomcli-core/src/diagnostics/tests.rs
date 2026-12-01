@@ -10,7 +10,7 @@ use super::defect::SourceAccess;
 use super::developer::{AuthorFault, DeveloperScene, developer_plain_text, developer_text};
 use super::rules;
 use super::{DiagnosticParts, Finding, Literal};
-use crate::failures::messages::foreign_failure;
+use crate::failures::wording::foreign_failure;
 use crate::style::{Capabilities, Palette, Renderer, style};
 use crate::{DeclarationError, Error, FailureFacts, InternalError};
 
@@ -53,9 +53,9 @@ fn every_rule_core_declares_has_one_declaration_a_one_line_headline_and_an_expla
 }
 
 #[test]
-fn the_registry_holds_fifty_two_shared_rules_and_eight_rust_rules() {
-    assert_eq!(rules::ALL.len(), 60);
-    let ports: Vec<&str> = rules::ALL[52..]
+fn the_registry_holds_fifty_three_shared_rules_and_eight_rust_rules() {
+    assert_eq!(rules::ALL.len(), 61);
+    let ports: Vec<&str> = rules::ALL[53..]
         .iter()
         .map(|rule| rule.identity())
         .collect();
@@ -149,12 +149,11 @@ fn shared_rules_keep_their_pinned_headlines_and_explanations() {
             "A configuration source answers with a record that maps each option core requested to { value, label }, where the value has the raw type the option takes and the label is one line of prose, and an answer may add a directory, the absolute path of the folder holding the file the value came from. Core fills no option from any other answer.",
         ),
     ];
-    let mut missing = Vec::new();
     for (identity, headline, explanation) in &reference {
-        let Some(rule) = rules::ALL.iter().find(|rule| rule.identity() == identity) else {
-            missing.push(identity.as_str());
-            continue;
-        };
+        let rule = rules::ALL
+            .iter()
+            .find(|rule| rule.identity() == identity)
+            .unwrap_or_else(|| panic!("missing rule {identity}"));
         assert_eq!(rule.headline(), headline, "{identity}");
         let expected = adapted
             .iter()
@@ -163,7 +162,6 @@ fn shared_rules_keep_their_pinned_headlines_and_explanations() {
             .map_or(explanation.as_str(), |(_, text)| *text);
         assert_eq!(rule.explanation(), expected, "{identity}");
     }
-    assert_eq!(missing, ["@loomcli/core/phrasebook-language",]);
     let shared: BTreeSet<&str> = reference
         .iter()
         .map(|(identity, _, _)| identity.as_str())

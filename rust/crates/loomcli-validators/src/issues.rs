@@ -2,7 +2,7 @@
 
 use std::marker::PhantomData;
 
-use loomcli_core::Issue;
+use loomcli_core::{Issue, MessageText};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -16,7 +16,7 @@ use crate::fault;
 /// other issue.
 pub struct IssueCode<P> {
     code: &'static str,
-    message: fn(&P) -> String,
+    message: fn(&P) -> MessageText,
     check: Option<fn(&P) -> bool>,
     _params: PhantomData<fn() -> P>,
 }
@@ -110,7 +110,7 @@ fn plain_numbers(value: serde_json::Value) -> serde_json::Value {
 
 /// Declares an issue code. A code outside the rule-identity grammar panics, a compile error in a
 /// constant.
-pub const fn issue_code<P>(code: &'static str, message: fn(&P) -> String) -> IssueCode<P> {
+pub const fn issue_code<P>(code: &'static str, message: fn(&P) -> MessageText) -> IssueCode<P> {
     assert!(
         loomcli_core::is_rule_identity(code),
         "An issue code follows the rule-identity grammar."

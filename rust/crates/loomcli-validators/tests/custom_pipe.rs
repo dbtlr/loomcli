@@ -55,7 +55,7 @@ fn an_issue_with_a_code_and_parameters_passes_through_unchanged() {
         word: String,
     }
     let shout: IssueCode<Word> = issue_code("@acme/checks/shout", |params| {
-        format!("Expected {} in capitals.", params.word)
+        format!("Expected {} in capitals.", params.word).into()
     });
     let issue = shout.issue(Word {
         word: "NAME".into(),
@@ -127,7 +127,7 @@ struct Bounds {
 }
 
 const RANGE: IssueCode<Bounds> = issue_code("@acme/checks/range", |params| {
-    format!("Expected from {} to {}.", params.min, params.max)
+    format!("Expected from {} to {}.", params.min, params.max).into()
 });
 
 #[test]

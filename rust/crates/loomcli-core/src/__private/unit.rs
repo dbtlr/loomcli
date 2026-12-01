@@ -158,7 +158,7 @@ pub fn log_event() -> crate::LogEvent {
 
 /// Replaces the event's fields with the test's copied log fields.
 pub fn set_log_fields(event: &mut crate::LogEvent, fields: crate::LogFields) {
-    event.fields = fields.0;
+    event.fields = fields.rendered(&crate::localization::Localizer::ENGLISH);
 }
 
 /// Adds defect facts the test stated to an event.
@@ -571,6 +571,7 @@ pub fn view_context(
     columns: Option<u16>,
     background: Option<Background>,
     color: bool,
+    localize: Option<super::Localize>,
 ) -> ViewContext {
     let capabilities = if color {
         loomcli_style::Capabilities {
@@ -587,5 +588,9 @@ pub fn view_context(
         columns,
         crate::style::style(),
         loomcli_style::Renderer::new(capabilities, Palette::new()),
+        localize.map_or(
+            crate::localization::Localizer::ENGLISH,
+            crate::localization::Localizer::Function,
+        ),
     )
 }

@@ -9,7 +9,7 @@ use crate::commands::declaration::{
 };
 use crate::diagnostics::{DiagnosticParts, DiagnosticRule, rules};
 use crate::failures::DeclarationError;
-use crate::failures::messages::quoted;
+use crate::failures::wording::quoted;
 use crate::host::Host;
 use crate::plugins::plugin::plugin_option_site;
 
@@ -258,10 +258,12 @@ pub(crate) fn reported(issues: Vec<Issue>) -> Vec<Issue> {
 
 /// One line per issue under the input's subject. A path segment may hold text the operator typed,
 /// so the line escapes the path.
-pub(crate) fn messages(subject: &str, issues: &[Issue]) -> Vec<String> {
+pub(crate) fn messages(subject: &super::InputSubject, issues: &[Issue]) -> Vec<crate::MessageText> {
     issues
         .iter()
-        .map(|issue| messages::issue_line(subject, issue_path(issue).as_deref(), &issue.message))
+        .map(|issue| {
+            messages::issue_line(subject, issue_path(issue).as_deref(), issue.text()).into()
+        })
         .collect()
 }
 
@@ -396,7 +398,9 @@ fn declared_fault(
 ) -> DeclarationError {
     let subject = input.subject();
     let mut lines = vec![format!("{subject} has an invalid {}.", fault.noun)];
-    lines.extend(messages(&subject, &reported(issues)));
+    lines.extend(reported(issues).iter().map(|issue| {
+        super::wording::issue_sentence(&subject, issue_path(issue).as_deref(), &issue.message)
+    }));
     DeclarationError::new(
         fault.rule,
         DiagnosticParts::new(lines.join("\n"))

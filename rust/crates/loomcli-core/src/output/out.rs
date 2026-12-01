@@ -4,6 +4,7 @@ use std::future::Future;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use crate::MessageText;
 use crate::failures::{Error, FatalError};
 
 use super::emit::{Channel, Lane, Output, Stream};
@@ -11,17 +12,20 @@ use super::region::{EndState, Region, RegionOptions};
 use super::results::{RowSource, RowsResult, ValueResult};
 use super::{NoResult, Render, StreamedMessage, View, WholeView};
 
-/// A borrowed text message with an optional whole view over its text.
+/// A text message with an optional whole view over its text.
 #[must_use]
 pub struct Message<'a> {
-    pub(super) text: &'a str,
+    pub(super) text: MessageText,
     pub(super) look: Option<(Option<&'a str>, &'a View<str>)>,
 }
 
 impl<'a> Message<'a> {
     /// A message drawn by its method's lane view.
-    pub fn new(text: &'a str) -> Self {
-        Self { text, look: None }
+    pub fn new(text: impl Into<MessageText>) -> Self {
+        Self {
+            text: text.into(),
+            look: None,
+        }
     }
 
     /// Draws this message with the supplied view. A declared view resolves through the registry.
@@ -31,9 +35,9 @@ impl<'a> Message<'a> {
     }
 }
 
-impl<'a, T: AsRef<str> + ?Sized> From<&'a T> for Message<'a> {
-    fn from(text: &'a T) -> Self {
-        Self::new(text.as_ref())
+impl<T: Into<MessageText>> From<T> for Message<'_> {
+    fn from(text: T) -> Self {
+        Self::new(text)
     }
 }
 
@@ -49,7 +53,7 @@ impl<'a, T: AsRef<str> + ?Sized> From<&'a T> for Message<'a> {
 /// ```
 #[non_exhaustive]
 pub enum MessageArguments<'a> {
-    /// Borrowed text with an optional whole view.
+    /// Text with an optional whole view.
     Whole(Message<'a>),
     /// The lane's text supplied as it arrives.
     Streamed(StreamedMessage),
@@ -314,7 +318,7 @@ impl<R> Out<R> {
 
     /// The `FatalError` with `message`, for the action to return: `return Err(out.fatal(...))`.
     /// It writes nothing itself; the failure path prints its message once.
-    pub fn fatal(&self, message: impl Into<String>) -> Error {
+    pub fn fatal(&self, message: impl Into<MessageText>) -> Error {
         FatalError::new(message).into()
     }
 }

@@ -10,7 +10,7 @@ use crate::commands::declaration::{
 };
 use crate::diagnostics::{DiagnosticParts, Finding, rules};
 use crate::failures::DeclarationError;
-use crate::failures::messages::{command_sentence, command_subject, quoted};
+use crate::failures::wording::{command_sentence, command_subject, quoted};
 use crate::host::Env;
 use crate::inputs::table::{self, ScopeOption, check_option_config, check_option_name};
 use crate::inputs::{ArgumentDecl, InputProblem, OptionDecl, SuppliedValue};
@@ -344,13 +344,23 @@ impl AttachedViews {
 }
 
 /// The hint lines an `on_failure` hook adds.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Hints(pub(crate) Vec<String>);
+#[derive(Clone, Debug, Default)]
+pub struct Hints(pub(crate) Vec<crate::MessageText>);
 
-/// What an `on_failure` hook returns: `()`, `Option<String>`, `String`, `Vec<String>`, or
-/// [`Hints`] for its hint lines, or a `Result` of one of them whose `Err` is the hook's failure.
-/// A hook that fails ends the hooks for that failure: core writes the failure's default text
-/// through the plain fallback path and reports the hook's failure as a `foreign-throw` defect.
+impl PartialEq for Hints {
+    fn eq(&self, other: &Self) -> bool {
+        self.0
+            .iter()
+            .map(crate::MessageText::english)
+            .eq(other.0.iter().map(crate::MessageText::english))
+    }
+}
+
+impl Eq for Hints {}
+
+/// What an `on_failure` hook returns: text or phrases, nothing, or a `Result` whose `Err` is the
+/// hook's failure. A failing hook ends the hooks for that failure. Core writes the failure's default
+/// text through the plain fallback path and reports the hook's failure as a defect.
 pub trait IntoHints {
     /// The hint lines, or the hook's failure.
     fn into_hints(self) -> Result<Hints, crate::Error>;
@@ -370,19 +380,23 @@ impl IntoHints for () {
 
 impl IntoHints for Option<String> {
     fn into_hints(self) -> Result<Hints, crate::Error> {
-        Ok(Hints(self.into_iter().collect()))
+        self.into_iter().collect::<Vec<_>>().into_hints()
     }
 }
 
-impl IntoHints for String {
+impl<T: Into<crate::MessageText>> IntoHints for T {
     fn into_hints(self) -> Result<Hints, crate::Error> {
-        Ok(Hints(vec![self]))
+        Ok(Hints(self.into().into_lines()))
     }
 }
 
-impl IntoHints for Vec<String> {
+impl<T: Into<crate::MessageText>> IntoHints for Vec<T> {
     fn into_hints(self) -> Result<Hints, crate::Error> {
-        Ok(Hints(self))
+        Ok(Hints(
+            self.into_iter()
+                .flat_map(|line| line.into().into_lines())
+                .collect(),
+        ))
     }
 }
 

@@ -23,10 +23,11 @@
 use std::any::Any;
 use std::sync::Arc;
 
-use crate::Failure;
 use crate::diagnostics::text::{Anatomy, Fallback, Layout, diagnostic_text};
 use crate::diagnostics::{DiagnosticParts, DiagnosticRule, Finding, rules};
 use crate::inputs::InputProblem;
+use crate::localization::{Localizer, join};
+use crate::{Failure, MessageText};
 
 use super::messages;
 use super::{Error, FailureClass, FailureExitCode};
@@ -37,23 +38,27 @@ use super::{Error, FailureClass, FailureExitCode};
 #[derive(Debug)]
 pub struct LoomError {
     pub(super) message: String,
+    pub(super) lines: Vec<MessageText>,
     pub(super) cause: Option<Box<Error>>,
 }
 
 impl LoomError {
     /// The base of a failure with this message.
-    pub fn new(message: impl Into<String>) -> Self {
+    pub fn new(message: impl Into<MessageText>) -> Self {
+        let lines = message.into().into_lines();
+        let message = join(&lines, &Localizer::ENGLISH);
         Self {
-            message: message.into(),
+            message,
+            lines,
             cause: None,
         }
     }
 
     /// The base of a failure with this message that replaced `cause`.
-    pub fn with_cause(message: impl Into<String>, cause: impl Into<Error>) -> Self {
+    pub fn with_cause(message: impl Into<MessageText>, cause: impl Into<Error>) -> Self {
         Self {
-            message: message.into(),
             cause: Some(Box::new(cause.into())),
+            ..Self::new(message)
         }
     }
 }
@@ -93,14 +98,14 @@ pub struct UsageError {
 
 impl UsageError {
     /// The base of a usage failure with this message.
-    pub fn new(message: impl Into<String>) -> Self {
+    pub fn new(message: impl Into<MessageText>) -> Self {
         Self {
             base: LoomError::new(message),
         }
     }
 
     /// The base of a usage failure with this message that replaced `cause`.
-    pub fn with_cause(message: impl Into<String>, cause: impl Into<Error>) -> Self {
+    pub fn with_cause(message: impl Into<MessageText>, cause: impl Into<Error>) -> Self {
         Self {
             base: LoomError::with_cause(message, cause),
         }
@@ -118,14 +123,14 @@ pub struct FatalError {
 impl FatalError {
     /// A fatal failure with this message, which core's default view writes as authored marked
     /// text.
-    pub fn new(message: impl Into<String>) -> Self {
+    pub fn new(message: impl Into<MessageText>) -> Self {
         Self {
             base: LoomError::new(message),
         }
     }
 
     /// A fatal failure with this message that replaced `cause`.
-    pub fn with_cause(message: impl Into<String>, cause: impl Into<Error>) -> Self {
+    pub fn with_cause(message: impl Into<MessageText>, cause: impl Into<Error>) -> Self {
         Self {
             base: LoomError::with_cause(message, cause),
         }
@@ -170,12 +175,12 @@ pub struct InputError {
 
 impl InputError {
     /// An input failure with its sentence and problems.
-    pub fn new(message: impl Into<String>, problems: Vec<InputProblem>) -> Self {
+    pub fn new(message: impl Into<MessageText>, problems: Vec<InputProblem>) -> Self {
         Self::with_problems(message, Arc::new(problems))
     }
 
     pub(crate) fn with_problems(
-        message: impl Into<String>,
+        message: impl Into<MessageText>,
         problems: Arc<Vec<InputProblem>>,
     ) -> Self {
         Self {
@@ -550,7 +555,13 @@ impl MisplacedOptionError {
     pub fn new(spelling: impl Into<String>, commands: Vec<Vec<String>>) -> Self {
         let spelling = spelling.into();
         Self {
-            base: UsageError::new(messages::misplaced_option(&spelling, &commands)),
+            base: UsageError::new(messages::misplaced_option(
+                &spelling,
+                &commands
+                    .iter()
+                    .map(|path| path.join(" "))
+                    .collect::<Vec<_>>(),
+            )),
             spelling,
             commands,
         }
@@ -736,10 +747,11 @@ impl InternalError {
     }
 
     /// A defect with a message alone, wrapping `cause`. Its diagnostic's banner reads `DEFECT`.
-    pub fn message_only(message: impl Into<String>, cause: impl Into<Error>) -> Self {
+    pub fn message_only(message: impl Into<MessageText>, cause: impl Into<Error>) -> Self {
         let message = message.into();
         let base = LoomError::with_cause(message.clone(), cause);
-        Self::from_parts(base, None, DiagnosticParts::new(message))
+        let parts = DiagnosticParts::new(base.message.clone());
+        Self::from_parts(base, None, parts)
     }
 
     fn from_parts(base: LoomError, rule: Option<DiagnosticRule>, parts: DiagnosticParts) -> Self {
@@ -812,7 +824,7 @@ impl ResultError {
         Self {
             base: InternalError::without_cause(
                 rules::RESULT_CONTRACT,
-                DiagnosticParts::new(sentence),
+                DiagnosticParts::new(sentence.text()),
             ),
             kind,
             path,

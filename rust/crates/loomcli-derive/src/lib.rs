@@ -5,6 +5,7 @@
 
 mod failure;
 mod inputs;
+mod messages;
 #[cfg(test)]
 mod tests;
 
@@ -284,6 +285,31 @@ pub fn derive_inputs(input: TokenStream) -> TokenStream {
 pub fn derive_failure(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);
     failure::expand(&input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Turns the visible sentences in an inline module into phrase constructors and a phrasebook trait.
+///
+/// The attribute takes `module = "key"`. Each visible item must be a function returning `String`
+/// or a `const &str`. Private items are English helpers. The crate names the module's file in
+/// [`message_registry!`], which re-exports its translator trait and constructor.
+#[proc_macro_attribute]
+pub fn messages(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let item = syn::parse_macro_input!(item as syn::ItemMod);
+    messages::expand(attr.into(), item)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Declares a crate's message package and exports the translator trait for each module.
+///
+/// Write `message_registry!("my-crate", { common => messages })` at the crate root. An entry
+/// can carry a `#[cfg(…)]` that follows its message module.
+#[proc_macro]
+pub fn message_registry(input: TokenStream) -> TokenStream {
+    syn::parse_macro_input!(input as messages::Registry)
+        .expand()
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }

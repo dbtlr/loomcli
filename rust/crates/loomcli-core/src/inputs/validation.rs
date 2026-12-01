@@ -7,6 +7,7 @@ use serde::Serialize;
 use crate::failures::Error;
 use crate::host::{Host, ProcessHandle};
 use crate::inspection::InputSchema;
+use crate::{MessageText, Phrase};
 
 use super::SuppliedInputs;
 
@@ -21,7 +22,7 @@ pub enum PathSegment {
 }
 
 /// One reason a validator rejected a value.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 #[must_use]
 #[non_exhaustive]
 pub struct Issue {
@@ -33,17 +34,42 @@ pub struct Issue {
     pub code: Option<String>,
     /// The code's parameters, as plain data.
     pub params: Option<serde_json::Value>,
+    phrase: Option<Phrase>,
+}
+
+impl PartialEq for Issue {
+    fn eq(&self, other: &Self) -> bool {
+        self.message == other.message
+            && self.path == other.path
+            && self.code == other.code
+            && self.params == other.params
+    }
 }
 
 impl Issue {
     /// An issue with this message, about the value itself.
-    pub fn new(message: impl Into<String>) -> Self {
+    pub fn new(message: impl Into<MessageText>) -> Self {
+        let message = message.into();
         Self {
-            message: message.into(),
+            message: message.english().into_owned(),
+            phrase: message.phrase().cloned(),
             path: Vec::new(),
             code: None,
             params: None,
         }
+    }
+
+    /// The issue's phrase, while its public message still reads as the phrase's English text.
+    #[must_use]
+    pub fn phrase(&self) -> Option<&Phrase> {
+        self.phrase
+            .as_ref()
+            .filter(|phrase| phrase.text() == self.message)
+    }
+
+    pub(crate) fn text(&self) -> MessageText {
+        self.phrase()
+            .map_or_else(|| self.message.as_str().into(), Into::into)
     }
 
     /// Prefixes a path segment.

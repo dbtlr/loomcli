@@ -179,7 +179,7 @@ struct ReportedFailure;
 
 impl std::fmt::Display for ReportedFailure {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(messages::STREAMED_FAILURE_REPORTED)
+        formatter.write_str(messages::STREAMED_FAILURE_REPORTED.text())
     }
 }
 
@@ -218,7 +218,8 @@ impl Completion {
             CompletionResult::Reported(panicked) => {
                 *result = CompletionResult::Reported(panicked);
                 Some(Err(if panicked {
-                    MessageFault::Panic(Box::new(messages::STREAMED_PANIC_RESUMED))
+                    static REPORTED_PANIC: crate::Phrase = messages::STREAMED_PANIC_RESUMED;
+                    MessageFault::Panic(Box::new(REPORTED_PANIC.text()))
                 } else {
                     MessageFault::Error(Error::from_foreign(Box::new(ReportedFailure)))
                 }))

@@ -12,6 +12,7 @@ mod error;
 pub(crate) mod form;
 pub(crate) mod messages;
 pub(crate) mod translators;
+pub(crate) mod wording;
 
 #[cfg(test)]
 mod tests;

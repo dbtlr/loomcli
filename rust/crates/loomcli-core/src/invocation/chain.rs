@@ -27,9 +27,10 @@ use crate::output::{Out, RegionCloser};
 use crate::plugins::middleware::{
     ChainCall, ChainOutcome, Next, OwnOptions, Request, Spellings, ViewSelection, locked,
 };
-use crate::plugins::plugin::{MiddlewareHandler, plugin_sentence};
+use crate::plugins::plugin::MiddlewareHandler;
 use crate::plugins::provided::{BuildOutcome, OpenerScope, PersistentValues, RunValues};
 use crate::plugins::provider::ProvidedValues;
+use crate::plugins::wording::plugin_sentence;
 use crate::plugins::{Activation, AnyProvider, UnknownCommand};
 use crate::signals::RunSignal;
 use crate::support::BoxFuture;

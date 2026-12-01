@@ -10,7 +10,8 @@ use crate::output::ViewContext;
 
 use crate::output::IntoRendered;
 
-use super::messages::{GENERIC_MESSAGE, is_author_fault, marked_sentence};
+use super::messages::GENERIC_DEFECT;
+use super::wording::{is_author_fault, marked_sentence};
 use super::{DeclarationError, Failure, FailureExitCode, FailureFacts, InternalError};
 
 /// One failure as plain data, for a reader that cannot parse prose: `invoke`'s outcome, a failure
@@ -54,7 +55,7 @@ pub(crate) fn failure_form(failure: &dyn Failure, scene: &FormScene<'_>) -> Fail
     } else if scene.development {
         plain(&crate::style::escape(author_sentence(failure)))
     } else {
-        GENERIC_MESSAGE.to_owned()
+        GENERIC_DEFECT.text().to_owned()
     };
     FailureForm {
         code: if author { "internal" } else { failure.code() }.to_owned(),
@@ -78,6 +79,8 @@ fn author_sentence(failure: &dyn Failure) -> &str {
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct FailureViewContext {
+    /// The failure's sentence in the run's language, without the application prefix.
+    pub message: String,
     /// The view context for stderr.
     pub view_context: ViewContext,
     /// The application name.

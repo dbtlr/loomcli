@@ -52,7 +52,7 @@ fn tokens_of(value: &Value) -> Option<Vec<String>> {
 /// What one value lowers to: the occurrences argv would give, or the issue that says what it takes.
 enum Lowering<T> {
     Occurrences(T),
-    Issue(String),
+    Issue(crate::MessageText),
 }
 
 /// One occurrence a value lowers to: the entry it reads as, the value it supplies, and whether it
@@ -93,7 +93,7 @@ fn option_occurrences<'g>(entries: &[&'g Entry], value: &Value) -> Lowering<Vec<
         Form::Boolean { .. } => {
             // A Boolean lowers to the spelling that reads its value, or to absence where none does.
             let Value::Bool(flag) = value else {
-                return Lowering::Issue(messages::TAKES_BOOLEAN.to_owned());
+                return Lowering::Issue(messages::TAKES_BOOLEAN.into());
             };
             let reading = entries
                 .iter()
@@ -124,7 +124,7 @@ fn option_occurrences<'g>(entries: &[&'g Entry], value: &Value) -> Lowering<Vec<
                 _ => None,
             };
             let Some(count) = count else {
-                return Lowering::Issue(messages::TAKES_COUNT.to_owned());
+                return Lowering::Issue(messages::TAKES_COUNT.into());
             };
             Lowering::Occurrences(if count > 0 {
                 vec![Lowered {
@@ -172,7 +172,7 @@ fn option_occurrences<'g>(entries: &[&'g Entry], value: &Value) -> Lowering<Vec<
                         (false, true) => messages::TAKES_IMPLIED,
                         (false, false) => messages::TAKES_SCALAR,
                     }
-                    .to_owned(),
+                    .into(),
                 ),
             }
         }
@@ -207,21 +207,20 @@ fn arity_occurrences<'g>(
                 })
                 .collect(),
         ),
-        None => Lowering::Issue(messages::takes_arity(arity, multiple)),
+        None => Lowering::Issue(messages::takes_arity(arity, multiple).into()),
     }
 }
 
 /// One argument's value bound to its slot: one token, or one per element on a variadic.
 fn argument_tokens(slot: &Slot, value: &Value) -> Lowering<SuppliedValue> {
     if slot.variadic {
-        tokens_of(value).map_or(Lowering::Issue(messages::TAKES_LIST.to_owned()), |tokens| {
+        tokens_of(value).map_or(Lowering::Issue(messages::TAKES_LIST.into()), |tokens| {
             Lowering::Occurrences(SuppliedValue::Many(tokens))
         })
     } else {
-        token_of(value).map_or(
-            Lowering::Issue(messages::TAKES_SCALAR.to_owned()),
-            |token| Lowering::Occurrences(SuppliedValue::One(token)),
-        )
+        token_of(value).map_or(Lowering::Issue(messages::TAKES_SCALAR.into()), |token| {
+            Lowering::Occurrences(SuppliedValue::One(token))
+        })
     }
 }
 
@@ -258,7 +257,7 @@ pub(crate) fn lower_invocation<'g>(
     let (command, path) = route_by_name(grammar, call.path)?;
     let mut fault: Option<Error> = None;
     let mut values = ScopeValues::default();
-    let mut unlowered: Vec<(InputIdentity, String)> = Vec::new();
+    let mut unlowered: Vec<(InputIdentity, crate::MessageText)> = Vec::new();
     let mut args: Vec<(String, SuppliedValue)> = Vec::new();
     // Each `options` key against the routed Command's table by declared name.
     for (name, value) in call.options {
@@ -439,7 +438,7 @@ mod tests {
                         (name.clone(), value)
                     }).collect::<Map<String, Value>>(),
                     "unlowered": parsed.unlowered.iter().map(|(identity, issue)| {
-                        json!([identity.name, issue])
+                        json!([identity.name, issue.english()])
                     }).collect::<Vec<_>>(),
                     "fault": parsed.fault.as_ref().and_then(|fault| fault.failure().map(|failure| failure.message().to_owned())),
                     "excluded": parsed.excluded,

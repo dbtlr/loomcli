@@ -1449,7 +1449,7 @@ pub(crate) struct ParsedInvocation<'g> {
     pub(crate) values: ScopeValues,
     /// Under an invocation by name, each input whose value no token spells, with the issue that
     /// says what the input takes.
-    pub(crate) unlowered: Vec<(crate::inputs::InputIdentity, String)>,
+    pub(crate) unlowered: Vec<(crate::inputs::InputIdentity, crate::MessageText)>,
     /// Under an invocation by name, the options the call leaves out of its run.
     pub(crate) excluded: Vec<String>,
 }

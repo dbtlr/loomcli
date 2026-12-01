@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::__private::RunState;
 use crate::failures::Error;
-use crate::failures::messages::quoted;
+use crate::failures::wording::quoted;
 use crate::host::Host;
 use crate::inputs::InputValues;
 use crate::inspection::CommandGraph;

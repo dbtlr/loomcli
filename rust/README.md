@@ -202,7 +202,7 @@ The [agents guide](docs/guide/agents.md) covers each of these end to end.
 | Crate | What it holds |
 | --- | --- |
 | [`loomcli-core`](crates/loomcli-core) | Applications and Commands, typed inputs and validation, the run, output, views and results, failures, plugins, providers, and the host. It re-exports `loomcli-derive` and `loomcli-style`. |
-| [`loomcli-derive`](crates/loomcli-derive) | `#[derive(Inputs)]` and `#[derive(Failure)]`. |
+| [`loomcli-derive`](crates/loomcli-derive) | `#[derive(Inputs)]`, `#[derive(Failure)]`, `#[messages]`, and `message_registry!`. |
 | [`loomcli-validators`](crates/loomcli-validators) | The validator catalog: `text`, `integer`, `number`, `port`, `one_of`, `url`, `uuid`, `date`, `date_time`, `time`, `duration`, `path`, `bytes`, `host`, `ip`, `cidr`, `key_value`, `email`, plus `create_validator` and `pipe`. |
 | [`loomcli-plugins`](crates/loomcli-plugins) | Every first-party plugin and the pack views, one Cargo feature each and no default features. |
 | [`loomcli-prompts`](crates/loomcli-prompts) | Questions (`text`, `secret`, `editor`, `confirm`, `select`, `multiselect`) and progress lines. |
@@ -216,24 +216,7 @@ The toolchain, `cargo loom`, is not in this tree; [Shipping](docs/guide/shipping
 
 ## Checks
 
-Every command here runs from `rust/`, on the toolchain `rust-toolchain.toml` pins. A change is done when these pass:
-
-```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-features
-```
-
-`cargo test --workspace --all-features --doc` runs the doctests alone, the examples of this README and the guides among them.
-
-The conformance harness runs the shared cases against the Rust `jsonkit` and `textstat` examples. It compares stdout, stderr, the exit code, and written files byte for byte.
-
-```sh
-cargo build -p jsonkit -p textstat
-cargo run -p conformance-harness
-```
-
-The [shared conformance cases](../conformance/README.md) document both runners and how to refresh the expectations.
+See [the Rust workspace checks](AGENTS.md#checks) for the commands and scratch directory setup. The commands cover doctests for this README and the guides, and the conformance harness compares stdout, stderr, exit codes, and written files byte for byte. The [shared conformance cases](../conformance/README.md) document both runners and how to refresh the expectations.
 
 ## Guides
 

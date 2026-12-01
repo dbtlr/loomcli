@@ -247,6 +247,9 @@ pub trait FailureFacts {
     /// The sentence without the application-name prefix, which the root `LoomError` holds.
     fn message(&self) -> &str;
 
+    /// The lines originally supplied for this failure, while its message still reads as their English text.
+    fn lines(&self) -> Option<&[crate::MessageText]>;
+
     /// The error this failure replaced, when its constructor kept one.
     fn cause(&self) -> Option<&Error>;
 
@@ -260,6 +263,13 @@ pub trait FailureFacts {
 impl<F: Failure + ?Sized> FailureFacts for F {
     fn message(&self) -> &str {
         root(self).map_or("", |root| root.message.as_str())
+    }
+
+    fn lines(&self) -> Option<&[crate::MessageText]> {
+        let root = root(self)?;
+        // The root owns both the English message and its lines. Its constructors set both
+        // together and its fields are private to the failure implementation.
+        Some(&root.lines)
     }
 
     fn cause(&self) -> Option<&Error> {
