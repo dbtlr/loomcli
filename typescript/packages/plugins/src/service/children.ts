@@ -338,6 +338,14 @@ function readyInstall(run: ChildRun, settings: ServiceSettings) {
   return { files, prepared, request, unchanged };
 }
 
+/** Gives the unit file its mode when it holds another. */
+function giveUnitMode(unit: string): void {
+  const seen = observe(unit);
+  if (seen.kind === 'file' && seen.mode !== unitMode) {
+    chmodSync(unit, unitMode);
+  }
+}
+
 /**
  * `install`: what `readyInstall` does, then the unit written unless unchanged, given the unit's mode
  * either way, loaded, and started. An unchanged unit is not rewritten, so setting the mode here
@@ -349,7 +357,7 @@ async function installChild(run: ChildRun, settings: ServiceSettings): Promise<v
   await (unchanged
     ? run.info(servicePhrase('unitUnchanged', service.unit))
     : writeUnit(prepared, request, files));
-  chmodSync(service.unit, unitMode);
+  giveUnitMode(service.unit);
   await prepared.backend.install(service, !unchanged);
   await run.success(servicePhrase('startedService', run.label));
 }

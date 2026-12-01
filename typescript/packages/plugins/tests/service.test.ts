@@ -657,6 +657,7 @@ WantedBy=default.target
     expect(linuxFirst.status).toBe(0);
     chmodSync(systemdPath(linux), 0o644);
     const linuxAgain = await run(linux, ['install']);
+    expect(linuxAgain.status).toBe(0);
     expect(linuxAgain.stderr).toContain('is unchanged.');
     expect(statSync(systemdPath(linux)).mode & 0o777).toBe(0o600);
     const darwin = sandbox();
@@ -664,6 +665,7 @@ WantedBy=default.target
     expect(darwinFirst.status).toBe(0);
     chmodSync(launchdPath(darwin), 0o644);
     const darwinAgain = await run(darwin, ['install'], { answers: notLoaded, platform: 'darwin' });
+    expect(darwinAgain.status).toBe(0);
     expect(darwinAgain.stderr).toContain('is unchanged.');
     expect(statSync(launchdPath(darwin)).mode & 0o777).toBe(0o600);
   });

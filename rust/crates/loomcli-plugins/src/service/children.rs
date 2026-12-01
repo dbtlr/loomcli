@@ -286,6 +286,14 @@ async fn write_unit(
     }
 }
 
+/// Gives the unit file its mode when it holds another.
+fn give_unit_mode(unit: &Path) -> Result<(), Error> {
+    if matches!(observe(unit)?, Observed::File { mode, .. } if mode != UNIT_MODE) {
+        fs::set_permissions(unit, fs::Permissions::from_mode(UNIT_MODE))?;
+    }
+    Ok(())
+}
+
 /// `install`: the checks and refusals, then the unit written unless unchanged, given the unit's
 /// mode either way, loaded, and started. An unchanged unit is not rewritten, so setting the mode
 /// here tightens one an earlier release wrote with a wider mode.
@@ -310,7 +318,7 @@ pub(super) async fn install_child(
     } else {
         write_unit(&prepared, run, out, &text, &files).await?;
     }
-    fs::set_permissions(&unit.path, fs::Permissions::from_mode(UNIT_MODE))?;
+    give_unit_mode(&unit.path)?;
     prepared.backend.install(unit, !unchanged).await?;
     out.success(&messages::started(run.label)).await
 }

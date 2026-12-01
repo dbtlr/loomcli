@@ -89,7 +89,8 @@ export interface ServiceSettings {
   readonly run: readonly string[];
   /**
    * Variables the unit sets, computed from the host running `service install`. They are written into
-   * the unit file, which other local users can read, so pass no secret here.
+   * the unit file, which has mode `600`, so only the account that installs the service, and root,
+   * can read them.
    *
    * @example
    * ```ts

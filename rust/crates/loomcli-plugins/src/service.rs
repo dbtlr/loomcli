@@ -161,9 +161,10 @@ pub fn service(label: &str, run: impl IntoIterator<Item = impl Into<String>>) ->
 }
 
 impl Service {
-    /// Sets the unit's environment from the host running `service install`. Use values safe to
-    /// write to a unit file that other local users can read. A callback error fails install
-    /// through the ordinary failure path.
+    /// Sets the unit's environment from the host running `service install`. The values are
+    /// written into the unit file, which has mode `600`, so only the account that installs the
+    /// service, and root, can read them. A callback error fails install through the ordinary
+    /// failure path.
     pub fn environment<F>(mut self, environment: F) -> Self
     where
         F: Fn(&Host) -> Result<Env, Error> + Send + Sync + 'static,
