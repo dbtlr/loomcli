@@ -95,6 +95,13 @@
     {"id":"textstat-count-words-across-read-chunk","app":"textstat","argv":["-m","words","big.txt"],"fixtures":["big.txt"],"note":"big.txt has a two-byte character spanning byte 65536, across the 64 KiB read boundary."},
     {"id":"textstat-count-bytes-across-read-chunk","app":"textstat","argv":["big.txt"],"fixtures":["big.txt"]},
     {"id":"textstat-count-bytes-invalid-utf8","app":"textstat","argv":["latin1.txt"],"fixtures":["latin1.txt"],"note":"latin1.txt is not valid UTF-8; a case's stdin cannot carry such bytes, so it is a fixture."},
-    {"id":"textstat-count-words-invalid-utf8","app":"textstat","argv":["-m","words","latin1.txt"],"fixtures":["latin1.txt"]}
+    {"id":"textstat-count-words-invalid-utf8","app":"textstat","argv":["-m","words","latin1.txt"],"fixtures":["latin1.txt"]},
+    {"id":"textstat-count-double-dash-total","app":"textstat","argv":["-t","--","-notes.txt","completion"],"fixtures":["-notes.txt","completion"]},
+    {"id":"textstat-format-json-hyphen-file","app":"textstat","argv":["-f","json","--","-notes.txt"],"fixtures":["-notes.txt"]},
+    {"id":"textstat-completion-script-bash","app":"textstat","argv":["completion","bash"]},
+    {"id":"textstat-completion-script-zsh","app":"textstat","argv":["completion","zsh"]},
+    {"id":"textstat-completion-protocol-prefix-co","app":"textstat","argv":["completion","__complete","--","co"]},
+    {"id":"textstat-completion-protocol-file-prefix","app":"textstat","argv":["completion","__complete","--","o"],"note":"Any other prefix leaves the shell its file names."},
+    {"id":"textstat-completion-protocol-after-file","app":"textstat","argv":["completion","__complete","--","one.txt","co"]}
   ]
 }

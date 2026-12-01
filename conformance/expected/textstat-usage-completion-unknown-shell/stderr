@@ -1,0 +1,2 @@
+textstat: Unknown command "tcsh". Use one of: bash, zsh, fish, nu, powershell, install, update, uninstall.
+Run "textstat completion --help" to see the usage.

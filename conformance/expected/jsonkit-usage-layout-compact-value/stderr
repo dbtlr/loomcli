@@ -1,0 +1,2 @@
+jsonkit: Boolean option "--compact" does not accept a value. Supply the flag alone.
+Run "jsonkit get --help" to see the usage.

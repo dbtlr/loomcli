@@ -16,3 +16,57 @@ Reference tests live in `typescript/packages/plugins/tests` and `typescript/pack
 | `packages/loom/tests/update-notices.test.ts` | not applicable | A compiled probe under the toolchain, with a real refresh child; the toolchain package owns it. |
 
 Added beyond the reference: the Command's declaration as the graph publishes it (descriptions, the hidden option, the argument's string schema), the validators' sentences, a `--check` run whose release is not newer, a channel's `SHA256SUMS` fetched once, the control-character escape of a recorded path, build metadata compared without precedence, the spawn of the refresh child (detached, its words), and unit tests of `SHA256SUMS` lines, feed links, repository names, cache judgment, and lexical parent directories.
+
+## Attestation and installation rows
+
+Rust self-update does not verify an attestation yet. The rows below that wait on LM-658 hold the reference's cases for it, and the row that waits on LM-657 holds the case that depends on how the installation is chosen.
+
+| Reference file | Status | Notes |
+| --- | --- | --- |
+| `self-update-attestation.test.ts` | Waiting on LM-658 | In-process runs of `selfUpdate({ attestation: attestation({ workflow }) })` against recorded GitHub, bundle-host, and Sigstore TUF fixtures: a valid attestation from the pinned workflow on the release tag, the `-vv` request lines, an inline bundle, a warm trust-root cache, planted cache files, the refusals (another workflow, another repository, a branch run, another tag, a subject under another name, another digest, a tampered signature), several attestations in one list, the request and API failures, the trust-root folder and temporary-folder sentences, a repository GitHub renamed, and `--check` and an unresolvable cache directory. |
+| `self-update-attestation-parts.test.ts` | Waiting on LM-658 | The plain-fact parts of the verification: the Snappy block decoder and its refusals, the pinned signer identity and issuer, the release-tag run, DER `UTF8String` decoding, the statement and its subject, and the trust-root fault sentences. |
+| `self-update-attestation-verifier.test.ts` | Waiting on LM-658 | An attested update builds sigstore-js's `Verifier` from the trust material alone, which keeps its default of one log entry, one certificate timestamp, and one verified timestamp. The Rust verifier library LM-658 picks decides what the Rust case pins. |
+| `self-update-attestation-bundle.test.ts` | Not applicable | Bundles an application with Bun and with Rolldown and checks that the bundle holds no `@sigstore` or `tuf-js` code unless the application imports the attestation subpath. Rust has no bundle step. Which Cargo feature carries the verifier is LM-658's choice, so this is a judgment that the file's size guard has no Rust form; the feature design may add one. |
+| `self-update-installation.test.ts` | Waiting on LM-657 | The update notice appears from the script record when the recorded path no longer resolves. The Rust middleware reads the script record from the release facts and never resolves its path (`script_installation` in `src/self_update/update.rs`), so the case holds without a test; LM-657 adds package-manager installations beside the record and the case then guards the record's precedence. |
+
+## The toolchain's tests
+
+The toolchain, `@loomcli/loom`, is `cargo loom` in Rust and is not in this tree ([Shipping](../../../../docs/guide/shipping.md#the-toolchain-is-not-in-this-tree)), so its reference tests are not applicable here unless a row says otherwise. Each file is under `typescript/packages/loom/tests`. The behavior of the installed binary that a toolchain probe exercises is core's or a plugin's and has its row in the map for that area.
+
+| Reference file | Status | Notes |
+| --- | --- | --- |
+| `packages/loom/tests/application.test.ts` | not applicable | The toolchain's own command graph: which Commands are public, its help pages, its version, and the pnpm lookup its lockfile step makes. |
+| `packages/loom/tests/authoring-skill-source.test.ts` | not applicable | Checks the hand-written authoring skill under `packages/loom/skills/loom`: its links are plain relative paths, its TypeScript fences are `ts`, and its frontmatter parses. |
+| `packages/loom/tests/authoring-skill.test.ts` | not applicable | Checks the toolchain module that lists the authoring skill's files and renders its links at a release tag. |
+| `packages/loom/tests/build-readers.test.ts` | not applicable | Checks which configuration readers a built bundle holds. In Rust each reader is a Cargo feature of `loomcli-plugins`, and the build is `cargo`'s. |
+| `packages/loom/tests/build-skills.test.ts` | not applicable | Checks that `loom build` carries an application's skills folder into a bundle and a compiled binary. Rust embeds the folder at compile time as `SkillFile::embedded`; the install of those files is in `maps/skills.md`. |
+| `packages/loom/tests/build.test.ts` | not applicable | `loom build`: its targets, the application module, release facts, and artifacts. `cargo loom build` is the toolchain's. Core's reading of the baked facts is ported in the core map (`release-facts.test.ts`). |
+| `packages/loom/tests/bundle-notices.test.ts` | not applicable | Checks the license notices a JavaScript bundle must carry for the modules it holds. |
+| `packages/loom/tests/changelog.test.ts` | not applicable | `loom changelog`: the version bump table, fragment ordering and checks, and the cut. |
+| `packages/loom/tests/cancellation.test.ts` | not applicable | A SIGTERM, SIGINT, or SIGQUIT during `pr check`, `loom init`, and `release cut`: the exit code, nothing printed, and the lock, stage, scratch folder, and child processes cleaned up. These are the toolchain's own commands. |
+| `packages/loom/tests/docs.test.ts` | not applicable | `loom docs`: writes a reference page for each non-hidden Command and removes only the stale files it owns. |
+| `packages/loom/tests/host.test.ts` | not applicable | `loom init` reads the authored exports by running Bun through the host, and names a Bun that cannot start as the reason. The toolchain's own reading of an application. |
+| `packages/loom/tests/init-checks.test.ts` | not applicable | `loom init`'s checks of `package.json` before it asks a question or writes a file. |
+| `packages/loom/tests/init-files.test.ts` | not applicable | `loom init`'s sentences for a file it cannot read, write, or remove. |
+| `packages/loom/tests/init.test.ts` | not applicable | `loom init`: the scaffold it writes for a new application and the pieces it adds to an existing one, including the packed install and the terminal cases. |
+| `packages/loom/tests/installation.test.ts` | not applicable | A compiled probe built by `loom build` reads its installation from an `install.json` the recipe wrote. The reader it exercises is core's, unit-tested in `src/shipping/mod.rs` (see `installation-recipe.test.ts` in the core map). |
+| `packages/loom/tests/installer-post-install.test.ts` | not applicable | Runs a rendered `install.sh` and checks its post-install message and command. The installer script is the toolchain's. |
+| `packages/loom/tests/installer-script.test.ts` | not applicable | Runs a rendered `install.sh` against fake `curl`, `uname`, and the like: the URLs it fetches, the binary and `install.json` it writes, and its refusals. |
+| `packages/loom/tests/library-source-maps.test.ts` | not applicable | Checks that a stack frame from a library names the library's TypeScript source. A Rust panic and its backtrace name Rust sources without a map. |
+| `packages/loom/tests/loom-config.test.ts` | not applicable | The toolchain's `loom.config.json`: its `paths` keys, its errors, and its unknown keys. |
+| `packages/loom/tests/managed.test.ts` | not applicable | The checksum header `loom init` writes in a managed file and the drift warning that follows an edit. |
+| `packages/loom/tests/manifest-keys.test.ts` | not applicable | How the toolchain's repository reader treats dependency names such as `constructor` and a participant whose `package.json` is not valid JSON. Rust reads `Cargo.toml`. |
+| `packages/loom/tests/manifest-reader.test.ts` | not applicable | The toolchain's one `package.json` reader and the line and column it names for broken JSON. The Rust JSON-with-comments reader is covered under `packages/json/tests/scan.test.ts` in `maps/config.md`. |
+| `packages/loom/tests/message-voice.test.ts` | not applicable | Holds every sentence the `loom` bin says to an operator to the voice test. The Rust library crates each hold their own sentences with a voice test (`crates/loomcli-core/tests/README.md`); the toolchain's sentences go with it. |
+| `packages/loom/tests/npm-launcher.test.ts` | not applicable | The npm launcher packages `loom build --target npm` writes for a compiled binary, and how the launcher starts it. |
+| `packages/loom/tests/npm-options.test.ts` | not applicable | The options and the `npm` key of the configuration file that turn the launcher packages on. |
+| `packages/loom/tests/path-relation.test.ts` | not applicable | How one path stands to another, which the build's overlap guards read. |
+| `packages/loom/tests/pr.test.ts` | not applicable | The hidden release Commands that prepare and check a pull request for a release. |
+| `packages/loom/tests/release-cut.test.ts` | not applicable | The hidden release Commands that cut a release. |
+| `packages/loom/tests/release-formula.test.ts` | not applicable | The Homebrew formula the toolchain renders from a release's assets and checksums. |
+| `packages/loom/tests/readers.test.ts` | not applicable | Checks that the two reader programs `loom init` and `loom build` run under Bun bundle only their own modules and carry no copy of core. |
+| `packages/loom/tests/release.test.ts` | not applicable | The hidden release Commands that plan and publish a release. |
+| `packages/loom/tests/scaffold-docs.test.ts` | not applicable | Checks that the ESLint plugin reference shows the lint files `loom init` writes, byte for byte. |
+| `packages/loom/tests/scaffold.test.ts` | not applicable | The names and keys the init scaffold derives, such as the application identifier and the package manager runner. |
+| `packages/loom/tests/self-update-attestation.test.ts` | Waiting on LM-658 | `loom build --release` compiles a fixture whose `selfUpdate` sets an attestation, and the compiled binary verifies the recorded cargo-dist attestation with the verifier bundled into it, replaces itself, and refuses an attestation of another repository. The plugin's own cases are in the `self-update-attestation*.test.ts` rows above. |
+| `packages/loom/tests/skills-export.test.ts` | not applicable | `loom skills export`: it equals a real install byte for byte and mode for mode, replaces only the named skill folders, and fails on an unknown skill. The install it matches is the skills plugin's, in `maps/skills.md`. |

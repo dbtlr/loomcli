@@ -24,10 +24,10 @@ fn explain(error: &Error, fallback: &str) -> String {
 }
 
 /// Every action reads its document here, so a read failure reads the same everywhere. It first
-/// names the source on one debug line, which the operator's `-v` reveals, with its control
-/// characters escaped as every other operator-supplied name jsonkit prints. A malformed document
-/// returns the parse error `serde_json` raises, which the application's translator turns into its
-/// `InvalidJsonError`.
+/// names the source in one debug log event, which the operator's `-v` shows, with the file name in
+/// the event's fields, so core escapes it on screen and the message stays one searchable template.
+/// A malformed document returns the parse error `serde_json` raises, which the application's
+/// translator turns into its `InvalidJsonError`.
 pub async fn read_json(file: &Content, log: &Log) -> Result<Value, Error> {
     let stdin = matches!(file.kind, ContentKind::Stdin);
     if stdin {

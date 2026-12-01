@@ -1,0 +1,2 @@
+--indent	Indent nested JSON by this many spaces, from 0 to 8.
+:4
