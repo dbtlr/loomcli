@@ -30,22 +30,23 @@ A difference from the reference contract that the port chooses is a **deviation*
 
 ## Checks
 
-Every command here runs from `rust/`, on the toolchain `rust-toolchain.toml` pins. A change is done when these pass for the crates it touches, and the whole workspace still builds:
+Every command here runs from `rust/`, on the toolchain `rust-toolchain.toml` pins. Set `TMPDIR` first, as the scratch rule under Conventions says, and keep the job cap on every command that compiles. A change is done when these pass for the crates it touches, and the whole workspace still builds:
 
 ```sh
+mkdir -p "$(pwd -P)/../.scratch/tmp" && export TMPDIR="$(cd .. && pwd -P)/.scratch/tmp"
 cargo fmt --all --check
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-features
+cargo clippy --workspace --all-targets --all-features -j 4 -- -D warnings
+cargo test --workspace --all-features -j 4
 ```
 
 CI also checks each library under `crates/` in isolation. For each crate you touch, run
-`cargo check -p <crate> --lib` and `cargo check -p <crate> --lib --all-features` to catch missing
+`cargo check -p <crate> --lib -j 4` and `cargo check -p <crate> --lib --all-features -j 4` to catch missing
 dependency features that a workspace build can mask.
 
 A change to an example or to the operator surface also passes the conformance harness, which [../conformance/README.md](../conformance/README.md#running-the-harness) describes:
 
 ```sh
-cargo build -p jsonkit -p textstat
+cargo build -p jsonkit -p textstat -j 4
 cargo run -p conformance-harness
 ```
 
@@ -61,7 +62,17 @@ cargo run -p conformance-harness
 - **JSON keeps declaration order.** `serde_json` runs with `preserve_order`, and number and escape formatting match `JSON.stringify` where a document is operator output.
 - **Paths are configurable.** Code and tests name no machine-specific path.
 - **The reference is read, not loaded.** Nothing under `rust/` reads a file under `../typescript` at build or test time. The shared conformance cases are captured from the reference into `../conformance/`; any other fact the port takes from the reference, such as a copied rule table, is captured into `rust/` and names the revision it came from.
-- **Scratch lives in `.scratch/`.** When several agents build at once, each sets `CARGO_TARGET_DIR=.scratch/target-<name>`. Each also passes a job cap, such as `-j 4`, to every cargo command that compiles (`build`, `check`, `clippy`, `test`, `run`), because each target directory compiles the workspace from scratch.
+- **Reuse the target directory.** In a dedicated worktree, build into the default `rust/target`.
+  Use separate target directories only for builds that run at the same time in one checkout.
+  Set `CARGO_TARGET_DIR` for each concurrent build to a distinct absolute, normalized path,
+  such as `$(pwd -P)/.scratch/target-<name>` from the worktree root. Some tests embed the target
+  path at compile time through `CARGO_TARGET_TMPDIR`.
+  Run Cargo with `TMPDIR` set to an existing absolute, normalized path under the worktree's `.scratch/`,
+  such as `$(pwd -P)/.scratch/tmp` from the worktree root, because `/tmp` is small and shared.
+  Pass a job cap, such as `-j 4`, to every Cargo command that compiles.
+  While iterating, check the affected crates with commands such as `cargo test -p <crate> -j 4`.
+  Run the full workspace gate on the candidate revision. For changes to an example or the
+  operator surface, also run the conformance harness.
 - **Commits** use `type(scope): summary`, such as `feat(core): route an invocation on global options`. When others are working in the same checkout, commit with an explicit pathspec: `git add <paths> && git commit -m "<message>" -- <paths>`.
 
 ## Judging review findings here

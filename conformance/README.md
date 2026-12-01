@@ -110,10 +110,10 @@ Capture runs on pipes, so these cannot be exercised:
 
 ## Running the harness
 
-Run these commands from `rust/` to build the example binaries and check their output.
+Run these commands from `rust/` to build the example binaries and check their output. On a shared machine, first set `TMPDIR` and keep the job cap, as the scratch rule in [rust/AGENTS.md](../rust/AGENTS.md#conventions) says.
 
 ```sh
-cargo build -p jsonkit -p textstat
+cargo build -p jsonkit -p textstat -j 4
 cargo run -p conformance-harness
 ```
 
