@@ -1,0 +1,1 @@
+- Fix a streamed `print` on a terminal that repeated text already on screen when its lane view threw at the final layout. The fallback now writes only the part of the unfinished line the cursor has not received, then the line break.

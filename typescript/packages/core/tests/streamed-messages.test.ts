@@ -856,6 +856,76 @@ test('on a terminal, a lane view that rejects the finished text keeps the rows s
   await expect(shown(mock, 40)).resolves.toEqual(['first', 'second.', 'after']);
 });
 
+/** A `print` that falls back after its lane view throws shows the text the cursor received once. */
+test.each([
+  {
+    name: 'at a chunk and again at the final layout',
+    parts: ['par', 'tial'],
+    refuses: () => (message: string) => message === 'partial',
+    screen: ['par'],
+  },
+  {
+    name: 'only at the final layout',
+    parts: ['partial'],
+    // The view lays the text out once at the chunk and throws at the next layout, the final one.
+    refuses: () => {
+      let laidOut = 0;
+      return () => (laidOut += 1) > 1;
+    },
+    screen: ['partial'],
+  },
+])(
+  'on a terminal, a print whose lane view throws $name writes only what the cursor lacks',
+  async ({ parts, refuses, screen }) => {
+    const mock = terminal(40);
+    const refuse = refuses();
+    const code = await new Application('print', {
+      views: [
+        override(lanes.print, {
+          render: (message) => {
+            if (refuse(message)) {
+              throw refusal;
+            }
+            return message;
+          },
+        }),
+      ],
+    })
+      .action(async ({ out }) => {
+        await out.print(chunks(...parts)).catch(() => undefined);
+      })
+      .run({ process: mock });
+    expect(code).toBe(0);
+    await expect(shown(mock, 40)).resolves.toEqual(screen);
+  },
+);
+
+test("on a terminal, a print whose lane view throws at the final layout closes the line's style before the next message", async () => {
+  const mock = terminal(40);
+  let laidOut = 0;
+  await new Application('print', {
+    views: [
+      override(lanes.print, {
+        render: (message) => {
+          if (message !== 'after' && (laidOut += 1) > 1) {
+            throw refusal;
+          }
+          return style.bold(message);
+        },
+      }),
+    ],
+  })
+    .action(async ({ out }) => {
+      await out.print(chunks('partial')).catch(() => undefined);
+      await out.print('after');
+    })
+    .run({ process: mock });
+  const written = mock.stdout.text;
+  expect(written.lastIndexOf('\u001B[22m', written.lastIndexOf('after'))).toBeGreaterThan(
+    written.indexOf('partial'),
+  );
+});
+
 /** What a run writes when its action cancels the run and then calls `write`. */
 async function afterAbort(write: (out: Out) => Promise<void>) {
   const mock = mockProcess();
