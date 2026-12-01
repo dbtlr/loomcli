@@ -2,18 +2,14 @@
 
 use std::path::Path;
 
-use loomcli_core::{escape_control_characters, nowrap};
+use loomcli_core::escape_control_characters;
 
 use crate::help::cells::labeled_aliases;
+use crate::wording::shown_path;
 
 /// Text escaped as a failure message quotes it.
 pub(super) fn shown(text: &str) -> String {
     escape_control_characters(text)
-}
-
-/// A file-system path escaped as a failure message quotes text, and kept whole when a lane wraps.
-pub(super) fn shown_path(path: &Path) -> String {
-    nowrap(&escape_control_characters(&path.to_string_lossy()))
 }
 
 /// The Commands that write the skills of a target.

@@ -1,20 +1,21 @@
 //! The one reader every action reads its document through.
 
 use loomcli_core::{
-    Content, ContentKind, Error, FailureFacts, FatalError, Log, LogFields,
+    Content, ContentKind, Error, FailureFacts, FatalError, Log, LogFields, escape,
     escape_control_characters,
 };
 use serde_json::Value;
 
 /// The reason a runtime gave, or the fallback, as one sentence ending in a period. A reason that
 /// already ends with one keeps it, so the fix that follows never reads after two periods. A runtime
-/// reason can quote the path it failed on, so its control characters are escaped as the name's are.
+/// reason can quote a path, so the message escapes its control characters and style delimiters.
 fn explain(error: &Error, fallback: &str) -> String {
     let reason = match (error.foreign(), error.failure()) {
         (Some(foreign), _) => escape_control_characters(&foreign.to_string()),
         (None, Some(failure)) => escape_control_characters(failure.message()),
         (None, None) => fallback.to_owned(),
     };
+    let reason = escape(&reason);
     if reason.ends_with('.') {
         reason
     } else {
@@ -40,7 +41,7 @@ pub async fn read_json(file: &Content, log: &Log) -> Result<Value, Error> {
     let subject = if stdin {
         "stdin".to_owned()
     } else {
-        format!("file: {}", escape_control_characters(&file.name))
+        format!("file: {}", escape(&escape_control_characters(&file.name)))
     };
     let contents = match file.text().await {
         Ok(contents) => contents,

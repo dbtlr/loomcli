@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use loomcli_core::{LogFields, escape_control_characters, nowrap};
+use loomcli_core::{LogFields, escape_control_characters};
+
+use crate::wording::nowrap_value;
 
 pub(super) fn checked_record(path: &Path) -> (&'static str, LogFields) {
     (
@@ -15,11 +17,6 @@ pub(super) fn checked_record(path: &Path) -> (&'static str, LogFields) {
 /// quotes text.
 pub(super) fn shown(text: &str) -> String {
     escape_control_characters(text)
-}
-
-/// A filesystem path escaped as a failure message quotes text, and kept whole when a lane wraps.
-fn shown_path(path: &str) -> String {
-    nowrap(&shown(path))
 }
 
 /// A command line as its words joined by single spaces, each escaped.
@@ -167,7 +164,7 @@ pub(super) fn record(name: &str, record: &str, child: Child) -> String {
     joined(&[
         format!(
             "{} cannot be read, so {name} will not change the registration it lists.",
-            shown_path(record)
+            nowrap_value(record)
         ),
         format!("Remove it, then run {name} mcp {} again.", child.word()),
     ])

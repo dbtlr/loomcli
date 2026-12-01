@@ -18,13 +18,15 @@ use service_support::{
 };
 
 // A command run strips the view's markup before writing. Compile the private view and its
-// messages here to compare the marked text directly.
+// message modules here to compare the marked text directly.
 #[allow(dead_code)]
 #[path = "../src/service/messages.rs"]
 mod messages;
 #[allow(dead_code)]
 #[path = "../src/service/status.rs"]
 mod status;
+#[path = "../src/wording.rs"]
+mod wording;
 
 mod backend {
     // The view test needs no manager. The status constructor only needs the reported state fields.

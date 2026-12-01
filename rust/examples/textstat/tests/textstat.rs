@@ -51,6 +51,31 @@ async fn the_files_and_piped_text_count_into_the_table_with_a_total_row_only_whe
 }
 
 #[tokio::test]
+async fn a_blocked_bash_installation_reports_the_path_without_frame_markers() {
+    let directory = folder("blocked-bash");
+    let blocker = directory.join("blocker");
+    std::fs::write(&blocker, "a file in place of the folder").unwrap();
+    let data = blocker.join("data");
+
+    assert_eq!(
+        run(
+            &directory,
+            &["completion", "install", "bash"],
+            "",
+            &[("XDG_DATA_HOME", data.to_str().unwrap())],
+        )
+        .await,
+        failed(
+            1,
+            &format!(
+                "Cannot reach {} because a file sits where one of its folders is needed. Remove or rename that file, then run the command again.\n",
+                data.join("textstat/completion/textstat.bash").display(),
+            ),
+        ),
+    );
+}
+
+#[tokio::test]
 async fn the_byte_threshold_arrives_by_flag_alias_variable_or_configuration_file() {
     let directory = folder("threshold");
     let kept = printed("COUNT  SOURCE\n    6  one.txt\n");

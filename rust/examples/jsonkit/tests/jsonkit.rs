@@ -248,6 +248,49 @@ async fn a_declared_failure_and_a_translated_parse_error_each_exit_65_through_th
 }
 
 #[tokio::test]
+async fn a_document_path_that_spells_a_style_frame_prints_literally_in_a_fatal_failure() {
+    let directory = folder("literal-fatal-path");
+    let path = "\u{e000}[\"nowrap\"]\u{e001}x\u{e002}";
+    assert_eq!(
+        run_in(&directory, &["get", path, "-f", "doc.json"], "").await,
+        failed(
+            65,
+            &format!(
+                "Path not found: \"{path}\". Run jsonkit keys to list the keys at the root.\n"
+            ),
+        ),
+    );
+}
+
+#[tokio::test]
+async fn a_blocked_nushell_installation_reports_the_path_without_frame_markers() {
+    let directory = folder("blocked-nu");
+    let data = directory.join("Application Support");
+    let vendor = data.join("nushell/vendor");
+    std::fs::create_dir_all(&vendor).unwrap();
+    let autoload = vendor.join("autoload");
+    std::fs::write(&autoload, "a file in place of the folder").unwrap();
+
+    assert_eq!(
+        run_from(
+            &directory,
+            &directory,
+            &["completion", "install", "nu"],
+            "",
+            &[("XDG_DATA_HOME", data.to_str().unwrap())],
+        )
+        .await,
+        failed(
+            1,
+            &format!(
+                "Cannot reach {} because a file sits where one of its folders is needed. Remove or rename that file, then run the command again.\n",
+                autoload.join("jsonkit.nu").display(),
+            ),
+        ),
+    );
+}
+
+#[tokio::test]
 async fn help_prints_the_details_get_md_carries_and_version_the_declared_version() {
     let directory = folder("help");
     let help = run_in(&directory, &["get", "--help"], "").await;

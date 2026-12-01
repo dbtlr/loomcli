@@ -2,16 +2,13 @@
 
 use std::path::Path;
 
-use loomcli_core::{escape_control_characters, nowrap};
+use loomcli_core::escape_control_characters;
+
+use crate::wording::shown_path;
 
 /// Text escaped as a failure message quotes it.
 fn shown(text: &str) -> String {
     escape_control_characters(text)
-}
-
-/// A file-system path escaped as a failure message quotes text, and kept whole when a lane wraps.
-pub(super) fn shown_path(path: &Path) -> String {
-    nowrap(&escape_control_characters(&path.to_string_lossy()))
 }
 
 /// `1 man page`, or the count and `man pages` for every other count.

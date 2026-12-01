@@ -1,6 +1,6 @@
 //! The one path syntax and the one failure every Command that takes a path shares.
 
-use loomcli_core::{EX_DATAERR, Failure, FatalError, escape_control_characters};
+use loomcli_core::{EX_DATAERR, Failure, FatalError, escape, escape_control_characters};
 use serde_json::Value;
 
 /// A segment of digits alone indexes an array.
@@ -24,9 +24,8 @@ fn resolve_segment<'a>(current: &'a Value, segment: &str) -> Option<&'a Value> {
 
 /// A path the document does not hold. The document was read, so its data holds no value there,
 /// which `EX_DATAERR` reports and `EX_NOINPUT` would misreport as a missing input file. The path is
-/// quoted, so a trailing dot stays inside the quotes, with its control characters escaped; the
-/// application's `FatalError` view escapes its markup. A machine reader branches on its failure
-/// code, `path-not-found`, which the manifest lists.
+/// quoted, so a trailing dot stays inside the quotes. The failure escapes the path's control
+/// characters and style delimiters. The manifest lists the `path-not-found` failure code.
 #[derive(Debug, Failure)]
 #[failure(code = "path-not-found", exit_code = EX_DATAERR)]
 pub struct PathNotFoundError {
@@ -35,13 +34,13 @@ pub struct PathNotFoundError {
 }
 
 impl PathNotFoundError {
-    /// The failure for `path`, quoted with its control characters escaped.
+    /// The failure for `path`, quoted with its control characters and style delimiters escaped.
     #[must_use]
     pub fn new(path: &str) -> Self {
         Self {
             base: FatalError::new(format!(
                 "Path not found: \"{}\". Run jsonkit keys to list the keys at the root.",
-                escape_control_characters(path)
+                escape(&escape_control_characters(path))
             )),
         }
     }

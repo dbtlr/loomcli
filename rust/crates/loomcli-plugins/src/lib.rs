@@ -142,3 +142,5 @@ pub mod theme;
 pub mod verbose;
 #[cfg(any(feature = "version", feature = "version-views"))]
 pub mod version;
+#[cfg(feature = "installation")]
+mod wording;

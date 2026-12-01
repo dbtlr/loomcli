@@ -1,15 +1,13 @@
 //! textstat's view overrides and the table's cell function.
 
-use loomcli_core::{FailureFacts, FailureView, FatalError, ViewContext};
+use loomcli_core::{FailureView, FatalError, ViewContext};
 use serde_json::Value;
 
 use crate::row::Row;
 
-/// A fatal failure prints its escaped message alone, with no application-name prefix.
+/// Prints the localized fatal message alone. Core resolves the message's style frames for stderr.
 pub fn fatal_error() -> FailureView<FatalError> {
-    FailureView::new(|failure: &FatalError, context| {
-        format!("{}\n", context.view_context.style.escape(failure.message()))
-    })
+    FailureView::new(|_, context| format!("{}\n", context.message))
 }
 
 /// One cell: the field's text, escaped, in the `highlight` token on the summary row and the

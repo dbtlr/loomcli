@@ -2,10 +2,11 @@
 
 use std::path::Path;
 
-use loomcli_core::{LogFields, escape_control_characters, nowrap};
+use loomcli_core::{LogFields, escape_control_characters};
 use url::Url;
 
 use super::request::{NOT_FOUND, RequestError};
+use crate::wording::nowrap_value;
 
 pub(super) fn requested(url: &Url) -> (&'static str, LogFields) {
     let address = format!("{}{}", url.origin().ascii_serialization(), url.path());
@@ -94,11 +95,6 @@ fn shown(text: &str) -> String {
     escape_control_characters(text)
 }
 
-/// A path or URL, escaped and kept whole when a message wraps.
-fn shown_place(place: &str) -> String {
-    nowrap(&shown(place))
-}
-
 /// The sentence of a binary that was not built as a release binary.
 pub(super) fn not_built(name: &str) -> String {
     format!(
@@ -138,7 +134,7 @@ pub(super) fn missing(name: &str, path: &str) -> String {
     format!(
         "{} cannot find its binary at {}. Install it again with install.sh.",
         shown(name),
-        shown_place(path)
+        nowrap_value(path)
     )
 }
 
@@ -147,7 +143,7 @@ pub(super) fn link(name: &str, path: &str) -> String {
     format!(
         "{} at {} is a symbolic link, so self-update will not replace what it points to. Install it again with install.sh.",
         shown(name),
-        shown_place(path)
+        nowrap_value(path)
     )
 }
 
@@ -156,7 +152,7 @@ pub(super) fn changed(name: &str, path: &str) -> String {
     format!(
         "{} at {} changed since it was installed, so self-update will not replace it. Install it again with install.sh.",
         shown(name),
-        shown_place(path)
+        nowrap_value(path)
     )
 }
 
@@ -164,7 +160,7 @@ pub(super) fn changed(name: &str, path: &str) -> String {
 pub(super) fn unwritable(name: &str, directory: &str) -> String {
     format!(
         "{name} cannot write to {}. Run self-update as the user who installed {name}.",
-        shown_place(directory),
+        nowrap_value(directory),
         name = shown(name)
     )
 }
@@ -172,7 +168,7 @@ pub(super) fn unwritable(name: &str, directory: &str) -> String {
 /// The sentence for a request that failed, with the correction a named version's `404` reads.
 pub(super) fn request_failed(name: &str, failure: &RequestError, named: Option<&str>) -> String {
     let name = shown(name);
-    let url = shown_place(failure.url());
+    let url = nowrap_value(failure.url());
     match failure {
         RequestError::Insecure { .. } => format!(
             "{name} was redirected away from HTTPS while downloading {url}. Run self-update again later."
@@ -202,7 +198,7 @@ pub(super) fn cache_write(name: &str, directory: &str) -> String {
     format!(
         "{} could not write its update cache to {}. Free space there or check its permissions, then run self-update --refresh-notice again.",
         shown(name),
-        shown_place(directory)
+        nowrap_value(directory)
     )
 }
 
@@ -260,7 +256,7 @@ pub(super) fn binary_write(name: &str, directory: &str) -> String {
     format!(
         "{} could not write the new binary to {}. Free space there or check its permissions, then run self-update again.",
         shown(name),
-        shown_place(directory)
+        nowrap_value(directory)
     )
 }
 
