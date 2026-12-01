@@ -900,6 +900,32 @@ test.each([
   },
 );
 
+test("on a terminal, a print whose lane view throws at the final layout closes the line's style before the next message", async () => {
+  const mock = terminal(40);
+  let laidOut = 0;
+  await new Application('print', {
+    views: [
+      override(lanes.print, {
+        render: (message) => {
+          if (message !== 'after' && (laidOut += 1) > 1) {
+            throw refusal;
+          }
+          return style.bold(message);
+        },
+      }),
+    ],
+  })
+    .action(async ({ out }) => {
+      await out.print(chunks('partial')).catch(() => undefined);
+      await out.print('after');
+    })
+    .run({ process: mock });
+  const written = mock.stdout.text;
+  expect(written.lastIndexOf('\u001B[22m', written.lastIndexOf('after'))).toBeGreaterThan(
+    written.indexOf('partial'),
+  );
+});
+
 /** What a run writes when its action cancels the run and then calls `write`. */
 async function afterAbort(write: (out: Out) => Promise<void>) {
   const mock = mockProcess();
