@@ -111,7 +111,9 @@ struct Tools {
 fn unlisted_key(served: &Served, received: &Map<String, Value>) -> Option<ToolResult> {
     let unlisted = received.keys().find(|key| !served.listed.contains(*key))?;
     Some(ToolResult {
-        messages: messages::unlisted_argument(&served.entry.name, unlisted),
+        messages: messages::unlisted_argument(&served.entry.name, unlisted)
+            .text()
+            .to_owned(),
         is_error: true,
         ..ToolResult::default()
     })
@@ -176,7 +178,7 @@ impl Tools {
             Some(_) => {
                 return Err(ProtocolError::new(
                     error_codes::INVALID_PARAMS,
-                    messages::arguments_not_object(&served.entry.name),
+                    messages::arguments_not_object(&served.entry.name).text(),
                 ));
             }
         };
@@ -192,7 +194,7 @@ impl Tools {
             Some(named) => {
                 let Some(zone) = named.as_str().and_then(resolve_time_zone) else {
                     return Ok(ToolResult {
-                        messages: messages::INVALID_TIME_ZONE.to_owned(),
+                        messages: messages::INVALID_TIME_ZONE.text().to_owned(),
                         is_error: true,
                         ..ToolResult::default()
                     });
@@ -242,7 +244,7 @@ impl ToolSource for Tools {
         let Some(served) = self.served.get(&call.name) else {
             return Err(ProtocolError::new(
                 error_codes::INVALID_PARAMS,
-                messages::unknown_tool(&call.name),
+                messages::unknown_tool(&call.name).text(),
             ));
         };
         self.call(served, call).await

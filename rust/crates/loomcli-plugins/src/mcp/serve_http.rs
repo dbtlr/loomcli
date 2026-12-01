@@ -202,7 +202,11 @@ pub(super) fn endpoint_line(bound: SocketAddr, address: &HttpAddress) -> String 
 
 /// The warning a bind writes: none on a loopback address, and otherwise open access without an
 /// authorize hook, or credentials in the clear with one.
-pub(super) fn warning(bound: IpAddr, address: &HttpAddress, hooked: bool) -> Option<String> {
+pub(super) fn warning(
+    bound: IpAddr,
+    address: &HttpAddress,
+    hooked: bool,
+) -> Option<loomcli_core::Phrase> {
     if is_loopback(bound) {
         None
     } else if hooked {
@@ -286,7 +290,7 @@ async fn announce<R: Send + Sync + 'static>(
         return Ok(());
     }
     if let Some(warning) = warning(bound.ip(), address, hooked) {
-        context.out.warn(warning.as_str()).await?;
+        context.out.warn(warning).await?;
     }
     if context.signal.is_cancelled() {
         return Ok(());
@@ -349,7 +353,7 @@ where
         FatalError::new(messages::bind_failed(
             &context.name,
             &serving.address.written,
-            &code_of(&error),
+            code_of(&error),
         ))
         .into()
     })?;
@@ -505,9 +509,8 @@ mod tests {
     #[test]
     fn writes_no_warning_for_a_loopback_address_ipv4_mapped_included() {
         for bound in ["127.0.0.1", "127.0.0.5", "::1", "::ffff:127.0.0.1"] {
-            assert_eq!(
-                warning(bound.parse().unwrap(), &named("0"), false),
-                None,
+            assert!(
+                warning(bound.parse().unwrap(), &named("0"), false).is_none(),
                 "{bound}"
             );
         }
@@ -516,13 +519,17 @@ mod tests {
     #[test]
     fn warns_about_open_access_without_a_hook_and_about_cleartext_credentials_with_one() {
         assert_eq!(
-            warning("0.0.0.0".parse().unwrap(), &named("0.0.0.0:8080"), false).as_deref(),
+            warning("0.0.0.0".parse().unwrap(), &named("0.0.0.0:8080"), false)
+                .as_ref()
+                .map(loomcli_core::Phrase::text),
             Some(
                 "Serving at 0.0.0.0:8080, which other hosts can reach, with no authorize hook, so any host that reaches it can call the tools without credentials. Serve on 127.0.0.1, or put the server behind something that authenticates."
             )
         );
         assert_eq!(
-            warning("10.1.2.3".parse().unwrap(), &named("10.1.2.3:8080"), true).as_deref(),
+            warning("10.1.2.3".parse().unwrap(), &named("10.1.2.3:8080"), true)
+                .as_ref()
+                .map(loomcli_core::Phrase::text),
             Some(
                 "Serving at 10.1.2.3:8080 over plain HTTP, so requests and their credentials cross the network unencrypted, where anyone on the path can read and replay them. Put TLS in front of the server, such as a reverse proxy that terminates it."
             )

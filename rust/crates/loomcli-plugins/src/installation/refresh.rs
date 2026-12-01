@@ -63,14 +63,14 @@ pub struct Refresh {
     /// The words the new binary runs with, such as `["completion", "update"]`.
     pub words: &'static [&'static str],
     /// The `warn` log event's message.
-    pub warning: &'static str,
-    /// The stderr line for a binary that could not start, from its escaped path and escaped name,
-    /// ending with a line feed.
-    pub not_started: fn(&str, &str) -> String,
+    pub warning: fn() -> loomcli_core::MessageText,
+    /// The stderr line for a binary that could not start. The host writes its English text,
+    /// including the escaped path, escaped name, and final line feed.
+    pub not_started: fn(&str, &str) -> loomcli_core::MessageText,
     /// The plugin's file names in the installation record, without the JSON suffix.
     pub records: fn() -> Vec<String>,
     /// The trace message when no installation record exists for the plugin.
-    pub skipped: &'static str,
+    pub skipped: fn() -> loomcli_core::MessageText,
 }
 
 /// The exit code of a child that succeeded.
@@ -85,7 +85,7 @@ const SUCCEEDED: i32 = 0;
 /// exits 0 records `Program run.`.
 pub async fn refresh_by_running(context: RefreshContext<'_>, refresh: &Refresh) {
     if nothing_installed(context, refresh) {
-        context.log.trace(refresh.skipped, ());
+        context.log.trace((refresh.skipped)(), ());
         return;
     }
     let RefreshContext {
@@ -106,7 +106,7 @@ pub async fn refresh_by_running(context: RefreshContext<'_>, refresh: &Refresh) 
             program_run(log, &command, refresh.words, code);
         }
         ChildExit::Exited { code, .. } => log.warn(
-            refresh.warning,
+            (refresh.warning)(),
             LogFields::new()
                 .field("code", code)
                 .field("path", command.as_ref()),
@@ -122,16 +122,16 @@ pub async fn refresh_by_running(context: RefreshContext<'_>, refresh: &Refresh) 
             );
             // A stderr that refuses the line follows the run's closed-pipe rule; the refresh still
             // reports its event.
-            let _ = host.stderr().write(line.as_bytes()).await;
+            let _ = host.stderr().write(line.english().as_bytes()).await;
             log.warn(
-                refresh.warning,
+                (refresh.warning)(),
                 LogFields::new()
                     .field("error", error.to_string())
                     .field("path", command.as_ref()),
             );
         }
         ChildExit::Abandoned { .. } => log.warn(
-            refresh.warning,
+            (refresh.warning)(),
             LogFields::new().field("path", command.as_ref()),
         ),
         // An exit core adds later is no failure the refresh can name.

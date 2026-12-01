@@ -8,30 +8,11 @@ mod service_support;
 
 use std::fs;
 
-use loomcli_core::nowrap;
-use loomcli_plugins::logging;
-use loomcli_testing::{ViewValues, view_context};
 use serde_json::{Value, json};
 use service_support::{
     Answer, Answers, Probe, Scenario, UID, agent, both, domain, invoke_view, not_loaded, one, ran,
     run, sandbox,
 };
-
-// A command run strips the view's markup before writing. Compile the private view and its
-// message modules here to compare the marked text directly.
-#[allow(dead_code)]
-#[path = "../src/service/messages.rs"]
-mod messages;
-#[allow(dead_code)]
-#[path = "../src/service/status.rs"]
-mod status;
-#[path = "../src/wording.rs"]
-mod wording;
-
-mod backend {
-    // The view test needs no manager. The status constructor only needs the reported state fields.
-    pub(super) use loomcli_plugins::service::ServiceState as Reading;
-}
 
 const SHOW: &str = "systemctl --user show com.acme.notes.service --property=ActiveState,MainPID";
 
@@ -81,44 +62,6 @@ async fn installed_darwin() -> service_support::Sandbox {
     .await;
     assert_eq!(installed.status, 0, "{}", installed.stderr);
     box_
-}
-
-#[test]
-fn the_text_view_keeps_each_log_row_whole_for_line_breaking() {
-    use status::{ServiceFile, ServiceLogs, ServiceStatus, status_text};
-
-    let status = ServiceStatus {
-        label: "l.m".to_owned(),
-        unit: "/u".to_owned(),
-        installed: true,
-        running: false,
-        state: "inactive".to_owned(),
-        pid: None,
-        notes: Vec::new(),
-        details: Vec::new(),
-        output: None,
-        logs: Some(ServiceLogs::Files {
-            files: vec![
-                ServiceFile {
-                    path: "/logs/my notes.jsonl".to_owned(),
-                    exists: true,
-                },
-                ServiceFile {
-                    path: "/logs/debug.jsonl".to_owned(),
-                    exists: false,
-                },
-            ],
-        }),
-    };
-    assert_eq!(
-        status_text(&status, &view_context(ViewValues::new())),
-        format!(
-            "l.m: inactive\n  unit  {}\n  log   {}\n  log   {}\n",
-            nowrap("/u"),
-            nowrap("/logs/my notes.jsonl"),
-            nowrap("/logs/debug.jsonl (no records yet)")
-        )
-    );
 }
 
 #[tokio::test]

@@ -31,7 +31,24 @@
 mod advice;
 mod children;
 mod markdown;
-mod messages;
+pub(crate) mod messages;
+
+/// The Commands that write the pages, which a sentence names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WritingVerb {
+    Install,
+    Update,
+}
+
+impl WritingVerb {
+    pub(super) fn word(self) -> &'static str {
+        match self {
+            WritingVerb::Install => "install",
+            WritingVerb::Update => "update",
+        }
+    }
+}
+
 mod page;
 mod pages;
 #[doc(hidden)]
@@ -116,10 +133,10 @@ pub fn manpage() -> Plugin {
 /// What the man page refresh runs and says.
 const REFRESH: Refresh = Refresh {
     words: &["manpage", "update"],
-    warning: messages::MAN_PAGES_REFRESH_FAILED,
-    not_started: messages::man_pages_not_refreshed,
+    warning: || messages::MAN_PAGES_REFRESH_FAILED.into(),
+    not_started: |path, name| messages::man_pages_not_refreshed(path, name).into(),
     records: || vec![children::PLUGIN.to_owned()],
-    skipped: messages::MAN_PAGES_REFRESH_SKIPPED,
+    skipped: || messages::MAN_PAGES_REFRESH_SKIPPED.into(),
 };
 
 /// An `after_replace` function for the self-update plugin: a page is fixed text and the replaced

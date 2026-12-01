@@ -41,7 +41,7 @@ pub(crate) async fn refresh_notice(name: &str, host: &Host, client: &Client) -> 
     };
     let path = write_cache(&directory, &entry).map_err(|error| {
         Stop::from(FatalError::with_cause(
-            messages::cache_write(name, &directory.to_string_lossy()),
+            messages::cache_write(name, directory.to_string_lossy()),
             error,
         ))
     })?;

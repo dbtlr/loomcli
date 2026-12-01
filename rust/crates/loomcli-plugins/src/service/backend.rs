@@ -3,7 +3,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use loomcli_core::{Env, Error};
+use loomcli_core::{Env, Error, MessageText};
 
 use super::manager::Manager;
 use super::unit::UnitValues;
@@ -26,18 +26,18 @@ pub(super) struct Reading {
     pub(super) state: String,
     pub(super) running: bool,
     pub(super) pid: Option<u64>,
-    pub(super) notes: Vec<String>,
+    pub(super) notes: Vec<MessageText>,
 }
 
 impl Reading {
     /// The reading of a state the manager could not report: unknown and not running, its note
     /// first.
-    pub(super) fn unknown(note: String, session: Vec<String>) -> Self {
+    pub(super) fn unknown(note: impl Into<MessageText>, session: Vec<MessageText>) -> Self {
         Self {
             state: "unknown".to_owned(),
             running: false,
             pid: None,
-            notes: std::iter::once(note).chain(session).collect(),
+            notes: std::iter::once(note.into()).chain(session).collect(),
         }
     }
 }

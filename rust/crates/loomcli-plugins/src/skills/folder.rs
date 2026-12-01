@@ -14,7 +14,6 @@ use loomcli_core::{
 
 use super::SkillFile;
 use super::judge::{files_fault, judged};
-use super::messages;
 use super::settings::is_skill_name;
 use crate::PACKAGE_NAME;
 
@@ -289,7 +288,7 @@ pub(super) fn check_folder_skills(
         .iter()
         .find(|name| !skills.iter().any(|skill| skill.name == **name))
     {
-        let (sentence, correction) = messages::selected_skill_missing(folder, absent);
+        let (sentence, correction) = super::wording::selected_skill_missing(folder, absent);
         return Err(folder_fault(sentence, &correction).into());
     }
     Ok(())

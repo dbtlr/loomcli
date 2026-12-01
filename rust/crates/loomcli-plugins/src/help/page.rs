@@ -22,9 +22,7 @@ use super::cells::{
 use super::details::render_details;
 use super::extension::{CommandExample, HELP_ARGUMENT, HELP_COMMAND, HELP_INPUT, HelpCommandFacts};
 use super::layout::{Hang, continuation, hang_lines, on_terminal, prose, signed, spaces};
-use super::messages::{
-    CHILD_NAME_ESCAPE, TERMINAL_NEED_LABEL, TERMINAL_NEED_TEXT, stdin_example, stdin_sentence,
-};
+use super::messages::{self, CHILD_NAME_ESCAPE, TERMINAL_NEED_LABEL, TERMINAL_NEED_TEXT};
 use super::sections::{SectionMember, section_blocks};
 use super::views::{HelpPage, HelpVariant};
 use crate::config::extension::CONFIG_INPUT;
@@ -79,9 +77,6 @@ pub(crate) fn path_of(graph: &CommandGraph, command: &CommandNode) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
-
-/// The label of the line under a deprecated Command's masthead, ahead of its message.
-const DEPRECATION_LABEL: &str = "Deprecated: ";
 
 /// The indent of the deprecation line.
 const LABELED_INDENT: &str = "  ";
@@ -143,7 +138,7 @@ fn masthead(path: &str, command: &CommandNode, context: &ViewContext) -> Vec<Str
     };
     if let Some((label, names)) = command_alias_line(command) {
         lines.extend(labeled(
-            label,
+            &context.localize(&label),
             &names,
             |text| style.dim().apply(text),
             context,
@@ -151,15 +146,15 @@ fn masthead(path: &str, command: &CommandNode, context: &ViewContext) -> Vec<Str
     }
     if command.needs_terminal {
         lines.extend(labeled(
-            TERMINAL_NEED_LABEL,
-            TERMINAL_NEED_TEXT,
+            &context.localize(&TERMINAL_NEED_LABEL),
+            &context.localize(&TERMINAL_NEED_TEXT),
             |text| style.dim().apply(text),
             context,
         ));
     }
     if let Some(deprecated) = command.deprecated.as_deref().map(single_line) {
         lines.extend(labeled(
-            DEPRECATION_LABEL,
+            &context.localize(&messages::DEPRECATION_LABEL),
             &deprecated,
             |text| style.warning().apply(text),
             context,
@@ -224,15 +219,19 @@ fn usage(
         return Vec::new();
     }
     let producer = command.stdin.as_ref().is_some_and(|stdin| stdin.required) && command.has_action;
-    std::iter::once(style.dim().apply("USAGE"))
-        .chain(forms.iter().enumerate().map(|(index, form)| {
-            if producer && index == 0 {
-                format!("  {} | {form}", style.dim().italic().apply("<producer>"))
-            } else {
-                format!("  {form}")
-            }
-        }))
-        .collect()
+    std::iter::once(
+        style
+            .dim()
+            .apply(&context.localize(&messages::USAGE_HEADING)),
+    )
+    .chain(forms.iter().enumerate().map(|(index, form)| {
+        if producer && index == 0 {
+            format!("  {} | {form}", style.dim().italic().apply("<producer>"))
+        } else {
+            format!("  {form}")
+        }
+    }))
+    .collect()
 }
 
 /// The form a child row names after the child's name: `<command>` for a group, `[command]` for a
@@ -279,7 +278,7 @@ fn commands(
         .iter()
         .map(|child| {
             Ok(SectionMember {
-                fallback: "COMMANDS",
+                fallback: messages::COMMANDS_HEADING,
                 path: command_help(child)?.section,
                 row: child_row(child, context),
             })
@@ -302,10 +301,12 @@ pub(crate) struct ArgumentRow<'a> {
     /// The author's description or help's explanation of the escape.
     pub(crate) description: Option<&'a str>,
     /// The accepted-values sentence, if one applies.
-    pub(crate) accepts: Option<String>,
+    pub(crate) accepts: Option<loomcli_core::MessageText>,
     /// The facts printed after the description and accepted values.
     pub(crate) facts: Vec<Fact>,
 }
+
+static CHILD_DESCRIPTION: loomcli_core::Phrase = CHILD_NAME_ESCAPE;
 
 /// The declared arguments, followed by the passthrough or child-name escape row when applicable.
 pub(crate) fn argument_rows(
@@ -330,7 +331,7 @@ pub(crate) fn argument_rows(
     let delimiter = if let Some(mode) = &command.passthrough {
         Some(("-- ", "<args>...", mode.description.as_deref()))
     } else if notes_escape(command, has_visible_children) {
-        Some(("--", "", Some(CHILD_NAME_ESCAPE)))
+        Some(("--", "", Some(CHILD_DESCRIPTION.text())))
     } else {
         None
     };
@@ -362,21 +363,34 @@ fn arguments(
             }
             Row {
                 left,
-                right: right_cell(row.description, row.accepts.as_deref(), &row.facts, context),
+                right: {
+                    let escape = (row.lead == "--").then(|| context.localize(&CHILD_NAME_ESCAPE));
+                    right_cell(
+                        escape.as_deref().or(row.description),
+                        row.accepts.as_ref(),
+                        &row.facts,
+                        context,
+                    )
+                },
             }
         })
         .collect();
     if rows.is_empty() {
         return Ok(Vec::new());
     }
-    let mut lines = vec![context.style.dim().apply("ARGUMENTS")];
+    let mut lines = vec![
+        context
+            .style
+            .dim()
+            .apply(&context.localize(&messages::ARGUMENTS_HEADING)),
+    ];
     lines.extend(column(&rows, context, ROW_INDENT));
     Ok(lines)
 }
 
 /// The sentence an option row prints for the values it accepts. A Boolean or counted option takes
 /// no value and prints none.
-pub(crate) fn option_accepts(option: &ReadOption) -> Option<String> {
+pub(crate) fn option_accepts(option: &ReadOption) -> Option<loomcli_core::MessageText> {
     match option.node.as_ref() {
         OptionNode::String(node) => accepted(option.help.accepts.as_deref(), &node.schema),
         OptionNode::Content(node) => accepted(option.help.accepts.as_deref(), &node.schema),
@@ -406,7 +420,7 @@ fn option_row(option: &ReadOption, context: &ViewContext) -> Row {
         left: option_cell(&option.node, &option.help, context),
         right: right_cell(
             option_description(&option.node),
-            option_accepts(option).as_deref(),
+            option_accepts(option).as_ref(),
             &facts,
             context,
         ),
@@ -423,11 +437,19 @@ fn options(
     folds: bool,
     context: &ViewContext,
 ) -> Vec<Vec<String>> {
-    let global_heading = if folds { "OPTIONS" } else { "GLOBAL OPTIONS" };
+    let global_heading = if folds {
+        messages::OPTIONS_HEADING
+    } else {
+        messages::GLOBAL_OPTIONS_HEADING
+    };
     let members = locals
         .iter()
-        .map(|option| ("OPTIONS", option))
-        .chain(globals.iter().map(|option| (global_heading, option)))
+        .map(|option| (messages::OPTIONS_HEADING, option))
+        .chain(
+            globals
+                .iter()
+                .map(|option| (global_heading.clone(), option)),
+        )
         .map(|(fallback, option)| SectionMember {
             fallback,
             path: option.section.clone(),
@@ -469,29 +491,30 @@ fn examples(name: &str, help: &HelpCommandFacts, context: &ViewContext) -> Vec<S
     if lines.is_empty() {
         return lines;
     }
-    std::iter::once(context.style.dim().apply("EXAMPLES"))
-        .chain(lines)
-        .collect()
+    std::iter::once(
+        context
+            .style
+            .dim()
+            .apply(&context.localize(&messages::EXAMPLES_HEADING)),
+    )
+    .chain(lines)
+    .collect()
 }
 
 /// One hint: `Run`, the command it names, which stays whole on a terminal, and what it shows.
-fn hint(command: &str, rest: &str, context: &ViewContext) -> Vec<String> {
+fn hint(command: &str, child: bool, context: &ViewContext) -> Vec<String> {
     let style = &context.style;
     let named = if on_terminal(context) {
         nowrap(command)
     } else {
         command.to_owned()
     };
-    prose(
-        &format!(
-            "{} {named} {}",
-            style.dim().apply("Run"),
-            style.dim().apply(rest)
-        ),
-        None,
-        "",
-        context,
-    )
+    let phrase = if child {
+        messages::child_hint(named, style)
+    } else {
+        messages::extended_hint(named, style)
+    };
+    prose(&context.localize(&phrase), None, "", context)
 }
 
 /// The closing hints: the child hint when the page printed child rows, spelled as the variant's own
@@ -517,14 +540,14 @@ fn hints(
                 style.dim().italic().apply("<command>"),
                 style.highlight().apply(spelling)
             ),
-            "for command details.",
+            true,
             context,
         ));
     }
     if variant == HelpVariant::Compact && omitted {
         lines.extend(hint(
             &format!("{name} {}", style.highlight().apply("--help")),
-            "for details and examples.",
+            false,
             context,
         ));
     }
@@ -536,9 +559,9 @@ pub(crate) struct StdinParts {
     /// The author's description on one line, if given.
     pub(crate) summary: Option<String>,
     /// Whether stdin is required and what kind of input it reads.
-    pub(crate) sentence: &'static str,
+    pub(crate) sentence: loomcli_core::Phrase,
     /// An example piping input to the Command.
-    pub(crate) example: String,
+    pub(crate) example: loomcli_core::Phrase,
 }
 
 /// The input lines of a Command that declares standalone stdin.
@@ -546,8 +569,12 @@ pub(crate) fn stdin_parts(command: &CommandNode, path: &str) -> Option<StdinPart
     let input = command.stdin.as_ref()?;
     Some(StdinParts {
         summary: input.description.as_deref().map(single_line),
-        sentence: stdin_sentence(input.required),
-        example: stdin_example(path),
+        sentence: if input.required {
+            messages::STDIN_REQUIRED
+        } else {
+            messages::STDIN_OPTIONAL
+        },
+        example: messages::stdin_example(path),
     })
 }
 
@@ -557,7 +584,11 @@ fn stdin_input(command: &CommandNode, path: &str, context: &ViewContext) -> Vec<
     let Some(parts) = stdin_parts(command, path) else {
         return Vec::new();
     };
-    let mut lines = vec![style.dim().apply("INPUT")];
+    let mut lines = vec![
+        style
+            .dim()
+            .apply(&context.localize(&messages::INPUT_HEADING)),
+    ];
     if let Some(summary) = parts.summary {
         lines.extend(prose(
             &style.primary().apply(&style.escape(&summary)),
@@ -567,20 +598,24 @@ fn stdin_input(command: &CommandNode, path: &str, context: &ViewContext) -> Vec<
         ));
     }
     lines.extend(prose(
-        &style.primary().apply(parts.sentence),
+        &style.primary().apply(&context.localize(&parts.sentence)),
         None,
         "  ",
         context,
     ));
     lines.push(format!(
         "  {}",
-        style.primary().apply(&style.escape(&parts.example))
+        style
+            .primary()
+            .apply(&style.escape(&context.localize(&parts.example)))
     ));
     lines
 }
 
 /// The plain sentence for each option group whose members are all visible.
-pub(crate) fn option_group_sentences(command: &CommandNode) -> impl Iterator<Item = String> + '_ {
+pub(crate) fn option_group_sentences(
+    command: &CommandNode,
+) -> impl Iterator<Item = loomcli_core::Phrase> + '_ {
     crate::option_groups::visible_option_groups(command).filter_map(|group| {
         let nodes: Vec<_> = group
             .members()
@@ -590,7 +625,20 @@ pub(crate) fn option_group_sentences(command: &CommandNode) -> impl Iterator<Ite
         let accepts_stdin = nodes
             .iter()
             .any(|node| matches!(node.as_ref(), OptionNode::Content(content) if content.stdin));
-        super::messages::option_group_sentence(group.kind(), &names, accepts_stdin)
+        use crate::messages as common;
+        use loomcli_core::OptionGroupKind;
+        Some(match group.kind() {
+            OptionGroupKind::Exclusive => common::exclusive_group(&names, accepts_stdin),
+            OptionGroupKind::OneRequired => common::one_required_group(&names, accepts_stdin),
+            OptionGroupKind::RequiredTogether => {
+                common::required_together_group(&names, accepts_stdin)
+            }
+            OptionGroupKind::Requires => {
+                let (option, requires) = names.split_first()?;
+                common::requires_group(option, requires, accepts_stdin)
+            }
+            _ => return None,
+        })
     })
 }
 
@@ -598,7 +646,9 @@ fn group_sentences(command: &CommandNode, context: &ViewContext) -> Vec<String> 
     let style = &context.style;
     option_group_sentences(command)
         .flat_map(|sentence| {
-            let sentence = style.primary().apply(&style.escape(&sentence));
+            let sentence = style
+                .primary()
+                .apply(&style.escape(&context.localize(&sentence)));
             prose(&sentence, None, "  ", context)
         })
         .collect()

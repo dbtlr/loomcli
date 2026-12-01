@@ -1019,7 +1019,7 @@ no hints. The caller's failure mapper receives the `InputError` and its form.
 
 Every write method returns a future of `Result<_, Error>`. A closed stdout pipe returns the cancellation echo, and the run exits 141. A whole message starts when its future is first polled. A streamed message starts at the call.
 
-**Message level and view.** `print`, `info`, `success`, `warn`, and `error` each take `impl Into<MessageArguments<'a>>`. `Message<'a>` is a borrowed builder exported by `loomcli-core`. A borrowed `AsRef<str>` value, such as `&str` or `&String`, converts to a message drawn through the method's lane view. `Message::new(text).view(&view)` borrows the text as `&str` and the view as a `WholeView<str>`, either bare or declared. `EnvironmentContext::warn` takes the same argument.
+**Message level and view.** `print`, `info`, `success`, `warn`, and `error` each take `impl Into<MessageArguments<'a>>`. `Message<'a>` is a builder exported by `loomcli-core`. A borrowed `AsRef<str>` value, such as `&str` or `&String`, converts to a message drawn through the method's lane view. `Message::new(text)` converts its input into an owned `MessageText`. The `.view(&view)` method borrows a bare or declared `WholeView<str>`. `EnvironmentContext::warn` takes the same argument.
 
 A method sets the message's level, which fixes its destination and verbosity. The run skips rendering when the level is hidden. A message with its own view uses that view for its whole layout, including any glyph, gutter, wrapping, or indentation. The view receives the destination's context. A declared view resolves through the registry, including when the message names a different lane's view. A rendering error is returned by the awaited call.
 
@@ -1151,7 +1151,7 @@ stderr.finish();
 
 ### Logging
 
-**Log calls.** `Log` offers synchronous `trace`, `debug`, `info`, `warn`, and `error` methods. Each takes `(&str, impl Into<LogFields>)`. Pass `LogFields::new().field(name, value)` or `()` for no fields. The builder accepts any `Serialize` value and copies it to JSON when `field` is called. The existing builder serves both message templates and structured records, so authors use the same field names and values even when they build them dynamically. A call creates an event only when a hook receives it or the verbosity shows it.
+**Log calls.** `Log` offers synchronous `trace`, `debug`, `info`, `warn`, and `error` methods. Each takes `(impl Into<MessageText>, impl Into<LogFields>)`. Pass `LogFields::new().field(name, value)` or `()` for no fields. The builder accepts any `Serialize` value and copies it to JSON when `field` is called. The existing builder serves both message templates and structured records, so authors use the same field names and values even when they build them dynamically. A call creates an event only when a hook receives it or the verbosity shows it.
 
 **Bound fields.** `Log::with(&self, fields: impl Into<LogFields>) -> Log` takes the builder's JSON copy, applies redaction once, and returns a log with those bound fields. The returned log keeps the receiver's plugin and skips the same hook, if any. A nested binding replaces an earlier field of the same name, and an event's own fields take precedence over its bound fields. A replacement keeps the field's position. Every log supports `with`, including a log destination's.
 
@@ -1899,8 +1899,8 @@ its stream tasks finish normally while the runtime is active.
 
 | Crate | Modules |
 | --- | --- |
-| `loomcli-core` | `application`, `commands` (`state`), `inputs` (`options`, `arguments`, `content`, `typed`, `validation`, `interaction`), `marks`, `invocation`, `inspection`, `plugins` (`plugin`, `middleware`, `hooks`, `extension`, `provider`, `source`), `failures` (`class`, `error`, `builtin`, `form`, `translators`), `diagnostics` (`rules`), `output` (`out`, `view`, `results`, `region`, `screen`, `progress`, `log`), `style` (the `loomcli-style` re-export), `host`, `signals`, `shipping`, `support`, `__private` (derive and testing support, hidden). The crate root re-exports every public name, as the reference's one barrel does. |
-| `loomcli-derive` | `inputs`, `failure` |
+| `loomcli-core` | `application`, `commands` (`state`), `inputs` (`options`, `arguments`, `content`, `typed`, `validation`, `interaction`), `marks`, `invocation`, `inspection`, `plugins` (`plugin`, `middleware`, `hooks`, `extension`, `provider`, `source`), `failures` (`class`, `error`, `builtin`, `form`, `translators`), `diagnostics` (`rules`), `output` (`out`, `view`, `results`, `region`, `screen`, `progress`, `log`), `localization`, `style` (the `loomcli-style` re-export), `host`, `signals`, `shipping`, `support`, `__private` (derive and testing support, hidden). The crate root re-exports every public name, as the reference's one barrel does. |
+| `loomcli-derive` | `inputs`, `failure`, `messages` (`#[messages]` and `message_registry!`) |
 | `loomcli-validators` | one module per factory family (`text`, `numbers`, `strings`, `temporal`, `sizes`, `network`, `path`), the grammars they share (`calendar`, `layout`, `span`, `address`, `uri`), `codes` (the catalog's issue codes and their parameter records), `custom` (`create_validator`), `issues` (`issue_code`), `pipe` |
 | `loomcli-plugins` | one module per plugin; see the feature map |
 | `loomcli-prompts` | `questions` (`text`, `secret`, `editor`, `confirm`, `select`, `select_as`, `multiselect`, `multiselect_as`; each begins at its call and returns its future), `progress` (`progress` over an action's or a middleware's context, `progress_style(ProgressStyleSettings)`), `views`, and `reader`, `link`, `list`, `editor` behind them |
@@ -1984,10 +1984,11 @@ the corresponding member. A stated destination stream is shared through its `Arc
 | `external-commands` | `external_commands` | `dep:rustix` (Unix) |
 | `format` | `format` | `format-views` |
 | `help` | `help` | `completion-extension`, `help-extension`, `help-views`, `manifest-extension` |
+| `localization` | `localization` | |
 | `logging` | `logging` | `logging-extension`, `dep:jiff` |
 | `manifest` | `manifest` | `manifest-extension` |
 | `manpage` | `manpage` | `markdown`, `installation`, `help-views` |
-| `mcp` | `mcp` | `completion-extension`, `mcp-extension`, `installation`, `dep:loomcli-mcp`, `dep:tokio`, `dep:loomcli-validators`, `tokio/net`, `tokio/macros` |
+| `mcp` | `mcp` | `completion-extension`, `mcp-extension`, `installation`, `dep:dns-lookup`, `dep:loomcli-mcp`, `dep:nix` (Unix), `dep:tokio`, `dep:loomcli-validators`, `tokio/net`, `tokio/macros` |
 | `self-update` | `self_update` | `installation`, `dep:loomcli-validators`, `dep:reqwest`, `dep:url`, `dep:jiff`, `dep:rustix` (Unix) |
 | `service` | `service` | `installation`, `format-views`, `logging-extension`, `dep:tokio` |
 | `skills` | `skills` | `skills-extension`, `installation`, `format-views`, `help-views`, `dep:loomcli-validators` |
@@ -2028,6 +2029,8 @@ the corresponding member. A stated destination stream is shared through its `Arc
 | `sha2` | plugins (the installation record) | SHA-256 digests of installed files. |
 | `reqwest` (rustls) | plugins (`self-update`) | HTTPS requests to GitHub with the platform's certificate verifier and no OpenSSL. |
 | `unicode-normalization` | plugins (`suggestions`) | Comparing names under the normalization the reference's suggestions apply. |
+| `dns-lookup` | plugins (`mcp`) | Preserves the `getaddrinfo` status so MCP can distinguish `EAI_AGAIN` from `ENOTFOUND`. The standard library and Tokio's `lookup_host` lose that status, and calling `getaddrinfo` directly requires `unsafe`. |
+| `nix` | plugins (`mcp`, Unix only) | Supplies the errno name table that `rustix::io::Errno` lacks, for MCP bind failures and accept error logs. |
 | `hyper` (`server`, `http1`), `hyper-util` (`tokio`) | mcp | HTTP/1.1 server connections on tokio sockets and timers for `mcp --http`; the MCP transport rules stay hand-written over them, as the reference's are over `node:http`. |
 | `uuid` (`v4`) | mcp | Random version 4 session ids from the system's secure source, as `crypto.randomUUID()` gives. |
 
@@ -2165,18 +2168,20 @@ let said: Phrase = messages::unknown_command(token, &candidates);
 ```
 
 The constructor takes the sentence's declared parameters, except that a `&str` parameter takes `impl Into<MessageText>`, so a phrase can stand there. Parameters come from a closed list:
-- `&str`
-- `Option<&str>`
-- `&Path` and `Option<&Path>`
-- `&[String]` and `&[&str]`
-- integers, `bool`, and `char`
-- a package type that is `Clone + Send + Sync + 'static` and exported from the crate's public surface.
+- `&str` and `String`
+- `Option<&str>` and `Option<String>`
+- `&Path`, `PathBuf`, and `Option<&Path>`
+- `&[String]`, `&[&str]`, and `Vec<String>`
+- integers, floats, `bool`, and `char`, which can also be wrapped in `Option`
+- a package type that is `Clone + Send + Sync + 'static` and exported from the crate's public surface. An `Option` of such a type is taken by value.
 
 **Phrases.** `Phrase` is `Clone + Send + Sync + 'static`. A `const` sentence is a `const` phrase. A constructed phrase computes its English text on the first `text()` and keeps it. `Phrase` does not implement `Display`. `replace_value(from, to)` returns a copy with one value replaced. A phrase in a `&str` slot stays a phrase inside its outer phrase, as a `MessageText`. Core renders it first in the run's language, with its own fallback, so an English frame can carry a localized issue.
 
 **The registry.** A crate declares its registry once, at its root: `loomcli_core::message_registry!("loomcli-core", { failures => failures::messages, … })`. An entry may carry `#[cfg(…)]`. The declaration makes `crate::Messages` and a public `crate::phrasebooks` module. That module holds each module's trait under its key in upper camel case, such as `phrasebooks::Failures`, and its module function under the key, such as `phrasebooks::failures`. `loomcli-core`, `loomcli-validators`, `loomcli-prompts`, and `loomcli-plugins` declare one. `loomcli-mcp` and `loomcli-testing` do not.
 
-**Phrasebooks.** Each module trait has one method per sentence, named in snake case. A method takes `&self` and the sentence's declared parameters and returns `Option<String>`, defaulting to `None`. A translator overrides what they translate. A misspelled name or a wrong parameter type fails to compile. An entry receives its values unescaped, apart from a nested phrase, which arrives rendered. It escapes each value it repeats through `escape_control_characters`, as the English sentence does, and repeats as written what the English sentence repeats as written, such as an issue's sentence, so a multi-line issue keeps its line breaks.
+**Phrasebooks.** Each module trait has one method per sentence, named in snake case. A method takes `&self` and the sentence's declared parameters and returns `Option<String>`, defaulting to `None`. A translator overrides what they translate. A misspelled name or a wrong parameter type fails to compile. An entry receives its values unescaped, apart from a nested phrase, which arrives rendered. The entry escapes each value exactly as the English body does. For a path or URL the English body frames with `nowrap`, the entry uses `nowrap(&escape(&escape_control_characters(value)))` with the public functions from `loomcli_core`. The entry repeats as written what the English body repeats as written, such as an issue's sentence, so a multi-line issue keeps its line breaks.
+
+Generated `loomcli-plugins` phrasebook methods follow each sentence's Cargo feature gates, so a crate that overrides a method must enable the features that expose it.
 
 ```rust
 struct German;
@@ -2262,5 +2267,5 @@ A failed MCP tool call's `content` and `invoke`'s captured `messages` render for
 | `extensions.md` | §8 extensions |
 | `release-facts.md` | §11 |
 | `installation-record.md` | §11 (`installation`, `application_directory`); the record's writer is `cargo-loom`'s installer script, which is not in this tree |
-| `localization.md` | §14 (proposed under ADR-0007) |
+| `localization.md` | §14 (ADR-0007) |
 | `public-exports.md` | Conventions (input and output types), §12 crate root |

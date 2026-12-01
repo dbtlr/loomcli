@@ -1,10 +1,8 @@
 //! Suggestions for rejected closed-set values.
 
-use std::borrow::Cow;
-
 use loomcli_core::{
     FailureFacts, FailureHookContext, InputError, InputIdentity, InputKind, InputProblem, Issue,
-    OptionNode, PathSegment, SuppliedValue,
+    MessageText, OptionNode, PathSegment, SuppliedValue,
 };
 
 use crate::closed_set::closed_set;
@@ -51,37 +49,40 @@ fn accepted_values(input: &InputIdentity, context: &FailureHookContext) -> Optio
     closed_set(schema.as_ref())
 }
 
-/// Replaces the issue text after core's subject, preserving the spelling, origin, and issue path.
+/// Replaces the issue inside core's line, preserving the subject and every other phrase.
 fn replace_issue(
-    line: &str,
+    line: &MessageText,
     issue: &Issue,
     raw: &SuppliedValue,
     candidates: &[Vec<String>],
-) -> Option<String> {
+) -> Option<MessageText> {
     let value = received_at(raw, &issue.path)?;
     if candidates
         .iter()
         .flatten()
         .any(|accepted| accepted == value)
+        || issue.message.contains('\n')
     {
         return None;
     }
-    let prefix = line.strip_suffix(&issue.message)?;
-    if !prefix.ends_with(": ") {
-        return None;
-    }
     let names = nearest(value, candidates, Spelled::Name);
-    let fix = messages::value_suggestion(&names)?;
-    Some(format!("{prefix}{fix}"))
+    let fix = match names.as_slice() {
+        [] => return None,
+        [name] => messages::value_suggestion(name),
+        _ => messages::value_suggestions(&names),
+    };
+    let original = issue
+        .phrase()
+        .map_or_else(|| (&issue.message).into(), MessageText::from);
+    line.phrase()?.replace_value(original, fix).map(Into::into)
 }
 
-/// Writes only replacements for single-line issues. Walking every issue's physical lines keeps
-/// subsequent problems aligned with core's message even when an issue contains a newline.
+/// A failure keeps one line per issue or other problem, even when a line contains a newline.
 pub(super) fn input_suggestion(
     failure: &InputError,
     context: &FailureHookContext,
-) -> Option<String> {
-    let mut lines: Vec<_> = failure.message().split('\n').map(Cow::Borrowed).collect();
+) -> Option<Vec<MessageText>> {
+    let mut lines = failure.lines()?.to_vec();
     let mut offset = 0;
     let mut changed = false;
     for problem in failure.problems() {
@@ -89,23 +90,22 @@ pub(super) fn input_suggestion(
             offset += 1;
             continue;
         };
-        let received = context.received(problem).and_then(|raw| {
-            let accepted = accepted_values(input, context)?;
-            let candidates: Vec<_> = accepted.into_iter().map(|value| vec![value]).collect();
-            Some((raw, candidates))
-        });
-        for issue in issues {
-            let width = issue.message.split('\n').count();
-            if width == 1
-                && let Some((raw, candidates)) = &received
-                && let Some(line) = lines.get_mut(offset)
-                && let Some(replacement) = replace_issue(line, issue, raw, candidates)
-            {
-                *line = Cow::Owned(replacement);
+        let end = offset + issues.len();
+        let problem_lines = lines.get_mut(offset..end)?;
+        offset = end;
+        let Some(raw) = context.received(problem) else {
+            continue;
+        };
+        let Some(accepted) = accepted_values(input, context) else {
+            continue;
+        };
+        let candidates: Vec<_> = accepted.into_iter().map(|value| vec![value]).collect();
+        for (line, issue) in problem_lines.iter_mut().zip(issues) {
+            if let Some(replacement) = replace_issue(line, issue, &raw, &candidates) {
+                *line = replacement;
                 changed = true;
             }
-            offset += width;
         }
     }
-    (changed && offset == lines.len()).then(|| lines.join("\n"))
+    (changed && offset == lines.len()).then_some(lines)
 }

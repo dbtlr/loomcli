@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 use loomcli_core::Error;
 
-use super::messages::{self, Verb};
 use super::run::{
     ChildRun, DIRECTORY_MODE, ScriptState, ShellRecord, Wanted, Written, installed_or_failure,
     read_shell, record_name, refuse_in_the_way, refuse_windows, report_written, script_file,
@@ -15,6 +14,7 @@ use super::run::{
 };
 use super::shells::{SHELLS, Shell, script_content, startup_line};
 use super::startup::{LinePlacement, LineRequest, StartupJudgement, judge_startup, place_line};
+use super::{Verb, messages};
 use crate::installation::{Installed, InstalledLine, PluginRecord, StartupLine, record_directory};
 
 /// What an update does to one recorded line, and whether the line stays as recorded with no write.

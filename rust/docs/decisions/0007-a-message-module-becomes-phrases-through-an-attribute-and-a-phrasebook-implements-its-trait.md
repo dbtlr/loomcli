@@ -2,7 +2,7 @@
 type: adr
 title: ADR-0007 - A message module becomes phrases through an attribute, and a phrasebook implements its trait
 description: Each message module holds its sentences in an inline module that carries an attribute. The attribute turns each sentence into a phrase constructor of the same name and generates a trait whose methods a phrasebook implements, so the compiler checks every name and parameter type. Each crate declares its message registry once, and a phrasebook is typed by its package through a generated function for each module. Out, log, failures, hints, and issues take one conversion, MessageText. Core canonicalizes the locale with a hand-written parser and captured CLDR alias data. The voice test is a syn-based reader in an unpublished crate. This is the Rust form of the reference's ADR-0200 and ADR-0164; what an operator sees does not change.
-status: proposed
+status: accepted
 created: 2026-12-01
 modified: 2026-12-01
 ---
@@ -40,12 +40,12 @@ Nothing carries a phrase, and no dependency reads a locale.
 - **What a sentence is.** In the inline module, a sentence is an item with a `pub(…)` visibility: a `fn` that returns `String`, or a `const` of type `&str`. A private item is a helper the module keeps, as ADR-0200 lets a module keep an unexported helper. The attribute rejects a `pub(…)` item of any other shape inside the module, the reference's `export-shape` check made a compile error. The voice test's registry check holds the rest of the file to `use` items. A function that composes phrasing for other modules or for a Developer Diagnostic, and that no translation shows on its own, goes in a _wording module_, `wording.rs`, in the same concept module, as ADR-0200 states.
 - **Constructors keep the sentence's name.** For each sentence `fn`, the attribute generates a constructor in `messages.rs` with the same name, visibility, and parameters. The constructor returns a `Phrase`. The one change is that a `&str` parameter takes `impl Into<MessageText>`, so a phrase can stand there, as ADR-0200's composition requires. For each sentence `const`, it generates a `const` of the same name whose type is `Phrase`. The English bodies stay private to the generated code. Code outside the message module therefore makes phrases and cannot call an English body directly. This is the reference's `message-import` check, made a compile error. Inside the inline module, a sentence that calls another sentence or a helper reaches its English body, as an export that calls another export does in the reference.
 - **Parameter types.** A sentence's parameters are drawn from a closed list:
-  - `&str`
-  - `Option<&str>`
-  - `&Path` and `Option<&Path>`
-  - `&[String]` and `&[&str]`
-  - integers, `bool`, and `char`
-  - a type the package exports that is `Clone + Send + Sync + 'static`, taken by value or by reference.
+  - `&str` and `String`
+  - `Option<&str>` and `Option<String>`
+  - `&Path`, `PathBuf`, and `Option<&Path>`
+  - `&[String]`, `&[&str]`, and `Vec<String>`
+  - integers, floats, `bool`, and `char`, which can also be wrapped in `Option`
+  - a type the package exports that is `Clone + Send + Sync + 'static`, taken by value or by reference. An `Option` of such a type is taken by value.
 
   The phrase stores a `&str` value as a `MessageText`, so a nested phrase stays a phrase, and every other value in owned form (`Option<String>`, `PathBuf`, `Vec<String>`, or the value itself). It lends the declared form back to the English body or a phrasebook method. `Phrase::text()` passes each nested phrase's English text. Where core renders for a person, it renders each nested phrase first in the run's language, with its own fallback, and passes the result to the outer sentence's phrasebook method, or to its English body when no phrasebook holds the outer sentence. A frame no phrasebook holds can therefore carry a localized issue, as ADR-0200's composition states. The attribute rejects any other parameter shape: a borrowed struct with a lifetime, a `&dyn` value, or a tuple slice. A package type a sentence takes is exported from the crate's public surface, so a translator outside the crate can name it. A type that lacks the bounds fails to compile in the generated code. A type that is not public raises `private_interfaces`, and one that is public but unreachable raises `unnameable_types`, which LM-662 enables in the workspace lints, so `-D warnings` fails either.
 - **A phrase.** `Phrase` is `Clone + Send + Sync + 'static`, so it can live in a failure and cross tasks. It knows its package, module key, and sentence name, for rendering and for `Debug`, and they are part of no output.
@@ -67,6 +67,7 @@ Nothing carries a phrase, and no dependency reads a locale.
 
   - The package name is the crate name.
   - Each entry names a module key and the path of its message module. An entry may carry attributes, so `#[cfg(feature = "help")] help => help::messages` follows a feature-gated module.
+  - Generated `loomcli-plugins` phrasebook methods follow each sentence's Cargo feature gates, so a crate that overrides a method must enable the features that expose it.
   - The declaration generates the public marker type `crate::Messages`. It also generates a public module `crate::phrasebooks` that re-exports each entry's trait under its key in upper camel case, such as `loomcli_core::phrasebooks::Failures`, and its module function under the key, such as `loomcli_core::phrasebooks::failures`.
   - A key that differs from the attribute's names nothing and fails to compile.
   - Each listed message module is `pub(crate)`, so the root can re-export from it.
@@ -76,7 +77,7 @@ Nothing carries a phrase, and no dependency reads a locale.
 - **The phrasebook trait.** For each message module, the attribute generates a trait, `Send + Sync + 'static`, with one method per sentence, named for the sentence in snake case. A `const` sentence `RUN_CANCELLED` is the method `run_cancelled`. Each method takes `&self` and the sentence's declared parameters, a constant taking none, and returns `Option<String>`, defaulting to `None`.
   - A translator implements the trait and overrides the sentences they translate. A misspelled sentence name fails to compile (E0407), and so does a wrong parameter type (E0053). The reference leaves a misspelled extra name unchecked when the sentences are declared apart; Rust has no such gap.
   - A `&str` parameter receives any nested phrase already rendered in the run's language.
-  - A method receives its other values unescaped, as the English sentence does. It escapes each value it repeats through `escape_control_characters`, with its own language's quotation marks, and repeats as written what the English sentence repeats as written, such as an issue's sentence. This is the reference's escaping rule for an entry.
+  - A method receives its other values unescaped, as the English sentence does. It escapes each value exactly as the English body does, with its own language's quotation marks. For a path or URL the English body frames with `nowrap`, use `nowrap(&escape(&escape_control_characters(value)))` with the public functions from `loomcli_core`. Repeat as written what the English body repeats as written, such as an issue's sentence.
   - The trait is object-safe, so core holds it type-erased.
 - **Why `Option<String>`.** Core needs to know whether a phrasebook holds a sentence. Under ADR-0200, the first phrasebook that holds a sentence renders it, and a sentence that no installed phrasebook holds falls back to English on its own. Rust cannot tell whether a default method was overridden, so `None` says "not held".
 - **A phrasebook is typed by its package.** For each module, the attribute generates a module function: `phrasebooks::failures(impl Failures) -> PhrasebookModule<Messages>`, with `Messages` being the declaring crate's marker. `Phrasebook<P>` is one package's sentences in one language, as the glossary defines the term, and `.module()` takes only a `PhrasebookModule<P>`. A module of another package therefore fails to compile, and the package is inferred from the first module:
@@ -145,7 +146,7 @@ Nothing carries a phrase, and no dependency reads a locale.
   | Gathering | every crate | Outside a message or wording module, a string literal containing a space passed directly to a failure constructor, an `Out` call, a `Log` call, or a hint return. A failure constructor is an associated function of a type whose name ends in `Error`. An `Out` call is a method named `print`, `info`, `success`, `warn`, `error`, or `fatal` on a receiver other than a style or the log. A literal inside a nested call or an object-style builder argument does not count. A crate's test may name its own routes, as the reference's `VoiceSinks` does. |
   | Registry | a crate that declares one | Every `messages.rs` under `src` is listed in the declaration, holds the one attributed module, and holds nothing else but `use` items. |
 - **Each crate's test.** Each crate's `tests/message_voice.rs` calls the reader. It pins each known exception for a check, a file, and a site's source text, with a reason and a count. A pin that matches no site fails, as in the reference.
-- **The reader's own tests.** The reference's 53 reader cases are ported as tests of the reader, adapted to Rust source.
+- **The reader's own tests.** The 48 ordinary reader cases from the reference that apply to Rust are ported as tests of the reader, adapted to Rust source.
 
 ## Considered options
 
@@ -176,4 +177,4 @@ Localization (LM-662) and the voice tests (LM-663) build against this record. LM
 
 ## Status
 
-Proposed on 2026-12-01. It is accepted when LM-662 and LM-663 land the attribute, the registry, `MessageText`, the resolver, the plugin, and the reader.
+Accepted on 2026-12-01 with LM-662, LM-689, and LM-663.

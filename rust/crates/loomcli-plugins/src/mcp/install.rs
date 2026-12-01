@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use loomcli_core::{Build, Error, FatalError, Log};
 
-use super::messages::{self, BuildNote, Child};
 use super::registration::{Agent, Answer, ChildRun, command_line, selected_agents};
+use super::{Child, messages};
 use crate::installation::{PluginRecord, RecordedRegistration};
 
 /// What `install` was asked: the agent it is limited to, and whether it replaces a name in the
@@ -70,7 +70,13 @@ async fn holds_name(run: &ChildRun<'_>, agent: Agent) -> Result<bool, Error> {
         Some(NOT_HELD) => Ok(false),
         code => {
             run.warn_output(&answer).await?;
-            Err(FatalError::new(messages::cannot_tell(&run.names(), agent.name(), code)).into())
+            Err(FatalError::new(messages::cannot_tell(
+                run.name,
+                &run.registration,
+                agent.name(),
+                code,
+            ))
+            .into())
         }
     }
 }
@@ -103,11 +109,15 @@ async fn refuse_name_in_the_way(
     }
     for agent in started.iter().filter(|agent| held.contains(agent)) {
         run.out
-            .warn(&messages::held_name(&run.names(), agent.name()))
+            .warn(&messages::held_name(
+                run.name,
+                &run.registration,
+                agent.name(),
+            ))
             .await?;
     }
     if !held.is_empty() {
-        return Err(FatalError::new(messages::in_the_way(&run.names())).into());
+        return Err(FatalError::new(messages::in_the_way(run.name, &run.registration)).into());
     }
     Ok(())
 }
@@ -147,7 +157,11 @@ async fn remove_first(
         .succeeded();
     if removed && registering.recorded.is_none() {
         run.out
-            .info(&messages::replaced(&run.names(), agent.name()))
+            .info(&messages::replaced(
+                run.name,
+                &run.registration,
+                agent.name(),
+            ))
             .await?;
     }
     Ok(removed)
@@ -177,7 +191,7 @@ async fn register_with(
         return run
             .out
             .success(&messages::registered(
-                &run.names(),
+                &run.registration,
                 agent.name(),
                 registering.command,
             ))
@@ -186,7 +200,8 @@ async fn register_with(
     run.warn_output(&answer).await?;
     restore_record(&file, registering, removed)?;
     Err(FatalError::new(messages::add_failed(
-        &run.names(),
+        run.name,
+        &run.registration,
         agent.name(),
         answer.code(),
     ))
@@ -197,8 +212,8 @@ async fn register_with(
 async fn note_build(run: &ChildRun<'_>) -> Result<(), Error> {
     let note = match run.host.release.build {
         Build::Distributed => return Ok(()),
-        Build::Development => BuildNote::Development,
-        Build::Source => BuildNote::Source,
+        Build::Development => true,
+        Build::Source => false,
     };
     // A Rust source build is a compiled binary, so the reference's runtime-flags note has no
     // flags to warn about.
@@ -233,7 +248,11 @@ pub(super) async fn install_registrations(
         }
         if held.contains(agent) {
             run.out
-                .info(&messages::replaced(&run.names(), agent.name()))
+                .info(&messages::replaced(
+                    run.name,
+                    &run.registration,
+                    agent.name(),
+                ))
                 .await?;
         }
         let registering = Registering {

@@ -9,18 +9,20 @@
 #![allow(clippy::unwrap_used)]
 
 use std::fs;
+use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use loomcli_core::{
-    Application, BoxFuture, Build, Command, Context, Error, LogEvent, LogLevel, Plugin,
+    Application, BoxFuture, Build, Command, Context, Error, LogEvent, LogLevel, Phrasebook, Plugin,
     ReleaseFacts, RunOptions,
 };
 use loomcli_plugins::{
     completion::{RefreshContext, completion, refresh_completion},
     manpage::{manpage, refresh_manpages},
+    phrasebooks,
     skills::{Skill, SkillFile, refresh_skills, skills},
     verbose::verbose,
 };
@@ -36,6 +38,7 @@ struct Kind {
     record: &'static str,
     skipped: &'static str,
     warning: &'static str,
+    unstarted: &'static str,
     refresh: RefreshFn,
     plugin: fn() -> Plugin,
     install: &'static [&'static str],
@@ -47,6 +50,7 @@ const KINDS: &[Kind] = &[
         record: "completion.fish.json",
         skipped: "Skipped the completion refresh: nothing is installed.",
         warning: "Completion was not refreshed after the update.",
+        unstarted: "Completion was not refreshed because /loom-test/bin/notes could not start. Run notes completion update.\n",
         refresh: |ctx| Box::pin(refresh_completion(ctx)),
         plugin: || completion().plugin(),
         install: &["completion", "install", "bash"],
@@ -56,6 +60,7 @@ const KINDS: &[Kind] = &[
         record: "manpage.json",
         skipped: "Skipped the man page refresh: nothing is installed.",
         warning: "Man pages were not refreshed after the update.",
+        unstarted: "The man pages were not refreshed because /loom-test/bin/notes could not start. Run notes manpage update.\n",
         refresh: |ctx| Box::pin(refresh_manpages(ctx)),
         plugin: manpage,
         install: &["manpage", "install"],
@@ -65,6 +70,7 @@ const KINDS: &[Kind] = &[
         record: "skills.agents.json",
         skipped: "Skipped the skills refresh: nothing is installed.",
         warning: "Skills were not refreshed after the update.",
+        unstarted: "The skills were not refreshed because /loom-test/bin/notes could not start. Run notes skills update.\n",
         refresh: |ctx| Box::pin(refresh_skills(ctx)),
         plugin: || {
             skills(vec![Skill::loaded("notes", || {
@@ -249,6 +255,65 @@ async fn a_failed_child_records_its_warning_without_a_change_event() {
         assert_eq!(ran.calls, [kind.words]);
         assert_eq!(ran.events.len(), 1);
         assert_eq!(ran.events[0].level, LogLevel::Warn);
+    }
+}
+
+#[tokio::test]
+async fn a_binary_that_cannot_start_leaves_an_english_line_in_a_german_run() {
+    struct German;
+
+    impl phrasebooks::Completion for German {
+        fn completion_not_refreshed(&self, _: &str, _: &str) -> Option<String> {
+            Some("Die Vervollständigung wurde nicht aktualisiert.\n".to_owned())
+        }
+    }
+
+    impl phrasebooks::Manpage for German {
+        fn man_pages_not_refreshed(&self, _: &str, _: &str) -> Option<String> {
+            Some("Die Handbuchseiten wurden nicht aktualisiert.\n".to_owned())
+        }
+    }
+
+    impl phrasebooks::Skills for German {
+        fn skills_not_refreshed(&self, _: &str, _: &str) -> Option<String> {
+            Some("Die Skills wurden nicht aktualisiert.\n".to_owned())
+        }
+    }
+
+    for kind in KINDS {
+        let german = Plugin::new("german").phrasebooks(
+            "de",
+            Phrasebook::new()
+                .module(phrasebooks::completion(German))
+                .module(phrasebooks::manpage(German))
+                .module(phrasebooks::skills(German)),
+        );
+        let refresh = kind.refresh;
+        let app =
+            Application::new("notes")
+                .plugins((german,))
+                .action(move |ctx: Context| async move {
+                    refresh(RefreshContext::new(
+                        Path::new(BINARY),
+                        &ctx.host,
+                        &ctx.signal,
+                        &ctx.log,
+                    ))
+                    .await
+                });
+        let mock = mock_process(
+            MockFields::new()
+                .env("LANG", "de")
+                .script(BINARY, |_| async {
+                    Err(io::Error::from(io::ErrorKind::NotFound))
+                }),
+        );
+        assert_eq!(
+            app.run(RunOptions::new().process(mock.clone())).await.get(),
+            0
+        );
+        assert_eq!(mock.stdout_text(), "");
+        assert_eq!(mock.stderr_text(), kind.unstarted);
     }
 }
 

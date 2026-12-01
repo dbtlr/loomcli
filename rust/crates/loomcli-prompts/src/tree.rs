@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use loomcli_core::{
-    BoxFuture, EndState, Error, Host, Message, Out, ProgressReport, Region, RegionCloser,
-    RegionOptions, View,
+    BoxFuture, EndState, Error, Host, Message, MessageText, Out, ProgressReport, Region,
+    RegionCloser, RegionOptions, View,
 };
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
@@ -73,7 +73,7 @@ struct Node {
     completed: Option<f64>,
     started: Instant,
     ended: Option<(End, u64, usize)>,
-    kept: Option<String>,
+    kept: Option<MessageText>,
     spinner: Spinner,
     tick: usize,
     estimate: Estimate,
@@ -219,7 +219,7 @@ impl State {
 struct EndLine {
     end: End,
     data: ProgressLine,
-    kept: Option<String>,
+    kept: Option<MessageText>,
 }
 
 enum Presentation {
@@ -646,7 +646,7 @@ impl Tree {
             let view = kept_view(line.data.depth);
             append_write(
                 self.out
-                    .__progress_message(lane, Message::new(kept).view(&view)),
+                    .__progress_message(lane, Message::new(kept.clone()).view(&view)),
                 writes,
                 failure,
             );

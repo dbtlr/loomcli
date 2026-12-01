@@ -6,8 +6,8 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use loomcli_core::{
-    BoxFuture, Context, Error, Issue, SuppliedValue, ValidationContext, Validator, ValueLink,
-    validate_linked_value,
+    BoxFuture, Context, Error, Issue, MessageText, SuppliedValue, ValidationContext, Validator,
+    ValueLink, validate_linked_value,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -648,7 +648,7 @@ fn judged<V: Validator>(
     validator: &V,
     raw: &str,
     validation: &ValidationContext,
-) -> Result<(V::Output, Option<String>), String> {
+) -> Result<(V::Output, Option<String>), MessageText> {
     validator
         .validate(raw, validation)
         .map(|value| (value, None))
@@ -847,7 +847,7 @@ pub fn confirm<'a, I, R: 'static>(
             |raw, _| match raw.to_lowercase().as_str() {
                 "y" | "yes" => Ok((true, Some("yes".to_owned()))),
                 "n" | "no" => Ok((false, Some("no".to_owned()))),
-                _ => Err(messages::YES_OR_NO.to_owned()),
+                _ => Err(messages::YES_OR_NO.into()),
             },
         )
         .await

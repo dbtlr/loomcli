@@ -8,7 +8,7 @@
 //! The hook and the view correlate through the failure's address: core boxes each reported
 //! failure once and moves it no more until its report is written, so both receive the same object.
 
-mod messages;
+pub(crate) mod messages;
 mod values;
 
 use std::collections::HashMap;
@@ -16,8 +16,8 @@ use std::sync::Mutex;
 
 use loomcli_core::{
     CommandGraph, CommandNode, Failure, FailureFacts, FailureHookContext, FailureView,
-    FailureViewContext, InputError, InvokedBy, OptionNode, Plugin, UnknownCommandError,
-    UnknownOptionError, failure, override_view,
+    FailureViewContext, InputError, InvokedBy, MessageText, OptionNode, Plugin,
+    UnknownCommandError, UnknownOptionError, failure, override_view,
 };
 
 use crate::PACKAGE_NAME;
@@ -184,13 +184,15 @@ fn address_of<F>(failure: &F) -> usize {
     std::ptr::from_ref(failure) as usize
 }
 
+type Suggestions = HashMap<usize, (String, Vec<MessageText>)>;
+
 /// The sentences the hook wrote, by failure address and a key the view can read back.
-static SENTENCES: Mutex<Option<HashMap<usize, (String, String)>>> = Mutex::new(None);
+static SENTENCES: Mutex<Option<Suggestions>> = Mutex::new(None);
 
 /// A map this large holds only entries no view took; it is dropped whole.
 const MOST_PENDING: usize = 64;
 
-fn with_sentences<T>(work: impl FnOnce(&mut HashMap<usize, (String, String)>) -> T) -> T {
+fn with_sentences<T>(work: impl FnOnce(&mut Suggestions) -> T) -> T {
     let mut guard = SENTENCES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -198,7 +200,7 @@ fn with_sentences<T>(work: impl FnOnce(&mut HashMap<usize, (String, String)>) ->
 }
 
 /// Replaces any record left at this address by an earlier report whose view was skipped.
-fn remember<F>(failure: &F, key: &str, written: Option<String>) {
+fn remember<F>(failure: &F, key: &str, written: Option<Vec<MessageText>>) {
     let address = address_of(failure);
     with_sentences(|map| {
         if let Some(written) = written {
@@ -212,6 +214,15 @@ fn remember<F>(failure: &F, key: &str, written: Option<String>) {
     });
 }
 
+fn unknown_sentence(kind: &str, word: &str, names: &[String]) -> Option<Vec<MessageText>> {
+    let phrase = match names {
+        [] => return None,
+        [name] => messages::unknown_with_suggestion(kind, word, name),
+        _ => messages::unknown_with_suggestions(kind, word, names),
+    };
+    Some(vec![phrase.into()])
+}
+
 fn suggest(failure: &dyn Failure, context: &FailureHookContext) {
     if let Some(unknown) = failure.downcast_ref::<UnknownCommandError>() {
         let names = nearest(
@@ -219,7 +230,7 @@ fn suggest(failure: &dyn Failure, context: &FailureHookContext) {
             &command_names(&context.command),
             Spelled::Command,
         );
-        let written = messages::unknown_with_suggestion("command", unknown.token(), &names);
+        let written = unknown_sentence("command", unknown.token(), &names);
         remember(unknown, unknown.token(), written);
     } else if let Some(unknown) = failure.downcast_ref::<UnknownOptionError>() {
         let (candidates, spelled) = if context.invoked_by == InvokedBy::Name {
@@ -234,7 +245,7 @@ fn suggest(failure: &dyn Failure, context: &FailureHookContext) {
             )
         };
         let names = nearest(unknown.spelling(), &candidates, spelled);
-        let written = messages::unknown_with_suggestion("option", unknown.spelling(), &names);
+        let written = unknown_sentence("option", unknown.spelling(), &names);
         remember(unknown, unknown.spelling(), written);
     } else if let Some(input) = failure.downcast_ref::<InputError>() {
         remember(
@@ -246,7 +257,7 @@ fn suggest(failure: &dyn Failure, context: &FailureHookContext) {
 }
 
 /// The sentence recorded for this failure and key, taken out of the record.
-fn take_sentence(address: usize, key: &str) -> Option<String> {
+fn take_sentence(address: usize, key: &str) -> Option<Vec<MessageText>> {
     with_sentences(|map| match map.remove(&address) {
         Some((recorded, written)) if recorded == key => Some(written),
         _ => None,
@@ -256,8 +267,20 @@ fn take_sentence(address: usize, key: &str) -> Option<String> {
 /// The failure's lines as core's default text writes a usage error, each opened by the application
 /// name and the whole escaped, then each hint on its own line. With no recorded sentence the lines
 /// are the failure's own message, so the bytes are core's.
-fn render(written: Option<String>, message: &str, context: &FailureViewContext) -> String {
-    let text = written.as_deref().unwrap_or(message);
+fn render(written: Option<Vec<MessageText>>, context: &FailureViewContext) -> String {
+    let localized = written.map(|lines| {
+        lines
+            .into_iter()
+            .map(|line| {
+                line.phrase().map_or_else(
+                    || line.english().into_owned(),
+                    |phrase| context.view_context.localize(phrase),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    });
+    let text = localized.as_deref().unwrap_or(&context.message);
     let lines: String = text
         .split('\n')
         .map(|line| format!("{}: {line}\n", context.application))
@@ -280,21 +303,21 @@ pub fn suggestions() -> Plugin {
                 failure::<InputError>(),
                 FailureView::new(|input: &InputError, context| {
                     let written = take_sentence(address_of(input), input.message());
-                    render(written, input.message(), context)
+                    render(written, context)
                 }),
             ),
             override_view(
                 failure::<UnknownCommandError>(),
                 FailureView::new(|unknown: &UnknownCommandError, context| {
                     let written = take_sentence(address_of(unknown), unknown.token());
-                    render(written, unknown.message(), context)
+                    render(written, context)
                 }),
             ),
             override_view(
                 failure::<UnknownOptionError>(),
                 FailureView::new(|unknown: &UnknownOptionError, context| {
                     let written = take_sentence(address_of(unknown), unknown.spelling());
-                    render(written, unknown.message(), context)
+                    render(written, context)
                 }),
             ),
         ])

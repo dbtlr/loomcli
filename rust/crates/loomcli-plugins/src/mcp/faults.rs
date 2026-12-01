@@ -293,7 +293,9 @@ fn entry_fault(
     if command.needs_terminal {
         return Ok(Some(fault(
             TOOL_NEEDS_TERMINAL,
-            super::messages::tool_needs_terminal(&command.path),
+            super::messages::tool_needs_terminal(&command.path)
+                .text()
+                .to_owned(),
             "Remove mcpCommand, or remove needs_terminal() from the Command.",
         )));
     }

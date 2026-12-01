@@ -2,7 +2,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use loomcli_core::{Env, Host, Log};
+use loomcli_core::{Env, Host, Log, LogFields, escape_control_characters};
 
 use super::messages;
 
@@ -29,8 +29,12 @@ pub(super) fn find_program(name: &str, host: &Host, log: &Log) -> Option<String>
                 return Some(candidate.to_string_lossy().into_owned());
             }
         }
-        let (template, fields) = messages::not_in(name, folder);
-        log.trace(template, fields);
+        log.trace(
+            messages::NOT_IN,
+            LogFields::new()
+                .field("folder", escape_control_characters(folder))
+                .field("program", escape_control_characters(name)),
+        );
     }
     None
 }

@@ -28,6 +28,8 @@ mod reader;
 mod tree;
 pub mod views;
 
+loomcli_core::message_registry!("loomcli-prompts", { common => messages });
+
 pub use editor::EditorError;
 pub use link::InteractionUnavailableError;
 pub use progress::{

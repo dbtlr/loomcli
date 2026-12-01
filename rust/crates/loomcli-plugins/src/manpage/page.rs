@@ -41,7 +41,11 @@ pub struct ManPage {
 /// Help's right cell for a row as plain text, escaped as one filled line: the description on one
 /// line, the accepted-values sentence, then the facts in one parenthesis, with one space between
 /// the text parts and two before the parenthesis.
-fn entry_text(description: Option<&str>, accepts: Option<&str>, facts: &[Fact]) -> String {
+fn entry_text(
+    description: Option<&str>,
+    accepts: Option<&loomcli_core::MessageText>,
+    facts: &[Fact],
+) -> String {
     escape(&right_cell(description, accepts, facts, &PlainCell))
 }
 
@@ -193,14 +197,16 @@ fn synopsis(subject: &Subject<'_>) -> Vec<String> {
 fn description(subject: &Subject<'_>) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some((label, names)) = command_alias_line(subject.command) {
-        lines.push(text_line(&escape(&format!("{label}{names}"))));
+        lines.push(text_line(&escape(&format!("{}{names}", label.text()))));
     }
     if subject.command.needs_terminal {
         if !lines.is_empty() {
             lines.push(".PP".to_owned());
         }
         lines.push(text_line(&escape(&format!(
-            "{TERMINAL_NEED_LABEL}{TERMINAL_NEED_TEXT}"
+            "{}{}",
+            TERMINAL_NEED_LABEL.text(),
+            TERMINAL_NEED_TEXT.text()
         ))));
     }
     if let Some(message) = &subject.command.deprecated {
@@ -241,7 +247,7 @@ fn argument_entry(argument: &Arc<ArgumentNode>) -> Result<Vec<String>, Error> {
         &in_font(&argument.name, Font::Italic, Fill::Fill),
         &entry_text(
             argument.description.as_deref(),
-            accepts.as_deref(),
+            accepts.as_ref(),
             &argument_facts(argument),
         ),
         &[],
@@ -263,7 +269,7 @@ fn arguments_section(subject: &Subject<'_>) -> Result<Vec<String>, Error> {
     } else if notes_escape(subject.command, !subject.children.is_empty()) {
         lines.extend(entry(
             r"\-\-",
-            &entry_text(Some(CHILD_NAME_ESCAPE), None, &[]),
+            &entry_text(Some(CHILD_NAME_ESCAPE.text()), None, &[]),
             &[],
         ));
     }
@@ -348,7 +354,7 @@ fn bindings(option: &ReadOption) -> Vec<String> {
             .map(|name| in_font(name, Font::Bold, Fill::Fill))
             .collect();
         let list = list_delimiter(node)
-            .map(|delimiter| format!(" ({} separated by {delimiter})", split_noun(node)))
+            .map(|delimiter| format!(" ({} separated by {delimiter})", split_noun(node).text()))
             .unwrap_or_default();
         lines.push(format!("Environment: {}{list}", names.join(", ")));
     }
@@ -367,7 +373,7 @@ fn option_entry(option: &&ReadOption) -> Vec<String> {
         &option_tag(&parts),
         &entry_text(
             option_description(&option.node),
-            option_accepts(option).as_deref(),
+            option_accepts(option).as_ref(),
             &unbound_option_facts(&option.node),
         ),
         &bindings(option),
@@ -386,7 +392,9 @@ fn environment(subject: &Subject<'_>) -> Vec<String> {
         let node = option.node.as_ref();
         for name in env_of(node) {
             let list = list_delimiter(node)
-                .map(|delimiter| format!(" as {} separated by {delimiter}", split_noun(node)))
+                .map(|delimiter| {
+                    format!(" as {} separated by {delimiter}", split_noun(node).text())
+                })
                 .unwrap_or_default();
             let empty = match node {
                 OptionNode::String(string) if string.env_allow_empty => {
@@ -496,14 +504,18 @@ fn render_page(
         Vec::new()
     };
     let global_heading = if graph.root.children.is_empty() {
-        "OPTIONS"
+        crate::help::messages::OPTIONS_HEADING
     } else {
-        "GLOBAL OPTIONS"
+        crate::help::messages::GLOBAL_OPTIONS_HEADING
     };
     let option_members = locals
         .iter()
-        .map(|option| ("OPTIONS", option))
-        .chain(globals.iter().map(|option| (global_heading, option)))
+        .map(|option| (crate::help::messages::OPTIONS_HEADING, option))
+        .chain(
+            globals
+                .iter()
+                .map(|option| (global_heading.clone(), option)),
+        )
         .map(|(fallback, option)| SectionMember {
             fallback,
             path: option.section.clone(),
@@ -514,7 +526,7 @@ fn render_page(
         .iter()
         .map(|child| {
             Ok(SectionMember {
-                fallback: "COMMANDS",
+                fallback: crate::help::messages::COMMANDS_HEADING,
                 path: command_help(child)?.section,
                 row: child,
             })
@@ -542,7 +554,7 @@ fn render_page(
     lines.extend(section_lines(&subject.option_sections, option_entry));
     lines.extend(
         option_group_sentences(command)
-            .flat_map(|sentence| [".PP".to_owned(), text_line(&escape(&sentence))]),
+            .flat_map(|sentence| [".PP".to_owned(), text_line(&escape(sentence.text()))]),
     );
     lines.extend(examples(&subject));
     lines.extend(environment(&subject));

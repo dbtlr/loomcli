@@ -1,19 +1,20 @@
 //! Ordered help sections: members grouped under one or two uppercase headings, in the order the
 //! routed Command's section list names, then by each heading's first visible member.
 
-use loomcli_core::ViewContext;
+use loomcli_core::{Phrase, ViewContext};
 
 use super::cells::{ROW_INDENT, Row, column};
 
 /// One member a section lists: its default heading, its authored section, and what it shows.
 pub(crate) struct SectionMember<Shown> {
-    pub(crate) fallback: &'static str,
+    pub(crate) fallback: Phrase,
     pub(crate) path: Option<Vec<String>>,
     pub(crate) row: Shown,
 }
 
 /// One outer section as members join it: its direct rows and its subsections in first-seen order.
 struct Section<Shown> {
+    fallback: Option<Phrase>,
     rows: Vec<Shown>,
     subsections: Vec<(String, Vec<Shown>)>,
 }
@@ -21,6 +22,7 @@ struct Section<Shown> {
 /// One outer section in page order: its heading, its direct rows, and its ordered subsections.
 pub(crate) struct OrderedSection<Shown> {
     pub(crate) heading: String,
+    fallback: Option<Phrase>,
     pub(crate) rows: Vec<Shown>,
     pub(crate) subsections: Vec<(String, Vec<Shown>)>,
 }
@@ -39,13 +41,15 @@ fn collect<Shown>(members: Vec<SectionMember<Shown>>) -> Vec<(String, Section<Sh
     let mut sections: Vec<(String, Section<Shown>)> = Vec::new();
     for member in members {
         let (outer, inner) = headings(member.path.as_deref().unwrap_or(&[]));
-        let heading = outer.unwrap_or_else(|| member.fallback.to_owned());
+        let authored = outer.is_some();
+        let heading = outer.unwrap_or_else(|| member.fallback.text().to_owned());
         let index = match sections.iter().position(|(name, _)| *name == heading) {
             Some(index) => index,
             None => {
                 sections.push((
                     heading,
                     Section {
+                        fallback: Some(member.fallback),
                         rows: Vec::new(),
                         subsections: Vec::new(),
                     },
@@ -54,6 +58,9 @@ fn collect<Shown>(members: Vec<SectionMember<Shown>>) -> Vec<(String, Section<Sh
             }
         };
         let section = &mut sections[index].1;
+        if authored {
+            section.fallback = None;
+        }
         match inner {
             None => section.rows.push(member.row),
             Some(inner) => match section
@@ -149,6 +156,7 @@ pub(crate) fn ordered_sections<Shown>(
         }
         ordered.push(OrderedSection {
             heading,
+            fallback: section.fallback,
             rows: section.rows,
             subsections: arranged,
         });
@@ -163,7 +171,11 @@ const INNER_INDENT: &str = "    ";
 /// and each is a row set of its own, which wraps or stacks on its own.
 fn block(section: &OrderedSection<Row>, context: &ViewContext) -> Vec<String> {
     let style = &context.style;
-    let mut lines = vec![style.dim().apply(&style.escape(&section.heading))];
+    let heading = section.fallback.as_ref().map_or_else(
+        || section.heading.clone(),
+        |heading| context.localize(heading),
+    );
+    let mut lines = vec![style.dim().apply(&style.escape(&heading))];
     if !section.rows.is_empty() {
         lines.extend(column(&section.rows, context, ROW_INDENT));
     }

@@ -16,7 +16,7 @@ use super::targets::{Target, real_folder, selected_targets, skills_directory};
 use crate::installation::{InstallationError, exists, write_folder};
 
 /// An input problem on the `--directory` option, which exits 2.
-fn directory_problem(message: String, issue: &str) -> InputError {
+fn directory_problem(message: loomcli_core::Phrase, issue: loomcli_core::Phrase) -> InputError {
     InputError::new(
         message,
         vec![InputProblem::Invalid {
@@ -30,7 +30,7 @@ fn directory_problem(message: String, issue: &str) -> InputError {
 /// The refusal of `--directory` without `--project`, which the action returns before anything else.
 pub(super) fn directory_needs_project() -> InputError {
     directory_problem(
-        messages::DIRECTORY_WITHOUT_PROJECT.to_owned(),
+        messages::DIRECTORY_WITHOUT_PROJECT,
         messages::DIRECTORY_WITHOUT_PROJECT_ISSUE,
     )
 }
@@ -61,7 +61,7 @@ fn start_of<R>(run: &ChildRun<'_, R>, directory: Option<&str>) -> Result<PathBuf
         return Ok(start);
     }
     Err(directory_problem(
-        messages::directory_missing(&start.to_string_lossy()),
+        messages::directory_missing(start.to_string_lossy()),
         messages::DIRECTORY_MISSING_ISSUE,
     )
     .into())

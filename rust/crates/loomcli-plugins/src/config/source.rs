@@ -73,7 +73,7 @@ fn shape_list(items: &[super::document::Item]) -> Shaped {
 /// A string option with an implied value takes a string by the string rule, never its implied
 /// value.
 fn shape(request: &OptionNode, value: &Value) -> Shaped {
-    let wrong = |message: &str| Shaped::Wrong(vec![Issue::new(message)]);
+    let wrong = |message: loomcli_core::Phrase| Shaped::Wrong(vec![Issue::new(message)]);
     match request {
         OptionNode::Boolean(_) => match value {
             Value::Bool(flag) => Shaped::Value(SourceValue::Bool(*flag)),
@@ -156,7 +156,7 @@ pub(crate) fn answer_all<O>(
             continue;
         };
         let covered = strict.covers_link(&binding.path);
-        let label = messages::source_label(&binding.path, &usable.file.shown);
+        let label = super::wording::source_label(&binding.path, &usable.file.shown);
         match shape(request, value) {
             Shaped::Value(value) => {
                 let answer = SourceAnswer::new(value, label).directory(directory_of(usable));
@@ -185,12 +185,19 @@ pub(crate) fn answer_all<O>(
                     });
                 } else {
                     for issue in issues {
-                        let (template, fields) = messages::ignored_option(
-                            &spelling,
-                            issue_path(&issue).as_deref(),
-                            &label,
-                            &issue.message,
-                        );
+                        let mut fields = loomcli_core::LogFields::new()
+                            .field("label", &label)
+                            .field("option", &spelling);
+                        fields = match issue.phrase() {
+                            Some(phrase) => fields.phrase("issue", phrase),
+                            None => fields.field("issue", &issue.message),
+                        };
+                        let template = if let Some(path) = issue_path(&issue) {
+                            fields = fields.field("position", path);
+                            messages::IGNORED_OPTION_AT
+                        } else {
+                            messages::IGNORED_OPTION
+                        };
                         context.log.debug(template, fields);
                     }
                 }

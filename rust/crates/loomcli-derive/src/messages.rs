@@ -312,9 +312,7 @@ fn own_argument(ty: &Type, argument: &Ident) -> syn::Result<(TokenStream, TokenS
 fn package_type(ty: &Type) -> bool {
     let Type::Path(path) = ty else { return false };
     path.qself.is_none()
-        && !["f32", "f64", "str"]
-            .iter()
-            .any(|primitive| is_path(ty, primitive))
+        && !is_path(ty, "str")
         && path
             .path
             .segments

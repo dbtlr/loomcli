@@ -9,8 +9,8 @@ use loomcli_core::{CommandGraph, Error, FatalError, Host, Log, NoResult, Out, Ru
 
 use super::Declared;
 use super::load::{LoadedSkill, load_for_run};
-use super::messages::{self, WritingVerb};
 use super::targets::{Place, Target, global_places, selected_targets};
+use super::{WritingVerb, messages};
 use crate::installation::{
     InstallOutcome, InstallRequest, InstallationError, Installed, InstalledFolder, PluginRecord,
     RecordedFolder, RecordedRead, Refusal, RefusalReason, UninstallOutcome, changed_references,
@@ -183,7 +183,7 @@ fn failure_of(run: &ChildRun<'_>, verb: WritingVerb, refused: &[Refusal]) -> Err
             return FatalError::new(messages::record(run.name, &first.path, "install")).into();
         }
     }
-    FatalError::new(messages::in_the_way(run.name, verb)).into()
+    FatalError::new(messages::in_the_way(run.name, verb.word())).into()
 }
 
 /// What `install` and `update` read from the command line.
@@ -310,7 +310,7 @@ async fn refuse_unrecorded(
     if refused.is_empty() {
         Ok(())
     } else {
-        Err(FatalError::new(messages::in_the_way(run.name, facts.verb)).into())
+        Err(FatalError::new(messages::in_the_way(run.name, facts.verb.word())).into())
     }
 }
 

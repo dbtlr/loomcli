@@ -6,8 +6,8 @@ use loomcli_core::{Command, Context, Error, Inputs, Plugin, RowView, RowViews, R
 use loomcli_validators::one_of;
 
 use super::Declared;
+use super::WritingVerb;
 use super::global::{ChildRun, InstallRequestFacts, install_global, uninstall_global};
-use super::messages::WritingVerb;
 use super::project::{ProjectRequest, directory_needs_project, install_project};
 use super::status::{self, SkillStatus};
 use super::targets::Target;

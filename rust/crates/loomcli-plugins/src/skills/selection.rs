@@ -6,8 +6,6 @@ use loomcli_core::{
     CommandGraph, CommandNode, DeclarationError, DiagnosticParts, DiagnosticRule, diagnostic_rule,
 };
 
-use super::messages;
-
 pub(super) const REFERENCES: &str = "references/commands/";
 pub(super) const INDEX: &str = "index.md";
 
@@ -78,7 +76,10 @@ pub(super) fn selected_commands<'a>(
     for path in paths {
         let words = path.iter().map(String::as_str).collect::<Vec<_>>();
         let Some(command) = graph.command(&words) else {
-            return Err(fault(COMMANDS, messages::unknown_command_path(skill, path)));
+            return Err(fault(
+                COMMANDS,
+                super::wording::unknown_command_path(skill, path),
+            ));
         };
         named.insert(command.path.as_slice());
     }
@@ -90,13 +91,18 @@ pub(super) fn selected_commands<'a>(
         if file == INDEX {
             return Err(fault(
                 REFERENCE_NAME_TAKEN,
-                messages::root_is_index(skill, &graph.name),
+                super::wording::root_is_index(skill, &graph.name),
             ));
         }
         if let Some(earlier) = seen.insert(file.clone(), command.path.join(" ")) {
             return Err(fault(
                 REFERENCE_NAME_TAKEN,
-                messages::reference_name_taken(skill, &earlier, &command.path.join(" "), &file),
+                super::wording::reference_name_taken(
+                    skill,
+                    &earlier,
+                    &command.path.join(" "),
+                    &file,
+                ),
             ));
         }
     }

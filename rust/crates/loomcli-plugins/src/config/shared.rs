@@ -61,7 +61,7 @@ fn earlier_rejection<'a>(
 #[derive(Clone, Debug)]
 pub(crate) struct Loaded {
     pub(crate) usable: Option<UsableFile>,
-    pub(crate) file_issues: Vec<String>,
+    pub(crate) file_issues: Vec<loomcli_core::Phrase>,
 }
 
 impl Loaded {
@@ -237,11 +237,11 @@ impl<T: DeserializeOwned + Send + Sync + 'static> Shared<T> {
                 }
                 (RemovalReport::Debug, file) => {
                     let path = shown_path(&removal.path);
-                    lines.push(Line::Debug(messages::ignored_value(
+                    lines.push(ignored_value(
                         (!removal.path.is_empty()).then_some(path.as_str()),
                         file,
-                        &removal.message,
-                    )));
+                        (&removal.message).into(),
+                    ));
                 }
                 _ => {}
             }
@@ -254,11 +254,11 @@ impl<T: DeserializeOwned + Send + Sync + 'static> Shared<T> {
                         if self.strict.covers(path) {
                             file_issues.push(messages::strict_unknown_key(&shown, file));
                         } else {
-                            lines.push(Line::Debug(messages::ignored_value(
+                            lines.push(ignored_value(
                                 Some(&shown),
                                 Some(file),
-                                messages::UNKNOWN_KEY_ISSUE,
-                            )));
+                                messages::UNKNOWN_KEY_ISSUE.into(),
+                            ));
                         }
                     });
                 }
@@ -323,4 +323,26 @@ pub(crate) fn directory_of(usable: &UsableFile) -> std::path::PathBuf {
         .path
         .parent()
         .map_or_else(|| Path::new("/").to_path_buf(), Path::to_path_buf)
+}
+
+/// Builds the debug event for a removed configuration value.
+fn ignored_value(key: Option<&str>, file: Option<&str>, issue: loomcli_core::MessageText) -> Line {
+    let mut fields = loomcli_core::LogFields::new();
+    if let Some(file) = file {
+        fields = fields.field("file", file);
+    }
+    fields = match issue.phrase() {
+        Some(phrase) => fields.phrase("issue", phrase),
+        None => fields.field("issue", issue.english()),
+    };
+    if let Some(key) = key {
+        fields = fields.field("key", key);
+    }
+    let template = match (key, file) {
+        (None, None) => messages::IGNORED_EVERY_KEY,
+        (None, Some(_)) => messages::IGNORED_EVERY_KEY_IN,
+        (Some(_), None) => messages::IGNORED_KEY,
+        (Some(_), Some(_)) => messages::IGNORED_KEY_IN,
+    };
+    Line::Debug((template, fields))
 }

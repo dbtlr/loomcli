@@ -7,7 +7,7 @@
 //! A variable the environment holds, an empty one included, beats every file.
 
 mod expand;
-mod messages;
+pub(crate) mod messages;
 mod parse;
 mod read;
 
@@ -58,10 +58,10 @@ enum Names {
 }
 
 impl Names {
-    fn exclusion(&self, name: &str) -> Option<messages::Skip<'static>> {
+    fn exclusion(&self, name: &str) -> Option<read::Skip<'static>> {
         match self {
-            Names::Only(listed) if !listed.contains(name) => Some(messages::Skip::NotOnly),
-            Names::Except(listed) if listed.contains(name) => Some(messages::Skip::Except),
+            Names::Only(listed) if !listed.contains(name) => Some(read::Skip::NotOnly),
+            Names::Except(listed) if listed.contains(name) => Some(read::Skip::Except),
             _ => None,
         }
     }

@@ -4,12 +4,40 @@ use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::Path;
 
-use loomcli_core::{EnvironmentAdditions, EnvironmentContext, Error};
+use loomcli_core::{EnvironmentAdditions, EnvironmentContext, Error, LogFields, Phrase};
 
 use super::Names;
 use super::expand::expand_value;
-use super::messages::{self, Skip};
+use super::messages;
 use super::parse::{DotenvAssignment, parse_dotenv};
+pub(super) enum Skip<'a> {
+    Except,
+    NotOnly,
+    Set,
+    Specific(&'a str),
+}
+
+fn imported_variables(count: usize, file: &str) -> (Phrase, LogFields) {
+    let template = if count == 1 {
+        messages::IMPORTED_ONE
+    } else {
+        messages::IMPORTED_MANY
+    };
+    (
+        template,
+        LogFields::new().field("count", count).field("file", file),
+    )
+}
+
+fn skipped_assignment(name: &str, file: &str, reason: Skip<'_>) -> (Phrase, LogFields) {
+    let fields = LogFields::new().field("file", file).field("name", name);
+    match reason {
+        Skip::Except => (messages::SKIPPED_EXCEPT, fields),
+        Skip::NotOnly => (messages::SKIPPED_NOT_ONLY, fields),
+        Skip::Set => (messages::SKIPPED_SET, fields),
+        Skip::Specific(file) => (messages::SKIPPED_SPECIFIC, fields.field("specific", file)),
+    }
+}
 
 /// The environment variable that names the mode. The reference reads `NODE_ENV`, and an operator
 /// moving between the two ports expects the same variable.
@@ -93,7 +121,7 @@ fn read_layer(
     file: &str,
     imports: &dyn Fn(&str) -> bool,
     outer: &dyn Fn(&str) -> Option<String>,
-) -> (Vec<(String, String)>, Vec<String>) {
+) -> (Vec<(String, String)>, Vec<loomcli_core::Phrase>) {
     let text = match file_text(path) {
         FileText::Text(text) => text,
         FileText::Absent => return (Vec::new(), Vec::new()),
@@ -146,7 +174,7 @@ pub(super) async fn read_dotenv(
                         .map(|&(_, specific)| Skip::Specific(specific))
                 });
             if let Some(reason) = reason {
-                skipped.push(messages::skipped(&name, file, reason));
+                skipped.push(skipped_assignment(&name, file, reason));
             } else {
                 imported += 1;
             }
@@ -154,7 +182,7 @@ pub(super) async fn read_dotenv(
             known.entry(name).or_insert((value, file));
         }
         if imported > 0 {
-            let (template, fields) = messages::imported(imported, file);
+            let (template, fields) = imported_variables(imported, file);
             context.log.debug(template, fields);
         }
         for (template, fields) in skipped {

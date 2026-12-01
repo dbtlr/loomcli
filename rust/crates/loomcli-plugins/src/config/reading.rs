@@ -8,9 +8,12 @@ use super::json;
 /// A line ends at LF, at CRLF, or at a lone CR, and a column counts characters, one per code
 /// point, so the place reads the same whichever parser found it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Position {
-    pub(crate) line: usize,
-    pub(crate) column: usize,
+#[non_exhaustive]
+pub struct Position {
+    /// The one-based line.
+    pub line: usize,
+    /// The one-based column.
+    pub column: usize,
 }
 
 /// The position of a byte offset in a text. An offset inside a character, or past the end, counts
@@ -55,17 +58,26 @@ pub(crate) fn offset_of_character(text: &str, index: usize) -> usize {
 
 /// The clause that says why a file cannot be used, after its name in a warning or a failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Clause {
+#[non_exhaustive]
+pub enum Clause {
+    /// The file does not exist.
     DoesNotExist,
+    /// The file could not be read.
     CouldNotBeRead,
+    /// The file is not valid JSON.
     InvalidJson,
+    /// The file has no JSON object at its root.
     NotJsonObject,
     #[cfg_attr(not(feature = "config-toml"), allow(dead_code))]
+    /// The file is not valid TOML.
     InvalidToml,
     #[cfg_attr(not(feature = "config-yaml"), allow(dead_code))]
+    /// The file is not valid YAML.
     InvalidYaml,
     #[cfg_attr(not(feature = "config-yaml"), allow(dead_code))]
+    /// The file has no YAML mapping at its root.
     NotYamlMapping,
+    /// The application supplied no reader for the file's format.
     Unread(ReaderFormat),
 }
 
@@ -117,8 +129,11 @@ pub(crate) fn split_extension(path: &str) -> Option<(&str, &str)> {
 
 /// A format that needs a reader. JSON is built in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ReaderFormat {
+#[non_exhaustive]
+pub enum ReaderFormat {
+    /// A TOML file.
     Toml,
+    /// A YAML file.
     Yaml,
 }
 

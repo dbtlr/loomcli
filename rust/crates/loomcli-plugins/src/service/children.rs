@@ -11,8 +11,8 @@ use loomcli_core::{Build, Env, Error, FatalError, Host, Log, Out, RunSignal};
 use super::Service;
 use super::backend::{Backend, Unit, normalized};
 use super::manager::{Manager, OnShutdown};
-use super::messages::{self, Child};
 use super::unit::UnitValues;
+use super::{Child, messages};
 use crate::installation::{
     CommittedFile, InstallOutcome, InstallRequest, InstalledFile, Observed, PluginRecord,
     RecordedRead, Refusal, RefusalReason, UninstallOutcome, digest_of, exists, home_of, observe,
@@ -112,9 +112,12 @@ fn require_distributed(run: &ChildRun<'_>) -> Result<(), FatalError> {
 fn recorded_files(prepared: &Prepared<'_>, child: Child) -> Result<Vec<CommittedFile>, Error> {
     let file = PluginRecord::new(&prepared.record, RECORD_NAME);
     match file.read()? {
-        RecordedRead::Refused(refused) => {
-            Err(FatalError::new(messages::record(prepared.unit.name, &refused.path, child)).into())
-        }
+        RecordedRead::Refused(refused) => Err(FatalError::new(messages::record(
+            prepared.unit.name,
+            &refused.path,
+            child.word(),
+        ))
+        .into()),
         RecordedRead::Read { files, .. } => Ok(files),
     }
 }
@@ -125,7 +128,7 @@ fn refusal_of(name: &str, refusal: &Refusal) -> FatalError {
         RefusalReason::Unrecorded => FatalError::new(messages::unrecorded(name, &refusal.path)),
         RefusalReason::Changed => FatalError::new(messages::changed(name, &refusal.path)),
         RefusalReason::Damaged | RefusalReason::UnknownFormat => {
-            FatalError::new(messages::record(name, &refusal.path, Child::Install))
+            FatalError::new(messages::record(name, &refusal.path, Child::Install.word()))
         }
         _ => FatalError::new(messages::irregular(name, &refusal.path)),
     }
@@ -325,9 +328,12 @@ async fn remove_units(
             let path = refused
                 .first()
                 .map_or_else(|| prepared.record.clone(), |refusal| refusal.path.clone());
-            return Err(
-                FatalError::new(messages::record(run.name, &path, Child::Uninstall)).into(),
-            );
+            return Err(FatalError::new(messages::record(
+                run.name,
+                &path,
+                Child::Uninstall.word(),
+            ))
+            .into());
         }
         UninstallOutcome::Uninstalled(done) => done,
     };

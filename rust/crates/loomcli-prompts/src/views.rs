@@ -1,6 +1,8 @@
 //! The prompts' declared views, which an application overrides to restyle its questions and
 //! progress lines, and the data each one draws.
 
+use crate::messages;
+
 use std::sync::Arc;
 
 use loomcli_core::{
@@ -665,17 +667,26 @@ fn render_question_line(data: &QuestionLine, context: &ViewContext) -> String {
         QuestionLine::Confirm { message, hint } => row(&style.bold().apply(message), Some(hint)),
         QuestionLine::Title(message) => format!("{}\n", style.bold().apply(message)),
         QuestionLine::List(rows) if rows.is_empty() => {
-            format!("{}\n", style.dim().apply("  No matches"))
+            format!(
+                "{}\n",
+                style
+                    .dim()
+                    .apply(&format!("  {}", context.localize(&messages::NO_MATCHES)))
+            )
         }
         QuestionLine::List(rows) => rows
             .iter()
             .map(|entry| numbered_row(entry, context))
             .collect(),
-        QuestionLine::Number(hint) => row("Enter a number", hint.as_deref()),
-        QuestionLine::Numbers(hint) => row("Enter numbers separated by commas", hint.as_deref()),
-        QuestionLine::Search => row("Search", None),
+        QuestionLine::Number(hint) => {
+            row(&context.localize(&messages::ENTER_NUMBER), hint.as_deref())
+        }
+        QuestionLine::Numbers(hint) => {
+            row(&context.localize(&messages::ENTER_NUMBERS), hint.as_deref())
+        }
+        QuestionLine::Search => row(&context.localize(&messages::SEARCH), None),
         QuestionLine::Refine(hint) => {
-            row("Enter a number, or text to search again", hint.as_deref())
+            row(&context.localize(&messages::REFINE_SEARCH), hint.as_deref())
         }
         QuestionLine::Issue(issue) => format!(
             "{}\n",
@@ -703,7 +714,12 @@ fn numbered_row(row: &NumberedRow, context: &ViewContext) -> String {
                     });
                 format!("  {number}. {label}{description}\n")
             } else {
-                let reason = literal(choice.reason.as_deref().unwrap_or("disabled"));
+                let reason = literal(
+                    choice
+                        .reason
+                        .as_deref()
+                        .unwrap_or(&context.localize(&messages::DISABLED)),
+                );
                 format!("{}\n", dim.apply(&format!("  {label} ({reason})")))
             }
         }
@@ -733,10 +749,11 @@ pub fn cancelled_line() -> DeclaredView<CancelledLine> {
         View::new(|data: &CancelledLine, context: &ViewContext| {
             format!(
                 "{}\n",
-                context
-                    .style
-                    .dim()
-                    .apply(&format!("? {} · cancelled", data.message))
+                context.style.dim().apply(&format!(
+                    "? {} · {}",
+                    data.message,
+                    context.localize(&messages::CANCELLED)
+                ))
             )
         }),
     )
@@ -809,11 +826,12 @@ fn render_question(data: &QuestionFrame, context: &ViewContext) -> String {
         QuestionFrame::Editor(editor) => {
             let hint = if editor.editing {
                 format!(
-                    "Waiting for your editor to close the file{}",
+                    "{}{}",
+                    context.localize(&messages::EDITOR_WAITING),
                     context.plain(&glyph(Glyph::Ellipsis))
                 )
             } else {
-                "Press Enter to open your editor".to_owned()
+                context.localize(&messages::EDITOR_OPEN)
             };
             let frame = TypedFrame::new(QuestionKind::Text, editor.message.clone(), "").hint(hint);
             typed_frame(&frame, true, context) + &issue_of(&editor.issue)
@@ -830,29 +848,29 @@ fn message_of(data: &QuestionFrame) -> String {
     }
 }
 
-fn list_help(data: &ListFrame, short: bool) -> String {
+fn list_help(data: &ListFrame, short: bool, context: &ViewContext) -> String {
     if data.loading {
-        return format!("Searching{}", glyph(Glyph::Ellipsis));
+        return format!(
+            "{}{}",
+            context.localize(&messages::SEARCHING),
+            glyph(Glyph::Ellipsis)
+        );
     }
     match data.kind {
-        ListKind::Select => {
-            if short {
-                "↑↓ Enter".to_owned()
-            } else if data.term.is_none() {
-                "↑↓ move · Enter select".to_owned()
-            } else {
-                "↑↓ move · type to search · Enter select".to_owned()
-            }
-        }
+        ListKind::Select => context.localize(&match (short, data.term.is_some()) {
+            (true, _) => messages::SELECT_SHORT_KEYS,
+            (false, false) => messages::SELECT_KEYS,
+            (false, true) => messages::SELECT_SEARCH_KEYS,
+        }),
         ListKind::Multiselect { count, max, .. } => {
-            let key = if data.term.is_none() { "Space" } else { "Tab" };
-            let count = max.map_or_else(|| count.to_string(), |max| format!("{count}/{max}"));
-            let keys = if short {
-                format!("↑↓ {key} Enter")
-            } else {
-                format!("↑↓ move · {key} toggle · Enter submit")
-            };
-            format!("{keys} · {count} selected")
+            let keys = context.localize(&match (short, data.term.is_some()) {
+                (true, false) => messages::MULTISELECT_SHORT_KEYS,
+                (true, true) => messages::MULTISELECT_SEARCH_SHORT_KEYS,
+                (false, false) => messages::MULTISELECT_KEYS,
+                (false, true) => messages::MULTISELECT_SEARCH_KEYS,
+            });
+            let count = context.localize(&messages::selected_count(count, max));
+            format!("{keys} · {count}")
         }
     }
 }
@@ -894,7 +912,11 @@ fn list_row(data: &ListFrame, row: &ListRow, highlighted: bool, context: &ViewCo
     if row.disabled {
         label.push_str(&format!(
             " ({})",
-            literal(row.reason.as_deref().unwrap_or("disabled"))
+            literal(
+                row.reason
+                    .as_deref()
+                    .unwrap_or(&context.localize(&messages::DISABLED))
+            )
         ));
     }
     if row.disabled {
@@ -949,13 +971,13 @@ fn compact_choice(
 /// The compact frame's key help with the markers that joined it, abbreviated when `columns` is
 /// narrower than the whole.
 fn key_help(data: &ListFrame, joined: &[String], columns: usize, context: &ViewContext) -> String {
-    let mut whole = vec![list_help(data, false)];
+    let mut whole = vec![list_help(data, false, context)];
     whole.extend(joined.iter().cloned());
     let whole = whole.join(" · ");
     if context.width(&whole) <= columns {
         return whole;
     }
-    let mut short = vec![list_help(data, true)];
+    let mut short = vec![list_help(data, true, context)];
     short.extend(joined.iter().cloned());
     short.join(" · ")
 }
@@ -1074,7 +1096,10 @@ fn select_text(data: &ListFrame, context: &ViewContext, title: &str) -> String {
         };
         let mut lines = vec![first_line.clone()];
         if data.above + start > 0 {
-            lines.push(style.dim().apply(&format!("↑ {} more", data.above + start)));
+            lines.push(style.dim().apply(&format!(
+                "↑ {}",
+                context.localize(&messages::more_choices(data.above + start))
+            )));
         }
         for (index, row) in data.choices[start..end].iter().enumerate() {
             lines.push(list_row(
@@ -1085,11 +1110,18 @@ fn select_text(data: &ListFrame, context: &ViewContext, title: &str) -> String {
             ));
         }
         if data.choices.is_empty() && !data.loading {
-            lines.push(style.dim().apply("  No matches"));
+            lines.push(
+                style
+                    .dim()
+                    .apply(&format!("  {}", context.localize(&messages::NO_MATCHES))),
+            );
         }
         let below = data.below + data.choices.len() - end;
         if below > 0 {
-            lines.push(style.dim().apply(&format!("↓ {below} more")));
+            lines.push(style.dim().apply(&format!(
+                "↓ {}",
+                context.localize(&messages::more_choices(below))
+            )));
         }
         if let Some(description) = description
             && columns > 2
@@ -1099,7 +1131,7 @@ fn select_text(data: &ListFrame, context: &ViewContext, title: &str) -> String {
                 clipped(&literal(&description), columns - 2, context)
             )));
         }
-        lines.push(style.dim().apply(&list_help(data, false)));
+        lines.push(style.dim().apply(&list_help(data, false, context)));
         if let Some(issue) = &issue {
             lines.push(issue.clone());
         }
@@ -1143,9 +1175,9 @@ fn select_text(data: &ListFrame, context: &ViewContext, title: &str) -> String {
     let selected = if let Some(active) = active {
         Some(list_row(data, active, true, context))
     } else if !data.choices.is_empty() {
-        Some("No choice can be selected".to_owned())
+        Some(context.localize(&messages::NO_CHOICE_AVAILABLE))
     } else if !data.loading {
-        Some("No matches".to_owned())
+        Some(context.localize(&messages::NO_MATCHES))
     } else {
         None
     };
@@ -1156,10 +1188,16 @@ fn select_text(data: &ListFrame, context: &ViewContext, title: &str) -> String {
             .map_or(data.choices.len(), |highlighted| highlighted + 1);
     let mut markers = Vec::new();
     if above > 0 {
-        markers.push(format!("↑ {above} more"));
+        markers.push(format!(
+            "↑ {}",
+            context.localize(&messages::more_choices(above))
+        ));
     }
     if below > 0 {
-        markers.push(format!("↓ {below} more"));
+        markers.push(format!(
+            "↓ {}",
+            context.localize(&messages::more_choices(below))
+        ));
     }
     let mut joined: Vec<String> = Vec::new();
     while !markers.is_empty()
@@ -1476,19 +1514,18 @@ fn editor_answer(message: &str, answer: &str, lines: usize, context: &ViewContex
         }
     };
     let mut message = message.to_owned();
+    let empty_label = context.localize(&messages::EMPTY);
     let mut drawn = paint(&if empty {
-        "empty".to_owned()
+        empty_label.clone()
     } else {
         literal(answer)
     });
     let mut count = if !empty && lines > 1 {
         format!(
             " {}",
-            style.dim().apply(&format!(
-                "(+{} {})",
-                lines - 1,
-                if lines == 2 { "line" } else { "lines" }
-            ))
+            style
+                .dim()
+                .apply(&context.localize(&messages::editor_additional_lines(lines - 1)))
         )
     } else {
         String::new()
@@ -1515,7 +1552,7 @@ fn editor_answer(message: &str, answer: &str, lines: usize, context: &ViewContex
     if full > columns {
         let budget = ellipsis_width.max((columns + context.width(&drawn)).saturating_sub(full));
         let kept = leading(
-            if empty { "empty" } else { answer },
+            if empty { &empty_label } else { answer },
             budget.saturating_sub(ellipsis_width),
         );
         drawn = paint(&format!("{}{}", literal(&kept), glyph(Glyph::Ellipsis)));
@@ -1575,9 +1612,14 @@ fn render_answered(data: &AnsweredLine, context: &ViewContext) -> String {
         return format!("{} {}\n", style.dim().apply("?"), data.message);
     };
     let drawn = if answer.is_empty() && data.kind == Some(QuestionKind::Multiselect) {
-        style.dim().apply("none")
+        style.dim().apply(&context.localize(&messages::NONE))
     } else {
-        style.highlight().apply(&literal(answer))
+        let text = match (data.kind, answer.as_str()) {
+            (Some(QuestionKind::Confirm), "yes") => context.localize(&messages::YES_ANSWER),
+            (Some(QuestionKind::Confirm), "no") => context.localize(&messages::NO_ANSWER),
+            _ => answer.clone(),
+        };
+        style.highlight().apply(&literal(&text))
     };
     format!(
         "{} {} {} {drawn}\n",
@@ -1649,37 +1691,38 @@ fn steady(value: f64) -> f64 {
     format!("{value:.11e}").parse().unwrap_or(value)
 }
 
-fn rate_text(rate: f64, unit: Option<&str>) -> String {
+fn rate_text(rate: f64, unit: Option<&str>, context: &ViewContext) -> String {
     let named = unit.map_or_else(String::new, |unit| format!(" {unit}"));
     if rate == 0.0 {
-        return format!("0{named}/s");
+        return format!("0{named}{}", context.localize(&messages::PER_SECOND));
     }
     let (amount, suffix) = if rate >= 1.0 {
-        (rate, "/s")
+        (rate, messages::PER_SECOND)
     } else if rate * 60.0 >= 1.0 {
-        (rate * 60.0, "/min")
+        (rate * 60.0, messages::PER_MINUTE)
     } else {
-        (rate * 3600.0, "/h")
+        (rate * 3600.0, messages::PER_HOUR)
     };
     let shown = if amount >= 10.0 {
         number(steady(amount).floor())
     } else {
         format!("{:.1}", steady(amount * 10.0).floor() / 10.0)
     };
-    format!("{shown}{named}{suffix}")
+    format!("{shown}{named}{}", context.localize(&suffix))
 }
 
-fn time_left(remaining: f64) -> String {
+fn time_left(remaining: f64, context: &ViewContext) -> String {
     let seconds = steady(remaining / 1000.0).ceil().max(1.0);
     let minutes = (seconds / 60.0).round();
-    if seconds < 60.0 {
-        format!("about {seconds}s left")
+    let (count, unit) = if seconds < 60.0 {
+        (seconds, messages::SECONDS_UNIT)
     } else if minutes < 60.0 {
-        format!("about {minutes}m left")
+        (minutes, messages::MINUTES_UNIT)
     } else {
-        let hours = (seconds / 3600.0).round();
-        format!("about {hours}h left")
-    }
+        ((seconds / 3600.0).round(), messages::HOURS_UNIT)
+    };
+    let span = format!("{count}{}", context.localize(&unit));
+    context.localize(&messages::time_remaining(span))
 }
 
 fn leading(text: &str, columns: usize, width: impl Fn(&str) -> usize) -> &str {
@@ -1726,9 +1769,9 @@ fn progress_row(data: &ProgressLine, context: &ViewContext, depth: usize, fitted
                 count = format!(" {}", number(completed));
             }
             if let Some(measured) = data.rate.filter(|_| data.estimate) {
-                rate = detail(&rate_text(measured, data.unit.as_deref()));
+                rate = detail(&rate_text(measured, data.unit.as_deref(), context));
                 if let Some(remaining) = data.remaining {
-                    left = detail(&time_left(remaining));
+                    left = detail(&time_left(remaining, context));
                 }
             }
             mark_style = &highlight;
@@ -1754,7 +1797,7 @@ fn progress_row(data: &ProgressLine, context: &ViewContext, depth: usize, fitted
         }
         ProgressState::Cancelled => {
             dim = true;
-            elapsed = " (cancelled)".to_owned();
+            elapsed = format!(" ({})", context.localize(&messages::CANCELLED));
             mark_style = &plain;
             glyph(Glyph::SquareCenter)
         }

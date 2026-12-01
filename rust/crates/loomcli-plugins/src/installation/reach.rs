@@ -7,17 +7,17 @@ use std::path::Path;
 use super::messages;
 
 #[derive(Debug)]
-pub(super) struct ReachFailure(String);
+pub(super) struct ReachFailure(pub(super) loomcli_core::Phrase);
 
 impl fmt::Display for ReachFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
+        formatter.write_str(self.0.text())
     }
 }
 
 impl std::error::Error for ReachFailure {}
 
-fn with_sentence(error: io::Error, sentence: String) -> io::Error {
+fn with_sentence(error: io::Error, sentence: loomcli_core::Phrase) -> io::Error {
     io::Error::new(error.kind(), ReachFailure(sentence))
 }
 

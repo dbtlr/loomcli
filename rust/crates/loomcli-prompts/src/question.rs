@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use loomcli_core::{
-    Context, EndState, Error, Issue, Region, RegionCloser, RegionOptions, Registration, ValueLink,
-    question_validation_context,
+    Context, EndState, Error, Issue, MessageText, Region, RegionCloser, RegionOptions,
+    Registration, ValueLink, question_validation_context,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -301,10 +301,14 @@ pub(crate) fn region_closed() -> Error {
 }
 
 /// The first issue's message, or the sentence for a rejection with none.
-pub(crate) fn first_issue(issues: &[Issue]) -> String {
+pub(crate) fn first_issue(issues: &[Issue]) -> MessageText {
     issues.first().map_or_else(
-        || messages::INVALID_ANSWER.to_owned(),
-        |issue| issue.message.clone(),
+        || messages::INVALID_ANSWER.into(),
+        |issue| {
+            issue
+                .phrase()
+                .map_or_else(|| (&issue.message).into(), MessageText::from)
+        },
     )
 }
 
@@ -365,7 +369,7 @@ pub(crate) async fn ask_typed<I, R: 'static, T>(
     context: &Context<I, R>,
     question: TypedQuestion<'_>,
     begun: Begun,
-    judge: impl Fn(&str, &loomcli_core::ValidationContext) -> Result<(T, Option<String>), String>,
+    judge: impl Fn(&str, &loomcli_core::ValidationContext) -> Result<(T, Option<String>), MessageText>,
 ) -> Result<T, Error> {
     let Begun {
         mut reader,
@@ -425,9 +429,9 @@ pub(crate) async fn ask_typed<I, R: 'static, T>(
     };
     let region = draw.signal();
     let mut line = TypedLine::default();
-    let mut issue: Option<String> = None;
+    let mut issue: Option<MessageText> = None;
     let mut answered: Option<Shown> = None;
-    let frame = |line: &TypedLine, issue: &Option<String>| {
+    let frame = |line: &TypedLine, issue: &Option<MessageText>| {
         let secret = question.kind == TypedKind::Secret;
         let mut frame = TypedFrame::new(
             kind,
@@ -444,7 +448,7 @@ pub(crate) async fn ask_typed<I, R: 'static, T>(
         } else {
             question.hint.clone()
         };
-        frame.issue = issue.clone();
+        frame.issue = issue.as_ref().map(|text| context.out.__prompt_text(text));
         QuestionFrame::Typed(frame)
     };
     let validation = question_validation_context(context, question.link, question.message);

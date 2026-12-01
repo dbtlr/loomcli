@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 
 use loomcli_core::{Error, FatalError};
 
-use super::messages::{self, Verb};
 use super::paths::normalize;
 use super::profile::{ProfileRequest, ask_profile};
 use super::run::{
@@ -20,6 +19,7 @@ use super::shells::{
 use super::startup::{
     LinePlacement, LineRequest, StartupJudgement, judge_startup, must_release, place_line,
 };
+use super::{Verb, messages};
 use crate::installation::{Installed, InstalledLine, StartupLine, record_directory, required_home};
 
 /// Where a shell's script goes, and how its startup file is found.

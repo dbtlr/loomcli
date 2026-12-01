@@ -10,8 +10,10 @@ use loomcli_core::{
 use serde::Serialize;
 
 use super::backend::Reading;
-use super::messages::{self, shown};
+use super::messages;
 use crate::logging::extension::{LOGGING_FILES, resolve_logging_files};
+use crate::wording::shown;
+use loomcli_core::Phrase;
 
 /// The spaces between the longest row name and every row's value.
 const GUTTER: usize = 2;
@@ -58,6 +60,8 @@ pub struct ServiceState {
     pub pid: Option<u64>,
     /// Sentences about the user's session and an unreadable state.
     pub notes: Vec<String>,
+    #[serde(skip)]
+    pub(super) note_phrases: NotePhrases,
 }
 
 /// A file destination `status` inspected before calling the service manager.
@@ -117,6 +121,8 @@ pub struct ServiceStatus {
     pub pid: Option<u64>,
     /// Sentences about the user's session and an unreadable state.
     pub notes: Vec<String>,
+    #[serde(skip)]
+    pub(super) note_phrases: NotePhrases,
     /// The probe's rows, or none.
     pub details: Vec<ServiceDetail>,
     /// The configured stdout and stderr file, when set.
@@ -144,7 +150,18 @@ impl ServiceState {
             running: reading.running,
             state: reading.state,
             pid: reading.pid,
-            notes: reading.notes,
+            notes: reading
+                .notes
+                .iter()
+                .map(|note| note.english().into_owned())
+                .collect(),
+            note_phrases: NotePhrases(
+                reading
+                    .notes
+                    .iter()
+                    .map(|note| note.phrase().cloned())
+                    .collect(),
+            ),
         }
     }
 }
@@ -160,6 +177,7 @@ impl ServiceStatus {
             state: state.state.clone(),
             pid: state.pid,
             notes: state.notes.clone(),
+            note_phrases: state.note_phrases.clone(),
             details,
             output: None,
             logs: None,
@@ -222,21 +240,33 @@ fn summary_of(status: &ServiceStatus) -> String {
 /// Renders the summary and aligned rows. File paths stay whole and the probe rows appear as given.
 pub(super) fn status_text(status: &ServiceStatus, context: &ViewContext) -> String {
     let quoted = |text: &str| context.style.escape(&shown(text));
-    let mut rows: Vec<(String, String)> = vec![("unit".to_owned(), nowrap(&quoted(&status.unit)))];
+    let mut rows: Vec<(String, String)> = vec![(
+        context.localize(&messages::UNIT_LABEL),
+        nowrap(&quoted(&status.unit)),
+    )];
     if let Some(output) = &status.output {
         let row = messages::output_row(&output.path, output.exists);
-        rows.push(("output".to_owned(), nowrap(&context.style.escape(&row))));
+        rows.push((
+            context.localize(&messages::OUTPUT_LABEL),
+            nowrap(&context.style.escape(&context.localize(&row))),
+        ));
     }
     match &status.logs {
         Some(ServiceLogs::Files { files }) => {
             rows.extend(files.iter().map(|file| {
                 let row = messages::log_file_row(&file.path, file.exists);
-                ("log".to_owned(), nowrap(&context.style.escape(&row)))
+                (
+                    context.localize(&messages::LOG_LABEL),
+                    nowrap(&context.style.escape(&context.localize(&row))),
+                )
             }));
         }
         Some(ServiceLogs::Manager { capture }) => {
             let row = messages::manager_log_row(*capture);
-            rows.push(("log".to_owned(), context.style.escape(row)));
+            rows.push((
+                context.localize(&messages::LOG_LABEL),
+                context.style.escape(&context.localize(&row)),
+            ));
         }
         None => {}
     }
@@ -246,12 +276,16 @@ pub(super) fn status_text(status: &ServiceStatus, context: &ViewContext) -> Stri
             .iter()
             .map(|detail| (detail.name.clone(), detail.value.clone())),
     );
-    rows.extend(
-        status
-            .notes
-            .iter()
-            .map(|note| ("note".to_owned(), quoted(note))),
-    );
+    rows.extend(status.notes.iter().enumerate().map(|(index, note)| {
+        let phrase = status
+            .note_phrases
+            .0
+            .get(index)
+            .and_then(Option::as_ref)
+            .filter(|phrase| phrase.text() == note);
+        let value = phrase.map_or_else(|| quoted(note), |phrase| quoted(&context.localize(phrase)));
+        (context.localize(&messages::NOTE_LABEL), value)
+    }));
     let column = rows.iter().map(|(name, _)| width(name)).max().unwrap_or(0) + GUTTER;
     let mut text = format!(
         "{}: {}\n",
@@ -264,3 +298,15 @@ pub(super) fn status_text(status: &ServiceStatus, context: &ViewContext) -> Stri
     }
     text
 }
+
+/// Phrase metadata has no bearing on equality, which compares the public English notes.
+#[derive(Clone, Debug, Default)]
+pub(super) struct NotePhrases(Vec<Option<Phrase>>);
+
+impl PartialEq for NotePhrases {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for NotePhrases {}

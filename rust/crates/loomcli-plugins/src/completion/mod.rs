@@ -24,7 +24,28 @@ mod install;
 #[cfg(feature = "completion")]
 mod judge;
 #[cfg(feature = "completion")]
-mod messages;
+pub(crate) mod messages;
+
+/// The verb of a command that changes files.
+#[cfg(feature = "completion")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Verb {
+    Install,
+    Update,
+    Uninstall,
+}
+
+#[cfg(feature = "completion")]
+impl Verb {
+    pub(super) fn word(self) -> &'static str {
+        match self {
+            Verb::Install => "install",
+            Verb::Update => "update",
+            Verb::Uninstall => "uninstall",
+        }
+    }
+}
+
 #[cfg(feature = "completion")]
 mod named;
 #[cfg(feature = "completion")]
@@ -69,4 +90,17 @@ pub mod test_support {
     pub use crate::shell_quoting::{
         fish_quoted, identifier, nu_quoted, posix_quoted, powershell_quoted,
     };
+}
+
+/// Why PowerShell could not answer with its profile, as the failure sentence states it.
+#[cfg(feature = "completion")]
+#[derive(Clone)]
+#[non_exhaustive]
+pub enum ProfileFault {
+    /// The shell could not start.
+    NotStarted,
+    /// The shell exited with a failure code.
+    Exited(i32),
+    /// The shell reported an invalid profile path.
+    Reported(String),
 }

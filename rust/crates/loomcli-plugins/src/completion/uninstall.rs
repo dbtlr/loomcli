@@ -6,13 +6,13 @@ use std::path::{Path, PathBuf};
 
 use loomcli_core::{Error, FatalError};
 
-use super::messages::{self, Verb};
 use super::run::{
     ChildRun, LineReport, ShellRecord, has_plugin_file, read_shell, refuse_windows, remove_notice,
     report_lines, shell_record, write_notices,
 };
 use super::shells::{SHELLS, Shell};
 use super::startup::{judge_startup, must_release};
+use super::{Verb, messages};
 use crate::installation::{
     RecordedRead, StartupLine, UninstallOutcome, Uninstalled, real_path, record_directory,
 };
@@ -74,7 +74,7 @@ async fn remove_shell(run: &ChildRun, record: &Path, planned: &Planned) -> Resul
             return Err(FatalError::new(messages::record_unreadable(
                 &run.name,
                 &path,
-                Verb::Uninstall,
+                Verb::Uninstall.word(),
             ))
             .into());
         }

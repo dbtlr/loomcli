@@ -90,7 +90,7 @@ struct Fields {
 }
 
 impl Fields {
-    fn failure(&self, sentence: String) -> Error {
+    fn failure(&self, sentence: loomcli_core::Phrase) -> Error {
         let issue = Issue::new(sentence.clone());
         InputError::new(
             sentence,
@@ -106,7 +106,17 @@ impl Fields {
     fn object(&self, value: Value) -> Result<Map<String, Value>, Error> {
         match value {
             Value::Object(object) => Ok(object),
-            other => Err(self.failure(messages::fields_need_objects(self.spelling, &other))),
+            other => {
+                let kind = match other {
+                    Value::Array(_) => "an array",
+                    Value::Bool(_) => "a Boolean",
+                    Value::Null => "null",
+                    Value::Number(_) => "a number",
+                    Value::String(_) => "a string",
+                    Value::Object(_) => "a value that is not an object",
+                };
+                Err(self.failure(messages::fields_need_objects(self.spelling, kind)))
+            }
         }
     }
 

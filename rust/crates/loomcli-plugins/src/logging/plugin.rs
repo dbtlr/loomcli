@@ -480,7 +480,7 @@ fn build_plugin(
                 }
                 paths
                     .into_iter()
-                    .map(|path| messages::failure_log(&path.to_string_lossy(), &context.run))
+                    .map(|path| messages::failure_log(path.to_string_lossy(), &context.run))
                     .collect()
             }
         })
@@ -572,10 +572,10 @@ fn warn_rejected(
         return;
     }
     if let Some(rejected) = rejected.level {
-        destination.warn(&messages::bad_level(&rejected.variable, &rejected.value));
+        destination.warn(messages::bad_level(&rejected.variable, &rejected.value));
     }
     if let Some(rejected) = rejected.file {
-        destination.warn(&messages::bad_file(&rejected.variable, &rejected.value));
+        destination.warn(messages::bad_file(&rejected.variable, &rejected.value));
     }
 }
 

@@ -194,7 +194,7 @@ pub fn set_log_warning(
     destination: &mut crate::LogDestination,
     warn: impl Fn(&str) + Send + Sync + 'static,
 ) {
-    destination.warn = Some(Arc::new(warn));
+    destination.warn = Some(Arc::new(move |text| warn(&text.english())));
 }
 
 /// The fixed starting value for the testing crate's log-line builder.

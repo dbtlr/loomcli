@@ -5,7 +5,7 @@ mod error;
 pub mod extension;
 #[cfg(feature = "logging")]
 mod file;
-mod messages;
+pub(crate) mod messages;
 #[cfg(feature = "logging")]
 mod otel;
 #[cfg(feature = "logging")]

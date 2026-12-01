@@ -262,3 +262,58 @@ async fn a_control_character_in_a_file_name_is_escaped() {
         looked(r"bell\u0007.json") + NONE,
     );
 }
+
+#[cfg(feature = "localization")]
+#[tokio::test]
+async fn a_configuration_shape_issue_localizes_in_the_log_and_in_a_strict_failure() {
+    use loomcli_core::{Phrasebook, Plugin};
+    use loomcli_plugins::config::Strict;
+    use loomcli_plugins::phrasebooks;
+
+    struct German;
+
+    impl phrasebooks::Config for German {
+        fn boolean_issue(&self) -> Option<String> {
+            Some("Verwende true oder false.".to_owned())
+        }
+    }
+
+    let tree = Tree::new();
+    tree.write(&tree.cwd, ".app.json", r#"{"feature":"yes"}"#);
+    for (strict, exit, line) in [
+        (
+            Strict::OFF,
+            0,
+            "› Ignored option \"--feature\" from feature in .app.json: Verwende true oder false.\n",
+        ),
+        (
+            Strict::ALL,
+            2,
+            "app: Option \"--feature\" (from feature in .app.json): Verwende true oder false.\n",
+        ),
+    ] {
+        let config =
+            configuration(ConfigurationSettings::<serde_json::Value>::new(None).strict(strict));
+        let app = Application::new("app")
+            .plugins((
+                config.plugin,
+                verbose(),
+                Plugin::new("fixture-de")
+                    .phrasebooks("de", Phrasebook::new().module(phrasebooks::config(German))),
+            ))
+            .option(
+                "feature",
+                Opt::boolean().extend([CONFIG_INPUT.value(ConfigInputFacts::path("feature"))]),
+            )
+            .action(|_: Context| async { Ok(()) });
+        let process = mock_process(tree.fields().env("LANG", "de").argv(["-v"]));
+        assert_eq!(
+            app.run(RunOptions::new().process(process.clone()))
+                .await
+                .get(),
+            exit
+        );
+        assert_eq!(process.stdout_text(), "");
+        assert_eq!(process.stderr_text(), read(".app.json") + line);
+    }
+}

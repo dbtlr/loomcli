@@ -9,7 +9,7 @@ use std::future::Future;
 use std::pin::{Pin, pin};
 use std::task::Poll;
 
-use loomcli_core::{Context, Error, Issue, SuppliedValue, ValueLink};
+use loomcli_core::{Context, Error, Issue, MessageText, SuppliedValue, ValueLink};
 use tokio_util::sync::CancellationToken;
 
 use crate::line::TypedLine;
@@ -136,7 +136,7 @@ struct ListState<T> {
     entries: Vec<ChoiceEntry<T>>,
     highlighted: Option<usize>,
     start: usize,
-    issue: Option<String>,
+    issue: Vec<MessageText>,
     selection: Vec<Item<T>>,
     line: TypedLine,
     loading: bool,
@@ -202,7 +202,13 @@ impl<T: Clone + PartialEq + Send + Sync + 'static> ListState<T> {
         frame.above = self.start;
         frame.below = length.saturating_sub(self.start + count);
         frame.highlighted = self.highlighted.map(|highlighted| highlighted - self.start);
-        frame.issue = self.issue.clone();
+        frame.issue = (!self.issue.is_empty()).then(|| {
+            self.issue
+                .iter()
+                .map(|line| context.out.__prompt_text(line))
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
         frame.loading = self.loading;
         frame.rows = rows;
         frame.term = self.search.then(|| self.line.value.clone());
@@ -422,7 +428,7 @@ pub(crate) fn begin_list<
         choices,
         highlighted: None,
         start: 0,
-        issue: None,
+        issue: Vec::new(),
         selection: Vec::new(),
         line: TypedLine::default(),
         loading: false,
@@ -600,17 +606,17 @@ fn prefill_issue<T: PartialEq + 'static>(
     missing: &[Prefill<T>],
     limited: &[Prefill<T>],
     max: Option<usize>,
-) -> Option<String> {
+) -> Vec<MessageText> {
     let mut sentences = Vec::new();
     if !missing.is_empty() {
         let shown: Vec<String> = missing.iter().map(Prefill::shown).collect();
-        sentences.push(messages::unselectable(&shown));
+        sentences.push(messages::unselectable(&shown).into());
     }
     if !limited.is_empty() {
         let shown: Vec<String> = limited.iter().map(Prefill::shown).collect();
-        sentences.push(messages::over_limit(&shown, max.unwrap_or_default()));
+        sentences.push(messages::over_limit(&shown, max.unwrap_or_default()).into());
     }
-    (!sentences.is_empty()).then(|| sentences.join(" "))
+    sentences
 }
 
 /// Takes a settled source call's list: the highlight moves to its first choice, the first call
@@ -736,13 +742,13 @@ async fn asking_list<
                 .and_then(item)
                 .filter(|item| !item.row.disabled);
             if !state.multiple && current.is_none() {
-                state.issue = Some(messages::NO_SELECTABLE_CHOICE.to_owned());
+                state.issue = vec![messages::NO_SELECTABLE_CHOICE.into()];
                 let frame = state.frame(context);
                 draw.frame(context, frame).await?;
                 continue;
             }
             if state.multiple && state.selection.len() < state.min {
-                state.issue = Some(messages::choose_at_least(state.min));
+                state.issue = vec![messages::choose_at_least(state.min).into()];
                 let frame = state.frame(context);
                 draw.frame(context, frame).await?;
                 continue;
@@ -755,7 +761,7 @@ async fn asking_list<
             let outputs = match validate_chosen(context, &chosen, state.multiple, link, convert)? {
                 Ok(outputs) => outputs,
                 Err(issue) => {
-                    state.issue = Some(issue);
+                    state.issue = vec![issue];
                     let frame = state.frame(context);
                     draw.frame(context, frame).await?;
                     continue;
@@ -805,10 +811,10 @@ async fn asking_list<
                     .position(|chosen| chosen.value == choice.value)
                 {
                     state.selection.remove(index);
-                    state.issue = None;
+                    state.issue.clear();
                 } else if state.max.is_none_or(|max| state.selection.len() < max) {
                     state.selection.push(choice);
-                    state.issue = None;
+                    state.issue.clear();
                 }
             }
         } else if state.search {
@@ -819,7 +825,7 @@ async fn asking_list<
                 state.line.edit(&key);
             }
             if before != state.line.value {
-                state.issue = None;
+                state.issue.clear();
                 if state.source.is_some() {
                     if let Some(result) = state.load() {
                         settle(context, reader, draw, region, state, result?).await?;
@@ -855,7 +861,7 @@ fn validate_chosen<I, R: 'static, T, O, C>(
     multiple: bool,
     link: Option<&ValueLink>,
     convert: &C,
-) -> Result<Result<Vec<O>, String>, Error>
+) -> Result<Result<Vec<O>, MessageText>, Error>
 where
     C: Fn(&T, Option<&ValueLink>) -> Result<Result<O, Vec<Issue>>, Error>,
 {
@@ -868,7 +874,7 @@ where
             Err(issues) => {
                 let sentence = first_issue(&issues);
                 let issue = if multiple {
-                    messages::choice_issue(&choice.row.label, &sentence)
+                    messages::choice_issue(&choice.row.label, sentence).into()
                 } else {
                     sentence
                 };

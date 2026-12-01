@@ -163,15 +163,15 @@ mod plugin {
     /// Points every usage failure of an argv run at the extended page of the Command routing
     /// reached. The command line is the application name and the routed canonical names, so the
     /// hint repeats nothing the operator typed. An invocation by name gets no hint.
-    fn help_hint(failure: &dyn Failure, context: &FailureHookContext) -> Option<String> {
+    fn help_hint(failure: &dyn Failure, context: &FailureHookContext) -> Vec<loomcli_core::Phrase> {
         if !failure.is::<UsageError>() || context.invoked_by != InvokedBy::Argv {
-            return None;
+            return Vec::new();
         }
         let command: Vec<&str> = std::iter::once(context.application.as_str())
             .chain(context.path.iter().map(String::as_str))
             .chain(std::iter::once("--help"))
             .collect();
-        Some(super::messages::usage_hint(&command))
+        vec![super::messages::usage_hint(&command)]
     }
 
     /// The canonical names of the children an operator may be pointed at, in authoring order.

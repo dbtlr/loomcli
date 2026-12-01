@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::aliases::alias_spellings;
 
 use super::layout::{hanging, on_terminal, padded, signed, spaces, unit_width};
+use super::messages;
 
 /// One row of a section: the two cells the column rule pads and joins.
 pub(super) struct Row {
@@ -382,42 +383,55 @@ pub(super) enum Tone {
 /// name, then, with a `delimiter`, the words that name it; on a terminal wrapping keeps each name
 /// and the delimiter whole.
 pub(crate) struct Fact {
-    text: String,
+    text: loomcli_core::Phrase,
     tone: Tone,
-    names: Option<Vec<String>>,
-    delimiter: Option<(String, String)>,
+    values: FactValues,
+}
+
+enum FactValues {
+    None,
+    Alias(String),
+    Binding {
+        names: Vec<String>,
+        delimiter: Option<(String, loomcli_core::Phrase)>,
+    },
 }
 
 /// A fact help prints dim.
-fn dim_fact(text: impl Into<String>) -> Fact {
+fn dim_fact(text: loomcli_core::Phrase) -> Fact {
     Fact {
-        text: text.into(),
+        text,
         tone: Tone::Dim,
-        names: None,
-        delimiter: None,
+        values: FactValues::None,
     }
 }
 
 /// The label and comma-separated alias names for a Command's own page or a row fact.
-pub(crate) fn labeled_aliases(names: &[String], heading: bool) -> Option<(&'static str, String)> {
+pub(crate) fn labeled_aliases(
+    names: &[String],
+    heading: bool,
+) -> Option<(loomcli_core::Phrase, String)> {
     let label = match (names, heading) {
         ([], _) => return None,
-        ([_], true) => "Alias: ",
-        ([_], false) => "alias: ",
-        (_, true) => "Aliases: ",
-        (_, false) => "aliases: ",
+        ([_], true) => messages::ALIAS_LABEL,
+        ([_], false) => messages::ALIAS_FACT_LABEL,
+        (_, true) => messages::ALIASES_LABEL,
+        (_, false) => messages::ALIASES_FACT_LABEL,
     };
     Some((label, names.join(", ")))
 }
 
 /// The label and names printed in a Command's masthead or DESCRIPTION.
-pub(crate) fn command_alias_line(command: &CommandNode) -> Option<(&'static str, String)> {
+pub(crate) fn command_alias_line(command: &CommandNode) -> Option<(loomcli_core::Phrase, String)> {
     labeled_aliases(&command.visible_aliases, true)
 }
 
 fn alias_fact(names: &[String]) -> Option<Fact> {
     let (label, names) = labeled_aliases(names, false)?;
-    Some(dim_fact(format!("{label}{names}")))
+    Some(Fact {
+        values: FactValues::Alias(names),
+        ..dim_fact(label)
+    })
 }
 
 /// A Command row's visible aliases and deprecation, in that order.
@@ -429,12 +443,15 @@ pub(crate) fn command_facts(command: &CommandNode) -> Vec<Fact> {
 }
 
 /// A dim fact that prints a label, then names help keeps whole, then a list's delimiter.
-fn binding_fact(label: &str, names: Vec<String>, delimiter: Option<(String, String)>) -> Fact {
+fn binding_fact(
+    label: loomcli_core::Phrase,
+    names: Vec<String>,
+    delimiter: Option<(String, loomcli_core::Phrase)>,
+) -> Fact {
     Fact {
-        text: label.to_owned(),
+        text: label,
         tone: Tone::Dim,
-        names: Some(names),
-        delimiter,
+        values: FactValues::Binding { names, delimiter },
     }
 }
 
@@ -457,7 +474,7 @@ fn render_default(value: &Value) -> String {
 /// The fact one declared default contributes.
 fn default_facts(declared: Option<&loomcli_core::DeclaredDefault>) -> Vec<Fact> {
     declared
-        .map(|declared| dim_fact(format!("default: {}", render_default(&declared.value))))
+        .map(|declared| dim_fact(messages::default_fact(render_default(&declared.value))))
         .into_iter()
         .collect()
 }
@@ -465,14 +482,9 @@ fn default_facts(declared: Option<&loomcli_core::DeclaredDefault>) -> Vec<Fact> 
 /// The fact an implied value contributes, which prints and escapes as a string default does.
 fn implied_facts(implied: Option<&str>) -> Vec<Fact> {
     implied
-        .map(|implied| dim_fact(format!("implied: {}", one_line(implied))))
+        .map(|implied| dim_fact(messages::implied_fact(one_line(implied))))
         .into_iter()
         .collect()
-}
-
-/// The noun of a source count.
-fn sources(count: usize) -> &'static str {
-    if count == 1 { "source" } else { "sources" }
 }
 
 /// A content input's source routing and count bounds.
@@ -483,18 +495,18 @@ fn content_facts(
     max: Option<usize>,
 ) -> Vec<Fact> {
     let routing = if !stdin {
-        "file path"
+        messages::FILE_PATH_FACT
     } else if collected {
-        "files and piped stdin, - places stdin"
+        messages::FILES_AND_STDIN_FACT
     } else {
-        "file or piped stdin, - selects stdin"
+        messages::FILE_OR_STDIN_FACT
     };
     let mut facts = vec![dim_fact(routing)];
     if let Some(min) = min {
-        facts.push(dim_fact(format!("min: {min} {}", sources(min))));
+        facts.push(dim_fact(messages::min_sources_fact(min)));
     }
     if let Some(max) = max {
-        facts.push(dim_fact(format!("max: {max} {}", sources(max))));
+        facts.push(dim_fact(messages::max_sources_fact(max)));
     }
     facts
 }
@@ -512,13 +524,13 @@ struct ValueFacts<'a> {
 fn value_facts(facts: ValueFacts<'_>) -> Vec<Fact> {
     let mut list = facts.content;
     if facts.required {
-        list.push(dim_fact("required"));
+        list.push(dim_fact(messages::REQUIRED_FACT));
     }
     if facts.required_when == Some(RequiredWhen::NonInteractive) {
-        list.push(dim_fact("required when not interactive"));
+        list.push(dim_fact(messages::REQUIRED_WHEN_NOT_INTERACTIVE_FACT));
     }
     if facts.multiple {
-        list.push(dim_fact("repeatable"));
+        list.push(dim_fact(messages::REPEATABLE_FACT));
     }
     list.extend(default_facts(facts.default));
     list.extend(implied_facts(facts.implied));
@@ -547,7 +559,7 @@ fn kind_facts(option: &OptionNode) -> Vec<Fact> {
         }),
         // A negative polarity means the absent value is `true`.
         OptionNode::Boolean(node) if node.polarity == Polarity::Negative => {
-            vec![dim_fact("default: true")]
+            vec![dim_fact(messages::default_fact("true"))]
         }
         _ => Vec::new(),
     }
@@ -567,10 +579,9 @@ pub(super) fn option_alias_fact(option: &OptionNode) -> Option<Fact> {
 fn deprecated_facts(deprecated: Option<&str>) -> Vec<Fact> {
     deprecated
         .map(|message| Fact {
-            text: format!("deprecated: {}", single_line(message)),
+            text: messages::deprecated_fact(single_line(message)),
             tone: Tone::Warning,
-            names: None,
-            delimiter: None,
+            values: FactValues::None,
         })
         .into_iter()
         .collect()
@@ -587,10 +598,10 @@ pub(crate) fn delimiter_literal(option: &OptionNode) -> Option<String> {
 }
 
 /// The values an environment delimiter separates.
-pub(crate) fn split_noun(option: &OptionNode) -> String {
+pub(crate) fn split_noun(option: &OptionNode) -> loomcli_core::Phrase {
     option
         .arity()
-        .map_or_else(|| "a list".to_owned(), |arity| format!("{arity} values"))
+        .map_or(messages::LIST_NOUN, messages::values_noun)
 }
 
 /// The names the option's bindings contribute: its variables as `env`, with a multiple option's
@@ -609,10 +620,14 @@ fn binding_facts(option: &OptionNode, help: &OptionHelp) -> Vec<Fact> {
     let mut facts = Vec::new();
     if !env.is_empty() {
         let split = delimiter_literal(option).map(|delimiter| (delimiter, split_noun(option)));
-        facts.push(binding_fact("env:", env.clone(), split));
+        facts.push(binding_fact(messages::ENV_FACT_LABEL, env.clone(), split));
     }
     if let Some(path) = &help.config_path {
-        facts.push(binding_fact("config:", vec![path.clone()], None));
+        facts.push(binding_fact(
+            messages::CONFIG_FACT_LABEL,
+            vec![path.clone()],
+            None,
+        ));
     }
     facts
 }
@@ -649,7 +664,7 @@ pub(crate) fn argument_facts(argument: &ArgumentNode) -> Vec<Fact> {
         Vec::new()
     };
     if argument.required_when == Some(RequiredWhen::NonInteractive) {
-        facts.push(dim_fact("required when not interactive"));
+        facts.push(dim_fact(messages::REQUIRED_WHEN_NOT_INTERACTIVE_FACT));
     }
     facts.extend(default_facts(argument.default.as_ref()));
     facts
@@ -658,26 +673,29 @@ pub(crate) fn argument_facts(argument: &ArgumentNode) -> Vec<Fact> {
 /// Writes a fact's text and lets the caller keep each binding name and delimiter whole.
 fn write_fact(
     fact: &Fact,
+    localize: impl Fn(&loomcli_core::Phrase) -> String,
     prose: impl Fn(&str) -> String,
     whole: impl Fn(&str) -> String,
 ) -> String {
-    let Some(names) = &fact.names else {
-        return prose(&fact.text);
+    let label = localize(&fact.text);
+    let (names, delimiter) = match &fact.values {
+        FactValues::None => return prose(&label),
+        FactValues::Alias(names) => return prose(&format!("{label}{names}")),
+        FactValues::Binding { names, delimiter } => (names, delimiter),
     };
-    let list = fact
-        .delimiter
+    let list = delimiter
         .as_ref()
         .map_or_else(String::new, |(delimiter, noun)| {
             format!(
                 "{}{}",
-                prose(&format!(" as {noun} separated by ")),
+                prose(&localize(&messages::separated_by(localize(noun)))),
                 whole(delimiter)
             )
         });
     let joined: Vec<String> = names.iter().map(|name| whole(name)).collect();
     format!(
         "{}{}{list}",
-        prose(&format!("{} ", fact.text)),
+        prose(&format!("{label} ")),
         joined.join(&prose(" "))
     )
 }
@@ -690,6 +708,8 @@ pub(crate) trait CellWriter {
     fn mark(&self, mark: &str) -> String;
     /// Writes the description or accepted-values sentence.
     fn prose(&self, text: &str) -> String;
+    /// Renders a phrase that appears in this projection.
+    fn localize_phrase(&self, phrase: &loomcli_core::Phrase) -> String;
 }
 
 impl CellWriter for ViewContext {
@@ -700,14 +720,19 @@ impl CellWriter for ViewContext {
             Tone::Warning => style.warning(),
         };
         let prose = |text: &str| tone.apply(&style.escape(text));
-        write_fact(fact, prose, |unit| {
-            let styled = prose(unit);
-            if on_terminal(self) {
-                nowrap(&styled)
-            } else {
-                styled
-            }
-        })
+        write_fact(
+            fact,
+            |phrase| self.localize(phrase),
+            prose,
+            |unit| {
+                let styled = prose(unit);
+                if on_terminal(self) {
+                    nowrap(&styled)
+                } else {
+                    styled
+                }
+            },
+        )
     }
 
     fn mark(&self, mark: &str) -> String {
@@ -716,6 +741,10 @@ impl CellWriter for ViewContext {
 
     fn prose(&self, text: &str) -> String {
         self.style.primary().apply(&self.style.escape(text))
+    }
+
+    fn localize_phrase(&self, phrase: &loomcli_core::Phrase) -> String {
+        self.localize(phrase)
     }
 }
 
@@ -726,7 +755,12 @@ pub(crate) struct PlainCell;
 #[cfg(any(feature = "manpage", feature = "skills"))]
 impl CellWriter for PlainCell {
     fn fact(&self, fact: &Fact) -> String {
-        write_fact(fact, str::to_owned, str::to_owned)
+        write_fact(
+            fact,
+            |phrase| phrase.text().to_owned(),
+            str::to_owned,
+            str::to_owned,
+        )
     }
 
     fn mark(&self, mark: &str) -> String {
@@ -735,6 +769,10 @@ impl CellWriter for PlainCell {
 
     fn prose(&self, text: &str) -> String {
         text.to_owned()
+    }
+
+    fn localize_phrase(&self, phrase: &loomcli_core::Phrase) -> String {
+        phrase.text().to_owned()
     }
 }
 
@@ -753,13 +791,19 @@ pub(crate) fn fact_parenthesis(facts: &[String], mark: impl Fn(&str) -> String) 
 /// parenthesis as its whole cell, and a member with none of the three has no right cell at all.
 pub(crate) fn right_cell(
     description: Option<&str>,
-    accepts: Option<&str>,
+    accepts: Option<&loomcli_core::MessageText>,
     facts: &[Fact],
     writer: &impl CellWriter,
 ) -> String {
     let listed: Vec<String> = facts.iter().map(|fact| writer.fact(fact)).collect();
     let parenthesis = fact_parenthesis(&listed, |mark| writer.mark(mark));
-    let written: Vec<String> = [description.map(single_line), accepts.map(str::to_owned)]
+    let accepted = accepts.map(|text| {
+        text.phrase().map_or_else(
+            || text.english().into_owned(),
+            |phrase| writer.localize_phrase(phrase),
+        )
+    });
+    let written: Vec<String> = [description.map(single_line), accepted]
         .into_iter()
         .flatten()
         .map(|part| writer.prose(&part))
