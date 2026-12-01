@@ -1,0 +1,20 @@
+[33;1mjsonkit debug[39;22m [90m·[39m Dump the parsed document.
+
+[90mUSAGE[39m
+  [33mjsonkit debug[39m [90;3m[options][39;23m
+
+[90mOPTIONS[39m
+  [33m-f[90m,[39m [33m--file[39m [90;3m<path>[39;23m      The document to read. Omit it to read piped text.  [90m(file or piped stdin, - selects stdin;[39m [90mrequired)[39m
+      [33m--compact[39m          Print the JSON on one line.
+      [33m--indent[39m [90;3m<spaces>[39;23m  Indent nested JSON by this many spaces, from 0 to 8.  [90m(default: 2)[39m
+
+[90mGLOBAL OPTIONS[39m
+  [33m-h[90m,[39m [33m--help[39m        Show this help.
+  [33m-V[90m,[39m [33m--version[39m     Print the version.
+  [33m-M[90m,[39m [33m--manifest[39m    Print this command's manifest as JSON.
+  [33m-e[90m,[39m [33m--explain[39m     Explain the selected command and exit.
+      [33m--[no-]color[39m  Turn color on or off, overriding NO_COLOR.
+  [33m-v[90m,[39m [33m--verbose[90;3m...[39;23m  Show more detail. Repeat it for more.
+  [33m-q[90m,[39m [33m--quiet[39m       Hide info and success messages.
+
+  Use at most one of --compact and --indent.

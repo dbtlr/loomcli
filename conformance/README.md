@@ -76,23 +76,23 @@ The script uses the workspace's built examples and never rebuilds them. Repeat c
 
 ## Cases
 
-The shared set has 687 cases.
+The shared set has 734 cases.
 
 | Group file               | Cases | Covers |
 | ------------------------ | ----: | ------ |
-| `jsonkit-help`           |    73 | Root, every command (nested, hidden, deprecated, plugin), `-h` and `--help`, the `help` command, held faults, color |
+| `jsonkit-help`           |    77 | Root, every command (nested, hidden, deprecated, plugin), `-h` and `--help`, the `help` command, held faults, color |
 | `jsonkit-meta`           |    23 | `--version`, `--explain`, `doctor` |
-| `jsonkit-usage`          |    90 | Every usage failure class, validation issues, option value forms, `--`, plain words such as `-5` |
-| `jsonkit-actions`        |    89 | Each command's results over fixtures and stdin, exit 65 failures, the translator, `-v`, `-vv`, `-q` |
+| `jsonkit-usage`          |   100 | Every usage failure class, validation issues, option value forms, `--`, plain words such as `-5`, the layout set's range and exclusivity |
+| `jsonkit-actions`        |    99 | Each command's results over fixtures and stdin, `--compact` and `--indent`, exit 65 failures, the translator, `-v`, `-vv`, `-q` |
 | `jsonkit-formats`        |    40 | `json`, `jsonl`, `ndjson`, `records`, `list`, `table`, failures under a format, incomplete sequences |
-| `jsonkit-manifest`       |    25 | `--manifest` at the root and at commands |
-| `jsonkit-completion`     |    63 | The four scripts, the hidden `completion __complete -- words...` protocol |
-| `jsonkit-mcp`            |    77 | Scripted sessions on all three protocol revisions |
+| `jsonkit-manifest`       |    26 | `--manifest` at the root and at commands |
+| `jsonkit-completion`     |    66 | The four scripts, the hidden `completion __complete -- words...` protocol |
+| `jsonkit-mcp`            |    79 | Scripted sessions on all three protocol revisions |
 | `jsonkit-manpage`        |     8 | `manpage generate` into `{sandbox}` with the produced files |
 | `jsonkit-color`          |    27 | `FORCE_COLOR`, `NO_COLOR`, `--color`, `--no-color` |
-| `textstat-help`          |    21 | Help, version, explain, manifest |
-| `textstat-usage`         |    56 | Usage failures and option forms |
-| `textstat-actions`       |    95 | Counting, stdin placement, `TEXTSTAT_MIN_BYTES` and `TEXTSTAT_TOTAL`, configuration files, formats, color |
+| `textstat-help`          |    24 | Help, version, explain, manifest, the completion pages |
+| `textstat-usage`         |    64 | Usage failures and option forms, `--` before a hyphenated file or a command name |
+| `textstat-actions`       |   101 | Counting, stdin placement, `TEXTSTAT_MIN_BYTES` and `TEXTSTAT_TOTAL`, configuration files, formats, color, completion |
 
 textstat has no `-v` or `-q`, no `--color` flag, no `help` command, and no `mcp` or `manpage`; the cases record those absences as usage failures. It installs `completion`.
 

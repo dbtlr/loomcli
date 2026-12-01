@@ -1,0 +1,2 @@
+jsonkit: Options "--compact" and "--indent" cannot be used together. Supply only one of them.
+Run "jsonkit get --help" to see the usage.
