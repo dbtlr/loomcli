@@ -165,7 +165,7 @@ fn writer(
                             std::thread::sleep(Duration::from_millis(1));
                         }
                         for number in 1..=batch {
-                            ctx.log.info(&format!("{label}-{round}-{number}"), ());
+                            ctx.log.info(format!("{label}-{round}-{number}"), ());
                         }
                         if let Some(baton) = &baton {
                             baton.store(1 - turn, Ordering::SeqCst);

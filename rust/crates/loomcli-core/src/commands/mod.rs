@@ -7,7 +7,7 @@
 //! `views()`.
 
 pub(crate) mod declaration;
-mod messages;
+pub(crate) mod messages;
 mod option_sets;
 mod state;
 

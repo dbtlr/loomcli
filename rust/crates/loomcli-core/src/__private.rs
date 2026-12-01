@@ -1,5 +1,8 @@
 //! Internal interfaces shared with other Loom crates.
 
+/// A custom view localizer supplied by a test.
+pub type Localize = std::sync::Arc<dyn Fn(&crate::Phrase) -> String + Send + Sync>;
+
 pub mod time_zone;
 pub mod unit;
 
@@ -8,7 +11,7 @@ pub fn arity_array<T, const N: usize>(name: &str, words: Vec<T>) -> Result<[T; N
     words.try_into().map_err(|words: Vec<T>| {
         crate::inputs::input_read(format!(
             "The inputs read option {} with arity {N}, and its value holds {} words.",
-            crate::failures::messages::quoted(name),
+            crate::failures::wording::quoted(name),
             words.len()
         ))
     })
@@ -56,16 +59,18 @@ impl RunState {
     pub(crate) fn handler_failed(
         self: &std::sync::Arc<Self>,
         plugin: Option<std::sync::Arc<str>>,
-        sentence: &'static str,
+        sentence: crate::Phrase,
     ) -> crate::signals::lane::Failed {
         let run = std::sync::Arc::downgrade(self);
-        std::sync::Arc::new(move |message: String| {
+        std::sync::Arc::new(move |message: crate::MessageText| {
             if let Some(run) = run.upgrade() {
                 let log = run.log.bind(plugin.clone());
-                log.error(
-                    sentence,
-                    crate::output::LogFields::new().field("error", message),
-                );
+                let fields = crate::output::LogFields::new();
+                let fields = match message.phrase() {
+                    Some(phrase) => fields.phrase("error", phrase),
+                    None => fields.field("error", message.english()),
+                };
+                log.error(&sentence, fields);
             }
         })
     }
@@ -228,6 +233,7 @@ pub struct PluginState {
     pub(crate) views: Vec<crate::output::ViewContribution>,
     pub(crate) translators: Vec<crate::failures::Translation>,
     pub(crate) failure_encoders: Vec<crate::failures::FailureEncoding>,
+    pub(crate) phrasebooks: crate::localization::RegisteredPhrasebooks,
     /// The configuration source it claims, with the schema the graph publishes for it.
     pub(crate) source: Option<crate::plugins::source::ClaimedSource>,
     /// The theme it claims, built and checked at the claim.
@@ -362,3 +368,6 @@ pub fn observe_progress(
         ..options
     }
 }
+
+#[doc(hidden)]
+pub use crate::localization::{ErasedModule, InstalledPhrasebook, Sentence, SentenceRenderer};

@@ -61,6 +61,7 @@ pub(crate) fn capture_parts(
     own: OwnStreams,
 ) -> HostCapture {
     let env = handle.env();
+    let locale = super::locale::handle_locale(handle.locale(), &env);
     let home = handle.home();
     let platform = handle.platform();
     let directory = handle
@@ -87,6 +88,7 @@ pub(crate) fn capture_parts(
         libc: handle.libc(),
         uid: handle.uid(),
         time_zone: Arc::default(),
+        locale,
         release,
         terminal: HostTerminal::captured(handle.terminal()),
         signals: handle.signals(),

@@ -5,7 +5,7 @@
 //! has built, at `fatal` with the defect for a declaration fault or a defect and at `error`
 //! otherwise.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::hash::{BuildHasher, Hasher};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,11 +16,12 @@ use serde_json::{Map, Value};
 
 use crate::application::declaration::ApplicationDeclaration;
 use crate::diagnostics::defect::defect_detail;
-use crate::failures::messages::{failure_reason, is_author_fault};
+use crate::failures::wording::{failure_reason, is_author_fault};
 use crate::failures::{Error, Failure, FailureFacts, FailureForm};
 use crate::host::{Env, Host, OutputStream};
 use crate::invocation::Outcome;
 use crate::support::BoxFuture;
+use crate::{MessageText, Phrase, localization::Localizer};
 
 use super::emit::Output;
 use super::log_line::LogLineLevel;
@@ -45,9 +46,27 @@ pub enum LogLevel {
 }
 
 /// The structured fields of a log call, copied as JSON by the builder.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 #[must_use]
-pub struct LogFields(pub(crate) Map<String, Value>, HashSet<String>);
+pub struct LogFields {
+    values: Map<String, Value>,
+    errors: HashSet<String>,
+    phrases: BTreeMap<String, Phrase>,
+}
+
+impl PartialEq for LogFields {
+    fn eq(&self, other: &Self) -> bool {
+        self.values == other.values
+            && self.errors == other.errors
+            && self.phrases.len() == other.phrases.len()
+            && self.phrases.iter().all(|(name, phrase)| {
+                other
+                    .phrases
+                    .get(name)
+                    .is_some_and(|other| phrase.same_phrase(other))
+            })
+    }
+}
 
 impl LogFields {
     /// No fields.
@@ -60,21 +79,51 @@ impl LogFields {
     /// not finite, records as `null`. A second field with one name replaces the first in its place.
     pub fn field(mut self, name: &str, value: impl Serialize) -> Self {
         let copied = serde_json::to_value(value).unwrap_or(serde_json::Value::Null);
-        self.1.remove(name);
-        self.0.insert(name.to_owned(), copied);
+        self.errors.remove(name);
+        self.phrases.remove(name);
+        self.values.insert(name.to_owned(), copied);
         self
     }
 
     /// Copies a Rust error's name, message, captured stack, and cause as structured fields.
     pub fn error_field(mut self, name: &str, error: &Error) -> Self {
-        self.1.insert(name.to_owned());
-        self.0.insert(name.to_owned(), error_value(error));
+        self.errors.insert(name.to_owned());
+        self.phrases.remove(name);
+        self.values.insert(name.to_owned(), error_value(error));
         self
     }
 
-    fn redacted(mut self, redaction: &Redaction) -> Map<String, Value> {
-        redaction.apply(&mut self.0, &self.1);
-        self.0
+    /// Adds a phrase field. The event records its English text and the visible line localizes it.
+    pub fn phrase(mut self, name: &str, phrase: impl Into<Phrase>) -> Self {
+        self.errors.remove(name);
+        self.values.insert(name.to_owned(), Value::Null);
+        self.phrases.insert(name.to_owned(), phrase.into());
+        self
+    }
+
+    fn redacted(mut self, redaction: &Redaction) -> Self {
+        redaction.apply(&mut self.values, &self.errors);
+        self.phrases
+            .retain(|name, _| self.values.get(name).is_some_and(Value::is_null));
+        self
+    }
+
+    fn merged(&self, incoming: Self) -> Self {
+        let mut merged = self.clone();
+        merged
+            .phrases
+            .retain(|name, _| !incoming.values.contains_key(name));
+        merged.phrases.extend(incoming.phrases);
+        merged.values.extend(incoming.values);
+        merged
+    }
+
+    pub(crate) fn rendered(&self, localizer: &Localizer) -> Map<String, Value> {
+        let mut values = self.values.clone();
+        for (name, phrase) in &self.phrases {
+            values.insert(name.clone(), Value::String(localizer.localize(phrase)));
+        }
+        values
     }
 }
 
@@ -235,7 +284,7 @@ impl LogDestination {
 pub struct Log {
     run: Option<LogRun>,
     plugin: Option<Arc<str>>,
-    bound: Option<Arc<Map<String, Value>>>,
+    bound: Option<Arc<LogFields>>,
 }
 
 #[derive(Clone)]
@@ -273,16 +322,19 @@ impl Log {
         }
     }
 
-    fn merge(&self, fields: Map<String, Value>) -> Map<String, Value> {
-        let Some(bound) = &self.bound else {
-            return fields;
-        };
-        let mut merged = Map::clone(bound);
-        merged.extend(fields);
-        merged
+    fn merge(&self, fields: LogFields) -> LogFields {
+        match &self.bound {
+            Some(bound) => bound.merged(fields),
+            None => fields,
+        }
     }
 
-    fn publish(&self, level: LogLevel, message: &str, fields: impl Into<LogFields>) {
+    fn publish(
+        &self,
+        level: LogLevel,
+        message: impl Into<MessageText>,
+        fields: impl Into<LogFields>,
+    ) {
         let Some((log, exclude)) = self.run() else {
             return;
         };
@@ -290,11 +342,21 @@ impl Log {
         if visible.is_none() && !log.listened(exclude) {
             return;
         }
+        let message = message.into();
+        let fields = self.merge(fields.into().redacted(&log.redaction));
+        let localizer = &log.outermost().output.localizer;
+        let line = visible.filter(|_| !localizer.is_english_only()).map(|_| {
+            (
+                message.render(localizer).into_owned(),
+                fields.rendered(localizer),
+            )
+        });
         log.deliver(
             EventParts {
                 level,
-                message: message.to_owned(),
-                fields: self.merge(fields.into().redacted(&log.redaction)),
+                message: message.english().into_owned(),
+                fields: fields.rendered(&Localizer::ENGLISH),
+                line,
                 plugin: self.plugin.as_deref().map(str::to_owned),
                 failure: None,
                 defect: None,
@@ -305,27 +367,27 @@ impl Log {
     }
 
     /// Publishes a trace event.
-    pub fn trace(&self, message: &str, fields: impl Into<LogFields>) {
+    pub fn trace(&self, message: impl Into<MessageText>, fields: impl Into<LogFields>) {
         self.publish(LogLevel::Trace, message, fields);
     }
 
     /// Publishes a debug event.
-    pub fn debug(&self, message: &str, fields: impl Into<LogFields>) {
+    pub fn debug(&self, message: impl Into<MessageText>, fields: impl Into<LogFields>) {
         self.publish(LogLevel::Debug, message, fields);
     }
 
     /// Publishes an info event.
-    pub fn info(&self, message: &str, fields: impl Into<LogFields>) {
+    pub fn info(&self, message: impl Into<MessageText>, fields: impl Into<LogFields>) {
         self.publish(LogLevel::Info, message, fields);
     }
 
     /// Publishes a warn event.
-    pub fn warn(&self, message: &str, fields: impl Into<LogFields>) {
+    pub fn warn(&self, message: impl Into<MessageText>, fields: impl Into<LogFields>) {
         self.publish(LogLevel::Warn, message, fields);
     }
 
     /// Publishes an error event.
-    pub fn error(&self, message: &str, fields: impl Into<LogFields>) {
+    pub fn error(&self, message: impl Into<MessageText>, fields: impl Into<LogFields>) {
         self.publish(LogLevel::Error, message, fields);
     }
 }
@@ -349,6 +411,7 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// What one event is before the facts every event of the run shares are added.
 struct EventParts {
     level: LogLevel,
+    line: Option<(String, Map<String, Value>)>,
     message: String,
     fields: serde_json::Map<String, serde_json::Value>,
     plugin: Option<String>,
@@ -530,6 +593,7 @@ impl RunLog {
                     LogLevel::Error
                 },
                 message: form.message.clone(),
+                line: None,
                 fields: serde_json::Map::new(),
                 plugin: None,
                 failure: Some(form),
@@ -570,7 +634,9 @@ impl RunLog {
         });
         let outer = self.outermost();
         if let Some(level) = visible {
-            outer.output.show_log(Arc::clone(&event), level);
+            outer
+                .output
+                .show_log(Arc::clone(&event), level, parts.line.as_ref());
         }
         let receivers = Arc::clone(&locked(&outer.receivers));
         for (index, receiver) in receivers.iter().enumerate() {
@@ -652,11 +718,12 @@ mod tests {
         let fields = LogFields::new()
             .error_field("error", &error)
             .field("plain", plain);
-        let plain_fields = fields.clone().redacted(&Redaction::default());
+        let plain_fields = fields.clone().redacted(&Redaction::default()).values;
         assert_eq!(plain_fields["error"]["message"], "private");
         assert!(plain_fields["error"]["stack"].as_str().is_some());
-        let redacted =
-            fields.redacted(&Redaction::new(&["error.message", "plain.message"]).unwrap());
+        let redacted = fields
+            .redacted(&Redaction::new(&["error.message", "plain.message"]).unwrap())
+            .values;
         assert_eq!(redacted["error"]["message"], "[Redacted]");
         assert_eq!(redacted["error"]["stack"], "[Redacted]");
         assert_eq!(redacted["plain"]["message"], "[Redacted]");

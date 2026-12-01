@@ -2146,7 +2146,7 @@ within a fact.
 
 ## 14. Localization
 
-This section is the shape [ADR-0007](../decisions/0007-a-message-module-becomes-phrases-through-an-attribute-and-a-phrasebook-implements-its-trait.md) proposes, ahead of the code that builds it (LM-662 and LM-663). The record holds the full rules. What an operator sees follows the reference's [localization page](../../../docs/core/localization.md) and [ADR-0200](../../../docs/decisions/0200-loom-says-its-own-sentences-in-the-operators-language-through-phrasebooks-the-localization-plugin-installs.md).
+[ADR-0007](../decisions/0007-a-message-module-becomes-phrases-through-an-attribute-and-a-phrasebook-implements-its-trait.md) specifies the Rust localization contract and the voice test. What an operator sees follows the reference's [localization page](../../../docs/core/localization.md) and [ADR-0200](../../../docs/decisions/0200-loom-says-its-own-sentences-in-the-operators-language-through-phrasebooks-the-localization-plugin-installs.md).
 
 **Message modules.** In a crate that declares a registry, a `messages.rs` holds its sentences in an inline `mod sentences`, which carries `#[loomcli_core::messages(module = "<key>")]`. The key is the concept module's name, or `common` for a crate's top-level file. The file keeps its `use` items at file level and nothing else beside the module, and the attribute adds `use super::*;` inside it. A crate that declares no registry keeps plain sentences. A sentence is a `pub(…)` item: a `fn` returning `String`, or a `&str` `const`. Private items are helpers. The attribute generates a constructor of the same name for each sentence, so a call site keeps its spelling and now makes a `Phrase`. Shared phrasing goes in a `wording.rs`.
 

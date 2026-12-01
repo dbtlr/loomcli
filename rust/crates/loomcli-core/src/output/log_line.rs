@@ -72,10 +72,17 @@ pub struct LogLine {
 }
 
 impl LogLine {
-    pub(super) fn from_event(event: Arc<LogEvent>, level: LogLineLevel) -> Self {
-        let (text, placed) = fill(&event.message, &event.fields);
-        let fields = event
-            .fields
+    pub(super) fn from_event(
+        event: Arc<LogEvent>,
+        level: LogLineLevel,
+        translated: Option<&(String, Map<String, Value>)>,
+    ) -> Self {
+        let (template, values) = translated
+            .map_or((&event.message, &event.fields), |(text, fields)| {
+                (text, fields)
+            });
+        let (text, placed) = fill(template, values);
+        let fields = values
             .iter()
             .filter(|(name, _)| !placed.contains(name.as_str()))
             .map(|(name, value)| LogLineField {

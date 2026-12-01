@@ -11,6 +11,7 @@ license = "MIT"
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+unnameable_types = "warn"
 
 [workspace.lints.clippy]
 unwrap_used = "warn"

@@ -99,12 +99,12 @@ macro_rules! code {
     ($(#[$meta:meta])* $name:ident: $params:ty = $code:literal, |$p:pat_param| $message:expr) => {
         $(#[$meta])*
         pub const $name: IssueCode<$params> =
-            issue_code(concat!("@loomcli/validators/", $code), |$p: &$params| $message);
+            issue_code(concat!("@loomcli/validators/", $code), |$p: &$params| ($message).into());
     };
     ($(#[$meta:meta])* $name:ident: $params:ty = $code:literal, |$p:pat_param| $message:expr, accepting |$q:pat_param| $check:expr) => {
         $(#[$meta])*
         pub const $name: IssueCode<$params> =
-            issue_code(concat!("@loomcli/validators/", $code), |$p: &$params| $message)
+            issue_code(concat!("@loomcli/validators/", $code), |$p: &$params| ($message).into())
                 .accepting(|$q: &$params| $check);
     };
 }

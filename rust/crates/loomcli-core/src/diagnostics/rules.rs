@@ -244,6 +244,13 @@ pub(crate) const OPTIONAL_ARGUMENT_LAST: DiagnosticRule = diagnostic_rule(
     "Bare words fill the arguments in order, and an operator leaves out optional arguments from the end of the line. A required argument after an optional one would leave the parser unable to tell which of the two a lone bare word fills, and one after an argument required only when input is not interactive would keep that argument's question from ever being asked at a terminal. A content argument whose min is positive counts as required here, because it must receive a source.",
 );
 
+/// `@loomcli/core/phrasebook-language`: Phrasebook language not canonical.
+pub(crate) const PHRASEBOOK_LANGUAGE: DiagnosticRule = diagnostic_rule(
+    "@loomcli/core/phrasebook-language",
+    "Phrasebook language not canonical",
+    "A run renders a phrase through the phrasebooks installed for its language: the first subtag of the operator's canonical locale, two or three lowercase letters. A key in any other form, such as a region tag, an uppercase spelling, or a deprecated code Intl replaces, never equals a run's language, so its phrasebooks would never render.",
+);
+
 /// `@loomcli/core/plain-mark`: Invalid plain mark.
 pub(crate) const PLAIN_MARK: DiagnosticRule = diagnostic_rule(
     "@loomcli/core/plain-mark",
@@ -508,6 +515,7 @@ pub(crate) const ALL: &[DiagnosticRule] = &[
     OPTION_DECLARED_TWICE,
     OPTION_GROUP,
     OPTIONAL_ARGUMENT_LAST,
+    PHRASEBOOK_LANGUAGE,
     PLAIN_MARK,
     PLUGIN_INSTALLED_TWICE,
     PLUGIN_LOADER_FAILED,

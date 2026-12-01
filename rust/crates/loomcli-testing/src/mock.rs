@@ -239,6 +239,7 @@ pub struct MockFields {
     pub(crate) libc: Option<Option<Libc>>,
     pub(crate) uid: Option<Option<u32>>,
     pub(crate) time_zone: Option<String>,
+    pub(crate) locale: Option<String>,
     pub(crate) program: Option<Vec<String>>,
     pub(crate) read_source: Option<loomcli_core::ReadSource>,
     pub(crate) stdin: Option<Vec<u8>>,
@@ -356,6 +357,12 @@ impl MockFields {
         }
     }
 
+    /// Supplies a locale that takes precedence over the process environment.
+    pub fn locale(mut self, locale: impl Into<String>) -> Self {
+        self.locale = Some(locale.into());
+        self
+    }
+
     /// Sets the program words argv omits.
     pub fn program(self, program: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self {
@@ -450,6 +457,7 @@ pub struct MockProcess {
     libc: Option<Libc>,
     uid: Option<u32>,
     time_zone: String,
+    locale: Option<String>,
     program: Vec<String>,
     read_source: Option<loomcli_core::ReadSource>,
     release: ReleaseFacts,
@@ -565,6 +573,7 @@ pub fn mock_process(fields: MockFields) -> Arc<MockProcess> {
             .unwrap_or_else(|| Some(DEFAULT_RUNTIME.to_owned())),
         uid: fields.uid.unwrap_or(Some(DEFAULT_UID)),
         time_zone: fields.time_zone.unwrap_or_else(|| "UTC".to_owned()),
+        locale: fields.locale,
         program: fields
             .program
             .unwrap_or_else(|| DEFAULT_PROGRAM.map(str::to_owned).to_vec()),
@@ -708,6 +717,10 @@ impl ProcessHandle for MockProcess {
     fn uid(&self) -> Option<u32> {
         self.uid
     }
+    fn locale(&self) -> Option<&str> {
+        self.locale.as_deref()
+    }
+
     fn time_zone(&self) -> String {
         self.time_zone.clone()
     }

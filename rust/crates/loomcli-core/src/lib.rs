@@ -19,8 +19,9 @@ pub mod host;
 pub mod inputs;
 pub mod inspection;
 pub mod invocation;
+pub mod localization;
 pub mod marks;
-mod messages;
+pub(crate) mod messages;
 pub mod output;
 pub mod plugins;
 pub mod shipping;
@@ -28,13 +29,26 @@ pub mod signals;
 pub mod style;
 pub mod support;
 
+message_registry!("loomcli-core", {
+    common => messages,
+    commands => commands::messages,
+    failures => failures::messages,
+    host => host::messages,
+    inputs => inputs::messages,
+    invocation => invocation::messages,
+    output => output::messages,
+    plugins => plugins::messages,
+    signals => signals::messages,
+});
+
 #[doc(hidden)]
 pub mod __private;
 
 /// The asynchronous sequence [`RowSource::stream`] and [`StreamedMessage::new`] read, re-exported
 /// so an author can name it without depending on `futures-core`.
 pub use futures_core::Stream;
-pub use loomcli_derive::{Failure, Inputs};
+pub use localization::{MessageText, Phrase, Phrasebook, PhrasebookModule};
+pub use loomcli_derive::{Failure, Inputs, message_registry, messages};
 
 pub use application::{Application, GroupApplication, RunOptions};
 pub use commands::{
@@ -61,17 +75,17 @@ pub use host::{
     HostTerminal, InputStream, InputTerminal, InterruptKeys, InterruptRaised, InterruptSignal,
     KillSignal, Libc, OutputStream, OutputTerminal, ProcessFields, ProcessHandle, ProcessSignal,
     ProcessTerminal, ReadSource, SignalEvent, SignalListener, SignalSource, SpawnOptions,
-    SpawnRequest, process_handle, raise_interrupt_keys, resolve_time_zone,
+    SpawnRequest, process_handle, raise_interrupt_keys, resolve_locale, resolve_time_zone,
 };
 pub use inputs::{
     Arg, ArgumentDecl, BooleanOpt, Content, ContentArg, ContentKind, ContentOpt, CountOpt,
-    Declarations, DefaultValue, FromInputValue, GlobalInputs, GlobalOptionDecl, InputIdentity,
-    InputKind, InputProblem, InputValues, Inputs, IntoInputValue, IsType, Issue, NoInputs,
-    OmissionValidator, Opt, OptionDecl, OptionSetInputs, PathSegment, Polarity, Required, Stdin,
-    StringArg, StringOpt, SuppliedInputs, SuppliedValue, ValidationContext, ValidationFacts,
-    ValidationPhase, Validator, ValueLink, assert_string_input, assert_validator_output,
-    issue_path, missing_input_error, question_validation_context, validate_linked_value,
-    validation_context,
+    Declarations, DefaultValue, FromInputValue, GlobalInputs, GlobalOptionDecl, GroupMembers,
+    InputIdentity, InputKind, InputProblem, InputSubject, InputValues, Inputs, IntoInputValue,
+    IsType, Issue, NoInputs, OmissionValidator, Opt, OptionDecl, OptionFix, OptionSetInputs,
+    PathSegment, Polarity, Required, Stdin, StringArg, StringOpt, SuppliedInputs, SuppliedValue,
+    ValidationContext, ValidationFacts, ValidationPhase, Validator, ValueLink, assert_string_input,
+    assert_validator_output, issue_path, missing_input_error, question_validation_context,
+    validate_linked_value, validation_context,
 };
 pub use inspection::{
     ArgumentNode, BooleanOptionNode, CommandGraph, CommandNode, ConfigurationNode,

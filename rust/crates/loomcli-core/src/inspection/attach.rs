@@ -10,7 +10,7 @@ use crate::commands::declaration::{
     CommandDeclaration, GlobalTable, InputDeclaration, OptionOwner, check_local_options,
 };
 use crate::diagnostics::{DiagnosticParts, DiagnosticRule, Finding, Literal, rules};
-use crate::failures::messages::{as_sentence, command_subject, quoted, reason_of};
+use crate::failures::wording::{as_sentence, command_subject, quoted, reason_of};
 use crate::failures::{DeclarationError, Error};
 use crate::inputs::table::{self, InputSite, Role, ScopeOption, Spelling, spelling_mark};
 use crate::plugins::AttachedCommand;

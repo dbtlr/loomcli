@@ -4,7 +4,8 @@ description = "Declarations, the command graph, the parser, input sources, valid
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+# The locale alias table includes Unicode CLDR data, distributed under the Unicode License V3.
+license = "MIT AND Unicode-3.0"
 build = "build.rs"
 
 [lints]

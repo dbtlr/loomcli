@@ -29,6 +29,7 @@ loomcli-plugins = { path = "../../crates/loomcli-plugins", features = [
     "help",
     "interaction",
     "list",
+    "localization",
     "logging",
     "manifest",
     "manpage",

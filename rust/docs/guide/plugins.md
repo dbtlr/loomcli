@@ -145,6 +145,90 @@ Feature `plain`; `plain()`.
 
 - **Operator:** `--plain` turns off every redraw: progress prints plain start and end lines, and questions ask line by line. A nonempty `ACCESSIBLE` variable does the same, and core reads it even when the application leaves this plugin out.
 
+### Localization
+
+Feature `localization`. Use `localization().language(tag, books)` to install a phrasebook or a tuple of phrasebooks for one language.
+
+- **Operator**. Loom matches phrasebooks against the first subtag of the run's canonical locale. The first nonempty value of `LC_ALL`, `LC_MESSAGES`, or `LANG` sets the locale unless the process handle supplies one. `LANG=de_AT.UTF-8` selects the `de` phrasebooks.
+- **Author**. Supply translations for the packages whose sentences you want to localize. Loom uses the first installed phrasebook that supplies each sentence and falls back to English for missing translations. Machine-readable failure forms and log records keep the English text. Plain fallback failure reports use English, and declared descriptions keep their original wording.
+
+#### Write a phrasebook
+
+For each message module you want to translate, implement its generated trait in the package's `phrasebooks` module. Override a method for each translated sentence and return `Some` with the translation. The remaining methods default to `None`. Escape each value exactly as the English body does. For a path or URL the English body frames with `nowrap`, use `nowrap(&escape(&escape_control_characters(value)))` with the public functions from `loomcli_core`. Preserve values that the English body repeats as written, such as a validator's issue sentence.
+
+Collect modules from the same package into a phrasebook with `Phrasebook::new().module(…)`. Pass the phrasebook to `.language()` under the canonical language subtag, such as `de` for both `de-DE` and `de-AT`. To override a plugin's sentences, enable the feature for that plugin, such as `completion` for the path sentence below.
+
+```rust
+use std::path::Path;
+
+use loomcli_core::{Application, Context, Opt, Phrasebook, RunOptions};
+use loomcli_core::{escape, escape_control_characters, nowrap, phrasebooks};
+use loomcli_plugins::completion::completion;
+use loomcli_plugins::localization::localization;
+use loomcli_testing::{MockFields, mock_process};
+
+struct German;
+
+impl phrasebooks::Failures for German {
+	fn missing_value(&self, spelling: &str) -> Option<String> {
+		let option = escape_control_characters(spelling);
+		Some(format!("Die Option „{option}“ braucht einen Wert. Gib nach „{option}“ einen Wert an."))
+	}
+}
+
+impl loomcli_plugins::phrasebooks::Completion for German {
+	fn removed_file(&self, path: &Path) -> Option<String> {
+		let path = nowrap(&escape(&escape_control_characters(&path.to_string_lossy())));
+		Some(format!("Datei {path} entfernt."))
+	}
+}
+
+let core_de = Phrasebook::new().module(phrasebooks::failures(German));
+let plugins_de = Phrasebook::new().module(loomcli_plugins::phrasebooks::completion(German));
+let notes = Application::new("notes")
+	.plugins((completion(), localization().language("de", (core_de, plugins_de))))
+	.option("title", Opt::string())
+	.action(|_: Context| async { Ok(()) });
+
+let process = mock_process(MockFields::new().argv(["--title"]).locale("de-AT"));
+# let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+let exit = runtime.block_on(notes.run(RunOptions::new().process(process.clone())));
+assert_eq!(exit.get(), 2);
+assert_eq!(
+	process.stderr_text(),
+	"notes: Die Option „--title“ braucht einen Wert. Gib nach „--title“ einen Wert an.\n"
+);
+#
+# let home = std::env::temp_dir().join(format!("docs-check-completion-{}", std::process::id()));
+# std::fs::create_dir_all(&home).unwrap();
+# let home = home.canonicalize().unwrap();
+# let data = home.join("data \u{e000}\u{e001}\u{e002}\u{e003}E000 path");
+# let state = home.join("state");
+# let run_completion = |verb| {
+# 	let process = mock_process(
+# 		MockFields::new()
+# 			.argv(["completion", verb, "nu"])
+# 			.locale("de-AT")
+# 			.platform("linux")
+# 			.cwd(&home)
+# 			.home(&home)
+# 			.env("XDG_DATA_HOME", data.to_str().unwrap())
+# 			.env("XDG_STATE_HOME", state.to_str().unwrap()),
+# 	);
+# 	let exit = runtime.block_on(notes.run(RunOptions::new().process(process.clone())));
+# 	assert_eq!(exit.get(), 0, "{}", process.stderr_text());
+# 	process
+# };
+# run_completion("install");
+# let path = data.join("nushell/vendor/autoload/notes.nu");
+# assert!(path.is_file());
+# let removed = run_completion("uninstall");
+# assert!(!path.exists());
+# std::fs::remove_dir_all(&home).unwrap();
+# assert_eq!(removed.stdout_text(), "");
+# assert_eq!(removed.stderr_text(), format!("ℹ Datei {} entfernt.\n", path.display()));
+```
+
 ## Inputs
 
 ### Interaction

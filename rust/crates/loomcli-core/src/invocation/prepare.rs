@@ -380,7 +380,7 @@ struct OwnRun<'r, 'a, 'p> {
     /// The global options' values after the input-source stage, less each fill validation dropped.
     globals: OptionValues,
     interactive: bool,
-    named: Option<&'r [(InputIdentity, String)]>,
+    named: Option<&'r [(InputIdentity, crate::MessageText)]>,
     spelling: &'r (dyn Fn(&str) -> String + Sync),
 }
 

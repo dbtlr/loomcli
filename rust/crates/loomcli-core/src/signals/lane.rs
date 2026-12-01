@@ -23,7 +23,7 @@ use crate::host::{ProcessSignal, SignalEvent, SignalListener, SignalSource};
 
 /// What receives a handler's panic message: a run's `error` log event, or nothing for a handler
 /// scoped to the process.
-pub(crate) type Failed = Arc<dyn Fn(String) + Send + Sync>;
+pub(crate) type Failed = Arc<dyn Fn(crate::MessageText) + Send + Sync>;
 
 /// A shutdown handler as the lane holds it.
 type ShutdownHandler = Box<dyn FnOnce(ShutdownEvent) + Send>;
@@ -162,12 +162,12 @@ impl EndingSignal {
 }
 
 /// The message a handler's panic carried, which its `error` log event reads.
-pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> crate::MessageText {
     payload
         .downcast_ref::<&str>()
-        .map(|text| (*text).to_owned())
-        .or_else(|| payload.downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| messages::HANDLER_PANICKED.to_owned())
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .map_or_else(|| messages::HANDLER_PANICKED.into(), Into::into)
 }
 
 /// Calls one handler, catching a panic so the rest still run, and hands its message to `failed`.

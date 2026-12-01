@@ -16,6 +16,9 @@ pub(crate) mod sources;
 pub(crate) mod table;
 mod typed;
 mod validation;
+mod wording;
+
+pub use wording::{GroupMembers, InputSubject, OptionFix};
 
 pub use arguments::{Arg, ArgumentDecl, ContentArg, StringArg};
 pub use content::{Content, ContentKind, Stdin};

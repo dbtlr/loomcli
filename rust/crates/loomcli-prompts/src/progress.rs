@@ -431,6 +431,8 @@ pub fn progress_style(settings: ProgressStyleSettings) -> Plugin {
 
 mod sealed {
     /// Closes [`super::ProgressContext`] to the contexts core builds.
+    // This supertrait intentionally closes the public trait to external implementations.
+    #[allow(unnameable_types)]
     pub trait Sealed {}
 }
 

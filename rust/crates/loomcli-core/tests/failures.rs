@@ -4,6 +4,8 @@
 //! no run.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::borrow::Cow;
+
 use loomcli_core::{
     AttachedValueRefusal, DeclarationError, DiagnosticParts, EX_CANTCREAT, EX_CONFIG, EX_DATAERR,
     EX_IOERR, EX_NOHOST, EX_NOINPUT, EX_NOPERM, EX_NOUSER, EX_OSERR, EX_OSFILE, EX_PROTOCOL,
@@ -149,6 +151,17 @@ fn each_core_class_reads_its_failure_code_without_an_instance_and_an_authors_cla
             ("WorkingDirectoryError", "working-directory-unreadable"),
         ]
     );
+}
+
+#[test]
+fn a_failure_renders_owned_and_borrowed_cow_text() {
+    let owned = LoomError::new(Cow::Owned("Owned sentence.".to_owned()));
+    let text = String::from("Borrowed sentence.");
+    let borrowed = LoomError::new(Cow::Borrowed(text.as_str()));
+    drop(text);
+
+    assert_eq!(owned.message(), "Owned sentence.");
+    assert_eq!(borrowed.message(), "Borrowed sentence.");
 }
 
 #[test]

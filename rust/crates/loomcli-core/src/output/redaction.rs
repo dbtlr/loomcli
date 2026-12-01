@@ -25,7 +25,7 @@ impl Redaction {
             if path.split('.').any(str::is_empty) {
                 return Err(DeclarationError::new(
                     INVALID_REDACT_PATH,
-                    DiagnosticParts::new(messages::invalid_redact_path(path))
+                    DiagnosticParts::new(messages::invalid_redact_path(path).text())
                         .finding(
                             Finding::new(
                                 "log_redact",
@@ -36,7 +36,7 @@ impl Redaction {
                             .path(Vec::new())
                             .mark(format!("0.{index}")),
                         )
-                        .correction(messages::REDACT_PATH_CORRECTION),
+                        .correction(messages::REDACT_PATH_CORRECTION.text()),
                 ));
             }
             tree.insert(path);

@@ -7,7 +7,7 @@
 
 use crate::diagnostics::{DiagnosticParts, Finding, Literal, rules};
 use crate::failures::DeclarationError;
-use crate::failures::messages::quoted;
+use crate::failures::wording::quoted;
 use crate::support::is_declared_name;
 
 use super::{OptionDecl, Polarity, messages, options::AliasList};
@@ -367,7 +367,7 @@ impl<'a, 'b> Compiling<'a, 'b> {
                     let mark = spelling_mark(Role::Alias { list, index });
                     return Err(DeclarationError::new(
                         rules::DECLARED_NAME,
-                        DiagnosticParts::new(messages::invalid_alias(name, alias))
+                        DiagnosticParts::new(messages::invalid_alias(name, alias).text())
                             .finding(option.site.finding(&mark))
                             .correction(DECLARED_NAME_CORRECTION),
                     ));

@@ -9,7 +9,7 @@ use crate::commands::declaration::{
     option_extensions,
 };
 use crate::diagnostics::{DiagnosticParts, DiagnosticRule, Finding, Literal, rules};
-use crate::failures::messages::{mid_sentence, quoted};
+use crate::failures::wording::{mid_sentence, quoted};
 use crate::failures::{DeclarationError, FailureEncoding, Translation};
 use crate::inputs::OptionDecl;
 use crate::inputs::table::{
@@ -17,7 +17,8 @@ use crate::inputs::table::{
 };
 use crate::output::{ViewContribution, ViewOverride};
 use crate::plugins::extension::{ExtensionSubject, admit_descriptor};
-use crate::plugins::plugin::{plugin_option_site, plugin_receiver, plugin_sentence};
+use crate::plugins::plugin::{plugin_option_site, plugin_receiver};
+use crate::plugins::wording::plugin_sentence;
 use crate::style::RenderingPolicy;
 use crate::support::is_portable_name;
 

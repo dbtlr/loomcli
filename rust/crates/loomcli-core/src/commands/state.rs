@@ -10,6 +10,8 @@
 use crate::output::{ResultViews, RowViews, RowsResult, ValueResult};
 
 mod sealed {
+    // This supertrait intentionally closes the public trait to external implementations.
+    #[allow(unnameable_types)]
     pub trait Sealed {}
 }
 

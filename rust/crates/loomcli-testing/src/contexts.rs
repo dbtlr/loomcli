@@ -675,12 +675,24 @@ pub fn provider_context<G: Inputs>(values: ProviderValues<G>) -> ProviderContext
 }
 
 /// The values a view context is built from: a width, a background, and color.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 #[must_use]
 pub struct ViewValues {
     pub(crate) columns: Option<u16>,
     pub(crate) background: Option<Background>,
     pub(crate) color: bool,
+    pub(crate) localize: Option<loomcli_core::__private::Localize>,
+}
+
+impl std::fmt::Debug for ViewValues {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ViewValues")
+            .field("columns", &self.columns)
+            .field("background", &self.background)
+            .field("color", &self.color)
+            .field("has_localizer", &self.localize.is_some())
+            .finish()
+    }
 }
 
 impl ViewValues {
@@ -698,6 +710,15 @@ impl ViewValues {
     /// Sets the background.
     pub fn background(mut self, background: Background) -> Self {
         self.background = Some(background);
+        self
+    }
+
+    /// Sets the test's renderer for phrases. The default returns each phrase's English text.
+    pub fn localize(
+        mut self,
+        render: impl Fn(&loomcli_core::Phrase) -> String + Send + Sync + 'static,
+    ) -> Self {
+        self.localize = Some(Arc::new(render));
         self
     }
 
@@ -728,5 +749,10 @@ impl ViewValues {
 /// ```
 #[must_use]
 pub fn view_context(values: ViewValues) -> ViewContext {
-    unit::view_context(values.columns, values.background, values.color)
+    unit::view_context(
+        values.columns,
+        values.background,
+        values.color,
+        values.localize,
+    )
 }

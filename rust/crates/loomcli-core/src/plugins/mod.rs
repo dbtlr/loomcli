@@ -7,12 +7,13 @@
 
 pub(crate) mod extension;
 pub(crate) mod hooks;
-mod messages;
+pub(crate) mod messages;
 pub(crate) mod middleware;
 pub(crate) mod plugin;
 pub(crate) mod provided;
 pub(crate) mod provider;
 pub(crate) mod source;
+pub(crate) mod wording;
 
 pub(crate) use extension::values_literal as extension_values_literal;
 pub use extension::{

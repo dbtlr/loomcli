@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::diagnostics::{DiagnosticParts, Finding, Literal, rules};
 use crate::failures::Error;
-use crate::failures::messages::quoted;
+use crate::failures::wording::quoted;
 use crate::host::Host;
 use crate::inputs::{InputValues, Inputs};
 use crate::inspection::CommandGraph;
@@ -18,6 +18,8 @@ use crate::style::ContextualStyle;
 use crate::support::{BoxFuture, IntoList};
 
 mod sealed {
+    // This supertrait intentionally closes the public trait to external implementations.
+    #[allow(unnameable_types)]
     pub trait Sealed {}
 }
 

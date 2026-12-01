@@ -7,7 +7,7 @@
 mod background;
 pub(crate) mod capture;
 mod keys;
-mod messages;
+pub(crate) mod messages;
 pub(crate) mod real;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -48,6 +48,9 @@ pub(crate) use real::{ShutdownOutput, process_exiting};
 
 /// The environment: variable names and their values.
 pub type Env = BTreeMap<String, String>;
+
+pub use locale::resolve_locale;
+pub(crate) mod locale;
 
 /// A stream a run writes to: stdout, stderr, or a captured child stream.
 pub trait OutputStream: Send + Sync + 'static {
@@ -606,6 +609,11 @@ pub trait ProcessHandle: Send + Sync + 'static {
     fn program(&self) -> Vec<String>;
     /// The environment.
     fn env(&self) -> Env;
+
+    /// The locale supplied by an embedding host. An empty value defers to the environment.
+    fn locale(&self) -> Option<&str> {
+        None
+    }
     /// The working directory; an error when it cannot be read.
     fn cwd(&self) -> io::Result<PathBuf>;
     /// The optional ceiling for the project configuration walk. Read after `cwd` succeeds.
@@ -689,6 +697,7 @@ pub struct ProcessFields {
     pub(crate) libc: Option<Option<Libc>>,
     pub(crate) uid: Option<Option<u32>>,
     pub(crate) time_zone: Option<String>,
+    pub(crate) locale: Option<String>,
     pub(crate) read_source: Option<ReadSource>,
     pub(crate) stdout: Option<Arc<dyn OutputStream>>,
     pub(crate) stderr: Option<Arc<dyn OutputStream>>,
@@ -797,6 +806,12 @@ impl ProcessFields {
             time_zone: Some(time_zone.into()),
             ..self
         }
+    }
+
+    /// Supplies a locale that takes precedence over the process environment.
+    pub fn locale(mut self, locale: impl Into<String>) -> Self {
+        self.locale = Some(locale.into());
+        self
     }
 
     /// Replaces the source reader a development build's defect excerpt uses.
@@ -1027,6 +1042,8 @@ pub struct Host {
     /// The user id, on Unix.
     pub uid: Option<u32>,
     pub(crate) time_zone: Arc<OnceLock<String>>,
+    /// The canonical locale for this run, resolved before any environment hook runs.
+    pub locale: String,
     /// How this copy was built.
     pub release: ReleaseFacts,
     /// The terminal facts.
@@ -1195,7 +1212,7 @@ impl Host {
 fn unreadable_directory() -> io::Error {
     io::Error::new(
         io::ErrorKind::NotFound,
-        messages::WORKING_DIRECTORY_UNREADABLE,
+        messages::WORKING_DIRECTORY_UNREADABLE.text().to_owned(),
     )
 }
 

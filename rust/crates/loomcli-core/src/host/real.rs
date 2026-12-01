@@ -163,6 +163,10 @@ impl ProcessHandle for RealProcess {
         }
     }
 
+    fn locale(&self) -> Option<&str> {
+        self.fields.locale.as_deref()
+    }
+
     fn time_zone(&self) -> String {
         match &self.fields.time_zone {
             Some(zone) => zone.clone(),
@@ -1045,7 +1049,9 @@ impl ChildProcess for RealChild {
                 Err(_) => None,
             };
             settled.unwrap_or_else(|| ChildExit::Unstarted {
-                error: Arc::new(io::Error::other(messages::RUNTIME_SHUT_DOWN)),
+                error: Arc::new(io::Error::other(
+                    messages::RUNTIME_SHUT_DOWN.text().to_owned(),
+                )),
             })
         })
     }
@@ -1166,7 +1172,7 @@ fn output_stdio(choice: &ChildStream, process_own: bool) -> std::process::Stdio 
 /// `exited` as unstarted, so it never fails at the call.
 fn start_child(request: SpawnRequest, own: &HandleStreams) -> Child {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-        return Child::unstarted(io::Error::other(messages::NO_RUNTIME));
+        return Child::unstarted(io::Error::other(messages::NO_RUNTIME.text().to_owned()));
     };
     let mut command = tokio::process::Command::new(&request.command);
     command

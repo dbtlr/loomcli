@@ -9,7 +9,7 @@ use std::any::Any;
 use std::sync::Arc;
 
 use crate::diagnostics::{DiagnosticParts, Finding, Literal, rules};
-use crate::failures::messages::{command_sentence, command_subject, quoted};
+use crate::failures::wording::{command_sentence, command_subject, quoted};
 use crate::failures::{DeclarationError, FailureFacts};
 use crate::inputs::table::{
     self, BoundVariable, InputSite, OptionOrigin, ScopeOption, Table, check_option_config,
@@ -425,7 +425,7 @@ impl CommandDeclaration {
         if !is_portable_name(alias) {
             return Err(DeclarationError::new(
                 rules::PORTABLE_NAME,
-                DiagnosticParts::new(messages::invalid_alias(self.name.as_deref(), alias))
+                DiagnosticParts::new(messages::invalid_alias(self.name.as_deref(), alias).text())
                     .finding(alias_finding(alias, visible).path(own_path(self.name.as_deref())))
                     .correction(PORTABLE_NAME_CORRECTION),
             ));
@@ -672,7 +672,7 @@ impl CommandDeclaration {
         if self.passthrough.is_some() {
             return Err(DeclarationError::new(
                 rules::PASSTHROUGH_DECLARED_TWICE,
-                DiagnosticParts::new(messages::PASSTHROUGH_DECLARED_TWICE)
+                DiagnosticParts::new(messages::PASSTHROUGH_DECLARED_TWICE.text())
                     .finding(
                         Finding::new("passthrough", vec![mode.literal()])
                             .path(own_path(self.name.as_deref()))
@@ -690,7 +690,7 @@ impl CommandDeclaration {
         if self.needs_terminal {
             return Err(DeclarationError::new(
                 rules::TERMINAL_NEED_DECLARED_TWICE,
-                DiagnosticParts::new(messages::TERMINAL_NEED_DECLARED_TWICE)
+                DiagnosticParts::new(messages::TERMINAL_NEED_DECLARED_TWICE.text())
                     .finding(
                         Finding::new("needs_terminal", vec![]).path(own_path(self.name.as_deref())),
                     )
@@ -939,23 +939,32 @@ impl CommandDeclaration {
         if let Some(argument) = self.arguments().next() {
             return Err(DeclarationError::new(
                 rules::COMMAND_WITHOUT_ACTION,
-                DiagnosticParts::new(messages::arguments_without_action(self.name.as_deref()))
-                    .finding(self.argument_site(path, argument).named(Some("the first argument")))
-                    .correction("Declare the arguments on the Command that reads them, or register an action."),
+                DiagnosticParts::new(
+                    messages::arguments_without_action(self.name.as_deref()).text(),
+                )
+                .finding(
+                    self.argument_site(path, argument)
+                        .named(Some("the first argument")),
+                )
+                .correction(
+                    "Declare the arguments on the Command that reads them, or register an action.",
+                ),
             ));
         }
         if let Some(mode) = &self.passthrough {
             return Err(DeclarationError::new(
                 rules::COMMAND_WITHOUT_ACTION,
-                DiagnosticParts::new(messages::passthrough_without_action(self.name.as_deref()))
-                    .finding(
-                        Finding::new("passthrough", vec![mode.literal()])
-                            .path(path.to_vec())
-                            .mark("0"),
-                    )
-                    .correction(
-                        "Declare passthrough on the Command that reads it, or register an action.",
-                    ),
+                DiagnosticParts::new(
+                    messages::passthrough_without_action(self.name.as_deref()).text(),
+                )
+                .finding(
+                    Finding::new("passthrough", vec![mode.literal()])
+                        .path(path.to_vec())
+                        .mark("0"),
+                )
+                .correction(
+                    "Declare passthrough on the Command that reads it, or register an action.",
+                ),
             ));
         }
         if let Some(stdin) = &self.stdin {
@@ -975,7 +984,7 @@ impl CommandDeclaration {
         if self.needs_terminal {
             return Err(DeclarationError::new(
                 rules::COMMAND_WITHOUT_ACTION,
-                DiagnosticParts::new(messages::terminal_need_without_action(self.name.as_deref()))
+                DiagnosticParts::new(messages::terminal_need_without_action(self.name.as_deref()).text())
                     .finding(Finding::new("needs_terminal", vec![]).path(path.to_vec()))
                     .correction("Declare needs_terminal() on the Command whose action needs it, or register an action."),
             ));
@@ -1042,7 +1051,9 @@ impl CommandDeclaration {
         for alias in &child.aliases {
             if let Some(holder) = self.children.iter().find(|entry| &name_of(entry) == alias) {
                 return Err(fault(
-                    messages::alias_hits_sibling_name(&sentence, name, alias),
+                    messages::alias_hits_sibling_name(&sentence, name, alias)
+                        .text()
+                        .to_owned(),
                     [child_finding(holder), aliased(child, alias)],
                 ));
             }
@@ -1052,7 +1063,9 @@ impl CommandDeclaration {
                 .find(|entry| entry.aliases.contains(alias))
             {
                 return Err(fault(
-                    messages::alias_hits_sibling_alias(&sentence, name, alias, &name_of(owner)),
+                    messages::alias_hits_sibling_alias(&sentence, name, alias, name_of(owner))
+                        .text()
+                        .to_owned(),
                     [aliased(owner, alias), aliased(child, alias)],
                 ));
             }
@@ -1063,7 +1076,9 @@ impl CommandDeclaration {
             .find(|entry| entry.aliases.iter().any(|alias| alias == name))
         {
             return Err(fault(
-                messages::alias_hits_sibling_name(&sentence, &name_of(owner), name),
+                messages::alias_hits_sibling_name(&sentence, name_of(owner), name)
+                    .text()
+                    .to_owned(),
                 [aliased(owner, name), child_finding(child)],
             ));
         }
@@ -1179,12 +1194,15 @@ impl CommandDeclaration {
             };
             return Err(DeclarationError::new(
                 rules::ARGUMENT_AFTER_VARIADIC,
-                DiagnosticParts::new(messages::argument_after_variadic(
-                    name,
-                    reason,
-                    &variadic.name,
-                    self.name.as_deref(),
-                ))
+                DiagnosticParts::new(
+                    messages::argument_after_variadic(
+                        name,
+                        reason,
+                        &variadic.name,
+                        self.name.as_deref(),
+                    )
+                    .text(),
+                )
                 .finding(
                     self.argument_site(path, variadic)
                         .named(Some("the variadic argument")),

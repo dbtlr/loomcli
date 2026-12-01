@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::commands::declaration::CommandDeclaration;
 use crate::diagnostics::{DiagnosticParts, rules};
-use crate::failures::messages::quoted;
+use crate::failures::wording::quoted;
 use crate::failures::{DeclarationError, Error, InputError};
 use crate::host::{Env, Host};
 use crate::inspection::{OptionNode, reported_spelling};
@@ -148,16 +148,16 @@ pub fn missing_input_error<I, R>(context: &Context<I, R>, link: &ValueLink) -> E
             let collected =
                 matches!(option.as_ref(), OptionNode::String(string) if string.multiple);
             let fix = if !named && !forms.is_empty() {
-                messages::OptionFix::Spellings(&forms)
+                super::OptionFix::Spellings(forms.into_iter().map(str::to_owned).collect())
             } else {
-                messages::OptionFix::Value {
+                super::OptionFix::Value {
                     collected,
                     arity: option.arity(),
                 }
             };
             InputError::new(
                 messages::required_option(
-                    &messages::option_subject(&spelling, None),
+                    &super::InputSubject::new(InputKind::Option, &spelling, None),
                     conditional,
                     &fix,
                 ),

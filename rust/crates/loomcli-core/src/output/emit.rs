@@ -97,7 +97,7 @@ pub(crate) struct CancellationEcho;
 
 impl std::fmt::Display for CancellationEcho {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(messages::RUN_CANCELLED)
+        formatter.write_str(messages::RUN_CANCELLED.text())
     }
 }
 
@@ -224,7 +224,7 @@ impl ResultBinding {
         transform.apply(value).unwrap_or_else(|| {
             Err(InternalError::without_cause(
                 RESULT_TRANSFORM,
-                DiagnosticParts::new(messages::incompatible_transform(plugin, &self.path))
+                DiagnosticParts::new(messages::incompatible_transform(plugin, &self.path).text())
                     .correction(RESULT_TRANSFORM_CORRECTION),
             )
             .into())
@@ -282,6 +282,7 @@ impl Channel {
 
 /// The run's output: everything every `out` of one run writes through.
 pub(crate) struct Output {
+    pub(crate) localizer: crate::localization::Localizer,
     host: Arc<Host>,
     policy: RenderingPolicy,
     palette: Palette,
@@ -578,6 +579,7 @@ impl Output {
             stdout: Destination::new(stdout, !shared),
             stderr: Destination::new(stderr, false),
             host,
+            localizer: crate::localization::Localizer::ENGLISH,
             policy,
             palette,
             style: crate::style::style(),
@@ -611,6 +613,11 @@ impl Output {
             place: Mutex::new(None),
             live: Mutex::new(LiveHold::default()),
         }
+    }
+
+    pub(crate) fn with_localizer(mut self, localizer: crate::localization::Localizer) -> Self {
+        self.localizer = localizer;
+        self
     }
 
     /// The run's place in its lane, which a live region's suspend and resume handlers join.
@@ -1077,8 +1084,13 @@ impl Output {
     }
 
     /// Shows a log event through the declared view before offering it to the hooks.
-    pub(super) fn show_log(self: &Arc<Self>, event: Arc<LogEvent>, level: LogLineLevel) {
-        let line = LogLine::from_event(event, level);
+    pub(super) fn show_log(
+        self: &Arc<Self>,
+        event: Arc<LogEvent>,
+        level: LogLineLevel,
+        translated: Option<&(String, serde_json::Map<String, serde_json::Value>)>,
+    ) {
+        let line = LogLine::from_event(event, level, translated);
         let declared = log_line();
         let (identity, view) = declared.whole();
         match self.render_whole(Stream::Stderr, identity, view, &line) {
@@ -1468,6 +1480,7 @@ impl Output {
             columns,
             self.style.clone(),
             renderer,
+            self.localizer.clone(),
         )
     }
 
@@ -1619,7 +1632,8 @@ impl Output {
             default = lane.view();
             default.whole()
         };
-        let mut text = self.render_whole(stream, identity, view, message.text)?;
+        let localized = message.text.render(&self.localizer);
+        let mut text = self.render_whole(stream, identity, view, localized.as_ref())?;
         if !ends_line(&text) {
             text.push('\n');
         }
@@ -1790,19 +1804,21 @@ impl Output {
         let mut fault = None;
         for facts in held {
             if self.stderr.failed().is_some() {
+                // The plain fallback still says the line in the run's language, as the
+                // reference's does.
                 let context = self.context(Stream::Stderr);
                 if let Ok(text) = (declared.view.render)(&facts, &context) {
                     let _ = self.host.stderr().write(text.as_bytes()).await;
                 }
                 continue;
             }
-            match self.render_whole(
-                Stream::Stderr,
-                Some(declared.identity()),
-                &declared.view,
-                &facts,
-            ) {
+            let context = self.context(Stream::Stderr);
+            let view = self
+                .views()
+                .whole(Some(declared.identity()), &declared.view);
+            match (view.render)(&facts, &context) {
                 Ok(text) => {
+                    let text = self.resolve(Stream::Stderr, &text);
                     let _ = self.write(Stream::Stderr, text).await;
                 }
                 Err(error) => {
@@ -1989,7 +2005,9 @@ impl Output {
         channel: &'b Channel,
     ) -> Result<(&'b ResultBinding, &'b ViewEntryRef), Error> {
         let Some(binding) = &channel.result else {
-            return Err(Error::from_foreign(messages::RESULTS_NOT_DECLARED.into()));
+            return Err(Error::from_foreign(
+                messages::RESULTS_NOT_DECLARED.text().to_owned().into(),
+            ));
         };
         if channel.calls.fetch_add(1, Ordering::SeqCst) > 0 {
             return Err(ResultError::new(ResultFault::Repeated, binding.path.clone()).into());
@@ -2004,7 +2022,9 @@ impl Output {
             .iter()
             .find(|entry| entry.key == name)
             .map(|entry| (binding, &entry.view))
-            .ok_or_else(|| Error::from_foreign(messages::view_not_declared(name).into()))
+            .ok_or_else(|| {
+                Error::from_foreign(messages::view_not_declared(name).text().to_owned().into())
+            })
     }
 
     /// One `out.results` call under a value result: the selected view over the value, written to
@@ -2026,7 +2046,9 @@ impl Output {
                         self.render_whole(Stream::Stdout, None, view, &data)?
                     }
                     _ => {
-                        return Err(Error::from_foreign(messages::VIEW_RENDERS_ROWS.into()));
+                        return Err(Error::from_foreign(
+                            messages::VIEW_RENDERS_ROWS.text().to_owned().into(),
+                        ));
                     }
                 }
             }
@@ -2055,7 +2077,9 @@ impl Output {
             Some(ResultView::Row(view)) => SequenceView::Rows(view.clone()),
             Some(ResultView::Whole(view)) => SequenceView::WholeOwned(json_rows_view(view)),
             None => {
-                return Err(Error::from_foreign(messages::VIEW_RENDERS_VALUE.into()));
+                return Err(Error::from_foreign(
+                    messages::VIEW_RENDERS_VALUE.text().to_owned().into(),
+                ));
             }
         };
         self.sequence(Stream::Stdout, source, view, |row| binding.apply_json(row))
@@ -2081,7 +2105,7 @@ struct JsonDataError(serde_json::Error);
 
 impl std::fmt::Display for JsonDataError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(messages::NOT_JSON_DATA)
+        formatter.write_str(messages::NOT_JSON_DATA.text())
     }
 }
 

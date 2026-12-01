@@ -9,7 +9,7 @@ mod carry;
 pub(crate) mod emit;
 mod log;
 mod log_line;
-mod messages;
+pub(crate) mod messages;
 mod out;
 mod progress;
 pub(crate) mod redaction;

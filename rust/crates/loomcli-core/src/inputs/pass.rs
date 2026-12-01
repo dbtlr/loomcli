@@ -6,6 +6,8 @@
 //! with core's sentences. A pass records what it settled in the run's [`Ledger`], so a later pass of
 //! the same run reads each value an earlier one accepted and calls no validator twice.
 
+use crate::{MessageText, Phrase};
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -80,7 +82,7 @@ where
 /// One validation problem and the lines core's default text holds for it.
 #[derive(Clone)]
 pub(crate) struct Report {
-    pub(crate) lines: Vec<String>,
+    pub(crate) lines: Vec<MessageText>,
     pub(crate) problem: InputProblem,
     received: Option<SuppliedValue>,
 }
@@ -182,7 +184,7 @@ pub(crate) struct Invocation<'a> {
     pub(crate) host: &'a Arc<Host>,
     /// Present for an invocation by name, which names every option by its declared name, with
     /// each input whose value no token spells and the issue that says what it takes.
-    pub(crate) named: Option<&'a [(InputIdentity, String)]>,
+    pub(crate) named: Option<&'a [(InputIdentity, MessageText)]>,
     pub(crate) passthrough: &'a [String],
     /// The declarations this pass validates, when it validates only some of them.
     pub(crate) only: Option<&'a [InputIdentity]>,
@@ -197,7 +199,7 @@ pub(crate) struct Invocation<'a> {
 /// What one pass produced: every value it accepted, the configuration fills it dropped with the
 /// debug line that names each, the standalone stdin, and the problems aggregated into one failure.
 pub(crate) struct Validation {
-    pub(crate) dropped: Vec<(String, messages::FillLog)>,
+    pub(crate) dropped: Vec<(String, (Phrase, crate::LogFields))>,
     pub(crate) stdin: Option<Content>,
     pub(crate) failure: Option<InputError>,
     pub(crate) received: Option<ReceivedInputs>,
@@ -324,10 +326,10 @@ fn grammar_issue(decl: &OptionDecl) -> Issue {
 
 /// How a diagnostic names an input: by kind and by the spelling that reaches it, with the source
 /// of a value an input source filled in parentheses.
-fn supplied_name(input: Declared<'_>, spelling: &str, origin: Option<&str>) -> String {
-    match (input, origin) {
-        (Declared::Argument(_), _) => messages::argument_subject(spelling),
-        (Declared::Option(_), origin) => messages::option_subject(spelling, origin),
+fn supplied_name(input: Declared<'_>, spelling: &str, origin: Option<&str>) -> super::InputSubject {
+    match input {
+        Declared::Argument(_) => super::InputSubject::new(InputKind::Argument, spelling, None),
+        Declared::Option(_) => super::InputSubject::new(InputKind::Option, spelling, origin),
     }
 }
 
@@ -337,14 +339,14 @@ fn missing_message(
     spelling: &str,
     collected: bool,
     origin: Option<&str>,
-) -> String {
+) -> Phrase {
     let conditional = input.presence() == Presence::NonInteractive;
     match input {
         Declared::Argument(_) => messages::required_argument(spelling, collected, conditional),
         Declared::Option(_) => messages::required_option(
             &supplied_name(input, spelling, origin),
             conditional,
-            &messages::OptionFix::Value {
+            &super::OptionFix::Value {
                 collected,
                 arity: input.arity(),
             },
@@ -380,7 +382,7 @@ struct Pass<'i, 'a> {
     supplied: SuppliedInputs,
     values: Vec<(InputIdentity, RawValue)>,
     reports: Vec<(InputIdentity, Report)>,
-    dropped: Vec<(String, messages::FillLog)>,
+    dropped: Vec<(String, (Phrase, crate::LogFields))>,
 }
 
 impl Pass<'_, '_> {
@@ -458,14 +460,14 @@ impl Pass<'_, '_> {
     }
 
     /// One missing input, unless a skipped configuration source would have been asked to fill it.
-    fn omit(&mut self, entry: Scoped<'_>, spelling: String, line: String) {
+    fn omit(&mut self, entry: Scoped<'_>, spelling: String, line: impl Into<MessageText>) {
         if self.invocation.sources.unanswered(entry.input) {
             return;
         }
         self.reports.push((
             entry.identity(),
             Report {
-                lines: vec![line],
+                lines: line.into().into_lines(),
                 problem: InputProblem::Missing {
                     input: entry.identity(),
                     spelling,
@@ -476,7 +478,13 @@ impl Pass<'_, '_> {
     }
 
     /// One rejected input, whatever rejected it.
-    fn reject(&mut self, entry: Scoped<'_>, issues: Vec<Issue>, subject: &str, raw: &Raw<'_>) {
+    fn reject(
+        &mut self,
+        entry: Scoped<'_>,
+        issues: Vec<Issue>,
+        subject: &super::InputSubject,
+        raw: &Raw<'_>,
+    ) {
         let spelling = self.spelling(entry.input);
         self.reports.push((
             entry.identity(),
@@ -514,11 +522,17 @@ impl Pass<'_, '_> {
         }
         let first = issues.first();
         let path = first.and_then(issue_path);
-        let message = first.map_or("", |issue| issue.message.as_str());
-        self.dropped.push((
-            option.name.clone(),
-            messages::ignored_fill(spelling, path.as_deref(), origin, message),
-        ));
+        let fields = crate::LogFields::new();
+        let fields = match first.and_then(Issue::phrase) {
+            Some(phrase) => fields.phrase("issue", phrase),
+            None => fields.field("issue", first.map_or("", |issue| issue.message.as_str())),
+        };
+        let fields = fields.field("label", origin).field("option", spelling);
+        let line = match path {
+            Some(path) => (messages::IGNORED_FILL_AT, fields.field("position", path)),
+            None => (messages::IGNORED_FILL, fields),
+        };
+        self.dropped.push((option.name.clone(), line));
         true
     }
 
@@ -678,7 +692,8 @@ impl Pass<'_, '_> {
                 issues,
                 missing: true,
             } => {
-                let line = messages(&supplied_name(input, &spelling, None), &issues).join("\n");
+                let line =
+                    MessageText::lines(messages(&supplied_name(input, &spelling, None), &issues));
                 self.omit(entry, spelling, line);
             }
             PreparedContent::Rejected { issues, .. } => {
@@ -847,7 +862,7 @@ pub(crate) fn validate_values(
                 stdin_report = Some(Report {
                     lines: issues
                         .iter()
-                        .map(|issue| messages::stdin_issue(&issue.message))
+                        .map(|issue| messages::stdin_issue(issue.text()).into())
                         .collect(),
                     problem: InputProblem::Missing {
                         input: InputIdentity {
@@ -901,12 +916,8 @@ pub(crate) fn validate_values(
     let (failure, received) = if found.is_empty() {
         (None, None)
     } else {
-        let message = found
-            .iter()
-            .flat_map(|report| &report.lines)
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join("\n");
+        let message =
+            MessageText::lines(found.iter().flat_map(|report| report.lines.iter().cloned()));
         let (problems, values): (Vec<_>, Vec<_>) = found
             .into_iter()
             .map(|report| (report.problem, report.received))

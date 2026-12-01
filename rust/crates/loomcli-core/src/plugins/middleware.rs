@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::commands::declaration::DeclaredResult;
 use crate::diagnostics::{DiagnosticParts, rules};
-use crate::failures::messages::{quoted, routed_subject};
+use crate::failures::wording::{quoted, routed_subject};
 use crate::failures::{Error, ExitCode, InternalError};
 use crate::host::Host;
 use crate::inputs::{Content, FromInputValue, InputValues};
@@ -15,7 +15,7 @@ use crate::output::{Log, Out, ResultTransform};
 use crate::signals::{Registration, RunSignal, ShutdownEvent};
 
 use super::messages;
-use super::plugin::plugin_sentence;
+use super::wording::plugin_sentence;
 
 /// How the rest of the chain settled, as `Next::run` reports it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -466,7 +466,9 @@ impl ViewSelection {
             && let Some((plugin, media_type)) = &self.media_type
         {
             return Err(selection_fault(
-                messages::media_type_on_result(plugin, media_type, path),
+                messages::media_type_on_result(plugin, media_type, path)
+                    .text()
+                    .to_owned(),
                 rules::MEDIA_TYPE_CORRECTION,
             ));
         }

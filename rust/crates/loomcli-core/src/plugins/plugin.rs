@@ -11,7 +11,7 @@ use std::sync::Arc;
 use crate::commands::AnyCommand;
 use crate::commands::declaration::{CommandDeclaration, OptionInput, option_extensions, raise};
 use crate::diagnostics::{DiagnosticParts, Finding, Literal, rules};
-use crate::failures::messages::{mid_sentence, quoted};
+use crate::failures::wording::{mid_sentence, quoted};
 use crate::failures::{DeclarationError, Failure, FailureEncoding, Translation};
 use crate::inputs::table::{self, InputSite, ScopeOption, check_option_config, check_option_name};
 use crate::inputs::{
@@ -24,6 +24,7 @@ use crate::style::ThemeMapping;
 use crate::support::{BoxFuture, IntoList};
 
 use super::extension::{ExtensionSubject, admit_descriptor, values_literal};
+use super::wording::plugin_sentence;
 use super::{
     AnyExtension, AttachedCommand, ConfigurationSource, EnvironmentAdditions, EnvironmentContext,
     FailureHookContext, Hints, IntoHints, MiddlewareContext, Next,
@@ -118,11 +119,6 @@ pub(crate) fn plugin_receiver(identity: &str) -> String {
     format!("Plugin::new({})", Literal::from(identity))
 }
 
-/// How a sentence opens when it names one plugin.
-pub(crate) fn plugin_sentence(identity: &str) -> String {
-    format!("Plugin {}", quoted(identity))
-}
-
 /// Where one of a plugin's own options was declared: its `option()` call on the plugin.
 pub(crate) fn plugin_option_site(identity: &str, name: &str, decl: &OptionDecl) -> InputSite {
     InputSite {
@@ -193,6 +189,7 @@ impl crate::__private::PluginState {
             views: Vec::new(),
             translators: Vec::new(),
             failure_encoders: Vec::new(),
+            phrasebooks: Default::default(),
             source: None,
             theme: None,
             commands: Vec::new(),
@@ -679,6 +676,49 @@ impl<O: Inputs> Plugin<O> {
         let mut plugin = self;
         plugin.inner.translators.extend(translations.into_list());
         plugin
+    }
+
+    /// Appends one phrasebook or a list of phrasebooks for a canonical language subtag.
+    /// The first installed phrasebook that supplies a sentence wins.
+    ///
+    /// # Panics
+    ///
+    /// A noncanonical key raises the `@loomcli/core/phrasebook-language` declaration fault.
+    #[track_caller]
+    pub fn phrasebooks(
+        mut self,
+        language: &str,
+        books: impl IntoList<crate::__private::InstalledPhrasebook>,
+    ) -> Self {
+        use crate::host::locale::{canonical_locale, is_language_shape};
+
+        let canonical = canonical_locale(language);
+        if !is_language_shape(language) || canonical.as_deref() != Some(language) {
+            let suggested = canonical
+                .as_deref()
+                .map(crate::host::locale::language)
+                .filter(|suggested| *suggested != language && is_language_shape(suggested));
+            let sentence =
+                super::messages::phrasebook_language(&self.inner.identity, language, suggested);
+            raise::<()>(Err(DeclarationError::new(
+                rules::PHRASEBOOK_LANGUAGE,
+                DiagnosticParts::new(sentence.text())
+                    .correction(super::messages::PHRASEBOOK_LANGUAGE_CORRECTION.text())
+                    .finding(
+                        Finding::new(
+                            format!("{}.phrasebooks", plugin_receiver(&self.inner.identity)),
+                            vec![language.into(), Literal::Opaque],
+                        )
+                        .mark("0"),
+                    ),
+            )));
+        }
+        self.inner
+            .phrasebooks
+            .entry(language.to_owned())
+            .or_default()
+            .extend(books.into_list());
+        self
     }
 
     /// Lists the plugin's failure encoders, one per media type.
