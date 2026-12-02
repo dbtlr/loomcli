@@ -15,7 +15,9 @@ use super::run::{
 use super::shells::{SHELLS, Shell, script_content, startup_line};
 use super::startup::{LinePlacement, LineRequest, StartupJudgement, judge_startup, place_line};
 use super::{Verb, messages};
-use crate::installation::{Installed, InstalledLine, PluginRecord, StartupLine, record_directory};
+use crate::installation::{
+    InstallRequest, Installed, InstalledLine, PluginRecord, StartupLine, record_directory,
+};
 
 /// What an update does to one recorded line, and whether the line stays as recorded with no write.
 struct LineStep {
@@ -84,15 +86,9 @@ fn plan_shell(run: &ChildRun, recorded: ShellRecord, script: PathBuf) -> Result<
     })
 }
 
-/// Rewrites the script and lines through the module, or fails as a refusal does.
-fn rewrite(
-    run: &ChildRun,
-    record: &Path,
-    planned: &Planned,
-    content: &str,
-) -> Result<Installed, Error> {
-    let shell = planned.recorded.shell;
-    let request = crate::installation::InstallRequest::new()
+/// What the module's install of one shell's update is asked to write, which its check reads too.
+fn update_request_of(planned: &Planned, content: &str) -> InstallRequest {
+    InstallRequest::new()
         .directory_mode(DIRECTORY_MODE)
         .files([script_file(&planned.script, content)])
         .lines(
@@ -108,11 +104,42 @@ fn rewrite(
                 .iter()
                 .flat_map(|step| &step.placement.release),
         )
-        .update(true);
+        .update(true)
+}
+
+/// Rewrites the script and lines through the module, or fails as a refusal does.
+fn rewrite(
+    run: &ChildRun,
+    record: &Path,
+    planned: &Planned,
+    content: &str,
+) -> Result<Installed, Error> {
+    let shell = planned.recorded.shell;
+    let request = update_request_of(planned, content);
     let outcome = PluginRecord::new(record, record_name(shell))
         .with_log(&run.log)
         .install(&request, &run.signal)?;
     installed_or_failure(run, outcome, shell, Verb::Update)
+}
+
+/// Whether a shell's script and lines are steady, so its update writes nothing.
+fn is_steady(run: &ChildRun, planned: &Planned) -> Result<bool, Error> {
+    let content = script_content(planned.recorded.shell, &run.name);
+    let state = script_state(&planned.recorded, &planned.script, &content)?;
+    Ok(state == ScriptState::Steady && planned.steps.iter().all(|step| step.steady))
+}
+
+/// The module's reads and checks of every shell an update rewrites, before it rewrites any.
+fn check_plans(run: &ChildRun, record: &Path, planned: &[Planned]) -> Result<(), Error> {
+    for entry in planned {
+        if is_steady(run, entry)? {
+            continue;
+        }
+        let content = script_content(entry.recorded.shell, &run.name);
+        PluginRecord::new(record, record_name(entry.recorded.shell))
+            .check_install(&update_request_of(entry, &content))?;
+    }
+    Ok(())
 }
 
 /// Rewrites one shell's script and lines, or states them unchanged, then states each change.
@@ -124,7 +151,7 @@ async fn update_shell(run: &ChildRun, record: &Path, planned: &Planned) -> Resul
     } = planned;
     let content = script_content(recorded.shell, &run.name);
     let state = script_state(recorded, script, &content)?;
-    if state == ScriptState::Steady && steps.iter().all(|step| step.steady) {
+    if is_steady(run, planned)? {
         return run.info(&messages::script_unchanged(script)).await;
     }
     let outcome = rewrite(run, record, planned, &content)?;
@@ -166,7 +193,8 @@ fn recorded_shells(run: &ChildRun, record: &Path) -> Result<Vec<(ShellRecord, Pa
 
 /// `update`: the platform, the record's directory, every shell's plugin's file, every recorded
 /// script, and every recorded startup file, each checked for every shell before any is written,
-/// then each shell rewritten and its changes stated.
+/// and the module's reads and checks of every shell it rewrites, before any is written, then each
+/// shell rewritten and its changes stated.
 pub(super) async fn update_shells(run: &ChildRun) -> Result<(), Error> {
     refuse_windows(run, None)?;
     let record = record_directory(&run.name, &run.host)?;
@@ -189,6 +217,7 @@ pub(super) async fn update_shells(run: &ChildRun) -> Result<(), Error> {
     for (recorded, script) in found {
         planned.push(plan_shell(run, recorded, script)?);
     }
+    check_plans(run, &record, &planned)?;
     for entry in &planned {
         update_shell(run, &record, entry).await?;
     }

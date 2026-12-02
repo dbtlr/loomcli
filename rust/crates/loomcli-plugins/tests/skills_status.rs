@@ -14,7 +14,7 @@ use loomcli_plugins::format::format;
 use loomcli_plugins::skills::{Skill, SkillFile, Skills, skills};
 use serde_json::{Value, json};
 use skills_support::{
-    App, Ran, Sandbox, Scenario, folder_of, record_path, run_application, sandbox,
+    App, Ran, Sandbox, Scenario, folder_of, record_path, run_application, sandbox, tree,
 };
 
 const INDEX: &str = "references/commands/index.md";
@@ -808,7 +808,9 @@ async fn a_format_one_upgrade_interrupted_by_permissions_keeps_ownership() {
             ),
         }
     );
-    assert_eq!(f.recorded()["folders"][0]["prior"], "path");
+    // The check fails the run before any write, so the record keeps its format 1 path as it was.
+    assert_eq!(f.recorded()["format"], 1);
+    assert_eq!(f.recorded()["folders"][0]["path"], json!(f.folder));
     assert_eq!(f.row(&[]).await, f.global_row("stale", &["SKILL.md"]));
     let updated = f.succeed(&["update"]).await;
     assert_eq!(
@@ -1149,4 +1151,153 @@ async fn global_children_name_the_settings_folder_they_cannot_search() {
         );
     }
     assert!(!f.record.exists());
+}
+
+/// A forced install where the second target's skills folder cannot take its folder: the check
+/// before any write names it, and the first target, which an operator's file holds, is untouched.
+#[tokio::test]
+async fn a_forced_install_names_the_agents_skill_folder_its_folder_cannot_take_and_replaces_no_target()
+ {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let f = Fixture::new();
+    let claude_folder = f.folder.clone();
+    fs::create_dir_all(&claude_folder).unwrap();
+    fs::write(claude_folder.join("NOTES.md"), "Written by the operator.\n").unwrap();
+    let agents_folder = folder_of(&f.sandbox, "agents", "notes");
+    let agents_skills = agents_folder.parent().unwrap().to_owned();
+    fs::create_dir_all(&agents_skills).unwrap();
+    let before = (tree(&f.sandbox.home), tree(&f.sandbox.state));
+    fs::set_permissions(&agents_skills, fs::Permissions::from_mode(0o555)).unwrap();
+    let ran = f.run(&["install", "--force"]).await;
+    fs::set_permissions(&agents_skills, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        ran,
+        Ran {
+            status: 1,
+            stdout: String::new(),
+            stderr: format!(
+                "Cannot write {} because you do not have permission to write or search there. Make the location writable and searchable, then run the command again.\n",
+                agents_folder.display(),
+            ),
+        }
+    );
+    assert_eq!((tree(&f.sandbox.home), tree(&f.sandbox.state)), before);
+}
+
+/// An update where an installed folder cannot be emptied: the check names it before any write.
+#[tokio::test]
+async fn update_and_install_name_an_installed_folder_they_cannot_empty_and_change_no_target() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let f = Fixture::new();
+    f.succeed(&["install"]).await;
+    fs::write(f.folder.join("mine.md"), "Written by the operator.\n").unwrap();
+    let newer = version("A new description.", &[]);
+    let before = (tree(&f.sandbox.home), tree(&f.sandbox.state));
+    fs::set_permissions(&f.folder, fs::Permissions::from_mode(0o555)).unwrap();
+    let ran = [
+        f.run_with(&newer, &["update"]).await,
+        f.run_with(&newer, &["install"]).await,
+        f.run_with(&newer, &["install", "--force"]).await,
+    ];
+    fs::set_permissions(&f.folder, fs::Permissions::from_mode(0o755)).unwrap();
+    for ran in ran {
+        assert_eq!(
+            ran,
+            Ran {
+                status: 1,
+                stdout: String::new(),
+                stderr: format!(
+                    "Cannot write {} because you do not have permission to write or search there. Make the location writable and searchable, then run the command again.\n",
+                    f.folder.display(),
+                ),
+            }
+        );
+    }
+    assert_eq!((tree(&f.sandbox.home), tree(&f.sandbox.state)), before);
+}
+
+/// A forced install where a file holds the place of the Agents skills folder or the Agents home:
+/// the check before any write names the folder it cannot reach, and no target changes.
+#[tokio::test]
+async fn a_forced_install_where_a_file_holds_the_place_of_an_agents_folder_names_it_and_replaces_no_target()
+ {
+    for blocked_at in [".agents/skills", ".agents"] {
+        let f = Fixture::new();
+        fs::create_dir_all(&f.folder).unwrap();
+        fs::write(f.folder.join("NOTES.md"), "Written by the operator.\n").unwrap();
+        let blocker = f.sandbox.home.join(blocked_at);
+        fs::create_dir_all(blocker.parent().unwrap()).unwrap();
+        fs::write(&blocker, "").unwrap();
+        let before = (tree(&f.sandbox.home), tree(&f.sandbox.state));
+        let ran = f.run(&["install", "--force"]).await;
+        assert_eq!(
+            ran,
+            Ran {
+                status: 1,
+                stdout: String::new(),
+                stderr: format!(
+                    "Cannot reach {} because a file sits where one of its folders is needed. Remove or rename that file, then run the command again.\n",
+                    folder_of(&f.sandbox, "agents", "notes").display(),
+                ),
+            },
+            "{blocked_at}"
+        );
+        assert_eq!(
+            (tree(&f.sandbox.home), tree(&f.sandbox.state)),
+            before,
+            "{blocked_at}"
+        );
+    }
+}
+
+/// An update where a subfolder of the installed folder may be written but not searched: the check
+/// names it before any write, and neither target changes.
+#[tokio::test]
+async fn update_names_a_subfolder_it_may_write_but_not_search_and_changes_neither_target() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let f = Fixture::new();
+    f.succeed(&["install"]).await;
+    let assets = f.folder.join("assets");
+    fs::create_dir(&assets).unwrap();
+    fs::write(assets.join("guide.md"), "Written by the operator.\n").unwrap();
+    let before = (tree(&f.sandbox.home), tree(&f.sandbox.state));
+    fs::set_permissions(&assets, fs::Permissions::from_mode(0o644)).unwrap();
+    let ran = f
+        .run_with(&version("A new description.", &[]), &["update"])
+        .await;
+    fs::set_permissions(&assets, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        ran,
+        Ran {
+            status: 1,
+            stdout: String::new(),
+            stderr: format!(
+                "Cannot write {} because you do not have permission to write or search there. Make the location writable and searchable, then run the command again.\n",
+                assets.display(),
+            ),
+        }
+    );
+    assert_eq!((tree(&f.sandbox.home), tree(&f.sandbox.state)), before);
+}
+
+/// An update of skills that are installed and unchanged skips the check, which would fail on a
+/// skills folder that cannot take a write.
+#[tokio::test]
+async fn update_of_unchanged_skills_checks_nothing_though_the_skills_folder_cannot_take_a_write() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let f = Fixture::new();
+    f.succeed(&["install"]).await;
+    let skills_folder = f.folder.parent().unwrap().to_owned();
+    fs::set_permissions(&skills_folder, fs::Permissions::from_mode(0o555)).unwrap();
+    let ran = f.run(&["update"]).await;
+    fs::set_permissions(&skills_folder, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(ran.status, 0, "{}", ran.stderr);
 }

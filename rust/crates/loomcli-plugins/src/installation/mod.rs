@@ -142,7 +142,7 @@ mod files;
 mod folders;
 mod lines;
 pub(crate) mod messages;
-#[cfg(feature = "service")]
+#[cfg(any(feature = "service", feature = "completion", feature = "skills"))]
 mod preflight;
 mod reach;
 mod record;

@@ -228,6 +228,30 @@ async fn report_install(
     Ok(())
 }
 
+/// What the module's install of one target is asked to write, which its check reads too.
+fn install_request_of(facts: &InstallRequestFacts, entry: &Wanted) -> InstallRequest {
+    InstallRequest::new()
+        .folders(entry.wanted.iter().map(|named| named.folder.clone()))
+        .force(facts.force)
+}
+
+/// The module's reads and checks of every target an install writes, before it writes any, so a
+/// target it cannot reach or write fails the run with no target changed.
+fn check_targets(
+    record: &Path,
+    facts: &InstallRequestFacts,
+    chosen: &[Wanted],
+) -> Result<(), Error> {
+    for entry in chosen {
+        if is_unchanged(entry)? {
+            continue;
+        }
+        PluginRecord::new(record, record_name(entry.recorded.place.target))
+            .check_install(&install_request_of(facts, entry))?;
+    }
+    Ok(())
+}
+
 /// Writes the skills of one target through the module, or states that they are unchanged.
 async fn write_target(
     run: &ChildRun<'_>,
@@ -252,9 +276,7 @@ async fn write_target(
             modified.insert(folder.path.as_path());
         }
     }
-    let request = InstallRequest::new()
-        .folders(entry.wanted.iter().map(|named| named.folder.clone()))
-        .force(facts.force);
+    let request = install_request_of(facts, entry);
     let file =
         PluginRecord::new(record, record_name(entry.recorded.place.target)).with_log(run.log);
     match file.install(&request, run.signal)? {
@@ -315,7 +337,8 @@ async fn refuse_unrecorded(
 }
 
 /// `install` and `update` at global scope: the checks, the loaders, the record, and every refusal
-/// before any write, then each target written or stated unchanged. `update` acts only on the
+/// before any write, and the module's reads and checks of every target it writes, before any
+/// write, then each target written or stated unchanged. `update` acts only on the
 /// targets whose plugin's file lists a folder.
 pub(super) async fn install_global(
     run: &ChildRun<'_>,
@@ -328,6 +351,7 @@ pub(super) async fn install_global(
         return run.out.success(&messages::none_to_update(run.name)).await;
     }
     refuse_unrecorded(run, facts, &chosen).await?;
+    check_targets(&record, facts, &chosen)?;
     for entry in &chosen {
         write_target(run, &record, facts, entry).await?;
     }
