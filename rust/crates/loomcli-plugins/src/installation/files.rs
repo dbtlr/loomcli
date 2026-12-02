@@ -19,7 +19,7 @@ use super::lines::{
     InstalledLine, LineAction, LineListing, StartupLinesOutcome, held_line, outcome_of, plan_lines,
     recovered_line, unlisted_actions,
 };
-#[cfg(feature = "service")]
+#[cfg(any(feature = "service", feature = "completion", feature = "skills"))]
 use super::preflight;
 use super::reach::write_failure;
 use super::record::{
@@ -727,7 +727,7 @@ impl PluginRecord {
     /// # Errors
     ///
     /// A failure to read a path or to write or empty a folder that the install would change.
-    #[cfg(feature = "service")]
+    #[cfg(any(feature = "service", feature = "completion", feature = "skills"))]
     pub(crate) fn check_install(&self, request: &InstallRequest) -> Result<(), InstallationError> {
         let path = self.path();
         let committed = match read_reachable_using(&path, preflight::exists)? {
@@ -1065,7 +1065,7 @@ fn read_targets(
     })
 }
 
-#[cfg(feature = "service")]
+#[cfg(any(feature = "service", feature = "completion", feature = "skills"))]
 fn check_install_writes(
     path: &Path,
     request: &InstallRequest,

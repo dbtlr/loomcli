@@ -11,6 +11,7 @@
 mod completion_support;
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 
 use completion_support::install::{
     Sandbox, Scenario, assert_subset, bash_line, completion_run, digest, inode_of, lines, mode_of,
@@ -689,6 +690,52 @@ async fn fails_update_for_every_shell_when_one_shells_script_was_edited() {
         ]
     );
     assert_eq!(b.trees(), before);
+}
+
+#[tokio::test]
+async fn update_of_every_shell_names_the_script_a_folder_cannot_take_and_writes_none() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let b = Sandbox::new();
+    completion_run(&b, &["install", "bash"]).await;
+    completion_run(&b, &["install", "fish"]).await;
+    fs::remove_file(b.script("bash")).unwrap();
+    fs::remove_file(b.script("fish")).unwrap();
+    let before = (tree(&b.config), b.trees());
+    let folder = b.script("fish").parent().unwrap().to_owned();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+    let result = completion_run(&b, &["update"]).await;
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(result.status, 1);
+    assert_eq!(result.stdout, "");
+    assert_eq!(
+        result.stderr,
+        format!(
+            "Cannot write {} because you do not have permission to write or search there. Make the location writable and searchable, then run the command again.\n",
+            b.script("fish").display()
+        )
+    );
+    assert_eq!((tree(&b.config), b.trees()), before);
+}
+
+#[tokio::test]
+async fn update_of_a_steady_shell_checks_and_writes_nothing_though_its_record_folder_cannot_take_a_write()
+ {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let b = Sandbox::new();
+    completion_run(&b, &["install", "bash"]).await;
+    let folder = b.record_path("bash").parent().unwrap().to_owned();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+    let result = completion_run(&b, &["update"]).await;
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(result.status, 0, "{}", result.stderr);
+    assert_eq!(
+        lines(&result.stderr),
+        [format!("{} is unchanged.", b.script("bash").display())]
+    );
 }
 
 #[tokio::test]
