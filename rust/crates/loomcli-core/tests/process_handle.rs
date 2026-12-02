@@ -173,6 +173,40 @@ fn a_home_that_is_unset_empty_or_relative_gives_the_user_database_home() {
     }
 }
 
+/// The home the system reports for the test's own user, from a tool outside the code under test.
+fn system_reported_home() -> Option<PathBuf> {
+    let output = |program: &str, args: &[&str]| {
+        std::process::Command::new(program)
+            .args(args)
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    };
+    let uid = output("id", &["-u"])?;
+    if let Some(entry) = output("getent", &["passwd", &uid]) {
+        return entry.split(':').nth(5).map(PathBuf::from);
+    }
+    let name = output("id", &["-un"])?;
+    let record = output(
+        "dscl",
+        &[".", "-read", &format!("/Users/{name}"), "NFSHomeDirectory"],
+    )?;
+    record
+        .strip_prefix("NFSHomeDirectory:")
+        .map(|home| PathBuf::from(home.trim()))
+}
+
+#[cfg(unix)]
+#[test]
+fn the_user_database_home_is_the_home_the_system_reports_for_the_user() {
+    let expected = system_reported_home()
+        .filter(|home| home.is_absolute())
+        .expect("getent (Linux) or dscl (macOS) reports an absolute home for the test's user");
+    let handle = process_handle(ProcessFields::new().env(Env::new()));
+    assert_eq!(handle.home(), expected);
+}
+
 #[test]
 fn a_tmpdir_that_is_unset_empty_or_relative_gives_tmp_whatever_tmp_and_temp_hold() {
     for tmpdir in [None, Some(""), Some("scratch")] {

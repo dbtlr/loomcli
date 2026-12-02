@@ -368,26 +368,19 @@ fn zone_of(tz: Option<String>) -> String {
     }
 }
 
-/// The home `/etc/passwd` lists for the process's user when it is absolute, else empty.
+/// The home the system's user database lists for the process's user when it is absolute, else empty.
+/// The lookup goes through the C library, so it reaches every database the name service does.
 fn database_home() -> PathBuf {
-    let Some(uid) = process_uid() else {
-        return PathBuf::new();
-    };
-    let Ok(passwd) = std::fs::read_to_string("/etc/passwd") else {
-        return PathBuf::new();
-    };
-    passwd_home(&passwd, uid).unwrap_or_default()
-}
-
-/// The absolute home a `passwd` file lists for `uid`.
-fn passwd_home(passwd: &str, uid: u32) -> Option<PathBuf> {
-    let uid = uid.to_string();
-    passwd
-        .lines()
-        .map(|line| line.split(':').collect::<Vec<_>>())
-        .find(|fields| fields.get(2) == Some(&uid.as_str()))
-        .and_then(|fields| fields.get(5).map(PathBuf::from))
-        .filter(|home| home.is_absolute())
+    #[cfg(unix)]
+    {
+        if let Some(uid) = process_uid()
+            && let Ok(Some(user)) = nix::unistd::User::from_uid(nix::unistd::Uid::from_raw(uid))
+            && user.dir.is_absolute()
+        {
+            return user.dir;
+        }
+    }
+    PathBuf::new()
 }
 
 /// The reader the real handle supplies: one UTF-8 file whose path lies under the working directory
@@ -1376,15 +1369,6 @@ mod tests {
         assert_eq!(&buffer[..first], b"abc");
         let second = stdin.read(&mut buffer).await.unwrap_or_default();
         assert_eq!(&buffer[..second], b"d");
-    }
-
-    #[test]
-    fn the_passwd_home_is_the_absolute_home_listed_for_the_uid() {
-        let passwd = "root:x:0:0:root:/root:/bin/sh\nme:x:1000:1000::/home/me:/bin/sh\nodd:x:7:7::relative:/bin/sh\n";
-        assert_eq!(passwd_home(passwd, 1000), Some(PathBuf::from("/home/me")));
-        assert_eq!(passwd_home(passwd, 0), Some(PathBuf::from("/root")));
-        assert_eq!(passwd_home(passwd, 7), None);
-        assert_eq!(passwd_home(passwd, 42), None);
     }
 
     #[test]

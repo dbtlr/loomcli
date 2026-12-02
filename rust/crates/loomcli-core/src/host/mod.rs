@@ -907,10 +907,11 @@ impl ProcessFields {
 /// reads `std::env`, the real streams, and the real signals.
 ///
 /// Each fact it was not given reads the process when it is asked for, so one handle reused across
-/// runs reads current facts. `home` is the environment's absolute `HOME`, else the home
-/// `/etc/passwd` lists for the process's user, else empty; `tmpdir` is the environment's absolute
-/// `TMPDIR`, else `/tmp`. Every handle shares the real process's one signal source, starts real
-/// children, and publishes environment additions only when it was given neither `env` nor `cwd`.
+/// runs reads current facts. `home` is the environment's absolute `HOME`, else the absolute home
+/// the system's user database lists for the process's user, else empty; `tmpdir` is the
+/// environment's absolute `TMPDIR`, else `/tmp`. Every handle shares the real process's one
+/// signal source, starts real children, and publishes environment additions only when it was
+/// given neither `env` nor `cwd`.
 #[must_use]
 pub fn process_handle(fields: ProcessFields) -> Arc<dyn ProcessHandle> {
     real::process_handle(fields)
