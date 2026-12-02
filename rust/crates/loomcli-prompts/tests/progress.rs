@@ -330,6 +330,59 @@ async fn the_styles_spinner_draws_and_a_calls_own_spinner_wins_for_its_line() {
 }
 
 #[tokio::test]
+async fn a_configuration_sources_line_draws_the_styles_spinner_and_ends_before_the_action() {
+    const KEY: loomcli_core::Extension<loomcli_core::OptionTarget, String> =
+        loomcli_core::Extension::new("@fixture/slow/key");
+    let source = Plugin::new("@fixture/slow")
+        .extensions([loomcli_core::AnyExtension::from(KEY)])
+        .source(loomcli_core::ConfigurationSource::new(
+            &KEY,
+            |context: loomcli_core::SourceContext<loomcli_core::NoInputs>| async move {
+                let fetching = progress(&context, ProgressSettings::new("Fetching settings"));
+                fetching.end().await?;
+                let mut answers = std::collections::BTreeMap::new();
+                for request in &context.requests {
+                    answers.insert(
+                        request.name().to_owned(),
+                        loomcli_core::SourceAnswer::new(
+                            loomcli_core::SourceValue::String("remote".to_owned()),
+                            "remote settings",
+                        ),
+                    );
+                }
+                Ok::<_, Error>(answers)
+            },
+        ));
+    let mock = mock_for(true, &[], vec![]);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let app: App = Application::new("progress")
+        .overrides([noting(Arc::clone(&seen))])
+        .plugins([
+            progress_style(ProgressStyleSettings::new().spinner(Spinner::new(["⠋", "⠙"], 60_000))),
+            source,
+        ])
+        .option(
+            "name",
+            loomcli_core::Opt::string().extend([KEY.value("name".to_owned())]),
+        )
+        .action(|ctx: Context| async move { ctx.out.info("action ran").await });
+    assert_eq!(run_on(app, &mock, None).await, 0);
+    assert_eq!(
+        seen.lock().unwrap().first().map(|line| line.frame.clone()),
+        Some("⠋".to_owned())
+    );
+    let rows = replay(&mock.transcript(), 60, false).lines;
+    let ended = rows
+        .iter()
+        .position(|row| timed(row, "✔ Fetching settings · "));
+    let action = rows.iter().position(|row| row.contains("action ran"));
+    assert!(
+        matches!((ended, action), (Some(ended), Some(action)) if ended < action),
+        "{rows:?}"
+    );
+}
+
+#[tokio::test]
 async fn without_the_style_plugin_a_line_draws_the_default_circle_halves() {
     assert_eq!(
         styled(false).await,
