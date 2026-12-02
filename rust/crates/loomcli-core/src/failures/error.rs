@@ -2,6 +2,7 @@
 
 use std::backtrace::{Backtrace, BacktraceStatus};
 use std::fmt;
+use std::sync::Arc;
 
 use super::{DeclarationError, Failure};
 
@@ -24,6 +25,9 @@ enum Repr {
     /// A declaration fault, kept as its own type so a graph build hands a hook's fault back whole.
     Declaration(Box<DeclarationError>),
     Foreign(Foreign),
+    /// A handle on one error that several holders read: the runs that share a persistent build's
+    /// failure, and the cause a translator keeps. Every read reads the shared error.
+    Shared(Arc<Error>),
 }
 
 /// A foreign error and what core learned about it where it was converted.
@@ -89,6 +93,7 @@ impl Error {
             Repr::Failure(failure) => Some(failure.as_ref()),
             Repr::Declaration(fault) => Some(fault.as_ref()),
             Repr::Foreign(_) => None,
+            Repr::Shared(shared) => shared.failure(),
         }
     }
 
@@ -98,6 +103,7 @@ impl Error {
         match &self.repr {
             Repr::Failure(_) | Repr::Declaration(_) => None,
             Repr::Foreign(foreign) => Some(foreign.error.as_ref()),
+            Repr::Shared(shared) => shared.foreign(),
         }
     }
 
@@ -114,6 +120,7 @@ impl Error {
         match &self.repr {
             Repr::Failure(_) | Repr::Declaration(_) => None,
             Repr::Foreign(foreign) => foreign.backtrace.as_ref(),
+            Repr::Shared(shared) => shared.backtrace(),
         }
     }
 
@@ -122,6 +129,7 @@ impl Error {
         match &self.repr {
             Repr::Failure(_) | Repr::Declaration(_) => None,
             Repr::Foreign(foreign) => foreign.type_name,
+            Repr::Shared(shared) => shared.foreign_type_name(),
         }
     }
 
@@ -147,15 +155,36 @@ impl Error {
 
     /// Whether this is the error a destination's failed write handed out.
     pub(crate) fn is_destination_write(&self) -> bool {
-        matches!(&self.repr, Repr::Foreign(foreign) if foreign.written)
+        match &self.repr {
+            Repr::Foreign(foreign) => foreign.written,
+            Repr::Shared(shared) => shared.is_destination_write(),
+            Repr::Failure(_) | Repr::Declaration(_) => false,
+        }
     }
 
-    /// The failure this error is, boxed, or the error itself when it is foreign.
-    pub(crate) fn into_failure(self) -> Result<Box<dyn Failure>, Error> {
+    /// This error as the one shared error behind it: the shared error itself when it is already a
+    /// handle, else this error moved behind a new `Arc`. Reads through a handle on the result
+    /// match reads on this error.
+    pub(crate) fn into_shared(self) -> Arc<Error> {
         match self.repr {
-            Repr::Failure(failure) => Ok(failure),
-            Repr::Declaration(fault) => Ok(fault),
-            Repr::Foreign(_) => Err(self),
+            Repr::Shared(shared) => shared,
+            repr => Arc::new(Error { repr }),
+        }
+    }
+
+    /// A handle on a shared error, which reads as that error.
+    pub(crate) fn shared(shared: Arc<Error>) -> Self {
+        Self {
+            repr: Repr::Shared(shared),
+        }
+    }
+
+    /// Another handle on the shared error this error is a handle on, or `None` when this error is
+    /// not shared.
+    pub(crate) fn handle(&self) -> Option<Error> {
+        match &self.repr {
+            Repr::Shared(shared) => Some(Self::shared(Arc::clone(shared))),
+            Repr::Failure(_) | Repr::Declaration(_) | Repr::Foreign(_) => None,
         }
     }
 
@@ -165,45 +194,6 @@ impl Error {
         match self.repr {
             Repr::Declaration(fault) => Ok(*fault),
             repr => Err(Error { repr }),
-        }
-    }
-
-    /// Hands a foreign error of type `E` to `answer` by value, which returns the error to report
-    /// in its place or hands the foreign error back. Any other error, and a foreign error handed
-    /// back, comes back as `Err` unchanged, its type name and backtrace kept.
-    pub(crate) fn answer_foreign<E>(
-        self,
-        answer: impl FnOnce(E) -> Result<Error, E>,
-    ) -> Result<Error, Error>
-    where
-        E: std::error::Error + Send + Sync + 'static,
-    {
-        let Repr::Foreign(foreign) = self.repr else {
-            return Err(self);
-        };
-        let Foreign {
-            error,
-            type_name,
-            backtrace,
-            written,
-        } = foreign;
-        match error.downcast::<E>() {
-            Ok(typed) => answer(*typed).map_err(|handed| Error {
-                repr: Repr::Foreign(Foreign {
-                    error: Box::new(handed),
-                    type_name,
-                    backtrace,
-                    written,
-                }),
-            }),
-            Err(error) => Err(Error {
-                repr: Repr::Foreign(Foreign {
-                    error,
-                    type_name,
-                    backtrace,
-                    written,
-                }),
-            }),
         }
     }
 }
@@ -230,6 +220,7 @@ impl fmt::Debug for Error {
             Repr::Failure(failure) => fmt::Debug::fmt(failure, formatter),
             Repr::Declaration(fault) => fmt::Debug::fmt(fault, formatter),
             Repr::Foreign(foreign) => fmt::Debug::fmt(&foreign.error, formatter),
+            Repr::Shared(shared) => fmt::Debug::fmt(shared, formatter),
         }
     }
 }

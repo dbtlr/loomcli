@@ -1,6 +1,6 @@
 //! The translator from a JSON parse error to jsonkit's failure class.
 
-use loomcli_core::{EX_DATAERR, Failure, FatalError, Translation, translate};
+use loomcli_core::{EX_DATAERR, Error, Failure, FatalError, Translation, translate};
 
 /// A document that is not valid JSON. The data was read, and its syntax is wrong, so it exits with
 /// `EX_DATAERR`. The translator sees only the parse error, so the sentence names no source and
@@ -13,9 +13,9 @@ pub struct InvalidJsonError {
 }
 
 impl InvalidJsonError {
-    /// The failure, keeping the parse error as its cause.
+    /// The failure, keeping the parse error, through the translator's handle on it, as its cause.
     #[must_use]
-    pub fn new(cause: serde_json::Error) -> Self {
+    pub fn new(cause: Error) -> Self {
         Self {
             base: FatalError::with_cause(
                 "The document is not valid JSON. Correct its syntax, or supply another document.",
@@ -29,5 +29,5 @@ impl InvalidJsonError {
 /// translation turns it into `InvalidJsonError` wherever it is raised.
 #[must_use]
 pub fn invalid_json() -> Translation {
-    translate(|error: serde_json::Error| Ok(InvalidJsonError::new(error)))
+    translate(|_: &serde_json::Error, cause| Some(InvalidJsonError::new(cause)))
 }

@@ -307,11 +307,8 @@ fn a_foreign_error_reports_as_the_foreign_throw_defect() {
 }
 
 fn parse_failure() -> Translation {
-    translate(|error: std::num::ParseIntError| {
-        Ok::<_, std::num::ParseIntError>(FatalError::with_cause(
-            "The count is not a number.",
-            error,
-        ))
+    translate(|_: &std::num::ParseIntError, cause| {
+        Some(FatalError::with_cause("The count is not a number.", cause))
     })
 }
 
@@ -343,14 +340,10 @@ fn a_translation_hands_back_any_other_error_unchanged() {
 }
 
 #[test]
-fn a_translator_that_hands_its_error_back_passes_it_on_and_the_first_failure_wins() {
-    let declining = translate(|error: std::num::ParseIntError| Err::<FatalError, _>(error));
-    let second = translate(|_: std::num::ParseIntError| {
-        Ok::<_, std::num::ParseIntError>(FatalError::new("Second."))
-    });
-    let third = translate(|_: std::num::ParseIntError| {
-        Ok::<_, std::num::ParseIntError>(FatalError::new("Third."))
-    });
+fn a_translator_that_answers_none_passes_the_error_on_and_the_first_failure_wins() {
+    let declining = translate(|_: &std::num::ParseIntError, _| None::<FatalError>);
+    let second = translate(|_: &std::num::ParseIntError, _| Some(FatalError::new("Second.")));
+    let third = translate(|_: &std::num::ParseIntError, _| Some(FatalError::new("Third.")));
     let error = Error::from("x".parse::<u8>().expect_err("an invalid digit"));
     let answered = translated(error, [&declining, &second, &third]);
     assert_eq!(
@@ -372,14 +365,84 @@ fn a_failure_is_never_offered_to_a_translator() {
     let offered = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let seen = Arc::clone(&offered);
     let watching = Translation {
-        translate: Arc::new(move |error| {
+        translate: Arc::new(move |_| {
             seen.store(true, std::sync::atomic::Ordering::SeqCst);
-            Err(error)
+            None
         }),
     };
     let kept = translated(Error::from(FatalError::new("Kept.")), [&watching]);
     assert!(!offered.load(std::sync::atomic::Ordering::SeqCst));
     assert!(kept.downcast_failure::<FatalError>().is_some());
+}
+
+#[test]
+fn a_shared_error_reads_as_the_error_it_shares() {
+    let failure = Error::shared(Error::from(FatalError::new("Down.")).into_shared());
+    assert_eq!(failure.failure().map(FailureFacts::message), Some("Down."));
+    assert!(failure.downcast_failure::<FatalError>().is_some());
+    assert!(failure.foreign().is_none());
+    assert!(!failure.is_destination_write());
+    let written =
+        Error::shared(Error::destination_write(std::io::Error::other("Disk full.")).into_shared());
+    assert!(written.failure().is_none());
+    assert!(written.is_destination_write());
+    assert_eq!(
+        written.foreign().map(ToString::to_string).as_deref(),
+        Some("Disk full.")
+    );
+    assert!(
+        written
+            .foreign()
+            .is_some_and(|foreign| foreign.is::<std::io::Error>())
+    );
+    assert_eq!(
+        written.foreign_type_name(),
+        Some(std::any::type_name::<std::io::Error>())
+    );
+}
+
+#[test]
+fn translated_shares_a_foreign_error_once_and_a_kept_handle_reads_the_original() {
+    let handles = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let watching = {
+        let handles = Arc::clone(&handles);
+        translate(move |_: &std::num::ParseIntError, cause| {
+            handles.lock().unwrap().push(cause);
+            None::<FatalError>
+        })
+    };
+    let error = Error::from("x".parse::<u8>().expect_err("an invalid digit"));
+    let answered = translated(error, [&watching, &parse_failure()]);
+    let cause = answered
+        .failure()
+        .and_then(FailureFacts::cause)
+        .expect("the kept handle");
+    let original = cause
+        .foreign()
+        .and_then(|foreign| foreign.downcast_ref::<std::num::ParseIntError>());
+    assert_eq!(
+        original.map(ToString::to_string).as_deref(),
+        Some("invalid digit found in string")
+    );
+    assert_eq!(
+        cause.foreign_type_name(),
+        Some(std::any::type_name::<std::num::ParseIntError>())
+    );
+    let first = handles.lock().unwrap().pop().expect("the first handle");
+    let kept = cause.handle().expect("a handle").into_shared();
+    assert!(Arc::ptr_eq(&first.into_shared(), &kept));
+}
+
+#[test]
+fn a_translator_that_drops_the_handle_leaves_its_failure_with_no_cause() {
+    let dropping = translate(|_: &std::num::ParseIntError, _| Some(FatalError::new("Dropped.")));
+    let error = Error::from("x".parse::<u8>().expect_err("an invalid digit"));
+    let answered = translated(error, [&dropping]);
+    assert_eq!(
+        answered.failure().map(FailureFacts::message),
+        Some("Dropped.")
+    );
+    assert!(answered.failure().and_then(FailureFacts::cause).is_none());
 }
 
 #[test]

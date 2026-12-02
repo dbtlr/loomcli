@@ -33,7 +33,7 @@ serde_json = { workspace = true }
 [dev-dependencies]
 loomcli-voice = { workspace = true }
 loomcli-testing = { path = "../loomcli-testing" }
-tokio = { workspace = true, features = ["macros", "rt", "time"] }
+tokio = { workspace = true, features = ["macros", "rt", "time", "test-util"] }
 tokio-util = { workspace = true }
 
 [target.'cfg(unix)'.dev-dependencies]

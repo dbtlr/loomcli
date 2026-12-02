@@ -569,7 +569,7 @@ let error: loomcli_core::Error = find(7).unwrap_err().into();
 assert!(error.downcast_failure::<NoteNotFoundError>().is_some());
 ```
 
-An error that is not a failure, such as an `std::io::Error` returned with `?`, is a defect: a distributed build prints `<app>: Something went wrong.` and exits 1, and a development build prints a Developer Diagnostic with the error chain. A translator turns a foreign error type into a failure wherever it is raised, so the action can use `?` freely:
+An error that is not a failure, such as an `std::io::Error` returned with `?`, is a defect: a distributed build prints `<app>: Something went wrong.` and exits 1, and a development build prints a Developer Diagnostic with the error chain. A translator turns a foreign error type into a failure wherever it is raised, so the action can use `?` freely. It borrows the error and receives a handle on it, which it keeps as its failure's cause, as `{ cause: error }` does in the reference, or ignores with `_`; it answers `None` to pass the error on:
 
 ```rust
 use loomcli_core::{Application, Context, EX_DATAERR, Failure, FatalError, translate};
@@ -584,9 +584,9 @@ struct InvalidJsonError {
 
 let app = Application::new("jq-lite")
     .description("Read JSON.")
-    .translators([translate(|error: serde_json::Error| {
-        Ok(InvalidJsonError {
-            base: FatalError::with_cause("The document is not valid JSON.", error),
+    .translators([translate(|_: &serde_json::Error, cause| {
+        Some(InvalidJsonError {
+            base: FatalError::with_cause("The document is not valid JSON.", cause),
         })
     })])
     .action(|context: Context| async move {

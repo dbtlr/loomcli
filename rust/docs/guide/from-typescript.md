@@ -40,7 +40,7 @@ The reference's documents under `docs/core`, `docs/plugins`, `docs/libs`, and `d
 | `view(identity, def)`, `override(key, view)` | `view(identity, View::new(…))` and `override_view(key, view)`. |
 | The application's `views` option | `Application::overrides([...])`. |
 | A failure class and its prototype chain | A struct with `#[derive(Failure)]` holding its parent class in a `#[failure(base)]` field. `failure.is::<F>()` and `downcast_ref::<F>()` walk the chain as `instanceof` does. |
-| A thrown foreign error and a translator | An `Err` of any `std::error::Error`, converted by `?`, and `translate(|e: E| Ok(MyFailure::new(e)))`, which matches that exact type. |
+| A thrown foreign error and a translator | An `Err` of any `std::error::Error`, converted by `?`, and `translate(|_: &E, cause| Some(MyFailure::new(cause)))`, which matches that exact type. The translator borrows the error, and `cause` is a handle on it that a failure keeps as `{ cause: error }` does; `None` passes the error on. |
 | `plugin(identity, definition)` | `Plugin::new(identity)` with one setter per capability; a factory function returns it ([ADR-0005](../decisions/0005-a-plugin-is-a-value-any-crate-exports.md)). |
 | `extension(identity, { schema, target })` | `Extension::new(identity)` or `Extension::collecting(identity)`, a constant typed by its target and its `Serialize + DeserializeOwned` value type, with `.check(fn)` for value rules. |
 | A middleware loaded lazily on activation | A function registered with `middleware(Activation, handler)`. Nothing loads; the activation still decides whether it joins the chain. |

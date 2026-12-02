@@ -780,21 +780,19 @@ impl UnavailableError {
 /// A translation of `SyntaxError` that records its call and answers from `from`.
 fn answering(calls: &Calls, from: &'static str) -> loomcli_core::Translation {
     let calls = Arc::clone(calls);
-    translate(move |_: SyntaxError| {
+    translate(move |_: &SyntaxError, _| {
         calls.lock().unwrap().push(format!("{from}:SyntaxError"));
-        Ok(UnavailableError::new(from))
+        Some(UnavailableError::new(from))
     })
 }
 
-/// A translation of `SyntaxError` that records its call and hands the error back.
+/// A translation of `SyntaxError` that records its call and passes the error on.
 fn passing(calls: &Calls, from: &'static str) -> loomcli_core::Translation {
     let calls = Arc::clone(calls);
-    translate(
-        move |error: SyntaxError| -> Result<UnavailableError, SyntaxError> {
-            calls.lock().unwrap().push(format!("{from}:pass"));
-            Err(error)
-        },
-    )
+    translate(move |_: &SyntaxError, _| -> Option<UnavailableError> {
+        calls.lock().unwrap().push(format!("{from}:pass"));
+        None
+    })
 }
 
 /// The fixture's application whose action fails with `fail`.
@@ -941,8 +939,8 @@ async fn a_translated_failure_carries_the_foreign_error_as_its_cause_only_when_g
     let caused = ending(
         translators()
             .plugins([reader])
-            .translators([translate(|error: SyntaxError| {
-                Ok(UnavailableError::caused("cause", error))
+            .translators([translate(|_: &SyntaxError, cause| {
+                Some(UnavailableError::caused("cause", cause))
             })]),
         foreign,
     );
@@ -955,9 +953,9 @@ async fn a_failure_a_hooks_error_and_a_views_error_are_never_offered() {
     let calls: Calls = Arc::default();
     let catch_all = || {
         let calls = Arc::clone(&calls);
-        translate(move |_: OtherError| {
+        translate(move |_: &OtherError, _| {
             calls.lock().unwrap().push("catch-all".to_owned());
-            Ok(UnavailableError::new("catch-all"))
+            Some(UnavailableError::new("catch-all"))
         })
     };
     let fatal = ending(
@@ -1083,15 +1081,56 @@ async fn a_destination_write_failure_the_action_lets_propagate_is_answered_by_it
         .plugins(Vec::<Plugin>::new())
         .translators([{
             let calls = Arc::clone(&calls);
-            translate(move |_: io::Error| {
+            translate(move |_: &io::Error, _| {
                 calls
                     .lock()
                     .unwrap()
                     .push("application:DiskError".to_owned());
-                Ok(UnavailableError::new("application"))
+                Some(UnavailableError::new("application"))
             })
         }])
         .action(|ctx: Context| async move { ctx.out.print("lost").await });
+    let mock = mock_process(MockFields::new().release(ReleaseFacts::new(Build::Distributed)));
+    let mut handle = Swapped::new(Arc::clone(&mock));
+    handle.stdout = Some(Scripted::refusing(
+        0,
+        io::ErrorKind::StorageFull,
+        Arc::default(),
+    ));
+    let code = application
+        .run(RunOptions::new().process(Arc::new(handle)))
+        .await;
+    assert_eq!(code.get(), 69);
+    assert_eq!(mock.stderr_text(), "Unavailable from application.\n");
+    assert_eq!(recorded(&calls), ["application:DiskError"]);
+}
+
+/// A persistent build that fails with the destination's own write error keeps the error's mark,
+/// so the run that owns the failed destination reports the translator's answer in its place.
+#[tokio::test]
+async fn a_destination_write_failure_a_persistent_opener_returns_keeps_its_mark() {
+    let calls: Calls = Arc::default();
+    let writer = loomcli_core::Provider::persistent(
+        "writer",
+        |ctx: loomcli_core::ProviderContext| async move {
+            ctx.out.print("lost").await?;
+            Ok("written".to_owned())
+        },
+    );
+    let application = translators()
+        .plugins(Vec::<Plugin>::new())
+        .translators([{
+            let calls = Arc::clone(&calls);
+            translate(move |_: &io::Error, _| {
+                calls
+                    .lock()
+                    .unwrap()
+                    .push("application:DiskError".to_owned());
+                Some(UnavailableError::new("application"))
+            })
+        }])
+        .uses([&writer])
+        .action(|_: Context| async { Ok(()) });
     let mock = mock_process(MockFields::new().release(ReleaseFacts::new(Build::Distributed)));
     let mut handle = Swapped::new(Arc::clone(&mock));
     handle.stdout = Some(Scripted::refusing(

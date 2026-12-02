@@ -11,18 +11,22 @@
 
 mod support;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use loomcli_core::__private::install_log_hook;
 use loomcli_core::{
-    Activation, Application, Command, Context, DeclarationError, EX_DATAERR, EX_SOFTWARE,
-    EX_TEMPFAIL, EX_UNAVAILABLE, Error, Failure, FatalError, LogDestination, LogEvent, LogLevel,
-    Opt, Persistent, Plugin, Provider, ProviderContext, Region, RegionCloser, RegionOptions,
-    RunOptions, State, translate,
+    Activation, Application, Build, Command, Context, DeclarationError, EX_DATAERR, EX_SOFTWARE,
+    EX_TEMPFAIL, EX_UNAVAILABLE, Error, Failure, FailureFacts, FailureHookContext, FailureView,
+    FatalError, InvocationOutcome, InvocationValues, InvokeOptions, LogDestination, LogEvent,
+    LogLevel, Opt, Persistent, Plugin, Provider, ProviderContext, Region, RegionCloser,
+    RegionOptions, ReleaseFacts, RunOptions, State, failure, override_view, translate,
 };
 use loomcli_testing::{MockFields, mock_process};
 use support::Ran;
 use support::faults::{panic_message, panic_rule};
+use tokio::time::{Instant, sleep, timeout};
 use tokio_util::sync::CancellationToken;
 
 type Lines = Arc<Mutex<Vec<String>>>;
@@ -41,7 +45,7 @@ fn read(lines: &Lines) -> Vec<String> {
 
 /// A failure the database raises, which exits 69.
 #[derive(Debug, Failure)]
-#[failure(exit_code = EX_UNAVAILABLE)]
+#[failure(code = "unavailable", exit_code = EX_UNAVAILABLE)]
 struct UnavailableError {
     #[failure(base)]
     base: FatalError,
@@ -682,8 +686,8 @@ async fn offers_a_failing_openers_foreign_error_to_the_translators() {
         Err::<String, Error>(RefusedError.into())
     });
     let app = Application::new("app")
-        .translators([translate(|_: RefusedError| {
-            Ok(BrokenError {
+        .translators([translate(|_: &RefusedError, _| {
+            Some(BrokenError {
                 base: FatalError::new("The provider module could not load."),
             })
         })])
@@ -1174,4 +1178,794 @@ async fn a_failed_persistent_value_is_built_again_in_the_next_run_that_needs_it(
         }));
     assert_eq!(run(&app, &["parent"]).await.status, 0);
     assert_eq!(read(&lines), ["child up", "failed completed"]);
+}
+
+// A persistent build in flight: every run that needs the value while it builds shares its ending.
+// Rust-only: the reference's promise gives this for free, and its tests cover only the two cases
+// above. Every test runs on tokio's paused clock, so each second it reads is exact.
+
+/// The seconds since `start`.
+fn at(start: Instant) -> u64 {
+    start.elapsed().as_secs()
+}
+
+/// The outcome's status word with its exit code, and a failure's code and message.
+fn summary(outcome: &InvocationOutcome) -> String {
+    match outcome {
+        InvocationOutcome::Completed { exit_code, .. } => format!("completed {}", exit_code.get()),
+        InvocationOutcome::Failed {
+            form, exit_code, ..
+        } => format!("failed {} {} {}", form.code, exit_code.get(), form.message),
+        InvocationOutcome::Cancelled { exit_code } => format!("cancelled {}", exit_code.get()),
+        _ => "unknown".to_owned(),
+    }
+}
+
+/// Invokes `child` after `delay` seconds, records how it settled and the second it did, and
+/// returns its outcome.
+async fn child_after(
+    ctx: &Context,
+    start: Instant,
+    delay: u64,
+    options: InvokeOptions,
+    lines: &Lines,
+) -> InvocationOutcome {
+    sleep(Duration::from_secs(delay)).await;
+    let outcome = ctx
+        .invoke(&["child"], InvocationValues::new(), options)
+        .await;
+    push(lines, format!("{} at {}", summary(&outcome), at(start)));
+    outcome
+}
+
+/// A persistent provider named `pool` whose opener counts its calls, logs a debug line, waits
+/// `wait` seconds, and answers what `answer` gives for its call number. Its close records itself.
+fn slow_pool(
+    calls: &Arc<AtomicUsize>,
+    lines: &Lines,
+    wait: u64,
+    answer: impl Fn(usize) -> Result<String, Error> + Send + Sync + 'static,
+) -> Provider<String, Persistent> {
+    let calls = Arc::clone(calls);
+    let answer = Arc::new(answer);
+    let closed = Arc::clone(lines);
+    Provider::persistent("pool", move |ctx: ProviderContext| {
+        let call = calls.fetch_add(1, Ordering::SeqCst) + 1;
+        ctx.log.debug("Opening the pool.", ());
+        let answer = Arc::clone(&answer);
+        async move {
+            sleep(Duration::from_secs(wait)).await;
+            answer(call)
+        }
+    })
+    .close(move |value: Arc<String>| {
+        push(&closed, format!("close {value}"));
+        async { Ok(()) }
+    })
+}
+
+fn pool_down() -> Error {
+    UnavailableError {
+        base: FatalError::new("The pool is down."),
+    }
+    .into()
+}
+
+/// A `child` Command that reads the pool and records the value and the second it read it.
+fn reading_child(pool: &Provider<String, Persistent>, lines: &Lines, start: Instant) -> Command {
+    Command::new("child").uses([pool]).action({
+        let (lines, pool) = (Arc::clone(lines), pool.clone());
+        move |ctx: Context| {
+            let (lines, pool) = (Arc::clone(&lines), pool.clone());
+            async move {
+                let value = ctx.provided(&pool)?;
+                push(&lines, format!("child read {value} at {}", at(start)));
+                Ok(())
+            }
+        }
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn three_runs_that_need_one_persistent_value_share_its_failed_build() {
+    let (lines, calls) = (journal(), Arc::new(AtomicUsize::new(0)));
+    let events: Arc<Mutex<Vec<LogEvent>>> = Arc::default();
+    let start = Instant::now();
+    let pool = slow_pool(&calls, &lines, 30, |_| Err(pool_down()));
+    let app = Application::new("app")
+        .global_option("verbose", Opt::count().short('v').verbose())
+        .command(
+            Command::new("child")
+                .uses([&pool])
+                .action(|_: Context| async { Ok(()) }),
+        )
+        .command(Command::new("parent").action({
+            let lines = Arc::clone(&lines);
+            move |ctx: Context| {
+                let lines = Arc::clone(&lines);
+                async move {
+                    let call = || child_after(&ctx, start, 0, InvokeOptions::new(), &lines);
+                    tokio::join!(call(), call(), call());
+                    Ok(())
+                }
+            }
+        }));
+    let app = collecting(app, &events);
+    let ran = run(&app, &["-v", "parent"]).await;
+    assert_eq!(ran.status, 0);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        read(&lines),
+        ["failed unavailable 69 The pool is down. at 30"; 3]
+    );
+    assert_eq!(
+        ran.stderr.matches("Opening the pool.").count(),
+        1,
+        "{}",
+        ran.stderr
+    );
+    let events = events.lock().unwrap();
+    let failures: Vec<&LogEvent> = events
+        .iter()
+        .filter(|event| event.failure.is_some())
+        .collect();
+    assert_eq!(failures.len(), 3);
+    let mut runs: Vec<&str> = failures.iter().map(|event| event.run.as_str()).collect();
+    runs.sort_unstable();
+    runs.dedup();
+    assert_eq!(runs.len(), 3);
+    for event in failures {
+        assert_eq!(event.path, ["child"]);
+        let form = event.failure.as_ref().unwrap();
+        assert_eq!(
+            (form.code.as_str(), form.message.as_str()),
+            ("unavailable", "The pool is down.")
+        );
+        assert!(form.hints.is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_that_arrives_after_a_shared_failure_builds_again() {
+    let (lines, calls) = (journal(), Arc::new(AtomicUsize::new(0)));
+    let start = Instant::now();
+    let pool = slow_pool(&calls, &lines, 30, |call| {
+        if call == 1 {
+            Err(pool_down())
+        } else {
+            Ok("pool".to_owned())
+        }
+    });
+    let app = Application::new("app")
+        .command(reading_child(&pool, &lines, start))
+        .command(Command::new("parent").action({
+            let lines = Arc::clone(&lines);
+            move |ctx: Context| {
+                let lines = Arc::clone(&lines);
+                async move {
+                    let call =
+                        |delay| child_after(&ctx, start, delay, InvokeOptions::new(), &lines);
+                    tokio::join!(call(0), call(0), call(31));
+                    push(&lines, "parent");
+                    Ok(())
+                }
+            }
+        }));
+    assert_eq!(run(&app, &["parent"]).await.status, 0);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        read(&lines),
+        [
+            "failed unavailable 69 The pool is down. at 30",
+            "failed unavailable 69 The pool is down. at 30",
+            "child read pool at 61",
+            "completed 0 at 61",
+            "parent",
+            "close pool",
+        ]
+    );
+}
+
+/// The middleware that records, for each `child` run, whether the error the rest of its chain
+/// settled with is the raw `io::Error`.
+fn raw_reader(lines: &Lines) -> Plugin {
+    let lines = Arc::clone(lines);
+    Plugin::new("test/raw").middleware(Activation::Always, move |ctx, next| {
+        let lines = Arc::clone(&lines);
+        async move {
+            let settled = next.run().await;
+            if ctx.command.path == ["child"] {
+                let raw = settled.as_ref().err().is_some_and(|error| {
+                    error
+                        .foreign()
+                        .and_then(|foreign| foreign.downcast_ref::<std::io::Error>())
+                        .is_some()
+                });
+                push(&lines, format!("middleware read raw {raw}"));
+            }
+            settled.map(|_| ())
+        }
+    })
+}
+
+fn refused_pool(calls: &Arc<AtomicUsize>, lines: &Lines) -> Provider<String, Persistent> {
+    slow_pool(calls, lines, 30, |_| {
+        Err(std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "refused").into())
+    })
+}
+
+/// A three-run application whose child needs the refused pool, with `translators`.
+fn sharing_refused(
+    pool: &Provider<String, Persistent>,
+    lines: &Lines,
+    outcomes: &Arc<Mutex<Vec<InvocationOutcome>>>,
+    start: Instant,
+    translators: Vec<loomcli_core::Translation>,
+) -> Application<loomcli_core::NoInputs, loomcli_core::NoResult, loomcli_core::Group> {
+    Application::new("app")
+        .plugins([raw_reader(lines)])
+        .translators(translators)
+        .command(
+            Command::new("child")
+                .uses([pool])
+                .action(|_: Context| async { Ok(()) }),
+        )
+        .command(Command::new("parent").action({
+            let (lines, outcomes) = (Arc::clone(lines), Arc::clone(outcomes));
+            move |ctx: Context| {
+                let (lines, outcomes) = (Arc::clone(&lines), Arc::clone(&outcomes));
+                async move {
+                    let call = || child_after(&ctx, start, 0, InvokeOptions::new(), &lines);
+                    let (a, b, c) = tokio::join!(call(), call(), call());
+                    outcomes.lock().unwrap().extend([a, b, c]);
+                    Ok(())
+                }
+            }
+        }))
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_run_translates_the_shared_foreign_error_in_its_own_settle() {
+    let (lines, calls) = (journal(), Arc::new(AtomicUsize::new(0)));
+    let translations = Arc::new(AtomicUsize::new(0));
+    let outcomes: Arc<Mutex<Vec<InvocationOutcome>>> = Arc::default();
+    let start = Instant::now();
+    let translator = {
+        let translations = Arc::clone(&translations);
+        translate(move |_: &std::io::Error, cause| {
+            translations.fetch_add(1, Ordering::SeqCst);
+            Some(UnavailableError {
+                base: FatalError::with_cause("The pool refused the connection.", cause),
+            })
+        })
+    };
+    let pool = refused_pool(&calls, &lines);
+    let app = sharing_refused(&pool, &lines, &outcomes, start, vec![translator]);
+    assert_eq!(run(&app, &["parent"]).await.status, 0);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(translations.load(Ordering::SeqCst), 3);
+    let lines = read(&lines);
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| *line == "middleware read raw true")
+            .count(),
+        3,
+        "{lines:?}"
+    );
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| *line == "failed unavailable 69 The pool refused the connection. at 30")
+            .count(),
+        3,
+        "{lines:?}"
+    );
+    for outcome in outcomes.lock().unwrap().iter() {
+        let InvocationOutcome::Failed { failure, .. } = outcome else {
+            panic!("not failed: {}", summary(outcome));
+        };
+        let original = failure
+            .failure()
+            .and_then(|failure| failure.cause())
+            .and_then(Error::foreign)
+            .and_then(|foreign| foreign.downcast_ref::<std::io::Error>());
+        assert_eq!(
+            original.map(std::io::Error::kind),
+            Some(std::io::ErrorKind::ConnectionRefused)
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_run_reports_an_untranslated_shared_foreign_error_as_a_defect() {
+    let (lines, calls) = (journal(), Arc::new(AtomicUsize::new(0)));
+    let outcomes: Arc<Mutex<Vec<InvocationOutcome>>> = Arc::default();
+    let start = Instant::now();
+    let pool = refused_pool(&calls, &lines);
+    let app = sharing_refused(&pool, &lines, &outcomes, start, Vec::new());
+    let process = mock_process(
+        MockFields::new()
+            .argv(["parent"])
+            .release(ReleaseFacts::new(Build::Distributed)),
+    );
+    let code = app
+        .run(RunOptions::new().process(Arc::clone(&process) as _))
+        .await;
+    assert_eq!(code.get(), 0);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let outcomes = outcomes.lock().unwrap();
+    assert_eq!(outcomes.len(), 3);
+    for outcome in outcomes.iter() {
+        let InvocationOutcome::Failed {
+            form,
+            exit_code,
+            messages,
+            ..
+        } = outcome
+        else {
+            panic!("not failed: {}", summary(outcome));
+        };
+        assert_eq!((form.code.as_str(), exit_code.get()), ("internal", 1));
+        assert_eq!(messages, "app: Something went wrong.\n");
+    }
+}
+
+/// A failure of the author's own class, which the pool's opener returns.
+#[derive(Debug, Failure)]
+#[failure(exit_code = EX_UNAVAILABLE)]
+struct PoolDownError {
+    #[failure(base)]
+    base: FatalError,
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_hook_and_the_view_of_one_report_read_a_shared_failure_at_one_address() {
+    let (lines, calls) = (journal(), Arc::new(AtomicUsize::new(0)));
+    let seen: Arc<Mutex<Vec<(&'static str, usize)>>> = Arc::default();
+    let start = Instant::now();
+    let pool = slow_pool(&calls, &lines, 30, |_| {
+        Err(PoolDownError {
+            base: FatalError::new("The pool is down."),
+        }
+        .into())
+    });
+    let hook = Plugin::new("test/address").on_failure({
+        let seen = Arc::clone(&seen);
+        move |failure: &dyn Failure, _: &FailureHookContext| {
+            if failure.is::<PoolDownError>() {
+                let address = std::ptr::from_ref(failure).cast::<()>() as usize;
+                seen.lock().unwrap().push(("hook", address));
+            }
+        }
+    });
+    let app = Application::new("app")
+        .plugins([hook])
+        .overrides([override_view(
+            failure::<PoolDownError>(),
+            FailureView::new({
+                let seen = Arc::clone(&seen);
+                move |failure: &PoolDownError, _| -> Result<String, Error> {
+                    let address = std::ptr::from_ref(failure) as usize;
+                    seen.lock().unwrap().push(("view", address));
+                    Ok("The pool is down.\n".to_owned())
+                }
+            }),
+        )])
+        .command(
+            Command::new("child")
+                .uses([&pool])
+                .action(|_: Context| async { Ok(()) }),
+        )
+        .command(Command::new("parent").action({
+            let lines = Arc::clone(&lines);
+            move |ctx: Context| {
+                let lines = Arc::clone(&lines);
+                async move {
+                    let call = || child_after(&ctx, start, 0, InvokeOptions::new(), &lines);
+                    tokio::join!(call(), call());
+                    Ok(())
+                }
+            }
+        }));
+    assert_eq!(run(&app, &["parent"]).await.status, 0);
+    let seen = seen.lock().unwrap();
+    let addresses = |kind: &str| {
+        let mut found: Vec<usize> = seen
+            .iter()
+            .filter(|(seen_kind, _)| *seen_kind == kind)
+            .map(|(_, address)| *address)
+            .collect();
+        found.sort_unstable();
+        found
+    };
+    assert_eq!(addresses("hook").len(), 2, "{seen:?}");
+    assert_eq!(addresses("hook"), addresses("view"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_persistent_values_build_at_once() {
+    let lines = journal();
+    let start = Instant::now();
+    let timed = |name: &'static str, wait: u64| {
+        let (opened, closed) = (Arc::clone(&lines), Arc::clone(&lines));
+        Provider::persistent(name, move |_: ProviderContext| {
+            let opened = Arc::clone(&opened);
+            async move {
+                sleep(Duration::from_secs(wait)).await;
+                push(&opened, format!("open {name} at {}", at(start)));
+                Ok(name.to_owned())
+            }
+        })
+        .close(move |value: Arc<String>| {
+            push(&closed, format!("close {value}"));
+            async { Ok(()) }
+        })
+    };
+    let (a, b) = (timed("a", 30), timed("b", 10));
+    let app = Application::new("app")
+        .command(
+            Command::new("first")
+                .uses([&a])
+                .action(|_: Context| async { Ok(()) }),
+        )
+        .command(
+            Command::new("second")
+                .uses([&b])
+                .action(|_: Context| async { Ok(()) }),
+        )
+        .command(Command::new("parent").action(|ctx: Context| async move {
+            let invoke = |path: &'static str, delay: u64| {
+                let ctx = &ctx;
+                async move {
+                    sleep(Duration::from_secs(delay)).await;
+                    ctx.invoke(&[path], InvocationValues::new(), InvokeOptions::new())
+                        .await
+                }
+            };
+            tokio::join!(invoke("first", 0), invoke("second", 1));
+            Ok(())
+        }));
+    assert_eq!(run(&app, &["parent"]).await.status, 0);
+    assert_eq!(
+        read(&lines),
+        ["open b at 11", "open a at 30", "close a", "close b"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_run_leaves_the_build_to_the_runs_still_waiting() {
+    let (lines, calls) = (journal(), Arc::new(AtomicUsize::new(0)));
+    let start = Instant::now();
+    let pool = slow_pool(&calls, &lines, 30, |_| Ok("pool".to_owned()));
+    let app = Application::new("app")
+        .command(reading_child(&pool, &lines, start))
+        .command(Command::new("parent").action({
+            let lines = Arc::clone(&lines);
+            move |ctx: Context| {
+                let lines = Arc::clone(&lines);
+                async move {
+                    let dropped = timeout(
+                        Duration::from_secs(5),
+                        child_after(&ctx, start, 0, InvokeOptions::new(), &lines),
+                    );
+                    let waiting = child_after(&ctx, start, 1, InvokeOptions::new(), &lines);
+                    let (dropped, _) = tokio::join!(dropped, waiting);
+                    assert!(dropped.is_err());
+                    push(&lines, "parent");
+                    Ok(())
+                }
+            }
+        }));
+    assert_eq!(run(&app, &["parent"]).await.status, 0);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        read(&lines),
+        [
+            "child read pool at 30",
+            "completed 0 at 30",
+            "parent",
+            "close pool"
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_outermost_close_awaits_a_build_no_run_awaits() {
+    let (lines, calls) = (journal(), Arc::new(AtomicUsize::new(0)));
+    let start = Instant::now();
+    let pool = slow_pool(&calls, &lines, 30, {
+        let lines = Arc::clone(&lines);
+        move |_| {
+            push(&lines, format!("open pool at {}", at(start)));
+            Ok("pool".to_owned())
+        }
+    });
+    let app = Application::new("app")
+        .command(reading_child(&pool, &lines, start))
+        .command(Command::new("parent").action({
+            let lines = Arc::clone(&lines);
+            move |ctx: Context| {
+                let lines = Arc::clone(&lines);
+                async move {
+                    let waiter = || {
+                        timeout(
+                            Duration::from_secs(5),
+                            child_after(&ctx, start, 0, InvokeOptions::new(), &lines),
+                        )
+                    };
+                    let _ = tokio::join!(waiter(), waiter());
+                    push(&lines, format!("parent at {}", at(start)));
+                    Ok(())
+                }
+            }
+        }));
+    assert_eq!(run(&app, &["parent"]).await.status, 0);
+    assert_eq!(at(start), 30);
+    assert_eq!(
+        read(&lines),
+        ["parent at 5", "open pool at 30", "close pool"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cancelled_run_waits_for_the_shared_build() {
+    for fails in [false, true] {
+        let (lines, calls) = (journal(), Arc::new(AtomicUsize::new(0)));
+        let events: Arc<Mutex<Vec<LogEvent>>> = Arc::default();
+        let start = Instant::now();
+        let pool = slow_pool(&calls, &lines, 30, move |_| {
+            if fails {
+                Err(pool_down())
+            } else {
+                Ok("pool".to_owned())
+            }
+        });
+        let app = Application::new("app")
+            .command(reading_child(&pool, &lines, start))
+            .command(Command::new("parent").action({
+                let lines = Arc::clone(&lines);
+                move |ctx: Context| {
+                    let lines = Arc::clone(&lines);
+                    async move {
+                        let token = CancellationToken::new();
+                        let cancelled = InvokeOptions::new().signal(token.clone());
+                        tokio::join!(
+                            child_after(&ctx, start, 0, cancelled, &lines),
+                            child_after(&ctx, start, 0, InvokeOptions::new(), &lines),
+                            async {
+                                sleep(Duration::from_secs(10)).await;
+                                token.cancel();
+                            },
+                        );
+                        Ok(())
+                    }
+                }
+            }));
+        let app = collecting(app, &events);
+        assert_eq!(run(&app, &["parent"]).await.status, 0);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let mut lines = read(&lines);
+        lines.sort();
+        if fails {
+            assert_eq!(
+                lines,
+                [
+                    "cancelled 130 at 30",
+                    "failed unavailable 69 The pool is down. at 30"
+                ]
+            );
+            let reported = events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| event.message == "The pool is down.")
+                .count();
+            assert_eq!(reported, 2);
+        } else {
+            assert_eq!(
+                lines,
+                [
+                    "cancelled 130 at 30",
+                    "child read pool at 30",
+                    "close pool",
+                    "completed 0 at 30"
+                ]
+            );
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_value_asked_for_after_the_close_started_is_built() {
+    let (lines, calls) = (journal(), Arc::new(AtomicUsize::new(0)));
+    let start = Instant::now();
+    let pool = slow_pool(&calls, &lines, 1, {
+        let lines = Arc::clone(&lines);
+        move |_| {
+            push(&lines, format!("open pool at {}", at(start)));
+            Ok("pool".to_owned())
+        }
+    });
+    let session = Provider::new("session", |_: ProviderContext| async {
+        sleep(Duration::from_secs(10)).await;
+        Ok("session".to_owned())
+    });
+    let passing = Plugin::new("test/passing")
+        .middleware(Activation::Always, |_, next| async move {
+            next.run().await.map(|_| ())
+        });
+    let app = Application::new("app")
+        .plugins([passing])
+        .command(
+            Command::new("child")
+                .uses((&session, &pool))
+                .action(|_: Context| async { Ok(()) }),
+        )
+        .command(Command::new("parent").action({
+            let lines = Arc::clone(&lines);
+            move |ctx: Context| {
+                let lines = Arc::clone(&lines);
+                async move {
+                    let _ = timeout(
+                        Duration::from_secs(5),
+                        child_after(&ctx, start, 0, InvokeOptions::new(), &lines),
+                    )
+                    .await;
+                    Ok(())
+                }
+            }
+        }));
+    assert_eq!(run(&app, &["parent"]).await.status, 0);
+    assert_eq!(at(start), 5);
+    sleep(Duration::from_secs(30)).await;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(read(&lines), ["open pool at 11"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn dropping_the_outermost_run_aborts_its_build_unless_a_middleware_continued_the_chain() {
+    for continued in [false, true] {
+        let (lines, calls) = (journal(), Arc::new(AtomicUsize::new(0)));
+        let start = Instant::now();
+        let pool = slow_pool(&calls, &lines, 30, {
+            let lines = Arc::clone(&lines);
+            move |_| {
+                push(&lines, format!("open pool at {}", at(start)));
+                Ok("pool".to_owned())
+            }
+        });
+        let passing = Plugin::new("test/passing")
+            .middleware(Activation::Always, |_, next| async move {
+                next.run().await.map(|_| ())
+            });
+        let app = Application::new("app")
+            .plugins(if continued { vec![passing] } else { Vec::new() })
+            .command(
+                Command::new("get")
+                    .uses([&pool])
+                    .action(|_: Context| async { Ok(()) }),
+            );
+        let invoke = || {
+            app.invoke(
+                &["get"],
+                InvocationValues::new(),
+                InvokeOptions::new(),
+                Some(mock_process(MockFields::new()) as _),
+            )
+        };
+        assert!(timeout(Duration::from_secs(5), invoke()).await.is_err());
+        sleep(Duration::from_secs(55)).await;
+        if continued {
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            assert_eq!(read(&lines), ["open pool at 30", "close pool"]);
+        } else {
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            assert_eq!(read(&lines), Vec::<String>::new());
+            assert_eq!(status(&invoke().await), "completed");
+            assert_eq!(calls.load(Ordering::SeqCst), 2);
+            assert_eq!(read(&lines), ["open pool at 90", "close pool"]);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_waiting_on_a_build_its_dropped_outermost_run_aborted_resolves_cancelled() {
+    let (lines, calls) = (journal(), Arc::new(AtomicUsize::new(0)));
+    let start = Instant::now();
+    let pool = slow_pool(&calls, &lines, 30, |_| Ok("pool".to_owned()));
+    let app = Application::new("app")
+        .command(Command::new("child").uses([&pool]).action({
+            let lines = Arc::clone(&lines);
+            move |_: Context| {
+                let lines = Arc::clone(&lines);
+                async move {
+                    push(&lines, format!("child action ran at {}", at(start)));
+                    Ok(())
+                }
+            }
+        }))
+        .command(Command::new("parent").action({
+            let lines = Arc::clone(&lines);
+            move |ctx: Context| {
+                let lines = Arc::clone(&lines);
+                async move {
+                    let ctx = Arc::new(ctx);
+                    let waiter = || {
+                        let (ctx, lines) = (Arc::clone(&ctx), Arc::clone(&lines));
+                        tokio::spawn(async move {
+                            let outcome = ctx
+                                .invoke(&["child"], InvocationValues::new(), InvokeOptions::new())
+                                .await;
+                            push(&lines, format!("{} at {}", summary(&outcome), at(start)));
+                        })
+                    };
+                    let _ = tokio::join!(waiter(), waiter());
+                    Ok(())
+                }
+            }
+        }));
+    let invoked = timeout(
+        Duration::from_secs(5),
+        app.invoke(
+            &["parent"],
+            InvocationValues::new(),
+            InvokeOptions::new(),
+            Some(mock_process(MockFields::new()) as _),
+        ),
+    )
+    .await;
+    assert!(invoked.is_err());
+    sleep(Duration::from_secs(60)).await;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(read(&lines), ["cancelled 130 at 5", "cancelled 130 at 5"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_panicking_shared_build_leaves_no_run_waiting() {
+    let (lines, calls) = (journal(), Arc::new(AtomicUsize::new(0)));
+    let start = Instant::now();
+    let pool = slow_pool(&calls, &lines, 30, |_| panic!("The opener broke."));
+    let app = Application::new("app")
+        .command(
+            Command::new("child")
+                .uses([&pool])
+                .action(|_: Context| async { Ok(()) }),
+        )
+        .command(Command::new("parent").action({
+            let lines = Arc::clone(&lines);
+            move |ctx: Context| {
+                let lines = Arc::clone(&lines);
+                async move {
+                    let ctx = Arc::new(ctx);
+                    let waiter = || {
+                        let ctx = Arc::clone(&ctx);
+                        tokio::spawn(async move {
+                            let _ = ctx
+                                .invoke(&["child"], InvocationValues::new(), InvokeOptions::new())
+                                .await;
+                        })
+                    };
+                    let (first, second) = tokio::join!(waiter(), waiter());
+                    for ended in [first, second] {
+                        let panic = ended.unwrap_err().into_panic();
+                        let message = panic
+                            .downcast_ref::<String>()
+                            .cloned()
+                            .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).to_owned()))
+                            .unwrap_or_default();
+                        push(&lines, format!("{message} at {}", at(start)));
+                    }
+                    Ok(())
+                }
+            }
+        }));
+    assert_eq!(run(&app, &["parent"]).await.status, 0);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let lines = read(&lines);
+    assert_eq!(lines.len(), 2);
+    for line in lines {
+        assert!(line.contains("\"pool\""), "{line}");
+        assert!(line.ends_with(" at 30"), "{line}");
+    }
 }

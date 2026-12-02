@@ -1239,8 +1239,8 @@ fn environment_app(
     Application::new("app")
         .description("Exercise environment preparation.")
         .plugins(environment_plugins(events, answer))
-        .translators([loomcli_core::translate(|_: ParserError| {
-            Ok(FatalError::new("translated"))
+        .translators([loomcli_core::translate(|_: &ParserError, _| {
+            Some(FatalError::new("translated"))
         })])
         .option(
             "check",
