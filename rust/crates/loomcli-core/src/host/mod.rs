@@ -9,6 +9,8 @@ pub(crate) mod capture;
 mod keys;
 pub(crate) mod messages;
 pub(crate) mod real;
+#[cfg(unix)]
+mod sys;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -1111,10 +1113,9 @@ impl Host {
         })
     }
 
-    /// Starts a detached child program: in a process group of its own, with every stream ignored,
-    /// and nothing in the run ends it, so it outlives the run. On the real handle the child stays
-    /// in the run's session and keeps its controlling terminal, because starting a new session
-    /// needs `setsid` in the child, which only `unsafe` code can call.
+    /// Starts a detached child program: in a session and process group of its own, with no
+    /// controlling terminal and every stream ignored, and nothing in the run ends it, so it
+    /// outlives the run.
     pub fn spawn_detached(
         &self,
         command: &str,

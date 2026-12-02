@@ -2,7 +2,7 @@
 //! compares stdout, stderr, the exit code, and produced files with the captured reference results.
 //!
 //! The case rules are documented in the repository's `conformance/README.md`.
-
+#![forbid(unsafe_code)]
 #![allow(clippy::must_use_candidate)]
 
 pub mod accepted;

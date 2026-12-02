@@ -49,6 +49,7 @@
 //! The reference indexes text by UTF-16 code unit; this crate indexes by `char`. A Rust string
 //! holds no lone surrogate, so no position the reference reads can fall inside a character here,
 //! and the two indexings choose the same boundaries.
+#![forbid(unsafe_code)]
 
 mod ansi;
 mod ascii;

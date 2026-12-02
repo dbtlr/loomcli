@@ -4,6 +4,7 @@
 //! A test runs an application through its public surface on a [`MockProcess`] and asserts the exact
 //! stdout, stderr, and exit code, reading nothing from the real environment, terminal, clock, or
 //! home folder.
+#![forbid(unsafe_code)]
 
 #[cfg(feature = "completion")]
 mod completer;

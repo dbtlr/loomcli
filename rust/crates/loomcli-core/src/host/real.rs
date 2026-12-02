@@ -888,7 +888,8 @@ pub(crate) fn process_exiting(code: i32) {
 /// the listeners, so a listener runs outside the handler and may do anything. A signal that arrives
 /// while nothing listens for it, from the terminal, another process, or core's own `raise`, takes
 /// its default action there, as it would had no handler ever been registered: an ending signal ends
-/// the process, and `SIGTSTP` stops it.
+/// the process through `signal-hook`'s emulation, and `SIGTSTP` stops it with `SIGTSTP` itself,
+/// through the audited module `sys`.
 #[derive(Default)]
 struct RealSignals {
     state: Mutex<SignalState>,
@@ -924,8 +925,24 @@ impl RealSignals {
     #[cfg(unix)]
     fn deliver(&self, signal: ProcessSignal) {
         if !self.dispatch(SignalEvent::Signal(signal), None) {
-            let _ = signal_hook::low_level::emulate_default_handler(signal_number(signal));
+            self.default_action(signal);
         }
+    }
+
+    /// Takes `signal`'s default action: `SIGTSTP` stops the process with its own default action and
+    /// returns once the process continues, and any other signal takes `signal-hook`'s emulation,
+    /// which ends the process for an ending signal. The stop holds the state's lock, so no handler
+    /// registers between the save of `SIGTSTP`'s handler and its restore, and no thread listens for
+    /// `SIGTSTP` again before the restore.
+    #[cfg(unix)]
+    fn default_action(&self, signal: ProcessSignal) {
+        if signal == ProcessSignal::Tstp {
+            let _state = locked(&self.state);
+            if super::sys::stop_by_sigtstp().is_ok() {
+                return;
+            }
+        }
+        let _ = signal_hook::low_level::emulate_default_handler(signal_number(signal));
     }
 
     /// Registers the handler of `signal` and starts its thread, the first time only.
@@ -1001,11 +1018,11 @@ impl SignalSource for RealSignals {
             // A signal a listener hears is delivered to the process, so its handler wakes the
             // listeners. One nothing hears takes its default action at once, which ends the process
             // for an ending signal and stops it for `SIGTSTP`, even after a handler was registered.
-            let _ = if heard {
-                signal_hook::low_level::raise(number)
+            if heard {
+                let _ = signal_hook::low_level::raise(number);
             } else {
-                signal_hook::low_level::emulate_default_handler(number)
-            };
+                self.default_action(signal);
+            }
         }
         #[cfg(not(unix))]
         let _ = signal;
@@ -1181,8 +1198,9 @@ fn start_child(request: SpawnRequest, own: &HandleStreams) -> Child {
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null());
+            // `setsid` also makes the child lead a process group of its own.
             #[cfg(unix)]
-            command.process_group(0);
+            super::sys::lead_new_session(&mut command);
         }
         Some(options) => {
             let stdin = if options.inherit_stdin {

@@ -251,7 +251,7 @@ async fn a_command_no_program_answers_to_is_unstarted_with_the_platforms_error()
 }
 
 #[tokio::test]
-async fn a_detached_child_runs_in_a_process_group_of_its_own_with_every_stream_ignored() {
+async fn a_detached_child_leads_a_session_and_process_group_of_its_own_with_every_stream_ignored() {
     let marker = place().join(format!("detached-{}", std::process::id()));
     let _ = std::fs::remove_file(&marker);
     let script = format!(
@@ -273,7 +273,13 @@ async fn a_detached_child_runs_in_a_process_group_of_its_own_with_every_stream_i
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     let pid = rustix::process::Pid::from_raw(pid.trim().parse().unwrap()).unwrap();
-    assert_eq!(rustix::process::getpgid(Some(pid)).unwrap(), pid);
+    let group = rustix::process::getpgid(Some(pid)).unwrap();
+    let session = rustix::process::getsid(Some(pid)).unwrap();
+    let run_session = rustix::process::getsid(None).unwrap();
+    // A child that called `setsid` leads both: its session and its group are its own process.
+    assert_eq!(group, pid);
+    assert_eq!(session, pid);
+    assert_ne!(session, run_session);
     child.kill(KillSignal::Signal(ProcessSignal::Term));
     let (code, stdout, _) = exit_of(&child).await;
     assert_eq!(code, 143);

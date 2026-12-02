@@ -3,6 +3,7 @@
 //!
 //! [`textstat()`] is the declaration to read first. `count_files` is the action, `count_source`
 //! counts one source, and `views` holds the failure view and the table's cell function.
+#![forbid(unsafe_code)]
 
 pub mod application;
 pub mod count_files;

@@ -10,6 +10,7 @@
 //!
 //! A progress line shows work under way in a live region, as a spinner or a bar, reports progress
 //! events, and writes plain lines off a terminal.
+#![forbid(unsafe_code)]
 
 mod controls;
 mod editor;

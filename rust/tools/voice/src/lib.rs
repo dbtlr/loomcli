@@ -1,4 +1,5 @@
 //! The source reader shared by Loom's voice tests.
+#![forbid(unsafe_code)]
 
 mod format;
 mod gather;

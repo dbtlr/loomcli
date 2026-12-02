@@ -2,6 +2,7 @@
 //!
 //! Both derives expand to `loomcli-core`'s public API alone, so their expansion is public contract
 //! an author can write by hand. Each derive's documentation states its attribute grammar.
+#![forbid(unsafe_code)]
 
 mod failure;
 mod inputs;
