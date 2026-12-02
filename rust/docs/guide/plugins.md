@@ -253,7 +253,7 @@ Feature `dotenv`; `dotenv()`, with `.only(names)` or `.except(names)`, then `.pl
 
 #### A library that reads the environment itself
 
-An imported variable reaches Loom's inputs, `context.host.env`, and every program the run starts through the host. It does not reach the process environment, because writing that from a threaded program is unsound in Rust. A library that calls `std::env::var` inside itself therefore does not see a variable from `.env`.
+An imported variable reaches Loom's inputs, `context.host.env`, and every program the run starts through the host. It does not reach the process environment, because writing that from a threaded program is unsound in Rust. A library that calls `std::env::var` inside itself therefore does not see a variable from `.env`, and neither does a program that library starts itself.
 
 `context.host.env` is a plain map of the process's variables and the imported ones. Hand the library the value it would have read, or the whole map when it accepts one:
 
