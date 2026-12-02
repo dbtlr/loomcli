@@ -6,6 +6,7 @@
 //! the skip at trace. A child that exits 0 records `Program run.`. A child that fails or cannot
 //! start adds a `warn` log event and returns, because the binary update succeeded.
 
+use std::io;
 use std::path::Path;
 
 use loomcli_core::{
@@ -13,7 +14,7 @@ use loomcli_core::{
     LogFields, RunSignal, SpawnOptions, application_directory, escape_control_characters,
 };
 
-use super::{exists, plugin_file_path};
+use super::{exists, plugin_file_path, system_code};
 use crate::change_events::program_run;
 
 /// What a refresh reads from a self-update's `after_replace` context: the binary that replaced
@@ -126,7 +127,7 @@ pub async fn refresh_by_running(context: RefreshContext<'_>, refresh: &Refresh) 
             log.warn(
                 (refresh.warning)(),
                 LogFields::new()
-                    .field("error", error.to_string())
+                    .field("error", unstarted_text(&command, &error))
                     .field("path", command.as_ref()),
             );
         }
@@ -154,4 +155,20 @@ fn nothing_installed(context: RefreshContext<'_>, refresh: &Refresh) -> bool {
     (refresh.records)()
         .into_iter()
         .all(|record| exists(&plugin_file_path(&directory, &record)).is_ok_and(|present| !present))
+}
+
+/// The text the reference's event carries for a binary that cannot start: Node's
+/// `spawn <path> <code>` for the codes Node reports after the spawn returns, `spawn <code>` for
+/// the ones its spawn throws, or the error's own text when it names no system code.
+fn unstarted_text(command: &str, error: &io::Error) -> String {
+    // Node's ChildProcess#spawn names the path only for the codes it defers to an error event.
+    const DEFERRED: [&str; 5] = ["EACCES", "EAGAIN", "EMFILE", "ENFILE", "ENOENT"];
+    if error.raw_os_error().is_none() {
+        return error.to_string();
+    }
+    match system_code(error) {
+        Some(code) if DEFERRED.contains(&code.as_str()) => format!("spawn {command} {code}"),
+        Some(code) => format!("spawn {code}"),
+        None => error.to_string(),
+    }
 }

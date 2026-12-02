@@ -194,6 +194,48 @@ async fn adds_the_warn_event_and_writes_the_pinned_line_for_a_path_that_cannot_s
     assert!(event["fields"]["error"].is_string());
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn names_the_system_code_of_a_binary_that_does_not_exist_as_the_reference_does() {
+    let path = "/loom-test/missing/jsonkit";
+    let result = refresh(path, |_: ProgramCall| async {
+        Err(io::Error::from_raw_os_error(2))
+    })
+    .await;
+    let [event] = result.events.as_slice() else {
+        panic!("not one event: {:?}", result.events);
+    };
+    assert_eq!(event["fields"]["error"], format!("spawn {path} ENOENT"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn names_only_the_system_code_of_a_binary_whose_spawn_throws_as_node_does() {
+    let path = "/loom-test/missing/jsonkit";
+    let result = refresh(path, |_: ProgramCall| async {
+        // ENOTDIR is 20 on Linux and macOS.
+        Err(io::Error::from_raw_os_error(20))
+    })
+    .await;
+    let [event] = result.events.as_slice() else {
+        panic!("not one event: {:?}", result.events);
+    };
+    assert_eq!(event["fields"]["error"], "spawn ENOTDIR");
+}
+
+#[tokio::test]
+async fn keeps_the_error_text_of_a_binary_that_cannot_start_with_no_system_code() {
+    let path = "/loom-test/missing/jsonkit";
+    let result = refresh(path, |_: ProgramCall| async {
+        Err(io::Error::other("no code here"))
+    })
+    .await;
+    let [event] = result.events.as_slice() else {
+        panic!("not one event: {:?}", result.events);
+    };
+    assert_eq!(event["fields"]["error"], "no code here");
+}
+
 /// A program that stands for the replaced binary: once the update wrote its bytes at its path it
 /// runs the installation fixture with the arguments it was given.
 fn replacing_binary(

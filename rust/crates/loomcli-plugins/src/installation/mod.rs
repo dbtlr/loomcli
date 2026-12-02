@@ -148,6 +148,7 @@ mod reach;
 mod record;
 mod refresh;
 mod startup;
+mod system_code;
 
 use std::fmt;
 use std::io;
@@ -179,6 +180,7 @@ pub use record::{
 };
 pub use refresh::{Refresh, RefreshContext, refresh_by_running};
 pub use startup::{StartupEncoding, StartupFileState, inspect_startup_file};
+pub(crate) use system_code::system_code;
 
 /// The whole module for the crate's integration tests, which cannot reach a private module. Not
 /// part of any contract.

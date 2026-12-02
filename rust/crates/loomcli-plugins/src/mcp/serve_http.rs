@@ -19,6 +19,8 @@ use loomcli_core::{
 use loomcli_mcp::{Authorization, HttpOptions, HttpTransport, ToolSource};
 use tokio::net::{TcpListener, TcpStream};
 
+use crate::installation::system_code;
+
 use super::address::HttpAddress;
 use super::messages;
 use super::settings::{Authorize, McpHttpRequest, McpSettings};
@@ -68,36 +70,8 @@ impl Listening for TcpListener {
 }
 
 /// The reference spelling of an I/O error's system code, or `unknown` when it carries none.
-#[cfg(unix)]
 fn code_of(error: &io::Error) -> String {
-    use nix::errno::Errno;
-
-    let Some(raw) = error.raw_os_error() else {
-        return "unknown".to_owned();
-    };
-    // libuv spells the shared ENOTSUP / EOPNOTSUPP code ENOTSUP on Linux.
-    if raw == Errno::ENOTSUP as i32 {
-        return "ENOTSUP".to_owned();
-    }
-    match Errno::from_raw(raw) {
-        // Node's getSystemErrorName spelling for a number it cannot name: a code, not a sentence.
-        Errno::UnknownErrno => format!("Unknown system error {}", -i64::from(raw)),
-        errno => format!("{errno:?}"),
-    }
-}
-
-// The non-Unix build falls back to the I/O kinds for the bind-specific messages.
-#[cfg(not(unix))]
-fn code_of(error: &io::Error) -> String {
-    match error.kind() {
-        io::ErrorKind::AddrInUse => "EADDRINUSE",
-        io::ErrorKind::PermissionDenied => "EACCES",
-        io::ErrorKind::AddrNotAvailable => "EADDRNOTAVAIL",
-        io::ErrorKind::OutOfMemory => "ENOMEM",
-        io::ErrorKind::InvalidInput => "EINVAL",
-        _ => "unknown",
-    }
-    .to_owned()
+    system_code(error).unwrap_or_else(|| "unknown".to_owned())
 }
 
 /// Binds the address, a name to the first address it resolves to, or fails with the sentence
