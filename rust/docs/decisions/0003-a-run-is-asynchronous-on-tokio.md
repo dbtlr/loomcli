@@ -4,7 +4,7 @@ title: ADR-0003 - A run is asynchronous on tokio, and an action is an async clos
 description: Actions, middleware, provider openers, and environment hooks are async. Core depends on tokio for signals, child programs, timers, and cancellation. Application::main builds a runtime for an author who has none.
 status: accepted
 created: 2026-11-12
-modified: 2026-11-12
+modified: 2026-12-02
 ---
 
 # ADR-0003 - A run is asynchronous on tokio, and an action is an async closure
@@ -32,3 +32,7 @@ Every Loom application links tokio. The cost is compile time and binary size, ac
 ## Status
 
 Accepted on 2026-11-12. The code that enforces this record has landed: a run is a future on tokio, `Application::main` builds a current-thread runtime, `Application::main_async` runs inside the author's, and the real process handle reaches signals through `signal-hook`.
+
+## Changelog
+
+- 2026-12-02: [ADR-0008](0008-unsafe-is-forbidden-outside-one-audited-module-of-core.md), proposed, supersedes, for `SIGTSTP`, the Context's statement that `signal-hook`'s default-action emulation stops the process as the reference's re-raise does: the emulation stops it with `SIGSTOP`, and an audited function gives `SIGTSTP` its own default action. The real process handle still reaches signals through `signal-hook`.

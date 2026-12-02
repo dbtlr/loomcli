@@ -251,6 +251,36 @@ Feature `dotenv`; `dotenv()`, with `.only(names)` or `.except(names)`, then `.pl
 
 - **Operator:** before the inputs validate, the run imports variables the process has not set from `.env.<mode>.local`, `.env.local`, `.env.<mode>`, and `.env` in the working directory, the mode being `NODE_ENV`. A variable the environment holds always wins.
 
+#### A library that reads the environment itself
+
+An imported variable reaches Loom's inputs, `context.host.env`, and every program the run starts through the host. It does not reach the process environment, because writing that from a threaded program is unsound in Rust. A library that calls `std::env::var` inside itself therefore does not see a variable from `.env`, and neither does a program that library starts itself.
+
+`context.host.env` is a plain map of the process's variables and the imported ones. Give the library the value it would have read through its own configuration, or the whole map when it accepts one. Passing a value does not change what `std::env` returns, so a library that takes a setting only from the process environment cannot be given an imported one.
+
+```rust
+use loomcli_core::{Application, Command, Context};
+use loomcli_plugins::dotenv::dotenv;
+
+/// Stands for a library's client that would read `HTTPS_PROXY` from the process environment.
+struct Client {
+    proxy: Option<String>,
+}
+
+let fetch = Command::new("fetch").action(|context: Context| async move {
+    let client = Client {
+        proxy: context.host.env.get("HTTPS_PROXY").cloned(),
+    };
+#   let _ = client.proxy;
+    Ok(())
+});
+
+let notes = Application::new("notes")
+    .plugins([dotenv().plugin()])
+    .command(fetch);
+
+loomcli_testing::assert_assembles(&notes);
+```
+
 ### Suggestions
 
 Feature `suggestions`; `suggestions()`.
