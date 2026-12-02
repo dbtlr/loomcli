@@ -321,9 +321,19 @@ async fn accept_until_stopped<S: ToolSource, L: Listening>(
                 // accept loop skips ECONNABORTED.
                 Err(error) if error.kind() == io::ErrorKind::ConnectionAborted => {}
                 Err(error) => {
+                    let code = code_of(&error);
+                    // Node's accept error uses the syscall and system code as its message.
+                    let message = if code == "unknown" {
+                        // Unix TCP listeners supply a system code. Keep a fallback for other errors.
+                        error.to_string()
+                    } else {
+                        format!("accept {code}")
+                    };
                     context_log.error(
                         messages::SERVER_ERROR_LINE,
-                        LogFields::new().field("code", code_of(&error)),
+                        LogFields::new()
+                            .field("code", code)
+                            .field("error", serde_json::json!({"name": "Error", "message": message})),
                     );
                     tokio::select! {
                         () = &mut stopped => return,
@@ -421,8 +431,9 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use loomcli_core::{
-        Application, BoxFuture, Child, Context, Env, ExitCode, InputStream, Libc, OutputStream,
-        ProcessHandle, ProcessTerminal, ReleaseFacts, RunOptions, SignalSource, SpawnRequest,
+        Application, BoxFuture, Child, Context, Env, ExitCode, InputStream, Libc, LogEvent,
+        LogLevel, OutputStream, Plugin, ProcessHandle, ProcessTerminal, ReleaseFacts, RunOptions,
+        SignalSource, SpawnRequest,
     };
     use loomcli_mcp::{McpServer, ProtocolError, ServerInfo, Tool, ToolCall, ToolResult};
     use loomcli_testing::{MockFields, MockProcess, mock_process};
@@ -701,11 +712,12 @@ mod tests {
         fail_first: Option<i32>,
     }
 
-    /// What a lifecycle run wrote, and how many accepts the listener saw.
+    /// What a lifecycle run wrote and logged, and how many accepts the listener saw.
     struct Ran {
         stdout: String,
         stderr: String,
-        /// Read by the accept-error case alone, which needs the verbose feature.
+        #[cfg_attr(not(all(feature = "verbose", unix)), allow(dead_code))]
+        errors: Vec<LogEvent>,
         #[cfg_attr(not(all(feature = "verbose", unix)), allow(dead_code))]
         accepts: usize,
     }
@@ -720,10 +732,20 @@ mod tests {
             fail_first: run.fail_first,
             accepts: Arc::clone(&accepts),
         }));
+        let errors = Arc::new(Mutex::new(Vec::new()));
+        let observer = Plugin::new("fixture/observer").on_log({
+            let errors = Arc::clone(&errors);
+            move |event, _| {
+                if event.level == LogLevel::Error {
+                    errors.lock().unwrap().push(event.clone());
+                }
+            }
+        });
         let app = Application::new("fixture");
-        // Only the accept-error run reads -v, and only it needs the verbose plugin.
         #[cfg(feature = "verbose")]
-        let app = app.plugins([crate::verbose::verbose()]);
+        let app = app.plugins((observer, crate::verbose::verbose()));
+        #[cfg(not(feature = "verbose"))]
+        let app = app.plugins([observer]);
         let app = app.version("1.0.0").action(move |context: Context| {
             let listener = listener.lock().unwrap().take().unwrap();
             async move {
@@ -780,6 +802,7 @@ mod tests {
         Ran {
             stdout: inner.stdout_text(),
             stderr: inner.stderr_text(),
+            errors: std::mem::take(&mut *errors.lock().unwrap()),
             accepts: accepts.load(Ordering::SeqCst),
         }
     }
@@ -788,25 +811,38 @@ mod tests {
     #[cfg(all(feature = "verbose", unix))]
     #[tokio::test]
     async fn logs_an_accept_error_and_continues_serving() {
-        for (raw, code) in [
-            (nix::libc::EMFILE, "EMFILE"),
-            (nix::libc::EAFNOSUPPORT, "EAFNOSUPPORT"),
+        for (raw, code, message) in [
+            (nix::libc::EMFILE, "EMFILE", "accept EMFILE"),
+            (
+                nix::libc::EAFNOSUPPORT,
+                "EAFNOSUPPORT",
+                "accept EAFNOSUPPORT",
+            ),
         ] {
-            let ran = lifecycle(Lifecycle {
-                argv: vec!["-v"],
-                bound: "127.0.0.1",
-                cancel_on_bound: false,
-                cancel_on_warning: false,
-                fail_first: Some(raw),
-            })
-            .await;
-            assert_eq!(ran.accepts, 2);
-            assert_eq!(
-                ran.stderr,
-                format!(
-                    "› The HTTP server could not accept a connection ({code}). It will keep serving; free system resources if this continues.\n"
-                )
-            );
+            for verbosity in ["-v", "-vv"] {
+                let ran = lifecycle(Lifecycle {
+                    argv: vec![verbosity],
+                    bound: "127.0.0.1",
+                    cancel_on_bound: false,
+                    cancel_on_warning: false,
+                    fail_first: Some(raw),
+                })
+                .await;
+                assert_eq!(ran.accepts, 2);
+                assert_eq!(
+                    ran.stderr,
+                    format!(
+                        "› The HTTP server could not accept a connection ({code}). It will keep serving; free system resources if this continues. error=Error: {message}\n"
+                    )
+                );
+                let [event] = ran.errors.as_slice() else {
+                    panic!("expected one error event, got {:?}", ran.errors);
+                };
+                assert_eq!(
+                    serde_json::Value::Object(event.fields.clone()),
+                    serde_json::json!({"code": code, "error": {"name": "Error", "message": message}})
+                );
+            }
         }
     }
 
