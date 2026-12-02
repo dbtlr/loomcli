@@ -30,7 +30,7 @@ pub(super) fn read_failure(path: &Path, error: io::Error) -> io::Error {
     with_sentence(error, sentence)
 }
 
-pub(super) fn write_failure(path: &Path, error: io::Error) -> io::Error {
+pub(crate) fn write_failure(path: &Path, error: io::Error) -> io::Error {
     let sentence = match error.kind() {
         ErrorKind::NotADirectory | ErrorKind::AlreadyExists => messages::path_blocked(path),
         ErrorKind::PermissionDenied => messages::write_unwritable(path, false),

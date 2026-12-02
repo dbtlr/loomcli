@@ -1,6 +1,6 @@
 //! Ports the `installing` cases of `service.test.ts`: the pinned unit and plist, the record, the
 //! manager calls of `install` in order, the unchanged line, the quoting of odd words, and an
-//! install after the label changed.
+//! install after the label changed, and the mode an unchanged install leaves on a unit.
 
 #![cfg(feature = "service")]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -8,6 +8,7 @@
 mod service_support;
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 
 use service_support::{
     Answer, Scenario, agent, committed_record, digest_of, domain, lines, loaded, not_loaded, one,
@@ -494,5 +495,33 @@ async fn a_description_with_a_line_break_installs_with_a_space_in_its_place() {
                 .contains("\nDescription=Keep notes in sync.\n"),
             "{line_break:?}"
         );
+    }
+}
+
+#[tokio::test]
+async fn an_install_that_finds_a_unit_with_mode_644_unchanged_leaves_it_with_mode_600() {
+    let linux = sandbox();
+    let darwin = sandbox();
+    let cases = [
+        (
+            &linux,
+            linux.systemd_path("com.acme.notes"),
+            Scenario::default(),
+        ),
+        (
+            &darwin,
+            darwin.launchd_path("com.acme.notes"),
+            Scenario::darwin().answers(not_loaded()),
+        ),
+    ];
+    for (box_, path, scenario) in cases {
+        let installed = run(box_, &["service", "install"], &scenario).await;
+        assert_eq!(installed.status, 0, "{}", installed.stderr);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        let again = run(box_, &["service", "install"], &scenario).await;
+        assert_eq!(again.status, 0, "{}", again.stderr);
+        assert!(again.stderr.contains("is unchanged."), "{}", again.stderr);
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "{}", path.display());
     }
 }

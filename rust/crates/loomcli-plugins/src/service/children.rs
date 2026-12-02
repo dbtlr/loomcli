@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::io::ErrorKind;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use loomcli_core::{Build, Env, Error, FatalError, Host, Log, Out, RunSignal};
@@ -14,14 +15,14 @@ use super::manager::{Manager, OnShutdown};
 use super::unit::UnitValues;
 use super::{Child, messages};
 use crate::installation::{
-    CommittedFile, InstallOutcome, InstallRequest, InstalledFile, Observed, PluginRecord,
-    RecordedRead, Refusal, RefusalReason, UninstallOutcome, digest_of, exists, home_of, observe,
-    record_directory, target_refusals,
+    CommittedFile, InstallOutcome, InstallRequest, InstallationError, InstalledFile, Observed,
+    PluginRecord, RecordedRead, Refusal, RefusalReason, UninstallOutcome, digest_of, exists,
+    home_of, observe, record_directory, target_refusals, write_failure,
 };
 
-/// The unit file's mode whatever the umask, because launchd refuses a plist its group or others
-/// can write.
-const UNIT_MODE: u32 = 0o644;
+/// The unit file's mode whatever the umask: the file holds the unit's environment values, and
+/// launchd refuses a plist its group or others can write.
+const UNIT_MODE: u32 = 0o600;
 
 /// The plugin's file in the installation record, `service.json`.
 const RECORD_NAME: &str = "service";
@@ -285,7 +286,19 @@ async fn write_unit(
     }
 }
 
-/// `install`: the checks and refusals, then the unit written unless unchanged, loaded, and started.
+/// Gives the unit file its mode when it holds another. A mode the run may not change fails with
+/// the installed-files module's write sentence for the unit.
+fn give_unit_mode(unit: &Path) -> Result<(), Error> {
+    if matches!(observe(unit)?, Observed::File { mode, .. } if mode != UNIT_MODE) {
+        fs::set_permissions(unit, fs::Permissions::from_mode(UNIT_MODE))
+            .map_err(|error| InstallationError::from(write_failure(unit, error)))?;
+    }
+    Ok(())
+}
+
+/// `install`: the checks and refusals, then the unit written unless unchanged, given the unit's
+/// mode either way, loaded, and started. An unchanged unit is not rewritten, so setting the mode
+/// here tightens one an earlier release wrote with a wider mode.
 pub(super) async fn install_child(
     run: &ChildRun<'_>,
     out: &Out,
@@ -307,6 +320,7 @@ pub(super) async fn install_child(
     } else {
         write_unit(&prepared, run, out, &text, &files).await?;
     }
+    give_unit_mode(&unit.path)?;
     prepared.backend.install(unit, !unchanged).await?;
     out.success(&messages::started(run.label)).await
 }
