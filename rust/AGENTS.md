@@ -43,6 +43,10 @@ CI also checks each library under `crates/` in isolation. For each crate you tou
 `cargo check -p <crate> --lib -j 4` and `cargo check -p <crate> --lib --all-features -j 4` to catch missing
 dependency features that a workspace build can mask.
 
+CI also checks each feature of `loomcli-plugins` and `loomcli-testing` in isolation and treats
+warnings as errors. To check one feature locally, run
+`RUSTFLAGS='-D warnings' cargo check -p <crate> --lib --no-default-features --features <feature> -j 4`.
+
 A change to an example or to the operator surface also passes the conformance harness, which [../conformance/README.md](../conformance/README.md#running-the-harness) describes:
 
 ```sh

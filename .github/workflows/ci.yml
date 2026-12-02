@@ -459,6 +459,23 @@ jobs:
         working-directory: .
         run: node typescript/scripts/check-links.mjs
 
+      # RUSTFLAGS gives these builds their own dependency artifacts beside the job's normal ones,
+      # so the step adds build time and cache size but does not invalidate the other steps' builds.
+      - name: Check each plugin and testing feature in isolation
+        env:
+          RUSTFLAGS: -D warnings
+        shell: bash
+        run: |
+          metadata=$(cargo metadata --format-version 1 --no-deps)
+          for crate in loomcli-plugins loomcli-testing; do
+            features=$(jq -er --arg crate "$crate" \
+              '.packages[] | select(.name == $crate) | .features | keys[]' <<< "$metadata")
+            while IFS= read -r feature; do
+              echo "Checking $crate with feature $feature"
+              cargo check -p "$crate" --lib --no-default-features --features "$feature" -j 4
+            done <<< "$features"
+          done
+
   rust_linux:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
