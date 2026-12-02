@@ -13,7 +13,7 @@ Each row in the tables below is a difference from the reference contract that th
 
 A row is a deviation, and stays in the tables below, when the first answer is no or the second is yes. A reason such as "the standard library has no such call" explains a choice and does not make the second answer yes. A difference that only a probe reaches, an input no operator plausibly produces or a mistake in the author's own code, also stays, by [principle 8](../../docs/principles.md#8-depth-follows-reach).
 
-A difference whose first answer is yes and whose second is no is a defect, not a deviation. [Defects owed a fix](#defects-owed-a-fix) lists each one until its fix removes the row.
+A difference whose first answer is yes and whose second is no is a defect, not a deviation. [Defects owed a fix](#defects-owed-a-fix) lists each one that no shared conformance case shows, until its fix removes the row; one a shared case shows is listed in `conformance/behind.json`.
 
 A difference that exists only at a limit of the programming language has no row: an integer above 2^53 that Rust keeps exact, a string that holds no lone surrogate, a path that is not UTF-8, the order JavaScript gives integer-like keys. A limit that a library sets, such as the nesting `serde_json` accepts, is not a limit of the language, and its row is sorted by the two questions.
 

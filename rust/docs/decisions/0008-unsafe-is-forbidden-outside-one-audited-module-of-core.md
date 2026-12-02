@@ -51,7 +51,7 @@ This record supersedes one statement of [ADR-0003](0003-a-run-is-asynchronous-on
 
 Loom's crates are no longer free of `unsafe`: an audit reads one module of two functions. When the standard library's `setsid` becomes stable, the first function leaves the module.
 
-A system facility that a later change needs follows the same order: a workspace dependency first, then a function that meets the three conditions and amends this record. A facility that neither reaches leaves a difference, and ADR-0217 judges it like any other. It stays a deviation where an operator gets the same experience, where the reference's way would surprise a Rust author, or where only a probe reaches it. Otherwise it is a defect that goes to the project's maintainers. A missing safe function is never itself the reason for a deviation.
+A system facility that a later change needs follows the same order: a workspace dependency first, then a function that meets the three conditions and amends this record. A facility that neither reaches leaves a difference, and ADR-0217 judges it like any other. It stays a deviation where an operator gets the same experience, where the reference's way would surprise a Rust author, or where only a probe reaches it. Otherwise it is a defect. In either case, a difference that changes what an operator, an agent, or an author gets is brought to the project's maintainers. A missing safe function is never itself the reason for a deviation.
 
 ## Status
 
