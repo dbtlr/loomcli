@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use loomcli_core::{
     BoxFuture, CommandGraph, CommandTarget, Context, Error, Extension, Host, MiddlewareContext,
-    Out, Plugin, Stream, read_extension,
+    Out, Plugin, SourceContext, Stream, read_extension,
 };
 use serde::{Deserialize, Serialize};
 use tokio::runtime::Handle;
@@ -436,8 +436,8 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// The context a progress line opens from. Action and middleware contexts supply the graph,
-/// output, and terminal facts of their run.
+/// The context a progress line opens from. Action, middleware, and configuration source contexts
+/// supply the graph, output, and terminal facts of their run.
 pub trait ProgressContext: sealed::Sealed {
     #[doc(hidden)]
     fn progress_parts(&self) -> ProgressParts;
@@ -478,9 +478,22 @@ impl<O> ProgressContext for MiddlewareContext<O> {
     }
 }
 
+impl<O> sealed::Sealed for SourceContext<O> {}
+
+impl<O> ProgressContext for SourceContext<O> {
+    fn progress_parts(&self) -> ProgressParts {
+        ProgressParts {
+            graph: Arc::clone(&self.graph),
+            out: self.out.__progress_out(),
+            host: self.host.clone(),
+            layout: self.out.__progress_layout(),
+        }
+    }
+}
+
 /// Opens a progress line in a region of the context's output: it reports its start, draws its
-/// first frame, and returns at once. An action, and a middleware around the run, each open lines
-/// with their own context.
+/// first frame, and returns at once. An action, a middleware around the run, and a configuration
+/// source each open lines with their own context.
 pub fn progress(context: &impl ProgressContext, settings: ProgressSettings) -> Progress {
     let ProgressParts {
         graph,
