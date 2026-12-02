@@ -54,6 +54,7 @@
 //! | The home folder, or its refusal | [`required_home`], [`home_refusal`], [`home_of`], [`absolute_variable`] |
 //! | One plugin's file | [`PluginRecord::new`]`(record, plugin)` |
 //! | Install files, folders, startup lines | [`PluginRecord::install`] with an [`InstallRequest`] |
+//! | Check whether an install can write, without changing files | `PluginRecord::check_install` with an [`InstallRequest`] |
 //! | Uninstall | [`PluginRecord::uninstall`] |
 //! | Read what is recorded, without writing | [`PluginRecord::read`], [`PluginRecord::directories`], [`PluginRecord::has_pending`], [`PluginRecord::read_registration`] |
 //! | Judge targets before acting (`status`, `--check`) | [`target_refusals`], [`folder_refusals`] |
@@ -141,6 +142,8 @@ mod files;
 mod folders;
 mod lines;
 pub(crate) mod messages;
+#[cfg(feature = "service")]
+mod preflight;
 mod reach;
 mod record;
 mod refresh;

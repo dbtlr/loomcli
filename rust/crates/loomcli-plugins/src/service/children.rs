@@ -247,7 +247,7 @@ fn is_unchanged(unit: &Path, text: &str, files: &[CommittedFile]) -> Result<bool
 
 /// States the recorded files the module removed, and those it kept because they changed.
 async fn report_removals(
-    run: &ChildRun<'_>,
+    name: &str,
     out: &Out,
     removed: &[PathBuf],
     kept: &[PathBuf],
@@ -256,7 +256,7 @@ async fn report_removals(
         out.info(&messages::removed(path)).await?;
     }
     for path in kept {
-        out.info(&messages::kept(run.name, path)).await?;
+        out.info(&messages::kept(name, path)).await?;
     }
     Ok(())
 }
@@ -265,23 +265,20 @@ async fn report_removals(
 /// lists, and states what the module did.
 async fn write_unit(
     prepared: &Prepared<'_>,
-    run: &ChildRun<'_>,
     out: &Out,
-    text: &str,
     files: &[CommittedFile],
+    record: &PluginRecord,
+    request: &InstallRequest,
 ) -> Result<(), Error> {
     let unit = &prepared.unit;
     for file in files.iter().filter(|file| file.path != unit.path) {
         prepared.backend.retire(unit, &file.path).await?;
     }
-    let request =
-        InstallRequest::new().files([InstalledFile::new(&unit.path, text).mode(UNIT_MODE)]);
-    let file = PluginRecord::new(&prepared.record, RECORD_NAME).with_log(run.log);
-    match file.install(&request, run.signal)? {
-        InstallOutcome::Refused(refused) => refuse(run.name, &refused).map_err(Error::from),
+    match record.install(request, unit.manager.signal)? {
+        InstallOutcome::Refused(refused) => refuse(unit.name, &refused).map_err(Error::from),
         InstallOutcome::Installed(done) => {
             out.info(&messages::wrote(&unit.path)).await?;
-            report_removals(run, out, &done.removed, &done.kept).await
+            report_removals(unit.name, out, &done.removed, &done.kept).await
         }
     }
 }
@@ -296,9 +293,12 @@ fn give_unit_mode(unit: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-/// `install`: the checks and refusals, then the unit written unless unchanged, given the unit's
-/// mode either way, loaded, and started. An unchanged unit is not rewritten, so setting the mode
-/// here tightens one an earlier release wrote with a wider mode.
+/// `install`: the checks and refusals, then the unit written unless unchanged, given its mode,
+/// loaded, and started.
+///
+/// Checks writes before creating the output folder. A pending record takes the install path even
+/// when the unit matches, so the record is committed and the manager reloads. Setting the mode
+/// also tightens an unchanged unit an earlier release wrote with a wider mode.
 pub(super) async fn install_child(
     run: &ChildRun<'_>,
     out: &Out,
@@ -311,14 +311,20 @@ pub(super) async fn install_child(
     let unit = &prepared.unit;
     let files = recorded_files(&prepared, Child::Install)?;
     refuse(run.name, &target_refusals(&[unit.path.as_path()], &files)?)?;
+    let record = PluginRecord::new(&prepared.record, RECORD_NAME).with_log(run.log);
+    let unchanged = !record.has_pending()? && is_unchanged(&unit.path, &text, &files)?;
+    let request =
+        InstallRequest::new().files([InstalledFile::new(&unit.path, text).mode(UNIT_MODE)]);
+    if !unchanged {
+        record.check_install(&request)?;
+    }
     if let Some(output) = output {
         create_output_folder(run.name, &output)?;
     }
-    let unchanged = is_unchanged(&unit.path, &text, &files)?;
     if unchanged {
         out.info(&messages::unchanged(&unit.path)).await?;
     } else {
-        write_unit(&prepared, run, out, &text, &files).await?;
+        write_unit(&prepared, out, &files, &record, &request).await?;
     }
     give_unit_mode(&unit.path)?;
     prepared.backend.install(unit, !unchanged).await?;

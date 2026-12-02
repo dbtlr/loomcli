@@ -487,6 +487,13 @@ pub fn real_path(path: &Path) -> io::Result<PathBuf> {
 
 /// The missing directories above `path`, outermost first, which writing it needs created.
 pub fn missing_parents(path: &Path) -> io::Result<Vec<PathBuf>> {
+    missing_parents_using(path, exists)
+}
+
+pub(super) fn missing_parents_using(
+    path: &Path,
+    exists: impl Fn(&Path) -> io::Result<bool>,
+) -> io::Result<Vec<PathBuf>> {
     let mut missing = Vec::new();
     let mut directory = parent_of(path);
     while !exists(&directory)? {

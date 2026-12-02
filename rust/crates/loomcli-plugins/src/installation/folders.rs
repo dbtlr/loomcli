@@ -77,20 +77,27 @@ pub fn remove_whole(path: &Path) -> io::Result<bool> {
 /// Removes each leftover `.<name>.<random>.loom-staging` and `.<name>.<random>.loom-retired`
 /// beside the folder at `path` and returns the removed paths.
 pub fn remove_folder_leftovers(path: &Path) -> io::Result<Vec<PathBuf>> {
-    let directory = disk::parent_of(path);
-    let name = disk::name_of(path);
     let mut removed = Vec::new();
-    for entry in entries_of(&directory)? {
-        if is_marked_entry(&entry, &name, STAGING_SUFFIX)
-            || is_marked_entry(&entry, &name, RETIRED_SUFFIX)
-        {
-            let leftover = directory.join(entry);
-            if remove_whole(&leftover)? {
-                removed.push(leftover);
-            }
+    for leftover in folder_leftovers(path)? {
+        if remove_whole(&leftover)? {
+            removed.push(leftover);
         }
     }
     Ok(removed)
+}
+
+/// Finds the staging and retired paths a folder write or recovery would remove.
+pub(super) fn folder_leftovers(path: &Path) -> io::Result<Vec<PathBuf>> {
+    let directory = disk::parent_of(path);
+    let name = disk::name_of(path);
+    Ok(entries_of(&directory)?
+        .into_iter()
+        .filter(|entry| {
+            is_marked_entry(entry, &name, STAGING_SUFFIX)
+                || is_marked_entry(entry, &name, RETIRED_SUFFIX)
+        })
+        .map(|entry| directory.join(entry))
+        .collect())
 }
 
 /// The path of a folder file under `root`, one segment at a time.

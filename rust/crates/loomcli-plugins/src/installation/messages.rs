@@ -62,13 +62,30 @@ mod sentences {
     }
 
     pub(super) fn write_unwritable(path: &std::path::Path, read_only: bool) -> String {
-        let reason = if read_only {
-            "the file system is read-only"
+        let path = shown_path(path);
+        if read_only {
+            format!(
+                "Cannot write {path} because the file system is read-only. Make the location writable, then run the command again."
+            )
         } else {
-            "you do not have permission to write there"
-        };
+            format!(
+                "Cannot write {path} because you do not have permission to write or search there. Make the location writable and searchable, then run the command again."
+            )
+        }
+    }
+
+    #[cfg(feature = "service")]
+    pub(super) fn path_dangling(path: &std::path::Path) -> String {
         format!(
-            "Cannot write {} because {reason}. Make the location writable, then run the command again.",
+            "Cannot reach {} because one of its folders is a link to a folder that does not exist. Create that folder or remove the link, then run the command again.",
+            shown_path(path)
+        )
+    }
+
+    #[cfg(feature = "service")]
+    pub(super) fn folder_changed_meanwhile(path: &std::path::Path) -> String {
+        format!(
+            "Cannot write {} because another run changed the folder at the same time. Wait for that run to finish, then run the command again.",
             shown_path(path)
         )
     }
