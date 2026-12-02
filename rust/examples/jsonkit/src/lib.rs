@@ -6,6 +6,7 @@
 //! `debug` and `paths` are hidden. The private `doctor` plugin attaches `doctor`, and the private
 //! `explain` plugin contributes `--explain`. Each Command is a module under `commands`, and each
 //! action a module under `actions`.
+#![forbid(unsafe_code)]
 
 pub mod actions;
 pub mod application;

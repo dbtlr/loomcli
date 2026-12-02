@@ -3,6 +3,7 @@
 //! pack views.
 //!
 //! The crate compiles outside any Application, so the Command reads no global option.
+#![forbid(unsafe_code)]
 
 use loomcli_core::{Command, Context, Outcome, Plugin};
 use loomcli_plugins::boxed::{BoxConfig, boxed};

@@ -6,6 +6,7 @@
 //! (`help-extension`, `manifest-extension`, ...), so a crate that supplies a value to a sibling's
 //! extension compiles the descriptors without the sibling. A plugin that declares views keeps them
 //! in its `views` module behind its `-views` feature.
+#![forbid(unsafe_code)]
 
 /// The package part of every identity the pack declares: `@loomcli/plugins/<plugin>`.
 pub const PACKAGE_NAME: &str = "@loomcli/plugins";

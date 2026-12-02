@@ -4,6 +4,7 @@
 //! `cfg(doctest)`, so `cargo test --doc` compiles and runs every Rust block the page holds. The
 //! README's application is also `examples/wordlen.rs`, which `tests/readme.rs` keeps identical to
 //! the README's block.
+#![forbid(unsafe_code)]
 
 /// README.md.
 #[cfg(doctest)]

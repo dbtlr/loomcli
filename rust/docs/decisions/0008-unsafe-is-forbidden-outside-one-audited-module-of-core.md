@@ -2,7 +2,7 @@
 type: adr
 title: ADR-0008 - unsafe is forbidden outside one audited module of core
 description: Every crate of the Rust workspace forbids unsafe code, except one private, Unix-only module of loomcli-core. That module holds a function only when the operator contract needs a system facility, no workspace dependency reaches it safely, and one comment states the block's soundness in full. It holds two - one makes a detached child lead a new session, and one stops the process with SIGTSTP's own default action. The home folder is read through nix, and the process environment is never written. For SIGTSTP it supersedes ADR-0003's statement that signal-hook's emulation stops the process as the reference does.
-status: proposed
+status: accepted
 created: 2026-12-02
 modified: 2026-12-02
 ---
@@ -55,8 +55,9 @@ A system facility that a later change needs follows the same order: a workspace 
 
 ## Status
 
-Proposed on 2026-12-02, ahead of the module. Until the module lands, the workspace lint still forbids `unsafe` everywhere, and the three differences are listed under "Defects owed a fix" in [docs/deviations.md](../deviations.md). The record is accepted with the change that adds the module.
+Accepted on 2026-12-02 with the change that adds the module, `crates/loomcli-core/src/host/sys.rs`. That change sets the lints, and removes the detached-session and `SIGTSTP` differences from "Defects owed a fix" in [docs/deviations.md](../deviations.md); the home folder difference went earlier, through `nix`, with no function in the module.
 
 ## Changelog
 
 - 2026-12-02: Proposed.
+- 2026-12-02: Accepted with the module.

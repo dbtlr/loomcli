@@ -3,6 +3,7 @@
 //!
 //! It is the proof that a crate outside the pack writes a plugin against the same contract: an
 //! extension, a middleware with declared activation, and a failure hint.
+#![forbid(unsafe_code)]
 
 pub mod extension;
 mod hint;

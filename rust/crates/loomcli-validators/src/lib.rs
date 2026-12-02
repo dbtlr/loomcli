@@ -35,6 +35,7 @@
 //! }
 //! struct German;
 //! ```
+#![forbid(unsafe_code)]
 
 mod address;
 mod bounds;

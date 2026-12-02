@@ -9,7 +9,7 @@ rust-version = "1.85"
 license = "MIT"
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
 missing_docs = "warn"
 unnameable_types = "warn"
 
@@ -17,6 +17,7 @@ unnameable_types = "warn"
 unwrap_used = "warn"
 expect_used = "warn"
 must_use_candidate = "warn"
+undocumented_unsafe_blocks = "deny"
 
 # One version of each dependency for the whole workspace. A crate names a dependency with
 # `workspace = true`; a new dependency is added here first, with the reason in the commit message.

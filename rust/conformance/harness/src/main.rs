@@ -1,4 +1,5 @@
 //! The command-line runner for the Rust conformance harness.
+#![forbid(unsafe_code)]
 
 use std::env;
 use std::path::{Path, PathBuf};

@@ -36,3 +36,4 @@ Accepted on 2026-11-12. The code that enforces this record has landed: a run is 
 ## Changelog
 
 - 2026-12-02: [ADR-0008](0008-unsafe-is-forbidden-outside-one-audited-module-of-core.md), proposed, supersedes, for `SIGTSTP`, the Context's statement that `signal-hook`'s default-action emulation stops the process as the reference's re-raise does: the emulation stops it with `SIGSTOP`, and an audited function gives `SIGTSTP` its own default action. The real process handle still reaches signals through `signal-hook`.
+- 2026-12-02: ADR-0008 accepted with the module `crates/loomcli-core/src/host/sys.rs`; the Context's `SIGTSTP` statement stays superseded as the entry above records.

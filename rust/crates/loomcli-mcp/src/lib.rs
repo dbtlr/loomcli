@@ -38,6 +38,7 @@
 //! server.run(input, output).await
 //! # }
 //! ```
+#![forbid(unsafe_code)]
 
 mod connection;
 mod http;
