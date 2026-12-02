@@ -9,11 +9,23 @@ mod service_support;
 
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
 
 use loomcli_core::Build;
-use service_support::{Scenario, not_loaded, ran, run, sandbox};
+use service_support::{Ran, Scenario, not_loaded, ran, run, sandbox};
 
 const UNIT_HOLDS_CONTROL: &str = "notes cannot write its service unit because a path, the description, or an environment variable holds a control character the unit cannot store. Remove the character, then run notes service install again.\n";
+
+fn unwritable(path: &Path) -> Ran {
+    ran(
+        1,
+        "",
+        &format!(
+            "Cannot write {} because you do not have permission to write or search there. Make the location writable and searchable, then run the command again.\n",
+            path.display()
+        ),
+    )
+}
 
 #[tokio::test]
 async fn environment_controls_are_refused_before_any_write_or_manager_call() {
@@ -128,6 +140,164 @@ async fn an_unwritable_output_parent_refuses_install_with_the_permission_sentenc
     );
     assert!(!box_.unit_path("linux").exists());
     assert!(!box_.linux_record().exists());
+    assert!(box_.calls().is_empty());
+}
+
+#[tokio::test]
+async fn an_unwritable_unit_folder_refuses_install_before_the_output_folder_is_created() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let box_ = sandbox();
+    let unit = box_.unit_path("linux");
+    let parent = unit.parent().unwrap();
+    fs::create_dir_all(parent).unwrap();
+    let permissions = fs::metadata(parent).unwrap().permissions();
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o555)).unwrap();
+    let scenario = Scenario::default().output("logs/console.log");
+
+    let result = run(&box_, &["service", "install"], &scenario).await;
+
+    fs::set_permissions(parent, permissions).unwrap();
+    assert!(!box_.home.join("logs").exists());
+    assert_eq!(result, unwritable(&unit));
+    assert!(!unit.exists());
+    assert!(!box_.linux_record().exists());
+    assert!(box_.calls().is_empty());
+}
+
+#[tokio::test]
+async fn an_unwritable_earlier_unit_folder_refuses_install_before_any_change() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let box_ = sandbox();
+    let first = run(&box_, &["service", "install"], &Scenario::default()).await;
+    assert_eq!(first.status, 0, "{}", first.stderr);
+    box_.clear_calls();
+    let earlier = box_.unit_path("linux");
+    let folder = earlier.parent().unwrap();
+    let record = fs::read(box_.linux_record()).unwrap();
+    let config = box_.root.join("config-next");
+    fs::create_dir(&config).unwrap();
+    let scenario = Scenario::default()
+        .with_env("XDG_CONFIG_HOME", config.to_str().unwrap())
+        .output("logs/console.log");
+    let permissions = fs::metadata(folder).unwrap().permissions();
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let result = run(&box_, &["service", "install"], &scenario).await;
+
+    fs::set_permissions(folder, permissions).unwrap();
+    assert_eq!(result, unwritable(&earlier));
+    assert_eq!(fs::read_to_string(earlier).unwrap(), box_.pinned_unit());
+    assert_eq!(fs::read(box_.linux_record()).unwrap(), record);
+    assert!(!config.join("systemd").exists());
+    assert!(!box_.home.join("logs").exists());
+    assert!(box_.calls().is_empty());
+}
+
+#[tokio::test]
+async fn a_dangling_link_above_the_record_names_the_record_folder() {
+    let box_ = sandbox();
+    let missing = box_.root.join("missing");
+    fs::remove_dir(&box_.state).unwrap();
+    symlink(&missing, &box_.state).unwrap();
+    let record = box_.linux_record();
+    let scenario = Scenario::default().output("logs/c.log");
+
+    assert_eq!(
+        run(&box_, &["service", "install"], &scenario).await,
+        ran(
+            1,
+            "",
+            &format!(
+                "Cannot reach {} because one of its folders is a link to a folder that does not exist. Create that folder or remove the link, then run the command again.\n",
+                record.parent().unwrap().display()
+            )
+        )
+    );
+    assert!(!box_.home.join("logs").exists());
+    assert!(!box_.config.join("systemd").exists());
+    assert_eq!(fs::read_link(&box_.state).unwrap(), missing);
+    assert!(!missing.exists());
+    assert!(box_.calls().is_empty());
+}
+
+#[tokio::test]
+async fn install_names_the_first_missing_folder_above_the_unwritable_record() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let box_ = sandbox();
+    let permissions = fs::metadata(&box_.state).unwrap().permissions();
+    fs::set_permissions(&box_.state, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let result = run(&box_, &["service", "install"], &Scenario::default()).await;
+
+    fs::set_permissions(&box_.state, permissions).unwrap();
+    let missing = box_.state.join("notes");
+    assert_eq!(result, unwritable(&missing));
+    assert!(!missing.exists());
+    assert!(!box_.config.join("systemd").exists());
+    assert!(box_.calls().is_empty());
+}
+
+#[tokio::test]
+async fn install_names_the_record_when_its_folder_cannot_give_up_a_staging_file() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let box_ = sandbox();
+    let record = box_.linux_record();
+    let folder = record.parent().unwrap();
+    fs::create_dir_all(folder).unwrap();
+    let staging = folder.join(".service.json.0123456789abcdef.loom-staging");
+    let partial = "{\"format\":1";
+    fs::write(&staging, partial).unwrap();
+    let permissions = fs::metadata(folder).unwrap().permissions();
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let result = run(&box_, &["service", "install"], &Scenario::default()).await;
+
+    fs::set_permissions(folder, permissions).unwrap();
+    assert_eq!(result, unwritable(&record));
+    assert_eq!(fs::read_to_string(staging).unwrap(), partial);
+    assert_eq!(fs::read_dir(folder).unwrap().count(), 1);
+    assert!(!box_.config.join("systemd").exists());
+    assert!(box_.calls().is_empty());
+}
+
+#[tokio::test]
+async fn install_after_a_refused_commit_names_the_record_and_calls_no_manager() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let box_ = sandbox();
+    let scenario = Scenario::default();
+    let first = run(&box_, &["service", "install"], &scenario).await;
+    assert_eq!(first.status, 0, "{}", first.stderr);
+    box_.clear_calls();
+    let unit = box_.unit_path("linux");
+    let unit_bytes = fs::read(&unit).unwrap();
+    let record = box_.linux_record();
+    let pending = fs::read_to_string(&record)
+        .unwrap()
+        .replace("\"state\":\"committed\"", "\"state\":\"pending\"")
+        .replace("\"digest\":", "\"prior\":null,\"intended\":");
+    fs::write(&record, &pending).unwrap();
+    let folder = record.parent().unwrap();
+    let permissions = fs::metadata(folder).unwrap().permissions();
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let result = run(&box_, &["service", "install"], &scenario).await;
+
+    fs::set_permissions(folder, permissions).unwrap();
+    assert_eq!(result, unwritable(&record));
+    assert_eq!(fs::read_to_string(&record).unwrap(), pending);
+    assert_eq!(fs::read_dir(folder).unwrap().count(), 1);
+    assert_eq!(fs::read(&unit).unwrap(), unit_bytes);
+    assert_eq!(fs::read_dir(unit.parent().unwrap()).unwrap().count(), 1);
     assert!(box_.calls().is_empty());
 }
 

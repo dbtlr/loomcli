@@ -61,7 +61,7 @@ plain = []
 self-update = ["installation", "dep:loomcli-validators", "dep:reqwest", "dep:url", "dep:jiff", "dep:rustix"]
 # Service status declares the formatter's JSON view and reads the logging file fact.
 # Tokio supplies the manager read timeouts and launchd's unload polling delay.
-service = ["installation", "format-views", "logging-extension", "dep:tokio"]
+service = ["installation", "format-views", "logging-extension", "dep:rustix", "dep:tokio"]
 skills = ["skills-extension", "installation", "format-views", "help-views", "dep:loomcli-validators"]
 suggestions = ["dep:unicode-normalization"]
 theme = []
@@ -97,8 +97,8 @@ rule = []
 step = []
 table = []
 
-# Completion, external commands, self-update, and the logging extension ask the system whether the
-# process may write, run, or append to a path.
+# Completion, external commands, self-update, service, and the logging extension ask the system
+# whether the process may write, run, or append to a path.
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs"], optional = true }
 # MCP names the Unix errno in bind failures and accept error logs.

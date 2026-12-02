@@ -19,9 +19,11 @@ use super::lines::{
     InstalledLine, LineAction, LineListing, StartupLinesOutcome, held_line, outcome_of, plan_lines,
     recovered_line, unlisted_actions,
 };
+#[cfg(feature = "service")]
+use super::preflight;
 use super::reach::write_failure;
 use super::record::{
-    Committed, CommittedFile, FolderPrior, Pending, PendingFile, PendingFolder,
+    Committed, CommittedFile, FolderPrior, Pending, PendingFile, PendingFolder, PendingLine,
     PendingRegistration, PluginFile, PluginFileRead, RecordProblem, RecordedFolder,
     RecordedRegistration, StartupLine, plugin_file_path, read_plugin_file, write_plugin_file,
 };
@@ -447,25 +449,32 @@ fn recover(
     for folder in &pending.folders {
         record_leftovers(log, remove_folder_leftovers(&folder.path)?);
     }
+    let committed = recovered_of(pending, |entry| recovered_line(entry, log))?;
+    write_plugin_file(path, &PluginFile::Committed(committed.clone()), log)?;
+    Ok(committed)
+}
+
+fn recovered_of(
+    pending: &Pending,
+    read_line: impl Fn(&PendingLine) -> Result<Option<StartupLine>, InstallationError>,
+) -> Result<Committed, InstallationError> {
     let mut directories = Vec::new();
     for directory in &pending.directories {
         if observe(directory)? == Observed::Directory {
             directories.push(directory.clone());
         }
     }
-    let committed = Committed {
+    Ok(Committed {
         directories,
         files: kept(&pending.files, recovered_file)?,
         folders: kept(&pending.folders, recovered_folder)?,
-        lines: kept(&pending.lines, |entry| recovered_line(entry, log))?,
+        lines: kept(&pending.lines, read_line)?,
         registrations: pending
             .registrations
             .iter()
             .filter_map(recovered_registration)
             .collect(),
-    };
-    write_plugin_file(path, &PluginFile::Committed(committed.clone()), log)?;
-    Ok(committed)
+    })
 }
 
 /// Removes each recorded file whose digest is unchanged and keeps each one someone changed.
@@ -527,10 +536,18 @@ pub fn folder_refusals(
     paths: &[&Path],
     folders: &[RecordedFolder],
 ) -> Result<Vec<Refusal>, InstallationError> {
+    folder_refusals_using(paths, folders, disk::exists)
+}
+
+fn folder_refusals_using(
+    paths: &[&Path],
+    folders: &[RecordedFolder],
+    exists: impl Fn(&Path) -> io::Result<bool>,
+) -> Result<Vec<Refusal>, InstallationError> {
     let recorded: BTreeSet<&Path> = folders.iter().map(|folder| folder.path.as_path()).collect();
     let mut refused = Vec::new();
     for path in paths {
-        if !recorded.contains(path) && disk::exists(path)? {
+        if !recorded.contains(path) && exists(path)? {
             refused.push(Refusal::new(*path, RefusalReason::Unrecorded));
         }
     }
@@ -549,6 +566,13 @@ pub fn folder_refusals(
 
 /// Checks reachability before a recorded path can be dropped, even when a file blocks its parent.
 fn read_reachable(path: &Path) -> io::Result<PluginFileRead> {
+    read_reachable_using(path, disk::exists)
+}
+
+fn read_reachable_using(
+    path: &Path,
+    exists: impl Fn(&Path) -> io::Result<bool>,
+) -> io::Result<PluginFileRead> {
     let read = read_plugin_file(path)?;
     match &read {
         PluginFileRead::Read(PluginFile::Committed(file)) => {
@@ -556,6 +580,7 @@ fn read_reachable(path: &Path) -> io::Result<PluginFileRead> {
                 file.files.iter().map(|entry| &entry.path),
                 file.folders.iter().map(|entry| &entry.path),
                 &file.directories,
+                exists,
             )?;
         }
         PluginFileRead::Read(PluginFile::Pending(file)) => {
@@ -563,6 +588,7 @@ fn read_reachable(path: &Path) -> io::Result<PluginFileRead> {
                 file.files.iter().map(|entry| &entry.path),
                 file.folders.iter().map(|entry| &entry.path),
                 &file.directories,
+                exists,
             )?;
         }
         _ => {}
@@ -574,9 +600,10 @@ fn check_reachable<'a>(
     files: impl Iterator<Item = &'a PathBuf>,
     folders: impl Iterator<Item = &'a PathBuf>,
     directories: &'a [PathBuf],
+    exists: impl Fn(&Path) -> io::Result<bool>,
 ) -> io::Result<()> {
     for path in files.chain(folders).chain(directories) {
-        disk::lstat(path)?;
+        exists(path)?;
     }
     Ok(())
 }
@@ -684,13 +711,45 @@ impl PluginRecord {
             Ok(committed) => committed,
             Err(refusal) => return Ok(InstallOutcome::Refused(vec![refusal])),
         };
-        let targets = read_targets(request, &committed)?;
+        let targets = read_targets(request, &committed, observe, disk::exists)?;
         if !targets.refused.is_empty() {
             return Ok(InstallOutcome::Refused(targets.refused));
         }
         let plan = plan_install(request, &committed, targets)?;
         read_signal(signal)?;
         carry_out(&path, &plan, request, self.log.as_ref())
+    }
+
+    /// Checks the record, targets, and removals of an install before the caller changes anything.
+    /// Reads a pending record as recovery would resolve it. Leaves target and record refusals for
+    /// [`Self::install`] to report.
+    ///
+    /// # Errors
+    ///
+    /// A failure to read a path or to write or empty a folder that the install would change.
+    #[cfg(feature = "service")]
+    pub(crate) fn check_install(&self, request: &InstallRequest) -> Result<(), InstallationError> {
+        let path = self.path();
+        let committed = match read_reachable_using(&path, preflight::exists)? {
+            PluginFileRead::Refused(_) => return Ok(()),
+            PluginFileRead::Missing => Committed::default(),
+            PluginFileRead::Read(PluginFile::Committed(committed)) => committed,
+            PluginFileRead::Read(PluginFile::Pending(pending)) => {
+                let leftovers = preflight::leftovers(
+                    pending.folders.iter().map(|folder| folder.path.as_path()),
+                )?;
+                for leftover in &leftovers {
+                    preflight::check_emptiable(leftover)?;
+                }
+                recovered_of(&pending, held_line)?
+            }
+        };
+        let targets = read_targets(request, &committed, preflight::observe, preflight::exists)?;
+        if !targets.refused.is_empty() {
+            return Ok(());
+        }
+        let plan = plan_install(request, &committed, targets)?;
+        check_install_writes(&path, request, &plan)
     }
 
     /// Uninstalls the plugin's files, folders, and startup lines.
@@ -953,6 +1012,8 @@ impl PluginRecord {
 fn read_targets(
     request: &InstallRequest,
     committed: &Committed,
+    observe: impl Fn(&Path) -> io::Result<Observed>,
+    exists: impl Fn(&Path) -> io::Result<bool>,
 ) -> Result<Targets, InstallationError> {
     let observed = request
         .files
@@ -964,7 +1025,7 @@ fn read_targets(
         .iter()
         .map(|folder| folder.path.as_path())
         .collect();
-    let folder_refusals = folder_refusals(&folder_paths, &committed.folders)?;
+    let folder_refusals = folder_refusals_using(&folder_paths, &committed.folders, exists)?;
     let replaced = unique(folder_refusals.iter().map(|refusal| refusal.path.clone()));
     let lines = plan_lines(
         &LineListing {
@@ -1002,6 +1063,51 @@ fn read_targets(
         replaced,
         lines: lines.actions,
     })
+}
+
+#[cfg(feature = "service")]
+fn check_install_writes(
+    path: &Path,
+    request: &InstallRequest,
+    plan: &InstallPlan,
+) -> Result<(), InstallationError> {
+    let mut removed_files = Vec::new();
+    for file in &plan.removals {
+        if matches!(preflight::observe(&file.path)?, Observed::File { digest, .. } if digest == file.digest)
+        {
+            removed_files.push(file.path.as_path());
+        }
+    }
+    let mut removed_folders = Vec::new();
+    for folder in &plan.folder_removals {
+        if changed_references(folder)?.is_empty() && preflight::exists(&folder.path)? {
+            removed_folders.push(folder.path.as_path());
+        }
+    }
+
+    let written_files = request
+        .files
+        .iter()
+        .filter(|file| !plan.unchanged.contains(&file.path))
+        .map(|file| file.path.as_path());
+    let written_folders = request.folders.iter().map(|folder| folder.path.as_path());
+    for target in std::iter::once(path)
+        .chain(written_files)
+        .chain(written_folders.clone())
+        .chain(removed_files)
+        .chain(removed_folders.iter().copied())
+    {
+        preflight::check_writable(target)?;
+    }
+
+    let leftovers = preflight::leftovers(written_folders.clone())?;
+    for folder in written_folders
+        .chain(removed_folders)
+        .chain(leftovers.iter().map(PathBuf::as_path))
+    {
+        preflight::check_emptiable(folder)?;
+    }
+    Ok(())
 }
 
 /// The plan for the targets an install writes. The pending file lists every folder recorded

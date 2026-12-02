@@ -17,7 +17,7 @@ impl fmt::Display for ReachFailure {
 
 impl std::error::Error for ReachFailure {}
 
-fn with_sentence(error: io::Error, sentence: loomcli_core::Phrase) -> io::Error {
+pub(super) fn with_sentence(error: io::Error, sentence: loomcli_core::Phrase) -> io::Error {
     io::Error::new(error.kind(), ReachFailure(sentence))
 }
 
@@ -83,7 +83,7 @@ mod tests {
         assert_eq!(
             failure(write_failure(path, ErrorKind::PermissionDenied.into())),
             format!(
-                "Cannot write {shown} because you do not have permission to write there. Make the location writable, then run the command again.",
+                "Cannot write {shown} because you do not have permission to write or search there. Make the location writable and searchable, then run the command again.",
             )
         );
         assert_eq!(

@@ -803,7 +803,7 @@ async fn a_format_one_upgrade_interrupted_by_permissions_keeps_ownership() {
             status: 1,
             stdout: String::new(),
             stderr: format!(
-                "Cannot write {} because you do not have permission to write there. Make the location writable, then run the command again.\n",
+                "Cannot write {} because you do not have permission to write or search there. Make the location writable and searchable, then run the command again.\n",
                 f.folder.display(),
             ),
         }
@@ -1111,7 +1111,7 @@ async fn fresh_install_names_the_skill_folder_it_cannot_write() {
             status: 1,
             stdout: String::new(),
             stderr: format!(
-                "Cannot write {} because you do not have permission to write there. Make the location writable, then run the command again.\n",
+                "Cannot write {} because you do not have permission to write or search there. Make the location writable and searchable, then run the command again.\n",
                 f.folder.display(),
             ),
         }

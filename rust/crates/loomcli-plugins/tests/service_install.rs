@@ -12,7 +12,7 @@ use std::os::unix::fs::PermissionsExt;
 
 use service_support::{
     Answer, Scenario, agent, committed_record, digest_of, domain, lines, loaded, not_loaded, one,
-    run, sandbox, turns,
+    ran, run, sandbox, turns,
 };
 
 #[tokio::test]
@@ -186,6 +186,79 @@ async fn a_distributed_install_on_linux_writes_the_pinned_unit_records_it_and_re
             "systemctl --user restart com.acme.notes.service",
         ]
     );
+}
+
+#[tokio::test]
+async fn install_after_a_refused_commit_reloads_the_manager_and_commits_the_record() {
+    let box_ = sandbox();
+    let scenario = Scenario::default();
+    let first = run(&box_, &["service", "install"], &scenario).await;
+    assert_eq!(first.status, 0, "{}", first.stderr);
+    let record = box_.linux_record();
+    let committed = fs::read_to_string(&record).unwrap();
+    // The unit had been written when the record's folder refused the commit.
+    let pending = committed
+        .replace("\"state\":\"committed\"", "\"state\":\"pending\"")
+        .replace("\"digest\":", "\"prior\":null,\"intended\":");
+    fs::write(&record, pending).unwrap();
+    box_.clear_calls();
+
+    let result = run(&box_, &["service", "install"], &scenario).await;
+
+    assert_eq!(
+        result,
+        ran(
+            0,
+            "",
+            &format!(
+                "ℹ Wrote {}.\n✔ Started com.acme.notes.\n",
+                box_.unit_path("linux").display()
+            )
+        )
+    );
+    assert_eq!(
+        box_.calls(),
+        [
+            "systemctl --user daemon-reload",
+            "systemctl --user enable com.acme.notes.service",
+            "systemctl --user restart com.acme.notes.service",
+        ]
+    );
+    assert_eq!(fs::read_to_string(record).unwrap(), committed);
+}
+
+#[tokio::test]
+async fn install_commits_a_pending_record_when_the_unchanged_units_folder_is_unwritable() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let box_ = sandbox();
+    let scenario = Scenario::default();
+    let first = run(&box_, &["service", "install"], &scenario).await;
+    assert_eq!(first.status, 0, "{}", first.stderr);
+    let record = box_.linux_record();
+    let committed = fs::read_to_string(&record).unwrap();
+    let pending = committed
+        .replace("\"state\":\"committed\"", "\"state\":\"pending\"")
+        .replace("\"digest\":", "\"prior\":null,\"intended\":");
+    fs::write(&record, pending).unwrap();
+    let unit = box_.unit_path("linux");
+    let folder = unit.parent().unwrap();
+    let permissions = fs::metadata(folder).unwrap().permissions();
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let result = run(&box_, &["service", "install"], &scenario).await;
+
+    fs::set_permissions(folder, permissions).unwrap();
+    assert_eq!(
+        result,
+        ran(
+            0,
+            "",
+            &format!("ℹ Wrote {}.\n✔ Started com.acme.notes.\n", unit.display())
+        )
+    );
+    assert_eq!(fs::read_to_string(record).unwrap(), committed);
 }
 
 #[tokio::test]
