@@ -167,6 +167,7 @@ pub use folders::{FolderFile, fill_folder, remove_folder_leftovers, remove_whole
 #[cfg(feature = "skills")]
 pub(crate) use folders::{changed_references, stale_files};
 pub use lines::{InstalledLine, StartupLinesOutcome};
+#[cfg(feature = "service")]
 pub(crate) use reach::write_failure;
 pub use record::{
     Committed, CommittedFile, FolderDigest, FolderPrior, Pending, PendingFile, PendingFolder,
