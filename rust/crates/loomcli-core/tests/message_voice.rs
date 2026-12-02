@@ -199,13 +199,6 @@ const PINS: &[Pin<'_>] = &[
         1,
         "Escapes the validator's issue for a Developer Diagnostic about an extension value.",
     ),
-    Pin::new(
-        Check::OutsideText,
-        "plugins/provided.rs",
-        "crate::failures::FailureFacts::message(failure)",
-        1,
-        "Copies a provider close failure's English message into a structured log field.",
-    ),
 ];
 
 #[test]

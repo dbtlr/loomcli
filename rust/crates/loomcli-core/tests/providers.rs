@@ -763,6 +763,39 @@ async fn logs_a_close_that_fails_on_a_run_that_already_failed() {
     );
 }
 
+#[tokio::test]
+async fn logs_a_failing_close_with_its_name_message_and_cause() {
+    let events: Arc<Mutex<Vec<LogEvent>>> = Arc::default();
+    let failing = Provider::new("failing", |_: ProviderContext| async {
+        Ok("value".to_owned())
+    })
+    .close(|_: Arc<String>| async {
+        Err(FatalError::with_cause(
+            "The close failed.",
+            Error::from_foreign("socket gone".into()),
+        )
+        .into())
+    });
+    let app = Application::new("app").command(
+        Command::new("get")
+            .uses([&failing])
+            .action(|_: Context| async { Err(rejected("The action failed.")) }),
+    );
+    let app = collecting(app, &events);
+    let ran = run(&app, &["get"]).await;
+    assert_eq!(ran.status, 65);
+    let events = close_events(&events);
+    let [(LogLevel::Error, fields)] = events.as_slice() else {
+        panic!("not one error event: {events:?}");
+    };
+    assert_eq!(fields["provider"], "failing");
+    let error = &fields["error"];
+    assert_eq!(error["name"], "FatalError");
+    assert_eq!(error["message"], "The close failed.");
+    assert_eq!(error["cause"]["name"], "Error");
+    assert_eq!(error["cause"]["message"], "socket gone");
+}
+
 // Cancellation.
 
 #[tokio::test]

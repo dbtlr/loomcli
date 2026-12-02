@@ -268,26 +268,10 @@ async fn close_values(built: Vec<Built>, log: &Log, fails: bool) -> Option<Error
             log.error(
                 messages::PROVIDER_CLOSE_FAILED,
                 LogFields::new()
-                    .field("error", error_fields(&error))
+                    .error_field("error", &error)
                     .field("provider", &*entry.provider.inner.name),
             );
         }
     }
     first
-}
-
-/// What a close's error logs as: its name, the failure class or the foreign error's type, and its
-/// message.
-fn error_fields(error: &Error) -> serde_json::Value {
-    let (name, message) = match error.failure() {
-        Some(failure) => (
-            failure.class().name().to_owned(),
-            crate::failures::FailureFacts::message(failure).to_owned(),
-        ),
-        None => (
-            error.foreign_type_name().unwrap_or("Error").to_owned(),
-            error.foreign().map(ToString::to_string).unwrap_or_default(),
-        ),
-    };
-    serde_json::json!({ "message": message, "name": name })
 }

@@ -72,7 +72,7 @@ version = ["version-views", "format-views"]
 markdown = ["dep:regex"]
 # Internal, not a plugin: the installation record writer that completion, manpage, skills, mcp,
 # self-update, and service share. It digests what it installs with SHA-256 through sha2.
-installation = ["dep:sha2"]
+installation = ["dep:sha2", "dep:nix"]
 # Extension descriptor modules.
 completion-extension = []
 config-extension = []
@@ -101,7 +101,8 @@ table = []
 # whether the process may write, run, or append to a path.
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs"], optional = true }
-# MCP names the Unix errno in bind failures and accept error logs.
+# MCP names the Unix errno in bind failures and accept error logs, and a refresh's log event
+# names the one of a binary that cannot start.
 nix = { workspace = true, optional = true }
 
 [dev-dependencies]
