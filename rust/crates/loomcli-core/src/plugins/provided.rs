@@ -4,9 +4,14 @@
 //!
 //! This is the reference's `RunValues` and `PersistentValues`. A run builds and closes its own
 //! ephemeral values; the persistent values belong to its outermost run, which closes them after its
-//! own ephemeral ones.
+//! own ephemeral ones. Each persistent build runs on its own task, and every run that needs the
+//! value while it builds receives its value or its failure.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use tokio::sync::watch;
+use tokio::task::{AbortHandle, JoinHandle};
 
 use crate::__private::RunState;
 use crate::failures::Error;
@@ -17,7 +22,7 @@ use crate::inspection::CommandGraph;
 use crate::invocation::InvokedBy;
 use crate::output::emit::Channel;
 use crate::output::{Log, LogFields, Out};
-use crate::signals::RunSignal;
+use crate::signals::{CancellationSource, RunSignal};
 
 use super::messages;
 use super::provider::{ErasedOpen, ErasedValue, ProvidedValues, ProviderKey};
@@ -79,11 +84,77 @@ pub(crate) enum BuildOutcome {
     Cancelled(Option<Error>),
 }
 
-/// The persistent values of one outermost run, which every run inside it shares.
+/// How one run's attempt to obtain a value ended without one: the opener's error, or the shared
+/// build was aborted because its outermost run was dropped.
+enum Ended {
+    Failed(Error),
+    Aborted,
+}
+
+/// How one persistent build ended, which every run waiting on it receives once.
+#[derive(Clone)]
+enum Ending {
+    Value(ErasedValue),
+    Failed(Arc<Error>),
+    Panicked,
+    Aborted,
+}
+
+/// What a waiting run holds: the channel of the one build it subscribed to.
+type EndingReceiver = watch::Receiver<Option<Ending>>;
+
+/// One persistent provider's slot. A provider with no slot has no build in flight and no value:
+/// none started, the last one did not return a value, or the close cleared the slots.
+enum Slot {
+    /// A build in flight, identified by `build`, with its channel and its task.
+    Building {
+        build: u64,
+        ending: EndingReceiver,
+        task: JoinHandle<()>,
+    },
+    /// The value a build returned.
+    Built(ErasedValue),
+}
+
+/// The slots and the built values, under one lock that no `await` holds.
+#[derive(Default)]
+struct Slots {
+    /// The identity the next build takes, so a build updates only the slot that still holds it.
+    next_build: u64,
+    slots: Vec<(ProviderKey, Slot)>,
+    /// The values in the order their builds completed.
+    built: Vec<Built>,
+}
+
+impl Slots {
+    fn slot(&self, key: &ProviderKey) -> Option<&Slot> {
+        self.slots
+            .iter()
+            .find(|(held, _)| held == key)
+            .map(|(_, slot)| slot)
+    }
+
+    /// Whether the slot of `key` still holds the build `build`.
+    fn holds(&self, key: &ProviderKey, build: u64) -> bool {
+        matches!(self.slot(key), Some(Slot::Building { build: held, .. }) if *held == build)
+    }
+
+    fn remove(&mut self, key: &ProviderKey) {
+        self.slots.retain(|(held, _)| held != key);
+    }
+
+    fn set(&mut self, key: ProviderKey, slot: Slot) {
+        self.remove(&key);
+        self.slots.push((key, slot));
+    }
+}
+
+/// The persistent values of one outermost run, which every run inside it shares. Each provider's
+/// build in flight is shared with every run that needs the value meanwhile, its failure included,
+/// as the reference's one promise per build is; a run that needs the value after a build that did
+/// not return one builds again.
 pub(crate) struct PersistentValues {
-    /// Held across each build, so two runs that first need one value build it once.
-    gate: tokio::sync::Mutex<()>,
-    built: Mutex<Vec<Built>>,
+    slots: Arc<Mutex<Slots>>,
     /// The outermost run's opener scope, which every persistent opener reads.
     scope: OpenerScope,
 }
@@ -91,42 +162,191 @@ pub(crate) struct PersistentValues {
 impl PersistentValues {
     pub(crate) fn new(scope: OpenerScope) -> Self {
         Self {
-            gate: tokio::sync::Mutex::new(()),
-            built: Mutex::new(Vec::new()),
+            slots: Arc::default(),
             scope,
         }
     }
 
-    /// The value of one persistent provider, built now unless an earlier run built it. A build
-    /// that fails leaves nothing behind, so the next run that needs the value builds it again.
+    /// The value of one persistent provider: the value a build returned, else the ending of the
+    /// build in flight, else the ending of a build this run starts. A run's own cancellation does
+    /// not end its wait, and dropping it leaves the build running for the other runs.
     async fn obtain(
         &self,
         needed: &AnyProvider,
         open: ErasedOpen,
         provided: ProvidedValues,
-    ) -> Result<ErasedValue, Error> {
-        let _building = self.gate.lock().await;
+    ) -> Result<ErasedValue, Ended> {
         let key = needed.key();
-        if let Some(value) = locked(&self.built)
-            .iter()
-            .find(|built| built.provider.key() == key)
-            .map(|built| Arc::clone(&built.value))
-        {
-            return Ok(value);
+        let mut ending = {
+            let mut slots = locked(&self.slots);
+            match slots.slot(&key) {
+                Some(Slot::Built(value)) => return Ok(Arc::clone(value)),
+                Some(Slot::Building { ending, .. }) => ending.clone(),
+                None => self.start(&mut slots, needed, open, provided),
+            }
+        };
+        // A channel that closes without an ending is a build whose task went without its guard
+        // sending, which only an aborted task does.
+        let settled = ending
+            .wait_for(Option::is_some)
+            .await
+            .ok()
+            .and_then(|seen| (*seen).clone());
+        match settled.unwrap_or(Ending::Aborted) {
+            Ending::Value(value) => Ok(value),
+            Ending::Failed(error) => Err(Ended::Failed(Error::shared(error))),
+            Ending::Aborted => Err(Ended::Aborted),
+            Ending::Panicked => panic!("{}", build_panicked(&needed.inner.name)),
         }
-        let value = open(self.scope.context(provided)).await?;
-        locked(&self.built).push(Built {
-            provider: needed.clone(),
-            value: Arc::clone(&value),
-        });
-        Ok(value)
     }
 
-    /// Closes every persistent value once each build in flight has settled.
+    /// Starts the build of `needed` on its own task and marks its slot `Building`, under the lock
+    /// the caller holds, and returns the build's channel.
+    fn start(
+        &self,
+        slots: &mut Slots,
+        needed: &AnyProvider,
+        open: ErasedOpen,
+        provided: ProvidedValues,
+    ) -> EndingReceiver {
+        let build = slots.next_build;
+        slots.next_build += 1;
+        let (sender, receiver) = watch::channel(None);
+        // The guard exists before the spawn and moves into the task, so a task dropped before its
+        // first poll still sends its ending and clears its slot.
+        let guard = BuildGuard {
+            slots: Arc::clone(&self.slots),
+            key: needed.key(),
+            build,
+            sender: Some(sender),
+        };
+        let context = self.scope.context(provided);
+        let provider = needed.clone();
+        let task = tokio::spawn(async move {
+            let guard = guard;
+            let outcome = open(context).await;
+            guard.settle(provider, outcome);
+        });
+        slots.set(
+            needed.key(),
+            Slot::Building {
+                build,
+                ending: receiver.clone(),
+                task,
+            },
+        );
+        receiver
+    }
+
+    /// Aborts every build in flight, for an outermost run dropped before its close finished.
+    fn abort_builds(&self) {
+        let tasks: Vec<AbortHandle> = locked(&self.slots)
+            .slots
+            .iter()
+            .filter_map(|(_, slot)| match slot {
+                Slot::Building { task, .. } => Some(task.abort_handle()),
+                Slot::Built(_) => None,
+            })
+            .collect();
+        // Outside the lock, because an aborted task's guard takes it.
+        for task in tasks {
+            task.abort();
+        }
+    }
+
+    /// Closes every persistent value once each build in flight when the close starts has settled,
+    /// latest completed first.
     async fn close(&self, log: &Log, fails: bool) -> Option<Error> {
-        let _settled = self.gate.lock().await;
-        let built = std::mem::take(&mut *locked(&self.built));
+        let in_flight: Vec<EndingReceiver> = locked(&self.slots)
+            .slots
+            .iter()
+            .filter_map(|(_, slot)| match slot {
+                Slot::Building { ending, .. } => Some(ending.clone()),
+                Slot::Built(_) => None,
+            })
+            .collect();
+        for mut ending in in_flight {
+            // Any ending settles a build, and so does a channel that closed without one.
+            let _ = ending.wait_for(Option::is_some).await;
+        }
+        let built = {
+            let mut slots = locked(&self.slots);
+            slots.slots.clear();
+            std::mem::take(&mut slots.built)
+        };
         close_values(built, log, fails).await
+    }
+}
+
+/// The panic of a run that waited on a persistent build whose opener panicked; the panic hook
+/// already reported the opener's own panic. A panic is the author's report of a broken invariant,
+/// not an operator message, so it stays beside the code that raises it and is not localized.
+fn build_panicked(name: &str) -> String {
+    format!(
+        "The opener of persistent provider {} panicked, so the run that waited on its build cannot continue.",
+        quoted(name)
+    )
+}
+
+/// The ending of one build's task. It settles the slot and sends the build's outcome once, or, when
+/// the task goes without settling, sends `Panicked` during an unwind and `Aborted` otherwise.
+struct BuildGuard {
+    slots: Arc<Mutex<Slots>>,
+    key: ProviderKey,
+    build: u64,
+    sender: Option<watch::Sender<Option<Ending>>>,
+}
+
+impl BuildGuard {
+    /// Updates the slot first, while it still holds this build, and then sends the outcome: the
+    /// value, which joins `built` in completion order, or the shared failure, which clears the
+    /// slot so a later run builds again.
+    fn settle(mut self, provider: AnyProvider, outcome: Result<ErasedValue, Error>) {
+        let ending = {
+            let mut slots = locked(&self.slots);
+            let ours = slots.holds(&self.key, self.build);
+            match outcome {
+                Ok(value) => {
+                    if ours {
+                        slots.set(self.key.clone(), Slot::Built(Arc::clone(&value)));
+                        slots.built.push(Built {
+                            provider,
+                            value: Arc::clone(&value),
+                        });
+                    }
+                    Ending::Value(value)
+                }
+                Err(error) => {
+                    if ours {
+                        slots.remove(&self.key);
+                    }
+                    Ending::Failed(error.into_shared())
+                }
+            }
+        };
+        if let Some(sender) = self.sender.take() {
+            sender.send_replace(Some(ending));
+        }
+    }
+}
+
+impl Drop for BuildGuard {
+    fn drop(&mut self) {
+        let Some(sender) = self.sender.take() else {
+            return;
+        };
+        let ending = if std::thread::panicking() {
+            Ending::Panicked
+        } else {
+            Ending::Aborted
+        };
+        {
+            let mut slots = locked(&self.slots);
+            if slots.holds(&self.key, self.build) {
+                slots.remove(&self.key);
+            }
+        }
+        sender.send_replace(Some(ending));
     }
 }
 
@@ -139,6 +359,8 @@ pub(crate) struct RunValues {
     outermost: bool,
     /// The openers a test substituted, each keyed by the provider it replaces.
     substitutes: Arc<[AnyProvider]>,
+    /// Whether the outermost run's close finished, after which dropping it aborts nothing.
+    closed: AtomicBool,
 }
 
 impl RunValues {
@@ -154,13 +376,16 @@ impl RunValues {
             persistent,
             outermost,
             substitutes,
+            closed: AtomicBool::new(false),
         }
     }
 
     /// Builds what `uses` reaches, one value at a time, dependencies first, reusing each persistent
-    /// value the outermost run already holds. When the run's signal is cancelled, the opener in
-    /// flight settles and nothing further is built. An opener's `Err` on a live run is returned;
-    /// the caller closes what was built.
+    /// value the outermost run already holds or is building. When the run's signal is cancelled,
+    /// the opener in flight settles and nothing further is built. An opener's `Err` on a live run
+    /// is returned; the caller closes what was built. A shared build that was aborted, because its
+    /// outermost run was dropped, cancels this run as its caller would, so it resolves cancelled
+    /// with the caller's code rather than as a run that completed without its action.
     pub(crate) async fn build(&self, uses: &[AnyProvider]) -> Result<BuildOutcome, Error> {
         let signal = &self.scope.signal;
         let mut values: Vec<(ProviderKey, ErasedValue)> = Vec::new();
@@ -170,10 +395,14 @@ impl RunValues {
             }
             match self.open(&needed, &values).await {
                 Ok(value) => values.push((needed.key(), value)),
-                Err(error) if signal.is_cancelled() => {
+                Err(Ended::Aborted) => {
+                    signal.abort(CancellationSource::Caller, None);
+                    return Ok(BuildOutcome::Cancelled(None));
+                }
+                Err(Ended::Failed(error)) if signal.is_cancelled() => {
                     return Ok(BuildOutcome::Cancelled(Some(error)));
                 }
-                Err(error) => return Err(error),
+                Err(Ended::Failed(error)) => return Err(error),
             }
         }
         if signal.is_cancelled() {
@@ -193,6 +422,7 @@ impl RunValues {
             return first;
         }
         let persistent = self.persistent.close(&log, fails && first.is_none()).await;
+        self.closed.store(true, Ordering::SeqCst);
         first.or(persistent)
     }
 
@@ -201,7 +431,7 @@ impl RunValues {
         &self,
         needed: &AnyProvider,
         built: &[(ProviderKey, ErasedValue)],
-    ) -> Result<ErasedValue, Error> {
+    ) -> Result<ErasedValue, Ended> {
         let key = needed.key();
         let open = self
             .substitutes
@@ -219,12 +449,24 @@ impl RunValues {
         if needed.inner.persistent {
             return self.persistent.obtain(needed, open, provided).await;
         }
-        let value = open(self.scope.context(provided)).await?;
+        let value = open(self.scope.context(provided))
+            .await
+            .map_err(Ended::Failed)?;
         locked(&self.ephemeral).push(Built {
             provider: needed.clone(),
             value: Arc::clone(&value),
         });
         Ok(value)
+    }
+}
+
+impl Drop for RunValues {
+    /// An outermost run dropped before its close finished, as an embedder's timeout drops it,
+    /// aborts its persistent builds in flight, so no opener outlives the run that owns it.
+    fn drop(&mut self) {
+        if self.outermost && !self.closed.load(Ordering::SeqCst) {
+            self.persistent.abort_builds();
+        }
     }
 }
 

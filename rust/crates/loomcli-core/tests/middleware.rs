@@ -2370,9 +2370,9 @@ struct UnavailableError {
 /// The application's translator, which records each call and answers with the 69 failure.
 fn answering(calls: &Calls) -> loomcli_core::Translation {
     let calls = Arc::clone(calls);
-    loomcli_core::translate(move |_: SyntaxError| {
+    loomcli_core::translate(move |_: &SyntaxError, _| {
         push(&calls, "application:SyntaxError");
-        Ok(UnavailableError {
+        Some(UnavailableError {
             base: FatalError::new("Unavailable from application."),
         })
     })

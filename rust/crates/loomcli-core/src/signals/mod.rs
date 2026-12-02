@@ -31,7 +31,8 @@ pub enum EndingSignal {
 pub enum CancellationSource {
     /// An ending signal reached the process.
     Signal(EndingSignal),
-    /// The caller's own signal, handed to `run` or `invoke`, aborted.
+    /// The caller's own signal, handed to `run` or `invoke`, aborted, or the outermost run was
+    /// dropped while this run waited on a persistent build it shared.
     Caller,
     /// The action called `cancel()`.
     Action,
@@ -146,7 +147,8 @@ impl RunSignal {
     }
 
     /// The reason the run was cancelled, or `None` while it runs. A run the caller's signal
-    /// cancelled reads `Caller`, with no cause: a `CancellationToken` carries no value. An action's
+    /// cancelled, or one whose shared persistent build its dropped outermost run aborted, reads
+    /// `Caller`, with no cause: a `CancellationToken` carries no value. An action's
     /// call its run's cancellation reached reads the run's reason.
     #[must_use]
     pub fn reason(&self) -> Option<&CancellationReason> {

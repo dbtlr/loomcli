@@ -459,8 +459,8 @@ struct TranslatedError {
 }
 
 fn failures(broken_view: bool) -> Group {
-    let app = Application::new("probe").translators([translate(|_: ForeignError| {
-        Ok(TranslatedError {
+    let app = Application::new("probe").translators([translate(|_: &ForeignError, _| {
+        Some(TranslatedError {
             base: FatalError::new("The foreign call failed."),
         })
     })]);

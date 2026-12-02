@@ -6,18 +6,22 @@ use crate::output::IntoRendered;
 
 use super::{Error, Failure, FailureForm};
 
+/// The erased translator a [`Translation`] holds: it borrows a shared error and answers the failure
+/// to report, or `None`.
+type ErasedTranslator = dyn Fn(&Error) -> Option<Error> + Send + Sync;
+
 /// A translation: a foreign error type paired with the function that turns it into a failure.
 /// `translate` builds it; an Application or a plugin lists it under `translators`.
 #[derive(Clone)]
 pub struct Translation {
-    /// Answers a foreign error of the translation's type with the failure to report, or hands the
-    /// error back unchanged.
-    pub(crate) translate: Arc<dyn Fn(Error) -> Result<Error, Error> + Send + Sync>,
+    /// Answers a shared foreign error of the translation's type with the failure to report, or
+    /// `None` to pass it on.
+    pub(crate) translate: Arc<ErasedTranslator>,
 }
 
 impl Translation {
-    /// Offers `error` to this translation: the failure it returns, or the error handed back.
-    pub(crate) fn offer(&self, error: Error) -> Result<Error, Error> {
+    /// Offers the shared `error` to this translation: the failure it returns, or `None`.
+    pub(crate) fn offer(&self, error: &Error) -> Option<Error> {
         (self.translate)(error)
     }
 }
@@ -25,6 +29,10 @@ impl Translation {
 /// Offers a foreign error to each translation in order, the application's first and then each
 /// plugin's in installation order, and returns the first failure one returns, or the error itself
 /// when none answers. A failure is never offered.
+///
+/// The error is shared once, before its first offer, so every translator borrows one error and
+/// may keep a handle on it as its failure's cause. An error that no translator answers comes back
+/// as that handle, which reads as the original.
 pub(crate) fn translated<'a>(
     error: Error,
     translations: impl IntoIterator<Item = &'a Translation>,
@@ -32,18 +40,19 @@ pub(crate) fn translated<'a>(
     if error.failure().is_some() {
         return error;
     }
-    let mut pending = error;
-    for translation in translations {
-        match translation.offer(pending) {
-            Ok(failure) => return failure,
-            Err(handed) => pending = handed,
-        }
-    }
-    pending
+    let shared = Error::shared(error.into_shared());
+    translations
+        .into_iter()
+        .find_map(|translation| translation.offer(&shared))
+        .unwrap_or(shared)
 }
 
-/// Pairs the foreign error type `E` with a translator. The translator receives the error by value
-/// and returns a failure, or hands the error back to pass it on to the next translation.
+/// Pairs the foreign error type `E` with a translator. The translator borrows the error, receives
+/// a handle on it, and returns a failure, or `None` to pass the error on to the next translation.
+///
+/// The handle is an [`Error`] that reads as the original. A translator that keeps it as its
+/// failure's cause passes it to a cause setter, such as `FatalError::with_cause(message, cause)`;
+/// one that drops it leaves its failure with no cause, because core sets none.
 ///
 /// A translation matches a foreign error whose type is exactly `E`. Translators run synchronously,
 /// the application's first, then each plugin's in installation order; the first failure wins.
@@ -51,11 +60,14 @@ pub fn translate<E, F, T>(translator: T) -> Translation
 where
     E: std::error::Error + Send + Sync + 'static,
     F: Failure,
-    T: Fn(E) -> Result<F, E> + Send + Sync + 'static,
+    T: Fn(&E, Error) -> Option<F> + Send + Sync + 'static,
 {
     Translation {
-        translate: Arc::new(move |error: Error| {
-            error.answer_foreign(|foreign: E| translator(foreign).map(Error::from_failure))
+        translate: Arc::new(move |error: &Error| {
+            let foreign = error.foreign()?.downcast_ref::<E>()?;
+            // `translated` shares the error before its first offer, so the handle is there.
+            let cause = error.handle()?;
+            translator(foreign, cause).map(Error::from_failure)
         }),
     }
 }

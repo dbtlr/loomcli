@@ -213,8 +213,37 @@ pub(crate) fn foreign_failure(error: Error) -> InternalError {
 
 /// Every error reaches reporting as a failure: a failure as itself, and a foreign error as the
 /// `foreign-throw` defect.
-pub(crate) fn to_failure(error: Error) -> Box<dyn Failure> {
-    error
-        .into_failure()
-        .unwrap_or_else(|error| Box::new(foreign_failure(error)))
+pub(crate) fn to_failure(error: Error) -> Reported {
+    if error.failure().is_some() {
+        return Reported(error);
+    }
+    Reported::of(foreign_failure(error))
+}
+
+/// An error known to be a failure, as the failure path holds each failure it reports. It reads the
+/// failure through [`Error::failure`], so a failure that several runs share, such as a persistent
+/// build's, is read where it lives and never moved, and one report's hook and view read one address.
+pub(crate) struct Reported(Error);
+
+impl Reported {
+    /// A failure core constructed itself, ready to report.
+    pub(crate) fn of<F: Failure>(failure: F) -> Self {
+        Self(Error::from_failure(failure))
+    }
+
+    /// The error that holds the failure.
+    pub(crate) fn into_error(self) -> Error {
+        self.0
+    }
+}
+
+impl std::ops::Deref for Reported {
+    type Target = dyn Failure;
+
+    #[allow(clippy::expect_used)]
+    fn deref(&self) -> &Self::Target {
+        // `to_failure` and `of` build every `Reported`, each from an error whose `failure()`
+        // answers, and an `Error` never changes what it is.
+        self.0.failure().expect("a reported error is a failure")
+    }
 }

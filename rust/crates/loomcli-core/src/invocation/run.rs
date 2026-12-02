@@ -23,8 +23,8 @@ use crate::diagnostics::{DiagnosticParts, rules};
 use crate::failures::form::{FormScene, failure_form};
 use crate::failures::translators::translated;
 use crate::failures::wording::{
-    core_text, display_message, foreign_failure, generic_defect_text, is_author_fault, quoted,
-    reason_of, rendered_core_text, to_failure,
+    Reported, core_text, display_message, foreign_failure, generic_defect_text, is_author_fault,
+    quoted, reason_of, rendered_core_text, to_failure,
 };
 use crate::failures::{
     Error, ExitCode, Failure, FailureExitCode, FailureFacts, FailureForm, FailureViewContext,
@@ -1118,7 +1118,7 @@ async fn settle(
         reported: false,
     };
     // The failure that set the run's code, with the form its report built.
-    let mut decisive: Option<(Box<dyn Failure>, Option<FailureForm>)> = None;
+    let mut decisive: Option<(Reported, Option<FailureForm>)> = None;
     // Whether a translator answered the destination's own write error, which the action let
     // propagate: that failure then reports in place of the failed destination's plain report,
     // with its own code. A translator that answers any other error leaves the destination fault.
@@ -1189,7 +1189,7 @@ async fn settle(
         decisive = Some((failure, form));
     }
     if let Some(thrown) = scene.state.log.take_thrown() {
-        let failure: Box<dyn Failure> = Box::new(foreign_failure(thrown));
+        let failure = Reported::of(foreign_failure(thrown));
         let (_, reported) = report(scene, reached, &*failure, &mut reports).await;
         // After a primary outcome that succeeded, the hook's failure decides the run.
         if failure_code.is_none() {
@@ -1214,7 +1214,7 @@ async fn settle(
         }
         // A run whose destination alone failed reports that defect, which is its failure.
         if decisive.is_none() {
-            decisive = Some((Box::new(defect), Some(defect_form)));
+            decisive = Some((Reported::of(defect), Some(defect_form)));
         }
     }
     // A region nothing closed yet, such as one a run whose stdout broke left open, closes here.
@@ -1239,14 +1239,14 @@ async fn settle(
             rules::BROKEN_DESTINATION,
             DiagnosticParts::new("Could not write invocation output."),
         );
-        (Box::new(defect), None)
+        (Reported::of(defect), None)
     });
     // A failure no report reached, such as one whose stderr had failed, ran no hook, so its form
     // holds no hint.
     let form = form.unwrap_or_else(|| self::form(scene, &*failure, &[]));
     RunEnd::Failed {
         exit_code,
-        failure: Error::from_boxed_failure(failure),
+        failure: failure.into_error(),
         form,
         path: output.route(),
     }
