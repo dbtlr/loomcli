@@ -26,6 +26,8 @@ use super::lines::{
     feature = "manpage"
 ))]
 use super::preflight;
+#[cfg(feature = "completion")]
+use super::reach::changed_meanwhile;
 use super::reach::write_failure;
 use super::record::{
     Committed, CommittedFile, FolderPrior, Pending, PendingFile, PendingFolder, PendingLine,
@@ -999,7 +1001,7 @@ impl PluginRecord {
     #[cfg(feature = "completion")]
     pub(crate) fn apply_adoption(&self, directories: &[PathBuf]) -> Result<(), InstallationError> {
         if !self.adopt_directories(directories)? {
-            return Err(preflight::changed_meanwhile(&self.path()).into());
+            return Err(changed_meanwhile(&self.path()).into());
         }
         Ok(())
     }

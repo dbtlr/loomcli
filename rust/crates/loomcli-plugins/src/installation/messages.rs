@@ -87,12 +87,6 @@ mod sentences {
         )
     }
 
-    #[cfg(any(
-        feature = "service",
-        feature = "completion",
-        feature = "skills",
-        feature = "manpage"
-    ))]
     pub(super) fn folder_changed_meanwhile(path: &std::path::Path) -> String {
         format!(
             "Cannot write {} because another run changed the folder at the same time. Wait for that run to finish, then run the command again.",

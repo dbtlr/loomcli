@@ -10,12 +10,12 @@ use rustix::io::Errno;
 use super::disk::{self, Observed};
 use super::folders::folder_leftovers;
 use super::messages;
-use super::reach::{read_failure, with_sentence, write_failure};
+use super::reach::{changed_meanwhile, read_failure, with_sentence, write_failure};
 use super::record::Pending;
 use super::startup::real_path_of;
 
 /// Called after a path is found missing to check whether a dangling link explains its absence.
-fn has_dangling_link(path: &Path) -> io::Result<bool> {
+pub(super) fn has_dangling_link(path: &Path) -> io::Result<bool> {
     for ancestor in path.ancestors() {
         if let Some(metadata) = disk::lstat(ancestor)? {
             return if metadata.is_symlink() {
@@ -60,6 +60,8 @@ pub(super) fn observe(path: &Path) -> io::Result<Observed> {
 /// path) and a dangling link name `named`; another error passes through as it came. Returns false
 /// when the folder is gone without a dangling link, so the caller can decide how to proceed.
 fn accessible(named: &Path, folder: &Path, mode: Access) -> io::Result<bool> {
+    #[cfg(test)]
+    super::tests::check_race::reach(super::tests::check_race::Step::Access, folder, &[]);
     match access(folder, mode) {
         Ok(()) => Ok(true),
         Err(Errno::NOENT) if has_dangling_link(folder)? => Err(dangling(named)),
@@ -77,13 +79,6 @@ pub(super) fn check_writable(path: &Path) -> io::Result<()> {
         return Err(changed_meanwhile(named));
     }
     Ok(())
-}
-
-pub(super) fn changed_meanwhile(path: &Path) -> io::Error {
-    with_sentence(
-        ErrorKind::NotFound.into(),
-        messages::folder_changed_meanwhile(path),
-    )
 }
 
 pub(super) fn check_cleanup_parent(path: &Path) -> io::Result<()> {
@@ -119,7 +114,16 @@ fn check_walk(directory: &Path) -> io::Result<()> {
     if !accessible(directory, directory, Access::WRITE_OK | Access::EXEC_OK)? {
         return Ok(());
     }
-    for entry in disk::entries_of(directory)? {
+    #[cfg(test)]
+    super::tests::check_race::reach(super::tests::check_race::Step::List, directory, &[]);
+    let entries = disk::entries_of(directory)?;
+    #[cfg(test)]
+    super::tests::check_race::reach(
+        super::tests::check_race::Step::ReadListedEntries,
+        directory,
+        &entries,
+    );
+    for entry in entries {
         let path = directory.join(entry);
         if disk::lstat(&path)?.is_some_and(|metadata| metadata.is_dir()) {
             check_walk(&path)?;

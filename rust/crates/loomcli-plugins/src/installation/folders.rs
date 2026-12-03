@@ -1,6 +1,6 @@
 //! The installed-folder writes of the installed-files module: a folder written whole through a
-//! staging folder and renames, removed whole without following a symbolic link, and read against
-//! recorded per-file digests. The skills plugin's project install uses the write with no record.
+//! staging folder and renames, claimed by a rename for removal, and read against recorded per-file
+//! digests. The skills plugin's project install uses the write with no record.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -17,7 +17,7 @@ use super::disk::{
     is_marked_entry, observe, retired_path, staging_path,
 };
 
-use super::reach::write_failure;
+use super::reach::{changed_meanwhile, write_failure};
 use super::record::{FolderDigest, FolderPrior, PendingFolder, RecordedFolder};
 
 /// One file of an installed folder: its relative POSIX path inside the folder, such as
@@ -56,11 +56,15 @@ impl FolderFile {
     }
 }
 
-/// Removes whatever is at `path` whole and reports whether anything was there. A symbolic link at
-/// the path, or inside a folder, is removed as a link and never followed.
-pub fn remove_whole(path: &Path) -> io::Result<bool> {
+/// Removes an entry this run holds under a staging or retired name. The removal never follows a
+/// symbolic link at the path or inside a folder.
+fn remove_held(path: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if let Some(result) = super::tests::folder_cleanup::remove(path) {
+        return result;
+    }
     let Some(metadata) = disk::lstat(path)? else {
-        return Ok(false);
+        return Ok(());
     };
     let removed = if metadata.is_dir() {
         fs::remove_dir_all(path)
@@ -68,18 +72,55 @@ pub fn remove_whole(path: &Path) -> io::Result<bool> {
         fs::remove_file(path)
     };
     match removed {
-        Err(error) if disk::is_missing(&error) => Ok(true),
-        Err(error) => Err(error),
-        Ok(()) => Ok(true),
+        Err(error) if disk::is_missing(&error) => Ok(()),
+        result => result,
     }
 }
 
-/// Removes each leftover `.<name>.<random>.loom-staging` and `.<name>.<random>.loom-retired`
-/// beside the folder at `path` and returns the removed paths.
+/// Renames the entry to a fresh retired name, freeing its original path before removal.
+fn claim(path: &Path, entry: &Path) -> io::Result<Option<PathBuf>> {
+    let claimed = retired_path(path);
+    match disk::rename(entry, &claimed) {
+        Ok(()) => Ok(Some(claimed)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// A write that began before the claim can still land during removal. When the folder remains
+/// nonempty, its retired name lets the next cleanup find it.
+fn remove_claimed(claimed: &Path) -> io::Result<bool> {
+    match remove_held(claimed) {
+        Ok(()) => Ok(true),
+        Err(error) if is_not_empty(&error) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Claims the entry at `path` under a fresh retired name before removing it. Reports whether the
+/// claim took the entry away from `path`, even if some contents remain under the retired name.
+/// Removes symbolic links as links.
+pub fn remove_whole(path: &Path) -> io::Result<bool> {
+    if !exists(path)? {
+        return Ok(false);
+    }
+    let Some(claimed) = claim(path, path)? else {
+        return Ok(false);
+    };
+    remove_claimed(&claimed)?;
+    Ok(true)
+}
+
+/// Claims each leftover staging or retired entry for the folder at `path` under a fresh retired
+/// name. Returns the original paths of the leftovers it claimed and removed whole.
 pub fn remove_folder_leftovers(path: &Path) -> io::Result<Vec<PathBuf>> {
     let mut removed = Vec::new();
     for leftover in folder_leftovers(path)? {
-        if remove_whole(&leftover)? {
+        let Some(claimed) = claim(path, &leftover).map_err(|error| write_failure(path, error))?
+        else {
+            continue;
+        };
+        if remove_claimed(&claimed)? {
             removed.push(leftover);
         }
     }
@@ -150,13 +191,41 @@ fn move_aside(path: &Path) -> io::Result<Option<PathBuf>> {
     Ok(Some(retired))
 }
 
+/// Renames what was moved aside back to `path`, after the staging folder could not take its place.
+/// A failed rename leaves it as it is: another run's cleanup claimed it, or another run's folder is
+/// already at the path, and a later write of the folder removes it.
+fn move_back(retired: &Path, path: &Path) {
+    // The rename into place failed first, and that failure is the one to report.
+    let _ = disk::rename(retired, path);
+}
+
+/// Whether a rename or removal failed because the destination or the folder being removed still
+/// holds entries. POSIX reports either `ENOTEMPTY` or `EEXIST`.
+fn is_not_empty(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::DirectoryNotEmpty | io::ErrorKind::AlreadyExists
+    )
+}
+
 /// Moves what is at `path` aside, renames the staging folder into place, and removes what was
-/// moved.
+/// moved. A rename into place that fails moves what was there back. One that fails because a
+/// folder holds the path, which another run published after the move aside, fails naming the
+/// folder's path.
 fn swap_in(staging: &Path, path: &Path) -> io::Result<()> {
     let retired = move_aside(path)?;
-    disk::rename(staging, path)?;
+    if let Err(error) = disk::rename(staging, path) {
+        if let Some(retired) = &retired {
+            move_back(retired, path);
+        }
+        return Err(if is_not_empty(&error) {
+            changed_meanwhile(path)
+        } else {
+            error
+        });
+    }
     if let Some(retired) = retired {
-        remove_whole(&retired)?;
+        remove_held(&retired)?;
     }
     Ok(())
 }
@@ -164,9 +233,12 @@ fn swap_in(staging: &Path, path: &Path) -> io::Result<()> {
 /// Writes the folder at `path` whole: it removes the leftovers of the folder's own name, builds
 /// the folder in a staging folder created exclusively beside it, moves whatever is at the path
 /// aside, renames the staging folder into place, and removes the retired one whole. The directory
-/// above the path exists. A failure removes the staging folder and returns the runtime's error;
-/// one between the two renames can leave the path empty and a retired folder beside it, which the
-/// next write of that folder removes.
+/// above the path exists. Once the staging folder exists, another run can overtake the write: its
+/// cleanup can claim the staging folder, or it can move the old folder aside first or publish its
+/// own folder after this run moved the old one aside. Each race fails the write naming the folder's
+/// path. A failure after staging begins attempts to remove the staging folder. If the rename into
+/// place fails, the write first attempts to move back the old folder. A run stopped between the
+/// two renames leaves the path empty and a retired folder the next write can remove.
 pub fn write_folder(
     path: &Path,
     files: &[FolderFile],
@@ -175,10 +247,17 @@ pub fn write_folder(
     let leftovers = remove_folder_leftovers(path)?;
     let staging = staging_path(path);
     disk::make_directory(&staging).map_err(|error| write_failure(path, error))?;
-    let attempt = fill_folder(&staging, files).and_then(|()| Ok(swap_in(&staging, path)?));
+    let attempt = fill_folder(&staging, files)
+        .and_then(|()| Ok(swap_in(&staging, path)?))
+        .map_err(|error| match error {
+            InstallationError::Io(error) if error.kind() == io::ErrorKind::NotFound => {
+                InstallationError::Io(changed_meanwhile(path))
+            }
+            error => error,
+        });
     if attempt.is_err() {
         // The write's own error is the one to report; a later write removes the leftover.
-        let _ = remove_whole(&staging);
+        let _ = remove_held(&staging);
     } else {
         record_leftovers(log, leftovers);
         if let Some(log) = log {
