@@ -4,7 +4,7 @@
 
 use std::fs;
 use std::io::ErrorKind;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use loomcli_core::{Build, Env, Error, FatalError, Host, Log, Out, RunSignal};
@@ -284,13 +284,36 @@ async fn write_unit(
 }
 
 /// Gives the unit file its mode when it holds another. A mode the run may not change fails with
-/// the installed-files module's write sentence for the unit.
-fn give_unit_mode(unit: &Path) -> Result<(), Error> {
-    if matches!(observe(unit)?, Observed::File { mode, .. } if mode != UNIT_MODE) {
-        fs::set_permissions(unit, fs::Permissions::from_mode(UNIT_MODE))
-            .map_err(|error| InstallationError::from(write_failure(unit, error)))?;
+/// the ownership sentence when another user owns the unit, and else with the installed-files
+/// module's write sentence for the unit.
+fn give_unit_mode(unit: &Unit<'_>) -> Result<(), Error> {
+    let path = &unit.path;
+    if matches!(observe(path)?, Observed::File { mode, .. } if mode != UNIT_MODE) {
+        fs::set_permissions(path, fs::Permissions::from_mode(UNIT_MODE)).map_err(|error| {
+            let another = owned_by_another(path, unit.uid);
+            unit_mode_failure(path, unit.name, another, error)
+        })?;
     }
     Ok(())
+}
+
+/// Whether a user other than `uid` owns the file at `path`. A file that cannot be read has no
+/// known owner.
+fn owned_by_another(path: &Path, uid: u32) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.uid() != uid)
+}
+
+/// The failure for a unit mode change that failed with `error`. The system answers EPERM to a
+/// user who does not own the unit, and also for a file marked immutable, so the ownership
+/// sentence is said only when another user owns the unit. `ErrorKind::PermissionDenied` covers
+/// EPERM and EACCES, so the raw OS error decides. Any other failure goes through the
+/// installed-files module's write mapping.
+fn unit_mode_failure(unit: &Path, name: &str, another: bool, error: std::io::Error) -> Error {
+    if another && error.raw_os_error() == Some(nix::libc::EPERM) {
+        FatalError::new(messages::unit_owned_by_another(name, unit)).into()
+    } else {
+        InstallationError::from(write_failure(unit, error)).into()
+    }
 }
 
 /// `install`: the checks and refusals, then the unit written unless unchanged, given its mode,
@@ -326,7 +349,7 @@ pub(super) async fn install_child(
     } else {
         write_unit(&prepared, out, &files, &record, &request).await?;
     }
-    give_unit_mode(&unit.path)?;
+    give_unit_mode(unit)?;
     prepared.backend.install(unit, !unchanged).await?;
     out.success(&messages::started(run.label)).await
 }
@@ -417,4 +440,77 @@ pub(super) async fn control(run: &ChildRun<'_>, out: &Out, verb: Control) -> Res
         }
     };
     out.success(&line).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use loomcli_core::{FailureFacts, nowrap};
+    use std::io;
+
+    fn failure_text(error: Error) -> String {
+        let Some(failure) = error.downcast_failure::<FatalError>() else {
+            panic!("expected a fatal failure, got {error:?}");
+        };
+        failure.message().to_owned()
+    }
+
+    fn mode_failure(raw: i32, another: bool) -> String {
+        let error = unit_mode_failure(
+            Path::new("/sandbox/units/notes.service"),
+            "notes",
+            another,
+            io::Error::from_raw_os_error(raw),
+        );
+        failure_text(error)
+    }
+
+    #[test]
+    fn a_unit_another_account_owns_gets_the_ownership_sentence() {
+        let shown = nowrap("/sandbox/units/notes.service");
+        assert_eq!(
+            mode_failure(nix::libc::EPERM, true),
+            format!(
+                "Cannot set the mode of {shown} because another account owns the file. Remove it or change its owner, then run notes service install again."
+            )
+        );
+    }
+
+    #[test]
+    fn a_mode_change_denied_by_permission_keeps_the_write_sentence() {
+        let shown = nowrap("/sandbox/units/notes.service");
+        assert_eq!(
+            mode_failure(nix::libc::EACCES, true),
+            format!(
+                "Cannot write {shown} because you do not have permission to write or search there. Make the location writable and searchable, then run the command again."
+            )
+        );
+    }
+
+    #[test]
+    fn a_mode_change_refused_on_the_users_own_unit_keeps_the_write_sentence() {
+        let shown = nowrap("/sandbox/units/notes.service");
+        assert_eq!(
+            mode_failure(nix::libc::EPERM, false),
+            format!(
+                "Cannot write {shown} because you do not have permission to write or search there. Make the location writable and searchable, then run the command again."
+            )
+        );
+    }
+
+    #[test]
+    fn a_file_with_no_readable_owner_is_not_owned_by_another() {
+        assert!(!owned_by_another(Path::new("/loom-test/no-such-unit"), 501));
+    }
+
+    #[test]
+    fn a_mode_change_on_a_read_only_file_system_keeps_the_read_only_sentence() {
+        let shown = nowrap("/sandbox/units/notes.service");
+        assert_eq!(
+            mode_failure(nix::libc::EROFS, true),
+            format!(
+                "Cannot write {shown} because the file system is read-only. Make the location writable, then run the command again."
+            )
+        );
+    }
 }

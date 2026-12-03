@@ -167,7 +167,8 @@ interface Write {
 interface MockProcess extends ProcessHandle {
   /**
    * The directory the configuration walk never looks above: the `ceiling` the test supplied, or
-   * the working directory, whether or not it is inside the mock's home.
+   * the working directory, whether or not it is inside the mock's home. A relative working
+   * directory reads as `.`, which the walk resolves against it.
    */
   readonly ceiling: string;
   /** The run's stdin: the piped text, or the terminal's keyboard. */
@@ -495,6 +496,14 @@ function workingDirectory(cwd: string | (() => string)): string {
   return typeof cwd === 'function' ? cwd() : cwd;
 }
 
+/**
+ * The ceiling that names a working directory: the directory itself, or `.` for a relative one,
+ * because the walk resolves a relative ceiling against the working directory (ADR-0220).
+ */
+function ceilingAt(directory: string): string {
+  return isAbsolute(directory) ? directory : '.';
+}
+
 /** The folders a mock names by default, neither of which exists. */
 const defaultHome = '/loom-test/home';
 const defaultTmpdir = '/loom-test/tmp';
@@ -796,7 +805,7 @@ function mockProcess(fields: MockFields = {}): MockProcess {
      * ceiling calls it again when core reads the ceiling, right after the `cwd()` read.
      */
     get ceiling() {
-      return fields.ceiling ?? workingDirectory(cwd);
+      return fields.ceiling ?? ceilingAt(workingDirectory(cwd));
     },
     cwd: () => workingDirectory(cwd),
     get endedBy() {

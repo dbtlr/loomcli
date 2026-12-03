@@ -32,6 +32,11 @@ function unitNotRegular(name: string, path: string): string {
   return `${shownPath(path)} is not a regular file, so install leaves it alone. Remove it, then run ${shown(name)} service install again.`;
 }
 
+/** A unit whose mode install may not change, because the system says another account owns it. */
+function unitOwnedByAnother(name: string, path: string): string {
+  return `Cannot set the mode of ${shownPath(path)} because another account owns the file. Remove it or change its owner, then run ${shown(name)} service install again.`;
+}
+
 function outputFolderBlocked(name: string, path: string): string {
   return `Cannot create the service output folder ${shownPath(path)} because a file sits where a folder is needed. Remove or rename the file, then run ${shown(name)} service install again.`;
 }
@@ -197,6 +202,7 @@ export {
   unitHoldsControl,
   unitHomeNotAbsolute,
   unitNotRegular,
+  unitOwnedByAnother,
   unitUnchanged,
   unitUnrecorded,
   unitUnrecordedUninstall,

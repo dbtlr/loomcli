@@ -115,6 +115,13 @@ async fn a_named_ceiling_reads_its_own_file_and_nothing_above() {
             .ceiling("../.."),
     );
     assert_eq!(title_on(relative).await, "parent");
+    let lower = mock_process(
+        MockFields::new()
+            .cwd(&nested)
+            .home(&space.home)
+            .ceiling(".."),
+    );
+    assert_eq!(title_on(lower).await, Value::Null);
 }
 
 #[tokio::test]
@@ -152,6 +159,27 @@ async fn a_start_above_the_ceiling_skips_the_walk() {
             .cwd(cwd)
             .home(&space.home)
             .argv(["--project", ".."]),
+    );
+    let ran = run_on(
+        &mock,
+        Settings::default().with_directory("project").with_notice(),
+    )
+    .await;
+    assert_eq!(ran.received()["title"], Value::Null);
+    assert_eq!(ran.stderr, notice(&shown(&space.home.join(".app.json"))));
+}
+
+#[tokio::test]
+async fn the_directory_option_does_not_move_a_relative_ceiling() {
+    let space = Workspace::new();
+    let cwd = space.nest(&space.project, &["packages", "cli"]);
+    titled(&space, &space.project, "parent");
+    let mock = mock_process(
+        MockFields::new()
+            .cwd(cwd)
+            .home(&space.home)
+            .ceiling("..")
+            .argv(["--project", "../.."]),
     );
     let ran = run_on(
         &mock,
@@ -272,6 +300,11 @@ async fn a_ceiling_on_the_real_handle_bounds_the_walk() {
     titled(&space, &space.project, "parent");
     assert_eq!(real_run(&space, &cwd, Some(&cwd)).await, Value::Null);
     assert_eq!(real_run(&space, &cwd, Some(&space.project)).await, "parent");
+    // A relative ceiling resolves against the handle's working directory.
+    assert_eq!(
+        real_run(&space, &cwd, Some(Path::new(".."))).await,
+        "parent"
+    );
 }
 
 #[tokio::test]

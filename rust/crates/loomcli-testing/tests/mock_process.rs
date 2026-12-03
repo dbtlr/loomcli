@@ -55,6 +55,18 @@ mod the_sealed_defaults {
     use super::*;
 
     #[test]
+    fn a_relative_cwd_without_a_ceiling_names_the_ceiling_dot() {
+        let mock = mock_process(MockFields::new().cwd("fixtures/app"));
+        assert_eq!(mock.ceiling().unwrap(), Some(PathBuf::from(".")));
+    }
+
+    #[test]
+    fn an_absolute_cwd_without_a_ceiling_is_its_own_ceiling() {
+        let mock = mock_process(MockFields::new().cwd("/work/app"));
+        assert_eq!(mock.ceiling().unwrap(), Some(PathBuf::from("/work/app")));
+    }
+
+    #[test]
     fn every_fact_has_a_fixed_default() {
         let mock = mock_process(MockFields::new());
         assert_eq!(mock.argv(), Vec::<String>::new());
