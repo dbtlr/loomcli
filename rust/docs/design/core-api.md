@@ -12,7 +12,7 @@ Conventions that hold everywhere below:
 - **Output types are `#[non_exhaustive]`.** A type Loom builds and the author reads has public fields and cannot be constructed outside Loom. A type the author builds is a builder.
 - **Handlers are `Send + Sync + 'static` and return `Send` futures.** An action is `Fn(Context<I, R>) -> impl Future<Output = Outcome> + Send`, so `async fn` items and closures that capture nothing, `async |ctx| { ... }`, fit. A handler that captures state clones it into the future it returns: `move |ctx| { let shared = shared.clone(); async move { ... } }`. Stable Rust gives an `async move` closure that captures state no `Fn` impl whose future is `Send`, so that form does not compile.
 - **A declaration fault at the author's call or attach panics** with `#[track_caller]`, at the author's line, with the whole Developer Diagnostic (80 columns) as the message: the Rust form of the reference's throw while a module evaluates, which never reaches `run()`. Every public method that can raise one carries `#[track_caller]`. A fault at build is returned: `inspect()` returns `Err(DeclarationError)`, `check()` collects every one, and `run()` renders it by build. A lifecycle hook's own calls never panic: each returns its `DeclarationError`, which the hook propagates as a build fault or handles ([section 8](#8-the-plugin-contract)).
-- **Author code returns its failures.** A view, a failure view, an encoder, and the `on_failure` and `on_log` hooks return `Result` or a value that converts into one (`IntoRendered`, `IntoHints`, `IntoOutcome`), so the reference's fallback paths for a broken view, encoder, or hook have a source. A plain `String`, `()`, or hint value converts as `Ok`.
+- **Author code returns its failures.** A view, a failure view, an encoder, and the `on_failure`, `on_log`, and `on_live_regions` hooks return `Result` or a value that converts into one (`IntoRendered`, `IntoHints`, `IntoOutcome`), so the reference's fallback paths for a broken view, encoder, or hook have a source. A plain `String`, `()`, or hint value converts as `Ok`.
 - **Names** keep the glossary's vocabulary in Rust casing. Where Rust forbids or a name is taken, the [naming table](#naming-differences) gives the substitute.
 
 ## 1. Authoring
@@ -1418,7 +1418,7 @@ The deviations register records the reason for each rule.
 | `@loomcli/core/option-config` | At the declaring call | The option-config unions (`Presence`, `OptionSpelling`, marks, `GlobalOmissionConstraint`, `ListBinding`) |
 | `@loomcli/core/plugin-option-name` | At the `middleware`, `short`, or `env` call | `activate: readonly (keyof Options)[]`, and the settings' typed option names |
 | `@loomcli/core/input-read` | At the typed read | `Register`/`AttachmentConstraint` globals and `uses`-typed `provided` |
-| `@loomcli/core/handler-registered-twice` | At a plugin's second `middleware`, `on_command_attach`, `on_graph_built`, `on_failure`, `on_log`, or `on_environment` call | The definition object's one key per hook, where a repeated key does not compile |
+| `@loomcli/core/handler-registered-twice` | At a plugin's second `middleware`, `on_command_attach`, `on_graph_built`, `on_failure`, `on_log`, `on_live_regions`, or `on_environment` call | The definition object's one key per hook, where a repeated key does not compile |
 | `@loomcli/core/entry-point` | When `Application::main` is called inside a Tokio runtime | Rust-specific runtime startup. `Application::main` builds its own Tokio runtime. |
 | `@loomcli/core/result-transform` | When emitting a result with an incompatible transform | The typed-transform deviation. Core checks the type-erased assignment against the declared value or row type. |
 
@@ -1535,6 +1535,7 @@ earlier words, before validation, input sources, or defaults.
 | `onGraphBuilt` | `.on_graph_built(Fn(&CommandGraph) -> Result<(), Error>)` | build; a `DeclarationError` rejects the graph, any other `Err` is `broken-graph-hook` |
 | `onFailure` | `.on_failure(Fn(&dyn Failure, &FailureHookContext) -> impl IntoHints)` | once per rendered failure |
 | `onLog` | `.on_log(Fn(&LogEvent, &LogDestination) -> impl IntoOutcome)` | once per event |
+| `onLiveRegions` | `.on_live_regions(Fn(LiveRegionsState, &Arc<LiveRegionsHookContext>) -> impl IntoOutcome)` | twice per span of drawn output |
 | `onEnvironment` | `.on_environment(Fn(EnvironmentContext) -> Future<Result<EnvironmentAdditions, Error>>)` | once per outer run, before validation |
 | Extensions | `.extensions(list of AnyExtension)` | descriptors it defines |
 | Views and overrides | `.views(list of ViewContribution)` | |
@@ -1577,6 +1578,12 @@ On a result Command the formatter records the views it appended in the `@loomcli
 - **Context.** `ProviderContext { options, host, out, style, graph, log, signal, invoked_by }` with `globals::<G>()`, `provided(&p)`, `on_shutdown`.
 
 **Run identity.** Core holds one `Arc<Host>` per run and hands that same `Arc` to the run's configuration source, providers, middleware, and action, so a source and a provider that share one lookup per run, as the configuration plugin's do, key it with `Arc::ptr_eq`.
+
+**Observing live regions.** Core calls `on_live_regions` hooks in installation order. `LiveRegionsState::Drawn` comes before the bytes of the first live region frame, unfinished streamed row, or unfinished terminal print line. `LiveRegionsState::Closed` comes after the write that leaves none of them. Frames held by an input region or a terminal lend stay in the span. Manual draws and invocations by name open no span.
+
+Every call in a run borrows the same `Arc<LiveRegionsHookContext>`. The context's `out: Out` uses the run's rendering policy and the same destinations as middleware output. A hook can start a `StreamedMessage` synchronously through `out`, and the run waits for it. A note a hook starts must write only whole lines, each chunk ending with a line break, because an unfinished streamed row opens a span of its own, as in the reference: at `Closed` that span closes with another `Closed` call, and the run never settles. Whole output futures write when polled. On process exit or signal shutdown, core drains pending writes and restores the cursor before closing an open span and calling shutdown handlers. A run whose closing write fails closes its span before returning.
+
+The hook returns `()` or `Result<(), E>`. Core keeps a failing hook installed and calls the later hooks. It reports the first returned error once as `foreign-throw`, after the other ordinary failure reports, including any `on_log` error. The run exits 1 or keeps the cancellation code. The forced close at shutdown, process exit, or after a failed closing write has no further report. A panic follows the Rust panic path.
 
 **Composition.** Installation order is precedence for every contribution: options, middleware, hooks, views, translators, encoders. Each plugin call judges its own contribution and panics at the author's line; `Application::plugins` judges the installed list: an identity installed twice, a second theme or source claim, two descriptors under one identity, two encoders for one media type, two view types under one identity, then each plugin's options joining the global table after the application's (`option-declared-twice`, `spelling-taken`, one option per mark, `variable-bound-twice`, each sentence naming the plugin first), then each plugin's Commands attaching to the root ahead of the application's. A later `global_option` and `command` meet the plugins' options as they meet the application's. A plugin's option finding prints `Plugin::new("@acme/log").option(…)`. The faults are in [section 1](#where-each-authoring-rule-is-enforced).
 

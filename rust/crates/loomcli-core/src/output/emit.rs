@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicI8, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use serde::Serialize;
 
@@ -46,7 +46,7 @@ use super::screen::{Frame, Measure, Screen, ends_line};
 use super::streamed::{Change, OpenMessage, OpenMessages, Piece, StreamedMessage};
 use super::view::{IncompleteResult, incomplete_result, lanes};
 use super::{DeclaredView, Message, RowView, View, ViewContext, WholeView};
-use super::{LogEvent, messages};
+use super::{LogEvent, RunLiveRegions, messages};
 
 /// Whoever observes a run's progress events.
 pub(crate) type ProgressObserver = Arc<dyn Fn(&ProgressEvent) + Send + Sync>;
@@ -319,6 +319,7 @@ pub(crate) struct Output {
     stderr_print: AtomicBool,
     /// The stack of open live regions as stderr shows it.
     screen: Mutex<Screen>,
+    live_regions: OnceLock<Weak<RunLiveRegions>>,
     queue: Mutex<WriteQueue>,
     end_flushed: tokio::sync::Notify,
     runtime: Option<tokio::runtime::Handle>,
@@ -383,6 +384,10 @@ struct WriteWork {
 
 enum WriteJob {
     Text(String),
+    Print {
+        text: String,
+        open: bool,
+    },
     MessageRow {
         id: u64,
         change: Change,
@@ -520,7 +525,7 @@ impl StreamWriter<'_> {
 fn message_job(id: u64, Piece { text, change }: Piece) -> (WriteJob, Option<bool>) {
     match change {
         Change::Line => (WriteJob::Text(text), None),
-        Change::Print { open } => (WriteJob::Text(text), Some(open)),
+        Change::Print { open } => (WriteJob::Print { text, open }, Some(open)),
         Change::Row(_) | Change::DropRow => (WriteJob::MessageRow { id, change, text }, None),
     }
 }
@@ -602,6 +607,7 @@ impl Output {
             stdout_print: AtomicBool::new(false),
             stderr_print: AtomicBool::new(false),
             screen: Mutex::new(Screen::default()),
+            live_regions: OnceLock::new(),
             queue: Mutex::new(WriteQueue::default()),
             end_flushed: tokio::sync::Notify::new(),
             runtime: tokio::runtime::Handle::try_current().ok(),
@@ -618,6 +624,34 @@ impl Output {
     pub(crate) fn with_localizer(mut self, localizer: crate::localization::Localizer) -> Self {
         self.localizer = localizer;
         self
+    }
+
+    pub(crate) fn use_live_regions(&self, observer: &Arc<RunLiveRegions>) {
+        // The run owns the observer. Its context's output channel already owns this Output.
+        let _ = self.live_regions.set(Arc::downgrade(observer));
+    }
+
+    fn live_regions(&self) -> Option<Arc<RunLiveRegions>> {
+        self.live_regions.get().and_then(Weak::upgrade)
+    }
+
+    fn observed_terminal(&self, stream: Stream) -> Option<Arc<RunLiveRegions>> {
+        self.live_regions()
+            .filter(|_| self.is_tty(stream) && self.destination(stream).refusal().is_none())
+    }
+
+    fn holds_frame(&self) -> bool {
+        locked(&self.screen).holds_frame()
+    }
+
+    pub(crate) fn finish_live_regions(&self) {
+        if let Some(observer) = self.live_regions() {
+            observer.finish();
+        }
+    }
+
+    pub(crate) fn take_live_regions_failure(&self) -> Option<Error> {
+        self.live_regions()?.take_failure()
     }
 
     /// The run's place in its lane, which a live region's suspend and resume handlers join.
@@ -767,6 +801,7 @@ impl Output {
                 drain.shutdown.as_mut(),
             );
         }
+        self.finish_live_regions();
         for work in closed {
             wake_close(work, Ok(()));
         }
@@ -804,14 +839,24 @@ impl Output {
     }
 
     /// The stream is offered each part just once. An end cannot wait for a stream to become ready.
-    fn send_at_end(&self, stream: Stream, text: &str, shutdown: Option<&mut ShutdownOutput>) {
-        let destination = self.destination(stream);
-        if !text.is_empty()
-            && destination.refusal().is_none()
-            && !shutdown.is_some_and(|output| output.write(&destination.stream, text.as_bytes()))
-        {
-            let _ = crate::support::poll_once(destination.stream.write(text.as_bytes()));
+    fn send_at_end(
+        &self,
+        stream: Stream,
+        text: &str,
+        shutdown: Option<&mut ShutdownOutput>,
+    ) -> bool {
+        if text.is_empty() {
+            return true;
         }
+        let destination = self.destination(stream);
+        if destination.refusal().is_some() {
+            return false;
+        }
+        if shutdown.is_some_and(|output| output.write(&destination.stream, text.as_bytes())) {
+            return true;
+        }
+        crate::support::poll_once(destination.stream.write(text.as_bytes()))
+            .is_some_and(|result| result.is_ok())
     }
 
     /// The bytes that show the cursor again, on a terminal that redraws in place or when the
@@ -853,8 +898,16 @@ impl Output {
             }
             closed.extend(work.close);
         }
+        let observer = self.observed_terminal(Stream::Stderr);
+        if let Some(observer) = &observer {
+            observer.before(self.holds_frame());
+        }
         text.push_str(&after(&mut locked(&self.screen), &measure));
-        self.send_at_end(Stream::Stderr, &text, None);
+        if self.send_at_end(Stream::Stderr, &text, None)
+            && let Some(observer) = observer
+        {
+            observer.after(self.holds_frame());
+        }
         for work in closed {
             wake_close(work, Ok(()));
         }
@@ -1240,7 +1293,15 @@ impl Output {
             let measure = self.measure();
             produce(&mut locked(&self.screen), &measure)
         };
-        self.send(&self.stderr, &text).await
+        let observer = self.observed_terminal(Stream::Stderr);
+        if let Some(observer) = &observer {
+            observer.before(self.holds_frame());
+        }
+        self.send(&self.stderr, &text).await?;
+        if let Some(observer) = observer {
+            observer.after(self.holds_frame());
+        }
+        Ok(())
     }
 
     /// Lays out a write for its stream. On a shared terminal, a stdout write keeps its erase
@@ -1252,7 +1313,7 @@ impl Output {
         measure: Option<&StderrMeasure>,
     ) -> VecDeque<(Stream, String)> {
         match job {
-            WriteJob::Text(text) => {
+            WriteJob::Text(text) | WriteJob::Print { text, .. } => {
                 let Some(measure) = measure
                     .filter(|_| !text.is_empty() && (stream == Stream::Stderr || self.coordinated))
                 else {
@@ -1309,6 +1370,11 @@ impl Output {
                 let work = queue.pending.get_mut(&place)?;
                 if !draining {
                     let job = std::mem::replace(&mut work.job, WriteJob::Parts(VecDeque::new()));
+                    if let WriteJob::Print { open, .. } = &job
+                        && self.destination(work.stream).refusal().is_none()
+                    {
+                        locked(&self.screen).unfinished_print = *open;
+                    }
                     work.job = WriteJob::Parts(
                         if work.stream == Stream::Stderr && self.stderr.refusal().is_some() {
                             [(work.stream, String::new())].into()
@@ -1330,7 +1396,12 @@ impl Output {
         let Some(stream) = self.begin_delivery(place.number).await else {
             return Ok(());
         };
+        let observer = self.observed_terminal(stream);
+        if let Some(observer) = &observer {
+            observer.before(self.holds_frame());
+        }
         let mut result = Ok(());
+        let mut delivered = true;
         loop {
             let next = locked(&self.queue)
                 .pending
@@ -1346,9 +1417,13 @@ impl Output {
                 break;
             };
             let sent = self.send(self.destination(destination), &text).await;
+            delivered &= sent.is_ok();
             if destination == stream {
                 result = sent;
             }
+        }
+        if delivered && let Some(observer) = observer {
+            observer.after(self.holds_frame());
         }
         let close = locked(&self.queue)
             .pending

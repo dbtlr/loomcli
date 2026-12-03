@@ -7,6 +7,7 @@
 
 mod carry;
 pub(crate) mod emit;
+mod live_regions;
 mod log;
 mod log_line;
 pub(crate) mod messages;
@@ -20,8 +21,10 @@ mod screen;
 mod streamed;
 pub(crate) mod view;
 
+pub(crate) use live_regions::{LiveRegionsHook, RunLiveRegions};
 pub(crate) use log::{InstalledLogHook, LogHook, RunLog};
 
+pub use live_regions::{LiveRegionsHookContext, LiveRegionsState};
 pub use log::{Log, LogApplication, LogDefect, LogDestination, LogEvent, LogFields, LogLevel};
 pub use log_line::{LogLine, LogLineField, LogLineLevel, log_line};
 pub use out::{Message, MessageArguments, Out};

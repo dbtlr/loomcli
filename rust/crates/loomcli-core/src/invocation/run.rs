@@ -42,7 +42,7 @@ use crate::inspection::build::KeptGraphs;
 use crate::marks::{self, Background};
 use crate::output::emit::{Channel, Output, ProgressObserver, Stream, is_echo};
 use crate::output::registry::ViewRegistry;
-use crate::output::{Out, ProgressEvent, RegionCloser, RunLog};
+use crate::output::{Out, ProgressEvent, RegionCloser, RunLiveRegions, RunLog};
 use crate::plugins::AnyProvider;
 use crate::plugins::hooks::ReceivedReader;
 use crate::plugins::plugin::EnvironmentHook;
@@ -655,6 +655,24 @@ async fn execute(
         Some(scope) => RunLog::nested(application, &output, &scope.log),
         None => RunLog::new(application, &host, &output, argv),
     };
+    let live_regions = if argv {
+        RunLiveRegions::new(application, || Out {
+            run: Arc::new(RunState {
+                host: Arc::clone(&host),
+                output: Arc::clone(&output),
+                log: Arc::clone(&log),
+                place: entered.place.clone(),
+                calls: None,
+            }),
+            channel: Arc::new(Channel::plain()),
+            _result: std::marker::PhantomData,
+        })
+    } else {
+        None
+    };
+    if let Some(observer) = &live_regions {
+        output.use_live_regions(observer);
+    }
     let mut reached = Reached::default();
     let outcome = match capture_failure {
         Some(error) => Err(error),
@@ -691,7 +709,10 @@ async fn execute(
         }),
         invoked_by,
     };
-    closing_on_cancellation(&output, signal, settle(&scene, signal, &reached, outcome)).await
+    let end =
+        closing_on_cancellation(&output, signal, settle(&scene, signal, &reached, outcome)).await;
+    drop(live_regions);
+    end
 }
 
 /// How far a run got: the graph once its build finished, so the failures it reports run hooks and
@@ -1096,9 +1117,9 @@ impl Reports {
 /// Every open region closes with `Failure` before a failure's report, so each last frame is written
 /// above it. A failure's report follows the incomplete-result lines the run holds, unless a
 /// destination already failed, which leaves the report to the plain fallback path, or the failure
-/// is the cancellation echo of a cancelled run, which reports nothing. The first `Err` an `on_log`
-/// hook returned is reported once, after every other report, and forces 1. A broken view, encoder,
-/// hook, or destination forces 1, and a cancelled run resolves its signal's code over every other.
+/// is the cancellation echo of a cancelled run, which reports nothing. Core reports the first
+/// `Err` from each observing hook kind once, with the live-region hook failure last. A broken
+/// view, encoder, hook, or destination forces 1, and a cancelled run keeps its signal's code.
 /// A run cancelled before graph build, with its declared values, finished resolves its failure's
 /// own code and reports it. The failure that set the run's code, with its form, is what an
 /// invocation by name hands its caller.
@@ -1197,6 +1218,14 @@ async fn settle(
         }
         failure_code = Some(forced());
     }
+    if let Some(thrown) = output.take_live_regions_failure() {
+        let failure = Reported::of(foreign_failure(thrown));
+        let (_, reported) = report(scene, reached, &*failure, &mut reports).await;
+        if failure_code.is_none() {
+            decisive = Some((failure, Some(reported)));
+        }
+        failure_code = Some(forced());
+    }
     if !answered && let Some(cause) = output.failed() {
         failure_code = Some(forced());
         let defect = InternalError::new(
@@ -1225,6 +1254,7 @@ async fn settle(
     };
     output.close_regions(closer, None).await;
     output.flush().await;
+    output.finish_live_regions();
     // The signal decides the code whatever happened before, so this reading comes last.
     if let Some(cancelled) = cancelled() {
         return RunEnd::Cancelled(cancelled);

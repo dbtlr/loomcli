@@ -12,9 +12,9 @@ use std::sync::{Arc, Mutex};
 use std::task::Poll;
 
 use loomcli_core::{
-    Application, BoxFuture, Context, InputStream, LogDestination, LogEvent, OutputStream,
-    ProcessHandle, ProcessSignal, RegionOptions, RunOptions, ShutdownCause, SignalEvent,
-    SignalListener, SignalSource, View, ViewContext,
+    Application, BoxFuture, Context, InputStream, LiveRegionsState, LogDestination, LogEvent,
+    OutputStream, Plugin, ProcessHandle, ProcessSignal, RegionOptions, RunOptions, ShutdownCause,
+    SignalEvent, SignalListener, SignalSource, View, ViewContext,
 };
 use loomcli_testing::{MockFields, MockProcess, MockTerminal, StreamName, Write, mock_process};
 use support::streams::Swapped;
@@ -307,25 +307,34 @@ async fn an_exit_event_finishes_a_partly_handed_off_print_then_the_shared_termin
 #[tokio::test]
 async fn the_exit_event_draws_a_queued_first_frame_before_showing_the_cursor() {
     let (signals, pause, options) = fixture(MockFields::new().terminal(MockTerminal::new(80, 24)));
-    let app = Application::new("ship").action(move |ctx: Context| {
-        let (signals, pause) = (Arc::clone(&signals), Arc::clone(&pause));
-        async move {
-            pause.next();
-            let mut block = std::pin::pin!(ctx.out.error("block"));
-            start(block.as_mut()).await;
-            let region = ctx.out.region(RegionOptions::new());
-            let mut frame = std::pin::pin!(region.draw("first frame", &View::new(literal)));
-            start(frame.as_mut()).await;
-            signals.fire(1);
-            assert_eq!(
-                signals.mock.stderr_text(),
-                "✘ block\nfirst frame\u{1b}[?25h"
-            );
-            pause.resume.notify_one();
-            block.await?;
-            frame.await
-        }
+    let states = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&states);
+    let plugin = Plugin::new("fixture/regions").on_live_regions(move |state, _| {
+        seen.lock().unwrap().push(state);
     });
+    let app = Application::new("ship")
+        .plugins([plugin])
+        .action(move |ctx: Context| {
+            let (signals, pause) = (Arc::clone(&signals), Arc::clone(&pause));
+            let states = states.clone();
+            async move {
+                pause.next();
+                let mut block = std::pin::pin!(ctx.out.error("block"));
+                start(block.as_mut()).await;
+                let region = ctx.out.region(RegionOptions::new());
+                let mut frame = std::pin::pin!(region.draw("first frame", &View::new(literal)));
+                start(frame.as_mut()).await;
+                signals.fire(1);
+                assert_eq!(
+                    signals.mock.stderr_text(),
+                    "✘ block\nfirst frame\u{1b}[?25h"
+                );
+                assert!(states.lock().unwrap().is_empty());
+                pause.resume.notify_one();
+                block.await?;
+                frame.await
+            }
+        });
     assert_eq!(app.run(options).await.get(), 0);
 }
 
@@ -891,4 +900,94 @@ async fn a_piped_message_that_has_not_written_keeps_its_call_place_at_exit() {
     });
     assert_eq!(app.run(options).await.get(), 0);
     assert_eq!(signals.mock.stdout_text(), "first\nunwritten\nlast\n");
+}
+
+#[tokio::test]
+async fn exit_closes_the_span_after_pending_bytes_and_before_the_shutdown_handler() {
+    use LiveRegionsState::{Closed, Drawn};
+
+    let (signals, pause, options) = fixture(MockFields::new().terminal(MockTerminal::new(80, 24)));
+    let states = Arc::new(Mutex::new(Vec::new()));
+    let seen = states.clone();
+    let mock = signals.mock.clone();
+    let plugin = Plugin::new("fixture/regions").on_live_regions(move |state, _| {
+        seen.lock().unwrap().push((state, mock.stderr_text()));
+    });
+    let handled = Arc::new(AtomicBool::new(false));
+    let handled_by_run = handled.clone();
+    let app = Application::new("ship").plugins([plugin]).action(move |ctx: Context| {
+        let (signals, pause) = (signals.clone(), pause.clone());
+        let handled = handled_by_run.clone();
+        let states = states.clone();
+        async move {
+            let _handler = ctx.on_shutdown(move |event| {
+                assert_eq!((event.cause, event.code), (ShutdownCause::Exit, 1));
+                assert_eq!(*states.lock().unwrap(), [
+                    (Drawn, String::new()),
+                    (Closed, "working\r\x1b[J✘ first\nworking\r\x1b[J✘ queued last\nworking\x1b[?25h".to_owned()),
+                ]);
+                handled.store(true, Ordering::SeqCst);
+            });
+            ctx.out.region(RegionOptions::new()).draw("working", &View::new(literal)).await?;
+            pause.next();
+            let mut first = std::pin::pin!(ctx.out.error("first"));
+            start(first.as_mut()).await;
+            let mut message = std::pin::pin!(ctx.out.error("queued last"));
+            start(message.as_mut()).await;
+            signals.fire(1);
+            pause.resume.notify_one();
+            first.await?;
+            message.await
+        }
+    });
+    assert_eq!(app.run(options).await.get(), 0);
+    assert!(handled.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn suspend_closes_the_span_when_it_writes_the_pending_last_close() {
+    use LiveRegionsState::{Closed, Drawn};
+    use loomcli_core::EndState;
+
+    let (signals, pause, options) = fixture(MockFields::new().terminal(MockTerminal::new(80, 24)));
+    let states = Arc::new(Mutex::new(Vec::new()));
+    let seen = states.clone();
+    let mock = signals.mock.clone();
+    let plugin = Plugin::new("fixture/regions").on_live_regions(move |state, _| {
+        seen.lock().unwrap().push((state, mock.stderr_text()));
+    });
+    let app = Application::new("ship")
+        .plugins([plugin])
+        .action(move |ctx: Context| {
+            let (signals, pause) = (signals.clone(), pause.clone());
+            let states = states.clone();
+            async move {
+                let region = ctx.out.region(RegionOptions::new());
+                region.draw("working", &View::new(literal)).await?;
+                // An undrawn region keeps the suspend listener installed while the first one closes.
+                let undrawn = ctx.out.region(RegionOptions::new());
+                pause.next();
+                let mut holding = std::pin::pin!(ctx.out.error("block"));
+                start(holding.as_mut()).await;
+                let mut end = std::pin::pin!(region.end(EndState::Ended, None));
+                start(end.as_mut()).await;
+                signals.mock.raise(ProcessSignal::Tstp);
+                assert_eq!(
+                    *states.lock().unwrap(),
+                    [
+                        (Drawn, String::new()),
+                        (
+                            Closed,
+                            "working\r\x1b[J✘ block\nworking\n\x1b[?25h".to_owned()
+                        ),
+                    ]
+                );
+                signals.mock.raise(ProcessSignal::Cont);
+                pause.resume.notify_one();
+                holding.await?;
+                end.await?;
+                undrawn.end(EndState::Ended, None).await
+            }
+        });
+    assert_eq!(app.run(options).await.get(), 0);
 }

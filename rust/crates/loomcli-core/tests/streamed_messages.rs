@@ -1,6 +1,6 @@
 //! Streamed semantic messages through the public output surface.
 
-#![allow(clippy::panic)]
+#![allow(clippy::panic, clippy::unwrap_used)]
 
 use std::sync::{
     Arc,
@@ -1816,4 +1816,125 @@ async fn a_fitting_update_to_a_row_left_as_drawn_redraws_the_region_stack() {
         app.run(RunOptions::new().process(mock.clone())).await.get(),
         0
     );
+}
+
+fn recording_live_regions(
+    seen: &Arc<Mutex<Vec<loomcli_core::LiveRegionsState>>>,
+) -> loomcli_core::Plugin<loomcli_core::NoOptions> {
+    let seen = Arc::clone(seen);
+    loomcli_core::Plugin::new("fixture/streamed").on_live_regions(move |state, _| {
+        seen.lock().unwrap().push(state);
+    })
+}
+
+#[tokio::test]
+async fn an_unfinished_streamed_row_opens_a_span_on_its_own() {
+    use loomcli_core::LiveRegionsState::{Closed, Drawn};
+
+    let mock = terminal();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let plugin = recording_live_regions(&seen);
+    let during = seen.clone();
+    let app = Application::new("span")
+        .plugins([plugin])
+        .action(move |ctx: Context| {
+            let during = during.clone();
+            async move {
+                ctx.out
+                    .info(steps([
+                        step("one"),
+                        Box::pin(async move {
+                            assert_eq!(*during.lock().unwrap(), [Drawn]);
+                            Ok(" two".to_owned())
+                        }),
+                    ]))
+                    .await
+            }
+        });
+    assert_eq!(
+        app.run(RunOptions::new().process(mock.clone())).await.get(),
+        0
+    );
+    assert_eq!(*seen.lock().unwrap(), [Drawn, Closed]);
+    assert_eq!(
+        mock.stderr_text(),
+        "ℹ one\r\x1b[Jℹ one two\r\x1b[Jℹ one two\n"
+    );
+    assert_eq!(mock.stdout_text(), "");
+}
+
+#[tokio::test]
+async fn a_streamed_print_on_a_shared_terminal_closes_its_span_at_the_line_break() {
+    use loomcli_core::LiveRegionsState::{Closed, Drawn};
+
+    let mock = terminal();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let plugin = recording_live_regions(&seen);
+    let during = seen.clone();
+    let app = Application::new("span")
+        .plugins([plugin])
+        .action(move |ctx: Context| {
+            let after_chunk = during.clone();
+            let after_line = during.clone();
+            async move {
+                let mut part = 0;
+                let source = PollStream(move |_: &mut std::task::Context<'_>| {
+                    part += 1;
+                    Poll::Ready(match part {
+                        1 => Some(Ok("one".to_owned())),
+                        2 => {
+                            assert_eq!(*after_chunk.lock().unwrap(), [Drawn]);
+                            Some(Ok(" two\nthree\n".to_owned()))
+                        }
+                        _ => {
+                            assert_eq!(*after_line.lock().unwrap(), [Drawn, Closed]);
+                            None
+                        }
+                    })
+                });
+                ctx.out.print(StreamedMessage::new(source)).await
+            }
+        });
+    assert_eq!(
+        app.run(RunOptions::new().process(mock.clone())).await.get(),
+        0
+    );
+    assert_eq!(*seen.lock().unwrap(), [Drawn, Closed]);
+    assert_eq!(mock.stdout_text(), "one two\nthree\n");
+    assert_eq!(mock.stderr_text(), "");
+}
+
+#[tokio::test]
+async fn a_streamed_print_on_terminal_stdout_alone_holds_a_span_until_the_stream_ends() {
+    use loomcli_core::LiveRegionsState::{Closed, Drawn};
+
+    let mock = mock_process(
+        MockFields::new().terminal(MockTerminal::new(40, 24).streams([StreamName::Stdout])),
+    );
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let plugin = recording_live_regions(&seen);
+    let during = seen.clone();
+    let app = Application::new("span")
+        .plugins([plugin])
+        .action(move |ctx: Context| {
+            let during = during.clone();
+            async move {
+                ctx.out
+                    .print(steps([
+                        step("one"),
+                        Box::pin(async move {
+                            assert_eq!(*during.lock().unwrap(), [Drawn]);
+                            Ok(" two".to_owned())
+                        }),
+                    ]))
+                    .await
+            }
+        });
+    assert_eq!(
+        app.run(RunOptions::new().process(mock.clone())).await.get(),
+        0
+    );
+    assert_eq!(*seen.lock().unwrap(), [Drawn, Closed]);
+    assert_eq!(mock.stdout_text(), "one two\n");
+    assert_eq!(mock.stderr_text(), "");
 }
