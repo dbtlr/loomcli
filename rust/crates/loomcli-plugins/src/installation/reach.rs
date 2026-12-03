@@ -21,6 +21,11 @@ pub(super) fn with_sentence(error: io::Error, sentence: loomcli_core::Phrase) ->
     io::Error::new(error.kind(), ReachFailure(sentence))
 }
 
+/// The fatal failure when another run changed the folder a write needs.
+pub(super) fn changed_meanwhile(path: &Path) -> io::Error {
+    io::Error::other(ReachFailure(messages::folder_changed_meanwhile(path)))
+}
+
 pub(super) fn read_failure(path: &Path, error: io::Error) -> io::Error {
     let sentence = match error.kind() {
         ErrorKind::NotADirectory => messages::path_blocked(path),

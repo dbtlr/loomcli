@@ -155,6 +155,8 @@ mod record;
 mod refresh;
 mod startup;
 mod system_code;
+#[cfg(test)]
+mod tests;
 
 use std::fmt;
 use std::io;
