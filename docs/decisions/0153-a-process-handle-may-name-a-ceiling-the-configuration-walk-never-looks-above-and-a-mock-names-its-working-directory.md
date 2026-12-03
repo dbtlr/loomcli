@@ -4,7 +4,7 @@ title: ADR-0153 - A process handle may name a ceiling the configuration walk nev
 description: ProcessHandle gains an optional ceiling, a directory that core copies into host.ceiling at entry. The configuration plugin's project walk looks in the ceiling directory itself and never in an ancestor of it, and ends at whichever stop it meets first, below home, the ceiling, a root marker, or the filesystem root. The real process's handle names none, so a real run walks as ADR-0119 and ADR-0129 state. mockProcess names its cwd unless the test names another ceiling, whether or not the cwd is inside home, so a mock run reads configuration from its working directory and nowhere above. The user scope, --config, and the variable are not bounded. It amends the walk's end in ADR-0119 and ADR-0129, and extends ADR-0107's handle and mock.
 status: accepted
 created: 2026-11-14
-modified: 2026-11-17
+modified: 2026-12-03
 ---
 
 # ADR-0153 - A process handle may name a ceiling the configuration walk never looks above, and a mock names its working directory
@@ -52,3 +52,4 @@ Accepted in 0.19.0.
 ## Changelog
 
 - 2026-11-14: Proposed with the ceiling contract (LM-511). It amends the end of ADR-0119's walk and of ADR-0129's project walk, and extends ADR-0107's handle with one fact and its mock with one default. ADR-0107, ADR-0119, and ADR-0129 carry dated entries.
+- 2026-12-03: [ADR-0220](0220-a-relative-ceiling-resolves-against-the-runs-working-directory.md), proposed, amends **The walk never looks above it.**: a relative ceiling resolves against `host.cwd`, the working directory core read from the run's handle, not against the process's working directory. Every other rule of this record stands. It binds when that record is accepted.
