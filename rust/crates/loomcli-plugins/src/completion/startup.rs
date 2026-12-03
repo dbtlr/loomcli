@@ -14,7 +14,9 @@ use rustix::io::Errno;
 use super::messages;
 use super::paths::dirname;
 use super::run::{ChildRun, Notice, remove_notice};
-use crate::installation::{InstalledLine, StartupFileState, exists, inspect_startup_file};
+use crate::installation::{
+    InstallationError, InstalledLine, StartupFileState, exists, inspect_startup_file,
+};
 
 /// What a startup file is to the plugin: not a regular file or nothing, or a file the plugin may
 /// change or not. `holds` says whether the file holds the line asked about, `Some(false)` for a
@@ -100,12 +102,17 @@ fn may_change_file(path: &Path, user: Option<u32>) -> io::Result<bool> {
 /// Judges a startup file for one line: not a file, one the process may not read or in an encoding
 /// the module does not read, which the plugin cannot change, or, by whether the process may write
 /// it, its folder, or the nearest folder that exists and whether another user owns it, one it may
-/// or may not change.
+/// or may not change. A file-system error of the judgment reaches the run as the installed-files
+/// module's own, so a file where a folder of the path is needed gets the module's reach sentence.
 pub(super) fn judge_startup(
     path: &Path,
     line: &str,
     user: Option<u32>,
 ) -> Result<StartupJudgement, Error> {
+    judge_startup_io(path, line, user).map_err(|error| InstallationError::Io(error).into())
+}
+
+fn judge_startup_io(path: &Path, line: &str, user: Option<u32>) -> io::Result<StartupJudgement> {
     Ok(match inspect_startup_file(path, line)? {
         StartupFileState::NotFile => StartupJudgement::NotFile,
         StartupFileState::UnknownEncoding | StartupFileState::Unreadable => {

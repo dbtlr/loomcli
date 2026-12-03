@@ -12,7 +12,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 
 use completion_support::install::{
-    MARKER, Sandbox, Scenario, bash_line, completion_run, digest, lines, printed, run,
+    MARKER, Sandbox, Scenario, bash_line, completion_run, digest, lines, printed, run, tree,
 };
 use loomcli_plugins::completion::test_support::{denies_write, owned_by_another};
 use serde_json::json;
@@ -199,6 +199,65 @@ async fn judges_the_folder_of_the_real_file_a_linked_startup_file_names() {
     );
     assert_eq!(result.stdout, format!("{}\n", bash_line(&script)));
     assert_eq!(text(&real), "set -o vi\n");
+}
+
+#[tokio::test]
+async fn names_a_linked_startup_file_whose_target_folder_cannot_be_searched() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let b = Sandbox::new();
+    let dotfiles = b.root.join("dotfiles");
+    fs::create_dir(&dotfiles).unwrap();
+    let real = dotfiles.join("zshrc");
+    fs::write(&real, "setopt autocd\n").unwrap();
+    let startup = b.home.join(".zshrc");
+    symlink(&real, &startup).unwrap();
+    let before = b.trees();
+
+    chmod(&dotfiles, 0o600);
+    let result = completion_run(&b, &["install", "zsh"]).await;
+    chmod(&dotfiles, 0o700);
+
+    assert_eq!(result.status, 1);
+    assert_eq!(result.stdout, "");
+    assert_eq!(
+        result.stderr,
+        format!(
+            "Cannot read {} because you do not have permission to reach or read it. Make it readable, then run the command again.\n",
+            startup.display()
+        )
+    );
+    assert_eq!(b.trees(), before);
+    assert_eq!(text(&real), "setopt autocd\n");
+}
+
+#[tokio::test]
+async fn a_file_above_linked_startup_keeps_its_line_and_record() {
+    let b = Sandbox::new();
+    let dotfiles = b.home.join("dotfiles");
+    fs::create_dir(&dotfiles).unwrap();
+    let target = dotfiles.join("zshrc");
+    fs::write(&target, "setopt autocd\n").unwrap();
+    let startup = b.home.join(".zshrc");
+    symlink(&target, &startup).unwrap();
+    let installed = completion_run(&b, &["install", "zsh"]).await;
+    assert_eq!(installed.status, 0, "{}", installed.stderr);
+    fs::rename(&dotfiles, b.home.join("saved-dotfiles")).unwrap();
+    fs::write(&dotfiles, "A file where the target folder was.").unwrap();
+    let before = b.trees();
+    let expected = format!(
+        "Cannot reach {} because a file sits where one of its folders is needed. Remove or rename that file, then run the command again.\n",
+        startup.display()
+    );
+
+    for args in [&["install", "zsh"][..], &["update"], &["uninstall", "zsh"]] {
+        let result = completion_run(&b, args).await;
+        assert_eq!(result.status, 1, "{args:?}");
+        assert_eq!(result.stdout, "", "{args:?}");
+        assert_eq!(result.stderr, expected, "{args:?}");
+        assert!(b.trees() == before, "{args:?} changed an installed file");
+    }
 }
 
 #[tokio::test]
@@ -762,4 +821,40 @@ async fn leaves_a_pending_file_from_a_first_install_killed_before_its_script_was
         &b.recorded("bash"),
         &json!({ "files": [{ "path": script }], "state": "committed" }),
     );
+}
+
+// a file in the place of ZDOTDIR (installation-write-errors.test.ts :567)
+
+#[tokio::test]
+async fn install_update_and_uninstall_name_the_zsh_startup_file_when_a_file_holds_the_place_of_zdotdir()
+ {
+    let b = Sandbox::new();
+    let zdotdir = b.home.join("zsh");
+    fs::create_dir(&zdotdir).unwrap();
+    let zsh = || Scenario::new().env("ZDOTDIR", &zdotdir.to_string_lossy());
+    let installed = run(&b, &["completion", "install", "zsh"], zsh()).await;
+    assert_eq!(installed.status, 0, "{}", installed.stderr);
+    fs::remove_dir_all(&zdotdir).unwrap();
+    fs::write(&zdotdir, "A file where the ZDOTDIR folder was.").unwrap();
+    let before = (tree(&b.data), tree(&b.home), tree(&b.state));
+    let expected = format!(
+        "Cannot reach {} because a file sits where one of its folders is needed. Remove or rename that file, then run the command again.\n",
+        zdotdir.join(".zshrc").display()
+    );
+
+    for argv in [
+        &["completion", "install", "zsh"][..],
+        &["completion", "update"],
+        &["completion", "uninstall", "zsh"],
+    ] {
+        let result = run(&b, argv, zsh()).await;
+        assert_eq!(result.status, 1, "{argv:?}");
+        assert_eq!(result.stdout, "", "{argv:?}");
+        assert_eq!(result.stderr, expected, "{argv:?}");
+        assert_eq!(
+            (tree(&b.data), tree(&b.home), tree(&b.state)),
+            before,
+            "{argv:?}"
+        );
+    }
 }

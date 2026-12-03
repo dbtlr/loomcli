@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use super::InstallationError;
 use super::disk::{self, PERMISSION_BITS, ReplaceOptions};
+use super::reach::read_failure;
 
 /// The encodings the module reads: UTF-8 with or without its byte order mark.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,10 +92,10 @@ fn startup_kind(path: &Path) -> io::Result<Option<StartupRead>> {
     let followed = if own.file_type().is_symlink() {
         match fs::metadata(path) {
             Ok(metadata) => metadata,
-            Err(error) if disk::is_missing(&error) => {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 return Ok(Some(StartupRead::NotFile(NotFile::Link)));
             }
-            Err(error) => return Err(error),
+            Err(error) => return Err(read_failure(path, error)),
         }
     } else {
         own
