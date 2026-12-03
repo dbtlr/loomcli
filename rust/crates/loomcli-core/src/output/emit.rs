@@ -1105,14 +1105,15 @@ impl Output {
         }
     }
 
-    /// The failures of views no code awaited, in call order: a log line's, a hook's warning's, and
-    /// a progress start line's.
+    /// The failures no code observed, in call order: the views no code awaited (a log line's, a
+    /// hook's warning's, and a progress start line's) and a cancelled run's opener's.
     pub(crate) fn take_log_view_errors(&self) -> Vec<Error> {
         std::mem::take(&mut *locked(&self.log_view_errors))
     }
 
-    /// Keeps the failure of a view no code awaits, so the run reports it when it settles.
-    pub(super) fn keep_view_error(&self, error: Error) {
+    /// Keeps a failure no code observes, such as a view no code awaits or a cancelled run's
+    /// opener, so the run reports it when it settles, after its primary failure.
+    pub(crate) fn keep_view_error(&self, error: Error) {
         locked(&self.log_view_errors).push(error);
     }
 

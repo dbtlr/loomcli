@@ -254,7 +254,14 @@ pub(crate) async fn run_chain(run: ChainRun<'_>, prepared: Prepared) -> Result<E
     };
     let handed = locked(&shared.handed).take();
     match (settled, handed) {
-        (Err(error), _) => Err(error),
+        // The chain's own failure is primary, and the opener's is reported after it as a deferred
+        // fault under the same code, as the reference does.
+        (Err(error), handed) => {
+            if let Some(opener) = handed {
+                shared.state.output.keep_view_error(opener);
+            }
+            Err(error)
+        }
         (Ok(_), Some(error)) => Err(error),
         (Ok(ChainOutcome::TakenOver), None) if !shared.invoked.load(Ordering::SeqCst) => {
             Ok(locked(&shared.stated_exit_code).unwrap_or(ExitCode::SUCCESS))
