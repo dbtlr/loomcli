@@ -358,6 +358,15 @@ pub(super) async fn install_global(
     Ok(())
 }
 
+/// The module's reads and checks of every target an uninstall removes, before it removes any, so
+/// a folder one target cannot give up fails the run with no target changed.
+fn check_removals(record: &Path, recording: &[Recorded]) -> Result<(), Error> {
+    for entry in recording {
+        PluginRecord::new(record, record_name(entry.place.target)).check_uninstall(&[])?;
+    }
+    Ok(())
+}
+
 /// Removes one target's recorded folders through the module and states each.
 async fn remove_target(run: &ChildRun<'_>, record: &Path, entry: &Recorded) -> Result<(), Error> {
     let file = PluginRecord::new(record, record_name(entry.place.target)).with_log(run.log);
@@ -386,7 +395,9 @@ async fn remove_target(run: &ChildRun<'_>, record: &Path, entry: &Recorded) -> R
     }
 }
 
-/// `uninstall`: the module removes each target's recorded folders, and the child states each.
+/// `uninstall`: the module reads and checks every target first, so a folder one target cannot
+/// give up fails the run with nothing removed, then removes each target's recorded folders, and
+/// the child states each.
 pub(super) async fn uninstall_global(
     run: &ChildRun<'_>,
     agent: Option<Target>,
@@ -398,6 +409,7 @@ pub(super) async fn uninstall_global(
     if recording.is_empty() {
         return run.out.success(&messages::none_to_remove(run.name)).await;
     }
+    check_removals(&record, &recording)?;
     for entry in &recording {
         remove_target(run, &record, entry).await?;
     }

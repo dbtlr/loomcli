@@ -402,17 +402,23 @@ pub(super) fn is_marked_entry(entry: &OsString, name: &OsString, suffix: &str) -
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
 }
 
-/// Removes every staging file a run left beside `path`, and nothing else in its directory.
-pub fn remove_staging_files(path: &Path, log: Option<&Log>) -> io::Result<()> {
+/// The entries a file's staging cleanup removes.
+pub(super) fn staging_files(path: &Path) -> io::Result<Vec<PathBuf>> {
     let directory = parent_of(path);
     let name = name_of(path);
+    Ok(entries_of(&directory)?
+        .into_iter()
+        .filter(|entry| is_marked_entry(entry, &name, STAGING_SUFFIX))
+        .map(|entry| directory.join(entry))
+        .collect())
+}
+
+/// Removes every staging file a run left beside `path`, and nothing else in its directory.
+pub fn remove_staging_files(path: &Path, log: Option<&Log>) -> io::Result<()> {
     let mut removed = Vec::new();
-    for entry in entries_of(&directory)? {
-        if is_marked_entry(&entry, &name, STAGING_SUFFIX) {
-            let staging = directory.join(entry);
-            if remove_file_if_present(&staging)? {
-                removed.push(staging);
-            }
+    for staging in staging_files(path)? {
+        if remove_file_if_present(&staging)? {
+            removed.push(staging);
         }
     }
     record_leftovers(log, removed);

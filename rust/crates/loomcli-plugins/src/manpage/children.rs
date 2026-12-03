@@ -288,10 +288,11 @@ pub(super) async fn update_pages(run: &ChildRun<'_>) -> Result<(), Error> {
     write_set(run, &recorded, folder, WritingVerb::Update).await
 }
 
-/// `uninstall`: the recorded pages removed or kept, and the plugin's file deleted.
+/// `uninstall`: check the recorded pages and the plugin's file before removing any of them.
 pub(super) async fn uninstall_pages(run: &ChildRun<'_>) -> Result<(), Error> {
     let name = &run.graph.name;
     let recorded = read_record(run, "uninstall")?;
+    recorded.file.check_uninstall(&[])?;
     let done = match recorded.file.uninstall(&[], run.signal)? {
         UninstallOutcome::Refused(refused) => {
             let path = refused

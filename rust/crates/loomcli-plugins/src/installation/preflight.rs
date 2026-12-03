@@ -1,4 +1,4 @@
-//! Read-only checks for paths an install will write or remove.
+//! Read-only checks for paths an install or uninstall will write or remove.
 
 use std::fs::{self, Metadata};
 use std::io::{self, ErrorKind};
@@ -11,6 +11,8 @@ use super::disk::{self, Observed};
 use super::folders::folder_leftovers;
 use super::messages;
 use super::reach::{read_failure, with_sentence, write_failure};
+use super::record::Pending;
+use super::startup::real_path_of;
 
 /// Called after a path is found missing to check whether a dangling link explains its absence.
 fn has_dangling_link(path: &Path) -> io::Result<bool> {
@@ -72,10 +74,41 @@ pub(super) fn check_writable(path: &Path) -> io::Result<()> {
     let missing = disk::missing_parents_using(path, exists)?;
     let named = missing.first().map_or(path, PathBuf::as_path);
     if !accessible(named, &disk::parent_of(named), Access::WRITE_OK)? {
-        return Err(with_sentence(
-            ErrorKind::NotFound.into(),
-            messages::folder_changed_meanwhile(named),
-        ));
+        return Err(changed_meanwhile(named));
+    }
+    Ok(())
+}
+
+pub(super) fn changed_meanwhile(path: &Path) -> io::Error {
+    with_sentence(
+        ErrorKind::NotFound.into(),
+        messages::folder_changed_meanwhile(path),
+    )
+}
+
+pub(super) fn check_cleanup_parent(path: &Path) -> io::Result<()> {
+    accessible(
+        path,
+        &disk::parent_of(path),
+        Access::WRITE_OK | Access::EXEC_OK,
+    )?;
+    Ok(())
+}
+
+/// The directory has to be listable even when there is no staging file to remove.
+pub(super) fn check_staging_files(path: &Path) -> io::Result<()> {
+    if !disk::staging_files(path)?.is_empty() {
+        check_cleanup_parent(path)?;
+    }
+    Ok(())
+}
+
+pub(super) fn check_pending_staging(pending: &Pending) -> io::Result<()> {
+    for file in &pending.files {
+        check_staging_files(&file.path)?;
+    }
+    for line in &pending.lines {
+        check_staging_files(&real_path_of(&line.path)?)?;
     }
     Ok(())
 }

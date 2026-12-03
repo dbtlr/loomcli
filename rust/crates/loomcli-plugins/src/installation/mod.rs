@@ -55,6 +55,7 @@
 //! | One plugin's file | [`PluginRecord::new`]`(record, plugin)` |
 //! | Install files, folders, startup lines | [`PluginRecord::install`] with an [`InstallRequest`] |
 //! | Check whether an install can write, without changing files | `PluginRecord::check_install` with an [`InstallRequest`] |
+//! | Check whether an uninstall can remove, without changing files | `PluginRecord::check_uninstall` with the released startup files |
 //! | Uninstall | [`PluginRecord::uninstall`] |
 //! | Read what is recorded, without writing | [`PluginRecord::read`], [`PluginRecord::directories`], [`PluginRecord::has_pending`], [`PluginRecord::read_registration`] |
 //! | Judge targets before acting (`status`, `--check`) | [`target_refusals`], [`folder_refusals`] |
@@ -142,7 +143,12 @@ mod files;
 mod folders;
 mod lines;
 pub(crate) mod messages;
-#[cfg(any(feature = "service", feature = "completion", feature = "skills"))]
+#[cfg(any(
+    feature = "service",
+    feature = "completion",
+    feature = "skills",
+    feature = "manpage"
+))]
 mod preflight;
 mod reach;
 mod record;

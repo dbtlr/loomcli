@@ -260,7 +260,7 @@ async fn each_skill_folder_has_one_event_globally_and_in_the_project() {
 }
 
 #[tokio::test]
-async fn an_uninstall_that_fails_partway_records_the_removal_that_succeeded() {
+async fn an_uninstall_that_cannot_remove_a_later_folder_records_no_removal() {
     use std::os::unix::fs::PermissionsExt;
 
     if rustix::process::geteuid().is_root() {
@@ -281,5 +281,6 @@ async fn an_uninstall_that_fails_partway_records_the_removal_that_succeeded() {
     .await;
     fs::set_permissions(&second, fs::Permissions::from_mode(0o755)).unwrap();
     assert_ne!(result.status, 0, "{}", result.stderr);
-    assert_eq!(result.changes, [removed(&first)]);
+    assert_eq!(result.changes, []);
+    assert!(first.exists());
 }

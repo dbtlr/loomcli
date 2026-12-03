@@ -14,7 +14,8 @@ use super::shells::{SHELLS, Shell};
 use super::startup::{judge_startup, must_release};
 use super::{Verb, messages};
 use crate::installation::{
-    RecordedRead, StartupLine, UninstallOutcome, Uninstalled, real_path, record_directory,
+    InstallationError, RecordedRead, StartupLine, UninstallOutcome, Uninstalled, real_path,
+    record_directory,
 };
 
 /// A shell an uninstall removes, with the recorded lines it releases.
@@ -53,15 +54,29 @@ async fn report_scripts(
     Ok(())
 }
 
-/// Removes one shell's recorded script and lines through the module, then states each.
-async fn remove_shell(run: &ChildRun, record: &Path, planned: &Planned) -> Result<(), Error> {
-    let Planned { recorded, released } = planned;
+/// The startup files whose recorded lines a shell's uninstall releases, each once.
+fn release_of(planned: &Planned) -> Vec<PathBuf> {
     let mut release: Vec<PathBuf> = Vec::new();
-    for entry in released {
+    for entry in &planned.released {
         if !release.contains(&entry.path) {
             release.push(entry.path.clone());
         }
     }
+    release
+}
+
+/// The module's reads and checks of every shell an uninstall removes, before it removes any.
+fn check_shells(record: &Path, planned: &[Planned]) -> Result<(), Error> {
+    for entry in planned {
+        shell_record(record, entry.recorded.shell).check_uninstall(&release_of(entry))?;
+    }
+    Ok(())
+}
+
+/// Removes one shell's recorded script and lines through the module, then states each.
+async fn remove_shell(run: &ChildRun, record: &Path, planned: &Planned) -> Result<(), Error> {
+    let Planned { recorded, released } = planned;
+    let release = release_of(planned);
     let outcome = shell_record(record, recorded.shell)
         .with_log(&run.log)
         .uninstall(&release, &run.signal)?;
@@ -113,7 +128,7 @@ fn records_anything(recorded: &ShellRecord) -> bool {
 
 /// The scripts another shell's plugin's file records.
 fn scripts_of(record: &Path, shell: Shell) -> Result<Vec<PathBuf>, Error> {
-    Ok(match shell_record(record, shell).read()? {
+    Ok(match shell_record(record, shell).read_for_handover()? {
         RecordedRead::Read { files, .. } => files.into_iter().map(|file| file.path).collect(),
         _ => Vec::new(),
     })
@@ -122,17 +137,36 @@ fn scripts_of(record: &Path, shell: Shell) -> Result<Vec<PathBuf>, Error> {
 /// Whether a script sits under a folder, both read through every symbolic link, so a script reached
 /// through a link to the folder, or to one of its parents, is seen under it. The script's own
 /// folder is resolved, through its nearest existing parent when it is gone.
-fn sits_under(script: &Path, folder: &Path) -> Result<bool, Error> {
+fn sits_under(script: &Path, folder: &Path) -> Result<bool, InstallationError> {
     let script_folder = real_path(script.parent().unwrap_or(script))?;
     let real_folder = real_path(folder)?;
     Ok(script_folder.starts_with(&real_folder))
 }
 
+/// Checks the paths each later handover may resolve. A folder a shell receives during uninstall
+/// is checked in its original donor's record.
+fn check_handover_paths(record: &Path, planned: &[Planned]) -> Result<(), InstallationError> {
+    for (index, donor) in planned.iter().enumerate() {
+        let later_scripts = planned[index + 1..]
+            .iter()
+            .flat_map(|entry| &entry.recorded.files);
+        if later_scripts.clone().next().is_none() {
+            break;
+        }
+        for folder in shell_record(record, donor.recorded.shell).directories()? {
+            for script in later_scripts.clone() {
+                sits_under(&script.path, &folder)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Hands each folder a shell's plugin's file records it created to the plugin's file of another
 /// installed shell whose script sits under it, before the shell's file is deleted. That folder
 /// still holds the other shell's script, or its folders, after this uninstall, and the other
-/// shell's uninstall removes it once it is empty. Read all the other records first so a failed
-/// read leaves every shell's record as it was.
+/// shell's uninstall removes it once it is empty. Read all the other records and check each
+/// recipient's recovery before writing any of them.
 fn hand_over_folders(run: &ChildRun, record: &Path, shell: Shell) -> Result<(), Error> {
     let mut remaining = shell_record(record, shell).directories()?;
     let heirs = SHELLS
@@ -140,6 +174,7 @@ fn hand_over_folders(run: &ChildRun, record: &Path, shell: Shell) -> Result<(), 
         .filter(|other| *other != shell)
         .map(|heir| scripts_of(record, heir).map(|scripts| (heir, scripts)))
         .collect::<Result<Vec<_>, _>>()?;
+    let mut transfers = Vec::new();
     for (heir, scripts) in heirs {
         let mut held: Vec<PathBuf> = Vec::new();
         for folder in &remaining {
@@ -154,19 +189,21 @@ fn hand_over_folders(run: &ChildRun, record: &Path, shell: Shell) -> Result<(), 
                 held.push(folder.clone());
             }
         }
-        if !held.is_empty()
-            && shell_record(record, heir)
-                .with_log(&run.log)
-                .adopt_directories(&held)?
-        {
+        let recipient = shell_record(record, heir);
+        if !held.is_empty() && recipient.check_adoption()? {
             remaining.retain(|folder| !held.contains(folder));
+            transfers.push((recipient, held));
         }
+    }
+    for (recipient, held) in transfers {
+        recipient.with_log(&run.log).apply_adoption(&held)?;
     }
     Ok(())
 }
 
 /// `uninstall`: the platform, then the record's directory and each selected shell's plugin's file
-/// read before any is changed, then each shell whose plugin's file exists removed and stated, its
+/// read, and the module's reads and checks of each shell's removals made, before any is changed,
+/// then each shell whose plugin's file exists removed and stated, its
 /// shared folders handed first to a shell that outlives it. With nothing recorded, it states there
 /// was nothing to remove.
 pub(super) async fn uninstall_shells(run: &ChildRun, argument: Option<Shell>) -> Result<(), Error> {
@@ -178,6 +215,8 @@ pub(super) async fn uninstall_shells(run: &ChildRun, argument: Option<Shell>) ->
     for recorded in selected {
         planned.push(plan_shell(run, recorded)?);
     }
+    check_shells(&record, &planned)?;
+    check_handover_paths(&record, &planned)?;
     for entry in &planned {
         hand_over_folders(run, &record, entry.recorded.shell)?;
         remove_shell(run, &record, entry).await?;

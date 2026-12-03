@@ -19,7 +19,12 @@ use super::lines::{
     InstalledLine, LineAction, LineListing, StartupLinesOutcome, held_line, outcome_of, plan_lines,
     recovered_line, unlisted_actions,
 };
-#[cfg(any(feature = "service", feature = "completion", feature = "skills"))]
+#[cfg(any(
+    feature = "service",
+    feature = "completion",
+    feature = "skills",
+    feature = "manpage"
+))]
 use super::preflight;
 use super::reach::write_failure;
 use super::record::{
@@ -720,6 +725,48 @@ impl PluginRecord {
         carry_out(&path, &plan, request, self.log.as_ref())
     }
 
+    /// What the plugin's file records for a check that writes nothing: a pending file as recovery
+    /// would resolve it, after the folder leftovers recovery would remove prove emptiable, and
+    /// whether the file is there. `None` for a file that refuses, which the run reports itself.
+    /// Uninstall also checks that recovery can find and remove its leftovers.
+    #[cfg(any(
+        feature = "service",
+        feature = "completion",
+        feature = "skills",
+        feature = "manpage"
+    ))]
+    fn recorded_for_check(
+        &self,
+        check_cleanup: bool,
+    ) -> Result<Option<(Committed, bool)>, InstallationError> {
+        let path = self.path();
+        let read = read_reachable_using(&path, preflight::exists)?;
+        if check_cleanup && !matches!(read, PluginFileRead::Refused(_)) {
+            preflight::check_staging_files(&path)?;
+        }
+        Ok(Some(match read {
+            PluginFileRead::Refused(_) => return Ok(None),
+            PluginFileRead::Missing => (Committed::default(), false),
+            PluginFileRead::Read(PluginFile::Committed(committed)) => (committed, true),
+            PluginFileRead::Read(PluginFile::Pending(pending)) => {
+                let leftovers = preflight::leftovers(
+                    pending.folders.iter().map(|folder| folder.path.as_path()),
+                )?;
+                for leftover in leftovers {
+                    if check_cleanup && preflight::exists(&leftover)? {
+                        preflight::check_cleanup_parent(&leftover)?;
+                    }
+                    preflight::check_emptiable(&leftover)?;
+                }
+                let committed = recovered_of(&pending, held_line)?;
+                if check_cleanup {
+                    preflight::check_pending_staging(&pending)?;
+                }
+                (committed, true)
+            }
+        }))
+    }
+
     /// Checks the record, targets, and removals of an install before the caller changes anything.
     /// Reads a pending record as recovery would resolve it. Leaves target and record refusals for
     /// [`Self::install`] to report.
@@ -729,27 +776,62 @@ impl PluginRecord {
     /// A failure to read a path or to write or empty a folder that the install would change.
     #[cfg(any(feature = "service", feature = "completion", feature = "skills"))]
     pub(crate) fn check_install(&self, request: &InstallRequest) -> Result<(), InstallationError> {
-        let path = self.path();
-        let committed = match read_reachable_using(&path, preflight::exists)? {
-            PluginFileRead::Refused(_) => return Ok(()),
-            PluginFileRead::Missing => Committed::default(),
-            PluginFileRead::Read(PluginFile::Committed(committed)) => committed,
-            PluginFileRead::Read(PluginFile::Pending(pending)) => {
-                let leftovers = preflight::leftovers(
-                    pending.folders.iter().map(|folder| folder.path.as_path()),
-                )?;
-                for leftover in &leftovers {
-                    preflight::check_emptiable(leftover)?;
-                }
-                recovered_of(&pending, held_line)?
-            }
+        let Some((committed, _)) = self.recorded_for_check(false)? else {
+            return Ok(());
         };
         let targets = read_targets(request, &committed, preflight::observe, preflight::exists)?;
         if !targets.refused.is_empty() {
             return Ok(());
         }
         let plan = plan_install(request, &committed, targets)?;
-        check_install_writes(&path, request, &plan)
+        check_install_writes(&self.path(), request, &plan)
+    }
+
+    /// Checks everything [`Self::uninstall`] reads and removes before the caller changes anything,
+    /// and changes nothing, not even a leftover staging file or a pending record: the recorded
+    /// startup files it would read, and that it may remove every recorded file and folder it
+    /// removes, every recorded directory that exists, and the plugin's file, and empty every
+    /// folder it removes. It also checks the staging files and folders that recovery removes.
+    /// A plugin that uninstalls several targets checks each before it removes any. Leaves a
+    /// refusal of the plugin's file for [`Self::uninstall`] to report.
+    ///
+    /// # Errors
+    ///
+    /// A failure to read a path, or to remove or empty one the uninstall would remove.
+    #[cfg(any(
+        feature = "service",
+        feature = "completion",
+        feature = "skills",
+        feature = "manpage"
+    ))]
+    pub(crate) fn check_uninstall(&self, release: &[PathBuf]) -> Result<(), InstallationError> {
+        let Some((committed, present)) = self.recorded_for_check(true)? else {
+            return Ok(());
+        };
+        let release: BTreeSet<&Path> = release.iter().map(PathBuf::as_path).collect();
+        unlisted_actions(&committed.lines, &release)?;
+        let files = removable_files(&committed.files)?;
+        let folders = removable_folders(&committed.folders)?;
+        let mut directories = Vec::new();
+        for directory in &committed.directories {
+            if preflight::exists(directory)? {
+                directories.push(directory.as_path());
+            }
+        }
+        let record = self.path();
+        let record = present.then_some(record.as_path());
+        for target in files
+            .into_iter()
+            .chain(folders.iter().copied())
+            .chain(directories)
+            .chain(record)
+        {
+            preflight::check_writable(target)?;
+        }
+        for folder in folders {
+            preflight::check_emptiable(folder)?;
+        }
+        Ok(())
     }
 
     /// Uninstalls the plugin's files, folders, and startup lines.
@@ -811,8 +893,21 @@ impl PluginRecord {
     /// The runtime's error for a read that fails, or a startup-file error for a pending line's
     /// file the module cannot read.
     pub fn read(&self) -> Result<RecordedRead, InstallationError> {
+        self.read_using(disk::exists)
+    }
+
+    /// Reads a possible handover recipient, refusing any recorded path under a dangling link.
+    #[cfg(feature = "completion")]
+    pub(crate) fn read_for_handover(&self) -> Result<RecordedRead, InstallationError> {
+        self.read_using(preflight::exists)
+    }
+
+    fn read_using(
+        &self,
+        exists: impl Fn(&Path) -> io::Result<bool>,
+    ) -> Result<RecordedRead, InstallationError> {
         let path = self.path();
-        Ok(match read_reachable(&path)? {
+        Ok(match read_reachable_using(&path, exists)? {
             PluginFileRead::Refused(problem) => {
                 RecordedRead::Refused(Refusal::new(path, problem.into()))
             }
@@ -887,6 +982,26 @@ impl PluginRecord {
             )?;
         }
         Ok(true)
+    }
+
+    /// Checks a recipient's record write and any pending recovery before a handover begins.
+    /// A missing or refused record cannot receive a directory.
+    #[cfg(feature = "completion")]
+    pub(crate) fn check_adoption(&self) -> Result<bool, InstallationError> {
+        let Some((_, true)) = self.recorded_for_check(true)? else {
+            return Ok(false);
+        };
+        preflight::check_writable(&self.path())?;
+        Ok(true)
+    }
+
+    /// Applies a checked handover. Fails if its recipient no longer has a usable record.
+    #[cfg(feature = "completion")]
+    pub(crate) fn apply_adoption(&self, directories: &[PathBuf]) -> Result<(), InstallationError> {
+        if !self.adopt_directories(directories)? {
+            return Err(preflight::changed_meanwhile(&self.path()).into());
+        }
+        Ok(())
     }
 
     /// Whether the plugin's file is `pending`, which an install or uninstall resolves before it
@@ -1065,25 +1180,50 @@ fn read_targets(
     })
 }
 
+/// The recorded files an install or uninstall removes: those still holding the digest recorded.
+#[cfg(any(
+    feature = "service",
+    feature = "completion",
+    feature = "skills",
+    feature = "manpage"
+))]
+fn removable_files(files: &[CommittedFile]) -> Result<Vec<&Path>, InstallationError> {
+    let mut removable = Vec::new();
+    for file in files {
+        if matches!(preflight::observe(&file.path)?, Observed::File { digest, .. } if digest == file.digest)
+        {
+            removable.push(file.path.as_path());
+        }
+    }
+    Ok(removable)
+}
+
+/// The recorded folders an install or uninstall removes whole: those present whose generated
+/// references have no edits.
+#[cfg(any(
+    feature = "service",
+    feature = "completion",
+    feature = "skills",
+    feature = "manpage"
+))]
+fn removable_folders(folders: &[RecordedFolder]) -> Result<Vec<&Path>, InstallationError> {
+    let mut removable = Vec::new();
+    for folder in folders {
+        if changed_references(folder)?.is_empty() && preflight::exists(&folder.path)? {
+            removable.push(folder.path.as_path());
+        }
+    }
+    Ok(removable)
+}
+
 #[cfg(any(feature = "service", feature = "completion", feature = "skills"))]
 fn check_install_writes(
     path: &Path,
     request: &InstallRequest,
     plan: &InstallPlan,
 ) -> Result<(), InstallationError> {
-    let mut removed_files = Vec::new();
-    for file in &plan.removals {
-        if matches!(preflight::observe(&file.path)?, Observed::File { digest, .. } if digest == file.digest)
-        {
-            removed_files.push(file.path.as_path());
-        }
-    }
-    let mut removed_folders = Vec::new();
-    for folder in &plan.folder_removals {
-        if changed_references(folder)?.is_empty() && preflight::exists(&folder.path)? {
-            removed_folders.push(folder.path.as_path());
-        }
-    }
+    let removed_files = removable_files(&plan.removals)?;
+    let removed_folders = removable_folders(&plan.folder_removals)?;
 
     let written_files = request
         .files
