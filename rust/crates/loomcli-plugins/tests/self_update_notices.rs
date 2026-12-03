@@ -929,16 +929,14 @@ async fn refresh_notice_beside_another_input_is_a_usage_error() {
 }
 
 #[tokio::test]
-async fn refresh_notice_refuses_a_run_with_no_asset_and_a_run_whose_cache_directory_does_not_resolve()
+async fn refresh_notice_refuses_a_run_with_no_release_and_a_run_whose_cache_directory_does_not_resolve()
  {
     let s = sandbox();
     let unbuilt = run(
         &s,
         &["self-update", "--refresh-notice"],
         &Scenario {
-            release: Some(
-                ReleaseFacts::new(Build::Distributed).release(Release::new("1.5.0", "acme/notes")),
-            ),
+            release: Some(ReleaseFacts::new(Build::Distributed)),
             ..Scenario::default()
         },
     )
@@ -946,7 +944,7 @@ async fn refresh_notice_refuses_a_run_with_no_asset_and_a_run_whose_cache_direct
     assert_eq!(unbuilt.ran.status, 1);
     assert_eq!(
         unbuilt.ran.stderr,
-        "notes was not built as a release binary, so it cannot update itself. Update it the way you installed it.\n"
+        "notes has no release facts, so it cannot check for updates. Install a release build of notes, then try again.\n"
     );
     let homeless = run(
         &s,
@@ -964,6 +962,38 @@ async fn refresh_notice_refuses_a_run_with_no_asset_and_a_run_whose_cache_direct
     assert_eq!(unbuilt.records.requests(), Vec::<String>::new());
     assert_eq!(homeless.records.requests(), Vec::<String>::new());
     assert!(!s.cache.exists());
+}
+
+#[tokio::test]
+async fn refresh_notice_checks_an_assetless_release_even_when_github_has_none_to_announce() {
+    let s = sandbox();
+    let mut github = default_github();
+    github.latest = None;
+    let release = ReleaseFacts::new(Build::Distributed)
+        .release(Release::new("1.5.0", "acme/notes"))
+        .installation(Installation::brew(s.binary.to_string_lossy(), "notes-cli"));
+    let outcome = run(
+        &s,
+        &["self-update", "--refresh-notice"],
+        &Scenario {
+            github,
+            release: Some(release),
+            ..Scenario::default()
+        },
+    )
+    .await;
+    assert_eq!(outcome.ran.status, 0);
+    assert_eq!(outcome.ran.stdout, "");
+    assert_eq!(outcome.ran.stderr, "");
+    assert_eq!(
+        outcome.records.requests(),
+        [
+            "https://github.com/acme/notes/releases/latest",
+            "https://github.com/acme/notes/releases",
+        ]
+    );
+    let cache: Value = serde_json::from_str(&fs::read_to_string(&s.file).unwrap()).unwrap();
+    assert_eq!(cache.get("latest"), Some(&Value::Null));
 }
 
 fn is_root() -> bool {

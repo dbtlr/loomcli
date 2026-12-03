@@ -9,7 +9,6 @@ use super::cache::{CacheEntry, Lookup, now, write_cache};
 use super::messages;
 use super::request::{Client, Stop};
 use super::resolve::latest_release;
-use super::update::release_binary;
 use crate::change_events::file_written;
 
 /// Resolves the newest release on `host.release.channel`, fetching only what resolving the channel
@@ -17,7 +16,11 @@ use crate::change_events::file_written;
 /// nothing. A channel with no release writes `null`; a request that fails stops before writing; a
 /// write that fails is the cache failure, the runtime's error kept as its cause.
 pub(crate) async fn refresh_notice(name: &str, host: &Host, client: &Client) -> Result<(), Stop> {
-    let binary = release_binary(host).ok_or_else(|| FatalError::new(messages::not_built(name)))?;
+    let release = host
+        .release
+        .release
+        .as_ref()
+        .ok_or_else(|| FatalError::new(messages::no_release_facts(name)))?;
     let directory = match application_directory(
         ApplicationDirectory::Cache,
         name,
@@ -30,11 +33,11 @@ pub(crate) async fn refresh_notice(name: &str, host: &Host, client: &Client) -> 
         // A lookup core adds later names no directory the cache can be written in.
         _ => return Err(FatalError::new(messages::cache_unresolved(name, "HOME")).into()),
     };
-    let found = latest_release(client, &binary.repository, &binary.channel).await?;
+    let found = latest_release(client, &release.repository, &release.channel).await?;
     let entry = CacheEntry {
         lookup: Lookup {
-            repository: &binary.repository,
-            channel: &binary.channel,
+            repository: &release.repository,
+            channel: &release.channel,
         },
         checked: now(),
         latest: found.map(|release| release.version.text),

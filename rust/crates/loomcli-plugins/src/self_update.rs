@@ -15,10 +15,20 @@
 //!   flushes it, renames it over the binary, rewrites `install.json` with the new digest, and then
 //!   calls the author's [`SelfUpdate::after_replace`]. `--check` reports what an update would do
 //!   and downloads no binary.
+//!   For a Homebrew or Cargo installation, `self-update` refuses replacement and names the
+//!   manager. It suggests `brew upgrade <formula>` or `cargo install <crate>` when the
+//!   installation and requested release give a command. A binary Cargo recorded with a crates.io
+//!   source gets the Cargo command even when a plain `cargo install` built it from source. A
+//!   named Cargo version adds `@<version>`.
 //! - **Update notices.** After the action of a run at a terminal, the middleware reads
 //!   `update.json` in the application's cache directory and prints one `info` line when it names a
-//!   newer release on the running binary's channel. A cache older than a day is refreshed by a
-//!   detached copy of the application, `[...host.program, "self-update", "--refresh-notice"]`,
+//!   newer release on the running binary's channel. The build's release facts supply the repository
+//!   and version. It names `self-update` for an installer script,
+//!   `brew upgrade <formula>` for Homebrew, or `cargo install <crate>@<version>` for a release
+//!   binary Cargo recorded with a crates.io source, such as one installed through `cargo-binstall`.
+//!   Builds without release facts and Cargo installs from Git or a local path skip the notice and
+//!   cache refresh. A detached copy of the application refreshes a cache older than a day using
+//!   `[...host.program, "self-update", "--refresh-notice"]`,
 //!   which the run never waits for. `NO_UPDATE_NOTIFIER`, the author's [`SelfUpdate::notice_env`]
 //!   variable, `CI`, and a stream that is not a terminal each leave the notice and the refresh out.
 //!
@@ -65,7 +75,9 @@ mod resolve;
 mod sums;
 mod transport;
 mod update;
+mod upgrade;
 mod version;
+mod wording;
 
 use std::fmt;
 use std::future::Future;

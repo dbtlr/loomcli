@@ -3,7 +3,7 @@
 //! script's, whose cases are unit tests in `src/shipping/baked.rs`, and these cases read the facts
 //! through the public API.
 
-use loomcli_core::{Build, Installation, Release, ReleaseFacts};
+use loomcli_core::{Build, CargoPackage, Installation, Release, ReleaseFacts};
 
 #[test]
 fn a_build_that_baked_nothing_reads_source() {
@@ -30,6 +30,17 @@ fn core_derives_the_channel_from_the_version() {
         assert_eq!(release.version, version);
         assert_eq!(release.asset, None);
     }
+}
+
+#[test]
+fn a_cargo_installation_exposes_its_package_and_source() {
+    let source = "sparse+https://index.crates.io/";
+    let installation = Installation::cargo("/home/me/.cargo/bin/probe", "probe-cli", source);
+    let package = installation.cargo.as_ref();
+    assert!(
+        matches!(package, Some(CargoPackage { name, source: recorded, .. })
+        if name == "probe-cli" && recorded == source)
+    );
 }
 
 #[test]

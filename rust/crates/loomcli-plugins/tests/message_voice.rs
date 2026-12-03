@@ -2,6 +2,8 @@
 
 use loomcli_voice::{Check, Pin, VoiceSinks, assert_crate};
 
+const COMMAND_ESCAPE: &str = "The phrase receives the command as a value. The sentence escapes the whole command when it displays it.";
+
 const PINS: &[Pin<'_>] = &[
     Pin::new(
         Check::Escaping,
@@ -169,6 +171,34 @@ const PINS: &[Pin<'_>] = &[
         r#""Invalid URL: {error}""#,
         1,
         "Recreates the reference URL parser error as the foreign cause of a malformed release URL.",
+    ),
+    Pin::new(
+        Check::Escaping,
+        "self_update/wording.rs",
+        "{name}",
+        1,
+        COMMAND_ESCAPE,
+    ),
+    Pin::new(
+        Check::Escaping,
+        "self_update/wording.rs",
+        "{formula}",
+        1,
+        COMMAND_ESCAPE,
+    ),
+    Pin::new(
+        Check::Escaping,
+        "self_update/wording.rs",
+        "{package}",
+        2,
+        COMMAND_ESCAPE,
+    ),
+    Pin::new(
+        Check::Escaping,
+        "self_update/wording.rs",
+        "{version}",
+        1,
+        COMMAND_ESCAPE,
     ),
     Pin::new(
         Check::OutsideText,

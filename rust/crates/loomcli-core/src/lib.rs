@@ -118,8 +118,8 @@ pub use plugins::{
     Spellings, UnknownCommand, read_extension,
 };
 pub use shipping::{
-    ApplicationDirectory, Build, DirectoryFacts, DirectoryLookup, Installation, Release,
-    ReleaseFacts, application_directory,
+    ApplicationDirectory, Build, CargoPackage, DirectoryFacts, DirectoryLookup, Installation,
+    Release, ReleaseFacts, application_directory, package_manager_installation,
 };
 pub use signals::{
     CancellationReason, CancellationSource, EndingSignal, Registration, RunSignal, ShutdownCause,

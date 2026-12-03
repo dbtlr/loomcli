@@ -14,7 +14,11 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
-use loomcli_core::{Build, Installation, Release, ReleaseFacts};
+use loomcli_core::{
+    Application, Build, Installation, ProcessFields, Release, ReleaseFacts, RunOptions,
+    process_handle,
+};
+use loomcli_plugins::self_update::self_update;
 use self_update_support::{
     ASSET, FakeRelease, Fixture, GitHub, Hook, OLD_BYTES, Ran, Records, Rule, RunFacts, Sandbox,
     default_github, digest_of, github_release, github_release_with, lines, mock_for, record_line,
@@ -83,11 +87,15 @@ struct Outcome {
 
 /// The release facts a binary at the scenario's version reads, recorded at the sandbox's binary.
 fn facts(sandbox: &Sandbox, scenario: &Scenario) -> ReleaseFacts {
-    let mut facts = ReleaseFacts::new(Build::Distributed);
     let release = scenario
         .release
         .clone()
         .unwrap_or_else(|| Some(Release::new(&scenario.version, "acme/notes").asset(ASSET)));
+    let mut facts = ReleaseFacts::new(if release.is_some() {
+        Build::Distributed
+    } else {
+        Build::Source
+    });
     if let Some(release) = release {
         facts = facts.release(release);
     }
@@ -608,9 +616,10 @@ type ScenarioOf = Box<dyn Fn(&Sandbox) -> Scenario>;
 async fn a_run_refuses_before_any_request() {
     let cases: Vec<(&str, ScenarioOf, &str)> = vec![
         (
-            "no release group",
+            "source build with no release or installation",
             Box::new(|_| Scenario {
                 release: Some(None),
+                installation: Some(None),
                 ..Scenario::default()
             }),
             NOT_BUILT,
@@ -661,6 +670,223 @@ async fn a_run_refuses_before_any_request() {
         assert_eq!(outcome.records.requests(), Vec::<String>::new(), "{label}");
         untouched(&s);
     }
+}
+
+#[tokio::test]
+async fn homebrew_refuses_replacement_and_names_its_formula_without_release_facts() {
+    for argv in [&[][..], &["1.4.2"], &["--check"]] {
+        let s = sandbox();
+        let scenario = Scenario {
+            release: Some(None),
+            installation: Some(Some(Installation::brew(
+                s.binary.to_string_lossy(),
+                "notes-cli",
+            ))),
+            ..Scenario::default()
+        };
+        let outcome = run(&s, argv, &scenario).await;
+        assert_eq!(outcome.ran.status, 1);
+        assert_eq!(outcome.ran.stdout, "");
+        assert_eq!(
+            outcome.ran.stderr,
+            "notes was installed with Homebrew, so self-update cannot replace it. Run brew upgrade notes-cli.\n"
+        );
+        assert!(outcome.records.requests().is_empty());
+        untouched(&s);
+    }
+}
+
+#[tokio::test]
+async fn a_script_record_through_a_link_into_homebrew_refuses_before_replacement_checks() {
+    for binary_link in [true, false] {
+        let s = sandbox();
+        let managed = s.root.join("Cellar/notes-cli/1.4.2/bin");
+        fs::create_dir_all(&managed).unwrap();
+        let executable = managed.join("notes");
+        fs::rename(&s.binary, &executable).unwrap();
+        let link = if binary_link {
+            std::os::unix::fs::symlink(&executable, &s.binary).unwrap();
+            &s.binary
+        } else {
+            let bin = s.binary.parent().unwrap();
+            fs::remove_dir(bin).unwrap();
+            std::os::unix::fs::symlink(&managed, bin).unwrap();
+            bin
+        };
+        let outcome = run(&s, &[], &Scenario::default()).await;
+        assert_eq!(outcome.ran.status, 1);
+        assert_eq!(outcome.ran.stdout, "");
+        assert_eq!(
+            outcome.ran.stderr,
+            "notes was installed with Homebrew, so self-update cannot replace it. Run brew upgrade notes-cli.\n"
+        );
+        assert!(outcome.records.requests().is_empty());
+        assert!(fs::symlink_metadata(link).unwrap().is_symlink());
+        assert_eq!(fs::read_to_string(executable).unwrap(), OLD_BYTES);
+        untouched(&s);
+    }
+}
+
+#[tokio::test]
+async fn cargo_refuses_replacement_with_the_command_for_the_requested_version_or_channel() {
+    let crates_io = "sparse+https://index.crates.io/";
+    let cases = [
+        (crates_io, &[][..], "1.4.2", "Run cargo install notes-cli."),
+        (
+            crates_io,
+            &["--check"][..],
+            "1.4.2",
+            "Run cargo install notes-cli.",
+        ),
+        (
+            crates_io,
+            &["v1.4.4"],
+            "1.4.2",
+            "Run cargo install notes-cli@1.4.4.",
+        ),
+        (
+            crates_io,
+            &["--channel", "stable"],
+            "1.5.0-next.1",
+            "Run cargo install notes-cli.",
+        ),
+        (
+            crates_io,
+            &["--channel", "next"],
+            "1.4.2",
+            "Update it with Cargo.",
+        ),
+        (crates_io, &[], "1.5.0-next.1", "Update it with Cargo."),
+        (
+            "git+https://example.com/notes#123abc",
+            &["v1.4.4"],
+            "1.4.2",
+            "Update it with Cargo.",
+        ),
+        (
+            "path+file:///src/notes",
+            &[],
+            "1.4.2",
+            "Update it with Cargo.",
+        ),
+    ];
+    for (source, argv, running, correction) in cases {
+        let s = sandbox();
+        let scenario = Scenario {
+            installation: Some(Some(Installation::cargo(
+                s.binary.to_string_lossy(),
+                "notes-cli",
+                source,
+            ))),
+            ..Scenario::default().version(running)
+        }
+        .env("HOME", "home")
+        .env("XDG_STATE_HOME", "");
+        let outcome = run(&s, argv, &scenario).await;
+        assert_eq!(outcome.ran.status, 1, "{source} {argv:?}");
+        assert_eq!(outcome.ran.stdout, "");
+        assert_eq!(
+            outcome.ran.stderr,
+            format!(
+                "notes was installed with Cargo, so self-update cannot replace it. {correction}\n"
+            )
+        );
+        assert!(outcome.records.requests().is_empty());
+        untouched(&s);
+    }
+}
+
+#[tokio::test]
+async fn a_cargo_installed_source_build_names_its_upgrade_command() {
+    const PROBE: &str = "LOOMCLI_TEST_CARGO_SOURCE";
+    if std::env::var_os(PROBE).is_some() {
+        assert_eq!(ReleaseFacts::baked(), ReleaseFacts::new(Build::Source));
+        let process = process_handle(ProcessFields::new().argv(["self-update"]));
+        let code = Application::new("notes")
+            .plugins((self_update().notices(false).plugin(),))
+            .run(RunOptions::new().process(process))
+            .await;
+        std::process::exit(i32::from(code.get()));
+    }
+
+    // Run a copy in Cargo's bin directory so the process handle reads that installation.
+    let s = sandbox();
+    let cargo = s.home.join(".cargo");
+    fs::create_dir_all(cargo.join("bin")).unwrap();
+    let executable = cargo.join("bin/notes");
+    fs::copy(std::env::current_exe().unwrap(), &executable).unwrap();
+    fs::write(
+        cargo.join(".crates2.json"),
+        r#"{"installs":{"notes-cli 1.4.2 (sparse+https://index.crates.io/)":{"bins":["notes"]}}}"#,
+    )
+    .unwrap();
+    let output = std::process::Command::new(executable)
+        .args([
+            "--exact",
+            "a_cargo_installed_source_build_names_its_upgrade_command",
+        ])
+        .current_dir(&s.root)
+        .env_clear()
+        .env("HOME", &s.home)
+        .env(PROBE, "1")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "notes was installed with Cargo, so self-update cannot replace it. Run cargo install notes-cli.\n"
+    );
+}
+
+#[tokio::test]
+async fn a_cargo_package_name_that_cannot_form_a_command_gives_manager_guidance() {
+    for package in ["notes-cli;other", "--help"] {
+        let s = sandbox();
+        let scenario = Scenario {
+            installation: Some(Some(Installation::cargo(
+                s.binary.to_string_lossy(),
+                package,
+                "sparse+https://index.crates.io/",
+            ))),
+            ..Scenario::default()
+        };
+        let outcome = run(&s, &[], &scenario).await;
+        assert_eq!(outcome.ran.status, 1, "{package}");
+        assert_eq!(outcome.ran.stdout, "");
+        assert_eq!(
+            outcome.ran.stderr,
+            "notes was installed with Cargo, so self-update cannot replace it. Update it with Cargo.\n"
+        );
+        assert!(outcome.records.requests().is_empty());
+        untouched(&s);
+    }
+}
+
+#[tokio::test]
+async fn a_script_record_pointing_into_cargo_refuses_without_touching_the_binary() {
+    let s = sandbox();
+    let cargo = s.home.join(".cargo");
+    let managed = cargo.join("bin");
+    fs::create_dir_all(&managed).unwrap();
+    let executable = managed.join("notes");
+    fs::rename(&s.binary, &executable).unwrap();
+    std::os::unix::fs::symlink(&executable, &s.binary).unwrap();
+    fs::write(
+        cargo.join(".crates2.json"),
+        r#"{"installs":{"notes-cli 1.4.2 (sparse+https://index.crates.io/)":{"bins":["notes"]}}}"#,
+    )
+    .unwrap();
+
+    let outcome = run(&s, &["v1.4.4"], &Scenario::default()).await;
+    assert_eq!(outcome.ran.status, 1);
+    assert_eq!(outcome.ran.stdout, "");
+    assert_eq!(
+        outcome.ran.stderr,
+        "notes was installed with Cargo, so self-update cannot replace it. Run cargo install notes-cli@1.4.4.\n"
+    );
+    assert!(outcome.records.requests().is_empty());
+    assert!(fs::symlink_metadata(&s.binary).unwrap().is_symlink());
+    untouched(&s);
 }
 
 #[tokio::test]

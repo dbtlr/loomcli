@@ -18,8 +18,9 @@ use super::cache::{
     CACHE_FILE, CacheEntry, CacheFound, CacheReading, Lookup, STALE, read_cache, write_cache,
 };
 use super::messages;
-use super::update::{release_binary, script_installation};
+use super::upgrade::{UpgradeCommand, effective_installation};
 use super::version::{Version, compare_versions, parse_version};
+use super::wording::upgrade_command_line;
 use crate::change_events::file_written;
 
 /// The variable any operator sets to turn update notices off.
@@ -32,7 +33,8 @@ enum UpdateCheckSkip<'a> {
     Ci,
     SelfUpdate,
     NotRelease(&'a str),
-    NotScript(&'a str),
+    NotInstalled(&'a str),
+    NoCommand { name: &'a str, method: String },
     NotAbsolute(String),
 }
 
@@ -50,9 +52,13 @@ fn skipped(reason: UpdateCheckSkip<'_>) -> (Phrase, LogFields) {
         UpdateCheckSkip::NotRelease(name) => {
             (messages::SKIPPED_NOT_RELEASE, fields.field("name", name))
         }
-        UpdateCheckSkip::NotScript(name) => {
-            (messages::SKIPPED_NOT_SCRIPT, fields.field("name", name))
+        UpdateCheckSkip::NotInstalled(name) => {
+            (messages::SKIPPED_NOT_INSTALLED, fields.field("name", name))
         }
+        UpdateCheckSkip::NoCommand { name, method } => (
+            messages::SKIPPED_NO_COMMAND,
+            fields.field("name", name).field("method", method),
+        ),
         UpdateCheckSkip::NotAbsolute(variable) => (
             messages::SKIPPED_NOT_ABSOLUTE,
             fields.field("variable", variable),
@@ -102,13 +108,13 @@ fn ineligibility<'a>(
     }
 }
 
-/// A run that may show a notice: the graph's name, the running binary's version and lookup, and
-/// the cache directory.
+/// A run that may show a notice, with its upgrade command, release, and cache directory.
 struct Qualified {
     name: String,
     repository: String,
     channel: String,
     running: Version,
+    command: UpgradeCommand,
     directory: PathBuf,
 }
 
@@ -121,8 +127,7 @@ impl Qualified {
     }
 }
 
-/// The run's binary and cache directory when conditions 2 to 7 of the contract hold, in its order;
-/// the last two are a script-installed release binary and a cache directory that resolves.
+/// The release, upgrade command, and cache directory, or the first reason to skip the check.
 fn qualified<'a>(
     host: &Host,
     name: &'a str,
@@ -132,8 +137,19 @@ fn qualified<'a>(
     if let Some(reason) = ineligibility(host, opt_out, routed) {
         return Err(reason);
     }
-    let binary = release_binary(host).ok_or(UpdateCheckSkip::NotRelease(name))?;
-    script_installation(host).ok_or(UpdateCheckSkip::NotScript(name))?;
+    let release = host
+        .release
+        .release
+        .as_ref()
+        .ok_or(UpdateCheckSkip::NotRelease(name))?;
+    let installation = effective_installation(host).ok_or(UpdateCheckSkip::NotInstalled(name))?;
+    let no_command = || UpdateCheckSkip::NoCommand {
+        name,
+        method: installation.method.clone(),
+    };
+    let command = UpgradeCommand::for_notice(name, &installation, release.asset.is_some())
+        .ok_or_else(no_command)?;
+    let running = parse_version(&release.version).ok_or_else(no_command)?;
     let directory = match application_directory(
         ApplicationDirectory::Cache,
         name,
@@ -145,9 +161,10 @@ fn qualified<'a>(
     };
     Ok(Qualified {
         name: name.to_owned(),
-        repository: binary.repository,
-        channel: binary.channel,
-        running: binary.running,
+        repository: release.repository.clone(),
+        channel: release.channel.clone(),
+        running,
+        command,
         directory,
     })
 }
@@ -160,7 +177,13 @@ fn newer_version(reading: &CacheReading, running: &Version) -> Option<Version> {
 
 /// The notice line for a newer release.
 fn notice_line(run: &Qualified, newer: &Version) -> loomcli_core::Phrase {
-    messages::notice_line(&run.name, &newer.text, &run.channel, &run.running.text)
+    messages::notice_line(
+        &run.name,
+        &newer.text,
+        &run.channel,
+        &run.running.text,
+        upgrade_command_line(&run.command, Some(&newer.text)),
+    )
 }
 
 /// Starts `[...program, 'self-update', '--refresh-notice']` as a detached child in the cache

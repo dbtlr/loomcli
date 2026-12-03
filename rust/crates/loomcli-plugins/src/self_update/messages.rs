@@ -15,6 +15,14 @@ mod sentences {
         )
     }
 
+    /// The cache refresh needs a release group.
+    pub(super) fn no_release_facts(name: &str) -> String {
+        let name = shown(name);
+        format!(
+            "{name} has no release facts, so it cannot check for updates. Install a release build of {name}, then try again."
+        )
+    }
+
     /// The installation record's directory cannot be resolved because of `variable`.
     pub(super) fn record_unresolved(name: &str, variable: &str) -> String {
         let variable = shown(variable);
@@ -38,6 +46,23 @@ mod sentences {
         format!(
             "{} was installed some other way, so self-update cannot replace it. Update it the way you installed it.",
             shown(name)
+        )
+    }
+
+    /// A package manager owns replacement of the binary.
+    pub(super) fn package_manager_refusal(
+        name: &str,
+        manager: &str,
+        command: Option<&str>,
+    ) -> String {
+        let name = shown(name);
+        let manager = shown(manager);
+        let correction = match command {
+            Some(command) => format!("Run {}.", shown(command)),
+            None => format!("Update it with {manager}."),
+        };
+        format!(
+            "{name} was installed with {manager}, so self-update cannot replace it. {correction}"
         )
     }
 
@@ -250,13 +275,19 @@ mod sentences {
     }
 
     /// The notice that a newer release is available.
-    pub(super) fn notice_line(name: &str, newer: &str, channel: &str, running: &str) -> String {
+    pub(super) fn notice_line(
+        name: &str,
+        newer: &str,
+        channel: &str,
+        running: &str,
+        command: &str,
+    ) -> String {
         format!(
-            "{} {} is available on the {} channel. Run {} self-update to update from {}.",
+            "{} {} is available on the {} channel. Run {} to update from {}.",
             shown(name),
             shown(newer),
             shown(channel),
-            shown(name),
+            shown(command),
             shown(running)
         )
     }
@@ -298,8 +329,9 @@ mod sentences {
     pub(super) const SKIPPED_NOT_RELEASE: &str =
         "Skipped the update check: {name} is not a release build.";
 
-    pub(super) const SKIPPED_NOT_SCRIPT: &str =
-        "Skipped the update check: {name} was not installed by install.sh.";
+    pub(super) const SKIPPED_NOT_INSTALLED: &str = "Skipped the update check: {name} has no installation record and does not run from a Homebrew Cellar or a Cargo installation root.";
+
+    pub(super) const SKIPPED_NO_COMMAND: &str = "Skipped the update check: {name} was installed by {method}, and its facts give no upgrade command.";
 
     pub(super) const SKIPPED_NOT_ABSOLUTE: &str =
         "Skipped the update check: {variable} is not an absolute path.";
