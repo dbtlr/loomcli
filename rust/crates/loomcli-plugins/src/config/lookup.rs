@@ -308,9 +308,17 @@ impl Lookup<'_> {
             .collect()
     }
 
-    /// The working directory as the lookup compares it.
+    /// The working directory as the lookup compares it. A relative `host.cwd`, which only a handle
+    /// the author builds gives (a mock, or a real handle with a `cwd` reader), resolves against
+    /// the process's own working directory, as the reference's `path.resolve` does and as the
+    /// file system reads a relative path, or against `/` when the process's own directory cannot
+    /// be read.
     fn cwd(&self) -> PathBuf {
-        resolve(Path::new("/"), &self.host.cwd)
+        if self.host.cwd.is_absolute() {
+            return resolve(Path::new("/"), &self.host.cwd);
+        }
+        let base = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+        resolve(&base, &self.host.cwd)
     }
 
     /// The directory the walk starts in: the directory option's value, or else `host.cwd`.

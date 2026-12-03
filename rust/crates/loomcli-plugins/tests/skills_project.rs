@@ -11,11 +11,32 @@ mod skills_support;
 
 use std::fs;
 use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
 
 use skills_support::{
     AGENTS, CLAUDE, Scenario, entry, file, folder_of, git_above, holding, lines, loaded, mode_of,
     project_folder, run, sandbox, tree, written,
 };
+
+/// The path from the test process's working directory to `target`, as the reference's
+/// `relative(process.cwd(), target)` gives it.
+fn relative_to_process(target: &Path) -> PathBuf {
+    let here = std::env::current_dir().unwrap().canonicalize().unwrap();
+    let target = target.canonicalize().unwrap();
+    let shared = here
+        .components()
+        .zip(target.components())
+        .take_while(|(left, right)| left == right)
+        .count();
+    let mut path = PathBuf::new();
+    for _ in here.components().skip(shared) {
+        path.push("..");
+    }
+    for component in target.components().skip(shared) {
+        path.push(component);
+    }
+    path
+}
 
 fn guard(path: &std::path::Path) -> String {
     format!(
@@ -147,6 +168,39 @@ async fn starts_the_walk_at_the_directory_c_names() {
             project_folder(&other, CLAUDE).display()
         )]
     );
+}
+
+#[tokio::test]
+async fn resolves_a_relative_mock_cwd_against_the_process_directory_before_the_directory_option() {
+    let box_ = sandbox();
+    let other = box_.root.join("other");
+    fs::create_dir_all(other.join(".git")).unwrap();
+    fs::create_dir(other.join("deep")).unwrap();
+    let cwd = relative_to_process(&box_.repo);
+    assert!(cwd.is_relative());
+    let result = run(
+        &box_,
+        &[
+            "skills",
+            "install",
+            "--project",
+            "--directory",
+            "../other/deep",
+            "--agent",
+            "claude",
+        ],
+        &Scenario::default().cwd(cwd),
+    )
+    .await;
+    assert_eq!(result.status, 0, "{}", result.stderr);
+    assert_eq!(
+        lines(&result.stderr),
+        [format!(
+            "Installed notes for claude in {}.",
+            project_folder(&other, CLAUDE).display()
+        )]
+    );
+    assert_eq!(tree(&project_folder(&other, CLAUDE)), written_tree());
 }
 
 #[tokio::test]

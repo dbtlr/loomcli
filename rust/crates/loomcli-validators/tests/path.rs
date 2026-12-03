@@ -91,6 +91,42 @@ fn the_empty_string_and_a_nul_character_are_rejected_before_anything_is_read() {
     );
 }
 
+/// The path from the test process's working directory to `target`, as the reference's
+/// `relative(process.cwd(), target)` gives it.
+fn relative_to_process(target: &FsPath) -> PathBuf {
+    let here = std::env::current_dir().unwrap().canonicalize().unwrap();
+    let target = target.canonicalize().unwrap();
+    let shared = here
+        .components()
+        .zip(target.components())
+        .take_while(|(left, right)| left == right)
+        .count();
+    let mut path = PathBuf::new();
+    for _ in here.components().skip(shared) {
+        path.push("..");
+    }
+    for component in target.components().skip(shared) {
+        path.push(component);
+    }
+    path
+}
+
+#[test]
+fn a_relative_host_cwd_resolves_against_the_process_directory() {
+    let root = TempDir::new("path-relative");
+    fs::write(root.path().join("file.txt"), "x").unwrap();
+    let cwd = relative_to_process(root.path());
+    assert!(cwd.starts_with(".."));
+    let absolute = std::env::current_dir().unwrap().canonicalize().unwrap();
+    let expected = root.path().canonicalize().unwrap().join("file.txt");
+    assert_eq!(validate(&path(), &cwd, "file.txt"), Ok(expected.clone()));
+    assert!(absolute.join(&cwd).join("file.txt").exists());
+    assert_eq!(
+        validate(&path().access(PathAccess::Read), &cwd, "file.txt"),
+        Ok(expected)
+    );
+}
+
 #[test]
 fn with_no_access_a_token_resolves_against_the_host_cwd_and_normalizes() {
     let cwd = FsPath::new("/loom/work");

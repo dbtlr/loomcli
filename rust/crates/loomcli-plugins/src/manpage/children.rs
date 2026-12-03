@@ -98,10 +98,23 @@ pub(super) fn resolve(base: &Path, target: &str) -> PathBuf {
     resolved
 }
 
+/// The working directory as an absolute path. A relative `host.cwd`, which only a handle the
+/// author builds gives (a mock, or a real handle with a `cwd` reader), resolves against the
+/// process's own working directory, as the reference's `path.resolve` does, or against `/` when
+/// that directory cannot be read.
+fn absolute_cwd(cwd: &Path) -> PathBuf {
+    if cwd.is_absolute() {
+        return cwd.to_path_buf();
+    }
+    std::env::current_dir()
+        .unwrap_or_else(|_| PathBuf::from("/"))
+        .join(cwd)
+}
+
 /// The folder `--out` names, resolved against the working directory, which must be a folder when
 /// it exists.
 fn out_folder(run: &ChildRun<'_>, out: &str) -> Result<PathBuf, Error> {
-    let folder = resolve(&run.host.cwd, out);
+    let folder = resolve(&absolute_cwd(&run.host.cwd), out);
     if is_not_folder(&folder)? {
         return Err(FatalError::new(messages::not_folder(&run.graph.name, &folder)).into());
     }

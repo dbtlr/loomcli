@@ -6,11 +6,13 @@
 mod config_support;
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use config_support::{Declared, Ran, Settings, Workspace, application, notice, project, shown};
+use config_support::{
+    Declared, Ran, Settings, Workspace, application, notice, project, read_line, shown,
+};
 use loomcli_core::{
     Application, Build, Command, Context, InvocationOutcome, InvocationValues, InvokeOptions, Opt,
     ProcessFields, ProcessHandle, ReleaseFacts, RunOptions, process_handle,
@@ -88,6 +90,64 @@ async fn a_mock_reads_its_working_directory() {
         .await,
         "here"
     );
+}
+
+/// The path from the test process's working directory to `target`, as the reference's
+/// `relative(process.cwd(), target)` gives it.
+fn relative_to_process(target: &Path) -> PathBuf {
+    let here = std::env::current_dir().unwrap().canonicalize().unwrap();
+    let target = target.canonicalize().unwrap();
+    let shared = here
+        .components()
+        .zip(target.components())
+        .take_while(|(left, right)| left == right)
+        .count();
+    let mut path = PathBuf::new();
+    for _ in here.components().skip(shared) {
+        path.push("..");
+    }
+    for component in target.components().skip(shared) {
+        path.push(component);
+    }
+    path
+}
+
+#[tokio::test]
+async fn a_mock_whose_cwd_is_relative_names_the_ceiling_dot_and_reads_the_file_in_its_cwd() {
+    let space = Workspace::new();
+    let cli = space.nest(&space.project, &["cli"]);
+    titled(&space, &space.root, "parent");
+    let cwd = relative_to_process(&cli);
+    assert!(cwd.is_relative());
+    let mock = || mock_process(MockFields::new().cwd(&cwd).home(&space.home));
+    assert_eq!(mock().ceiling().unwrap().as_deref(), Some(Path::new(".")));
+    assert_eq!(title_on(mock()).await, Value::Null);
+    let noticed = Settings {
+        notice: true,
+        ..Settings::default()
+    };
+    let ran = run_on(&mock(), noticed).await;
+    assert_eq!((ran.status, ran.stderr), (0, notice(".app.json")));
+    titled(&space, &cli, "here");
+    assert_eq!(title_on(mock()).await, "here");
+    let logged = mock_process(MockFields::new().cwd(&cwd).home(&space.home).argv(["-L"]));
+    let loud = application(&Declared {
+        loud: true,
+        ..Declared::default()
+    });
+    let status = loud
+        .run(RunOptions::new().process(logged.clone()))
+        .await
+        .get();
+    assert_eq!((status, logged.stderr_text()), (0, read_line(".app.json")));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&calls);
+    let counted = mock_process(MockFields::new().cwd_with(move || {
+        count.fetch_add(1, Ordering::Relaxed);
+        Ok(cwd.clone())
+    }));
+    assert_eq!(counted.ceiling().unwrap().as_deref(), Some(Path::new(".")));
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
 }
 
 #[tokio::test]
