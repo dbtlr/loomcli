@@ -19,8 +19,8 @@ use loomcli_core::__private::install_log_hook;
 use loomcli_core::{
     Activation, Application, Build, Command, Context, DeclarationError, EX_DATAERR, EX_SOFTWARE,
     EX_TEMPFAIL, EX_UNAVAILABLE, Error, Failure, FailureFacts, FailureHookContext, FailureView,
-    FatalError, InvocationOutcome, InvocationValues, InvokeOptions, LogDestination, LogEvent,
-    LogLevel, Opt, Persistent, Plugin, Provider, ProviderContext, Region, RegionCloser,
+    FatalError, InvocationOutcome, InvocationValues, InvokeOptions, InvokedBy, LogDestination,
+    LogEvent, LogLevel, Opt, Persistent, Plugin, Provider, ProviderContext, Region, RegionCloser,
     RegionOptions, ReleaseFacts, RunOptions, State, failure, override_view, translate,
 };
 use loomcli_testing::{MockFields, mock_process};
@@ -872,6 +872,120 @@ async fn reports_an_openers_error_after_cancellation_under_the_signals_code() {
         "{}",
         ran.stderr
     );
+}
+
+/// What a nested `child` run settled with when its opener cancelled it and then failed, beside
+/// the failure messages its run reported in order and whether its action ran.
+async fn cancelled_child(
+    opener_error: impl Fn() -> Error + Send + Sync + 'static,
+    middleware_fails: bool,
+) -> (String, Vec<String>, bool) {
+    let token = CancellationToken::new();
+    let opener = {
+        let token = token.clone();
+        Provider::new("slow", move |_: ProviderContext| {
+            token.cancel();
+            let error = opener_error();
+            async move { Err::<String, Error>(error) }
+        })
+    };
+    let unwinding =
+        Plugin::new("test/unwinding").middleware(Activation::Always, move |ctx, next| async move {
+            let reached = next.run().await;
+            if middleware_fails && ctx.invoked_by == InvokedBy::Name {
+                return Err(BusyError {
+                    base: FatalError::new("The cleanup failed."),
+                }
+                .into());
+            }
+            reached.map(|_| ())
+        });
+    let acted = Arc::new(AtomicUsize::new(0));
+    let settled = Arc::new(Mutex::new(String::new()));
+    let events: Arc<Mutex<Vec<LogEvent>>> = Arc::default();
+    let app = Application::new("app")
+        .plugins([unwinding])
+        .command(Command::new("child").uses([&opener]).action({
+            let acted = Arc::clone(&acted);
+            move |_: Context| {
+                acted.fetch_add(1, Ordering::SeqCst);
+                async { Ok(()) }
+            }
+        }))
+        .command(Command::new("parent").action({
+            let settled = Arc::clone(&settled);
+            move |ctx: Context| {
+                let (settled, token) = (Arc::clone(&settled), token.clone());
+                async move {
+                    let outcome = ctx
+                        .invoke(
+                            &["child"],
+                            InvocationValues::new(),
+                            InvokeOptions::new().signal(token),
+                        )
+                        .await;
+                    *settled.lock().unwrap() = summary(&outcome);
+                    Ok(())
+                }
+            }
+        }));
+    let app = collecting(app, &events);
+    assert_eq!(run(&app, &["parent"]).await.status, 0);
+    let reported = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event| event.message.ends_with("failed.") || event.message.contains("handshake"))
+        .map(|event| event.message.clone())
+        .collect();
+    let settled = settled.lock().unwrap().clone();
+    (settled, reported, acted.load(Ordering::SeqCst) > 0)
+}
+
+#[tokio::test]
+async fn a_cancelled_run_reports_its_openers_failure_after_the_middleware_failure_with_the_signals_code()
+ {
+    let (settled, reported, acted) =
+        cancelled_child(|| rejected("The handshake broke."), true).await;
+    assert_eq!(settled, "cancelled 130");
+    assert_eq!(reported, ["The cleanup failed.", "The handshake broke."]);
+    assert!(!acted);
+}
+
+#[tokio::test]
+async fn a_cancelled_run_reports_only_its_openers_failure_when_the_middleware_unwinds_cleanly() {
+    let (settled, reported, acted) =
+        cancelled_child(|| rejected("The handshake broke."), false).await;
+    assert_eq!(settled, "cancelled 130");
+    assert_eq!(reported, ["The handshake broke."]);
+    assert!(!acted);
+}
+
+#[tokio::test]
+async fn a_cancelled_argv_run_prints_both_failures_in_order() {
+    let token = CancellationToken::new();
+    let opener = {
+        let token = token.clone();
+        Provider::new("slow", move |_: ProviderContext| {
+            token.cancel();
+            async { Err::<String, Error>(rejected("The handshake broke.")) }
+        })
+    };
+    let unwinding = Plugin::new("test/unwinding").middleware(Activation::Always, |_, next| async {
+        next.run().await?;
+        Err(rejected("The cleanup failed."))
+    });
+    let app = Application::new("app").plugins([unwinding]).command(
+        Command::new("get")
+            .uses([&opener])
+            .action(|_: Context| async { Ok(()) }),
+    );
+
+    let ran = run_with_options(&app, &["get"], RunOptions::new().signal(token)).await;
+
+    assert_eq!(ran.status, 130);
+    assert_eq!(ran.stdout, "");
+    assert_eq!(ran.stderr, "The cleanup failed.\nThe handshake broke.\n");
 }
 
 // Substitution: the Rust counterpart of the reference's module mocking of an opener.
