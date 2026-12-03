@@ -188,6 +188,9 @@ pub(crate) struct Request {
     pub(crate) named: Option<Version>,
     pub(crate) channel: Option<String>,
     pub(crate) check_only: bool,
+    /// The attestation the author set, verified before the download.
+    #[cfg(feature = "self-update-attestation")]
+    pub(crate) attestation: Option<super::attestation::Attestation>,
 }
 
 impl Request {
@@ -463,14 +466,74 @@ async fn install(request: &Request, checked: &Checked, resolved: &Resolved) -> R
     Ok(())
 }
 
-/// The Command's run, in the contract's order: refusals, resolving, `--check`, replacing, then the
-/// author's hook.
+/// The attestation a run verifies before it downloads, with the cache directory it keeps
+/// Sigstore's trust root in, when the author set one and the run would replace the binary. A
+/// `--check` run resolves no cache directory. A cache directory the environment cannot name
+/// refuses the run before any request.
+#[cfg(feature = "self-update-attestation")]
+fn attesting(request: &Request) -> Result<Option<(&str, PathBuf)>, Error> {
+    use super::attestation::messages as attestation_messages;
+    let Some(attestation) = &request.attestation else {
+        return Ok(None);
+    };
+    if request.check_only {
+        return Ok(None);
+    }
+    match application_directory(
+        ApplicationDirectory::Cache,
+        &request.name,
+        &DirectoryFacts::from(request.host.as_ref()),
+    ) {
+        DirectoryLookup::Path(path) => Ok(Some((attestation.workflow.as_str(), path))),
+        DirectoryLookup::Variable(variable) => Err(FatalError::new(
+            attestation_messages::cache_unresolved(&request.name, &variable),
+        )
+        .into()),
+        // A lookup core adds later names no directory the trust root can be kept in.
+        _ => Err(FatalError::new(attestation_messages::cache_unresolved(
+            &request.name,
+            "HOME",
+        ))
+        .into()),
+    }
+}
+
+/// Verifies the attestation of the resolved release's asset, for the digest `SHA256SUMS` lists.
+#[cfg(feature = "self-update-attestation")]
+async fn attest(
+    request: &Request,
+    checked: &Checked,
+    resolved: &Resolved,
+    attesting: Option<(&str, PathBuf)>,
+) -> Result<(), Stop> {
+    let Some((workflow, cache)) = attesting else {
+        return Ok(());
+    };
+    let check = super::attestation::Check {
+        name: &request.name,
+        running: &checked.binary.running.text,
+        host: &request.host,
+        asset: &checked.binary.asset,
+        repository: &resolved.release.repository,
+        version: &resolved.release.version.text,
+        digest: &resolved.digest,
+        cache,
+        client: &request.client,
+    };
+    super::attestation::verify_attestation(workflow, &check).await
+}
+
+/// The Command's run, in the contract's order: refusals, the cache directory an attestation needs,
+/// resolving, `--check`, verifying the attestation for the digest `SHA256SUMS` lists, replacing,
+/// then the author's hook.
 pub(crate) async fn update(
     request: &Request,
     after_replace: Option<&AfterReplace>,
 ) -> Result<(), Stop> {
     refuse_package_manager(request)?;
     let checked = check(&request.name, &request.host)?;
+    #[cfg(feature = "self-update-attestation")]
+    let attesting = attesting(request)?;
     let Some(resolved) = resolve(request, &checked).await? else {
         return Ok(());
     };
@@ -479,6 +542,8 @@ pub(crate) async fn update(
         request.out.success(&line).await?;
         return Ok(());
     }
+    #[cfg(feature = "self-update-attestation")]
+    attest(request, &checked, &resolved, attesting).await?;
     install(request, &checked, &resolved).await?;
     if let Some(hook) = after_replace {
         hook(AfterReplaceContext {

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::Poll;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use loomcli_core::{
     Background, BoxFuture, Build, Child, ChildExit, ChildOutput, ChildProcess, ChildStream, Env,
@@ -222,7 +222,7 @@ enum MockCwd {
 /// the machine: argv empty, env empty, cwd `/loom-test`, home `/loom-test/home` and tmpdir
 /// `/loom-test/tmp` unless an absolute `HOME` or `TMPDIR` in env names others, platform `linux`,
 /// arch `x64`, runtime `x86_64-unknown-linux-gnu`, libc glibc on Linux, uid 1000, time zone `UTC`,
-/// program `/loom-test/runtime /loom-test/app.js`, a `source` build, no source reader, empty piped
+/// the clock at the Unix epoch, program `/loom-test/runtime /loom-test/app.js`, a `source` build, no source reader, empty piped
 /// stdin, no terminal, and no programs. A supplied field replaces its default whole.
 #[derive(Clone, Default)]
 #[must_use]
@@ -239,6 +239,7 @@ pub struct MockFields {
     pub(crate) libc: Option<Option<Libc>>,
     pub(crate) uid: Option<Option<u32>>,
     pub(crate) time_zone: Option<String>,
+    pub(crate) now: Option<SystemTime>,
     pub(crate) locale: Option<String>,
     pub(crate) program: Option<Vec<String>>,
     pub(crate) read_source: Option<loomcli_core::ReadSource>,
@@ -358,6 +359,16 @@ impl MockFields {
         }
     }
 
+    /// Stands the wall clock at `now`, which every read of the run's [`Host::now`] answers.
+    ///
+    /// [`Host::now`]: loomcli_core::Host::now
+    pub fn now(self, now: SystemTime) -> Self {
+        Self {
+            now: Some(now),
+            ..self
+        }
+    }
+
     /// Supplies a locale that takes precedence over the process environment.
     pub fn locale(mut self, locale: impl Into<String>) -> Self {
         self.locale = Some(locale.into());
@@ -458,6 +469,7 @@ pub struct MockProcess {
     libc: Option<Libc>,
     uid: Option<u32>,
     time_zone: String,
+    now: SystemTime,
     locale: Option<String>,
     program: Vec<String>,
     read_source: Option<loomcli_core::ReadSource>,
@@ -574,6 +586,7 @@ pub fn mock_process(fields: MockFields) -> Arc<MockProcess> {
             .unwrap_or_else(|| Some(DEFAULT_RUNTIME.to_owned())),
         uid: fields.uid.unwrap_or(Some(DEFAULT_UID)),
         time_zone: fields.time_zone.unwrap_or_else(|| "UTC".to_owned()),
+        now: fields.now.unwrap_or(SystemTime::UNIX_EPOCH),
         locale: fields.locale,
         program: fields
             .program
@@ -732,6 +745,10 @@ impl ProcessHandle for MockProcess {
 
     fn time_zone(&self) -> String {
         self.time_zone.clone()
+    }
+
+    fn now(&self) -> SystemTime {
+        self.now
     }
     fn release(&self) -> ReleaseFacts {
         self.release.clone()

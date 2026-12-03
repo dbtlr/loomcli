@@ -38,6 +38,7 @@ loomcli-plugins = { path = "../../crates/loomcli-plugins", features = [
     "records",
     "rule",
     "self-update",
+    "self-update-attestation",
     "service",
     "skills",
     "suggestions",

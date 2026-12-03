@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, OnceLock};
+use std::time::SystemTime;
 
 use tokio_util::sync::CancellationToken;
 
@@ -640,6 +641,11 @@ pub trait ProcessHandle: Send + Sync + 'static {
     fn uid(&self) -> Option<u32>;
     /// The IANA time zone name.
     fn time_zone(&self) -> String;
+    /// The wall-clock time now. The real process's handle reads the system clock; a test's handle
+    /// answers the time it stands at.
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
+    }
     /// How this copy was built.
     fn release(&self) -> ReleaseFacts;
     /// How this copy was built, as a run of `application` captures it: `release()`, with the
@@ -1062,6 +1068,14 @@ pub struct Host {
 }
 
 impl Host {
+    /// The wall-clock time now, as the run's process handle reads it, at each call. A plugin that
+    /// checks something against the time, such as metadata that expires, reads it here, so a test
+    /// stands the clock where its fixtures were recorded.
+    #[must_use]
+    pub fn now(&self) -> SystemTime {
+        self.handle.now()
+    }
+
     /// The run's effective IANA time zone. Inherited hosts share the handle's first read.
     #[must_use]
     pub fn time_zone(&self) -> &str {

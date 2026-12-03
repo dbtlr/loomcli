@@ -152,7 +152,7 @@ On every platform, core matches the running binary's real path against the Cargo
 
 `self-update` and `--check` refuse to replace a Homebrew or Cargo installation. Homebrew uses the same command as the notice. For any binary Cargo recorded with a crates.io source, including a source build from `cargo install`, a named version gives `cargo install <crate>@<version>`, and the stable channel without a named version gives `cargo install <crate>`. Other channels without a version, Git or path installs, and package names that cannot form a command give `Update it with Cargo.` An installation without an upgrade command skips the notice and its cache refresh.
 
-Requests go to `https://github.com/` alone, with no credential and no API call, through `reqwest` over rustls. An application that installs completion, man pages, or skills passes their refresh to `after_replace`, so the new binary rewrites what the old one installed:
+Requests go to `https://github.com/` alone, with no credential and no API call, through `reqwest` over rustls, unless the author sets an [attestation](#attestation). An application that installs completion, man pages, or skills passes their refresh to `after_replace`, so the new binary rewrites what the old one installed:
 
 ```rust
 use loomcli_core::{Application, Context};
@@ -176,6 +176,29 @@ let notes = Application::new("notes")
     .action(|context: Context| async move { context.out.print("notes").await });
 loomcli_testing::assert_assembles(&notes);
 ```
+
+### Attestation
+
+Feature `self-update-attestation`, which turns on `self-update`. `.attestation(workflow)` makes self-update verify a GitHub artifact attestation of the release asset before it downloads the asset. `workflow` is the path of the workflow file that runs the attestation job in the application's repository, such as `.github/workflows/release.yml`. Any other value panics at the call with the `@loomcli/plugins/self-update/attestation-workflow` diagnostic.
+
+```rust
+use loomcli_plugins::self_update::self_update;
+
+let plugin = self_update()
+    .attestation(".github/workflows/release.yml")
+    .plugin();
+# let _ = plugin;
+```
+
+Once `SHA256SUMS` lists the asset's digest, a run that would replace the binary does three things before the download:
+
+- It lists the digest's provenance attestations through `https://api.github.com/`, one page of at most ten, with no credential. GitHub allows an address 60 such requests an hour. A run past the limit fails with the minutes until it resets.
+- It brings Sigstore's trust root current through TUF from `https://tuf-repo-cdn.sigstore.dev`, in `sigstore` in the application's cache directory. Every run starts from the root the binary ships and writes the shipped `trusted_root.json` over the cached one. Whoever can write the cache can stop an update but cannot choose the keys it trusts. A warm cache costs two small requests.
+- It checks each listed attestation in GitHub's order. It passes at the first that verifies against Sigstore's trust root in full and names GitHub Actions, `workflow` in the application's repository, a run on the release's own tag `v<version>`, and the asset with its listed digest. When none passes, the run fails with the fault of the one that got furthest, and replaces nothing.
+
+Nothing falls back to the digest alone. `--check` makes no attestation request. Every request goes through the plugin's transport, follows redirects only to HTTPS, and stops with the run, and `-vv` names each one. Bodies are bounded: the list at 4 MiB, a bundle at 2 MiB compressed and 1 MiB decoded, and each TUF file at its role's limit.
+
+The feature adds the Sigstore project's Rust crates `sigstore-verify`, `sigstore-trust-root`, `sigstore-tuf`, `sigstore-types`, and `sigstore-bundle` 0.18.0. They use the same `aws-lc-rs` as the HTTPS client and bring no HTTP client of their own. An application without the feature links none of them. The reference's contract is [Attestation](../../../docs/plugins/self-update.md#attestation), and [ADR-0212](../../../docs/decisions/0212-self-update-verifies-a-github-artifact-attestation-when-the-author-opts-in.md) records the decision.
 
 ## The service plugin
 
