@@ -65,9 +65,21 @@ impl Path {
     }
 }
 
+/// The run's working directory as an absolute path. A relative `host.cwd`, which only a handle
+/// the author builds gives, resolves against the process's own working directory, as the
+/// reference's `path.resolve` does, or against `/` when the process's own directory cannot be
+/// read.
+fn working_directory(cwd: &FsPath) -> PathBuf {
+    if cwd.is_absolute() {
+        return cwd.to_path_buf();
+    }
+    let base = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+    resolve(&base, cwd)
+}
+
 /// `target` resolved against `cwd`, and normalized lexically: `.` and empty segments dropped and
 /// `..` applied. Symbolic links are not resolved.
-fn resolve(cwd: &FsPath, raw: &str) -> PathBuf {
+fn resolve(cwd: &FsPath, raw: impl AsRef<FsPath>) -> PathBuf {
     let joined = cwd.join(raw);
     let mut resolved = PathBuf::new();
     for component in joined.components() {
@@ -156,7 +168,7 @@ impl Validator for Path {
         if input.is_empty() || input.contains('\0') {
             return Err(issue());
         }
-        let resolved = resolve(&context.host.cwd, input);
+        let resolved = resolve(&working_directory(&context.host.cwd), input);
         let passes = match self.access {
             None => true,
             Some(PathAccess::Read) => readable(&resolved, self.kind),
@@ -183,5 +195,17 @@ mod tests {
         assert_eq!(resolve(cwd, "a/../b/./c"), PathBuf::from("/work/app/b/c"));
         assert_eq!(resolve(cwd, "../../.."), PathBuf::from("/"));
         assert_eq!(resolve(cwd, "/abs//x/"), PathBuf::from("/abs/x"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolution_keeps_a_component_that_is_not_utf8() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let relative = FsPath::new(OsStr::from_bytes(b"a\xff/../b\xfe/./c"));
+        assert_eq!(
+            resolve(FsPath::new("/work/app"), relative),
+            FsPath::new(OsStr::from_bytes(b"/work/app/b\xfe/c"))
+        );
     }
 }

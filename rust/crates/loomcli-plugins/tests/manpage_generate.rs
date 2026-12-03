@@ -8,10 +8,54 @@ mod manpage_support;
 
 use std::fs;
 use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
 
+use loomcli_testing::MockFields;
 use manpage_support::{
-    DEFAULT_SET, Scenario, folder_of, lines, mode_of, names_in, run, sandbox, sorted_set, tree,
+    DEFAULT_SET, Scenario, folder_of, lines, mode_of, names_in, run, run_application, sandbox,
+    sorted_set, tree,
 };
+
+/// The path from the test process's working directory to `target`, as the reference's
+/// `relative(process.cwd(), target)` gives it.
+fn relative_to_process(target: &Path) -> PathBuf {
+    let here = std::env::current_dir().unwrap().canonicalize().unwrap();
+    let target = target.canonicalize().unwrap();
+    let shared = here
+        .components()
+        .zip(target.components())
+        .take_while(|(left, right)| left == right)
+        .count();
+    let mut path = PathBuf::new();
+    for _ in here.components().skip(shared) {
+        path.push("..");
+    }
+    for component in target.components().skip(shared) {
+        path.push(component);
+    }
+    path
+}
+
+#[tokio::test]
+async fn generate_resolves_a_relative_mock_cwd_against_the_process_directory() {
+    let box_ = sandbox();
+    let cwd = relative_to_process(&box_.cwd);
+    assert!(cwd.is_relative());
+    let scenario = Scenario::default();
+    let fields = MockFields::new()
+        .argv(["manpage", "generate", "--out", "build/man"])
+        .cwd(cwd)
+        .platform("linux")
+        .home(box_.home.clone());
+    let result = run_application(&manpage_support::application(&scenario), fields).await;
+    let folder = box_.cwd.join("build").join("man");
+    assert_eq!(result.status, 0, "{}", result.stderr);
+    assert_eq!(
+        lines(&result.stderr),
+        [format!("Wrote 8 man pages to {}.", folder.display())]
+    );
+    assert_eq!(names_in(&folder), sorted_set());
+}
 
 #[tokio::test]
 async fn generate_creates_a_missing_folder_and_writes_every_page() {

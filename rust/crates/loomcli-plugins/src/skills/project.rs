@@ -51,11 +51,24 @@ fn resolve(base: &Path, path: &Path) -> PathBuf {
     resolved
 }
 
+/// The working directory as an absolute path. A relative `host.cwd`, which only a handle the
+/// author builds gives (a mock, or a real handle with a `cwd` reader), resolves against the
+/// process's own working directory, as the reference's `path.resolve` does, or against `/` when
+/// that directory cannot be read.
+fn absolute_cwd(cwd: &Path) -> PathBuf {
+    if cwd.is_absolute() {
+        return cwd.to_path_buf();
+    }
+    std::env::current_dir()
+        .unwrap_or_else(|_| PathBuf::from("/"))
+        .join(cwd)
+}
+
 /// The directory the walk starts at: the working directory, or `--directory` resolved against it.
 fn start_of<R>(run: &ChildRun<'_, R>, directory: Option<&str>) -> Result<PathBuf, Error> {
     let start = directory.map_or_else(
         || run.host.cwd.clone(),
-        |directory| resolve(&run.host.cwd, Path::new(directory)),
+        |directory| resolve(&absolute_cwd(&run.host.cwd), Path::new(directory)),
     );
     if fs::metadata(&start).is_ok_and(|metadata| metadata.is_dir()) {
         return Ok(start);
