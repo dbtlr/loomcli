@@ -331,7 +331,8 @@ pub(super) async fn install_child(
     out.success(&messages::started(run.label)).await
 }
 
-/// Stops every recorded unit, removes the recorded files, and states each one.
+/// Stops every recorded unit, removes the recorded files, and states each one. The module's reads
+/// and checks come first, so a unit it cannot remove fails the run before any unit is stopped.
 async fn remove_units(
     prepared: &Prepared<'_>,
     run: &ChildRun<'_>,
@@ -339,10 +340,11 @@ async fn remove_units(
     files: &[CommittedFile],
 ) -> Result<(), Error> {
     let unit = &prepared.unit;
+    let record = PluginRecord::new(&prepared.record, RECORD_NAME).with_log(run.log);
+    record.check_uninstall(&[])?;
     for file in files {
         prepared.backend.retire(unit, &file.path).await?;
     }
-    let record = PluginRecord::new(&prepared.record, RECORD_NAME).with_log(run.log);
     let done = match record.uninstall(&[], run.signal)? {
         UninstallOutcome::Refused(refused) => {
             let path = refused

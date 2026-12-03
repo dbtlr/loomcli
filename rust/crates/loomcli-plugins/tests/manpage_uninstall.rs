@@ -80,6 +80,38 @@ async fn uninstall_removes_unchanged_pages_and_empty_created_folders_and_keeps_a
 }
 
 #[tokio::test]
+async fn uninstall_names_an_unwritable_record_and_keeps_every_page() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let box_ = sandbox();
+    let scenario = Scenario::default();
+    let installed = run(&box_, &["manpage", "install"], &scenario).await;
+    assert_eq!(installed.status, 0, "{}", installed.stderr);
+    let record = record_path(&box_);
+    let record_folder = record.parent().unwrap();
+    let permissions = fs::metadata(record_folder).unwrap().permissions();
+    let before = snapshot(&box_);
+
+    fs::set_permissions(record_folder, fs::Permissions::from_mode(0o555)).unwrap();
+    let result = run(&box_, &["manpage", "uninstall"], &scenario).await;
+    fs::set_permissions(record_folder, permissions).unwrap();
+
+    assert_eq!(result.status, 1);
+    assert_eq!(result.stdout, "");
+    assert_eq!(
+        result.stderr,
+        format!(
+            "Cannot write {} because you do not have permission to write or search there. Make the location writable and searchable, then run the command again.\n",
+            record.display()
+        )
+    );
+    assert_eq!(snapshot(&box_), before);
+}
+
+#[tokio::test]
 async fn uninstall_removes_every_created_folder_then_empty_and_leaves_a_man1_folder_that_holds_another_file()
  {
     let box_ = sandbox();

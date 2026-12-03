@@ -21,3 +21,5 @@ Reference tests live in `typescript/packages/plugins/tests`. The Rust tests driv
 | `pack-diagnostics.test.ts` | partly ported, the `manpage/page-name-taken` row | The rule is pinned by the man page test, as the reference says; `manpage_pages.rs` also pins the whole development-build diagnostic with the rule's headline and explanation. |
 
 Added beyond the reference: `manpage_conformance.rs` compares the pages of a reduced jsonkit (`get`, with details, argument, content option, and examples, and the manpage plugin's four children and group) against the shared files of `jsonkit-manpage-generate`. The reduced `get` Command declares only the file option, so the test compares its introduction and examples byte for byte and checks the file option. Also `--out` resolved with dot parts and a trailing slash, and a recorded set of one page reading `1 man page`.
+
+`manpage_uninstall.rs` checks that an unwritable record folder makes uninstall name the record and keep every page.

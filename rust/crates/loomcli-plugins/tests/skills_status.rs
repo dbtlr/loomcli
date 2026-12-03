@@ -1301,3 +1301,78 @@ async fn update_of_unchanged_skills_checks_nothing_though_the_skills_folder_cann
     fs::set_permissions(&skills_folder, fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(ran.status, 0, "{}", ran.stderr);
 }
+
+/// Ports `uninstall names the Agents skill folder its folder cannot give up and removes no target`
+/// (`installation-write-errors` :969): the Claude target comes first and must stay installed.
+#[tokio::test]
+async fn uninstall_names_the_agents_skill_folder_its_folder_cannot_give_up_and_removes_no_target() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let f = Fixture::new();
+    f.succeed(&["install"]).await;
+    let agents_folder = folder_of(&f.sandbox, "agents", "notes");
+    let agents_skills = agents_folder.parent().unwrap().to_owned();
+    let before = (tree(&f.sandbox.home), tree(&f.sandbox.state));
+    fs::set_permissions(&agents_skills, fs::Permissions::from_mode(0o555)).unwrap();
+    let ran = f.run(&["uninstall"]).await;
+    fs::set_permissions(&agents_skills, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        ran,
+        Ran {
+            status: 1,
+            stdout: String::new(),
+            stderr: format!(
+                "Cannot write {} because you do not have permission to write or search there. Make the location writable and searchable, then run the command again.\n",
+                agents_folder.display(),
+            ),
+        }
+    );
+    assert_eq!((tree(&f.sandbox.home), tree(&f.sandbox.state)), before);
+}
+
+/// Ports `uninstall names an installed folder it cannot empty and removes no target` (:1070).
+#[tokio::test]
+async fn uninstall_names_an_installed_folder_it_cannot_empty_and_removes_no_target() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let f = Fixture::new();
+    f.succeed(&["install"]).await;
+    fs::write(f.folder.join("mine.md"), "Written by the operator.\n").unwrap();
+    let before = (tree(&f.sandbox.home), tree(&f.sandbox.state));
+    fs::set_permissions(&f.folder, fs::Permissions::from_mode(0o555)).unwrap();
+    let ran = f.run(&["uninstall"]).await;
+    fs::set_permissions(&f.folder, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        ran,
+        Ran {
+            status: 1,
+            stdout: String::new(),
+            stderr: format!(
+                "Cannot write {} because you do not have permission to write or search there. Make the location writable and searchable, then run the command again.\n",
+                f.folder.display(),
+            ),
+        }
+    );
+    assert_eq!((tree(&f.sandbox.home), tree(&f.sandbox.state)), before);
+}
+
+/// An uninstall of a target whose folder was edited keeps that folder, so the check does not
+/// ask to empty it: the other target's removal is not refused on its account.
+#[tokio::test]
+async fn uninstall_checks_nothing_of_a_folder_it_keeps_because_a_reference_was_edited() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let f = Fixture::new();
+    f.succeed(&["install"]).await;
+    let index = f.folder.join(INDEX);
+    fs::write(&index, "Edited by the operator.\n").unwrap();
+    fs::set_permissions(&f.folder, fs::Permissions::from_mode(0o555)).unwrap();
+    let ran = f.run(&["uninstall"]).await;
+    fs::set_permissions(&f.folder, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(ran.status, 0, "{}", ran.stderr);
+    assert!(f.folder.exists());
+    assert!(!folder_of(&f.sandbox, "agents", "notes").exists());
+}

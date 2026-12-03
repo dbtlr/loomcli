@@ -530,3 +530,135 @@ async fn a_control_character_in_the_description_or_the_home_refuses_and_other_ch
         assert_eq!(result.status, 0, "{plain:?}: {}", result.stderr);
     }
 }
+
+/// An uninstall whose unit folder cannot give up the unit fails before the manager is asked to
+/// stop anything, and the unit and the record stay as they were.
+#[tokio::test]
+async fn an_unwritable_unit_folder_refuses_uninstall_before_any_manager_call_or_change() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let box_ = sandbox();
+    let scenario = Scenario::default();
+    let first = run(&box_, &["service", "install"], &scenario).await;
+    assert_eq!(first.status, 0, "{}", first.stderr);
+    box_.clear_calls();
+    let unit = box_.unit_path("linux");
+    let unit_bytes = fs::read(&unit).unwrap();
+    let record = box_.linux_record();
+    let record_bytes = fs::read(&record).unwrap();
+    let folder = unit.parent().unwrap();
+    let permissions = fs::metadata(folder).unwrap().permissions();
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let result = run(&box_, &["service", "uninstall"], &scenario).await;
+
+    fs::set_permissions(folder, permissions).unwrap();
+    assert_eq!(result, unwritable(&unit));
+    assert_eq!(fs::read(&unit).unwrap(), unit_bytes);
+    assert_eq!(fs::read(&record).unwrap(), record_bytes);
+    assert!(box_.calls().is_empty());
+}
+
+/// The same for a record folder that cannot give up the record.
+#[tokio::test]
+async fn an_unwritable_record_folder_refuses_uninstall_before_any_manager_call_or_change() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let box_ = sandbox();
+    let scenario = Scenario::default();
+    let first = run(&box_, &["service", "install"], &scenario).await;
+    assert_eq!(first.status, 0, "{}", first.stderr);
+    box_.clear_calls();
+    let unit = box_.unit_path("linux");
+    let unit_bytes = fs::read(&unit).unwrap();
+    let record = box_.linux_record();
+    let record_bytes = fs::read(&record).unwrap();
+    let folder = record.parent().unwrap();
+    let permissions = fs::metadata(folder).unwrap().permissions();
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let result = run(&box_, &["service", "uninstall"], &scenario).await;
+
+    fs::set_permissions(folder, permissions).unwrap();
+    assert_eq!(result, unwritable(&record));
+    assert_eq!(fs::read(&unit).unwrap(), unit_bytes);
+    assert_eq!(fs::read(&record).unwrap(), record_bytes);
+    assert!(box_.calls().is_empty());
+}
+
+#[tokio::test]
+async fn an_unlistable_record_folder_refuses_uninstall_before_any_manager_call_or_change() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let box_ = sandbox();
+    let scenario = Scenario::default();
+    let first = run(&box_, &["service", "install"], &scenario).await;
+    assert_eq!(first.status, 0, "{}", first.stderr);
+    box_.clear_calls();
+    let unit = box_.unit_path("linux");
+    let unit_bytes = fs::read(&unit).unwrap();
+    let record = box_.linux_record();
+    let record_bytes = fs::read(&record).unwrap();
+    let folder = record.parent().unwrap();
+    let staging = folder.join(".service.json.0123456789abcdef.loom-staging");
+    fs::write(&staging, "unfinished record\n").unwrap();
+    let permissions = fs::metadata(folder).unwrap().permissions();
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o300)).unwrap();
+    assert!(fs::read(&record).is_ok());
+    assert!(fs::read_dir(folder).is_err());
+
+    let result = run(&box_, &["service", "uninstall"], &scenario).await;
+
+    fs::set_permissions(folder, permissions).unwrap();
+    assert_eq!(
+        result,
+        ran(
+            1,
+            "",
+            &format!(
+                "Cannot read {} because you do not have permission to reach or read it. Make it readable, then run the command again.\n",
+                folder.display()
+            )
+        )
+    );
+    assert!(box_.calls().is_empty());
+    assert_eq!(fs::read(&unit).unwrap(), unit_bytes);
+    assert_eq!(fs::read(&record).unwrap(), record_bytes);
+    assert_eq!(fs::read_to_string(&staging).unwrap(), "unfinished record\n");
+}
+
+/// An uninstall of a pending record whose unit folder cannot give up the unit leaves the record
+/// pending: the check recovers nothing, and the manager is not asked.
+#[tokio::test]
+async fn an_unwritable_unit_folder_refuses_uninstall_of_a_pending_record_and_leaves_it_pending() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let box_ = sandbox();
+    let scenario = Scenario::default();
+    let first = run(&box_, &["service", "install"], &scenario).await;
+    assert_eq!(first.status, 0, "{}", first.stderr);
+    box_.clear_calls();
+    let unit = box_.unit_path("linux");
+    let unit_bytes = fs::read(&unit).unwrap();
+    let record = box_.linux_record();
+    let pending = fs::read_to_string(&record)
+        .unwrap()
+        .replace("\"state\":\"committed\"", "\"state\":\"pending\"")
+        .replace("\"digest\":", "\"prior\":null,\"intended\":");
+    fs::write(&record, &pending).unwrap();
+    let folder = unit.parent().unwrap();
+    let permissions = fs::metadata(folder).unwrap().permissions();
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let result = run(&box_, &["service", "uninstall"], &scenario).await;
+
+    fs::set_permissions(folder, permissions).unwrap();
+    assert_eq!(result, unwritable(&unit));
+    assert_eq!(fs::read_to_string(&record).unwrap(), pending);
+    assert_eq!(fs::read(&unit).unwrap(), unit_bytes);
+    assert!(box_.calls().is_empty());
+}
