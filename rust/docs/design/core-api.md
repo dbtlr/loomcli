@@ -1814,10 +1814,12 @@ a `ProcessFields::ceiling(path)` override. After reading the working directory s
 reads the ceiling once and copies it into `Host::ceiling: Option<PathBuf>`. Either read can fail
 the capture with `WorkingDirectoryError`. An action's invocation by name inherits the captured
 ceiling. `MockFields::ceiling(path)` supplies a ceiling explicitly. Otherwise the mock uses its
-working directory, calling the `cwd_with` function again if present.
+working directory, calling the `cwd_with` function again if present, and names `.` when that
+working directory is relative.
 
-The configuration plugin compares directories lexically. Rust deliberately resolves a relative
-ceiling against the captured working directory so the walk depends on the process handle's facts.
+The configuration plugin compares directories lexically. It resolves a relative ceiling against the
+captured working directory, as [ADR-0220](../../../docs/decisions/0220-a-relative-ceiling-resolves-against-the-runs-working-directory.md)
+states for every implementation.
 When the start is at or inside home, the walk excludes the home directory even if it is also the
 ceiling. A project walk starting at or inside the ceiling can otherwise look in the ceiling itself.
 The walk stops at the ceiling, the filesystem root, or after looking in a directory with a root
