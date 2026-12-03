@@ -274,7 +274,8 @@ export interface ProcessHandle {
   cwd(): string;
   /**
    * A directory above which the configuration plugin's project walk never looks, or none. The real
-   * process's handle names none, and a mock names its working directory.
+   * process's handle names none, and a mock names its working directory. A relative one resolves
+   * against the working directory.
    */
   readonly ceiling?: string;
   /** The operator's home folder. */
@@ -388,7 +389,8 @@ export interface Host {
   cwd: string;
   /**
    * A directory above which the configuration plugin's project walk never looks, copied from the
-   * handle at entry. Present only when the handle names one; the real process's names none.
+   * handle at entry as the handle named it. Present only when the handle names one; the real
+   * process's names none. A relative one resolves against `cwd`.
    */
   ceiling?: string;
   /**

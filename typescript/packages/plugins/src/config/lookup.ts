@@ -398,10 +398,13 @@ function startDirectory(lookup: Lookup): string {
   return resolve(lookup.host.cwd, lookup.directory ?? '.');
 }
 
-/** The directories the project walk looks in, bounded by the host's ceiling when it names one. */
+/**
+ * The directories the project walk looks in, bounded by the host's ceiling when it names one. A
+ * relative ceiling resolves against `host.cwd`, as the walk's start does, under ADR-0220.
+ */
 function projectDirectories(lookup: Lookup, home: string | undefined): string[] {
-  const { ceiling } = lookup.host;
-  const bound = ceiling === undefined ? undefined : resolve(ceiling);
+  const { ceiling, cwd } = lookup.host;
+  const bound = ceiling === undefined ? undefined : resolve(cwd, ceiling);
   return walkDirectories(startDirectory(lookup), home, bound);
 }
 

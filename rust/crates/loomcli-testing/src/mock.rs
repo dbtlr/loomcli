@@ -286,8 +286,9 @@ impl MockFields {
         }
     }
 
-    /// Sets the project configuration walk's ceiling. The default uses the working directory,
-    /// calling a stated `cwd_with` reader again when the handle is asked for its ceiling.
+    /// Sets the project configuration walk's ceiling. A relative ceiling resolves against the
+    /// working directory. The default is the working directory, or `.` when that is a relative
+    /// path, calling a stated `cwd_with` reader again when the handle is asked for its ceiling.
     pub fn ceiling(mut self, path: impl Into<PathBuf>) -> Self {
         self.ceiling = Some(path.into());
         self
@@ -693,7 +694,15 @@ impl ProcessHandle for MockProcess {
     fn ceiling(&self) -> io::Result<Option<PathBuf>> {
         match &self.ceiling {
             Some(path) => Ok(Some(path.clone())),
-            None => self.cwd().map(Some),
+            // A relative ceiling resolves against the working directory, so a relative working
+            // directory names the ceiling `.`, not itself, which would resolve a second time.
+            None => self.cwd().map(|cwd| {
+                Some(if cwd.is_relative() {
+                    PathBuf::from(".")
+                } else {
+                    cwd
+                })
+            }),
         }
     }
     fn home(&self) -> PathBuf {

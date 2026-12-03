@@ -20,11 +20,15 @@
  * - A handle with no ceiling, as the real process's, walks to the filesystem root as before.
  * - A `cwd` function with no `ceiling` is called twice per run, and one that throws on its second call
  *   fails the run with the working directory failure.
+ * - A relative ceiling resolves against the handle's working directory (ADR-0220), on a mock and on
+ *   a real handle that names a `cwd`, and the directory option does not move it.
+ * - A mock whose `cwd` is a relative path names the ceiling `.`, so its walk still reads the file in
+ *   its working directory and no file above it.
  */
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { Writable } from 'node:stream';
 
 import { Application, Command, processHandle } from '@loomcli/core';
@@ -265,4 +269,56 @@ test('a cwd function with no ceiling answers the ceiling too, and a throw on tha
     });
     await expect(application().run({ process: failing })).resolves.toBe(1);
     expect(failing.stderr.text).toContain('working directory cannot be read');
+  }));
+
+test("a relative ceiling resolves against the handle's working directory", () =>
+  inTree(async ({ cli, root, top }) => {
+    titled(top, 'above');
+    titled(root, 'parent');
+    const home = join(top, 'home');
+    const mock = mockProcess({ ceiling: '../..', cwd: cli, env: {}, home });
+    await expect(titleOn(mock)).resolves.toBe('title:parent');
+    expect(mock.ceiling).toBe('../..');
+    await expect(titleOnReal({ ceiling: '../..', cwd: cli, home })).resolves.toBe('title:parent');
+    await expect(titleOn(mockProcess({ ceiling: '..', cwd: cli, env: {}, home }))).resolves.toBe(
+      'title:none',
+    );
+  }));
+
+test('the directory option does not move a relative ceiling', () =>
+  inTree(async ({ cli, root, top }) => {
+    const home = join(top, 'home');
+    titled(root, 'parent');
+    const mock = mockProcess({
+      argv: ['--project', '../..'],
+      ceiling: '..',
+      cwd: cli,
+      env: {},
+      home,
+    });
+    await expect(projectRun(mock)).resolves.toEqual({
+      stderr: notice(join(home, '.app.json')),
+      title: 'title:none',
+    });
+  }));
+
+test('a mock whose cwd is relative names the ceiling . and reads the file in its cwd', () =>
+  inTree(async ({ cli, root, top }) => {
+    titled(root, 'parent');
+    const cwd = relative(process.cwd(), cli);
+    const mock = () => mockProcess({ cwd, env: {}, home: join(top, 'home') });
+    expect(mock().ceiling).toBe('.');
+    await expect(titleOn(mock())).resolves.toBe('title:none');
+    titled(cli, 'here');
+    await expect(titleOn(mock())).resolves.toBe('title:here');
+    let calls = 0;
+    const counted = mockProcess({
+      cwd: () => {
+        calls += 1;
+        return cwd;
+      },
+      env: {},
+    });
+    expect(counted.ceiling).toBe('.');
+    expect(calls).toBe(1);
   }));

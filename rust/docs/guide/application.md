@@ -640,7 +640,8 @@ An opener reads settings from global options through `context.globals::<G>()` ra
 - `assert_described(&app)` panics naming each Command, option, argument, and stdin with no description, which help, agents, MCP tools, and the manifest all read.
 - `mock_process(MockFields::new().argv([...]))` is a process handle with argv, env, cwd, stdin, and terminal facts you state. `run(RunOptions::new().process(handle))` runs on it, and `stdout_text()`, `stderr_text()`, and the returned exit code are what to assert.
 - The mock sets its configuration ceiling to its working directory. To let the project walk reach
-  a parent inside the test's workspace, set `MockFields::ceiling(path)`.
+  a parent inside the test's workspace, set `MockFields::ceiling(path)`. A relative path resolves
+  against the working directory.
 - `action_context`, `middleware_context`, `failure_hook_context`, `provider_context`,
   `environment_context`, and `view_context` build the context one function receives;
   `completer_context` (feature `completion`) builds a named completer's.

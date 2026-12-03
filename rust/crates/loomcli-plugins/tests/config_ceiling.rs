@@ -163,6 +163,27 @@ async fn a_start_above_the_ceiling_skips_the_walk() {
 }
 
 #[tokio::test]
+async fn the_directory_option_does_not_move_a_relative_ceiling() {
+    let space = Workspace::new();
+    let cwd = space.nest(&space.project, &["packages", "cli"]);
+    titled(&space, &space.project, "parent");
+    let mock = mock_process(
+        MockFields::new()
+            .cwd(cwd)
+            .home(&space.home)
+            .ceiling("..")
+            .argv(["--project", "../.."]),
+    );
+    let ran = run_on(
+        &mock,
+        Settings::default().with_directory("project").with_notice(),
+    )
+    .await;
+    assert_eq!(ran.received()["title"], Value::Null);
+    assert_eq!(ran.stderr, notice(&shown(&space.home.join(".app.json"))));
+}
+
+#[tokio::test]
 async fn home_is_excluded_even_when_it_is_also_the_ceiling() {
     let space = Workspace::new();
     titled(&space, &space.home, "home");
