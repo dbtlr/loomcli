@@ -12,7 +12,7 @@ use loomcli_core::{Error, Log, LogFields, RunSignal};
 use url::Url;
 
 use super::messages;
-use super::transport::{Transport, TransportResponse};
+use super::transport::{Transport, TransportRequest, TransportResponse};
 
 /// The most redirects one request follows; one more fails it.
 const MAX_REDIRECTS: usize = 20;
@@ -118,7 +118,7 @@ pub(crate) enum Followed {
 }
 
 /// The cancellation's echo, once the run has been cancelled.
-fn cancellation(signal: &RunSignal) -> Stop {
+pub(crate) fn cancellation(signal: &RunSignal) -> Stop {
     match signal.throw_if_cancelled() {
         Err(echo) => Stop::Failed(echo),
         // The signal resolved `cancelled`, so it reads cancelled; this arm is unreachable.
@@ -154,14 +154,41 @@ pub(crate) fn is_github(url: &Url) -> bool {
     url.origin().ascii_serialization() == GITHUB
 }
 
+/// What a request sends beside its URL: the headers, sent on every hop, and the body bound.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Sending {
+    pub(crate) headers: Vec<(String, String)>,
+    pub(crate) max_length: Option<u64>,
+}
+
+/// The address a sentence or a log line shows for `url`: its scheme, host, and path, without the
+/// query, which may carry a signature.
+pub(crate) fn shown_address(url: &Url) -> String {
+    format!("{}{}", url.origin().ascii_serialization(), url.path())
+}
+
 impl Client {
     /// One request with no redirect followed, its failure before a response named for `start`.
-    async fn request(&self, url: &Url, start: &Url) -> Result<TransportResponse, Stop> {
+    async fn request(
+        &self,
+        url: &Url,
+        start: &Url,
+        sending: &Sending,
+    ) -> Result<TransportResponse, Stop> {
         until_cancelled(&self.signal, async {
-            let address = format!("{}{}", url.origin().ascii_serialization(), url.path());
-            self.log
-                .trace(messages::REQUESTED, LogFields::new().field("url", address));
-            self.transport.get(url.as_str()).await
+            self.log.trace(
+                messages::REQUESTED,
+                LogFields::new().field("url", shown_address(url)),
+            );
+            if sending.headers.is_empty() && sending.max_length.is_none() {
+                return self.transport.get(url.as_str()).await;
+            }
+            let request = TransportRequest {
+                url: url.as_str().to_owned(),
+                headers: sending.headers.clone(),
+                max_length: sending.max_length,
+            };
+            self.transport.send(&request).await
         })
         .await?
         .map_err(|cause| {
@@ -179,11 +206,21 @@ impl Client {
         start: &Url,
         stop: impl Fn(&Url) -> bool,
     ) -> Result<Followed, Stop> {
+        self.follow_sending(start, &Sending::default(), stop).await
+    }
+
+    /// [`follow`](Self::follow), sending `sending`'s headers and body bound on every hop.
+    pub(crate) async fn follow_sending(
+        &self,
+        start: &Url,
+        sending: &Sending,
+        stop: impl Fn(&Url) -> bool,
+    ) -> Result<Followed, Stop> {
         let mut url = start.clone();
         let mut github = start.clone();
         let mut redirects = 0;
         loop {
-            let response = self.request(&url, start).await?;
+            let response = self.request(&url, start, sending).await?;
             let Some(next) = redirect_of(&response, &url, start)? else {
                 return Ok(Followed::Response { response, github });
             };
@@ -208,7 +245,16 @@ impl Client {
     /// The response at the end of the redirects from `url`, when its status is `200`; any other
     /// fails.
     async fn ok_response(&self, url: &Url) -> Result<(TransportResponse, Url), Stop> {
-        match self.follow(url, |_| false).await? {
+        self.ok_response_sending(url, &Sending::default()).await
+    }
+
+    /// [`ok_response`](Self::ok_response), sending `sending` on every hop.
+    async fn ok_response_sending(
+        &self,
+        url: &Url,
+        sending: &Sending,
+    ) -> Result<(TransportResponse, Url), Stop> {
+        match self.follow_sending(url, sending, |_| false).await? {
             Followed::Stopped { .. } => Err(RequestError::Status {
                 url: url.as_str().to_owned(),
                 status: None,
@@ -223,6 +269,33 @@ impl Client {
             }
             Followed::Response { response, github } => Ok((response, github)),
         }
+    }
+
+    /// Reads a body whole, or answers `None` for one longer than `max_length`. A connection that
+    /// ends before the body does is no response, named for `url`; a cancellation propagates as it
+    /// is.
+    #[cfg(feature = "self-update-attestation")]
+    pub(crate) async fn read_bounded(
+        &self,
+        url: &Url,
+        response: TransportResponse,
+        max_length: u64,
+    ) -> Result<Option<Vec<u8>>, Stop> {
+        let body = self.read_body(url, response).await?;
+        Ok((body.len() as u64 <= max_length).then_some(body))
+    }
+
+    /// The bytes at `url` after its redirects, sending `sending`, or `None` for a body longer than
+    /// its bound.
+    #[cfg(feature = "self-update-attestation")]
+    pub(crate) async fn fetch_bounded(
+        &self,
+        url: &Url,
+        sending: &Sending,
+        max_length: u64,
+    ) -> Result<Option<Vec<u8>>, Stop> {
+        let (response, _) = self.ok_response_sending(url, sending).await?;
+        self.read_bounded(url, response, max_length).await
     }
 
     /// Reads a body whole. A connection that ends before the body does is no response, named for

@@ -32,9 +32,14 @@
 //!   which the run never waits for. `NO_UPDATE_NOTIFIER`, the author's [`SelfUpdate::notice_env`]
 //!   variable, `CI`, and a stream that is not a terminal each leave the notice and the refresh out.
 //!
+//! - **Attestation.** With the `self-update-attestation` feature, `SelfUpdate::attestation` makes
+//!   a run that would replace the binary verify a GitHub artifact attestation of the asset first,
+//!   signed by the pinned workflow on the release's tag, and never fall back to the digest alone.
+//!
 //! Every request starts at `https://github.com/`, follows each redirect itself, at most 20, only to
 //! an `https:` URL, sends no credential, calls no API, and has no time limit; the run's signal
-//! cancels it. The requests go through a [`Transport`], [`HttpsTransport`] unless
+//! cancels it. An attestation adds requests to GitHub's attestations API, to the bundle URLs it
+//! answers with, and to Sigstore's TUF repository, under the same rules. The requests go through a [`Transport`], [`HttpsTransport`] unless
 //! [`SelfUpdate::transport`] names another: `reqwest` over rustls, with the platform's certificate
 //! verifier, so the plugin links no OpenSSL.
 //!
@@ -66,6 +71,8 @@
 //! A root that declares arguments cannot hold children, so such an application cannot install the
 //! plugin.
 
+#[cfg(feature = "self-update-attestation")]
+pub(crate) mod attestation;
 mod cache;
 pub(crate) mod messages;
 mod notices;
@@ -96,7 +103,9 @@ use self::version::{is_channel_name, version_of_argument};
 use crate::PACKAGE_NAME;
 pub use crate::installation::RefreshContext;
 
-pub use self::transport::{BodyFuture, HttpsTransport, Transport, TransportResponse};
+pub use self::transport::{
+    BodyFuture, HttpsTransport, Transport, TransportRequest, TransportResponse,
+};
 
 /// What `after_replace` reads once the binary is replaced and the record rewritten.
 #[derive(Clone)]
@@ -151,6 +160,8 @@ pub struct SelfUpdate {
     notices: bool,
     notice_env: Option<String>,
     transport: Option<Arc<dyn Transport>>,
+    #[cfg(feature = "self-update-attestation")]
+    attestation: Option<attestation::Attestation>,
 }
 
 impl fmt::Debug for SelfUpdate {
@@ -171,6 +182,8 @@ pub fn self_update() -> SelfUpdate {
         notices: true,
         notice_env: None,
         transport: None,
+        #[cfg(feature = "self-update-attestation")]
+        attestation: None,
     }
 }
 
@@ -249,6 +262,43 @@ impl SelfUpdate {
         }
     }
 
+    /// Verifies a GitHub artifact attestation of the release asset before the asset is downloaded,
+    /// signed by `workflow`, the path of the workflow file that runs the attestation job in the
+    /// application's repository, such as `.github/workflows/release.yml`. Available with the
+    /// `self-update-attestation` feature.
+    ///
+    /// Once `SHA256SUMS` lists the asset's digest, a run that would replace the binary lists the
+    /// digest's provenance attestations through GitHub's API, brings Sigstore's trust root current
+    /// through TUF in the application's cache directory, and passes only when one attestation
+    /// verifies against it in full: a certificate that chains to Sigstore's Fulcio authority at the
+    /// signing time with its certificate-transparency timestamp, a Rekor entry whose inclusion and
+    /// signed entry timestamp verify, and the DSSE signature. Its certificate must name GitHub
+    /// Actions, `workflow` in the application's repository, and a run on the release's own tag
+    /// `v<version>`, and its statement must be SLSA provenance that names the asset with the digest
+    /// `SHA256SUMS` lists. Nothing falls back to the digest alone. `--check` makes no attestation
+    /// request.
+    ///
+    /// ```
+    /// use loomcli_plugins::self_update::self_update;
+    ///
+    /// let plugin = self_update().attestation(".github/workflows/release.yml").plugin();
+    /// # let _ = plugin;
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// With the `@loomcli/plugins/self-update/attestation-workflow` diagnostic when `workflow` is
+    /// not `.github/workflows/` followed by a file name that holds no `/` and ends in `.yml` or
+    /// `.yaml`.
+    #[cfg(feature = "self-update-attestation")]
+    #[track_caller]
+    pub fn attestation(self, workflow: &str) -> Self {
+        Self {
+            attestation: Some(attestation::Attestation::new(workflow)),
+            ..self
+        }
+    }
+
     /// Sends the plugin's requests through `transport` in place of [`HttpsTransport`], such as a
     /// test's scripted GitHub.
     pub fn transport(self, transport: impl Transport) -> Self {
@@ -264,8 +314,14 @@ impl SelfUpdate {
         let transport = self
             .transport
             .unwrap_or_else(|| Arc::new(HttpsTransport::new()));
-        let plugin = Plugin::new(format!("{PACKAGE_NAME}/self-update"))
-            .commands([command(self.after_replace, transport)]);
+        let settings = Settings {
+            after_replace: self.after_replace,
+            transport,
+            #[cfg(feature = "self-update-attestation")]
+            attestation: self.attestation,
+        };
+        let plugin =
+            Plugin::new(format!("{PACKAGE_NAME}/self-update")).commands([command(settings)]);
         if !self.notices {
             return plugin;
         }
@@ -365,27 +421,34 @@ fn refuse_conflicts(inputs: &SelfUpdateInputs) -> Result<(), Error> {
     Ok(())
 }
 
-/// The `self-update` Command, its action calling `after_replace`.
-fn command(
+/// What the Command's action reads of the plugin's settings.
+#[derive(Clone)]
+struct Settings {
     after_replace: Option<AfterReplace>,
     transport: Arc<dyn Transport>,
-) -> Command<SelfUpdateInputs> {
+    #[cfg(feature = "self-update-attestation")]
+    attestation: Option<attestation::Attestation>,
+}
+
+/// The `self-update` Command, its action calling `after_replace`.
+fn command(settings: Settings) -> Command<SelfUpdateInputs> {
     Command::new("self-update")
         .description("Replace this application with another release.")
         .inputs::<SelfUpdateInputs>()
         .action(move |context: Context<SelfUpdateInputs>| {
-            let after_replace = after_replace.clone();
-            let transport = Arc::clone(&transport);
-            async move { run(context, after_replace, transport).await }
+            let settings = settings.clone();
+            async move { run(context, settings).await }
         })
 }
 
 /// The Command's action, once its inputs are read.
-async fn run(
-    context: Context<SelfUpdateInputs>,
-    after_replace: Option<AfterReplace>,
-    transport: Arc<dyn Transport>,
-) -> Result<(), Error> {
+async fn run(context: Context<SelfUpdateInputs>, settings: Settings) -> Result<(), Error> {
+    let Settings {
+        after_replace,
+        transport,
+        #[cfg(feature = "self-update-attestation")]
+        attestation,
+    } = settings;
     let inputs = &context.inputs;
     refuse_conflicts(inputs)?;
     let name = context.graph.name.clone();
@@ -409,6 +472,8 @@ async fn run(
             named: named.clone(),
             channel: inputs.channel.clone(),
             check_only: inputs.check,
+            #[cfg(feature = "self-update-attestation")]
+            attestation,
         };
         update::update(&request, after_replace.as_ref()).await
     };

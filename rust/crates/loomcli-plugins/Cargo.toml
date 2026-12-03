@@ -32,6 +32,15 @@ reqwest = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 jiff = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["io-util", "time"] }
+# Self-update's attestation verifies a Sigstore bundle with sigstore-rust: the verifier, its
+# trusted-root parser, the bundle's structure check, and the TUF client core, all on aws-lc-rs and
+# none with an HTTP client of its own. The TUF client and the verifier take times as jiff 1.
+sigstore-verify = { workspace = true, optional = true }
+sigstore-trust-root = { workspace = true, optional = true }
+sigstore-tuf = { workspace = true, optional = true }
+sigstore-types = { workspace = true, optional = true }
+sigstore-bundle = { workspace = true, optional = true }
+jiff1 = { workspace = true, optional = true }
 
 # One feature per plugin, and no default features: an application compiles the plugins it names.
 # A plugin's extension descriptors and its declared views sit behind their own features, so a
@@ -59,6 +68,8 @@ manpage = ["markdown", "installation", "help-views", "dep:rustix"]
 mcp = ["completion-extension", "mcp-extension", "installation", "dep:dns-lookup", "dep:loomcli-mcp", "dep:nix", "dep:tokio", "dep:loomcli-validators", "tokio/net", "tokio/macros"]
 plain = []
 self-update = ["installation", "dep:loomcli-validators", "dep:reqwest", "dep:url", "dep:jiff", "dep:rustix"]
+# Self-update verifies a GitHub artifact attestation of the release asset when the author sets one.
+self-update-attestation = ["self-update", "dep:sigstore-verify", "dep:sigstore-trust-root", "dep:sigstore-tuf", "dep:sigstore-types", "dep:sigstore-bundle", "dep:jiff1"]
 # Service status declares the formatter's JSON view and reads the logging file fact.
 # Tokio supplies the manager read timeouts and launchd's unload polling delay.
 service = ["installation", "format-views", "logging-extension", "dep:rustix", "dep:tokio"]

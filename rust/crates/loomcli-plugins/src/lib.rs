@@ -175,6 +175,8 @@ loomcli_core::message_registry!("loomcli-plugins", {
     mcp => mcp::messages,
     #[cfg(feature = "self-update")]
     self_update => self_update::messages,
+    #[cfg(feature = "self-update-attestation")]
+    attestation => self_update::attestation::messages,
     #[cfg(feature = "service")]
     service => service::messages,
     #[cfg(feature = "skills")]

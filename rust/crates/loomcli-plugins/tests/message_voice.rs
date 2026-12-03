@@ -216,6 +216,13 @@ const PINS: &[Pin<'_>] = &[
     ),
     Pin::new(
         Check::OutsideText,
+        "self_update/attestation/mod.rs",
+        "FailureFacts::message(&fault)",
+        1,
+        "The panic carries the complete Developer Diagnostic for an invalid plugin declaration.",
+    ),
+    Pin::new(
+        Check::OutsideText,
         "self_update.rs",
         "FailureFacts::message(&fault)",
         1,
