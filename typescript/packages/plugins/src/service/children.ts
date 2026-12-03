@@ -340,14 +340,30 @@ function readyInstall(run: ChildRun, settings: ServiceSettings) {
 }
 
 /**
- * Gives the unit file its mode when it holds another. A mode the run may not change fails with the
- * installed-files module's write sentence for the unit.
+ * What a failed change of the unit's mode fails the run with. The system answers `EPERM` when
+ * another account owns the unit, which gets the ownership sentence. Any other error is returned as
+ * it is, for the installed-files module's write mapping.
  */
-function giveUnitMode(unit: string): void {
+function modeFailure(name: string, unit: string, error: unknown): unknown {
+  return errorCode(error) === 'EPERM'
+    ? new FatalError(servicePhrase('unitOwnedByAnother', name, unit))
+    : error;
+}
+
+/**
+ * Gives the unit file its mode when it holds another. A mode the run may not change fails with the
+ * ownership sentence when another account owns the unit, and else with the installed-files
+ * module's write sentence for the unit.
+ */
+function giveUnitMode(name: string, unit: string): void {
   const seen = observe(unit);
   if (seen.kind === 'file' && seen.mode !== unitMode) {
     writing(unit, () => {
-      chmodSync(unit, unitMode);
+      try {
+        chmodSync(unit, unitMode);
+      } catch (error) {
+        throw modeFailure(name, unit, error);
+      }
     });
   }
 }
@@ -363,7 +379,7 @@ async function installChild(run: ChildRun, settings: ServiceSettings): Promise<v
   await (unchanged
     ? run.info(servicePhrase('unitUnchanged', service.unit))
     : writeUnit(prepared, request, files));
-  giveUnitMode(service.unit);
+  giveUnitMode(run.name, service.unit);
   await prepared.backend.install(service, !unchanged);
   await run.success(servicePhrase('startedService', run.label));
 }
@@ -439,4 +455,4 @@ async function control(run: ChildRun, verb: keyof typeof controlLines): Promise<
 }
 
 export type { ChildRun, Prepared };
-export { control, installChild, isPresent, outputPath, prepare, uninstallChild };
+export { control, installChild, isPresent, modeFailure, outputPath, prepare, uninstallChild };

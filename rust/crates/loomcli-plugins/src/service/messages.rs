@@ -105,6 +105,15 @@ mod sentences {
         )
     }
 
+    /// Another account owns the unit file, so the run cannot set its mode.
+    pub(super) fn unit_owned_by_another(name: &str, path: &Path) -> String {
+        format!(
+            "Cannot set the mode of {} because another account owns the file. Remove it or change its owner, then run {name} service install again.",
+            shown_path(path),
+            name = shown(name)
+        )
+    }
+
     /// A file the plugin did not record is at the unit's path, in the way of `install`.
     pub(super) fn unrecorded(name: &str, path: &Path) -> String {
         format!(

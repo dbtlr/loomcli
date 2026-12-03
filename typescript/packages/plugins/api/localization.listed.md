@@ -639,6 +639,8 @@ declare const unitLabel = "unit";
 
 declare function unitNotRegular(name: string, path: string): string;
 
+declare function unitOwnedByAnother(name: string, path: string): string;
+
 declare function unitUnchanged(path: string): string;
 
 declare function unitUnrecorded(name: string, path: string): string;
