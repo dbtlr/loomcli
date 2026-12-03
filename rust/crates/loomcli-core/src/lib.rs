@@ -101,12 +101,13 @@ pub use invocation::{
 pub use marks::{Background, RequiredWhen};
 pub use output::{
     AnyDeclaredView, Declare, DeclaredRowView, DeclaredView, EndState, IncompleteResult,
-    IntoRendered, Log, LogApplication, LogDefect, LogDestination, LogEvent, LogFields, LogLevel,
-    LogLine, LogLineField, LogLineLevel, Message, MessageArguments, NoResult, Out, OverrideKey,
-    ProgressEvent, ProgressReport, ProgressState, Region, RegionCloser, RegionOptions, Render,
-    ResultKind, ResultTransform, ResultView, ResultViews, RowSource, RowView, RowViewEntry,
-    RowViews, RowsResult, StreamedMessage, ValueResult, View, ViewContext, ViewContribution,
-    ViewOverride, WholeView, incomplete_result, lanes, log_line, override_view, view,
+    IntoRendered, LiveRegionsHookContext, LiveRegionsState, Log, LogApplication, LogDefect,
+    LogDestination, LogEvent, LogFields, LogLevel, LogLine, LogLineField, LogLineLevel, Message,
+    MessageArguments, NoResult, Out, OverrideKey, ProgressEvent, ProgressReport, ProgressState,
+    Region, RegionCloser, RegionOptions, Render, ResultKind, ResultTransform, ResultView,
+    ResultViews, RowSource, RowView, RowViewEntry, RowViews, RowsResult, StreamedMessage,
+    ValueResult, View, ViewContext, ViewContribution, ViewOverride, WholeView, incomplete_result,
+    lanes, log_line, override_view, view,
 };
 pub use plugins::{
     Activation, AnyExtension, AnyPlugin, AnyProvider, ArgumentTarget, AttachedCommand,

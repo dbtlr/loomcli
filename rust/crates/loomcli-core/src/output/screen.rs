@@ -157,6 +157,7 @@ struct Stack {
 #[derive(Default)]
 pub(crate) struct Screen {
     slots: Vec<Slot>,
+    pub(super) unfinished_print: bool,
     unfinished: Vec<(u64, Option<Frame>)>,
     /// The messages whose unfinished row grew wider than the screen, which write each row once it
     /// is finished and write nothing for a chunk that finishes none.
@@ -188,6 +189,14 @@ impl Screen {
     /// Whether any region is open on the screen.
     pub(crate) fn holding(&self) -> bool {
         !self.slots.is_empty() || !self.unfinished.is_empty()
+    }
+
+    /// Drawn output holds the span until its frame, row, or line goes to scrollback. A
+    /// region retained by a lend or an input region keeps its last frame here.
+    pub(super) fn holds_frame(&self) -> bool {
+        self.unfinished_print
+            || self.slots.iter().any(|slot| slot.latest.is_some())
+            || self.unfinished.iter().any(|(_, frame)| frame.is_some())
     }
 
     /// Whether an input region is open, which holds every other region's frame still.

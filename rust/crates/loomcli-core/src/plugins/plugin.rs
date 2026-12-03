@@ -19,7 +19,9 @@ use crate::inputs::{
 };
 use crate::inspection::CommandGraph;
 use crate::invocation::{IntoOutcome, Outcome};
-use crate::output::{LogDestination, LogEvent, LogHook, ViewContribution};
+use crate::output::{
+    LiveRegionsHookContext, LiveRegionsState, LogDestination, LogEvent, LogHook, ViewContribution,
+};
 use crate::style::ThemeMapping;
 use crate::support::{BoxFuture, IntoList};
 
@@ -185,6 +187,7 @@ impl crate::__private::PluginState {
             on_graph_built: None,
             on_failure: None,
             on_log: None,
+            on_live_regions: None,
             on_environment: None,
             views: Vec::new(),
             translators: Vec::new(),
@@ -633,6 +636,33 @@ impl<O: Inputs> Plugin<O> {
         let hook: LogHook =
             Arc::new(move |event, destination| hook(event, destination).into_outcome());
         plugin.inner.on_log = Some(hook);
+        plugin
+    }
+
+    /// Observes the first frame or unfinished terminal row or line and the write that leaves
+    /// none. Core calls the hooks in installation order with the same context for the whole run.
+    ///
+    /// The hook runs synchronously and returns `()` or `Result<(), E>`. An error leaves the hook
+    /// installed and later hooks still run. Core reports the run's first such error once.
+    ///
+    /// A note the hook starts through `out` must write only whole lines, each chunk ending with a
+    /// line break, because an unfinished streamed row opens a span of its own, as in the
+    /// reference. At `Closed` that span closes with another `Closed` call, and the run never
+    /// settles.
+    #[track_caller]
+    pub fn on_live_regions<T: IntoOutcome>(
+        self,
+        hook: impl Fn(LiveRegionsState, &Arc<LiveRegionsHookContext>) -> T + Send + Sync + 'static,
+    ) -> Self {
+        let mut plugin = self;
+        raise(
+            plugin
+                .inner
+                .check_vacant(plugin.inner.on_live_regions.is_some(), "on_live_regions"),
+        );
+        plugin.inner.on_live_regions = Some(Arc::new(move |state, context| {
+            hook(state, context).into_outcome()
+        }));
         plugin
     }
 

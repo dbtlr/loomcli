@@ -886,6 +886,11 @@ fn a_second_registration_of_a_hook_or_the_middleware_faults_at_its_call() {
         }),
         panicked(|| {
             let _ = Plugin::new("@acme/x")
+                .on_live_regions(|_, _| ())
+                .on_live_regions(|_, _| ());
+        }),
+        panicked(|| {
+            let _ = Plugin::new("@acme/x")
                 .on_environment(|_| async { Ok(std::collections::BTreeMap::new()) })
                 .on_environment(|_| async { Ok(std::collections::BTreeMap::new()) });
         }),
@@ -914,6 +919,7 @@ fn a_second_registration_of_a_hook_or_the_middleware_faults_at_its_call() {
             "Plugin \"@acme/x\" registers on_graph_built",
             "Plugin \"@acme/x\" registers on_failure",
             "Plugin \"@acme/x\" registers on_log",
+            "Plugin \"@acme/x\" registers on_live_regions",
             "Plugin \"@acme/x\" registers on_environment",
             "Plugin \"@acme/x\" registers middleware",
         ]

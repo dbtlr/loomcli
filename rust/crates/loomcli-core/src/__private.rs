@@ -228,6 +228,7 @@ pub struct PluginState {
     pub(crate) on_graph_built: Option<crate::plugins::plugin::GraphHook>,
     pub(crate) on_failure: Option<crate::plugins::plugin::FailureHook>,
     pub(crate) on_log: Option<crate::output::LogHook>,
+    pub(crate) on_live_regions: Option<crate::output::LiveRegionsHook>,
     pub(crate) on_environment: Option<crate::plugins::plugin::EnvironmentHook>,
     /// The views it declares and the overrides it makes, in list order.
     pub(crate) views: Vec<crate::output::ViewContribution>,
