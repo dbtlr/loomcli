@@ -2,7 +2,7 @@
 
 ### Migration
 
-**Affected surface.** No compile error: the walk looks in other directories at run time. The surface is a `mockProcess` or `processHandle` call that passes a relative `ceiling` together with a `cwd` other than the directory the process runs in, and a test that compares `mock.ceiling` with a relative `cwd`.
+**Affected surface.** No compile error: the walk looks in other directories at run time. The surface is a `mockProcess` or `processHandle` call, or a `ProcessHandle` the application builds itself and passes as `process`, that names a relative `ceiling` together with a `cwd` other than the directory the process runs in, and a test that compares `mock.ceiling` with a relative `cwd`.
 
 **Why.** The walk started under the handle's working directory and was bounded under the process's, so where a test's walk looked depended on the directory the test ran in.
 
@@ -23,8 +23,8 @@ const same = mockProcess({ ceiling: '../..', cwd: resolve('fixtures/project/pack
 
 **Steps.**
 
-1. Search the tests and any embedding host for a `ceiling` passed to `mockProcess` or `processHandle`.
-2. Where it is a relative path and the call also passes `cwd`, pass the ceiling as an absolute path, or write it relative to `cwd`.
+1. Search the tests and any embedding host for a `ceiling` passed to `mockProcess` or `processHandle`, or set on a `ProcessHandle` the application builds itself.
+2. Where it is a relative path and the handle also names a `cwd`, give the ceiling as an absolute path, or write it relative to `cwd`.
 3. Where a test compares `mock.ceiling` with a relative `cwd`, compare it with `.`.
 
 **Validation.** Run the application's tests. A test that reads a configuration file from a parent of its `cwd` still reads it, and a test that expects no file above its ceiling still finds none.

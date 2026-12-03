@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
 import { applicationDirectory, FatalError } from '@loomcli/core';
@@ -339,30 +339,41 @@ function readyInstall(run: ChildRun, settings: ServiceSettings) {
   return { files, prepared, request, unchanged };
 }
 
+/** Whether a user other than `uid` owns the file at `path`; a file that cannot be read has no known owner. */
+function ownedByAnother(path: string, uid: number): boolean {
+  try {
+    return lstatSync(path).uid !== uid;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * What a failed change of the unit's mode fails the run with. The system answers `EPERM` when
- * another account owns the unit, which gets the ownership sentence. Any other error is returned as
- * it is, for the installed-files module's write mapping.
+ * What a failed change of the unit's mode fails the run with. The system answers `EPERM` to a user
+ * who does not own the unit, and also for a file marked immutable, so the ownership sentence is
+ * said only when another user owns the unit. Any other error is returned as it is, for the
+ * installed-files module's write mapping.
  */
-function modeFailure(name: string, unit: string, error: unknown): unknown {
-  return errorCode(error) === 'EPERM'
+function modeFailure({ name, uid, unit }: Service, error: unknown): unknown {
+  return errorCode(error) === 'EPERM' && ownedByAnother(unit, uid)
     ? new FatalError(servicePhrase('unitOwnedByAnother', name, unit))
     : error;
 }
 
 /**
  * Gives the unit file its mode when it holds another. A mode the run may not change fails with the
- * ownership sentence when another account owns the unit, and else with the installed-files
- * module's write sentence for the unit.
+ * ownership sentence when another user owns the unit, and else with the installed-files module's
+ * write sentence for the unit.
  */
-function giveUnitMode(name: string, unit: string): void {
+function giveUnitMode(service: Service): void {
+  const { unit } = service;
   const seen = observe(unit);
   if (seen.kind === 'file' && seen.mode !== unitMode) {
     writing(unit, () => {
       try {
         chmodSync(unit, unitMode);
       } catch (error) {
-        throw modeFailure(name, unit, error);
+        throw modeFailure(service, error);
       }
     });
   }
@@ -379,7 +390,7 @@ async function installChild(run: ChildRun, settings: ServiceSettings): Promise<v
   await (unchanged
     ? run.info(servicePhrase('unitUnchanged', service.unit))
     : writeUnit(prepared, request, files));
-  giveUnitMode(run.name, service.unit);
+  giveUnitMode(service);
   await prepared.backend.install(service, !unchanged);
   await run.success(servicePhrase('startedService', run.label));
 }

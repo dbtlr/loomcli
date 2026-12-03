@@ -4,9 +4,10 @@
  * runs the real `install` on mockProcess in a sandbox, finds its own unit unchanged with mode
  * `644`, and has `chmodSync` fail with the system error under test.
  *
- * - `EPERM`, which the system answers when another account owns the unit, fails with the ownership
- *   sentence for the unit.
- * - `EROFS` and `EACCES` keep the installed-files module's write sentences.
+ * - `EPERM` on a unit the run's user does not own fails with the ownership sentence for the unit.
+ * - `EPERM` on a unit the run's user owns, as the system answers for a file marked immutable, keeps
+ *   the installed-files module's write sentence.
+ * - `EROFS` and `EACCES` keep the installed-files module's write sentences, whoever owns the unit.
  * - Each failure exits 1, calls no manager, and leaves the unit as it was.
  */
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
@@ -50,8 +51,12 @@ function sandbox() {
 
 type Box = ReturnType<typeof sandbox>;
 
-/** Runs `notes service install` on linux, recording each manager call in `calls`. */
-async function install(box: Box, calls: string[] = []) {
+/** The user that owns each file a test writes, and another user. */
+const me = process.getuid?.() ?? 0;
+const another = me + 1;
+
+/** Runs `notes service install` on linux as the user `uid`, recording each manager call in `calls`. */
+async function install(box: Box, uid: number, calls: string[] = []) {
   const app = new Application('notes', {
     description: 'Keep notes in sync.',
     plugins: [service({ label: 'com.acme.notes', run: ['serve'] })],
@@ -73,7 +78,7 @@ async function install(box: Box, calls: string[] = []) {
     program: ['/opt/notes/bin/notes'],
     programs: { loginctl: answer, systemctl: answer },
     release: { build: 'distributed' },
-    uid: 501,
+    uid,
   });
 }
 
@@ -86,24 +91,24 @@ function systemError(code: string): Error {
  * Installs the unit, widens its mode, and installs again with the mode change refused with `code`.
  * Answers the second run, the manager calls it made, and the unit's path and mode after it.
  */
-async function refusedModeChange(code: string) {
+async function refusedModeChange(code: string, uid: number) {
   const box = sandbox();
   const unit = join(box.config, 'systemd', 'user', 'com.acme.notes.service');
-  await expect(install(box)).resolves.toMatchObject({ status: 0 });
+  await expect(install(box, uid)).resolves.toMatchObject({ status: 0 });
   chmodSync(unit, 0o644);
   vi.mocked(chmodSync).mockImplementationOnce(() => {
     throw systemError(code);
   });
   const calls: string[] = [];
-  const result = await install(box, calls);
+  const result = await install(box, uid, calls);
   return { calls, mode: statSync(unit).mode & 0o777, result, unit };
 }
 
 /** The last line a failed run wrote, without the failure glyph. */
 const lastLine = (stderr: string) => stderr.trimEnd().split('\n').at(-1)?.replace(/^✖ /u, '');
 
-test('a mode change refused with EPERM fails install with the ownership sentence and calls no manager', async () => {
-  const { calls, mode, result, unit } = await refusedModeChange('EPERM');
+test('a mode change refused with EPERM on a unit another user owns fails install with the ownership sentence and calls no manager', async () => {
+  const { calls, mode, result, unit } = await refusedModeChange('EPERM', another);
   expect(result.status).toBe(1);
   expect(lastLine(result.stderr)).toBe(
     `Cannot set the mode of ${unit} because another account owns the file. Remove it or change its owner, then run notes service install again.`,
@@ -112,18 +117,22 @@ test('a mode change refused with EPERM fails install with the ownership sentence
   expect(mode).toBe(0o644);
 });
 
+const denied =
+  'you do not have permission to write or search there. Make the location writable and searchable';
+
 test.each([
-  ['EROFS', 'the file system is read-only. Make the location writable'],
-  [
-    'EACCES',
-    'you do not have permission to write or search there. Make the location writable and searchable',
-  ],
-])('a mode change refused with %s keeps the write sentence', async (code, cause) => {
-  const { calls, mode, result, unit } = await refusedModeChange(code);
-  expect(result.status).toBe(1);
-  expect(lastLine(result.stderr)).toBe(
-    `Cannot write ${unit} because ${cause}, then run the command again.`,
-  );
-  expect(calls).toEqual([]);
-  expect(mode).toBe(0o644);
-});
+  ['EPERM', me, denied],
+  ['EROFS', another, 'the file system is read-only. Make the location writable'],
+  ['EACCES', another, denied],
+])(
+  'a mode change refused with %s for the user %i keeps the write sentence',
+  async (code, uid, cause) => {
+    const { calls, mode, result, unit } = await refusedModeChange(code, uid);
+    expect(result.status).toBe(1);
+    expect(lastLine(result.stderr)).toBe(
+      `Cannot write ${unit} because ${cause}, then run the command again.`,
+    );
+    expect(calls).toEqual([]);
+    expect(mode).toBe(0o644);
+  },
+);
