@@ -61,11 +61,11 @@ Rust casing and reserved words rename a few calls: `override` is `override_view`
 | ESLint rule | Rust form |
 | --- | --- |
 | `discarded-declaration` | `#[must_use]` on every builder, so the compiler warns. |
-| `name-shape` | A declaration fault at the call. |
-| `host-bypass` | A `clippy.toml` `disallowed-methods` list that `cargo loom init` writes. The toolchain is not in this tree. |
+| `name-shape` | A declaration fault at the call, and a compile error from the derive for a literal name or alias. |
+| `host-bypass` | A `clippy.toml` `disallowed-methods` list, missing until the Rust adapter of the loom toolchain writes it. The toolchain is not in this tree. |
 | `undescribed` | `loomcli_testing::assert_described`, a test the application keeps. |
 | `strict-configuration-schema` | serde's default, which ignores unknown keys. |
-| `unrooted-configuration` | The root markers live in `config::Scope::Project { root }`, so the choice shows at the call. |
+| `unrooted-configuration` | The root markers live in `config::Scope::Project { root }`, so the choice shows at the call. Settings with no `scopes` call read the project scope with no marker, and nothing warns about it. |
 
 ## Deviations in summary
 

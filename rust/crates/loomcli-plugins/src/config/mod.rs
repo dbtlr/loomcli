@@ -20,6 +20,7 @@
 //!         .short('c')
 //!         .env("COLLECTOR_CONFIG")
 //!         .directory(DirectoryOption::new("project").short('p'))
+//!         // The root marker ends the project walk at the project's root.
 //!         .scopes(&[Scope::Project { root: vec![".git".into()] }, Scope::User]),
 //! );
 //! // Install `config.plugin`, opt in to `config.provider` with `uses`, and link an option with
@@ -229,6 +230,13 @@ mod plugin {
     /// version of the application added. A value inside `#[serde(flatten)]` or an untagged enum
     /// reaches the type through serde's buffer, so a wrong value there drops the whole value that
     /// holds it.
+    ///
+    /// Name a root marker. With no [`scopes`](Self::scopes) call, the lookup reads the project
+    /// scope with no root marker, so the walk climbs past the project, up to the directory
+    /// below home or the file system's root, and a file in an enclosing directory answers for
+    /// the project. A marker ends the walk at the project's root:
+    /// `.scopes(&[Scope::Project { root: vec![".git".into()] }, Scope::User])`. A project with no
+    /// obvious marker may leave it out; nothing warns about the default.
     #[must_use]
     pub struct ConfigurationSettings<T> {
         schema: InputSchema,
@@ -272,11 +280,14 @@ mod plugin {
             }
         }
 
-        /// The scopes the lookup reads, both by default. The project scope is read first whatever
-        /// the order, and a scope listed twice counts once; the root markers of every project
-        /// entry end the walk. An empty list reads neither scope, so only `--config` and the
-        /// variable name a file. A root marker that is not one path segment panics at this call
-        /// with `@loomcli/plugins/config/root-name`.
+        /// The scopes the lookup reads, both by default, with no root marker. The project scope
+        /// is read first whatever the order, and a scope listed twice counts once; the root
+        /// markers of every project entry end the walk. Name a marker, such as `.git`, so the
+        /// walk stops at the project's root instead of reading an enclosing directory's file:
+        /// `.scopes(&[Scope::Project { root: vec![".git".into()] }, Scope::User])`. An empty
+        /// list reads neither scope, so only `--config` and the variable name a file. A root
+        /// marker that is not one path segment panics at this call with
+        /// `@loomcli/plugins/config/root-name`.
         #[track_caller]
         pub fn scopes(self, scopes: &[Scope]) -> Self {
             for scope in scopes {
