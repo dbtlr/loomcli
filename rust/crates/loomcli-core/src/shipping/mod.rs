@@ -7,6 +7,9 @@
 // The build script reads most of the module; the crate reads its channel and asset helpers.
 #[allow(dead_code)]
 mod baked;
+mod installation;
+
+pub use installation::package_manager_installation;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -69,14 +72,20 @@ impl Release {
     }
 }
 
-/// How the running copy was installed, read from the installation record. Its JSON form holds
-/// `digest`, `method`, and `path`, in the reference's order.
+/// How the running copy was installed, recorded by an installer or inferred from its realpath.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct Installation {
-    /// The binary's digest, as `sha256:<hex>`.
-    pub digest: String,
-    /// The installer that wrote it, such as `script`.
+    /// The crate that provided this binary, for a Cargo installation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cargo: Option<CargoPackage>,
+    /// The binary's recorded digest, as `sha256:<hex>`, absent for a derived installation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub digest: Option<String>,
+    /// The formula for a Homebrew installation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub formula: Option<String>,
+    /// The installer that owns this binary, such as `script`, `brew`, or `cargo`.
     pub method: String,
     /// The installed binary's path.
     pub path: String,
@@ -90,10 +99,65 @@ impl Installation {
         digest: impl Into<String>,
     ) -> Self {
         Self {
+            cargo: None,
             method: method.into(),
             path: path.into(),
-            digest: digest.into(),
+            digest: Some(digest.into()),
+            formula: None,
         }
+    }
+
+    /// A Homebrew installation identified by its formula and the binary's realpath.
+    #[must_use]
+    pub fn brew(path: impl Into<String>, formula: impl Into<String>) -> Self {
+        Self {
+            cargo: None,
+            digest: None,
+            formula: Some(formula.into()),
+            method: "brew".to_owned(),
+            path: path.into(),
+        }
+    }
+
+    /// A Cargo installation identified by its crate, source, and the binary's realpath.
+    #[must_use]
+    pub fn cargo(
+        path: impl Into<String>,
+        name: impl Into<String>,
+        source: impl Into<String>,
+    ) -> Self {
+        Self {
+            cargo: Some(CargoPackage {
+                name: name.into(),
+                source: source.into(),
+            }),
+            digest: None,
+            formula: None,
+            method: "cargo".to_owned(),
+            path: path.into(),
+        }
+    }
+}
+
+/// The crate and its source from Cargo's installation record.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct CargoPackage {
+    /// The crate's package name, which may differ from the binary's name.
+    pub name: String,
+    /// The source identifier Cargo recorded for the crate.
+    pub source: String,
+}
+
+impl CargoPackage {
+    /// Whether the crate came from the crates.io registry, via the Git or sparse index.
+    #[must_use]
+    pub fn is_crates_io(&self) -> bool {
+        matches!(
+            self.source.as_str(),
+            "registry+https://github.com/rust-lang/crates.io-index"
+                | "sparse+https://index.crates.io/"
+        )
     }
 }
 
@@ -106,7 +170,7 @@ pub struct ReleaseFacts {
     /// The release, for a build cut from one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub release: Option<Release>,
-    /// The installation, for a compiled binary an installer recorded.
+    /// The installation an installer recorded or that core derived from the running path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub installation: Option<Installation>,
 }
@@ -171,8 +235,8 @@ impl ReleaseFacts {
         self.build != Build::Distributed
     }
 
-    /// These facts with the installation the record holds for `executable`, read only for a release
-    /// that carries an asset, as a compiled binary's alone does. Every other build reads no file.
+    /// Adds a matching record or a derived package-manager installation to these facts.
+    /// Core reads `install.json` only for a release that carries an asset.
     pub(crate) fn with_installation(
         self,
         application: &str,
@@ -183,10 +247,13 @@ impl ReleaseFacts {
             .release
             .as_ref()
             .is_some_and(|release| release.asset.is_some());
-        if !carries_asset {
+        let Ok(running) = executable.canonicalize() else {
             return self;
-        }
-        match read_installation(application, directories, executable) {
+        };
+        let recorded = carries_asset
+            .then(|| recorded_installation(application, directories, &running))
+            .flatten();
+        match recorded.or_else(|| installation::from_realpath(directories, &running)) {
             Some(installation) => self.installation(installation),
             None => self,
         }
@@ -216,10 +283,10 @@ const RECORD_LIMIT: u64 = 1024 * 1024;
 /// unreadable file, a file that is not regular or exceeds 1 MiB, content that is not the record's
 /// object, an unknown `format`, and another path each answer `None`, and nothing is reported. It
 /// never hashes the binary.
-pub(crate) fn read_installation(
+fn recorded_installation(
     application: &str,
     directories: &DirectoryFacts,
-    executable: &Path,
+    running: &Path,
 ) -> Option<Installation> {
     let DirectoryLookup::Path(directory) =
         application_directory(ApplicationDirectory::Installation, application, directories)
@@ -229,7 +296,6 @@ pub(crate) fn read_installation(
     let text = read_small_file(&directory.join("install.json"), RECORD_LIMIT)?;
     let installation = installation_of(&serde_json::from_str(&text).ok()?)?;
     let recorded = std::fs::canonicalize(&installation.path).ok()?;
-    let running = std::fs::canonicalize(executable).ok()?;
     (recorded == running).then_some(installation)
 }
 
@@ -258,6 +324,10 @@ fn installation_of(value: &serde_json::Value) -> Option<Installation> {
 /// and for any failure. The path's type is checked through its links before anything opens it, as
 /// the reference's `statSync` is, so a FIFO or a device is refused without waiting on a writer.
 pub(crate) fn read_small_file(path: &Path, limit: u64) -> Option<String> {
+    read_small_bytes(path, limit).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn read_small_bytes(path: &Path, limit: u64) -> Option<Vec<u8>> {
     let metadata = std::fs::metadata(path).ok()?;
     if !metadata.is_file() || metadata.len() > limit {
         return None;
@@ -268,8 +338,7 @@ pub(crate) fn read_small_file(path: &Path, limit: u64) -> Option<String> {
         .take(limit + 1)
         .read_to_end(&mut bytes)
         .ok()?;
-    (u64::try_from(bytes.len()).ok()? <= limit)
-        .then(|| String::from_utf8_lossy(&bytes).into_owned())
+    (u64::try_from(bytes.len()).ok()? <= limit).then_some(bytes)
 }
 
 /// A per-application directory.
@@ -412,6 +481,14 @@ mod tests {
 
     use super::*;
 
+    fn read_installation(
+        application: &str,
+        directories: &DirectoryFacts,
+        executable: &Path,
+    ) -> Option<Installation> {
+        recorded_installation(application, directories, &executable.canonicalize().ok()?)
+    }
+
     /// A fresh directory for one case, removed when the case ends.
     struct Scratch(PathBuf);
 
@@ -458,6 +535,34 @@ mod tests {
         format!(r#"{{"format":1,"method":"script","path":"{path}","digest":"{DIGEST}"}}"#) + "\n"
     }
 
+    fn cargo_binary(root: &Path) -> PathBuf {
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&bin).expect("Cargo bin exists");
+        std::fs::write(
+            root.join(".crates2.json"),
+            r#"{"installs":{"notes-cli 1.5.0 (sparse+https://index.crates.io/)":{"bins":["notes"]}}}"#,
+        )
+        .expect("Cargo's record exists");
+        let binary = bin.join("notes");
+        std::fs::write(&binary, "test").expect("binary exists");
+        binary
+    }
+
+    #[cfg(unix)]
+    fn cwd_relative(path: &Path) -> PathBuf {
+        // Reach the scratch path from the test's cwd without installing any fixtures there.
+        std::env::current_dir()
+            .expect("the test has a working directory")
+            .ancestors()
+            .skip(1)
+            .map(|_| "..")
+            .collect::<PathBuf>()
+            .join(
+                path.strip_prefix("/")
+                    .expect("the scratch path is absolute"),
+            )
+    }
+
     #[test]
     fn a_record_naming_the_running_executable_is_the_installation() {
         let (_scratch, facts, binary) = recorded("own", &record("{binary}"));
@@ -469,6 +574,366 @@ mod tests {
                 DIGEST
             ))
         );
+    }
+
+    #[test]
+    fn a_homebrew_cellar_supplies_the_nearest_complete_formula_and_no_digest() {
+        let (scratch, facts, _) = recorded("cellar", "invalid record");
+        for (layout, formula) in [
+            ("p/Cellar/f/v/x", Some("f")),
+            ("p/Cellar/outer/1/Cellar/f/v/x", Some("f")),
+            ("p/Cellar/f/x", None),
+            ("Cellar/notes-cli/1.5.0/bin/notes", Some("notes-cli")),
+            (
+                "Cellar/outer/1/Cellar/notes@2/non-semver/libexec/lib/node_modules/notes",
+                Some("notes@2"),
+            ),
+            (
+                "Cellar/notes-cli/1.5.0/Cellar/partial/notes",
+                Some("notes-cli"),
+            ),
+        ] {
+            let executable = scratch.0.join(layout);
+            std::fs::create_dir_all(executable.parent().expect("a parent")).expect("bin exists");
+            std::fs::write(&executable, "test").expect("binary exists");
+            let real = executable.canonicalize().expect("the executable resolves");
+            for platform in ["linux", "darwin", "win32"] {
+                let facts = DirectoryFacts::new(facts.env.clone(), &facts.home, platform);
+                let found = ReleaseFacts::new(Build::Source)
+                    .with_installation("notes", &facts, &executable)
+                    .installation;
+                let expected = match (platform, formula) {
+                    ("win32", _) | (_, None) => serde_json::Value::Null,
+                    (_, Some(formula)) => {
+                        serde_json::json!({"formula": formula, "method": "brew", "path": real})
+                    }
+                };
+                assert_eq!(
+                    serde_json::to_value(found).expect("JSON"),
+                    expected,
+                    "{layout} on {platform}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cargo_identifies_the_crate_and_source_only_for_a_listed_binary() {
+        let (scratch, _, _) = recorded("cargo", "invalid record");
+        let home = scratch.0.join("home");
+        for (folder, variable, bin, contents, expected) in [
+            (
+                ".cargo",
+                None,
+                "notes",
+                Some(
+                    r#"{"installs":{"notes-cli 1.5.0 (registry+https://github.com/rust-lang/crates.io-index)":{"bins":["notes","notes-admin"]}}}"#,
+                ),
+                Some((
+                    "notes-cli",
+                    "registry+https://github.com/rust-lang/crates.io-index",
+                )),
+            ),
+            (
+                "binstall",
+                Some("CARGO_HOME"),
+                "notes",
+                // cargo-binstall's `e2e-tests/crates2-json.sh` checks this entry shape.
+                Some(
+                    r#"{"installs":{"notes-cli 1.5.0 (registry+https://github.com/rust-lang/crates.io-index)":{"all_features":false,"bins":["notes"],"features":[],"no_default_features":false,"profile":"release","rustc":null,"target":null,"version_req":null}},"future":1}"#,
+                ),
+                Some((
+                    "notes-cli",
+                    "registry+https://github.com/rust-lang/crates.io-index",
+                )),
+            ),
+            (
+                "cargo-home",
+                Some("CARGO_HOME"),
+                "notes",
+                Some(
+                    r#"{"installs":{"notes-cli 1.5.0 (sparse+https://index.crates.io/)":{"bins":["notes"],"version_req":"1.5.0","target":null,"profile":"release","features":[],"all_features":false,"no_default_features":false,"rustc":null}}}"#,
+                ),
+                Some(("notes-cli", "sparse+https://index.crates.io/")),
+            ),
+            (
+                "install-root",
+                Some("CARGO_INSTALL_ROOT"),
+                "notes",
+                Some(
+                    r#"{"installs":{"notes-cli 2.0.0 (git+https://example.com/client?branch=main#123abc)":{"bins":["notes"]}}}"#,
+                ),
+                Some((
+                    "notes-cli",
+                    "git+https://example.com/client?branch=main#123abc",
+                )),
+            ),
+            (
+                "path-root",
+                Some("CARGO_INSTALL_ROOT"),
+                "notes",
+                Some(
+                    r#"{"installs":{"notes-cli 2.0.0 (path+file:///src/notes)":{"bins":["notes"]}}}"#,
+                ),
+                Some(("notes-cli", "path+file:///src/notes")),
+            ),
+            ("missing", Some("CARGO_HOME"), "notes", None, None),
+            ("garbled", Some("CARGO_HOME"), "notes", Some("{"), None),
+            (
+                "not-listed",
+                Some("CARGO_HOME"),
+                "notes",
+                Some(
+                    r#"{"installs":{"notes-cli 1.5.0 (sparse+https://index.crates.io/)":{"bins":["notes-admin"]}}}"#,
+                ),
+                None,
+            ),
+            (
+                "damaged-entry",
+                Some("CARGO_HOME"),
+                "notes",
+                Some(r#"{"installs":{"notes-cli":{"bins":["notes"]}}}"#),
+                None,
+            ),
+            (
+                "missing-version-field",
+                Some("CARGO_HOME"),
+                "notes",
+                Some(
+                    r#"{"installs":{"notes-cli (sparse+https://index.crates.io/)":{"bins":["notes"]}}}"#,
+                ),
+                None,
+            ),
+            (
+                "unterminated-source",
+                Some("CARGO_HOME"),
+                "notes",
+                Some(
+                    r#"{"installs":{"notes-cli 1.5.0 (sparse+https://index.crates.io/":{"bins":["notes"]}}}"#,
+                ),
+                None,
+            ),
+            (
+                "damaged-unrelated-entry",
+                Some("CARGO_HOME"),
+                "notes",
+                Some(
+                    r#"{"installs":{"notes-cli 1.5.0 (sparse+https://index.crates.io/)":{"bins":["notes"]},"other":{"bins":["other"]},"another":null}}"#,
+                ),
+                Some(("notes-cli", "sparse+https://index.crates.io/")),
+            ),
+            (
+                "opaque-version-and-source",
+                Some("CARGO_HOME"),
+                "notes",
+                Some(
+                    r#"{"installs":{"notes-cli future-version (future-source)":{"bins":["notes"]}}}"#,
+                ),
+                Some(("notes-cli", "future-source")),
+            ),
+            (
+                "ambiguous-owner",
+                Some("CARGO_HOME"),
+                "notes",
+                Some(
+                    r#"{"installs":{"notes-cli 1.5.0 (sparse+https://index.crates.io/)":{"bins":["notes"]},"other 1.5.0 (path+file:///src/other)":{"bins":["notes"]}}}"#,
+                ),
+                None,
+            ),
+            (
+                "array-entry",
+                Some("CARGO_HOME"),
+                "notes",
+                Some(
+                    r#"{"installs":{"notes-cli 1.5.0 (sparse+https://index.crates.io/)":[["notes"]]}}"#,
+                ),
+                None,
+            ),
+            (
+                "array-record",
+                Some("CARGO_HOME"),
+                "notes",
+                Some(
+                    r#"[{"notes-cli 1.5.0 (sparse+https://index.crates.io/)":{"bins":["notes"]}}]"#,
+                ),
+                None,
+            ),
+        ] {
+            let root = home.join(folder);
+            let path = root.join("bin").join(bin);
+            std::fs::create_dir_all(root.join("bin")).expect("bin exists");
+            std::fs::write(&path, "test").expect("binary exists");
+            if let Some(contents) = contents {
+                std::fs::write(root.join(".crates2.json"), contents)
+                    .expect("Cargo's record exists");
+            }
+            let env = variable.map_or_else(Env::new, |variable| {
+                Env::from([(variable.to_owned(), root.to_string_lossy().into_owned())])
+            });
+            let facts = DirectoryFacts::new(env, &home, "linux");
+            let found = ReleaseFacts::new(Build::Source)
+                .with_installation("notes", &facts, &path)
+                .installation;
+            let expected = expected.map(|(name, source)| {
+                serde_json::json!({
+                    "cargo": {"name": name, "source": source},
+                    "method": "cargo",
+                    "path": path.canonicalize().expect("the executable resolves"),
+                })
+            });
+            assert_eq!(
+                serde_json::to_value(found).expect("JSON"),
+                expected.unwrap_or_default(),
+                "{folder}",
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cargo_ignores_relative_install_roots_and_cargo_homes() {
+        let scratch = Scratch::new("cargo-relative-roots");
+        let home = scratch.0.join("home");
+        let root = scratch.0.join("relative-root");
+        let binary = cargo_binary(&root);
+        let default_binary = cargo_binary(&home.join(".cargo"));
+        let relative = cwd_relative(&root);
+        assert_eq!(
+            relative.canonicalize().expect("the relative root resolves"),
+            root.canonicalize().expect("the root resolves")
+        );
+
+        for variable in ["CARGO_INSTALL_ROOT", "CARGO_HOME"] {
+            let env = Env::from([(variable.to_owned(), relative.to_string_lossy().into_owned())]);
+            let facts = DirectoryFacts::new(env, &home, "linux");
+            assert_eq!(
+                package_manager_installation(&facts, &binary),
+                None,
+                "{variable}"
+            );
+            assert!(
+                package_manager_installation(&facts, &default_binary).is_some(),
+                "{variable}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_absolute_cargo_home_hides_the_default_cargo_root() {
+        let scratch = Scratch::new("cargo-home-override");
+        let home = scratch.0.join("home");
+        let default_binary = cargo_binary(&home.join(".cargo"));
+        let root = scratch.0.join("cargo");
+        let binary = cargo_binary(&root);
+        let env = Env::from([("CARGO_HOME".to_owned(), root.to_string_lossy().into_owned())]);
+        let facts = DirectoryFacts::new(env, &home, "linux");
+        assert!(package_manager_installation(&facts, &binary).is_some());
+        assert_eq!(package_manager_installation(&facts, &default_binary), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_relative_or_unset_home_gives_no_default_cargo_root() {
+        let scratch = Scratch::new("cargo-unusable-home");
+        let home = scratch.0.join("home");
+        let binary = cargo_binary(&home.join(".cargo"));
+        for invalid_home in [cwd_relative(&home), PathBuf::new()] {
+            let facts = DirectoryFacts::new(Env::new(), invalid_home, "linux");
+            assert_eq!(package_manager_installation(&facts, &binary), None);
+        }
+    }
+
+    #[test]
+    fn a_cargo_listing_does_not_apply_outside_its_bin_directory() {
+        let scratch = Scratch::new("cargo-root-mismatch");
+        cargo_binary(&scratch.0.join(".cargo"));
+        let outside = scratch.0.join("notes");
+        std::fs::write(&outside, "test").expect("binary exists");
+        let facts = DirectoryFacts::new(Env::new(), &scratch.0, "linux");
+        assert_eq!(package_manager_installation(&facts, &outside), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_running_realpath_falls_back_to_its_manager_unless_a_matching_record_supplies_facts() {
+        let (scratch, facts, _) = recorded("managed", "");
+        let cargo = facts.home.join(".cargo");
+        std::fs::create_dir_all(cargo.join("bin")).expect("Cargo bin exists");
+        std::fs::write(cargo.join(".crates2.json"), r#"{"installs":{"notes-cli 1.5.0 (sparse+https://index.crates.io/)":{"bins":["notes"]}}}"#)
+            .expect("Cargo's record exists");
+        let directory = scratch.0.join("state/notes/installation");
+        let install_json = directory.join("install.json");
+        let compiled = ReleaseFacts::new(Build::Distributed)
+            .release(Release::new("1.5.0", "acme/notes").asset("notes-linux-x64"));
+        for (path, method) in [
+            (scratch.0.join("Cellar/notes-cli/1.5.0/bin/notes"), "brew"),
+            (cargo.join("bin/notes"), "cargo"),
+        ] {
+            std::fs::create_dir_all(path.parent().expect("a parent")).expect("bin exists");
+            std::fs::write(&path, "test").expect("binary exists");
+            let link = scratch.0.join(format!("{method}-link"));
+            std::os::unix::fs::symlink(&path, &link).expect("the executable has a link");
+            let capture = |executable: &Path| {
+                compiled
+                    .clone()
+                    .with_installation("notes", &facts, executable)
+                    .installation
+            };
+
+            std::fs::write(&install_json, record(link.to_str().expect("a UTF-8 path")))
+                .expect("the matching record exists");
+            assert_eq!(
+                capture(&path),
+                Some(Installation::new(
+                    "script",
+                    link.to_str().expect("a UTF-8 path"),
+                    DIGEST
+                ))
+            );
+
+            for invalid in [record("/fixture/a-missing-path"), "{".to_owned()] {
+                std::fs::write(&install_json, invalid).expect("the bad record exists");
+                let detected = capture(&link).expect("manager owns the resolved executable");
+                assert_eq!(detected.method, method);
+                assert_eq!(
+                    Path::new(&detected.path),
+                    path.canonicalize().expect("binary resolves")
+                );
+                assert_eq!(detected.digest, None);
+            }
+        }
+    }
+
+    #[test]
+    fn an_outside_path_an_incomplete_cellar_and_an_oversize_cargo_record_give_no_installation() {
+        let (scratch, facts, _) = recorded("unsupported", "");
+        let with_installation = |path: &Path| {
+            ReleaseFacts::new(Build::Source)
+                .with_installation("notes", &facts, path)
+                .installation
+        };
+        assert_eq!(with_installation(&scratch.0.join("missing")), None);
+        for layout in [
+            "bin/notes",
+            "notCellar/notes/1/bin/notes",
+            "Cellar/notes/notes",
+            "opt/mise/installs/notes/1.5/bin/notes",
+            "nix/store/pkg-notes-1.5/bin/notes",
+            "usr/bin/notes",
+            "prefix/lib/node_modules/notes/bin/notes",
+            "home/.cargo/bin/notes",
+        ] {
+            let path = scratch.0.join(layout);
+            std::fs::create_dir_all(path.parent().expect("a parent")).expect("bin exists");
+            std::fs::write(&path, "test").expect("binary exists");
+            let cargo_record = facts.home.join(".cargo/.crates2.json");
+            if path.ends_with(".cargo/bin/notes") {
+                let mut content = r#"{"installs":{"notes-cli 1.5.0 (sparse+https://index.crates.io/)":{"bins":["notes"]}}}"#.to_owned();
+                content.push_str(&" ".repeat(RECORD_LIMIT as usize));
+                std::fs::write(cargo_record, content).expect("the large record exists");
+            }
+            assert_eq!(with_installation(&path), None, "{layout}");
+        }
     }
 
     #[test]

@@ -167,6 +167,105 @@ async fn default_verbosity_only_adds_the_notice() {
 }
 
 #[tokio::test]
+async fn an_assetless_homebrew_release_uses_its_formula_in_the_notice() {
+    let box_ = Sandbox::new();
+    let line = cache_line(1, "stable");
+    cache_file(&box_.file, &line);
+    let facts = ReleaseFacts::new(Build::Distributed)
+        .release(Release::new("1.5.0", "acme/notes"))
+        .installation(Installation::brew("/fixture/notes", "notes@2"));
+    let ran = run(fields(&box_, &["add"]).release(facts), false).await;
+    assert_eq!(ran.code, 0);
+    assert_eq!(
+        ran.stderr,
+        ADDED.to_owned()
+            + "ℹ notes 1.5.1 is available on the stable channel. Run brew upgrade notes@2 to update from 1.5.0.\n"
+    );
+    assert_eq!(fs::read_to_string(&box_.file).unwrap(), line);
+}
+
+#[tokio::test]
+async fn a_cargo_notice_uses_the_crate_name_and_the_exact_github_release() {
+    let box_ = Sandbox::new();
+    let line = cache_line(1, "next").replace("1.5.1", "1.6.0-next.2");
+    cache_file(&box_.file, &line);
+    let facts = ReleaseFacts::new(Build::Distributed)
+        .release(Release::new("1.6.0-next.1", "acme/notes"))
+        .installation(Installation::cargo(
+            "/fixture/notes",
+            "notes-cli",
+            "registry+https://github.com/rust-lang/crates.io-index",
+        ));
+    let ran = run(fields(&box_, &["add"]).release(facts), false).await;
+    assert_eq!(ran.code, 0);
+    assert_eq!(
+        ran.stderr,
+        ADDED.to_owned()
+            + "ℹ notes 1.6.0-next.2 is available on the next channel. Run cargo install notes-cli@1.6.0-next.2 to update from 1.6.0-next.1.\n"
+    );
+    assert_eq!(fs::read_to_string(&box_.file).unwrap(), line);
+}
+
+#[tokio::test]
+async fn an_installation_without_an_upgrade_command_skips_a_stale_check() {
+    let box_ = Sandbox::new();
+    let line = cache_line(25, "stable");
+    cache_file(&box_.file, &line);
+    let path = "/fixture/notes";
+    for (installation, method) in [
+        (Installation::brew(path, "-rf"), "brew"),
+        (Installation::brew(path, "notes\n"), "brew"),
+        (
+            Installation::cargo(path, "notes-cli", "git+https://example.com/notes#123abc"),
+            "cargo",
+        ),
+        (
+            Installation::cargo(path, "notes-cli", "path+file:///src/notes"),
+            "cargo",
+        ),
+    ] {
+        let facts = release(None).installation(installation);
+        let ran = run(fields(&box_, &["-vv", "add"]).release(facts), false).await;
+        assert_eq!(ran.code, 0);
+        assert_eq!(
+            ran.stderr,
+            ADDED.to_owned()
+                + &skipped(&format!(
+                    "notes was installed by {method}, and its facts give no upgrade command."
+                ))
+        );
+        assert_eq!(fs::read_to_string(&box_.file).unwrap(), line);
+    }
+}
+
+#[tokio::test]
+async fn a_script_record_uses_the_manager_owning_its_path_and_falls_back_when_it_vanishes() {
+    let box_ = Sandbox::new();
+    cache_file(&box_.file, &cache_line(1, "stable"));
+    let managed = box_.root.join("Cellar/notes-cli/1.5.0/bin/notes");
+    cache_file(&managed, "notes binary");
+    let recorded_path = box_.root.join("recorded-notes");
+    std::os::unix::fs::symlink(&managed, &recorded_path).unwrap();
+    let facts = release(None).installation(Installation::new(
+        "script",
+        recorded_path.to_str().unwrap(),
+        "sha256:fixture",
+    ));
+    let bound = run(fields(&box_, &["add"]).release(facts.clone()), false).await;
+    assert_eq!(bound.code, 0);
+    assert_eq!(
+        bound.stderr,
+        ADDED.to_owned()
+            + "ℹ notes 1.5.1 is available on the stable channel. Run brew upgrade notes-cli to update from 1.5.0.\n"
+    );
+
+    fs::remove_file(&managed).unwrap();
+    let vanished = run(fields(&box_, &["add"]).release(facts), false).await;
+    assert_eq!(vanished.code, 0);
+    assert_eq!(vanished.stderr, ADDED.to_owned() + NOTICE);
+}
+
+#[tokio::test]
 async fn verbose_orders_the_read_notice_and_started_refresh() {
     let box_ = Sandbox::new();
     cache_file(&box_.file, &cache_line(1, "stable"));
@@ -254,8 +353,12 @@ async fn skipped_runs_name_the_first_reason_in_contract_order() {
             "notes is not a release build.",
         ),
         (
-            fields().release(release(Some("npm"))),
-            "notes was not installed by install.sh.",
+            fields().release(release(None)),
+            "notes has no installation record and does not run from a Homebrew Cellar or a Cargo installation root.",
+        ),
+        (
+            fields().release(release(Some("cargo"))),
+            "notes was installed by cargo, and its facts give no upgrade command.",
         ),
         (
             fields().env("XDG_CACHE_HOME", "").home("relative"),

@@ -16,7 +16,9 @@ use super::messages;
 use super::request::{Client, Stop};
 use super::resolve::{Release, download_url, fetch_sums, latest_release};
 use super::sums::{Listing, listing_of};
+use super::upgrade::{SCRIPT, UpgradeCommand, effective_installation};
 use super::version::{Version, compare_versions, parse_version};
+use super::wording::{manager_name, upgrade_command_line};
 use super::{AfterReplace, AfterReplaceContext};
 use crate::change_events::{binary_replaced, file_written};
 use crate::installation::{
@@ -29,9 +31,6 @@ const RECORD_FILE: &str = "install.json";
 
 /// The mode of the installation record, as the installer script's `mktemp` leaves it.
 const RECORD_MODE: u32 = 0o600;
-
-/// The installer method of a binary the installer script placed.
-const SCRIPT: &str = "script";
 
 /// The running binary as its release facts describe it: the asset it was built as, where its
 /// releases are, its channel, and its version.
@@ -58,11 +57,36 @@ pub(crate) fn release_binary(host: &Host) -> Option<ReleaseBinary> {
 }
 
 /// The installation, when the installer script placed the binary.
-pub(crate) fn script_installation(host: &Host) -> Option<&Installation> {
+fn script_installation(host: &Host) -> Option<&Installation> {
     host.release
         .installation
         .as_ref()
         .filter(|installation| installation.method == SCRIPT)
+}
+
+/// Manager-owned installations are refused before any check for a replaceable script record.
+fn refuse_package_manager(request: &Request) -> Result<(), Error> {
+    let Some(installation) = effective_installation(&request.host) else {
+        return Ok(());
+    };
+    let Some(manager) = manager_name(&installation.method) else {
+        return Ok(());
+    };
+    let release = request.host.release.release.as_ref();
+    let channel = request
+        .channel
+        .as_deref()
+        .or_else(|| release.map(|release| release.channel.as_str()))
+        .unwrap_or("stable");
+    let version = request.named.as_ref().map(|version| version.text.as_str());
+    let command = UpgradeCommand::for_refusal(&installation, version.is_some(), channel)
+        .map(|command| upgrade_command_line(&command, version));
+    Err(FatalError::new(messages::package_manager_refusal(
+        &request.name,
+        manager,
+        command.as_deref(),
+    ))
+    .into())
 }
 
 /// What a run checked before any request: the binary to replace and where its record lives.
@@ -134,7 +158,7 @@ fn check(name: &str, host: &Host) -> Result<Checked, Error> {
     let mode = match observe(Path::new(&path))? {
         Observed::Link => return Err(FatalError::new(messages::link(name, &path)).into()),
         Observed::File { digest, mode } => {
-            if digest != installation.digest {
+            if Some(digest.as_str()) != installation.digest.as_deref() {
                 return Err(FatalError::new(messages::changed(name, &path)).into());
             }
             mode
@@ -445,6 +469,7 @@ pub(crate) async fn update(
     request: &Request,
     after_replace: Option<&AfterReplace>,
 ) -> Result<(), Stop> {
+    refuse_package_manager(request)?;
     let checked = check(&request.name, &request.host)?;
     let Some(resolved) = resolve(request, &checked).await? else {
         return Ok(());
