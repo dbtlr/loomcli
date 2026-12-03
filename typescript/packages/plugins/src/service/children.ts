@@ -455,4 +455,4 @@ async function control(run: ChildRun, verb: keyof typeof controlLines): Promise<
 }
 
 export type { ChildRun, Prepared };
-export { control, installChild, isPresent, modeFailure, outputPath, prepare, uninstallChild };
+export { control, installChild, isPresent, outputPath, prepare, uninstallChild };

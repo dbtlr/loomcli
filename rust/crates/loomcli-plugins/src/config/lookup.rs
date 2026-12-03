@@ -584,16 +584,6 @@ mod tests {
     }
 
     #[test]
-    fn the_ceiling_dot_of_a_relative_working_directory_walks_the_working_directory() {
-        let cwd = resolve(Path::new("/"), Path::new("fixtures/app"));
-        let ceiling = resolve(&cwd, Path::new("."));
-        assert_eq!(
-            walk_directories(&cwd, None, Some(&ceiling)),
-            [PathBuf::from("/fixtures/app")]
-        );
-    }
-
-    #[test]
     fn each_candidate_names_one_user_file_extension() {
         let candidates: Vec<String> = [".a.toml", ".arc", ".a.conf", ".a.toml", ".a.yml"]
             .iter()

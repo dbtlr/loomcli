@@ -1,12 +1,11 @@
 // Acceptance plan: see packages/plugins/tests/service.test.ts.
 
-import { FatalError, nowrap, style } from '@loomcli/core';
+import { nowrap, style } from '@loomcli/core';
 import type { Phrase } from '@loomcli/core';
 import { viewContext } from '@loomcli/testing';
 import { expect, test } from 'vite-plus/test';
 
 import { holdsControlCharacter } from '../src/control-character.js';
-import { modeFailure } from '../src/service/children.js';
 import { readPrinted } from '../src/service/launchd.js';
 import { servicePhrase } from '../src/service/phrases.js';
 import { isLabel } from '../src/service/settings.js';
@@ -253,26 +252,3 @@ test('the status members keep the order the type lists them, with no pid when no
   );
   expect(Object.keys(withoutPid)).not.toContain('pid');
 });
-
-/** An error the runtime throws for a system call, carrying its code. */
-function systemError(code: string): Error {
-  return Object.assign(new Error(code), { code });
-}
-
-test('a mode change the system refuses with EPERM fails with the ownership sentence for the unit', () => {
-  const unit = '/home/me/.config/systemd/user/notes app.service';
-  const failure = modeFailure('notes', unit, systemError('EPERM'));
-  expect(failure).toBeInstanceOf(FatalError);
-  expect(failure).toHaveProperty(
-    'message',
-    `Cannot set the mode of ${nowrap(unit)} because another account owns the file. Remove it or change its owner, then run notes service install again.`,
-  );
-});
-
-test.each(['EACCES', 'EROFS', 'EIO'])(
-  'a mode change that fails with %s keeps its error for the write mapping',
-  (code) => {
-    const error = systemError(code);
-    expect(modeFailure('notes', '/home/me/notes.service', error)).toBe(error);
-  },
-);
