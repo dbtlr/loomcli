@@ -322,7 +322,6 @@ Each row here changes what an operator gets, and a Rust author would not be surp
 | Area | What differs | Fix |
 | --- | --- | --- |
 | Providers | A run cancelled while its opener builds, whose opener then fails with an error that is not the cancellation echo, and whose middleware's cleanup also fails while unwinding, reports only the middleware's failure. The reference keeps the opener's rejection as a deferred fault and reports it after the middleware failure. | LM-710. The chain drops the opener error it held when the chain returns its own `Err`. |
-| Completion | When a file holds the place of `ZDOTDIR`, `completion install zsh`, `update`, and `uninstall zsh` report a `foreign-throw` defect. The reference prints `Cannot reach <ZDOTDIR>/.zshrc because a file sits where one of its folders is needed. Remove or rename that file, then run the command again.` and exits 1. | LM-711. The startup-file inspection's I/O error reaches core unmapped. |
 | Installation | `completion uninstall`, `skills uninstall`, and the service uninstall check no target before their first removal, so when one target cannot be removed they remove the others and report a `foreign-throw` defect. The reference's `checkUninstall` checks every target first, removes nothing, and prints its reach sentence with exit 1. | LM-712. `PluginRecord` has `check_install` and no `check_uninstall`. |
 
 ## Toolchain (`cargo-loom`: `cargo loom changelog`, `init`, `build`, and the installer script)
