@@ -454,7 +454,7 @@ let app = Application::new("notes")
 
 ### Self-update
 
-Feature `self-update`; `self_update()`, with `.after_replace(hook)`, `.notices(on)`, `.notice_env(variable)`, and `.transport(transport)`, then `.plugin()`. The [shipping guide](shipping.md#self-update) describes it.
+Feature `self-update`; `self_update()`, with `.after_replace(hook)`, `.notices(on)`, `.notice_env(variable)`, and `.transport(transport)`, then `.plugin()`. With feature `self-update-attestation`, which turns on `self-update`, `.attestation(workflow)` makes self-update verify a GitHub artifact attestation of the release asset before it downloads the asset. The [shipping guide](shipping.md#self-update) describes it, and its [Attestation](shipping.md#attestation) section the attestation.
 
 ### Service
 

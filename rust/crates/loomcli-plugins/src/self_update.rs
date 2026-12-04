@@ -36,12 +36,13 @@
 //!   a run that would replace the binary verify a GitHub artifact attestation of the asset first,
 //!   signed by the pinned workflow on the release's tag, and never fall back to the digest alone.
 //!
-//! Every request starts at `https://github.com/`, follows each redirect itself, at most 20, only to
-//! an `https:` URL, sends no credential, calls no API, and has no time limit; the run's signal
-//! cancels it. An attestation adds requests to GitHub's attestations API, to the bundle URLs it
-//! answers with, and to Sigstore's TUF repository, under the same rules. The requests go through a [`Transport`], [`HttpsTransport`] unless
-//! [`SelfUpdate::transport`] names another: `reqwest` over rustls, with the platform's certificate
-//! verifier, so the plugin links no OpenSSL.
+//! Every request starts at `https://github.com/` and calls no API, unless the author sets an
+//! attestation. Each request follows each redirect itself, at most 20, only to an `https:` URL,
+//! sends no credential, and has no time limit; the run's signal cancels it. An attestation adds
+//! requests to GitHub's attestations API, to the bundle URLs it answers with, and to Sigstore's
+//! TUF repository, under the same rules. The requests go through a [`Transport`],
+//! [`HttpsTransport`] unless [`SelfUpdate::transport`] names another: `reqwest` over rustls, with
+//! the platform's certificate verifier, so the plugin links no OpenSSL.
 //!
 //! ```
 //! use loomcli_core::Application;

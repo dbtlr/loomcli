@@ -158,6 +158,7 @@ A plugin registers at most one handler per hook; a second registration panics at
 | `on_graph_built(Fn(&CommandGraph))` | Once the graph is built and frozen. | `Ok(())`, or a `DeclarationError` that rejects the graph. |
 | `on_failure(Fn(&dyn Failure, &FailureHookContext))` | Once per rendered failure, before its view. | Hint lines: `()`, `Option<String>`, `String`, `Vec<String>`, or a `Result` of one. |
 | `on_log(Fn(&LogEvent, &LogDestination))` | Once per log event. | `()` or a `Result`. |
+| `on_live_regions(Fn(LiveRegionsState, &Arc<LiveRegionsHookContext>))` | Twice per span of drawn output: `Drawn` before the first live region frame, unfinished streamed row, or unfinished terminal print line, and `Closed` after the write that leaves none of them. Every call in a run borrows the same context. | `()` or a `Result`. Core reports the run's first error once, and later hooks still run. |
 | `on_environment(Fn(EnvironmentContext) -> Future)` | Once per run, before any input validates. | The variables to add, `EnvironmentAdditions`. A variable the environment already holds wins. |
 
 An attach hook's calls return their declaration fault instead of panicking, so the hook propagates it with `?` as a build fault or handles it and continues. A build fault exits 1, with the Developer Diagnostic in a development build and the generic message in a distributed one.
