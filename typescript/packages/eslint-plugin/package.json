@@ -24,10 +24,10 @@
     "postpack": "node ../../scripts/readme-links.mjs unpin"
   },
   "devDependencies": {
-    "@types/estree": "^1.0.10",
-    "@typescript-eslint/parser": "^8.73.0",
-    "eslint": "^10.15.0",
-    "typescript": "^6.0.3"
+    "@types/estree": "^1.0.11",
+    "@typescript-eslint/parser": "^8.74.0",
+    "eslint": "^10.16.0",
+    "typescript": "^7.0.2"
   },
   "peerDependencies": {
     "@loomcli/core": "workspace:*"
