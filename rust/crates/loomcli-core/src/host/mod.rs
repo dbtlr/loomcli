@@ -1068,9 +1068,10 @@ pub struct Host {
 }
 
 impl Host {
-    /// The wall-clock time now, as the run's process handle reads it, at each call. A plugin that
-    /// checks something against the time, such as metadata that expires, reads it here, so a test
-    /// stands the clock where its fixtures were recorded.
+    /// The wall-clock time now, as the run's process handle reads it, at each call, so a test stands
+    /// the clock where its fixtures were recorded. Self-update's attestation reads it, for the TUF
+    /// walk of Sigstore's trust root and the minutes until GitHub's rate limit on the attestations
+    /// list resets. The update notices' cache still reads the system clock.
     #[must_use]
     pub fn now(&self) -> SystemTime {
         self.handle.now()
