@@ -132,7 +132,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install the tools mise.toml pins
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
 
       - name: Install the programs the tests run
         run: |
@@ -230,7 +230,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install the tools mise.toml pins
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
 
       - name: Install the programs the tests run
         run: |
@@ -283,7 +283,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install the tools mise.toml pins
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
 
       - name: Install the programs the tests run
         run: |
@@ -337,7 +337,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install the tools mise.toml pins
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
 
       - name: Install the programs the tests run
         run: |
@@ -499,7 +499,7 @@ jobs:
         run: rustup toolchain install
 
       - name: Install the tools mise.toml pins
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
 
       - name: Install the shells the Rust completion tests run
         run: |
@@ -563,7 +563,7 @@ jobs:
         run: rustup toolchain install
 
       - name: Install the tools mise.toml pins
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
 
       - name: Install the shells the Rust completion tests run
         run: |
