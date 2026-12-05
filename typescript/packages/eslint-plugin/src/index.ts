@@ -71,7 +71,7 @@ const oxlint = { jsPlugins: [packageName], rules: enabledRules };
  * ];
  * ```
  *
- * @see https://github.com/dbtlr/loomcli/blob/main/docs/libs/eslint-plugin.md
+ * @see https://github.com/dbtlr/loomcli/blob/main/typescript/docs/reference/eslint-plugin.md
  * @public
  */
 const loomPlugin = { configs: { oxlint, recommended }, meta, rules };

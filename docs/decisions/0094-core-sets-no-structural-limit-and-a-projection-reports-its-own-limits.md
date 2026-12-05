@@ -3,6 +3,7 @@ type: adr
 title: ADR-0094 - Core sets no structural limit, and a projection reports its own limits
 description: Core caps neither how deep a Command path nests nor how deep a declared default nests. A projection that cannot serve a shape the author declared, such as an MCP tool name longer than the protocol allows or a man page file name the file system cannot hold, reports it in a Developer Diagnostic that names the projection and the Command path. One example application gains a three-level path. It supersedes ADR-0035 and ADR-0053.
 status: accepted
+binds: all
 created: 2026-10-20
 modified: 2026-10-22
 ---
@@ -11,7 +12,7 @@ modified: 2026-10-22
 
 ## Context
 
-Two records cap the shape of what an author declares. [ADR-0035](0035-a-command-path-nests-at-most-two-levels-below-the-root.md) holds a Command path to two levels below the root, so `app a b c` is a declaration error. Its reasons were that an operator cannot discover a deep path and that every walk over the graph must handle any depth. [ADR-0053](0053-a-declared-default-nests-at-most-ten-levels.md) holds a declared default to 10 nested arrays and plain objects and rejects a default that holds itself, because each reader of the default walks it recursively and a deep enough default overflows the call stack.
+Two records cap the shape of what an author declares. [ADR-0035](0035-a-command-path-nests-at-most-two-levels-below-the-root.md) holds a Command path to two levels below the root, so `app a b c` is a declaration error. Its reasons were that an operator cannot discover a deep path and that every walk over the graph must handle any depth. [ADR-0053](../../typescript/docs/decisions/0053-a-declared-default-nests-at-most-ten-levels.md) holds a declared default to 10 nested arrays and plain objects and rejects a default that holds itself, because each reader of the default walks it recursively and a deep enough default overflows the call stack.
 
 Both caps are Loom's opinion about the author's structure. Principle 4 lets a rule prescribe how an author builds only when a projection cannot work without it, and has the rule name that projection. Real applications nest deeper than two levels: `gh repo deploy-key add` is three levels below `gh`. A walk over the graph is bounded by the graph the author wrote, so a depth cap protects no reader that the graph itself does not already bound. A default deep enough to overflow a stack, or one that holds itself, is the author's value. Principle 1 lets it fail through the ordinary failure path, as the platform reports it.
 

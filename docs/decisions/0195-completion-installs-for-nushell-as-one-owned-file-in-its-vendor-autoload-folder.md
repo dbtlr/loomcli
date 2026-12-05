@@ -3,6 +3,7 @@ type: adr
 title: ADR-0195 - Completion installs for Nushell as one owned file in its vendor autoload folder
 description: The completion plugin serves a fifth shell, Nushell, named nu. Its script is Loom's own and declares one root extern whose completer asks the application for matches, so Nushell's one global external completer stays the operator's. Install writes one file into the vendor autoload folder of the operator's platform, with no startup line and no edit to config.nu, recorded and removed under the owned-file rules, and Nushell 0.117 is the floor. It narrows ADR-0101's four-shell clause.
 status: accepted
+binds: all
 created: 2026-11-19
 modified: 2026-11-21
 ---

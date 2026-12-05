@@ -3,6 +3,7 @@ type: adr
 title: ADR-0008 - Rendered output is a separate neutral call with a pure synchronous renderer
 description: out.render(value, renderer) is the one presentation call. A Renderer turns one value into the exact bytes core writes and holds no output handle. The five semantic methods stay string-only with fixed destinations.
 status: accepted
+binds: all
 created: 2026-09-07
 modified: 2026-11-17
 ---

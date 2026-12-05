@@ -3,6 +3,7 @@ type: adr
 title: ADR-0002 - The command graph is a tree, and hidden aliases replace multi-parent attachment
 description: A Command value attaches at one point in one Application's graph. Extra operator spellings are hidden aliases that route to the Command but never appear in any report.
 status: accepted
+binds: all
 created: 2026-09-07
 modified: 2026-10-04
 ---

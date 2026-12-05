@@ -8,7 +8,7 @@ import { eslintConfig, oxlintConfig } from '../src/content/scaffold.js';
 
 /** The ESLint plugin reference, which shows the configuration files the scaffold writes. */
 const reference = readFileSync(
-  new URL('../../../../docs/libs/eslint-plugin.md', import.meta.url),
+  new URL('../../../docs/reference/eslint-plugin.md', import.meta.url),
   'utf8',
 );
 

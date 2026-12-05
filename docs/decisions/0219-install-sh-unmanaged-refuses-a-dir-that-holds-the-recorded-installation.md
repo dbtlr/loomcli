@@ -3,6 +3,7 @@ type: adr
 title: ADR-0219 - install.sh --unmanaged refuses a --dir that holds the recorded installation
 description: Under --unmanaged, the installer script refuses, before it downloads anything and with exit 2, a --dir whose <dir>/<name> is the path the existing install.json records, so a side copy never replaces the recorded binary and leaves its digest naming other bytes. It compares the two paths as text, after the trailing slash --dir may carry is stripped, and also refuses a --dir that is the same physical directory as the recorded binary's, compared by pwd -P. With no record, a record it cannot read, or a record that names another path, --unmanaged installs as before, and the mode is still never inferred from --dir. It supersedes in part ADR-0210's clause that the flag does not guard a --dir naming the live install's directory.
 status: proposed
+binds: all
 created: 2026-11-24
 modified: 2026-11-24
 ---

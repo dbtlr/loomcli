@@ -1,5 +1,6 @@
 ---
 description: How a Loom application ships. The cargo loom toolchain (init, changelog, build, and the installer script), which is not in this tree, the release facts a build bakes in, the self-update plugin, and the service plugin.
+binds: rust
 ---
 
 # Shipping

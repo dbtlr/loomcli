@@ -1,5 +1,6 @@
 ---
 description: How core reads the operator's --color or --no-color from argv right after host capture and settles the run's color before any byte prints.
+binds: mixed
 ---
 
 # Color

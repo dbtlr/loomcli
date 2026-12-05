@@ -3,8 +3,9 @@ type: adr
 title: ADR-0187 - An author supplies an input's completion values from a named completer
 description: An option or an argument names a completer with a values member of its completion extension value, the functions live in the completion plugin's settings, the answer calls one at Tab time with the typed inputs and offers what it returns under the exact-or-omitted rules, and a name the settings do not define is a build fault.
 status: accepted
+binds: mixed
 created: 2026-11-18
-modified: 2026-11-21
+modified: 2026-12-05
 ---
 
 # ADR-0187 - An author supplies an input's completion values from a named completer
@@ -45,3 +46,4 @@ Accepted in 0.20.0.
 ## Changelog
 
 - 2026-11-18: Proposed for author-supplied completion values (LM-355). Review settled that a failed completer at a `command` position drops only its own values and that an empty value is left out before the lead.
+- 2026-12-05: **Binding scope.** Shared named completers (`{ values }`), filtering, failure/abort directives, and `unknown-completer` build fault bind every implementation. Rejecting bare iterable `string` in TypeScript types and JS own-property lookup bind TypeScript alone.

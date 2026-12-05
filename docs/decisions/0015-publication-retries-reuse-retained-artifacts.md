@@ -3,6 +3,7 @@ type: adr
 title: ADR-0015 - Publication retries reuse one retained artifact set
 description: Publication identity includes immutable tarballs and their source evidence. Retries verify retained bytes and stop when artifacts are missing instead of rebuilding packages.
 status: deprecated
+binds: all
 created: 2026-09-08
 modified: 2026-09-08
 ---

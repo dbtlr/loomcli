@@ -3,6 +3,7 @@ type: adr
 title: ADR-0078 - The completion plugin installs a script and one startup line per shell
 description: The completion plugin adds completion install, update, and uninstall beside its print Commands, and a PowerShell script for Windows PowerShell and PowerShell 7. Install writes the shell's script to a file and, for every shell but Fish, adds one startup line to the operator's startup file that loads it, as Typer and tabtab do. Both are recorded through the installation record, which gains startup lines, so an uninstall removes the line it added and leaves a changed one. The shell defaults to the login shell, update rewrites what is recorded, and refreshCompletion refreshes after a self-update.
 status: superseded
+binds: all
 superseded_by: ADR-0101
 created: 2026-10-13
 modified: 2026-10-22
@@ -52,7 +53,7 @@ The contract and its acceptance are in [Completion](../plugins/completion.md) an
 
 ## Consequences
 
-ADR-0043's print-only clause no longer holds, and ADR-0071's installed-files module gains startup lines; both carry dated entries. The Windows rows, and Windows PowerShell 5.1, are unverified under [ADR-0011](0011-bun-first-workflow-with-a-portable-core.md), because no CI runner has Windows; PowerShell 7 is proven on Linux and macOS. An operator who sets `ZDOTDIR` without exporting it gets the line in the home folder's `.zshrc`, which a Zsh with that `ZDOTDIR` never reads.
+ADR-0043's print-only clause no longer holds, and ADR-0071's installed-files module gains startup lines; both carry dated entries. The Windows rows, and Windows PowerShell 5.1, are unverified under [ADR-0011](../../typescript/docs/decisions/0011-bun-first-workflow-with-a-portable-core.md), because no CI runner has Windows; PowerShell 7 is proven on Linux and macOS. An operator who sets `ZDOTDIR` without exporting it gets the line in the home folder's `.zshrc`, which a Zsh with that `ZDOTDIR` never reads.
 
 ## Status
 

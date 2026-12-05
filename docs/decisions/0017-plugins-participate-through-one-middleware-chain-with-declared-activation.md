@@ -3,8 +3,9 @@ type: adr
 title: ADR-0017 - Plugins participate through one middleware chain with declared activation
 description: Every plugin that acts on an invocation does so through one middleware seam between routing and local parsing, taking over by not calling next() or wrapping the rest of the chain. A middleware declares what activates it, and core loads its implementation only when the activation matches.
 status: accepted
+binds: mixed
 created: 2026-09-08
-modified: 2026-11-19
+modified: 2026-12-05
 ---
 
 # ADR-0017 - Plugins participate through one middleware chain with declared activation
@@ -51,3 +52,4 @@ Accepted 2026-09-09 with the code that runs the chain and enforces the activatio
 - 2026-10-20: [ADR-0097](0097-one-ordinary-failure-path-where-an-authors-catch-is-final.md), proposed, keeps the Context rule that a second `next()` call, or one after the middleware's own result settled, is an internal error that dispatches nothing, and makes that rejection an ordinary failure: a middleware that lets it propagate fails the run, and one that catches it decides the outcome. It also makes a throw in cleanup, after `next()` has settled, that middleware's own failure, as a throwing `finally` is in JavaScript, so the chain's outcome is what it settles with. The one chain, declared activation, deferred loading, the outcome `next()` resolves, and unwinding order are unchanged. It binds when that record is accepted.
 - 2026-10-25: [ADR-0108](0108-an-action-receives-provided-values-from-the-providers-its-command-opts-in-to.md), proposed, closes both deferrals in the Consequences above. An action receives a typed value from a provider its Command opts in to through `uses`, not from a plugin's middleware, and core closes the value through the provider's `close` or the disposal protocol when the action settles. A provider is built only for a routed Command that opted in, at the dispatch boundary, so no lazily acquired resource exists as a concept of its own. The one chain, declared activation, deferred loading, the outcome `next()` resolves, and unwinding order are unchanged, and `next()` still takes no argument. It binds when that record is accepted.
 - 2026-11-19: [ADR-0192](0192-core-holds-an-unknown-command-for-the-chain-and-a-plugin-runs-an-external-command-from-path.md), proposed, supersedes in part the Context's sentence that an unknown command still fails in routing first. Routing still finds it, but core holds it, reads no word after it, runs only the `'always'` middleware, and raises it at the dispatch boundary, so a middleware may take such a run over. An application with no such middleware prints and exits as before. Declared activation, deferred loading, and every other clause stand. It binds when that record is accepted.
+- 2026-12-05: **Binding scope.** Shared middleware chain, takeover/wrap semantics, declared activation, and unwinding bind every implementation. Deferred dynamic-import middleware loading (`load: () => import(...)`) and `@loomcli/core/plugin-loader-failed` bind TypeScript alone (AOT implementations link eagerly).

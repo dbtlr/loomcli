@@ -1,5 +1,6 @@
 ---
 description: Internal marked-string framing and resolver invariants for style spans, glyphs, literal escaping, deferred padding, and no-wrap text.
+binds: all
 ---
 
 # Marked-string wire contract

@@ -3,8 +3,9 @@ type: adr
 title: ADR-0117 - A configuration value its validator rejects falls back, and a configuration value validates against its file's directory
 description: A value the configuration source filled that the option's validator rejects is dropped, so the option falls back as if no tier supplied it, and core names the drop in one out.debug line at -v. An answer may carry the absolute directory of the file it came from, and the option's validator then reads that directory as host.cwd. This narrows ADR-0006's and ADR-0032's rule that a filled value its schema rejects fails the run, for the configuration tier alone.
 status: accepted
+binds: mixed
 created: 2026-10-28
-modified: 2026-11-02
+modified: 2026-12-05
 ---
 
 # ADR-0117 - A configuration value its validator rejects falls back, and a configuration value validates against its file's directory
@@ -50,3 +51,4 @@ Accepted in 0.17.0.
 - 2026-11-14: [ADR-0155](0155-the-configuration-plugins-strict-setting-fails-the-run-for-a-value-at-or-under-a-path-it-lists.md), proposed, narrows **A rejected configuration fill falls back** and **A content option falls back too** for an answer marked strict. `SourceAnswer` gains an optional `strict`, and with `strict: true` core judges the fill as it judges an environment fill. A value that the option's validator rejects, or a content path that core cannot read, fails the run with code 2 under core's diagnostic for a filled value, and core writes no `-v` line for it. An answer without the field falls back as before. It binds when ADR-0155 is accepted.
 
 - 2026-11-17: [ADR-0174](0174-v-shows-the-log-through-message-templates-and-out-keeps-what-the-operator-is-told.md) replaces this record's `out.debug` lines with `log.debug` events that core shows at `-v`. It binds when ADR-0174 is accepted.
+- 2026-12-05: **Binding scope.** Shared configuration validation fallback, `-v` drop reporting, and file-directory `host.cwd` validation bind every implementation. The Standard Schema / zod / valibot / ArkType nesting rationale binds TypeScript alone.

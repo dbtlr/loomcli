@@ -1,5 +1,6 @@
 ---
 description: "The color plugin: the operator's --color option."
+binds: all
 ---
 
 # Color plugin

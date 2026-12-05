@@ -3,6 +3,7 @@ type: adr
 title: ADR-0036 - Each value of a multiple option or variadic argument passes the same validator
 description: On a multiple option or a variadic argument, `validate` names the validator for one value. Core runs it on each value, reports each issue at its position, and gives the action the array of outputs. The input schema is the validator's own. This supersedes the ADR-0005 clause that rejected per-value validators and the ADR-0006 clauses that ran the validator on omission and kept presence rules out of the action.
 status: accepted
+binds: all
 created: 2026-09-25
 modified: 2026-11-03
 ---
@@ -11,7 +12,7 @@ modified: 2026-11-03
 
 ## Context
 
-[ADR-0005](0005-validation-delegates-to-standard-schema.md) rejected per-value validators. A multiple option or a variadic argument passed its whole `string[]` to one validator, so the validator could check values, enforce rules over the list, or transform the list into another shape. The record gave two reasons: per-value validators would fork the default rule, and rules over the whole list would have no home. [ADR-0006](0006-absence-rules-and-no-lenient-input.md) built on that design: the validator always ran, omission was the validated output of `[]`, and a presence rule such as "file arguments or piped stdin" lived in validation, never in the action.
+[ADR-0005](../../typescript/docs/decisions/0005-validation-delegates-to-standard-schema.md) rejected per-value validators. A multiple option or a variadic argument passed its whole `string[]` to one validator, so the validator could check values, enforce rules over the list, or transform the list into another shape. The record gave two reasons: per-value validators would fork the default rule, and rules over the whole list would have no home. [ADR-0006](0006-absence-rules-and-no-lenient-input.md) built on that design: the validator always ran, omission was the validated output of `[]`, and a presence rule such as "file arguments or piped stdin" lived in validation, never in the action.
 
 That design makes a validator's meaning depend on where it is declared. `integer()` is right on a single option and wrong on a multiple one, where it receives an array. An author must wrap every validator in an array validator, which is a schema library's vocabulary, and a validator catalog would need a combinator for every factory. The values of a multiple option or a variadic argument are uniform: each is one value of the same kind. Work over the whole array, such as counting, uniqueness, or a transform into another shape, is the action's business and needs no validator.
 

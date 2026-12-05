@@ -3,8 +3,9 @@ type: adr
 title: ADR-0048 - A validator package declares one issue code per sentence, read through a typed descriptor
 description: "@loomcli/validators exports issueCode(code, config), which declares one issue code with a parameter schema and the one sentence it prints. A validator built with createValidator rejects with the code's issue, and an author's failure view reads the typed parameters through code.read(issue) with no assertion. Codes are namespaced by package, parameters hold the rule's settings and never the rejected value, core is unchanged, and text() requires message beside pattern."
 status: accepted
+binds: mixed
 created: 2026-09-28
-modified: 2026-10-30
+modified: 2026-12-05
 ---
 
 # ADR-0048 - A validator package declares one issue code per sentence, read through a typed descriptor
@@ -63,3 +64,4 @@ Proposed 2026-09-28. Accepted 2026-09-28 with the implementation: `@loomcli/vali
 - 2026-10-21: [ADR-0093](0093-a-value-that-bypasses-the-types-gets-no-rule.md), proposed, ends the frozen descriptor, issue, and parameters, and the checks on an `issueCode()` config that its type already bounds. `issue()` and `read()` call the author's schema and read its result: a throw from the schema takes the ordinary failure path, and a schema that answers with a promise accepts no parameters, so `issue()` throws `@loomcli/validators/issue-parameters`. The `text()` pattern and message pairing stays a type requirement, with no run-time check.
 - 2026-10-30: Under [ADR-0032](0032-environment-and-configuration-map-into-options-through-one-core-input-source-stage.md)'s dated entry of the same day, core's Boolean grammar issue lists the wider grammar: `Use true, false, yes, no, y, n, on, off, 1, or 0.`. It still carries no code, so the "Core's issues carry no code" bullet holds with the longer sentence.
 - 2026-11-20: Under proposed [ADR-0200](0200-loom-says-its-own-sentences-in-the-operators-language-through-phrasebooks-the-localization-plugin-installs.md), `IssueCodeConfig.message` may return a `Phrase` as well as a string. A string builds the issue as before. A phrase builds it through `phrasedIssue`, so core renders it in the run's language (LM-592). It binds when that record is accepted.
+- 2026-12-05: **Binding scope.** Shared namespaced validator issue codes, settings-only parameter shapes, `text()` requiring `message` beside `pattern`, and uncoded core issues bind every implementation. The Standard Schema-backed `issueCode` descriptor API and TypeScript `this: void` / module-augmentation notes bind TypeScript alone.

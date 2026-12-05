@@ -3,8 +3,9 @@ type: adr
 title: ADR-0021 - Every rendered byte passes through one registry of replaceable views
 description: Core keeps one registry of declared views named by reference, where a view is an identity, the data shape it presents, and its default view function. Core and plugins declare views, applications join with the results lane, and one Application option replaces the function of any view by declared view or by failure class, retiring the separate failures option.
 status: accepted
+binds: mixed
 created: 2026-09-11
-modified: 2026-11-18
+modified: 2026-12-05
 ---
 
 # ADR-0021 - Every rendered byte passes through one registry of replaceable views
@@ -52,3 +53,4 @@ Accepted. The registry replaces `failures`, and the example applications prove i
 - 2026-11-14: [ADR-0150](0150-an-application-opts-in-to-an-extended-version-that-prints-the-release-facts-runtime-and-platform.md), proposed, writes the version plugin's JSON form through a bare view the plugin does not declare, as the manifest's document is written, so no override reaches it. The version line and the facts block below it are presentation and resolve through the registry as declared views. It binds when that record is accepted.
 - 2026-11-17: [ADR-0174](0174-v-shows-the-log-through-message-templates-and-out-keeps-what-the-operator-is-told.md), proposed, narrows the lane views back to five, removing `lanes.debug` and `lanes.trace`, and core declares one more view, `@loomcli/core/log/line`, exported as `logLine`, through which it shows a log event at `-v`, so a log line passes through the registry and an application replaces it as any declared view. It binds when that record is accepted.
 - 2026-11-18: [ADR-0183](0183-a-middleware-may-set-one-result-transform-that-reshapes-a-result-before-its-view.md), proposed, narrows this record: a middleware may set one result transform, which core applies to a value result once and to each row of a rows result as it arrives, before the selected view renders. The view still decides every byte of what it receives and stays pure; the formatter's `--fields` sets a transform that keeps named top-level keys under json and jsonl. It binds when that record is accepted.
+- 2026-12-05: **Binding scope.** Shared unified view registry, lane views, and contributor-first override order bind every implementation. Prototype-chain failure-class matching, `<subpath>/views` packaging, and TypeScript `DeclaredView` invariance witnesses bind TypeScript alone.

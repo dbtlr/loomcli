@@ -1,5 +1,6 @@
 ---
 description: "The log events core publishes from the log member of each context, the fields a Log binds and the paths an Application redacts, the message templates they carry, the log lines -v shows, and the onLog hook through which a plugin observes them."
+binds: mixed
 ---
 
 # Logging

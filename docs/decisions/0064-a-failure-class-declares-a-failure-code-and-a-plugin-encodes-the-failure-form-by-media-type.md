@@ -3,8 +3,9 @@ type: adr
 title: ADR-0064 - A failure class declares a failure code, and a plugin encodes the failure form by media type
 description: Every failure class declares a static kebab-case code, read like its exit code, and core's defects read internal in both builds. Core builds one plain-data failure form, { code, exitCode, message, hints }, which invoke's outcome and handler carry and a failure encoder writes. A plugin registers one encoder per media type, and a failed run() whose selected view declares that media type writes the encoder's line to stderr in place of the failure view. The formatter registers application/json and application/jsonl. The manifest's failure entry reads the class's code in place of a hand-written name.
 status: accepted
+binds: mixed
 created: 2026-10-06
-modified: 2026-11-19
+modified: 2026-12-05
 ---
 
 # ADR-0064 - A failure class declares a failure code, and a plugin encodes the failure form by media type
@@ -66,3 +67,4 @@ Accepted in 0.9.0.
 - 2026-11-14: [ADR-0150](0150-an-application-opts-in-to-an-extended-version-that-prints-the-release-facts-runtime-and-platform.md), proposed, makes the failure selection's `mediaType` the middleware context's `mediaType` when the run failed: the selected view's on a Command that declares a result, as before, and on a Command that declares none the last media type a middleware assigned before the dispatch boundary. So `notes --format json` at a group writes the missing subcommand as the formatter's JSON line. It binds when that record is accepted.
 - 2026-11-18: [ADR-0178](0178-operators-control-log-files-and-levels-and-failures-name-the-runs-log.md), proposed, narrows the rule that the form's hints are the `onFailure` lines: core logs the failure event with a form built before those hooks, carrying no hints, then builds the report's form with their hints. It binds when that record is accepted.
 - 2026-11-19: [ADR-0192](0192-core-holds-an-unknown-command-for-the-chain-and-a-plugin-runs-an-external-command-from-path.md), proposed, narrows **A middleware reads its own validated options under a held fault**: an unknown command is the one held fault under which core validates no plugin option, so `ownOptions` is empty and the formatter reads no `--format`, and an unknown command's output stays as it was before core held it. It binds when accepted; every other clause remains unchanged.
+- 2026-12-05: **Binding scope.** Shared failure codes, `{ code, exitCode, message, hints }` failure form, and media-type failure encoders bind every implementation. JavaScript static-field capture rules and non-string/promise encoder checks bind TypeScript alone.

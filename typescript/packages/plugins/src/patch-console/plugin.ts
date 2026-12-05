@@ -126,7 +126,7 @@ const onLiveRegions: LiveRegionsHook = (state, context) => {
  * export const app = new Application('ship', { plugins: [patchConsole()] });
  * ```
  *
- * @see https://github.com/dbtlr/loomcli/blob/main/docs/plugins/patch-console.md
+ * @see https://github.com/dbtlr/loomcli/blob/main/typescript/docs/reference/patch-console.md
  *
  * @public
  */

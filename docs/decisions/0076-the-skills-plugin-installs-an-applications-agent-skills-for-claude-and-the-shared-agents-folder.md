@@ -3,6 +3,7 @@ type: adr
 title: ADR-0076 - The skills plugin installs an application's agent skills for Claude and the shared agents folder
 description: The skills plugin contributes skills install, update, and uninstall. The author hands it each skill as a name and a loader of its files, read only when a skills Command runs. The unit is the skill's folder, replaced whole on every install so a new version may restructure it. It installs into two agent targets, claude and agents, at global scope through the installation record, which lists the folders each target owns in one record file per target, or at project scope as an unrecorded copy at the repository root. A recorded folder is replaced or removed whatever is inside it, and an operator's --force takes over a folder the record does not list, narrowing ADR-0071's guarantees for this plugin alone. A self-update refreshes installed skills through an exported afterReplace function that runs the new binary.
 status: accepted
+binds: all
 created: 2026-10-13
 modified: 2026-11-18
 ---

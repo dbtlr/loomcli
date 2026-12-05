@@ -3,6 +3,7 @@ type: adr
 title: ADR-0006 - Absence is decided by the declaration, and invalid input never falls back to a default
 description: An omitted optional value skips its schema unless it declares validateOmitted, a collection always runs its schema, presence rules live in validation, and a rejected value fails the invocation.
 status: accepted
+binds: all
 created: 2026-09-07
 modified: 2026-10-14
 ---

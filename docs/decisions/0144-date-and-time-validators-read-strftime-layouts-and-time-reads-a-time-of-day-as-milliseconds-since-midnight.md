@@ -3,8 +3,9 @@ type: adr
 title: ADR-0144 - Date and time validators read strftime layouts, and time() reads a time of day as milliseconds since midnight
 description: '`date()` and `dateTime()` take `layouts`, POSIX strftime layouts with no locale-dependent directive, tried in order after their default grammar, the first match winning, and parsed as `strptime` defines; a date read through a layout outputs `YYYY-MM-DD`. A new `time()` reads an RFC 3339 partial time, or its own layouts with 12-hour directives, into milliseconds since midnight, with bounds in its own grammar. A layout that lacks a required field or holds an unsupported directive is a declaration fault under one new rule. This supersedes the validators reference''s listing of custom date layouts as not shipped.'
 status: accepted
+binds: mixed
 created: 2026-11-09
-modified: 2026-11-17
+modified: 2026-12-05
 ---
 
 # ADR-0144 - Date and time validators read strftime layouts, and time() reads a time of day as milliseconds since midnight
@@ -47,3 +48,4 @@ Accepted in 0.19.0.
 ## Changelog
 
 - 2026-11-09: Proposed with the contract for layouts and `time()` (LM-487). It supersedes the validators reference's listing of custom date layouts as not shipped, and ADR-0037 carries a dated entry.
+- 2026-12-05: **Binding scope.** Shared POSIX `strftime` validator layouts, default-first trying, and written-form messages bind every implementation. Idiomatic JavaScript return types (`Date` for `dateTime()` and milliseconds-since-midnight `number` for `time()`) bind TypeScript alone.

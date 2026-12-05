@@ -3,6 +3,7 @@ type: adr
 title: ADR-0081 - Content inputs prepare lazy handles with at most one stdin target per Command
 description: Native content arguments and local options prepare lazy file handles, and at most one input per Command may claim nonterminal stdin. Core checks paths, presence, and content collection bounds before middleware, holds their input problems until dispatch, and publishes the declaration facts on the graph.
 status: accepted
+binds: all
 created: 2026-10-14
 modified: 2026-10-16
 ---
@@ -83,7 +84,7 @@ Help describes standalone stdin in an Input section, with requiredness and pipe 
 
 This record replaces only the following clauses. Each earlier record remains accepted for its other decisions.
 
-- [ADR-0005](0005-validation-delegates-to-standard-schema.md): the claim that core has no native validation is narrowed for `type: 'content'`. Native content preparation needs no Standard Schema object, and content inputs reject `validate`.
+- [ADR-0005](../../typescript/docs/decisions/0005-validation-delegates-to-standard-schema.md): the claim that core has no native validation is narrowed for `type: 'content'`. Native content preparation needs no Standard Schema object, and content inputs reject `validate`.
 - [ADR-0006](0006-absence-rules-and-no-lenient-input.md): `-` is a stdin operand only on the native content stdin target. Native content presence follows assembled sources, including stdin, rather than `validateOmitted` or an action check. Its default rules do not apply to native content, which rejects defaults.
 - [ADR-0009](0009-core-captures-the-host-and-resolves-an-exit-code.md): application ownership of file access and stdin reads is narrowed for native content preparation and the lazy reads its handles expose. Core performs file probes but reads no content before a handle is used.
 - [ADR-0030](0030-an-input-carries-its-json-schema-as-a-core-graph-fact.md): native content paths have a core-published input schema without a validator or a Standard JSON Schema converter. The graph remains the source for every projection.

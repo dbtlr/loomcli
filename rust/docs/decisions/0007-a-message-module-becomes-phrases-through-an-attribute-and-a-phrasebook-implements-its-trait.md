@@ -3,6 +3,7 @@ type: adr
 title: ADR-0007 - A message module becomes phrases through an attribute, and a phrasebook implements its trait
 description: Each message module holds its sentences in an inline module that carries an attribute. The attribute turns each sentence into a phrase constructor of the same name and generates a trait whose methods a phrasebook implements, so the compiler checks every name and parameter type. Each crate declares its message registry once, and a phrasebook is typed by its package through a generated function for each module. Out, log, failures, hints, and issues take one conversion, MessageText. Core canonicalizes the locale with a hand-written parser and captured CLDR alias data. The voice test is a syn-based reader in an unpublished crate. This is the Rust form of the reference's ADR-0200 and ADR-0164; what an operator sees does not change.
 status: accepted
+binds: rust
 created: 2026-12-01
 modified: 2026-12-01
 ---

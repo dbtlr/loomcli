@@ -3,6 +3,7 @@ type: adr
 title: ADR-0001 - Commands are immutable values with a typed authoring order
 description: Every authoring call returns a new declaration value, and the calls a value still offers are part of its type, so authoring order is a compile-time rule.
 status: superseded
+binds: typescript
 created: 2026-09-07
 modified: 2026-09-07
 ---
@@ -28,4 +29,4 @@ The value a call returns is the only one that holds the call's effect, so an aut
 
 ## Changelog
 
-- 2026-09-13: Superseded by [ADR-0025](0025-completed-commands-accept-immutable-extension-configuration.md). That record replaces the affected rules and incorporates the remaining provisions and addenda by reference.
+- 2026-09-13: Superseded by [ADR-0025](../../../docs/decisions/0025-completed-commands-accept-immutable-extension-configuration.md). That record replaces the affected rules and incorporates the remaining provisions and addenda by reference.

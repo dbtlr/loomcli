@@ -1,10 +1,11 @@
 ---
-description: The router into the core reference. One page per concept of @loomcli/core, each listed with the moment to open it.
+description: The router into the core behavioral reference. One page per core concept, each listed with the moment to open it.
+binds: mixed
 ---
 
 # Core reference
 
-The core reference states the contract of `@loomcli/core`: each page holds a concept's types, an example, and its rules. The [principles](../principles.md) rank above it, and a rule here that conflicts with one is reworked through a superseding decision record. The [glossary](../glossary.md) defines the terms these pages use.
+The core reference states the behavioral contract of Loom's core, with examples and API signatures written in the TypeScript reference implementation (`@loomcli/core`). Under [ADR-0217](../decisions/0217-parity-between-looms-implementations-is-the-operators-experience.md), the operator-facing behavior binds every implementation, while TypeScript signatures and JavaScript language limits bind TypeScript alone. For language-specific authoring APIs, see [TypeScript documentation](../../typescript/docs/README.md) and [Rust core API design](../../rust/docs/design/core-api.md). The [principles](../principles.md) rank above this reference, and the [glossary](../glossary.md) defines the terms these pages use.
 
 Every `Invalid declaration: ` and `Internal error: ` line a page shows quotes the fault's `sentence`. `run()` renders the fault by build, as [Development builds](release-facts.md#development-builds) states, and never with either prefix.
 
@@ -55,4 +56,4 @@ Every `Invalid declaration: ` and `Internal error: ` line a page shows quotes th
 
 - [Release facts](release-facts.md): open it when a run reads how it was built: its version, its channel, or whether it is a development build.
 - [Installation record](installation-record.md): open it when you read or write the record of an installed application and the files its install wrote.
-- [Public exports](public-exports.md): open it when you want to know which exports you may rely on, whether you read or build a type, and what an upgrade can break.
+- [Public exports](../../typescript/docs/reference/public-exports.md): open it when you want to know which exports you may rely on, whether you read or build a type, and what an upgrade can break.

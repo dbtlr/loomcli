@@ -42,7 +42,7 @@ type FailureHookValues = Pick<
  * hints(new UnknownCommandError('lsit', ['list']), context);
  * ```
  *
- * @see https://github.com/dbtlr/loomcli/blob/main/docs/libs/testing.md#failurehookcontext
+ * @see https://github.com/dbtlr/loomcli/blob/main/typescript/docs/reference/testing.md#failurehookcontext
  * @public
  */
 function failureHookContext(hook: FailureHook, values: FailureHookValues): FailureHookContext {

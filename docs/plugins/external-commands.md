@@ -1,5 +1,6 @@
 ---
 description: "The external-commands plugin: an operator extends an application by putting <application>-<word> on PATH, which runs as <application> <word>."
+binds: all
 ---
 
 # External-commands plugin
@@ -80,4 +81,4 @@ The plugin records one `debug` line when it starts a program, `Running /home/ada
 
 ## Testing
 
-The plugin searches the real filesystem, so a test puts a fixture file named for the program in a temporary directory and names that directory in the run's `PATH`. On a [`mockProcess`](../libs/testing.md#mockprocess), whose `programs` answer a command by its exact text with no `PATH` lookup, the test holds the script under the file's absolute path, and reads the exit code and the mock's streams. A `PATH` with no such file reports the unknown command, and a mock with no script for the path found throws from `spawn`, which the plugin reports as a file that failed to start. The plugin's own tests also start real fixture programs, on POSIX.
+The plugin searches the real filesystem, so a test puts a fixture file named for the program in a temporary directory and names that directory in the run's `PATH`. On a [`mockProcess`](../../typescript/docs/reference/testing.md#mockprocess), whose `programs` answer a command by its exact text with no `PATH` lookup, the test holds the script under the file's absolute path, and reads the exit code and the mock's streams. A `PATH` with no such file reports the unknown command, and a mock with no script for the path found throws from `spawn`, which the plugin reports as a file that failed to start. The plugin's own tests also start real fixture programs, on POSIX.

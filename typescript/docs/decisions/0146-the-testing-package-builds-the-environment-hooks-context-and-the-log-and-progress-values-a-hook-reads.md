@@ -3,6 +3,7 @@ type: adr
 title: ADR-0146 - The testing package builds the environment hook's context and the log and progress values a hook reads
 description: '@loomcli/testing adds environmentContext(hook, values), whose host is stated member by member and whose unstated host member throws its sentence when read, as ADR-0110''s builders do. It adds logEvent, logDestination, and progressEvent, which build the plain values an onLog hook and a progress observer read; each member a test does not state takes a fixed, documented default. It supersedes ADR-0110''s sentence that a test writes the arguments of onLog and onEnvironment by hand.'
 status: accepted
+binds: typescript
 created: 2026-11-12
 modified: 2026-11-18
 ---
@@ -58,7 +59,7 @@ The supersession: the sentence of ADR-0110's "Functions with no builder" that th
 
 ## Consequences
 
-A test of an `onLog` hook, an `onEnvironment` hook, or a progress observer states only what it checks, and a release that adds a member to `Log`, `LogEvent`, `LogDestination`, `EnvironmentContext`, `EnvironmentContext`'s `host`, or `ProgressEvent` leaves each of these tests compiling. A test that compares a whole value with a fixed one, such as a serialized event, sees the new member's default and changes with it. A member the test states is written whole, as core types it, so a test that states a log event's `application`, `failure`, or `defect` stops compiling when a release adds a required member inside it, as a context's whole-stated input does under ADR-0110. `@loomcli/testing`'s own build fails in the same change that adds a required member to one of these types, so that change gives the member its default or its sentence. A value builder's default is a value the hook may read without the test stating it, so the testing reference lists every default, and a test that checks a member states it. The [testing reference](../libs/testing.md) documents the four builders, and [Public exports](../core/public-exports.md) names the values they build beside the contexts.
+A test of an `onLog` hook, an `onEnvironment` hook, or a progress observer states only what it checks, and a release that adds a member to `Log`, `LogEvent`, `LogDestination`, `EnvironmentContext`, `EnvironmentContext`'s `host`, or `ProgressEvent` leaves each of these tests compiling. A test that compares a whole value with a fixed one, such as a serialized event, sees the new member's default and changes with it. A member the test states is written whole, as core types it, so a test that states a log event's `application`, `failure`, or `defect` stops compiling when a release adds a required member inside it, as a context's whole-stated input does under ADR-0110. `@loomcli/testing`'s own build fails in the same change that adds a required member to one of these types, so that change gives the member its default or its sentence. A value builder's default is a value the hook may read without the test stating it, so the testing reference lists every default, and a test that checks a member states it. The [testing reference](../reference/testing.md) documents the four builders, and [Public exports](../reference/public-exports.md) names the values they build beside the contexts.
 
 ## Status
 
@@ -67,4 +68,4 @@ Accepted in 0.19.0.
 ## Changelog
 
 - 2026-11-12: Proposed with the builders (LM-477). It supersedes ADR-0110's sentence that a test writes the arguments of `onLog` and `onEnvironment` by hand, and makes `environmentContext`'s `host` an exception to ADR-0110's rule that `host` is stated whole; ADR-0110 carries a dated entry.
-- 2026-11-18: [ADR-0176](0176-a-log-binds-fields-with-with-and-an-application-redacts-field-paths-from-every-log-event-at-the-copy.md), proposed, narrows the rule that a stated value member replaces the default whole: `logDestination` takes `log` member by member, retaining inert unstated levels and a working `with` that binds fields. It binds when that record is accepted.
+- 2026-11-18: [ADR-0176](../../../docs/decisions/0176-a-log-binds-fields-with-with-and-an-application-redacts-field-paths-from-every-log-event-at-the-copy.md), proposed, narrows the rule that a stated value member replaces the default whole: `logDestination` takes `log` member by member, retaining inert unstated levels and a working `with` that binds fields. It binds when that record is accepted.

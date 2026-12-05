@@ -32,7 +32,7 @@ type ViewValues = OptionalMembers<ViewContext>;
  * heading.render('Notes', context);
  * ```
  *
- * @see https://github.com/dbtlr/loomcli/blob/main/docs/libs/testing.md#viewcontext
+ * @see https://github.com/dbtlr/loomcli/blob/main/typescript/docs/reference/testing.md#viewcontext
  * @public
  */
 function viewContext(view: View<never> | RowView<never>, values: ViewValues): ViewContext {

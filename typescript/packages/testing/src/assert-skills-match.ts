@@ -95,7 +95,7 @@ const noFolders = 0;
  * });
  * ```
  *
- * @see https://github.com/dbtlr/loomcli/blob/main/docs/libs/testing.md#assertskillsmatch
+ * @see https://github.com/dbtlr/loomcli/blob/main/typescript/docs/reference/testing.md#assertskillsmatch
  * @public
  */
 export async function assertSkillsMatch(

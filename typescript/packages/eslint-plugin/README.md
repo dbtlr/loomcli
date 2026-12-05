@@ -42,4 +42,4 @@ export default [
 
 ## Documentation
 
-The [ESLint plugin reference](https://github.com/dbtlr/loomcli/blob/main/docs/libs/eslint-plugin.md) documents each rule, and the [documentation map](https://github.com/dbtlr/loomcli/blob/main/docs/README.md) covers the rest of Loom.
+The [ESLint plugin reference](https://github.com/dbtlr/loomcli/blob/main/typescript/docs/reference/eslint-plugin.md) documents each rule, and the [documentation map](https://github.com/dbtlr/loomcli/blob/main/docs/README.md) covers the rest of Loom.

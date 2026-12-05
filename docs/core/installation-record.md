@@ -1,5 +1,6 @@
 ---
 description: "The installation record: reading the installation and the files an install wrote."
+binds: all
 ---
 
 # Installation record

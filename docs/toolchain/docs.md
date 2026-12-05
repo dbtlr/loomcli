@@ -1,5 +1,6 @@
 ---
 description: Write a Markdown command reference for a whole application into a directory, one file per Command.
+binds: mixed
 ---
 
 # loom docs

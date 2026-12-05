@@ -1,5 +1,6 @@
 ---
 description: How a run is cancelled, how a signal ends the process within one bounded shutdown, how code restores what must not outlive the process, and what suspend and resume do.
+binds: mixed
 ---
 
 # Signals, cancellation, and shutdown
@@ -262,7 +263,7 @@ In raw mode the terminal sends a key as a byte instead of a signal, so a reader 
 - **The flush.** Once a signal is raised, `rest` is empty, as a cooked terminal discards the input still unread, so no key typed with Ctrl-C or Ctrl-Z answers anything. A reader that holds keys, or part of a key, from an earlier read drops them too, and after `'ending'` it reads no further key, because the process is ending. After `'suspending'` it reads on once the process resumes.
 - **Another stream.** A reader whose stdin is any other stream, such as one an embedding host gives `processHandle` or a mock's piped stdin, raises no signal, because the process is not that terminal's, and `host.raise` answers `false`: Ctrl-C and Ctrl-\ call `context.cancel()`, so the run ends with 130 and the process goes on, and Ctrl-Z does nothing. `raised` is then `undefined`, and `rest` keeps every other key, so a reader learns of the cancellation from `context.signal`.
 - **End of input.** Stdin closing or Ctrl-D with nothing typed is the reader's own to read, and still ends the run through the action's `cancel()`.
-- **The mock keyboard.** A mock's [keyboard](../libs/testing.md#mockprocess) is its signal source's own terminal, so a key a test scripts raises its signal on the mock as a key at a real terminal does.
+- **The mock keyboard.** A mock's [keyboard](../../typescript/docs/reference/testing.md#mockprocess) is its signal source's own terminal, so a key a test scripts raises its signal on the mock as a key at a real terminal does.
 
 Core's terminal users restore the terminal through these handlers:
 

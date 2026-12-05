@@ -3,6 +3,7 @@ type: adr
 title: ADR-0125 - Dotenv layers mode and local files in Bun's order, expands references, and ends an unquoted value at any hash
 description: 'The dotenv plugin reads .env, .env.<mode>, .env.local, and .env.<mode>.local in host.cwd, the more specific file winning, in the order Bun and Next.js load them. The mode is NODE_ENV''s value; with NODE_ENV unset or empty no mode file is read, and under the test mode .env.local is skipped. Unquoted and double-quoted values expand $NAME, ${NAME}, and ${NAME:-default} against the run''s environment and the values read before them, with a \$ escape and never $(command); single quotes stay literal. An unquoted value ends at any #. Every warning names the file it read. It supersedes ADR-0102''s one-file clause and narrows its file format.'
 status: accepted
+binds: all
 created: 2026-10-30
 modified: 2026-11-02
 ---

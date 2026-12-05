@@ -1,5 +1,6 @@
 ---
 description: Descriptor-keyed extension values and how core collects them.
+binds: mixed
 ---
 
 # Extensions

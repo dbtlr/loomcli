@@ -3,8 +3,9 @@ type: adr
 title: ADR-0016 - A release merge publishes through one idempotent, token-free workflow
 description: Merging the guarded release PR is the only authorization. One workflow reconciles npm, the annotated tag, and the GitHub Release with the manifest version on every push to main, publishes through OIDC with provenance, and holds no secret. Every external step checks before it acts, so recovery is a re-run or a dispatch, and anything else is fixed forward.
 status: accepted
+binds: mixed
 created: 2026-09-08
-modified: 2026-10-21
+modified: 2026-12-05
 ---
 
 # ADR-0016 - A release merge publishes through one idempotent, token-free workflow
@@ -36,7 +37,7 @@ These facts were verified on 2026-09-08 and shape the design. Dist-tag writes do
 
 **The GitHub Release is the only durable record.** There is no ledger, no retained Actions artifact beyond the run's own tarball upload, and no staging tag. Completeness is read from the registry, the tag, and the Release.
 
-**Packed evidence is a runtime consumer, not the examples.** The packed check packs core, installs the tarball into a temporary consumer, compiles a single-file runtime entry with JavaScript emit, and runs it once under Node and once under Bun on Linux with fixed arguments and an asserted exit code. It runs in CI on every PR and in the build job before publication. The examples keep running as processes against the workspace build, which already proves behavior on every PR. This narrows the packed-package clause of [ADR-0014](0014-acceptance-evidence-runs-against-the-packed-package.md), recorded there as a dated addendum conditioned on this record: packaging is proved by the consumer on Linux, behavior by the examples on every supported platform.
+**Packed evidence is a runtime consumer, not the examples.** The packed check packs core, installs the tarball into a temporary consumer, compiles a single-file runtime entry with JavaScript emit, and runs it once under Node and once under Bun on Linux with fixed arguments and an asserted exit code. It runs in CI on every PR and in the build job before publication. The examples keep running as processes against the workspace build, which already proves behavior on every PR. This narrows the packed-package clause of [ADR-0014](../../typescript/docs/decisions/0014-acceptance-evidence-runs-against-the-packed-package.md), recorded there as a dated addendum conditioned on this record: packaging is proved by the consumer on Linux, behavior by the examples on every supported platform.
 
 ## Considered options
 
@@ -67,3 +68,5 @@ The first release through the workflow is the acceptance evidence for this recor
 - 2026-09-09: Accepted. `@loomcli/core@0.1.1` published through `release.yml` from the squash merge of the release PR (commit `0deeadbff0ab71715235a2ad9139d4f2e5b77062`). The registry carries the version as `latest` with provenance naming the workflow on `refs/heads/main` at that commit, the annotated tag `v0.1.1` sits at that commit, and the GitHub Release `v0.1.1` carries the changelog section and the registry tarball. The run before it, on the merge of the workflow itself, was the expected no-op for `0.1.0`.
 - 2026-10-21: [ADR-0103](0103-process-acceptance-comes-from-looms-own-pipeline-and-the-packed-consumer.md), accepted, narrows the packed-evidence rule. The packed check runs in CI on macOS as well as Linux, in the Node job under Node and the Bun job under Bun, and in the build job before publication. The examples stop proving behavior as processes as their tests move in-process, and real-process behavior is proved by the packed consumer and by Loom's own pipeline, which runs the `loom` CLI. The rest of this record is unchanged.
 - 2026-11-22: The repository's settings also allow rebase merges, and still allow no merge commit, as [Repository settings](../maintaining/release-workflow.md#repository-settings) states. An ordinary PR and the release PR still merge with squash. A PR that lands several tasks as one commit per task merges with rebase, so each commit lands on `main` as its own. This narrows the consequence above that merges are squash-only for every PR.
+- 2026-12-05: [ADR-0221](0221-per-language-versions-and-tags.md), accepted, supersedes this record's single bare `v<version>` tag and single-workspace release title (`chore(release): Release v<version> - <description>`). Each implementation publishes under its own `<language>/v<version>` tag (`typescript/v<version>`, `rust/v<version>`, `go/v<version>`, `python/v<version>`), leaving `v0.1.0` through `v0.20.0` untouched. Merge authorization, idempotent reconciliation, and token-free publication remain in force.
+- 2026-12-05: **Binding scope.** Idempotent, merge-authorized, token-free publication governance binds every implementation (scoped per language by ADR-0221). npm OIDC trusted publishing, Node 24 / npm 11.5.1, `devEngines`, `pnpm check:packed`, and `npm publish` tarball jobs bind TypeScript alone.

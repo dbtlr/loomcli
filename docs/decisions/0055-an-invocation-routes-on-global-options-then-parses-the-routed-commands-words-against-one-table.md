@@ -3,6 +3,7 @@ type: adr
 title: ADR-0055 - An invocation routes on global options, then parses the routed Command's words against one table
 description: A plugin's options are global options with no difference from the application's, validated with them and typed in every action. An invocation parses in three layers - routing reads the global options and the own options of each Command with an action and children, the routed Command's words are read against one table of its local options and every global option, and each owner reads its values - with short groups under the getopt rule and every fault held except an unknown command, which ADR-0192 holds too. This supersedes the pre-scan, the first-hyphen commit, the mixed-scope fault, and the rejected per-Command table that ADR-0026 carries from ADR-0003, and ADR-0017's plugin option class.
 status: accepted
+binds: all
 created: 2026-10-03
 modified: 2026-11-19
 ---

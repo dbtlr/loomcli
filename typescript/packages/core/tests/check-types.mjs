@@ -52,6 +52,7 @@ const exampleFolders = [
   'docs/plugins',
   'docs/libs',
   'docs/toolchain',
+  'typescript/docs/reference',
 ];
 
 /** Every Markdown file under a folder, as absolute paths in a stable order. */

@@ -3,6 +3,7 @@ type: adr
 title: ADR-0008 - unsafe is forbidden outside one audited module of core
 description: Every crate of the Rust workspace forbids unsafe code, except one private, Unix-only module of loomcli-core. That module holds a function only when the operator contract needs a system facility, no workspace dependency reaches it safely, and one comment states the block's soundness in full. It holds two - one makes a detached child lead a new session, and one stops the process with SIGTSTP's own default action. The home folder is read through nix, and the process environment is never written. For SIGTSTP it supersedes ADR-0003's statement that signal-hook's emulation stops the process as the reference does.
 status: accepted
+binds: rust
 created: 2026-12-02
 modified: 2026-12-02
 ---

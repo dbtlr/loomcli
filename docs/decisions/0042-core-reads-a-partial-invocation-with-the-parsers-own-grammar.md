@@ -3,6 +3,7 @@ type: adr
 title: ADR-0042 - Core reads a partial invocation with the parser's own grammar
 description: Core exports locate(graph, words), a pure function that reads the words of an unfinished invocation against the graph and reports where the last word sits. The parser and locate share one implementation of the token grammar, so completion never keeps a second copy of it.
 status: accepted
+binds: all
 created: 2026-09-26
 modified: 2026-11-15
 ---

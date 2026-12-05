@@ -3,6 +3,7 @@ type: adr
 title: ADR-0177 - One logging installation writes to several destinations
 description: One logging hook writes identical JSONL records to an ordered list of independently filtered file and console destinations, retaining the single-destination shorthand.
 status: accepted
+binds: all
 created: 2026-11-18
 modified: 2026-11-21
 ---

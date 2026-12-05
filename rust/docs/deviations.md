@@ -1,5 +1,6 @@
 ---
 description: The register of every difference Loom CLI for Rust chooses from the TypeScript reference contract, one row each, with its reason, sorted by the two questions ADR-0217 asks of a difference. Differences that are defects are listed apart, each with the task that fixes it. The shared conformance cases the port has yet to match are listed in conformance/behind.json instead, and any other difference is a defect.
+binds: rust
 ---
 
 # Deviations

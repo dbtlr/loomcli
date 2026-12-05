@@ -3,6 +3,7 @@ type: adr
 title: ADR-0041 - Every action reads the frozen graph and its routed Command
 description: The action context gains graph and command, the same frozen CommandGraph and routed CommandNode a middleware reads, so a Command whose job is to project the graph, such as shell completion, does that job in its own action. No plugin-specific lane exists.
 status: accepted
+binds: all
 created: 2026-09-26
 modified: 2026-10-05
 ---

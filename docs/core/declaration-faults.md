@@ -1,5 +1,6 @@
 ---
 description: When core reports a declaration fault (at the call, at attach, at build), the defects that author code raises, and the Developer Diagnostic that reports them.
+binds: mixed
 ---
 
 # Declaration faults

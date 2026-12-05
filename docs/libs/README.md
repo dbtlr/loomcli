@@ -1,12 +1,16 @@
 ---
-description: The router into the libraries an application uses beside @loomcli/core. Validators, prompts, testing, and the ESLint plugin, each listed with the moment to open it.
+description: The router into the companion libraries an application uses beside core: validators and prompts, plus links to TypeScript-specific testing and lint libraries.
+binds: mixed
 ---
 
 # Libraries
 
-These packages sit beside `@loomcli/core`. An application adds each one it needs, and each page documents one package.
+These companion libraries sit beside Loom's core. The behavioral contracts below bind every implementation (with TypeScript API signatures as the reference); language-specific libraries live under their language's docs root.
 
-- [Validators](validators.md): open it when an input needs a ready-made Standard Schema validator, such as `port()`, `oneOf()`, `duration()`, or `path()`, or when you write your own with `createValidator`.
-- [Prompts](prompts.md): open it when an action asks the operator a question or shows progress with `@loomcli/prompts`.
-- [Testing](testing.md): open it when you add the assembly check from `@loomcli/testing` to the application's tests, run the application in a test on a `mockProcess` handle, or call one action, middleware, hook, opener, or view with a context the package builds.
-- [ESLint plugin](eslint-plugin.md): open it when you load Loom's lint rules into oxlint or ESLint.
+- [Validators](validators.md): open it when an input needs a ready-made validator, such as `port()`, `oneOf()`, `duration()`, or `path()`, or to read the catalog grammars and rejection sentences.
+- [Prompts](prompts.md): open it when an action asks the operator a question or shows progress.
+
+TypeScript-only companion libraries live under [TypeScript documentation](../../typescript/docs/README.md):
+
+- [Testing](../../typescript/docs/reference/testing.md): `@loomcli/testing` — `assertAssembles`, `mockProcess`, and built contexts.
+- [ESLint plugin](../../typescript/docs/reference/eslint-plugin.md): `@loomcli/eslint-plugin` — lint rules for oxlint and ESLint.

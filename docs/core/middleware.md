@@ -1,5 +1,6 @@
 ---
 description: "The middleware chain: what a middleware sees, how it continues or ends a run, and its order."
+binds: mixed
 ---
 
 # Middleware

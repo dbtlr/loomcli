@@ -3,8 +3,9 @@ type: adr
 title: ADR-0141 - A validator pipe runs a first validator, then steps that read its output, and publishes the first validator's input schema
 description: '`@loomcli/validators` exports `pipe(first, ...steps)`. `first` is any Standard Schema value and reads what core hands the input; each of one to eight steps is a Standard Schema value whose input type accepts the previous output, or a parse function that receives that output and the validation context. `first` and each step are the pipe's stages. The first rejection ends the pipe with that stage's issues unchanged, and the pipe answers synchronously unless a stage answers with a promise. The pipe publishes exactly what `first` publishes and adds no message, code, or fault of its own. This supersedes ADR-0037''s rejection of a composition utility.'
 status: accepted
+binds: mixed
 created: 2026-11-09
-modified: 2026-11-17
+modified: 2026-12-05
 ---
 
 # ADR-0141 - A validator pipe runs a first validator, then steps that read its output, and publishes the first validator's input schema
@@ -18,7 +19,7 @@ An author who needs `integer({ min: 1 })` and one more rule, such as an even num
 Several facts already fit the change.
 
 - **One parse shape.** `createValidator`'s `parse` receives one raw string and the validation context and returns a Standard Schema result, `{ value }` or `{ issues }`, directly or as a promise.
-- **The context channel.** Core attaches the validation context to every validator call through the Standard Schema options argument under [ADR-0005](0005-validation-delegates-to-standard-schema.md), and a value that ignores the argument is unaffected.
+- **The context channel.** Core attaches the validation context to every validator call through the Standard Schema options argument under [ADR-0005](../../typescript/docs/decisions/0005-validation-delegates-to-standard-schema.md), and a value that ignores the argument is unaffected.
 - **The published schema.** Core asks a validator that implements Standard JSON Schema for its input-side schema once at graph build under [ADR-0030](0030-an-input-carries-its-json-schema-as-a-core-graph-fact.md), and a published input schema is sound, never stricter than the validator, under ADR-0037.
 - **No rule for what the types reject.** A value that bypasses the types meets the platform's own error under [ADR-0093](0093-a-value-that-bypasses-the-types-gets-no-rule.md).
 
@@ -63,3 +64,4 @@ Accepted in 0.19.0.
 ## Changelog
 
 - 2026-11-09: Proposed with the contract for `pipe` (LM-485). It narrows ADR-0037's rejection of a composition utility and supersedes its 2026-10-13 sentence on `pipe`, and ADR-0037 carries a dated entry.
+- 2026-12-05: **Binding scope.** Shared validator `pipe` chaining, first-rejection short-circuiting, and publishing the first stage's input schema bind every implementation. Standard Schema / Standard JSON Schema object shapes, TypeScript 1–8 overloads, async Promise preservation, and `context-outside-run` bind TypeScript alone.

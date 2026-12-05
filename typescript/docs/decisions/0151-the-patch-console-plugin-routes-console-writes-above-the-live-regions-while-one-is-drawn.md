@@ -3,6 +3,7 @@ type: adr
 title: ADR-0151 - The patch-console plugin routes console writes above the live regions while one is drawn
 description: An opt-in plugin, patchConsole() at @loomcli/plugins/patch-console, replaces console.log, info, debug, warn, and error for each span ADR-0156's onLiveRegions hook reports, and puts each member back at the span's close. Each write keeps its stream, formats as util.format, and goes through the hook's out to the run's own stdout or stderr, so it lands above the regions and obeys the run's rendering policy. Node's process warnings follow console.error and Node's flags keep working; Bun's are left to Bun. The plugin reads no member of process, so it adds no exception to ADR-0107's ban. A routed write is queued, and ADR-0157 has core write it when the process ends first, so a console.error followed by process.exit prints.
 status: accepted
+binds: typescript
 created: 2026-11-14
 modified: 2026-11-17
 ---
@@ -11,13 +12,13 @@ modified: 2026-11-17
 
 ## Context
 
-[ADR-0091](0091-live-regions-stack-at-the-bottom-of-stderr-and-progress-reaches-invoke-callers-and-mcp-clients-as-typed-events.md) has core write every write through `out` above the open live regions, and leaves a write that does not pass through core where the cursor is. A dependency that calls `console.log`, or a process warning the runtime prints, therefore lands inside a progress line's row while a region is drawn, and the next frame erases it or draws over it. Ink's `patchConsole` and Rich's `redirect_stdout` route such writes by default. Loom cannot route them by default: the console is a global the whole process shares, and under [principle 4](../principles.md#4-defaults-not-handcuffs) core installs no plugin and changes no global. An opt-in plugin is the lane, and [ADR-0156](0156-onliveregions-tells-a-plugin-when-a-runs-live-regions-first-hold-a-frame-and-when-none-does.md)'s `onLiveRegions` hook tells it when a frame is on the stack.
+[ADR-0091](../../../docs/decisions/0091-live-regions-stack-at-the-bottom-of-stderr-and-progress-reaches-invoke-callers-and-mcp-clients-as-typed-events.md) has core write every write through `out` above the open live regions, and leaves a write that does not pass through core where the cursor is. A dependency that calls `console.log`, or a process warning the runtime prints, therefore lands inside a progress line's row while a region is drawn, and the next frame erases it or draws over it. Ink's `patchConsole` and Rich's `redirect_stdout` route such writes by default. Loom cannot route them by default: the console is a global the whole process shares, and under [principle 4](../../../docs/principles.md#4-defaults-not-handcuffs) core installs no plugin and changes no global. An opt-in plugin is the lane, and [ADR-0156](../../../docs/decisions/0156-onliveregions-tells-a-plugin-when-a-runs-live-regions-first-hold-a-frame-and-when-none-does.md)'s `onLiveRegions` hook tells it when a frame is on the stack.
 
 Process warnings reach the terminal differently on the two runtimes, measured on Node 24.22.3 and Bun 1.4.4. Node's warning printer calls the global `console.error` once per warning with its whole text, so a replaced `console.error` receives it, and Node's `--no-warnings`, `--disable-warning`, `--trace-warnings`, and `--redirect-warnings` act inside that printer. Bun's printer writes to stderr without calling the console, and its text and flags are Bun's own, which a replacement printer could not reproduce.
 
-A write through `out` is queued: the call returns before its bytes reach the stream. A routed console write joins that queue, and [ADR-0157](0157-core-writes-every-queued-write-at-the-processs-exit-and-a-shutdowns-end.md) has core write every queued write at the process's `exit` event and at a shutdown's end, so a `console.error(message)` followed by `process.exit(1)`, which prints without the plugin, still prints with it.
+A write through `out` is queued: the call returns before its bytes reach the stream. A routed console write joins that queue, and [ADR-0157](../../../docs/decisions/0157-core-writes-every-queued-write-at-the-processs-exit-and-a-shutdowns-end.md) has core write every queued write at the process's `exit` event and at a shutdown's end, so a `console.error(message)` followed by `process.exit(1)`, which prints without the plugin, still prints with it.
 
-[ADR-0107](0107-a-run-reads-the-process-through-one-process-handle.md) bans the `process` global, three `node:os` calls, and `node:child_process` in `@loomcli/plugins`, and names each exception in the lint configuration. The global `console` is under none of those bans.
+[ADR-0107](../../../docs/decisions/0107-a-run-reads-the-process-through-one-process-handle.md) bans the `process` global, three `node:os` calls, and `node:child_process` in `@loomcli/plugins`, and names each exception in the lint configuration. The global `console` is under none of those bans.
 
 ## Decision
 
@@ -33,7 +34,7 @@ A write through `out` is queued: the call returns before its bytes reach the str
 - **What it puts back.** Each member it replaced holds again what it held at the patch. A member another library replaced meanwhile keeps that library's function, and a function of the plugin's that still runs afterward calls the member it replaced.
 - **One holder per process.** The first run whose span opens holds the console until that span closes, and a span another run opens meanwhile patches nothing. Two copies of `@loomcli/plugins` in one process share the holder.
 
-[Patch-console plugin](../plugins/patch-console.md) carries the contract.
+[Patch-console plugin](../reference/patch-console.md) carries the contract.
 
 ## Considered options
 

@@ -3,6 +3,7 @@ type: adr
 title: ADR-0087 - Help wraps its prose to the destination's columns and keeps its literals whole
 description: On a terminal, the help page wraps its prose at the full columns of its view context with hanging indents, keeps usage forms, left cells, code, and example commands whole, stacks the rows under a heading whose right cells cannot fit, and reflows Details paragraphs at Markdown's soft line breaks. Off a terminal, every page keeps its bytes. This supersedes ADR-0077's clause that help neither wraps nor reads the terminal width.
 status: accepted
+binds: all
 created: 2026-10-18
 modified: 2026-10-27
 ---

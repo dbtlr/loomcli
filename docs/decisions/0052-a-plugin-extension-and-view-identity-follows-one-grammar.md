@@ -3,9 +3,10 @@ type: adr
 title: ADR-0052 - A plugin, extension, and view identity follows one grammar, checked at the declaring call
 description: A plugin, extension, or view identity is an npm package name, scoped or unscoped, followed by zero or more kebab-case subpath segments. plugin(), extension(), and view() check it at the call and raise one shared rule, @loomcli/core/invalid-identity, for a value outside it. A diagnostic rule's identity is this grammar plus a kebab-case rule name, built from the same source in core. The check rejects identities accepted since 0.2.0, so it is a breaking change.
 status: superseded
+binds: mixed
 superseded_by: ADR-0096
 created: 2026-09-30
-modified: 2026-10-22
+modified: 2026-12-05
 ---
 
 # ADR-0052 - A plugin, extension, and view identity follows one grammar, checked at the declaring call
@@ -14,7 +15,7 @@ modified: 2026-10-22
 
 An identity keys what a plugin contributes. Core finds a plugin installed twice by its identity, compares extension descriptors and declared views by identity to find two copies of one package, and names the plugin in every diagnostic. Since [ADR-0051](0051-a-developer-diagnostic-teaches-the-author-what-broke-and-how-to-fix-it.md), an identity also prefixes the rule identities its package declares, such as `@loomcli/plugins/manifest/failure-name-conflict` under the plugin `@loomcli/plugins/manifest`.
 
-[ADR-0013](0013-core-installs-no-plugins-and-composes-first-in-wins.md) made the package name a plugin identity's convention, and [ADR-0020](0020-first-party-plugins-ship-in-one-package-as-subpaths.md) extended it to `<package>/<plugin>` for a package that ships several. Neither made it a rule. `plugin()` accepted any nonempty string, and `extension()` and `view()` accepted any value, so an identity such as `Help` or `audit/owner_name` passed while a rule identity with the same prefix failed `diagnosticRule()`. The rule-identity grammar itself was written twice, once in core and once in `@loomcli/validators` for issue codes.
+[ADR-0013](0013-core-installs-no-plugins-and-composes-first-in-wins.md) made the package name a plugin identity's convention, and [ADR-0020](../../typescript/docs/decisions/0020-first-party-plugins-ship-in-one-package-as-subpaths.md) extended it to `<package>/<plugin>` for a package that ships several. Neither made it a rule. `plugin()` accepted any nonempty string, and `extension()` and `view()` accepted any value, so an identity such as `Help` or `audit/owner_name` passed while a rule identity with the same prefix failed `diagnosticRule()`. The rule-identity grammar itself was written twice, once in core and once in `@loomcli/validators` for issue codes.
 
 ## Decision
 
@@ -47,3 +48,4 @@ Accepted.
 - 2026-10-06: [ADR-0064](0064-a-failure-class-declares-a-failure-code-and-a-plugin-encodes-the-failure-form-by-media-type.md), proposed, renames the manifest's conflict rule `@loomcli/plugins/manifest/failure-code-conflict`, so the example above names it by its earlier identity, `@loomcli/plugins/manifest/failure-name-conflict`. The grammar and the prefix the plugin's identity gives the rule are unchanged. It binds when ADR-0064 is accepted.
 - 2026-10-20: [ADR-0096](0096-the-identity-grammar-is-a-naming-convention.md), proposed, supersedes this record when it is accepted. `plugin()`, `extension()`, and `view()` stop checking an identity against the grammar and the 214-character limit, `@loomcli/core/invalid-identity` goes, and so does the hand-built descriptor clause. The faults for one identity used twice stay, the grammar becomes the plugin contract's naming convention, and the rule-identity grammar, `@loomcli/core/rule-identity`, and `isRuleIdentity` stay. This record binds as written until then, and its status moves to superseded in an ordinary PR before the release cut that accepts that record, because the release-PR guard admits only acceptances, as ADR-0050's supersession did.
 - 2026-10-22: Superseded by [ADR-0096](0096-the-identity-grammar-is-a-naming-convention.md), which binds when accepted in the 0.15.0 release. The grammar becomes the plugin contract's naming convention and `plugin()`, `extension()`, and `view()` stop checking it. The rule-identity grammar and the faults for one identity used twice carry forward.
+- 2026-12-05: **Binding scope.** Superseded by ADR-0096. The shared rule-identity grammar and naming convention carried forward bind every implementation; npm 214-character package-name runtime checks and JS getter guards bound TypeScript alone.

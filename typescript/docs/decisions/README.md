@@ -1,0 +1,40 @@
+---
+description: Index of the decision records that bind the TypeScript implementation alone, with the rule for how each status binds planning, implementation, and review.
+binds: typescript
+---
+
+# Decision records (TypeScript)
+
+Each record here captures a hard-to-reverse decision that binds the TypeScript implementation alone. The repository's shared records under [docs/decisions](../../../docs/decisions/README.md) bind every implementation and rank above these. Records moved here from `docs/decisions/` keep their original ADR numbers so historical links and references stay unambiguous.
+
+## How a status binds the work
+
+| Status | Binding |
+| --- | --- |
+| `accepted` | Load-bearing. Code and plans rely on it, a violation fails acceptance, and its language is locked. Changing it means writing a new record that supersedes it. |
+| `proposed` | Records the agreed shape ahead of the code that will enforce it. A violation re-opens the decision. Details may still move before acceptance. |
+| `superseded` | Kept for history. It names the record that replaced it and no longer binds anything. |
+| `deprecated` | Kept for history. The feature it governed was retired, or the proposal was rejected. |
+
+## Records
+
+| Record | Decision | Status |
+| --- | --- | --- |
+| [ADR-0001](0001-immutable-declarations-with-typed-authoring-order.md) | Commands are immutable values, and the authoring order is a compile-time rule. | superseded |
+| [ADR-0005](0005-validation-delegates-to-standard-schema.md) | Validation delegates to Standard Schema, with context passed through the standard's channel. | accepted |
+| [ADR-0011](0011-bun-first-workflow-with-a-portable-core.md) | Bun-first developer workflow with a portable published core. | accepted |
+| [ADR-0014](0014-acceptance-evidence-runs-against-the-packed-package.md) | Acceptance evidence runs against the packed package through the public API. | superseded |
+| [ADR-0020](0020-first-party-plugins-ship-in-one-package-as-subpaths.md) | First-party plugins ship in one package, `@loomcli/plugins`, as separately installable subpath exports with `<package>/<plugin>` identities. | accepted |
+| [ADR-0024](0024-application-registration-provides-globals-to-standalone-commands.md) | One shallow Application registration supplies global types across modules. | superseded |
+| [ADR-0053](0053-a-declared-default-nests-at-most-ten-levels.md) | No path through a declared default holds more than 10 arrays and plain objects; the declaring call checks it while it takes its copy and raises `@loomcli/core/default-depth`, under an internal constant a later record may raise. | superseded |
+| [ADR-0075](0075-the-release-workflow-runs-a-pinned-published-loom-cli.md) | The release workflow's `plan` and `record` jobs run a published `@loomcli/loom` pinned by a committed lockfile in `.github/release-tool`, installed outside the checkout with scripts disabled, and never install or build the workspace; a change to the release commands takes effect once a release publishes it and the pin moves. | accepted |
+| [ADR-0109](0109-a-test-scripts-keys-on-the-mocks-keyboard-and-measures-and-validates-with-cores-own-functions.md) | `mockProcess`'s `terminal.keys` is a keyboard that hands one scripted entry per raw-mode switch, raises interrupt keys on the mock's own signal source, answers the background query as a terminal that reports no background, and fails the run with a sentence when it runs out; core exports `width`, the measure it renders with, for written text, and `validationOptions`, a default or invocation validation context over a process handle. | accepted |
+| [ADR-0110](0110-a-test-calls-one-author-function-with-a-context-the-testing-package-builds.md) | `@loomcli/testing` exports `actionContext`, `middlewareContext`, `failureHookContext`, `providerContext`, and `viewContext`, each typed from the function's context parameter and returning its core context with no type assertion but the one an unstated style needs; the test states the function's input records whole, and every other member does nothing, gives an inert answer, or throws a sentence telling the test to state it, an unstated style answers every name with its text unchanged, and a built context carries nothing from core. | accepted |
+| [ADR-0135](0135-the-plugins-package-loads-a-costly-built-in-module-on-first-use-through-one-module.md) | One `@loomcli/plugins` module loads a costly Node built-in on first use through `process.getBuiltinModule`, one function per built-in, so a synchronous call defers it; it joins ADR-0107's exceptions to the `process` global ban, and the installed-files module reads `node:crypto` through it, under a test that pins the specifiers it names. | accepted |
+| [ADR-0137](0137-a-published-export-is-public-and-its-tag-says-whether-it-is-an-input-type-or-an-output-type.md) | Every published export is public, and nothing is exported only for tests; each type is an input type, which an author may hand to a Loom function, or an output type, which Loom hands to the author's code, named after GraphQL's; each export carries TSDoc's `@public`, output types and classes the author must not subclass also carry `@sealed`, a type an author plausibly names is exported, a published schema type is a Standard Schema, and API Extractor checks the tags against committed API reports. | accepted |
+| [ADR-0146](0146-the-testing-package-builds-the-environment-hooks-context-and-the-log-and-progress-values-a-hook-reads.md) | `@loomcli/testing` adds `environmentContext`, whose unstated `host` member throws its sentence when read, and `logEvent`, `logDestination`, and `progressEvent`, whose unstated members take fixed, documented defaults, so a test that uses them keeps compiling when a release adds a top-level member to these types. | accepted |
+| [ADR-0147](0147-every-published-export-and-member-carries-a-doc-comment-and-every-value-an-example.md) | Every published export, every member API Extractor reports, and every member of a declaration a public type is written over carries a doc comment with a summary, and every function, class, constant, enum, and namespace an `@example` with a fenced `ts` block; `check:api` checks both and compiles no example. | accepted |
+| [ADR-0149](0149-init-manages-a-hand-written-authoring-skill-whose-version-a-release-cut-carries.md) | `loom init` writes the hand-written authoring skill as managed files at `.agents/skills/loom/` under the piece `skill`, with links into the repository at the running version's tag, and removes an unedited file of its own it no longer renders; a release PR fails unless the skill's `metadata.version` is the release version. | accepted |
+| [ADR-0151](0151-the-patch-console-plugin-routes-console-writes-above-the-live-regions-while-one-is-drawn.md) | The opt-in `patchConsole()` at `@loomcli/plugins/patch-console` replaces `console.log`, `info`, `debug`, `warn`, and `error` for each span `onLiveRegions` reports, writes each through the hook's `out` to the run's own stdout or stderr above the regions under the run's rendering policy, never calls the members it replaced while it holds the console, routes Node's process warnings through `console.error` and leaves Bun's to Bun, and puts the console back at the span's close; it reads no member of `process`. | accepted |
+| [ADR-0194](0194-invoke-types-a-literal-path-and-its-values-from-the-command-paths-the-application-declares.md) | `invoke` types a literal path and its values from the Command paths each Command and the Application carry, through one conditional signature; an array path, a path deeper than four Commands, and a level no type names take the dynamic values, and an alias passes through an array path because a path checked against canonical names rejects it, and an action's `invoke` reads `Register.paths`. | accepted |
+| [ADR-0197](0197-reference-typescript-examples-compile-against-the-packed-libraries.md) | Bare `ts` blocks in the reference compile against the packed libraries. `ts sketch` marks signature listings and illustrations that cannot stand alone. | accepted |

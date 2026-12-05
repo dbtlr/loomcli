@@ -1,5 +1,6 @@
 ---
 description: "The background plugin: the operator's option for the terminal background."
+binds: all
 ---
 
 # Background plugin

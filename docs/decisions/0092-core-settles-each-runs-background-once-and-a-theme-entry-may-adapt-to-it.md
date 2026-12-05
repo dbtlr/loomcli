@@ -3,8 +3,9 @@ type: adr
 title: ADR-0092 - Core settles each run's background once, and a theme entry may adapt to it
 description: A theme entry may be style.adaptive({ dark, light }), which core resolves against the run's background. Core settles that background once per run, right after the color choice and before graph build, from the operator's background choice, the author's rendering.background, a background a host override states, and, only when a theme entry is adaptive or an option carries the background mark, undefined when stdin, stdout, or stderr is not a terminal or color is off, dark when TERM is linux, a query to the terminal of OSC 11 and the color-scheme query behind a DA1 sentinel with one unref'd one-second deadline, then COLORFGBG, then undefined. The background reads as host.terminal.background and as the view context's background, undefined when no source settled it, and an adaptive entry takes its dark side then. The plugin pack adds @loomcli/plugins/background, which declares a background-marked --background, and loomTheme() makes its six colored tokens adaptive with a light palette.
 status: accepted
+binds: mixed
 created: 2026-10-19
-modified: 2026-10-27
+modified: 2026-12-05
 ---
 
 # ADR-0092 - Core settles each run's background once, and a theme entry may adapt to it
@@ -79,3 +80,4 @@ Accepted in 0.14.0.
 - 2026-10-24: [ADR-0107](0107-a-run-reads-the-process-through-one-process-handle.md), proposed, moves a stated background from `host.terminal.background` in a host override to the `background` of a process handle's `terminal`, which still settles the run's background with no query. An interrupt key the query reads raises its signal on the handle's signal source when the handle's stdin is that source's own terminal, in place of the process. Precedence, the query's conditions, and the one-second deadline are unchanged. It binds when that record is accepted.
 - 2026-10-27: [ADR-0106](0106-a-signal-ends-the-process-within-one-bounded-shutdown.md), proposed, narrows the read: the query passes its typeahead to `raiseInterruptKeys`, and once an interrupt key raised its signal it pushes no typeahead back, as a cooked terminal discards the input still unread, so a key typed with Ctrl-Z never reaches the action after `fg`. Every other clause stands.
 - 2026-10-27: [ADR-0114](0114-a-ci-run-is-not-interactive-draws-no-live-region-and-renders-as-the-standard-detectors-do.md), proposed, skips the terminal query under CI, read as ci-info reads `CI`, and settlement continues past it. It binds when that record is accepted.
+- 2026-12-05: **Binding scope.** Shared adaptive theme entries, 8-step background settlement, OSC 11 / `CSI ? 996 n` / DA1 query, 1s deadline, `COLORFGBG`, `--background`, and light palette bind every implementation. Node/Bun stdin `readableFlowing`/`resume`/`pause` mechanics and unref'd timer details bind TypeScript alone.

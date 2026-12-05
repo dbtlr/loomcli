@@ -11,7 +11,7 @@ This procedure prepares a cut. Merging the release PR is the only authorization 
 
 ## Establish the release inputs
 
-Read the repository's [fragment guide](../../../typescript/.changes/README.md), [compiler reference](../../../docs/maintaining/changelog-compiler.md), and [PR guard reference](../../../docs/maintaining/pr-guards.md). Resolve these paths from the repository root if the skill is installed elsewhere.
+Read the repository's [fragment guide](../../../typescript/.changes/README.md), [compiler reference](../../../typescript/docs/maintaining/changelog-compiler.md), and [PR guard reference](../../../docs/maintaining/pr-guards.md). Resolve these paths from the repository root if the skill is installed elsewhere.
 
 1. Resolve the repository root, configured Git remote, and its GitHub repository identity. Use the intended upstream repository for all external checks.
 2. Fetch the current `main` and tags without overwriting conflicting local tags. Record the exact upstream `main` SHA as the cut base.

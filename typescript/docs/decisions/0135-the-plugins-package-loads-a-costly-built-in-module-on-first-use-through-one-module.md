@@ -3,6 +3,7 @@ type: adr
 title: ADR-0135 - The plugins package loads a costly built-in module on first use, through one module
 description: One module in @loomcli/plugins loads a Node built-in module when a caller first needs it, through process.getBuiltinModule, so a synchronous call can defer a built-in that costs launch time. The module exports one function per built-in, each naming its module with a literal specifier, and reads nothing else from the process; a test pins the specifiers it may name. It joins ADR-0107's exceptions to the process global ban, and the installed-files module reads node:crypto through it.
 status: accepted
+binds: typescript
 created: 2026-11-03
 modified: 2026-11-03
 ---
@@ -15,7 +16,7 @@ ADR-0134 lets launch cost be cut by work that changes no contract, including wha
 
 The installed-files module loads at launch whenever a plugin that uses it is installed. The completion, manpage, and mcp plugins import their Commands' implementations statically, and those implementations import the installed-files module. The completion plugin's declaration also reads its shell names from a module that imports it. The self-update plugin's module imports it directly. The service and skills plugins reach it through their Commands' implementations too. The self-update plugin's notice middleware loads on every run, and it imports the installed-files module to write its cache when the cache is stale. The installed-files module's file replacement names its staging file with `randomBytes`. An application that installs self-update therefore loads `node:crypto` on every run, though most runs write no cache and hash no file.
 
-An `import()` defers a module, but it is asynchronous, so the calls that use it would become asynchronous. `process.getBuiltinModule` returns a built-in module synchronously and loads it on the first call. Node provides it from 22.3, and Bun provides it at Loom's minimum version, 1.4.4. [ADR-0107](0107-a-run-reads-the-process-through-one-process-handle.md) bans the `process` global in `@loomcli/plugins`, and the lint rule's configuration names each exception. The same configuration bans the global `require` and `createRequire` from `node:module`, because a `require` loads `node:child_process` around the ban on importing it.
+An `import()` defers a module, but it is asynchronous, so the calls that use it would become asynchronous. `process.getBuiltinModule` returns a built-in module synchronously and loads it on the first call. Node provides it from 22.3, and Bun provides it at Loom's minimum version, 1.4.4. [ADR-0107](../../../docs/decisions/0107-a-run-reads-the-process-through-one-process-handle.md) bans the `process` global in `@loomcli/plugins`, and the lint rule's configuration names each exception. The same configuration bans the global `require` and `createRequire` from `node:module`, because a `require` loads `node:child_process` around the ban on importing it.
 
 ## Decision
 

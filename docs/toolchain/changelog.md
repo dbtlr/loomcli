@@ -1,5 +1,6 @@
 ---
 description: "The package changelog: change fragments and the changelog loom compiles from them."
+binds: mixed
 ---
 
 # The package changelog

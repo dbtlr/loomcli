@@ -1,5 +1,6 @@
 ---
 description: Which names Loom's published libraries promise to authors, how each export's tag says whether it is an input type or an output type, and what a change to each kind breaks.
+binds: typescript
 ---
 
 # Public exports
@@ -58,7 +59,7 @@ Your editor's hover shows each declaration's doc comment, because the packed `.d
 - A declaration a public type is written over, such as `CommandBuilder` under `Command`, carries a comment on each member and overload, so a hover on `.option()` has text. A class's constructor, a `private` or `#private` member, and a setter beside its getter, which shares the getter's comment, do not need one. An interface's call, construct, and index signatures do; `new Application(...)` reads a construct signature's.
 - A field of an object type literal, such as an inline options parameter's, needs no comment, and a type Loom re-exports from another package, such as `StandardSchemaV1`, keeps that package's comments.
 - Every function, class, constant, enum, and namespace carries an `@example` block that holds a fenced `ts` code block. An overloaded function carries it on its first overload. A type may carry one.
-- A comment says what the name is for in the [glossary](../glossary.md)'s terms. Where a page governs it, the comment links that page with `@see` and an absolute URL, such as `https://github.com/dbtlr/loomcli/blob/main/docs/core/public-exports.md`, and does not restate the page's rules.
+- A comment says what the name is for in the [glossary](../../../docs/glossary.md)'s terms. Where a page governs it, the comment links that page with `@see` and an absolute URL, such as `https://github.com/dbtlr/loomcli/blob/main/typescript/docs/reference/public-exports.md`, and does not restate the page's rules.
 - An example imports what it uses from the published specifier, so it also shows where the name lives:
 
 ````ts sketch
@@ -87,7 +88,7 @@ The tag and the position of the changed member decide.
 - A member you read, such as a callback's parameter, breaks when it widens or its string-literal union loses a member. A string-literal union core produces may gain a member, so handle a value you do not know; a union of object variants gaining a variant breaks. A member you supply, such as a callback's return value, breaks when it narrows.
 - A new or changed member on a class you may subclass breaks, because it can collide with your subclass's own.
 
-The [changelog guide](../../typescript/.changes/README.md#explain-a-breaking-change) holds the full table that each release's breaking changes follow.
+The [changelog guide](../../.changes/README.md#explain-a-breaking-change) holds the full table that each release's breaking changes follow.
 
 ## The check
 

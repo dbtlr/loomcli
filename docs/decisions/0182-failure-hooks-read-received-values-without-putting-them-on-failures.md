@@ -3,6 +3,7 @@ type: adr
 title: ADR-0182 - Failure hooks read received values without putting them on failures
 description: Failure hooks read rejected inputs through a context reader while failures remain free of received values.
 status: accepted
+binds: all
 created: 2026-11-18
 modified: 2026-11-21
 ---

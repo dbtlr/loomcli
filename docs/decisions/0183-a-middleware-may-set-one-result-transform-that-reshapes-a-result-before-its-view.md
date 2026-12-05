@@ -3,6 +3,7 @@ type: adr
 title: ADR-0183 - A middleware may set one result transform that reshapes a result before its view
 description: A middleware assigns one result transform per run through transform on its context, last assignment before the dispatch boundary wins; core applies it to a value result once and to each row of a rows result before the selected view renders, as it arrives under a row view or when the collected rows render under a whole view, so views stay pure. The formatter's --fields, a repeatable control option of comma lists, sets one that keeps named top-level keys under the json and jsonl views the formatter appended, and fails with exit 2 under any other view, for a field the output does not hold, and for a value that is not an object. This narrows ADR-0021's and ADR-0023's rule that a view alone decides what a result renders as, and ADR-0023's rule that a run reaches a result's rendering by view name alone.
 status: accepted
+binds: all
 created: 2026-11-18
 modified: 2026-11-24
 ---
@@ -37,7 +38,7 @@ The owner ruled that core gives middleware one per-run transform, applied to the
 
 This narrows ADR-0021 and ADR-0023. ADR-0021's rule that every rendered byte passes through one registry of views stands, because the transform renders no byte; its sense that the view alone decides what a result renders as narrows to the view deciding the bytes of what the transform hands it. ADR-0023's rule that a run reaches a result's rendering through the selected view name gains the one transform beside it, and its rule that a view stays pure and synchronous stands. ADR-0021 and ADR-0023 carry dated entries.
 
-Core exports `ResultTransform`, and `MiddlewareContext` gains `transform`. `@loomcli/testing`'s `middlewareContext` keeps the last transform assigned. Every Command the formatter gives `--format` gains `--fields`, so its help page gains a row and `inspect()` a control option, and a Command or plugin that already declares an option named `fields` meets the hook-collision build error. The glossary gains Result transform. [Middleware](../core/middleware.md), [Results](../core/results.md), [Formatter plugin](../plugins/format.md), and [Testing](../libs/testing.md) carry the contract.
+Core exports `ResultTransform`, and `MiddlewareContext` gains `transform`. `@loomcli/testing`'s `middlewareContext` keeps the last transform assigned. Every Command the formatter gives `--format` gains `--fields`, so its help page gains a row and `inspect()` a control option, and a Command or plugin that already declares an option named `fields` meets the hook-collision build error. The glossary gains Result transform. [Middleware](../core/middleware.md), [Results](../core/results.md), [Formatter plugin](../plugins/format.md), and [Testing](../../typescript/docs/reference/testing.md) carry the contract.
 
 An unknown field or a non-object value is judged after the action has run. A Command with an effect has already acted when `--fields` fails with exit 2; an agent must not retry an effect just because field selection failed. The wrong-view refusal is thrown from the middleware before `next()`, so a help middleware installed later cannot take over that refusal.
 

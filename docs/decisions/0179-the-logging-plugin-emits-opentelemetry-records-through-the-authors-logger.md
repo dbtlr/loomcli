@@ -3,8 +3,9 @@ type: adr
 title: ADR-0179 - The logging plugin emits OpenTelemetry records through the author's logger
 description: An OpenTelemetry destination bridges each log event to the author's structurally typed logger without an SDK dependency, preserving templates, copied fields, and failure facts.
 status: accepted
+binds: mixed
 created: 2026-11-18
-modified: 2026-11-21
+modified: 2026-12-05
 ---
 
 # ADR-0179 - The logging plugin emits OpenTelemetry records through the author's logger
@@ -35,3 +36,4 @@ Accepted in 0.20.0.
 ## Changelog
 
 - 2026-11-18: Proposed with the structural logger destination and record mapping.
+- 2026-12-05: **Binding scope.** Shared OpenTelemetry log-record mapping (`service.*`, `loom.*`, `exception.*`, severities, no SDK dependency) binds every implementation. The structural `OpenTelemetryLogger` matching `@opentelemetry/api-logs` and JavaScript `Date` timestamps bind TypeScript alone.
