@@ -4,7 +4,7 @@ description: Conventions for changes under typescript/, the reference implementa
 
 # Loom CLI for TypeScript
 
-This workspace is the TypeScript implementation of Loom CLI, the reference implementation that [ADR-0217](../docs/decisions/0217-parity-between-looms-implementations-is-the-operators-experience.md) names. The repository's [AGENTS.md](../AGENTS.md) holds the rules that bind every language; this file holds the conventions of this workspace. Paths below are relative to `typescript/`.
+This workspace is the TypeScript implementation of Loom CLI, the reference implementation that [ADR-0217](../docs/decisions/0217-parity-between-looms-implementations-is-the-operators-experience.md) names. The repository's [AGENTS.md](../AGENTS.md) holds the rules that bind every language, [docs/principles.md](../docs/principles.md) holds the shared principles, and [docs/principles.md](docs/principles.md) applies them to TypeScript; this file holds the conventions of this workspace. Paths below are relative to `typescript/`.
 
 ## Running tools
 
