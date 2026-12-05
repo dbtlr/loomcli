@@ -415,7 +415,8 @@ function writeInstaller(run: Run, config: Pick<LoomConfig, 'name' | 'postInstall
 }
 
 /** Where the side-by-side TypeScript install that typescript-eslint needs is described. */
-const eslintPluginGuide = 'https://github.com/dbtlr/loomcli/blob/main/docs/libs/eslint-plugin.md';
+const eslintPluginGuide =
+  'https://github.com/dbtlr/loomcli/blob/main/typescript/docs/reference/eslint-plugin.md';
 
 /**
  * Warns when the linter is ESLint and the package already declares `typescript` as anything but

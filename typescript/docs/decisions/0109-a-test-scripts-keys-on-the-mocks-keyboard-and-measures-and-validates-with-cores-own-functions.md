@@ -3,6 +3,7 @@ type: adr
 title: ADR-0109 - A test scripts keys on the mock's keyboard and measures and validates with core's own functions
 description: mockProcess gains terminal.keys, a keyboard that hands one scripted entry each time a reader switches stdin to raw mode, raises interrupt keys on the mock's own signal source, answers the background query as a terminal that reports no background, and fails the run with a sentence when it runs out. Core exports width, which measures written text with the measure core renders with, and validationOptions, which builds a default or invocation validation context over a process handle so a validator is tested with no Application.
 status: accepted
+binds: typescript
 created: 2026-10-25
 modified: 2026-10-27
 ---
@@ -11,7 +12,7 @@ modified: 2026-10-27
 
 ## Context
 
-[ADR-0107](0107-a-run-reads-the-process-through-one-process-handle.md) gave a test a sealed process handle, `mockProcess`, whose stdin is piped text that is never a terminal. A question therefore cannot be answered in a test's own process: Loom's prompts, draw, and interaction fixtures each hand-write a stdin that accepts raw mode, start the application as a child process, and push keys once stderr shows the question's prompt, which waits on printed text. A run whose stdin is not its signal source's own terminal raises no signal for Ctrl-C, so the 130 path of a question cannot be tested in-process at all.
+[ADR-0107](../../../docs/decisions/0107-a-run-reads-the-process-through-one-process-handle.md) gave a test a sealed process handle, `mockProcess`, whose stdin is piped text that is never a terminal. A question therefore cannot be answered in a test's own process: Loom's prompts, draw, and interaction fixtures each hand-write a stdin that accepts raw mode, start the application as a child process, and push keys once stderr shows the question's prompt, which waits on printed text. A run whose stdin is not its signal source's own terminal raises no signal for Ctrl-C, so the 130 path of a question cannot be tested in-process at all.
 
 A test that checks a render fits the screen reads the bytes the run wrote, and core publishes no measure for them: the view context's `width` reads marked text inside a view. A test that measures with another library can disagree with core over grapheme clusters, wide characters, and emoji.
 
@@ -27,7 +28,7 @@ A validator that reads its validation context, such as `path()` reading the work
 - **`width(text)`.** `@loomcli/core` exports `width`, which counts the columns of written text: it skips every terminal control sequence, emulates no cursor movement, and counts what remains as the view context's `width` does, with the same grapheme widths, tab stops, and widest-line rule. It reads no marked-string frame.
 - **`validationOptions(process, context)`.** `@loomcli/core` exports `validationOptions`, which returns the Standard Schema options a run passes to a validator in the `default` or `invocation` phase, with a host captured from the handle as a run captures it at entry, and `[]`, `[]`, and an empty supplied record for an `invocation` context's omitted `command`, `passthrough`, and `supplied`. `validationContext()` recognizes the context it builds.
 
-The rules are stated in the [testing reference](../libs/testing.md#mockprocess), [Measuring written text](../core/styles.md#measuring-written-text), and [Validation options outside a run](../core/validation.md#validation-options-outside-a-run).
+The rules are stated in the [testing reference](../reference/testing.md#mockprocess), [Measuring written text](../../../docs/core/styles.md#measuring-written-text), and [Validation options outside a run](../../../docs/core/validation.md#validation-options-outside-a-run).
 
 ## Considered options
 
@@ -40,7 +41,7 @@ The rules are stated in the [testing reference](../libs/testing.md#mockprocess),
 
 ## Consequences
 
-Loom's prompts, draw, and interaction fixtures move in-process onto the keyboard, and its validator fixtures onto `validationOptions`, so their hand-written keyboards and fixture applications go. A real terminal, a pseudo-terminal, and a real signal stay what a process test proves, under [ADR-0103](0103-process-acceptance-comes-from-looms-own-pipeline-and-the-packed-consumer.md). The `@loomcli/validators/context-outside-run` explanation names `validationOptions` as the way a test supplies a context. `MockFields` becomes a union type, so code that extends it as an interface changes to an intersection; `MockTerminal` keeps its members, and the keyboard's `keys` belongs to `MockFields`'s keyboard branch. ADR-0107 carries a dated entry.
+Loom's prompts, draw, and interaction fixtures move in-process onto the keyboard, and its validator fixtures onto `validationOptions`, so their hand-written keyboards and fixture applications go. A real terminal, a pseudo-terminal, and a real signal stay what a process test proves, under [ADR-0103](../../../docs/decisions/0103-process-acceptance-comes-from-looms-own-pipeline-and-the-packed-consumer.md). The `@loomcli/validators/context-outside-run` explanation names `validationOptions` as the way a test supplies a context. `MockFields` becomes a union type, so code that extends it as an interface changes to an intersection; `MockTerminal` keeps its members, and the keyboard's `keys` belongs to `MockFields`'s keyboard branch. ADR-0107 carries a dated entry.
 
 ## Status
 

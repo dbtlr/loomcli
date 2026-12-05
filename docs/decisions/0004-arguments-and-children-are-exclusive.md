@@ -3,6 +3,7 @@ type: adr
 title: ADR-0004 - A Command declares arguments or attaches children, never both
 description: A Command with children and no action is a group that routing passes through. Invoking a group, or a Command with neither children nor an action, is an error rather than a fallback.
 status: accepted
+binds: all
 created: 2026-09-07
 modified: 2026-11-15
 ---

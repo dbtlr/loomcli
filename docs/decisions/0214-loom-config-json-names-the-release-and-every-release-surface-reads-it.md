@@ -3,8 +3,9 @@ type: adr
 title: ADR-0214 - loom.config.json names the release, and every release surface reads it
 description: A top-level name key in loom.config.json, a portable name, gives the application's release name. loom build and loom release formula read --name, then the key, then package.json bin; loom init reads the key, then the name it scaffolds with, and renders the installer script's asset through releaseAssetName. The installer keeps the scaffolded name for the installed file, the installation record, and its sentences.
 status: accepted
+binds: mixed
 created: 2026-11-20
-modified: 2026-11-21
+modified: 2026-12-05
 ---
 
 # ADR-0214 - loom.config.json names the release, and every release surface reads it
@@ -56,3 +57,4 @@ Accepted in 0.20.0.
 ## Changelog
 
 - 2026-11-20: Proposed for the installer script's release name (LM-585).
+- 2026-12-05: **Binding scope.** Shared `loom.config.json` top-level `name` key and precedence across `build`, `release formula`, and `init` (`install.sh`) bind every implementation. Falling back to `package.json` `bin` binds TypeScript alone.

@@ -1,5 +1,6 @@
 ---
 description: "The plain plugin: the operator's --plain option, which turns off all redrawing."
+binds: all
 ---
 
 # Plain plugin

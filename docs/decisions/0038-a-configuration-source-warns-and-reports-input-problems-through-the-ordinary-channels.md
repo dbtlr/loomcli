@@ -3,6 +3,7 @@ type: adr
 title: ADR-0038 - A configuration source warns and reports input problems through the ordinary channels
 description: The configuration source's context gains the output channel, the style, and the graph a middleware or an action already reads, and a resolver that throws an `InputError` reports it with code 2 like an action does. This supersedes the ADR-0032 clause that made every throw from a source a plugin fault.
 status: accepted
+binds: all
 created: 2026-09-26
 modified: 2026-09-28
 ---

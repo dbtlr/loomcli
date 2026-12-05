@@ -1,5 +1,6 @@
 ---
 description: Complete core glyph inventory, with the pinned Inquirer main and compatibility forms and Loom semantic aliases.
+binds: all
 ---
 
 # Glyph reference

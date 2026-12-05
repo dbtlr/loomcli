@@ -3,15 +3,16 @@ type: adr
 title: ADR-0156 - onLiveRegions tells a plugin when a run's live regions first hold a frame and when none does
 description: A plugin definition gains a sixth lifecycle hook, onLiveRegions(state, context). Core calls it with 'drawn' at the write that gives a region of the run a frame while none holds one, and with 'closed' at the write after which none does, in stderr's write order, for every live region of the run wherever it was opened. The context carries the run's out with the default destinations. A failure, a cancellation, a shutdown's end, and the run's end all close the span; a run that invoke starts, and a stderr that is not a terminal, never open one. A throw is reported once after the run, as onLog's is.
 status: accepted
+binds: mixed
 created: 2026-11-14
-modified: 2026-11-17
+modified: 2026-12-05
 ---
 
 # ADR-0156 - onLiveRegions tells a plugin when a run's live regions first hold a frame and when none does
 
 ## Context
 
-[ADR-0091](0091-live-regions-stack-at-the-bottom-of-stderr-and-progress-reaches-invoke-callers-and-mcp-clients-as-typed-events.md) has core write every write through `out` above the open live regions, and leaves a write that does not pass through core where the cursor is, inside a frame. A plugin that moves such writes onto `out`, as the patch-console plugin of [ADR-0151](0151-the-patch-console-plugin-routes-console-writes-above-the-live-regions-while-one-is-drawn.md) moves `console.log`, needs to know when a frame is on the stack. No existing seam tells it:
+[ADR-0091](0091-live-regions-stack-at-the-bottom-of-stderr-and-progress-reaches-invoke-callers-and-mcp-clients-as-typed-events.md) has core write every write through `out` above the open live regions, and leaves a write that does not pass through core where the cursor is, inside a frame. A plugin that moves such writes onto `out`, as the patch-console plugin of [ADR-0151](../../typescript/docs/decisions/0151-the-patch-console-plugin-routes-console-writes-above-the-live-regions-while-one-is-drawn.md) moves `console.log`, needs to know when a frame is on the stack. No existing seam tells it:
 
 - A `Region` handle reaches only the code that opened it, so a middleware never sees the action's regions or a question's.
 - A middleware's `out` sees only the regions the middleware opens, and a configuration source draws before any middleware runs.
@@ -32,7 +33,7 @@ The rejected alternative, a plugin that patches for its middleware's whole span 
 - **The context.** It is the same object at every call of one run, so a plugin tells runs apart by it. `out` is a channel of the run with the default destinations on every Command, as a middleware's is, and follows the output contract a middleware's `out` follows, so a write through it lands above the regions and resolves under the run's rendering policy.
 - **It observes.** It returns `undefined` and cannot hold back the write it came with, change a frame, or stop the delivery to a later hook. A hook that throws stays installed, and core reports the run's first throw once, after the outcome and every other report, as it reports an `onLog` hook's first throw; a throw raised after that point, such as one at a shutdown's end, at the process's exit, or at the run's end once stderr failed, is dropped, because no report follows it.
 - **Per run.** Each run calls the hooks for its own regions alone, and core keeps no span across runs.
-- **Tags and comments.** `LiveRegionsHook` is an input type, `@public`, because the author writes the function and hands it to Loom, as `LogHook` is. `LiveRegionsHookContext` is an output type, `@public @sealed`, under [ADR-0137](0137-a-published-export-is-public-and-its-tag-says-whether-it-is-an-input-type-or-an-output-type.md). Each export and member carries a doc comment under [ADR-0147](0147-every-published-export-and-member-carries-a-doc-comment-and-every-value-an-example.md). `PluginDefinition` gains an optional member, which breaks no author's definition.
+- **Tags and comments.** `LiveRegionsHook` is an input type, `@public`, because the author writes the function and hands it to Loom, as `LogHook` is. `LiveRegionsHookContext` is an output type, `@public @sealed`, under [ADR-0137](../../typescript/docs/decisions/0137-a-published-export-is-public-and-its-tag-says-whether-it-is-an-input-type-or-an-output-type.md). Each export and member carries a doc comment under [ADR-0147](../../typescript/docs/decisions/0147-every-published-export-and-member-carries-a-doc-comment-and-every-value-an-example.md). `PluginDefinition` gains an optional member, which breaks no author's definition.
 
 [Observing live regions](../core/lifecycle-hooks.md#observing-live-regions) carries the contract.
 
@@ -43,7 +44,7 @@ The rejected alternative, a plugin that patches for its middleware's whole span 
 - **The points at the `draw` and `end` calls.** Rejected. A write released at the `end` call would reach the terminal before the closing bytes still queued, and the regions' erase counts rows that no longer match the screen.
 - **A hook that returns the function core calls at the close.** Rejected. Every observing hook core calls returns `undefined`, and two calls with a state carry the same two points without a second kind of return.
 - **A context with the run's raw streams, as `onLog`'s destination has.** Rejected. A raw write skips the rendering policy and the regions, which are what the hook's user needs. `out` is the one channel that writes above the regions.
-- **A builder in `@loomcli/testing` for the context.** Not taken now. The context's `out` is the run's own, so a test runs a small Application on `mockProcess`, as the patch-console plugin's tests do. A builder can follow under [ADR-0146](0146-the-testing-package-builds-the-environment-hooks-context-and-the-log-and-progress-values-a-hook-reads.md)'s pattern.
+- **A builder in `@loomcli/testing` for the context.** Not taken now. The context's `out` is the run's own, so a test runs a small Application on `mockProcess`, as the patch-console plugin's tests do. A builder can follow under [ADR-0146](../../typescript/docs/decisions/0146-the-testing-package-builds-the-environment-hooks-context-and-the-log-and-progress-values-a-hook-reads.md)'s pattern.
 
 ## Consequences
 
@@ -57,3 +58,4 @@ Accepted in 0.19.0.
 
 - 2026-11-14: Proposed with the patch-console plugin's contract (LM-390). It adds a sixth lifecycle hook under ADR-0028's rule, which carries a dated entry, and gives ADR-0091's regions two observed points, which that record's dated entry states.
 - 2026-11-16: [ADR-0163](0163-a-semantic-method-takes-a-stream-of-text-and-shows-each-chunk-as-it-arrives.md), proposed, adds two things the span reports beside a region's frame, as the owner ruled on 2026-11-16: a streamed message's unfinished row, and a streamed `print`'s unfinished line on a terminal. The hook reports `'drawn'` at the write that puts the run's first frame, unfinished row, or unfinished line on the screen, and `'closed'` at the write after which none is left, in the write order of the stream that write takes, so a streamed `print`'s line on a terminal stdout opens a span even when stderr is not a terminal. With the patch-console plugin installed, a routed console write then lands above an unfinished row and waits for an unfinished line's end. It binds when that record is accepted.
+- 2026-12-05: **Binding scope.** Shared `onLiveRegions` lifecycle hook contract binds every implementation. TSDoc `@public`/`@sealed` tagging rules and `patch-console` consumer notes bind TypeScript alone.

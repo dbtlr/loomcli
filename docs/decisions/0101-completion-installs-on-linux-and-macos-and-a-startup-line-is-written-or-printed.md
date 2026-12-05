@@ -3,6 +3,7 @@ type: adr
 title: ADR-0101 - Completion installs on Linux and macOS, and a startup line is written or printed
 description: The completion plugin's install, update, and uninstall serve bash, zsh, fish, and pwsh on Linux and macOS, and refuse on Windows, where completion powershell still prints Cobra's script. Windows PowerShell 5.1 as its own shell, the execution-policy check, UTF-16LE startup files, the byte order mark on a created profile, and the win32 variables and folders come out. A startup line is either written and recorded, or printed with nothing recorded, and uninstall removes only a line Loom wrote. Every other provision of ADR-0078 carries forward. It supersedes ADR-0078.
 status: accepted
+binds: all
 created: 2026-10-20
 modified: 2026-11-16
 ---

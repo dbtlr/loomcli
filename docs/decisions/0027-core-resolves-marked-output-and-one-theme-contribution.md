@@ -3,8 +3,9 @@ type: adr
 title: ADR-0027 - Core resolves marked output and one theme contribution
 description: Accept the implemented style seam independently of the proposed named Loom palette, replacing the affected renderer and plugin-slot clauses.
 status: accepted
+binds: mixed
 created: 2026-09-13
-modified: 2026-11-13
+modified: 2026-12-05
 ---
 
 # ADR-0027 - Core resolves marked output and one theme contribution
@@ -49,3 +50,4 @@ The named `loomTheme` palette remains proposed under ADR-0022. The view registry
 - 2026-11-13: [ADR-0148](0148-a-semantic-method-takes-a-view-for-its-message-and-ends-it-with-one-line-break.md), proposed, narrows two clauses. The semantic methods' string-only signatures take an optional `View<string>` after the message, which replaces the lane view and its gutter for that call, and a semantic method ends its message with exactly one line break, appending one only when the view's text does not already end with one.
 
 - 2026-11-16: [ADR-0163](0163-a-semantic-method-takes-a-stream-of-text-and-shows-each-chunk-as-it-arrives.md), proposed, narrows the semantic methods' string-only signatures again: each also takes an async iterable of its message's text, which draws through its lane view, glyph, gutter, and wrapping included, and ends with one line break once the iterable ends. Each chunk is marked text that core resolves as this record states. It binds when that record is accepted.
+- 2026-12-05: **Binding scope.** Shared marked-string resolution, view context, single theme contribution slot, and semantic lane gutters bind every implementation. `@loomcli/plugins/theme` subpath layout, `Register` token propagation, and ADR-0020 lazy-loading packaging exceptions bind TypeScript alone.

@@ -28,7 +28,7 @@ import { assemblyLead } from './messages.js';
  * });
  * ```
  *
- * @see https://github.com/dbtlr/loomcli/blob/main/docs/libs/testing.md#assertassembles
+ * @see https://github.com/dbtlr/loomcli/blob/main/typescript/docs/reference/testing.md#assertassembles
  * @public
  */
 export function assertAssembles(application: Pick<Application, 'check'>): void {

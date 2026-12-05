@@ -1,5 +1,6 @@
 ---
 description: Index of the decision records for Loom CLI for Rust, with the rule for how each status binds planning, implementation, and review.
+binds: rust
 ---
 
 # Decision records

@@ -1,5 +1,6 @@
 ---
 description: "The localization plugin: installs phrasebooks per language, so Loom's sentences render in the operator's language."
+binds: mixed
 ---
 
 # Localization plugin

@@ -1,5 +1,6 @@
 ---
 description: "The completion plugin: shell completion scripts and installing, updating, and removing them."
+binds: mixed
 ---
 
 # Completion plugin

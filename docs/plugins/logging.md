@@ -1,5 +1,6 @@
 ---
 description: "The logging plugin: Destinations with independent levels, file rotation, console records, and OpenTelemetry export."
+binds: mixed
 ---
 
 # Logging plugin

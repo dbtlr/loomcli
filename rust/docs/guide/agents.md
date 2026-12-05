@@ -1,5 +1,6 @@
 ---
 description: The agent-first features of a Loom application end to end. The manifest, formats and failure encoding, non-interactive runs, MCP serving and registration, skills, and completion, with output captured from the examples.
+binds: rust
 ---
 
 # Agents

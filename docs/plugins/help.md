@@ -1,5 +1,6 @@
 ---
 description: "The help plugin: the --help option, the helpPage view and its variants, help extensions, ordered sections, accepted values, the restyle, paging a long page, and the opt-in help Command."
+binds: mixed
 ---
 
 # Help plugin
@@ -368,7 +369,7 @@ A help page longer than the screen scrolls its masthead and usage out of sight. 
 - **The exit.** Help ignores every exit code of the pager but the two that mean it could not start, below, and the run exits 0, as every help takeover does, unless the run is cancelled while the pager is open. An operator who quits before the pager has read the whole page closes its input early. That input is the child's, not the run's stdout, so the closed pipe is neither an error nor the [closed reader](../core/signals.md#the-run-signal) that ends a run with 141.
 - **A pager that cannot start.** When `host.spawn` reports the shell `unstarted`, or the shell exits 127 or 126 because it could not run the command, help prints the page through `out.render` as if paging were off, and the run exits 0. A line the shell wrote about the command, such as `sh: 1: most: not found`, stays on stderr ahead of the page.
 - **Only the help page.** Paging covers the help page, compact and extended, and nothing else: the version line, a failure, a result, and every other plugin's output print as before. A paged page holds the bytes help prints unpaged, and only where they go changes.
-- **Testing.** The pager starts through `host.spawn`, so a test of a paged page under [`mockProcess`](../libs/testing.md#mockprocess), with a terminal stdout that reports `rows` and a `TERM`, scripts `/bin/sh` in `programs`, and the script receives `-c`, `exec ` followed by the `PAGER` text, and the page as its input. A test that leaves `/bin/sh` unscripted meets the mock's sentence for a program it has no script for.
+- **Testing.** The pager starts through `host.spawn`, so a test of a paged page under [`mockProcess`](../../typescript/docs/reference/testing.md#mockprocess), with a terminal stdout that reports `rows` and a `TERM`, scripts `/bin/sh` in `programs`, and the script receives `-c`, `exec ` followed by the `PAGER` text, and the page as its input. A test that leaves `/bin/sh` unscripted meets the mock's sentence for a program it has no script for.
 - **Names.** `help`, `HelpOptions`, and `HelpSettings`, the type of its settings, are exported from `@loomcli/plugins/help`.
 
 ## The help Command

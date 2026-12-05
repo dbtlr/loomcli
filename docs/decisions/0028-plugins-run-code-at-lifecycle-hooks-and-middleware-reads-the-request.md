@@ -3,8 +3,9 @@ type: adr
 title: ADR-0028 - Plugins run code at lifecycle hooks, and middleware reads the request
 description: A plugin definition carries lifecycle hooks named on<Event> that core calls at named points, beginning with onCommandAttach at graph build. Local parsing and validation run ahead of the middleware chain with the fault held until the dispatch boundary, so a middleware reads the request and selects a result's view by name. The formatter is the proof.
 status: accepted
+binds: mixed
 created: 2026-09-15
-modified: 2026-11-19
+modified: 2026-12-05
 ---
 
 # ADR-0028 - Plugins run code at lifecycle hooks, and middleware reads the request
@@ -72,3 +73,4 @@ Accepted. The formatter increment proves it: both example applications install `
 - 2026-11-18: [ADR-0185](0185-jsonlrows-streams-json-lines-beside-the-whole-jsonl-view.md) supersedes the JSONL part of the formatter clause, the rejection of separate factories insofar as it defers streaming JSONL under rows, and the acceptance clause that `jsonkit paths --format jsonl` waits for collection. The hook declares `jsonlRows()` under `jsonl` for rows results and `jsonl()` for value results, leaving existing views alone. `json()` and an explicitly declared `jsonl()` remain whole views. A mid-run failure preserves written rows; when the failure encoder writes the failure, no incomplete-result line prints. It binds when that record is accepted.
 - 2026-11-19: [ADR-0191](0191-an-application-keeps-its-built-graph-for-each-build-and-reuses-it-within-one-process.md), proposed, narrows the consequence that an installed plugin with a hook pays one call per Command on every invocation: an Application reuses its built graph for each build within one process, so a hook costs one call per Command per graph build, and a launch, whose one run builds the graph, pays it once. It binds when that record is accepted.
 - 2026-11-19: [ADR-0192](0192-core-holds-an-unknown-command-for-the-chain-and-a-plugin-runs-an-external-command-from-path.md), proposed, narrows the context this record gives a middleware. Beside `request`, which stays `null` under every held fault, the context gains `unknownCommand`, the unknown word and the words after it on a run that holds an unknown command, `invokedBy`, and `exitCode`, the code a takeover ends the run with. It answers one more part of the open question about request facts. It binds when that record is accepted.
+- 2026-12-05: **Binding scope.** Shared lifecycle hooks, held-fault pipeline, middleware request, view selection, and `--format` operator contract bind every implementation. TypeScript's type-erased `AttachedCommand` hook surface and `Register` interaction bind TypeScript alone.

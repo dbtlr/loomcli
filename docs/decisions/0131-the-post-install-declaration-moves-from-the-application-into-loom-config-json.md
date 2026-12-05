@@ -3,6 +3,7 @@ type: adr
 title: ADR-0131 - The post-install declaration moves from the Application into loom.config.json
 description: postInstall leaves core's ApplicationOptions and the built graph and becomes a top-level key of loom.config.json with the same message and command. loom init's install piece reads it from the file and no longer loads the application module. No check that the words route survives, in core, in the assembly check, or in init, and @loomcli/core/post-install-unrouted retires. The installer script's behavior is unchanged. A breaking change for every author who declares postInstall. It supersedes ADR-0113's core option, its development check, and init's read of the module.
 status: accepted
+binds: all
 created: 2026-10-31
 modified: 2026-11-15
 ---
@@ -29,7 +30,7 @@ modified: 2026-11-15
 
 ## Consequences
 
-This is a breaking change for every author who declares `postInstall`, Mimir among them: `new Application(name, { postInstall })` no longer compiles. The migration moves the same value into `loom.config.json` and re-runs `loom init --only install`, which renders the same script. [Application declarations](../core/application.md), [Graph inspection](../core/graph-inspection.md), [Installation record](../core/installation-record.md), [loom init](../toolchain/init.md), [The installer script](../toolchain/install.md), [@loomcli/testing](../libs/testing.md), and the [glossary](../glossary.md) carry the contract.
+This is a breaking change for every author who declares `postInstall`, Mimir among them: `new Application(name, { postInstall })` no longer compiles. The migration moves the same value into `loom.config.json` and re-runs `loom init --only install`, which renders the same script. [Application declarations](../core/application.md), [Graph inspection](../core/graph-inspection.md), [Installation record](../core/installation-record.md), [loom init](../toolchain/init.md), [The installer script](../toolchain/install.md), [@loomcli/testing](../../typescript/docs/reference/testing.md), and the [glossary](../glossary.md) carry the contract.
 
 ## Status
 

@@ -1,5 +1,6 @@
 ---
 description: "The installer script, the Homebrew formula, and the release shape both read."
+binds: mixed
 ---
 
 # The installer script

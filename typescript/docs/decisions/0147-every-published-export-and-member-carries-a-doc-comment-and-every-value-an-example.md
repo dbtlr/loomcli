@@ -3,6 +3,7 @@ type: adr
 title: ADR-0147 - Every published export and member carries a doc comment, and every value an example
 description: Every export of a published library, every member API Extractor reports, and every member of a declaration a public type is written over carries a doc comment with a summary. Every function, class, constant, enum, and namespace also carries an @example block that holds a fenced ts code block. check:api enforces both; it does not compile examples. A comment states the export's use in the glossary's terms and links its governing page rather than restating that page's rules, which review enforces. It supersedes ADR-0137's exception for the missing-comment rule.
 status: accepted
+binds: typescript
 created: 2026-11-13
 modified: 2026-11-17
 ---
@@ -25,7 +26,7 @@ A link in a hover resolves only as an absolute URL: a relative `docs/` path in a
 - **A re-exported external type follows its own package.** The names a package's policy lists in `externalExports`, such as `StandardSchemaV1`, carry their own package's comments, and neither rule applies to them.
 - **Every value carries an example.** A function, class, variable, enum, or namespace an entry point exports carries an `@example` block whose content holds a fenced code block tagged `ts`. For an overloaded function, the first overload carries it, and each other overload carries a comment that counts. A type may carry an example and need not: its use shows at the value that takes or returns it.
 - **The check reads examples and does not compile them.** `check:api` parses the comment above each exported value's first declaration with TSDoc, configured from the repository's `tsdoc.json` as API Extractor's parser is, and fails a value without the block. It does not type-check or run the code.
-- **Review judges what a comment says.** A comment states what the export or member is for in the [glossary](../glossary.md)'s terms. Where a page in `docs/` governs it, the comment links that page with `@see` and an absolute `https://github.com/dbtlr/loomcli/blob/main/docs/...` URL, and does not restate that page's rules. An example is a complete module: it imports what it uses from the published specifier, such as `@loomcli/plugins/help`, so the hover also shows where the name lives. No check reads these rules.
+- **Review judges what a comment says.** A comment states what the export or member is for in the [glossary](../../../docs/glossary.md)'s terms. Where a page in `docs/` governs it, the comment links that page with `@see` and an absolute `https://github.com/dbtlr/loomcli/blob/main/docs/...` URL, and does not restate that page's rules. An example is a complete module: it imports what it uses from the published specifier, such as `@loomcli/plugins/help`, so the hover also shows where the name lives. No check reads these rules.
 - **Every rule applies to every published entry point.** No list exempts a declaration path from the comment or the example rule. While the libraries were documented one pass at a time, a `pendingDocumentation` list in `scripts/api-surface.mjs` named the declaration paths whose comments a later pass would write; the last pass emptied it and removed it from the check.
 
 ## Considered options
@@ -41,7 +42,7 @@ A link in a hover resolves only as an absolute URL: a relative `docs/` path in a
 - An export, member, or value added to a published library arrives with its comment and, for a value, its example, or `check:api` fails.
 - A hover on a field of an object type literal can show nothing; the rule reaches it only when the type is written as an interface.
 - A docs page renamed or moved leaves its `@see` links in comments pointing at the old path until review finds them.
-- The [public exports](../core/public-exports.md) page states the rules for maintainers.
+- The [public exports](../reference/public-exports.md) page states the rules for maintainers.
 
 ## Status
 

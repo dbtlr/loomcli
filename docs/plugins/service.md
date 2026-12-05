@@ -1,5 +1,6 @@
 ---
 description: "The service plugin: running an application as a user service."
+binds: all
 ---
 
 # Service plugin

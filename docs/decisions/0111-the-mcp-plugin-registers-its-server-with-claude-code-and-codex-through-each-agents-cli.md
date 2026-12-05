@@ -3,8 +3,9 @@ type: adr
 title: ADR-0111 - The MCP plugin registers its server with Claude Code and Codex through each agent's CLI
 description: The mcp Command keeps serving when routing selects no child and gains install, uninstall, and config. install registers the application's name and the command line host.program then mcp with Claude Code and Codex at user scope, through each agent's own registration CLI started with host.spawn, and never edits an agent's file. It records each registration in one record file per agent; it replaces a recorded registration, refuses a same-named one it did not record unless --force, and uninstall removes recorded registrations alone. Any build registers, and a build that is not distributed says the registration runs this checkout. config prints the mcpServers object for agents with no registration CLI. install and uninstall refuse on Windows.
 status: accepted
+binds: mixed
 created: 2026-10-26
-modified: 2026-10-27
+modified: 2026-12-05
 ---
 
 # ADR-0111 - The MCP plugin registers its server with Claude Code and Codex through each agent's CLI
@@ -53,3 +54,7 @@ An application that serves MCP can register at install time through a setup Comm
 ## Status
 
 Accepted in 0.16.0.
+
+## Changelog
+
+- 2026-12-05: **Binding scope.** Shared `mcp install`, `uninstall`, and `config` behavior through Claude Code and Codex CLIs binds every implementation. The `source`-build note about script-runtime flags (`--import tsx`) binds TypeScript alone.

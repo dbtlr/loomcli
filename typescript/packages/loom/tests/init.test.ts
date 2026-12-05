@@ -1154,7 +1154,7 @@ test('an ESLint scaffold in a package that pins its own typescript keeps that ke
 
 /** The warning init prints for ESLint over a plain `typescript` key. */
 const plainTypescriptWarning = (range: string) =>
-  `warning: package.json declares typescript as ${range}, and typescript-eslint supports TypeScript below 6.1, so eslint . fails on TypeScript 7. Set typescript to npm:@typescript/typescript6@${toolRanges['@typescript/typescript6']} and add @typescript/native as npm:typescript@${range}, which keeps tsc on your compiler. See https://github.com/dbtlr/loomcli/blob/main/docs/libs/eslint-plugin.md.\n`;
+  `warning: package.json declares typescript as ${range}, and typescript-eslint supports TypeScript below 6.1, so eslint . fails on TypeScript 7. Set typescript to npm:@typescript/typescript6@${toolRanges['@typescript/typescript6']} and add @typescript/native as npm:typescript@${range}, which keeps tsc on your compiler. See https://github.com/dbtlr/loomcli/blob/main/typescript/docs/reference/eslint-plugin.md.\n`;
 
 test('ESLint over a plain typescript key draws one warning that names the alias and the guide', async () => {
   const root = ownPackage({ 'package.json': ownTypedManifest });

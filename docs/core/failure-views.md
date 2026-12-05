@@ -1,5 +1,6 @@
 ---
 description: "How a failure renders: failure views, the failure view context, and failure encoders."
+binds: mixed
 ---
 
 # Failure views and encoders

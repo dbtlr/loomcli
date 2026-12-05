@@ -1,5 +1,6 @@
 ---
 description: "How an operator's -v and -q settle the run's verbosity right after graph build, which messages it shows, and which log events it shows as log lines."
+binds: mixed
 ---
 
 # Verbosity

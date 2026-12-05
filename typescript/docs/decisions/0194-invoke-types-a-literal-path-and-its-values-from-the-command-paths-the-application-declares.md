@@ -3,6 +3,7 @@ type: adr
 title: ADR-0194 - invoke types a literal path and its values from the Command paths the Application declares
 description: Each Command and the Application carry their Command paths at the type level, the value each declared argument and option takes keyed by canonical name at each level, and invoke reads them through one conditional signature. A literal path the paths declare types its values against that Command, every global option included, and a mistyped name in the path is rejected at that element; an array path, a path deeper than four Commands, and a level no type names take the dynamic InvocationValues. Where a literal path is checked against canonical names, an alias in it is a compile error; a caller passes an alias path as readonly string[] so routing resolves it at run time. An action's invoke reads the paths the completed Application registers under Register.paths. It supersedes in part ADR-0059's clause that the values are loosely typed and invoke does not type its path.
 status: accepted
+binds: typescript
 created: 2026-11-19
 modified: 2026-11-21
 ---
@@ -11,7 +12,7 @@ modified: 2026-11-21
 
 ## Context
 
-[ADR-0059](0059-a-command-runs-by-name-through-invoke.md) typed `invoke`'s values loosely and left its path untyped: `invoke(['gte'], { options: { flie: 'x' } })` compiles and fails at run time with an `UnknownCommandError` or an `UnknownOptionError`. Principle 7 puts a mistake a type can express in the type. A `Command` value held its arguments, options, and globals at the type level, but not its name or its children, so nothing could say which paths an Application declares or what each Command's values take. The contract settled on 2026-11-18: new type parameters on Command and Application collect a path-keyed map of each declared Command's argument and option types; a literal path the Application declares types its values against that Command, every global option included; a plain `readonly string[]` keeps the dynamic form for MCP and graph-driven callers; canonical names only; a depth cap of four; and an editor-latency gate on textstat and a 50-Command fixture. The owner confirmed two further rulings on 2026-11-19: typed paths ship as a breaking change with a migration, because existing calls that name an undeclared input or an option an attach hook adds no longer compile (LM-q78); and an action's `invoke` reads the registered paths only if hover with paths registered stays within the +20% gate, and otherwise stays dynamic (LM-q79).
+[ADR-0059](../../../docs/decisions/0059-a-command-runs-by-name-through-invoke.md) typed `invoke`'s values loosely and left its path untyped: `invoke(['gte'], { options: { flie: 'x' } })` compiles and fails at run time with an `UnknownCommandError` or an `UnknownOptionError`. Principle 7 puts a mistake a type can express in the type. A `Command` value held its arguments, options, and globals at the type level, but not its name or its children, so nothing could say which paths an Application declares or what each Command's values take. The contract settled on 2026-11-18: new type parameters on Command and Application collect a path-keyed map of each declared Command's argument and option types; a literal path the Application declares types its values against that Command, every global option included; a plain `readonly string[]` keeps the dynamic form for MCP and graph-driven callers; canonical names only; a depth cap of four; and an editor-latency gate on textstat and a 50-Command fixture. The owner confirmed two further rulings on 2026-11-19: typed paths ship as a breaking change with a migration, because existing calls that name an undeclared input or an option an attach hook adds no longer compile (LM-q78); and an action's `invoke` reads the registered paths only if hover with paths registered stays within the +20% gate, and otherwise stays dynamic (LM-q79).
 
 ## Decision
 
@@ -36,8 +37,8 @@ modified: 2026-11-21
 - A call that passes a literal path with values typed as `InvocationValues`, or with a name the routed Command does not declare, no longer compiles; it passes its path as a `readonly string[]`.
 - Hover and completion at a typed `invoke` call resolve the completed Application's type, as at a typed `app.invoke` call; elsewhere in an action, registration costs nothing measurable.
 - A call that names an option a plugin's attach hook adds, such as `format: 'json'`, on a literal path no longer compiles; it passes `view`, or its path as a `readonly string[]`.
-- [ADR-0059](0059-a-command-runs-by-name-through-invoke.md)'s **Values mirror the action context**, which types the values loosely and leaves the path untyped, is superseded in part: the dynamic form keeps those values, and a literal path types them. ADR-0059 carries a dated entry.
-- The reference amends with it: [Typed paths](../core/invocation.md#typed-paths), [Modular authoring](../core/commands.md#modular-authoring), and the glossary's **Application registration** and **Command paths**.
+- [ADR-0059](../../../docs/decisions/0059-a-command-runs-by-name-through-invoke.md)'s **Values mirror the action context**, which types the values loosely and leaves the path untyped, is superseded in part: the dynamic form keeps those values, and a literal path types them. ADR-0059 carries a dated entry.
+- The reference amends with it: [Typed paths](../../../docs/core/invocation.md#typed-paths), [Modular authoring](../../../docs/core/commands.md#modular-authoring), and the glossary's **Application registration** and **Command paths**.
 
 ## Status
 

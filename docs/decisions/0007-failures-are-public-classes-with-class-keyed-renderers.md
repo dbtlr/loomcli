@@ -3,8 +3,9 @@ type: adr
 title: ADR-0007 - Failures are public classes with typed facts, rendered by class-keyed renderers registered on the Application
 description: Every failure run() reports is an instance of a public class carrying the facts its sentence interpolates and its exit code. Renderers are registered per class on the constructor, resolved along the prototype chain. A working renderer cannot change the exit code, and a broken one is an internal failure that never escapes.
 status: accepted
+binds: mixed
 created: 2026-09-07
-modified: 2026-11-19
+modified: 2026-12-05
 ---
 
 # ADR-0007 - Failures are public classes with typed facts, rendered by class-keyed renderers registered on the Application
@@ -46,3 +47,4 @@ An application registers renderers through the constructor's `failures` option a
 - 2026-09-30: [ADR-0050](0050-a-packet-built-into-the-application-says-whether-it-is-in-development.md) is accepted, so the entry above binds with ADR-0051.
 - 2026-10-21: [ADR-0104](0104-a-closed-reader-on-stdout-ends-the-run-with-141.md), proposed, narrows the broken-destination rule. A write to `run()`'s own stdout that fails with `EPIPE`, because its reader closed the pipe, is no broken destination: it ends the run with 141 and no report. A closed reader on stderr and every other failed write keep the fallback report and exit 1. It binds when that record is accepted.
 - 2026-11-19: [ADR-0200](0200-loom-says-its-own-sentences-in-the-operators-language-through-phrasebooks-the-localization-plugin-installs.md), proposed, narrows the rule that core's default text runs no application code: the default text renders a failure's phrase through the run's phrasebooks, the author's code, while the plain fallback path renders English and runs none. A phrasebook entry that throws where a failure's text renders is a broken failure view. It binds when ADR-0200 is accepted.
+- 2026-12-05: **Binding scope.** Shared failure taxonomy, exit-code immutability, and broken-view fallback bind every implementation. JavaScript class-hierarchy / prototype-chain renderer lookup and array-literal type-parameter mechanics bind TypeScript alone.

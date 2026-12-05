@@ -3,8 +3,9 @@ type: adr
 title: ADR-0215 - A caller abandons a spawned child so the process can exit without it
 description: The spawn contract's Child gains abandon(), which tells core the caller has stopped waiting for a child. It sends no signal. It unreferences the child, stops forwarding and capturing its output while still draining the output pipes, and closes the pipe into its stdin, so the host process can exit while the child runs. exited settles at once with a new ChildExit kind, abandoned, that carries the output captured until then; a child whose exit the runtime has already reported while a descendant holds its pipes settles as exited with its code. abandon() does nothing once exited has settled, kill and the spawn's signal still act until the child's own exit, and a mock's scripted child settles the same way. Adding the kind breaks an exhaustive switch on kind, code that reads code after ruling out unstarted or error after ruling out exited, and a hand-built process handle, whose children must implement abandon(). It extends ADR-0107's Child programs clause.
 status: accepted
+binds: mixed
 created: 2026-11-20
-modified: 2026-11-21
+modified: 2026-12-05
 ---
 
 # ADR-0215 - A caller abandons a spawned child so the process can exit without it
@@ -71,3 +72,4 @@ Accepted in 0.20.0.
 - 2026-11-20: Proposed with `Child.abandon()` (LM-588). It extends ADR-0107's **Child programs** clause with a third member of `Child` and a third kind of `ChildExit`.
 - 2026-11-20: Revised after the contract review (LM-588). Release follows each connection: output pipes are unpiped and drained while the host runs, the stdin pipe is unpiped and closed, with Bun's queued input named as its limit, and directly inherited descriptors stay the child's. A child that has exited while a descendant holds its pipes settles as `exited` with its code. Signalling after `abandon()` follows the child's own exit, not the settling of `exited`, and an abort sends `SIGTERM`. The Consequences state that output pipes close when the host exits, and the migration names every break.
 - 2026-11-20: Revised after the delta review (LM-588). A child settles as `exited` only when the runtime has reported its exit by the call. An output pipe is every pipe the real handle creates, `inherit` on a handle's own supplied streams included. Bun's limit is input the runtime has queued, with no fixed size. Draining frees the child from backpressure only while the host services the pipe, and a closed pipe ends a child whose `SIGPIPE` has its default disposition. The documents list names the output and prompts references' examples, and an abort, like `kill`, still signals the child.
+- 2026-12-05: **Binding scope.** Shared `Child.abandon()` pipe/process release semantics, `ChildExit` `abandoned` kind, post-abandon signalling, and mock behavior bind every implementation. Bun `node:child_process` queued-stdin-input limits and Node `Writable` unref details bind TypeScript alone.

@@ -4,7 +4,7 @@ description: Pull request rules and examples for fix, feature, and breaking libr
 
 # Change fragments
 
-This directory holds the pending entries for the root [changelog](../CHANGELOG.md). Run `pnpm loom changelog check` to validate the pending fragments. The [compiler reference](../../docs/maintaining/changelog-compiler.md) describes the synchronized release cut and its dry run. The [PR guard reference](../../docs/maintaining/pr-guards.md) describes automated fragment admission and version checks.
+This directory holds the pending entries for the root [changelog](../CHANGELOG.md). Run `pnpm loom changelog check` to validate the pending fragments. The [compiler reference](../docs/maintaining/changelog-compiler.md) describes the synchronized release cut and its dry run. The [PR guard reference](../../docs/maintaining/pr-guards.md) describes automated fragment admission and version checks.
 
 ## Choose a fragment or a skip label
 
@@ -41,7 +41,7 @@ Write links relative to the workspace directory, which holds `CHANGELOG.md`, whe
 
 A change is breaking when code an application author already wrote must change or now fails, when the application's requirements rise, or when a new rule rejects a value that an earlier release accepted. Mark it with the filename prefix even when the change fixes a bug.
 
-Judge a change to an export by its tag on the changed name's line in the API report diff, and by the position of the changed member, as the [public exports](../../docs/core/public-exports.md) page states. A library whose exports carry no tags yet has no report line to read, so judge a change to it by the position of the changed member alone. An interface or a type alias takes the type rows below; a class takes the class rows, and its constructor takes the function row. A diff in an entry's `.listed.md` companion file is a change to the public type written over that declaration, such as `Command` for `CommandBuilder`, and is judged as a change to that type.
+Judge a change to an export by its tag on the changed name's line in the API report diff, and by the position of the changed member, as the [public exports](../docs/reference/public-exports.md) page states. A library whose exports carry no tags yet has no report line to read, so judge a change to it by the position of the changed member alone. An interface or a type alias takes the type rows below; a class takes the class rows, and its constructor takes the function row. A diff in an entry's `.listed.md` companion file is a change to the public type written over that declaration, such as `Command` for `CommandBuilder`, and is judged as a change to that type.
 
 - `@public @sealed` on a type marks an output type: Loom hands its values to the author's code as a parameter, a context member, or a result, `@loomcli/testing`'s builders included, and the author reads it, such as `Command` or `Plugin`.
 - `@public` on a type without `@sealed` marks an input type: the author may hand its values to a Loom function, so the author may have created them, such as `CommandOptions`, `PluginDefinition`, a view, a validator, a translator, `ProcessHandle`, or a testing builder's input. A type that goes both ways is an input type, unless only a Loom function can create its values: a `Plugin` or a `Command` the author hands back stays an output type, while plain data the author could write, such as the context slice `validateLinkedValue` takes, is an input type wherever a Loom function takes it. A graph node counts as made only by Loom.

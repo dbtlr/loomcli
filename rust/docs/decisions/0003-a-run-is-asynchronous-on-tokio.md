@@ -3,6 +3,7 @@ type: adr
 title: ADR-0003 - A run is asynchronous on tokio, and an action is an async closure
 description: Actions, middleware, provider openers, and environment hooks are async. Core depends on tokio for signals, child programs, timers, and cancellation. Application::main builds a runtime for an author who has none.
 status: accepted
+binds: rust
 created: 2026-11-12
 modified: 2026-12-02
 ---

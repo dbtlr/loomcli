@@ -3,6 +3,7 @@ type: adr
 title: ADR-0140 - The help plugin attaches a help Command on opt-in
 description: With help({ command: true }), the help plugin attaches a visible plugin Command, help, whose optional variadic argument names a Command path. Its action resolves the words child by child from the root, aliases and hidden Commands included, and prints that Command's extended help page, paged under the same setting as --help. A word that names no child is the ordinary unknown-command failure. With no settings, or command false, help attaches nothing.
 status: accepted
+binds: all
 created: 2026-11-09
 modified: 2026-11-17
 ---

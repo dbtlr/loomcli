@@ -3,6 +3,7 @@ type: adr
 title: ADR-0079 - The manpage plugin writes a roff page per Command and installs the set in the home folder
 description: The manpage plugin contributes manpage generate, install, update, and uninstall. It writes one section-1 roff page for the root and each Command that is neither hidden nor under a hidden Command, named like git's pages, from the graph and the help and configuration values each Command carries, with no date and no host fact, so a graph gives the same bytes everywhere. Details render from help's Markdown parser in roff's own way, filled by man. generate writes the set to a folder for a packager and records nothing; install writes it to ~/.local/share/man/man1, which man finds when ~/.local/bin is on PATH, through the installation record under ADR-0071 as written, and advises on MANPATH when man will not find it. refreshManpages refreshes after a self-update.
 status: accepted
+binds: all
 created: 2026-10-13
 modified: 2026-11-16
 ---
@@ -49,7 +50,7 @@ The contract and its acceptance are in [Man pages](../plugins/manpage.md).
 
 ## Consequences
 
-`@loomcli/plugins/manpage` imports the declarations modules of help and the configuration plugin, which [ADR-0031](0031-a-plugin-supplies-facts-to-another-plugins-projection-through-a-collecting-extension.md) allows a projection that knows its suppliers. The pack's Markdown parser gains a second renderer and stays internal. The Windows refusal is unverified under [ADR-0011](0011-bun-first-workflow-with-a-portable-core.md), because no CI runner has Windows. A page installed by an earlier version stays until `update` runs, unless self-update refreshes it.
+`@loomcli/plugins/manpage` imports the declarations modules of help and the configuration plugin, which [ADR-0031](0031-a-plugin-supplies-facts-to-another-plugins-projection-through-a-collecting-extension.md) allows a projection that knows its suppliers. The pack's Markdown parser gains a second renderer and stays internal. The Windows refusal is unverified under [ADR-0011](../../typescript/docs/decisions/0011-bun-first-workflow-with-a-portable-core.md), because no CI runner has Windows. A page installed by an earlier version stays until `update` runs, unless self-update refreshes it.
 
 ## Status
 

@@ -3,6 +3,7 @@ type: adr
 title: ADR-0089 - An operator's --color or --no-color settles the run's color right after host capture
 description: Core gains the color mark, color true on one Boolean global option, and reads the operator's color choice from argv right after host capture and before graph build, the last spelling of the marked option before the first bare --. A positive spelling sets the run's color policy field to always and a negative one to never, over NO_COLOR, FORCE_COLOR, and the declared rendering policy, while modifiers, hyperlinks, and terminal controls keep their own policy. The marked option binds no variable and no configuration key, takes no short alias, and still parses as an ordinary option. The plugin pack adds @loomcli/plugins/color, which declares a marked --[no-]color.
 status: accepted
+binds: all
 created: 2026-10-19
 modified: 2026-10-24
 ---

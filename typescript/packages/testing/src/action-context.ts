@@ -58,7 +58,7 @@ type ActionValues<
  * await getValue(context);
  * ```
  *
- * @see https://github.com/dbtlr/loomcli/blob/main/docs/libs/testing.md#actioncontext
+ * @see https://github.com/dbtlr/loomcli/blob/main/typescript/docs/reference/testing.md#actioncontext
  * @public
  */
 function actionContext<

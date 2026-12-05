@@ -38,7 +38,7 @@ type ProviderValues<Globals, Provided> = Pick<
  * const session = await open(context);
  * ```
  *
- * @see https://github.com/dbtlr/loomcli/blob/main/docs/libs/testing.md#providercontext
+ * @see https://github.com/dbtlr/loomcli/blob/main/typescript/docs/reference/testing.md#providercontext
  * @public
  */
 function providerContext<Globals, Provided>(

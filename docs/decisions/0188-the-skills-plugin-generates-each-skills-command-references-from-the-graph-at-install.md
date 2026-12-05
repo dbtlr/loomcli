@@ -3,8 +3,9 @@ type: adr
 title: ADR-0188 - The skills plugin generates each skill's command references from the graph at install
 description: A skill selects Commands by their paths from the root, and the skills plugin generates one Markdown command reference for each selected Command an operator can find, plus an index that also lists the global options, under the skill's references/commands/ folder, from the graph of the binary that installs it. A skillCommand extension in a declarations-only module adds skill guidance to a Command's file. A skills-folder skill selects through a list entry without files, which the settings type accepts only beside a folder. The file reuses help's usage forms and cells, shows a Command's visible aliases and no option alias, escapes the text it shows, inserts the author's Markdown as written, and depends on nothing but the graph. Two public functions serve tools outside an install, commandReferences for the renderer and skillFolders for a declared skill's whole file set, which finds the declaration through a weak map from graph to declaration that every copy of the package shares, narrowing ADR-0060.
 status: accepted
+binds: mixed
 created: 2026-11-18
-modified: 2026-11-21
+modified: 2026-12-05
 ---
 
 # ADR-0188 - The skills plugin generates each skill's command references from the graph at install
@@ -79,3 +80,4 @@ Accepted in 0.20.0.
 - 2026-11-18: A command reference and its index entry now say that a Command needs a terminal, with the line help and the man page print, so an agent that reads a skill learns it before it runs the Command. ADR-0181 added that fact to the graph after this record was drafted.
 - 2026-11-19: [ADR-0191](0191-an-application-keeps-its-built-graph-for-each-build-and-reuses-it-within-one-process.md), proposed, narrows the consequence that the hook makes the graph frozen on every run: it makes every graph build render the frozen graph, and an Application keeps its built graph for each build within one process, so the first successful graph build of each build is kept. `check()` builds separately, and a faulting build keeps nothing, so the next call builds again. It binds when that record is accepted.
 - 2026-11-22: The entry the hook records gains `reportsLoaders: true`, and its reader takes an optional third parameter, `report`, which it calls with `{ skill, loader: 'started' }` before each skill's loader and `{ skill, loader: 'finished' }` once that loader's files are judged. Each loader's answer is now judged before the next loader is called. Both additions read unchanged in an earlier copy, so the entry stays format 1. This narrows the rule that a change to the entry's shape raises its format to a change an earlier copy could not read. The `loom` bin reads the map itself to pass `report`, and `skillFolders` passes none.
+- 2026-12-05: **Binding scope.** Shared generated skill command references, CommonMark format/escaping, owned paths, and build faults bind every implementation. The `globalThis` `Symbol.for('@loomcli/plugins/skills/graphs')` + `WeakMap` cross-package-copy registry and subpath export bind TypeScript alone.

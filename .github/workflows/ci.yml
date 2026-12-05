@@ -74,6 +74,7 @@ jobs:
               conformance/*) conformance=true; rust=true ;;
               rust/*) rust=true ;;
               docs/*) typescript_docs=true ;;
+              typescript/docs/*) typescript_docs=true ;;
               typescript/*/*) typescript_code=true ;;
               typescript/*.md) typescript_docs=true ;;
               typescript/*) typescript_code=true ;;

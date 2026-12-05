@@ -3,8 +3,9 @@ type: adr
 title: ADR-0196 - An application passes the TOML and YAML readers it reads, and the configuration plugin reads JSON alone without them
 description: The configuration plugin reads JSON itself and reads TOML and YAML only through the reader values an application passes in a new formats setting, toml from @loomcli/plugins/config/toml and yaml from @loomcli/plugins/config/yaml. The plugin's own modules import neither reader, so an application bundles only the parsers it passes. With no formats an application reads JSON alone, a file pattern that names toml, yaml, or yml without its reader throws at configuration(), * names the extensions of the readers passed and then json and jsonc, and --config naming a TOML or YAML file the application does not read fails with a sentence that names the file's format and the formats it reads. The loom bin passes no readers. This supersedes ADR-0054's clause that the extension chooses the parser among every format the plugin reads, and narrows its parsers and file-pattern clauses and ADR-0130's --config clause.
 status: accepted
+binds: mixed
 created: 2026-11-19
-modified: 2026-11-21
+modified: 2026-12-05
 ---
 
 # ADR-0196 - An application passes the TOML and YAML readers it reads, and the configuration plugin reads JSON alone without them
@@ -51,3 +52,4 @@ Accepted in 0.20.0.
 ## Changelog
 
 - 2026-11-19: Proposed with the reader subpaths (LM-552).
+- 2026-12-05: **Binding scope.** Shared JSON-only config default, `*` expansion over enabled formats, `--config`/env refusal sentences, and `file-format` fault bind every implementation. `@loomcli/plugins/config/{toml,yaml}` npm subpath exports, `unique symbol` branding, dynamic imports of `smol-toml`/`yaml`, and `bun build --splitting` notes bind TypeScript alone.

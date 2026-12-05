@@ -3,8 +3,9 @@ type: adr
 title: ADR-0093 - A value that bypasses the types gets no rule
 description: A declaration fault still throws at the call, the attach, or the build, whichever first holds the data proving it, as ADR-0034 settled. A runtime check exists only for a fault a type cannot express. A value that bypasses the types, from JavaScript or through any, and a construction built to break the code get no rule, and the platform's own error reports them. The hostile-value machinery goes as a class, and the checks a projection, the parser, a standard, or Loom's own writer needs stay. It supersedes ADR-0034.
 status: accepted
+binds: mixed
 created: 2026-10-20
-modified: 2026-11-19
+modified: 2026-12-05
 ---
 
 # ADR-0093 - A value that bypasses the types gets no rule
@@ -68,3 +69,4 @@ Accepted in 0.15.0.
 - 2026-11-15: [ADR-0159](0159-passthrough-is-a-mode-a-command-declares-and-required-arguments-may-follow-a-variadic.md), proposed, narrows two provisions. The ADR-0034 fault this record incorporates for a variadic argument that is not last becomes `@loomcli/core/argument-after-variadic`: only a `required: true` scalar argument that is not a content argument may follow a variadic argument. The order `optional-argument-last` keeps, with ADR-0136's addendum, holds for the arguments up to and including the variadic, because the arguments after it fill from the end of the line, so `mv [src...] <dest>` is valid (LM-382). It binds when that record is accepted.
 - 2026-11-15: [ADR-0160](0160-a-command-with-an-action-may-declare-arguments-and-hold-children-and-an-exact-child-name-routes-first.md), proposed, turns the ADR-0034 fault this record incorporates for arguments beside children, raised at the call, into the fault for arguments on a group, `@loomcli/core/command-without-action`, raised at attach and, for the root, at build, as for stdin or the passthrough mode on a group. The rule `@loomcli/core/arguments-beside-children` is retired. It binds when that record is accepted.
 - 2026-11-19: [ADR-0212](0212-self-update-verifies-a-github-artifact-attestation-when-the-author-opts-in.md), proposed, names an exception to **A check needs a reason a type cannot carry** for the self-update plugin's `attestation` setting. `AttestationSetting` is branded with an unexported unique symbol, so TypeScript rejects a hand-written value at the call, and `selfUpdate()` still throws `@loomcli/plugins/self-update/attestation-setting` for a value `attestation()` did not make, from JavaScript or through `any`. No platform error would follow such a value: a plugin that read it as unset would switch the attestation check off in silence. Every other clause stands. It binds when that record is accepted.
+- 2026-12-05: **Binding scope.** Shared declaration-fault timing (carried from ADR-0034), `optional-argument-last`, repeated-declaration dedup, and retained projection/parser checks bind every implementation. TypeScript/JavaScript `any` type-bypass rules, removal of JS Proxy/getter/prototype-cap machinery, `checkPluginSettings`, and Bun 64 MiB buffer cap bind TypeScript alone.

@@ -3,6 +3,7 @@ type: adr
 title: ADR-0136 - A multiple string option or a string argument may be required only when input is not interactive, and a question may link an argument
 description: Conditional requiredness, required non-interactive, widens from a local string option that takes one value to every local string option, multiple included, and to a string argument, scalar or variadic. With interaction off the input is required exactly as required true is; with interaction on an omission is absence, undefined for a scalar and an empty list for a collected input. Such an argument never follows an optional one and a required argument never follows it, it prints as required in help usage, and inspect() publishes requiredWhen on the argument node. A text, secret, or select question may link a scalar string argument with argument, never beside option, under the same resolution as a linked option, and missingInputError names an argument as { argument }. This narrows ADR-0082's conditional requiredness and link clauses, ADR-0036's structural at-least-one rule, and ADR-0093's single branch of optional-argument-last.
 status: accepted
+binds: all
 created: 2026-11-03
 modified: 2026-11-17
 ---

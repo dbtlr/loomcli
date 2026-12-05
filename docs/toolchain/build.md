@@ -1,5 +1,6 @@
 ---
 description: "loom build: one package directory, the build that bundles an application, and the npm launcher and platform packages."
+binds: mixed
 ---
 
 # Build reference

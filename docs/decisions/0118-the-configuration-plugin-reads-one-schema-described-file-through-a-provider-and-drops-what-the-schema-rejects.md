@@ -3,8 +3,9 @@ type: adr
 title: ADR-0118 - The configuration plugin reads one schema-described file through a provider and drops what the schema rejects
 description: configuration({ schema, file, short, env, directory, notice }) replaces config() and returns { plugin, values }. The schema is one required Standard Schema for the whole file whose input accepts an empty file. The plugin drops the value at each issue's path and validates again until the file passes, names each drop at -v, and ignores unknown keys. values is a provider read as provided.config. An option links to a key with configInput beside env, takes the file's value once the file passes, and a link the schema cannot hold is a build fault where the schema publishes its shape. A linked option resolves a relative path against the file's directory, and provided.config keeps paths as written. A lint rule advises against a strict schema.
 status: accepted
+binds: mixed
 created: 2026-10-28
-modified: 2026-11-02
+modified: 2026-12-05
 ---
 
 # ADR-0118 - The configuration plugin reads one schema-described file through a provider and drops what the schema rejects
@@ -53,7 +54,7 @@ The owner's rulings on LM-269 set the shape:
 
 ## Consequences
 
-`configuration()` replaces `config()`, the schema is required, and a wrong value in the file no longer fails the run, so the implementation carries breaking fragments with the migration: an application calls `configuration({ schema })` with a schema for its file, installs `plugin`, and keeps every `configInput` link. textstat migrates in the implementation, and Heimdall's three applications replace `readConfigSection` through a seed on its board. The bet is the drop loop over an opaque Standard Schema and the empty-file type check; the contract's probes against zod, valibot, and ArkType ground both. A schema that implements `StandardJSONSchemaV1` and an application with a linked option convert the schema once per graph build for the link check. LM-377 publishes the file's JSON Schema, LM-379 reads JSONC, and LM-367 shows bindings in help, each after this record's implementation. [Configuration plugin](../plugins/config.md) and [ESLint plugin reference](../libs/eslint-plugin.md) carry the contract.
+`configuration()` replaces `config()`, the schema is required, and a wrong value in the file no longer fails the run, so the implementation carries breaking fragments with the migration: an application calls `configuration({ schema })` with a schema for its file, installs `plugin`, and keeps every `configInput` link. textstat migrates in the implementation, and Heimdall's three applications replace `readConfigSection` through a seed on its board. The bet is the drop loop over an opaque Standard Schema and the empty-file type check; the contract's probes against zod, valibot, and ArkType ground both. A schema that implements `StandardJSONSchemaV1` and an application with a linked option convert the schema once per graph build for the link check. LM-377 publishes the file's JSON Schema, LM-379 reads JSONC, and LM-367 shows bindings in help, each after this record's implementation. [Configuration plugin](../plugins/config.md) and [ESLint plugin reference](../../typescript/docs/reference/eslint-plugin.md) carry the contract.
 
 ## Status
 
@@ -68,3 +69,4 @@ Accepted in 0.17.0.
 - 2026-11-15: A dropped-value line, in `-v` output and in a strict failure, names an array item by its position in the file as read, in every round, where it named the position in the file as the round began (LM-528). The clauses above stand for what the drop rule removes and in which round; only the index a line prints changes, and a file whose drops happen in one round prints as before.
 
 - 2026-11-17: [ADR-0174](0174-v-shows-the-log-through-message-templates-and-out-keeps-what-the-operator-is-told.md) replaces this record's `out.debug` lines with `log.debug` events that core shows at `-v`. It binds when ADR-0174 is accepted.
+- 2026-12-05: **Binding scope.** Shared schema-described configuration files, drop-and-revalidate behavior, `-v` drop reporting, unknown-key ignoring, and provider exposure bind every implementation. Standard Schema (`~standard.validate`, `StandardJSONSchemaV1`), TypeScript's empty-file compile check, and `@loomcli/eslint-plugin`'s `strict-configuration-schema` rule bind TypeScript alone.

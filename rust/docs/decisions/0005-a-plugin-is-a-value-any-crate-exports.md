@@ -3,6 +3,7 @@ type: adr
 title: ADR-0005 - A plugin is a value any crate exports, and the first-party pack is one crate with a feature each
 description: A plugin is a value built through loomcli-core's public plugin builder and returned by a factory function. Any crate that depends on loomcli-core can export one. The first-party plugins ship in loomcli-plugins, one module and one Cargo feature per plugin.
 status: accepted
+binds: rust
 created: 2026-11-12
 modified: 2026-11-12
 ---

@@ -1,5 +1,6 @@
 ---
 description: "The help page: its blocks and layout, the Markdown subset details renders, and how the page wraps to the destination's columns."
+binds: all
 ---
 
 # The help page

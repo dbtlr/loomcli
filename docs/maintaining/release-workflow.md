@@ -1,5 +1,6 @@
 ---
 description: Trigger, jobs, commands, recovery modes, and repository settings for the workflow that publishes a release and records its tag and GitHub Release.
+binds: mixed
 ---
 
 # Release workflow
@@ -43,7 +44,7 @@ The packed consumer runs in CI under Node and Bun, each selected by `LOOM_TEST_R
 
 ## Release tool
 
-The `plan` and `record` jobs run the published `@loomcli/loom` that `.github/release-tool` pins. [ADR-0075](../decisions/0075-the-release-workflow-runs-a-pinned-published-loom-cli.md) records the design.
+The `plan` and `record` jobs run the published `@loomcli/loom` that `.github/release-tool` pins. [ADR-0075](../../typescript/docs/decisions/0075-the-release-workflow-runs-a-pinned-published-loom-cli.md) records the design.
 
 ### Until the next release
 

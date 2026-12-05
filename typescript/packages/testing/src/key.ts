@@ -48,7 +48,7 @@ const letterOffset = 0;
  * });
  * ```
  *
- * @see https://github.com/dbtlr/loomcli/blob/main/docs/libs/testing.md#the-key-table
+ * @see https://github.com/dbtlr/loomcli/blob/main/typescript/docs/reference/testing.md#the-key-table
  * @public
  */
 const key = Object.freeze({

@@ -1,5 +1,6 @@
 ---
 description: How to write a third-party Loom plugin crate from scratch. Identity, options, middleware and activation, Commands, hooks, extensions ordinary and collecting, views and overrides, and failure hints, with the explain and doctor example crates as worked cases.
+binds: rust
 ---
 
 # Writing a plugin

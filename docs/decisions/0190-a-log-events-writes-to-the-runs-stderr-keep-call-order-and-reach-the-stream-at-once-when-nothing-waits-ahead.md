@@ -3,8 +3,9 @@ type: adr
 title: ADR-0190 - A log event's writes to the run's stderr keep call order and reach the stream at once when nothing waits ahead
 description: What an onLog hook writes to the run's stderr joins the run's stderr order on a terminal and off one, and so does core's log line at -v. Each such write reaches the stream in the call when nothing waits ahead of it, and waits behind the earlier writes otherwise. Once an end has written the run's queue, each goes straight to the stream after whatever was queued since, so a shutdown handler's record prints. A record that waited behind earlier writes is lost to an abort with them, which narrows ADR-0070's crash survival for the console destination. It supersedes ADR-0157's onLog clause.
 status: accepted
+binds: mixed
 created: 2026-11-19
-modified: 2026-11-21
+modified: 2026-12-05
 ---
 
 # ADR-0190 - A log event's writes to the run's stderr keep call order and reach the stream at once when nothing waits ahead
@@ -48,3 +49,4 @@ Accepted in 0.20.0.
 ## Changelog
 
 - 2026-11-19: Proposed with the fix to the console destination's call order off a terminal (LM-544). It supersedes ADR-0157's clause that carries an `onLog` hook's stderr only on a terminal, and narrows ADR-0070's crash survival for the console destination to records with nothing pending ahead of them. ADR-0157 and ADR-0070 carry dated entries.
+- 2026-12-05: **Binding scope.** Shared stderr ordering, immediate write when idle, and post-shutdown log writes bind every implementation. JavaScript microtask-queue mechanics, Node `process` `exit`/`abort()`, and pending Promise notes bind TypeScript alone.

@@ -1,10 +1,16 @@
 ---
-description: The map of Loom's documentation. Who each part is for and where to start.
+description: The map of Loom's shared documentation and per-language documentation roots. Who each part is for and where to start.
+binds: all
 ---
 
 # Loom documentation
 
-Loom is a toolkit for TypeScript command-line applications: the author ships the application, and Loom ships the typed lanes it is built from. These pages are organized by what you are doing, and each directory opens with a router that lists its pages and when to open each one.
+Loom is a toolkit for command-line applications implemented natively in several programming languages, held to one operator experience under [ADR-0217](decisions/0217-parity-between-looms-implementations-is-the-operators-experience.md). The author ships the application, and Loom ships the typed lanes it is built from.
+
+This root `docs/` tree holds the shared principles, glossary, decision records, and behavioral contracts that bind every implementation (each page's `binds:` frontmatter states whether it is purely shared (`all`) or carries TypeScript reference signatures and limits (`mixed`) beside the shared contract). Documentation that binds one language alone lives under that language's root:
+
+- [TypeScript documentation](../typescript/docs/README.md): principles in TypeScript, modular authoring, `@loomcli/testing`, `@loomcli/eslint-plugin`, `patch-console`, public exports, TypeScript-only ADRs, and workspace maintenance.
+- [Rust documentation](../rust/README.md): [principles in Rust](../rust/docs/principles.md), [core API design](../rust/docs/design/core-api.md), [author guides](../rust/docs/guide/application.md), [deviations](../rust/docs/deviations.md), and [Rust decision records](../rust/docs/decisions/README.md).
 
 ## Start here
 
@@ -18,13 +24,12 @@ New to Loom? Read the [jsonkit example](../typescript/examples/jsonkit/README.md
 
 ## Building an application
 
-- [Core reference](core/README.md) is the contract of `@loomcli/core`: declaring an application, running it, output, failures, the plugin contract, providers, and the facts a shipped application reads. One page per concept. Its [diagnostics reference](core/diagnostics.md) lists every Developer Diagnostic rule by identity, with why it exists.
-- [First-party plugins](plugins/README.md) document each plugin in `@loomcli/plugins`, such as help, completion, configuration, and MCP, plus the pack views.
-- [Libraries](libs/README.md) document the packages an application uses beside core:
-  - [Validators](libs/validators.md): the `@loomcli/validators` catalog of Standard Schema validators.
-  - [Prompts](libs/prompts.md): asking the operator questions and showing progress with `@loomcli/prompts`.
-  - [Testing](libs/testing.md): the assembly check, `mockProcess`, and the context builders from `@loomcli/testing`.
-  - [ESLint plugin](libs/eslint-plugin.md): the lint rules that guide an author in the editor and in CI.
+- [Core reference](core/README.md) is the behavioral contract of Loom's core: declaring an application, running it, output, failures, the plugin contract, providers, and the facts a shipped application reads. One page per concept. Its [diagnostics reference](core/diagnostics.md) lists every Developer Diagnostic rule by identity, with why it exists.
+- [First-party plugins](plugins/README.md) document each first-party plugin, such as help, completion, configuration, and MCP, plus the pack views.
+- [Libraries](libs/README.md) document the companion libraries an application uses beside core:
+  - [Validators](libs/validators.md): the validator catalog and input grammars.
+  - [Prompts](libs/prompts.md): asking the operator questions and showing progress.
+  - TypeScript-specific libraries live under [TypeScript documentation](../typescript/docs/README.md): [Testing](../typescript/docs/reference/testing.md) (`@loomcli/testing`) and [ESLint plugin](../typescript/docs/reference/eslint-plugin.md) (`@loomcli/eslint-plugin`).
 
 ## Shipping an application
 
@@ -34,9 +39,8 @@ New to Loom? Read the [jsonkit example](../typescript/examples/jsonkit/README.md
 
 The [maintaining router](maintaining/README.md) lists the pages for maintainers of this repository. Application authors do not need them.
 
-- [Core source modules](maintaining/core-modules.md): where each concept lives in `@loomcli/core`'s source.
-- [Release workflow](maintaining/release-workflow.md): how a merged release PR publishes the packages.
-- [PR guards](maintaining/pr-guards.md): the checks a release PR passes before it merges.
-- [Changelog compiler](maintaining/changelog-compiler.md): the synchronized release cut and its dry run.
-- [Marked-string wire contract](maintaining/style-wire.md): the internal wire form of marked strings.
+- [Release workflow](maintaining/release-workflow.md): repository branch settings and how a merged release PR publishes packages.
+- [PR guards](maintaining/pr-guards.md): the checks a PR passes before it merges.
+- [Marked-string wire contract](maintaining/style-wire.md): the internal wire form of marked strings shared by implementations.
 - [Glyph reference](maintaining/glyphs.md): the generated glyph catalog.
+- TypeScript workspace maintenance lives under [TypeScript documentation](../typescript/docs/README.md): [Core source modules](../typescript/docs/maintaining/core-modules.md) and [Changelog compiler](../typescript/docs/maintaining/changelog-compiler.md).

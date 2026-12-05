@@ -3,8 +3,9 @@ type: adr
 title: ADR-0193 - Invoke takes a per-call time zone, and MCP reads it from request metadata
 description: InvokeOptions gains an optional timeZone for one invocation and its nested invocations. The MCP plugin reads io.github.dbtlr.loomcli/timeZone from each tools/call request's params._meta on every transport and passes it to invoke. No other host fact is settable per call.
 status: accepted
+binds: mixed
 created: 2026-11-19
-modified: 2026-11-21
+modified: 2026-12-05
 ---
 
 # ADR-0193 - Invoke takes a per-call time zone, and MCP reads it from request metadata
@@ -55,3 +56,4 @@ Accepted in 0.20.0.
 - 2026-11-19: Proposed with the per-call time-zone contract (LM-551).
 - 2026-11-19: Revised after review. Declared defaults and implied values validate again when their validation zone differs from the call's effective zone. The invalid-option sentence repeats no received value, and the failure reference defines the empty-problems exception. One public `resolveTimeZone` check returns the resolved name and refuses resolved offsets, including Unicode-minus input; validator pins keep their existing rule. The adapter's option list includes `onProgress`.
 - 2026-11-19: Implemented. The shared resolver lives with host facts and the real process handle uses it with its existing `UTC` fallback. An explicit nested zone reads the parent's zone for the declared-value reuse comparison; an omitted zone keeps lazy capture.
+- 2026-12-05: **Binding scope.** Shared per-call `invoke` `timeZone`, nested inheritance/revalidation, and MCP `_meta["io.github.dbtlr.loomcli/timeZone"]` bind every implementation. `Intl.DateTimeFormat` resolution details, `dateTime()` `isKnownZone` notes, and ADR-0093 bypass notes bind TypeScript alone.

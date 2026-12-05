@@ -1,5 +1,6 @@
 ---
 description: The first-party plugins of loomcli-plugins, grouped by what they serve. What each adds for an operator and for an agent, the feature that compiles it, and its settings.
+binds: rust
 ---
 
 # The first-party plugins

@@ -1,5 +1,6 @@
 ---
 description: "The manifest plugin: the --manifest option, the JSON document it prints for the routed Command, and the manifestCommand extension that supplies details, examples, and declared failures."
+binds: all
 ---
 
 # Manifest plugin

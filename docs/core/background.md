@@ -1,5 +1,6 @@
 ---
 description: "How core settles the run's terminal background once, from the operator's choice through the terminal's own answer, and how an adaptive theme entry resolves to it."
+binds: mixed
 ---
 
 # Background

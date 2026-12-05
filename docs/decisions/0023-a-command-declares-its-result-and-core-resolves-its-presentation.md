@@ -3,8 +3,9 @@ type: adr
 title: ADR-0023 - A Command declares its result as named views, stdout belongs to the result, and machine presentations are views a formatter plugin declares
 description: A Command declares one value or a sequence of rows with a stated type and a record of named views, its action emits once through out.results, and stdout belongs to the result. Views are whole or row by row, json and jsonl are views a formatter plugin declares, and no schema or cardinality is part of the declaration.
 status: accepted
+binds: mixed
 created: 2026-09-11
-modified: 2026-11-18
+modified: 2026-12-05
 ---
 
 # ADR-0023 - A Command declares its result as named views, stdout belongs to the result, and machine presentations are views a formatter plugin declares
@@ -66,3 +67,4 @@ Accepted. The results implementation proves it through the example applications:
 - 2026-10-20: [ADR-0097](0097-one-ordinary-failure-path-where-an-authors-catch-is-final.md), proposed, keeps the rule that a second `out.results` call is a `ResultError`, and ends the rule that it turns a would-be 0 into 1: the call rejects, and an action that catches the rejection decides the outcome. A sequence that stops early still writes the `incompleteResult` line, a row source that throws after the action returned without awaiting it still fails the run, and an action that returns without calling `out.results` still fails with `ResultError`. [ADR-0093](0093-a-value-that-bypasses-the-types-gets-no-rule.md), proposed, removes the `ResultError` kinds for a call the types reject, from a Command with no result and from a middleware, and the named defect for a result that is not iterable. Both bind when those records are accepted.
 - 2026-11-18: [ADR-0183](0183-a-middleware-may-set-one-result-transform-that-reshapes-a-result-before-its-view.md), proposed, narrows this record: a middleware may set one result transform, which core applies to a value result once and to each row of a rows result as it arrives, before the selected view renders. The view still decides every byte of what it receives and stays pure; the formatter's `--fields` sets a transform that keeps named top-level keys under json and jsonl. It binds when that record is accepted.
 - 2026-11-18: [ADR-0185](0185-jsonlrows-streams-json-lines-beside-the-whole-jsonl-view.md) supersedes the JSONL part of the 2026-09-15 entry: the formatter hook declares the row view `jsonlRows()` under `jsonl` for rows results and the whole view `jsonl()` for value results, leaving existing views alone. Separate factories preserve the exclusive `View` and `RowView` shapes and their different map inputs, since a factory has no result unit to derive from. `json()` and an explicitly declared `jsonl()` remain whole views. It binds when that record is accepted.
+- 2026-12-05: **Binding scope.** Shared declared value/rows results, stdout ownership, row vs whole views, `incompleteResult`, and formatter `json`/`jsonl` views bind every implementation. TypeScript's authoring state-machine types, `exactOptionalPropertyTypes` markers, and `@loomcli/plugins/{format,table,records}` subpaths bind TypeScript alone.

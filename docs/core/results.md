@@ -1,5 +1,6 @@
 ---
 description: "The results lane: how a Command declares a result and its named views, row views, media types, emitting the result, and a sequence that stops early."
+binds: mixed
 ---
 
 # Results

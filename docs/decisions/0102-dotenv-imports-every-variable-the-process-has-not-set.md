@@ -3,8 +3,9 @@ type: adr
 title: ADR-0102 - Dotenv imports every variable the process has not set
 description: The dotenv plugin imports every variable its .env file defines that the process has not set, as the dotenv package, Node's --env-file, and Bun do, and an allow list or a deny list narrows the import. The bounded onEnvironment hook, core's ownership of merging and process writes, the file format, and the warning and recovery rules carry forward. It supersedes ADR-0084.
 status: accepted
+binds: mixed
 created: 2026-10-20
-modified: 2026-11-16
+modified: 2026-12-05
 ---
 
 # ADR-0102 - Dotenv imports every variable the process has not set
@@ -54,3 +55,4 @@ Accepted in 0.15.0.
 - 2026-10-24: [ADR-0107](0107-a-run-reads-the-process-through-one-process-handle.md), proposed, carries the process copy through the run's process handle: an argv `run()` passes each addition to the handle's `publishEnv`, which a handle `processHandle` builds supplies only when given neither `env` nor `cwd`, and which writes `process.env` skipping every variable the process already defines. A mock supplies none. `app.invoke()` still writes nothing. It binds when that record is accepted.
 - 2026-10-30: [ADR-0125](0125-dotenv-layers-mode-and-local-files-in-buns-order-expands-references-and-ends-an-unquoted-value-at-any-hash.md), proposed, supersedes the clause that the plugin reads only `.env`, with no mode sibling or layered file: it reads `.env`, `.env.<mode>`, `.env.local`, and `.env.<mode>.local`, the more specific file winning, with the mode from `NODE_ENV`, no mode file when `NODE_ENV` is unset or empty, and no `.env.local` under the test mode. It narrows the file format carried forward from ADR-0084: unquoted and double-quoted values expand `$NAME`, `${NAME}`, and `${NAME:-default}`, with a `\$` escape, while single quotes stay literal, and an unquoted value ends at any `#`. Each warning names the file it read. The settings, the warning boundaries, the hook, and core's merge and process writes stand. It binds when that record is accepted.
 - 2026-11-16: [ADR-0165](0165-first-party-plugins-say-what-they-did-at-v-and-record-each-change-they-make-as-a-log-event.md), proposed, gives the hook's `out` `debug` and `trace` beside `warn`. At `-v` the plugin writes `Imported 3 variables from .env.local.` for each file that supplies a name, and at `-vv` one line for each name it passes over with the reason, `Skipped API_TOKEN from .env: already set.`, never a value. It binds when that record is accepted.
+- 2026-12-05: **Binding scope.** Shared `dotenv` import-all default, allow/deny lists, and bounded `onEnvironment` preparation bind every implementation. ADR-0093 JS return-check removal, TypeScript union exclusion of `only`+`except`, and `process.env` mutation bind TypeScript alone.

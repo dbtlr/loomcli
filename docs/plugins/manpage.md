@@ -1,5 +1,6 @@
 ---
 description: "The man pages plugin: the page set, the page, roff text, and writing the pages."
+binds: all
 ---
 
 # Man pages plugin

@@ -3,8 +3,9 @@ type: adr
 title: ADR-0063 - The MCP plugin serves opted-in Commands as tools
 description: '@loomcli/plugins/mcp installs a plugin Command, app mcp, whose action serves every Command that carries an mcpCommand value as one MCP tool over stdio, each call run through invoke. Tool names flatten the path, annotations are hints the author owns and Loom never infers, and the protocol is written in a private workspace package pinned to revision 2026-07-28 and compiled into the plugin pack.'
 status: accepted
+binds: mixed
 created: 2026-10-05
-modified: 2026-11-19
+modified: 2026-12-05
 ---
 
 # ADR-0063 - The MCP plugin serves opted-in Commands as tools
@@ -68,3 +69,4 @@ Accepted in 0.9.0.
 - 2026-11-18: [ADR-0181](0181-a-command-may-declare-that-it-needs-a-terminal-and-runs-only-at-one.md), proposed, adds a build fault, `@loomcli/plugins/mcp/tool-needs-terminal`: a Command that carries `mcpCommand` and declares `needsTerminal()` fails every build, because a tool call runs by name with no terminal. Every other rule here stands. It binds when that record is accepted.
 - 2026-11-18: [ADR-0184](0184-the-mcp-plugin-also-serves-its-tools-over-streamable-http-at-an-address-the-operator-names.md), proposed, narrows the clause that the `mcp` action "runs a stdio server until stdin ends or the run's signal aborts": with `mcp --http <address>`, it serves the same tools over the protocol's streamable HTTP transport until the run's signal aborts, and stdin plays no part. It also narrows the consequence that "A stdio server serves the one client that launched it", because an HTTP server serves every client that reaches it, and several may call at once. `mcp()` gains optional settings for the HTTP server alone. Over stdio, the run's signal now ends each open subscription with `notifications/cancelled` and its closing result, as the end of stdin does, so stdio is unchanged except the signal path, whose subscription test now expects the teardown. The tools, every call, and every other rule here stand. It binds when that record is accepted.
 - 2026-11-19: [ADR-0193](0193-invoke-takes-a-per-call-time-zone-and-mcp-reads-it-from-request-metadata.md), proposed, extends **A call is an invocation by name** with a time zone from `params._meta["io.github.dbtlr.loomcli/timeZone"]` on every transport and revision. Invalid metadata is a tool error before invocation, with one text item and no structured content. Absent metadata keeps the server zone. Every other clause stands. It binds when that record is accepted.
+- 2026-12-05: **Binding scope.** Shared `app mcp` stdio MCP server, tool naming, annotations, and `invoke` execution bind every implementation. The private `@loom/mcp` workspace package bundled into `@loomcli/plugins/mcp` binds TypeScript alone.

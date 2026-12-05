@@ -58,7 +58,7 @@ type MiddlewareValues<Options extends PluginOptions> = Pick<
  * await middleware(context);
  * ```
  *
- * @see https://github.com/dbtlr/loomcli/blob/main/docs/libs/testing.md#middlewarecontext
+ * @see https://github.com/dbtlr/loomcli/blob/main/typescript/docs/reference/testing.md#middlewarecontext
  * @public
  */
 function middlewareContext<Options extends PluginOptions>(

@@ -1,5 +1,6 @@
 ---
 description: The @loomcli/prompts reference. The six question kinds an action asks, text, secret, confirm, select, multiselect, and editor, the choices a select or multiselect offers and how it searches them or reads them from a source, how an editor question opens the operator's editor on a private temporary file and lends it the terminal, how a question links a local option or an argument, how the run's interaction decision resolves it, the keys and sequences the reader reads, how a paste reads, how a typed line is edited, what each kind draws and accepts and how its frame fits one row, how each kind asks line by line under the plain switch or TERM=dumb, and how a question leaves the terminal, and the progress lines an action shows around its work, their style plugin, their view, and their plain lines off a terminal.
+binds: mixed
 ---
 
 # Prompts reference
@@ -570,7 +571,7 @@ The editor is the operator's program. Three outcomes end the run rather than ask
 
 ### Testing an editor question
 
-The editor starts through `host.spawn`, so a test under [`mockProcess`](testing.md#mockprocess) scripts `/bin/sh` in `programs`, and the script writes the answer to the file whose path is its last argument. The mock's keyboard hands its next entry each time the question enters raw mode, so the Enter that opens the editor is one entry, and the question takes another only when it keeps asking. A keyboard holds no keys while the terminal is lent, so a test cannot type during the lend.
+The editor starts through `host.spawn`, so a test under [`mockProcess`](../../typescript/docs/reference/testing.md#mockprocess) scripts `/bin/sh` in `programs`, and the script writes the answer to the file whose path is its last argument. The mock's keyboard hands its next entry each time the question enters raw mode, so the Enter that opens the editor is one entry, and the question takes another only when it keeps asking. A keyboard holds no keys while the terminal is lent, so a test cannot type during the lend.
 
 ```ts sketch
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';

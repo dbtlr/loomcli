@@ -3,8 +3,9 @@ type: adr
 title: ADR-0031 - A plugin supplies facts to another plugin's projection through a collecting extension
 description: A projection with an open set of suppliers declares a collecting extension, whose values accumulate in order instead of replacing each other, and a supplier adds values from its onCommandAttach hook by importing the declaring plugin's declarations module. Help supplies its details and examples to the manifest this way, and the manifest carries no code for any supplier.
 status: accepted
+binds: mixed
 created: 2026-09-24
-modified: 2026-09-24
+modified: 2026-12-05
 ---
 
 # ADR-0031 - A plugin supplies facts to another plugin's projection through a collecting extension
@@ -55,3 +56,4 @@ Accepted 2026-09-24 with the implementation. Core collects the values of an exte
 
 - 2026-09-24: Accepted with the implementation. The line and prose rules help and the manifest share live in one pack module outside any subpath, `packages/plugins/src/lines.ts`, which both declarations modules import, so a value help supplies always validates and neither subpath imports the other's internals. `readExtension` keeps one signature whose return type follows the descriptor's `Collect` type. A descriptor a hook's `extend()` uses registers only through the value the hook returns, so a call that threw or a value the hook discarded leaves the build's descriptor registry as it was. `readExtension`'s `Collect` type parameter defaults to `false`, so a two-argument call written against 0.3.0 still compiles. The rejection of a hand-built descriptor without a Boolean `collect` is a breaking change with its own fragment.
 - 2026-09-24: The manifest plugin ships, so `@loomcli/plugins/manifest/extension` no longer ships alone and the superseded complete-plugin clause of ADR-0020 binds again. The manifest reads each Command's collected `manifestCommand` values into its `details` and `examples`, in collection order.
+- 2026-12-05: **Binding scope.** Shared collecting-extension accumulation and `manifestCommand` projection design bind every implementation. The npm subpath sibling-import narrowing of ADR-0020 (`<subpath>/extension`) and TypeScript's `Collect` type parameter bind TypeScript alone.

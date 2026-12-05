@@ -1,5 +1,6 @@
 ---
 description: "The pack views: table, records, list, heading, rule, prose, step, and box, each a configured factory that returns a bare view."
+binds: mixed
 ---
 
 # Pack views
