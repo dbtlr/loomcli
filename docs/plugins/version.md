@@ -1,5 +1,6 @@
 ---
 description: "The version plugin: the --version option, the version line it prints, the extended output an application opts in to with the release facts, runtime, and platform below the line and as one JSON object, and the views an application overrides to restyle them."
+binds: mixed
 ---
 
 # Version plugin

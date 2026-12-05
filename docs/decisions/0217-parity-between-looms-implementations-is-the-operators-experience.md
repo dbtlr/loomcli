@@ -3,8 +3,9 @@ type: adr
 title: ADR-0217 - Parity between Loom's implementations is the operator's experience
 description: Loom's implementations are at parity when the same application gives an operator the same look and feel and the same features for the same arguments, environment, and files. A limit of the programming language belongs to the language and the application, and no implementation changes for it. The API an author writes against is idiomatic to each language and is not mirrored. An implementation differs from the reference implementation where following it would surprise an author who writes in that language, and each such difference is a named deviation. Until the implementations share a set of cases that states what an operator sees, the TypeScript implementation is the reference implementation, and a feature enters through it first.
 status: accepted
+binds: all
 created: 2026-11-22
-modified: 2026-11-22
+modified: 2026-12-05
 ---
 
 # ADR-0217 - Parity between Loom's implementations is the operator's experience
@@ -37,3 +38,4 @@ Accepted on merge. It governs how Loom's implementations are held to one another
 ## Changelog
 
 - 2026-11-22: Accepted. It supersedes no record.
+- 2026-12-05: [ADR-0222](0222-principles-bind-every-language-with-a-page-per-language.md), accepted, restates [the principles](../principles.md) without JavaScript specifics and moves each language's application of them to its own principles page (`typescript/docs/principles.md`, `rust/docs/principles.md`).

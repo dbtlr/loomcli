@@ -3,6 +3,7 @@ type: adr
 title: ADR-0001 - Core owns its parser, graph, and rendering, and does not build on Clap
 description: loomcli-core implements the reference grammar, command graph, and rendering itself. Clap is not a dependency, because its parser, error model, and built-in help each conflict with a rule of the reference contract.
 status: accepted
+binds: rust
 created: 2026-11-12
 modified: 2026-11-12
 ---

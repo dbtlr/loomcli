@@ -1,5 +1,6 @@
 ---
 description: The release facts core delivers to an application, and development builds.
+binds: mixed
 ---
 
 # Release facts

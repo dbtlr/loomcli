@@ -3,8 +3,9 @@ type: adr
 title: ADR-0184 - The MCP plugin also serves its tools over streamable HTTP at an address the operator names
 description: 'app mcp --http <address> serves the same tools over the protocol''s streamable HTTP transport through node:http, on 127.0.0.1 unless the operator names a host, at the one path /mcp. A request that carries an Origin header is refused, an optional authorize hook on mcp() judges each request from its headers, a POST body has a size limit, 2026-07-28 requests are served statelessly with their metadata headers checked, and an initialize-era client gets a session that holds what a stdio connection holds and expires when idle. Calls that reach their handler answer as event streams, other requests as JSON. A non-loopback bind always warns. A call runs on the server''s host and time zone. stdio stays the default, and mcp install and config are unchanged.'
 status: accepted
+binds: mixed
 created: 2026-11-18
-modified: 2026-11-21
+modified: 2026-12-05
 ---
 
 # ADR-0184 - The MCP plugin also serves its tools over streamable HTTP at an address the operator names
@@ -82,3 +83,4 @@ Accepted in 0.20.0.
 - 2026-11-18: Settled the last findings. A throwing hook is reported once through the ordinary failure path when the server stops, following the `onLog` precedent, in place of an immediate line. Every response sent before the body is consumed closes its HTTP connection after a bounded lingering read. The stdio signal path's test change is named. An unspecified address is named by meaning, a `_meta` key of the wrong type is answered 400, the Bun deadline rule is stated, and decision ids are removed.
 - 2026-11-19: [ADR-0193](0193-invoke-takes-a-per-call-time-zone-and-mcp-reads-it-from-request-metadata.md), proposed, narrows **A call runs where the server runs** and the rejection of **Per-call caller facts** for the time zone alone: `params._meta["io.github.dbtlr.loomcli/timeZone"]` may set the invocation's zone, over HTTP and stdio alike. An absent key keeps the server zone. The environment, working directory, and all other host facts remain the server's. Every other clause stands. It binds when that record is accepted.
 - 2026-11-20: The transport method that takes a socket is named `watch`, since `connection` names the package's state.
+- 2026-12-05: **Binding scope.** Shared `app mcp --http` streamable HTTP protocol, checks, sessions, SSE streaming, and shutdown teardown bind every implementation. Lazy `node:http` imports, Node/Bun timer quirks, and the private `@loom/mcp` package split bind TypeScript alone.

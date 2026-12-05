@@ -3,8 +3,9 @@ type: adr
 title: ADR-0158 - The loom bin reads loom.config.json strictly, so a broken file or a rejected value fails the run
 description: The loom bin installs the configuration plugin with strict set to true. A loom.config.json that the lookup finds and cannot use, and a value its schema rejects, fail every loom command that reads the file with code 2, instead of warning or dropping while the command runs on conventions. --no-config still runs on conventions. It supersedes ADR-0130's clauses that a rejected value is dropped and its convention applies, and that a broken file warns once and the run uses conventions, and ADR-0131's clause that a rejected post-install command is dropped.
 status: accepted
+binds: mixed
 created: 2026-11-15
-modified: 2026-11-17
+modified: 2026-12-05
 ---
 
 # ADR-0158 - The loom bin reads loom.config.json strictly, so a broken file or a rejected value fails the run
@@ -43,7 +44,7 @@ The [configuration file](../toolchain/build.md#the-configuration-file) page and 
 
 ## Consequences
 
-A package whose `loom.config.json` is broken, or holds a value the schema rejects, now fails every `loom` command that reads it, where it ran on conventions before. That is breaking for such a package, and its fragment carries a Migration section. A package with no file, or a valid one, runs as before. The release workflow runs the published `loom` pinned under [ADR-0075](0075-the-release-workflow-runs-a-pinned-published-loom-cli.md), so this repository's release side picks the rule up only after a release and a reviewed pin move.
+A package whose `loom.config.json` is broken, or holds a value the schema rejects, now fails every `loom` command that reads it, where it ran on conventions before. That is breaking for such a package, and its fragment carries a Migration section. A package with no file, or a valid one, runs as before. The release workflow runs the published `loom` pinned under [ADR-0075](../../typescript/docs/decisions/0075-the-release-workflow-runs-a-pinned-published-loom-cli.md), so this repository's release side picks the rule up only after a release and a reviewed pin move.
 
 ADR-0130's clauses that a value the schema rejects is dropped and its convention applies, under **The file** and **The paths**, and that a broken file warns once and the run uses conventions, under **The file** and **A new application uses conventions**, are superseded, and so is its consequence that `init` in a package whose file does not parse writes the missing pieces after the warning. Its 2026-11-01 entry's note that `sharedVersion` is the one key whose rejected value does not fall back no longer holds: no rejected value falls back. [ADR-0131](0131-the-post-install-declaration-moves-from-the-application-into-loom-config-json.md)'s clause under **A key of the file** that a `command` the schema rejects is dropped and named at `-v`, leaving the script with no post-install command, is superseded too: it fails the run. ADR-0130 and ADR-0131 carry dated entries.
 
@@ -54,3 +55,4 @@ Accepted in 0.19.0.
 ## Changelog
 
 - 2026-11-15: Proposed with the strict read of `loom.config.json` (LM-524). It supersedes ADR-0130's drop clauses, its broken-file clauses, and its consequence for `init` in a package whose file does not parse, and ADR-0131's drop clause for a rejected post-install command. ADR-0130 and ADR-0131 carry dated entries.
+- 2026-12-05: **Binding scope.** Shared strict reading of `loom.config.json` by the `loom` bin binds every implementation. Valibot's lack of JSON Schema, TS-only `loom pr check`, and ADR-0075 npm pin references bind TypeScript alone.

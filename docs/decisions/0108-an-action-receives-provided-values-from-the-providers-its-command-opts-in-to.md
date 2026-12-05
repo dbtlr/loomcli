@@ -3,8 +3,9 @@ type: adr
 title: ADR-0108 - An action receives provided values from the providers its Command opts in to
 description: A provider is a value of its own that hands an action a typed value. A Command opts in through uses, and its action reads each value under provided. No plugin or Application installs a provider. An ephemeral value lasts one run and a persistent one the outermost run, shared by nested invoke. A provider reads global options alone. Core builds what the routed Command opted in to at the dispatch boundary and closes it when the action settles, through close or the disposal protocol. Middleware is unchanged.
 status: accepted
+binds: mixed
 created: 2026-10-25
-modified: 2026-10-27
+modified: 2026-12-05
 ---
 
 # ADR-0108 - An action receives provided values from the providers its Command opts in to
@@ -57,3 +58,4 @@ Accepted in 0.16.0.
 - 2026-10-25: Proposed. Closes ADR-0017's deferred typed context contribution and lazily acquired resource, and ADR-0028's deferred typed context contributions from middleware into the action. Both carry dated entries.
 - 2026-10-27: Two different providers with one name and one type, such as two values one generic factory returns, pass the types, so core rejects them at the declaration (LM-412).
 - 2026-10-28: [ADR-0116](0116-a-providers-opener-receives-out-style-and-the-graph.md), proposed, replaces the clause that a provider receives no `out`: the opener's context gains `out`, the channel object a middleware receives, `style`, and `graph`, so a provider warns, writes a line at `-v`, and reads the application name. A provider still asks nothing and reads no request, and every other rule here stands. It binds when that record is accepted.
+- 2026-12-05: **Binding scope.** Shared provider opt-in (`uses`/`provided`), global-only access, ephemeral/persistent lifetimes, and dispatch-boundary build and reverse close bind every implementation. `Symbol.asyncDispose`/`Symbol.dispose`, `Opener<typeof pool>` type-cycle patterns, and test-runner module mocking bind TypeScript alone.

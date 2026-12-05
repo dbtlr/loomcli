@@ -3,6 +3,7 @@ type: adr
 title: ADR-0033 - A plugin attaches ordinary Commands to the root
 description: A plugin definition may list Commands, which attach to the root in installation order before the application's own Commands. A plugin Command is an ordinary Command attached from a different point, so every Command rule applies to it unchanged and no projection or invocation stage treats it differently.
 status: accepted
+binds: all
 created: 2026-09-25
 modified: 2026-11-16
 ---

@@ -29,7 +29,7 @@ test('every rule documents itself with a description and a link into the referen
   for (const [name, rule] of Object.entries(plugin.rules)) {
     expect(rule.meta?.docs?.description).toBeTruthy();
     expect(rule.meta?.docs?.url).toBe(
-      `https://github.com/dbtlr/loomcli/blob/main/docs/libs/eslint-plugin.md#${name}`,
+      `https://github.com/dbtlr/loomcli/blob/main/typescript/docs/reference/eslint-plugin.md#${name}`,
     );
     expect(Object.keys(rule.meta?.messages ?? {})).not.toEqual([]);
   }

@@ -1,5 +1,6 @@
 ---
 description: For someone who knows the TypeScript Loom CLI. How each package and concept maps to the Rust port, the authoring differences, and the deviations register in summary.
+binds: rust
 ---
 
 # Coming from TypeScript

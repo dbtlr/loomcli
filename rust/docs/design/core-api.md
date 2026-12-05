@@ -1,5 +1,6 @@
 ---
 description: The core API design of Loom CLI for Rust. How each reference concept takes its Rust form, the rules each one enforces and where, the run lifecycle, the host, the crate layout, and the feature map. The crates' code is the source of truth for signatures.
+binds: rust
 ---
 
 # Core API design

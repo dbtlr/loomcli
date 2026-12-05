@@ -36,7 +36,7 @@ interface EnvironmentValues {
  * expect(await regionDefault(context)).toEqual({ REGION: 'us-east-1' });
  * ```
  *
- * @see https://github.com/dbtlr/loomcli/blob/main/docs/libs/testing.md#environmentcontext
+ * @see https://github.com/dbtlr/loomcli/blob/main/typescript/docs/reference/testing.md#environmentcontext
  * @public
  */
 function environmentContext(hook: EnvironmentHook, values: EnvironmentValues): EnvironmentContext {

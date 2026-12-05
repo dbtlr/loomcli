@@ -3,6 +3,7 @@ type: adr
 title: ADR-0040 - Help derives compact or extended from the spelling the operator typed
 description: A middleware reads the spelling that supplied each of its own plugin's typed options, and help derives its variant from it, so -h prints a compact page and --help an extended page that adds details and examples. Core supplies no variant fact. This narrows the ADR-0032 clause that nothing publishes where a value came from.
 status: accepted
+binds: all
 created: 2026-09-26
 modified: 2026-10-30
 ---

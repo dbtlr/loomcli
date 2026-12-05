@@ -1,5 +1,6 @@
 ---
 description: The Loom CLI domain model. Canonical names for the concepts an Application, its Commands, inputs, invocation phases, output, and failures are built from, with the synonyms to avoid.
+binds: mixed
 ---
 
 # Loom CLI Glossary

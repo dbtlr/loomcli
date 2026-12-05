@@ -124,6 +124,6 @@ The [documentation map](docs/README.md) lists every reference and who it is for.
 
 Read the [change fragment guide](typescript/.changes/README.md) before opening a pull request. The [changelog](typescript/CHANGELOG.md) records library releases and migration instructions.
 
-The [changelog compiler reference](docs/maintaining/changelog-compiler.md) describes this repository's synchronized release cut, its dry run, and release-file preparation. The [toolchain reference](docs/toolchain/changelog.md) describes `loom changelog check`, which validates the fragments.
+The [changelog compiler reference](typescript/docs/maintaining/changelog-compiler.md) describes this repository's synchronized release cut, its dry run, and release-file preparation. The [toolchain reference](docs/toolchain/changelog.md) describes `loom changelog check`, which validates the fragments.
 
 Use the repository [release-cut skill](.agents/skills/release-cut/SKILL.md) to prepare a library release PR. It coordinates cycle review, isolated preparation, and PR validation. Merging the release PR is the only authorization to publish: the [release workflow](docs/maintaining/release-workflow.md) reconciles npm, the version tag, and the GitHub Release with the manifest version on every push to `main`, without a stored credential.

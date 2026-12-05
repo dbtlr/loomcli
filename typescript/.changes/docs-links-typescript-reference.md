@@ -1,0 +1,1 @@
+- Fix the documentation URLs emitted by `@loomcli/eslint-plugin` rules and `loom init`'s TypeScript 7 warning to point at `typescript/docs/reference/eslint-plugin.md` after the TypeScript-specific documentation moved under `typescript/docs/`.

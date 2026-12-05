@@ -1,5 +1,6 @@
 ---
 description: "The verbose plugin: the -v and -q counted options."
+binds: all
 ---
 
 # Verbose plugin

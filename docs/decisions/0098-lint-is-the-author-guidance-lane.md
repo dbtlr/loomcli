@@ -3,8 +3,9 @@ type: adr
 title: ADR-0098 - Lint is the author-guidance lane
 description: Author guidance that a type cannot express runs as lint rules in an ESLint plugin Loom ships, which oxlint loads through its jsPlugins slot, so an author sees it in the editor and in CI. Loom builds no check framework of its own, and a new lint rule is a contract change. @loomcli/core/undescribed leaves core's runs and becomes a lint rule. The starting rule set, shipped in 0.15.0, covers undescribed members, a discarded authoring-call result, and name shapes.
 status: accepted
+binds: mixed
 created: 2026-10-20
-modified: 2026-10-24
+modified: 2026-12-05
 ---
 
 # ADR-0098 - Lint is the author-guidance lane
@@ -52,3 +53,4 @@ Accepted in 0.15.0.
 - 2026-10-20: Proposed with the 0.15.0 rescope.
 - 2026-10-24: [ADR-0107](0107-a-run-reads-the-process-through-one-process-handle.md), proposed, adds a fourth rule to the plugin's recommended set, `host-bypass`, which reports the global `process`, an import of `process`, `homedir`, `tmpdir`, and `userInfo` from `os`, and an import of `child_process` in an application's source, each message naming the host member to use instead. It is a contract change under this record's rule. It binds when that record is accepted.
 - 2026-10-29: [ADR-0118](0118-the-configuration-plugin-reads-one-schema-described-file-through-a-provider-and-drops-what-the-schema-rejects.md), proposed, adds a fifth rule to the plugin's recommended set, `strict-configuration-schema`, which reports a zod strict object in the schema an application gives the configuration plugin, because zod reports an unknown key on the object that holds it and the plugin then drops that whole section. It is a contract change under this record's rule. It binds when that record is accepted.
+- 2026-12-05: **Binding scope.** Removing `@loomcli/core/undescribed` from core runs and `Application.check()`, keeping guidance in each language's standard compiler/linter rather than a Loom check framework, and treating a new lint rule as a contract change bind every implementation. `@loomcli/eslint-plugin`, ESLint flat config, oxlint `jsPlugins`, and the JS/TS lint rule implementations bind TypeScript alone.

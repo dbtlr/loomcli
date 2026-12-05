@@ -3,6 +3,7 @@ type: adr
 title: ADR-0137 - A published export is public, and its tag says whether it is an input type or an output type
 description: Every name a published library's entry points export is public. A name no other package and no author uses is not exported, and a type an author plausibly needs to build an input or check a result is. Each export carries TSDoc's @public. An output type, which Loom hands to the author's code, and a class the author must not subclass also carry @sealed; an input type, which the author may hand to a Loom function and so may have created, does not. API Extractor checks the tags against committed API reports, and the changelog guide classifies a breaking change by the tag and the position of the changed member.
 status: accepted
+binds: typescript
 created: 2026-11-04
 modified: 2026-11-17
 ---
@@ -11,7 +12,7 @@ modified: 2026-11-17
 
 ## Context
 
-Six published libraries reach authors through their exports maps: `@loomcli/core`, `@loomcli/plugins` (33 subpaths), `@loomcli/validators`, `@loomcli/prompts` (two entries), `@loomcli/testing`, and `@loomcli/eslint-plugin`. Together they export about 412 names. Loom has never stated which of them an author may rely on, nor, for a type, whether Loom hands it to the author's code or the author hands it to Loom. The [changelog guide](../../typescript/.changes/README.md#explain-a-breaking-change) judges a breaking change by exactly that difference: a new member on an object core builds is not breaking, and a new required member on something the author builds is. Without a mark in the code, reviewers guessed, and earlier guesses treated `Out` and the view context as something the author builds. [ADR-0110](0110-a-test-calls-one-author-function-with-a-context-the-testing-package-builds.md) already rules that the five contexts are public for use: Loom's testing package builds them, and an author never does.
+Six published libraries reach authors through their exports maps: `@loomcli/core`, `@loomcli/plugins` (33 subpaths), `@loomcli/validators`, `@loomcli/prompts` (two entries), `@loomcli/testing`, and `@loomcli/eslint-plugin`. Together they export about 412 names. Loom has never stated which of them an author may rely on, nor, for a type, whether Loom hands it to the author's code or the author hands it to Loom. The [changelog guide](../../.changes/README.md#explain-a-breaking-change) judges a breaking change by exactly that difference: a new member on an object core builds is not breaking, and a new required member on something the author builds is. Without a mark in the code, reviewers guessed, and earlier guesses treated `Out` and the view context as something the author builds. [ADR-0110](0110-a-test-calls-one-author-function-with-a-context-the-testing-package-builds.md) already rules that the five contexts are public for use: Loom's testing package builds them, and an author never does.
 
 The surface also has gaps. API Extractor finds 60 types in core's public signatures that core does not export, among them `Alignment`, `SwitchPolicy`, and `GlobalOptionConfig`, so an author who writes a helper that takes an alignment or a plugin's global option cannot name its type. Five `@loomcli/plugins` declaration files type their extensions' schemas as valibot's `ObjectSchema<...>`, so an author's `tsc` with `skipLibCheck: false` loads all of valibot's declarations: jsonkit's check grows from 0.08 s and 77 MB to 1.27 s and 238 MB.
 
@@ -68,7 +69,7 @@ The repository builds with TypeScript 7, whose compiler API differs from the Typ
 - Removing an export nobody uses publicly is a breaking change with its own fragment; exporting a type the surface was missing is a feature.
 - The help, manifest, mcp, and configuration plugins' extension schemas change type to `StandardSchemaV1` over exported interfaces, and valibot leaves every published declaration.
 - A doc comment on every export, with an example, extends the same check later.
-- The [public exports](../core/public-exports.md) page states the categories for authors.
+- The [public exports](../reference/public-exports.md) page states the categories for authors.
 
 ## Status
 

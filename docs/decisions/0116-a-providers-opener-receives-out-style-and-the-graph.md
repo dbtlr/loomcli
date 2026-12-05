@@ -3,6 +3,7 @@ type: adr
 title: ADR-0116 - A provider's opener receives out, style, and the graph
 description: The provider context gains out, the channel object a middleware receives, the contextual style a configuration source receives, and the frozen graph the run built, so a provider can warn the operator, write a line at -v, and read the application name. A provider still asks nothing and reads no request. This replaces ADR-0108's clause that a provider receives no out.
 status: accepted
+binds: all
 created: 2026-10-28
 modified: 2026-11-02
 ---

@@ -1,5 +1,6 @@
 ---
 description: "Local options: string, boolean, and counted options, short groups, repeated values, option value arity, last-occurrence-wins options, implied values, aliases and visible aliases, declared option groups, sharing options across Commands with a settings constant or an option set, and passthrough."
+binds: mixed
 ---
 
 # Local options
@@ -29,7 +30,7 @@ Declarations infer types through fluent calls and `ActionHandler<typeof app>`. T
 
 Every option and argument config object also accepts `description`, the core fact every projection reads under the rule [Extensions](extensions.md) states, and `extensions`, the list of [extension values](extensions.md) plugins define for inputs: `ExtensionValue<'option'>` on `StringOption`, `BooleanOption`, `CountOption`, and `ContentOption`, and `ExtensionValue<'argument'>` on `ArgumentConfig`. Both keys are optional, both apply to every global option, whichever declarer declares it, and neither changes parsing or validation. An option config object, and no argument config, also accepts the two core facts `hidden` and `deprecated` that [Hidden and deprecated members](commands.md#hidden-and-deprecated-members) describes, the `control` fact [Control options](commands.md#control-options) describes, `env`, the [environment binding](input-sources.md) that names the variable which supplies the option, `aliases`, the [option aliases](#option-aliases) that add unadvertised long spellings, and `visibleAliases`, the [visible option aliases](#visible-option-aliases) that the listings show.
 
-The long spelling uses the exact declared name. `dryRun` produces `--dryRun`; `dry-run` produces `--dry-run`. Names are case-sensitive. They cannot be empty, start with a hyphen, or contain whitespace or `=`. A `short` alias is one ASCII letter and is case-sensitive. A hyphenated name is not a JavaScript identifier, so its action value reads with bracket access: `options['dry-run']`, the way textstat reads `options['min-bytes']`. Core exports the name rule as `isDeclaredName(name)`, which the [lint plugin](../libs/eslint-plugin.md) calls to judge a literal option, argument, or alias name as core does.
+The long spelling uses the exact declared name. `dryRun` produces `--dryRun`; `dry-run` produces `--dry-run`. Names are case-sensitive. They cannot be empty, start with a hyphen, or contain whitespace or `=`. A `short` alias is one ASCII letter and is case-sensitive. A hyphenated name is not a JavaScript identifier, so its action value reads with bracket access: `options['dry-run']`, the way textstat reads `options['min-bytes']`. Core exports the name rule as `isDeclaredName(name)`, which the [lint plugin](../../typescript/docs/reference/eslint-plugin.md) calls to judge a literal option, argument, or alias name as core does.
 
 `shortOnly: true` requires `short` and suppresses every long spelling. For example, `.option('metric', { short: 'm', shortOnly: true, type: 'string' })` accepts `-m words` and rejects `--metric`.
 

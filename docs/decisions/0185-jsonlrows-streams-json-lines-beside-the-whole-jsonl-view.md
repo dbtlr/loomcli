@@ -3,8 +3,9 @@ type: adr
 title: ADR-0185 - jsonlRows streams JSON Lines beside the whole jsonl view
 description: The formatter declares jsonlRows for rows results and jsonl for value results, preserving whole-view mapping while streaming each row and retaining written lines on failure.
 status: accepted
+binds: mixed
 created: 2026-11-18
-modified: 2026-11-21
+modified: 2026-12-05
 ---
 
 # ADR-0185 - jsonlRows streams JSON Lines beside the whole jsonl view
@@ -40,3 +41,4 @@ Accepted in 0.20.0.
 ## Changelog
 
 - 2026-11-18: Proposed the separate JSON Lines row factory and the formatter hook's choice by result unit.
+- 2026-12-05: **Binding scope.** Shared streaming JSONL behavior for `rows` Commands and mid-stream failure semantics bind every implementation. Splitting `jsonlRows` vs `jsonl` for TypeScript type erasure and `@loomcli/plugins/format` subpath exports bind TypeScript alone.

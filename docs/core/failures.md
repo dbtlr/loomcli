@@ -1,5 +1,6 @@
 ---
 description: The failure classes, declared exit codes, failure codes, the failure form, translators, the ordinary failure path every failure takes, and the voice of a failure message, with where Loom's own messages live and what its voice test holds.
+binds: mixed
 ---
 
 # Failures
@@ -411,6 +412,8 @@ An operator message Loom ships uses the [glossary](../glossary.md)'s terms. It n
 | `presentation` | view, formatter, or request, whichever is meant |
 
 ### Where Loom's messages live
+
+Every implementation keeps its operator sentences in dedicated message modules checked by a per-package voice test, under [ADR-0164](../decisions/0164-looms-operator-messages-live-in-message-modules-and-a-voice-test-per-package-reads-them.md). The details below describe the TypeScript implementation's `messages.ts` modules and `tests/message-voice.test.ts` checks; for Rust's `messages.rs` modules and `#[loomcli_core::messages]` attribute, see [rust/AGENTS.md](../../rust/AGENTS.md#conventions) and [Rust port ADR-0007](../../rust/docs/decisions/0007-a-message-module-becomes-phrases-through-an-attribute-and-a-phrasebook-implements-its-trait.md).
 
 Each sentence Loom says to an operator lives in the internal `messages.ts` beside the code that raises or writes it, under [ADR-0164](../decisions/0164-looms-operator-messages-live-in-message-modules-and-a-voice-test-per-package-reads-them.md): `typescript/packages/core/src/failures/messages.ts` holds the failure classes' sentences, `typescript/packages/core/src/inputs/messages.ts` the validation phase's, and `typescript/packages/plugins/src/config/messages.ts` the configuration plugin's. A package whose `src` has no folders keeps one at `src/messages.ts`. The `loom` bin keeps each command's sentences, with those of the helpers that do its work, in `src/commands/<command>/messages.ts`, so they load only on a route that reaches that work, and another command whose route calls such a helper, as `loom pr check` calls the fragment reader, loads that module too. A launch loads every command declaration and no command's work, so the issues the declarations' validators report, the sentences of the helpers a declaration imports, and the package-directory helper's one sentence live in `src/helpers/messages.ts`, the one message module every launch loads. The bin's launch test fails when a launch that routes to no command's work loads a command's message module. A launch does load about 9 KB more of the bundle than before the message modules, since each sentence is a function beside the caller that now calls it, and the measured launch time shows no difference beyond the machine's noise; [ADR-0164](../decisions/0164-looms-operator-messages-live-in-message-modules-and-a-voice-test-per-package-reads-them.md) records the numbers. Each sentence is a named export, a function of the values it repeats or a constant when it takes none, and it returns the sentence as a string; the code that raises the failure or writes the line calls it.
 

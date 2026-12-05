@@ -30,4 +30,4 @@ test('the application assembles', () => {
 
 ## Documentation
 
-The [testing reference](https://github.com/dbtlr/loomcli/blob/main/docs/libs/testing.md) documents every helper, and the [documentation map](https://github.com/dbtlr/loomcli/blob/main/docs/README.md) covers the rest of Loom.
+The [testing reference](https://github.com/dbtlr/loomcli/blob/main/typescript/docs/reference/testing.md) documents every helper, and the [documentation map](https://github.com/dbtlr/loomcli/blob/main/docs/README.md) covers the rest of Loom.

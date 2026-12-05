@@ -3,6 +3,7 @@ type: adr
 title: ADR-0004 - Declarations are one dynamic builder, and a derive that expands to it carries the types
 description: Application and Command are immutable builder values that produce the command graph. A derive on an input struct expands to those builder calls and to a typed extraction, so an action reads typed fields while plugins and the graph use the one dynamic representation.
 status: accepted
+binds: rust
 created: 2026-11-12
 modified: 2026-11-12
 ---

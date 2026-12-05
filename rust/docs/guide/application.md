@@ -1,5 +1,6 @@
 ---
 description: How an author declares a Loom application in Rust. Commands, arguments and options through the derive and through the builder, validators, results and views, failures, providers, and testing with loomcli-testing.
+binds: rust
 ---
 
 # Declaring an application

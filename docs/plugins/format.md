@@ -1,5 +1,6 @@
 ---
 description: "The formatter plugin: the --format and --fields options, the json and jsonl views, the media type it states at a group, and the failure encoders that write a failed run in the chosen format."
+binds: mixed
 ---
 
 # Formatter plugin

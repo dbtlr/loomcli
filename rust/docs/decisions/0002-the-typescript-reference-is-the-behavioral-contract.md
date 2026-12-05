@@ -3,6 +3,7 @@ type: adr
 title: ADR-0002 - The TypeScript reference is the behavioral contract, and a difference is a recorded deviation
 description: Operator-visible and machine-visible behavior follows the TypeScript reference byte for byte, except at a limit of the programming language, which the repository's ADR-0217 puts outside the promise. The authoring API is Rust-native. Each intentional difference is listed in the deviations register, and a conformance corpus captured from the reference examples proves the rest.
 status: accepted
+binds: rust
 created: 2026-11-12
 modified: 2026-11-24
 ---

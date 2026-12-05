@@ -3,6 +3,7 @@ type: adr
 title: ADR-0085 - A Command declares option groups over supplied local options
 description: Three immutable declarations constrain supplied local options, and validation and projections read one graph fact.
 status: accepted
+binds: all
 created: 2026-10-16
 modified: 2026-10-16
 ---

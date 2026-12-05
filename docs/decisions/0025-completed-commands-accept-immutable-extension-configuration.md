@@ -3,8 +3,9 @@ type: adr
 title: ADR-0025 - Completed Commands accept immutable extension configuration
 description: Command and Application extend calls remain available after action registration and replace complete values by descriptor while preserving the action and input contract.
 status: accepted
+binds: mixed
 created: 2026-09-13
-modified: 2026-11-15
+modified: 2026-12-05
 ---
 
 # ADR-0025 - Completed Commands accept immutable extension configuration
@@ -45,3 +46,7 @@ Accepted 2026-09-13 with immutable extension configuration in the public SDK. `p
 - 2026-09-25: ADR-0034 is accepted. The entry above binds as written.
 - 2026-10-21: [ADR-0093](0093-a-value-that-bypasses-the-types-gets-no-rule.md), proposed, supersedes the clause that two values with the same identity within one layer are a declaration error; a second value replaces the first.
 - 2026-11-15: [ADR-0160](0160-a-command-with-an-action-may-declare-arguments-and-hold-children-and-an-exact-child-name-routes-first.md), proposed, withdraws the provision this record carries from ADR-0001 that arguments and children are exclusive, and with it the rule that `argument()` and `command()` remove each other from the value each returns. A Command with an action may declare arguments and hold children, in either order, with no opt-in call. It binds when that record is accepted.
+
+## Changelog
+
+- 2026-12-05: **Binding scope.** Shared immutable extension layering and universal graph facts carried forward from ADR-0019 bind every implementation. TypeScript's state-dependent method union, `ActionHandler<typeof declaration>` circular-inference rules, and JavaScript caller checks bind TypeScript alone.

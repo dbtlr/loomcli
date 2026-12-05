@@ -1,5 +1,6 @@
 ---
 description: "Localization: the operator's locale, the phrasebooks that hold Loom's sentences in another language, the phrases Loom says, where a phrase renders in the run's language, and what stays English."
+binds: mixed
 ---
 
 # Localization
@@ -133,4 +134,4 @@ Core's own sentences localize, and so do those of `@loomcli/plugins`, `@loomcli/
 
 ## Testing
 
-`viewContext()` from [`@loomcli/testing`](../libs/testing.md#viewcontext) answers an unstated `localize` with the phrase's English text, so a view test reads English unless it states its own `localize`. A run test sets the locale with `mockProcess({ locale: 'de-DE' })` or the mock's `env`, and installs `localization()` on the Application under test.
+`viewContext()` from [`@loomcli/testing`](../../typescript/docs/reference/testing.md#viewcontext) answers an unstated `localize` with the phrase's English text, so a view test reads English unless it states its own `localize`. A run test sets the locale with `mockProcess({ locale: 'de-DE' })` or the mock's `env`, and installs `localization()` on the Application under test.

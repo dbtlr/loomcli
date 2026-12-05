@@ -1,5 +1,6 @@
 ---
 description: "The Loom theme plugin: loomTheme()'s named palette of seven tokens with dark and light sides, and how an author overrides them."
+binds: mixed
 ---
 
 # Loom theme

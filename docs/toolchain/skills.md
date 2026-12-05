@@ -1,5 +1,6 @@
 ---
 description: Export an application's declared skills and generated command references into a repository.
+binds: mixed
 ---
 
 # loom skills export
@@ -17,4 +18,4 @@ The command reads `--application` relative to the working directory, otherwise `
 
 No declared skills, no recorded skills plugin (including an older plugin without the graph record), or a name not declared each fails with exit 1 and a correction. A module that cannot load fails with the application reader's report. File-system failures name the path and the cause in Loom's words. Invalid or missing command options and invalid configuration fail with exit 2.
 
-[`assertSkillsMatch`](../libs/testing.md#assertskillsmatch) checks the committed copy in the application's test suite. [`skills install`](../plugins/skills.md) remains the operator's installation command.
+[`assertSkillsMatch`](../../typescript/docs/reference/testing.md#assertskillsmatch) checks the committed copy in the application's test suite. [`skills install`](../plugins/skills.md) remains the operator's installation command.

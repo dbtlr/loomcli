@@ -3,8 +3,9 @@ type: adr
 title: ADR-0065 - Release facts on the host say how the running application was built
 description: Core fills host.release for every run from one define, __LOOM_RELEASE__, that the build bakes into the artifact. The facts hold the build, source, development, or distributed, an optional release group with a lane core derives from the version, and an installation group whose source a later contract specifies. No baked facts reads as source. Authors import and pass nothing, and the packet, its option, its type, its file, and its writer are removed. This supersedes ADR-0050.
 status: accepted
+binds: mixed
 created: 2026-10-07
-modified: 2026-11-19
+modified: 2026-12-05
 ---
 
 # ADR-0065 - Release facts on the host say how the running application was built
@@ -44,7 +45,7 @@ The contract, the type block, and the acceptance are in [Release facts](../core/
 
 The example applications drop `loom.packet.json` and build with `loom build --target node`, and `pnpm check:packed` builds its fixture through the packed `loom` bin. `@loomcli/loom` exports no `./build` subpath. The implementation PR carries the breaking fragment for the removed option, type, file, and writer.
 
-[ADR-0009](0009-core-captures-the-host-and-resolves-an-exit-code.md)'s host capture gains a field that core reads from the build rather than the process, and [ADR-0059](0059-a-command-runs-by-name-through-invoke.md)'s host override set for `app.invoke` gains `release`. [ADR-0051](0051-a-developer-diagnostic-teaches-the-author-what-broke-and-how-to-fix-it.md)'s development build reads against the facts, and one defect renders its Developer Diagnostic in both builds. [ADR-0011](0011-bun-first-workflow-with-a-portable-core.md) and [ADR-0014](0014-acceptance-evidence-runs-against-the-packed-package.md) carry dated entries for the examples and the packed consumer.
+[ADR-0009](0009-core-captures-the-host-and-resolves-an-exit-code.md)'s host capture gains a field that core reads from the build rather than the process, and [ADR-0059](0059-a-command-runs-by-name-through-invoke.md)'s host override set for `app.invoke` gains `release`. [ADR-0051](0051-a-developer-diagnostic-teaches-the-author-what-broke-and-how-to-fix-it.md)'s development build reads against the facts, and one defect renders its Developer Diagnostic in both builds. [ADR-0011](../../typescript/docs/decisions/0011-bun-first-workflow-with-a-portable-core.md) and [ADR-0014](../../typescript/docs/decisions/0014-acceptance-evidence-runs-against-the-packed-package.md) carry dated entries for the examples and the packed consumer.
 
 ## Status
 
@@ -59,3 +60,4 @@ Accepted in 0.10.0.
 - 2026-10-20: [ADR-0098](0098-lint-is-the-author-guidance-lane.md), proposed, narrows the `build` bullet's development-only checks: the converter check still runs for `source` and `development`, and the undescribed check leaves core's runs and becomes a lint rule. Every other rule here stands. It binds when that record is accepted.
 - 2026-10-24: [ADR-0107](0107-a-run-reads-the-process-through-one-process-handle.md), proposed, replaces `run({ host: { release } })` and `app.invoke`'s `host` override with a `release` given to `processHandle` or `mockProcess`, which replaces the whole field as the override did; a mock reads `{ build: 'source' }` unless a test gives it facts. The real process's handle reads the facts from the build as this record states, and core still freezes them into `host.release` once per run. It binds when that record is accepted.
 - 2026-11-19: [ADR-0211](0211-update-notices-name-the-package-managers-upgrade-command.md), proposed, adds the optional baked release field `npmPackage` and lets core derive the installation from the running application's resolved path when no record matches. A derived installation carries no digest. It binds when that record is accepted.
+- 2026-12-05: **Binding scope.** Shared `host.release` facts (`source`, `development`, `distributed`, release channel, installation group) and dev-vs-distributed reporting bind every implementation. The `__LOOM_RELEASE__` bundler `define` and `typeof` guard bind TypeScript alone (other implementations inject release facts through their own build mechanism, such as Rust's `LOOM_RELEASE` environment variable).

@@ -1,5 +1,6 @@
 ---
 description: "The dotenv plugin: which variables the .env files set for a run, in which order, and how a value reads."
+binds: mixed
 ---
 
 # Dotenv plugin

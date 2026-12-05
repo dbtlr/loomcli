@@ -1,5 +1,6 @@
 ---
 description: "The MCP plugin: serving an application's opted-in Commands as MCP tools over stdio or streamable HTTP, registering that server with coding agents, and the private protocol package behind it."
+binds: mixed
 ---
 
 # MCP plugin

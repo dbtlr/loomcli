@@ -3,6 +3,7 @@ type: adr
 title: ADR-0218 - The formatter declares --fields only on a Command it appended a json or jsonl view to
 description: The formatter's hook declares --fields on a Command that declares a result only when it appended json, jsonl, or both to that Command's views. A Command whose author declares both views gets --format and no --fields, so its help page, inspect(), and completion list no option that could only fail, and an option named fields there is the author's. A group keeps its hidden --fields. This supersedes in part ADR-0183's rule that the hook declares fields beside every --format it declares.
 status: proposed
+binds: all
 created: 2026-11-24
 modified: 2026-11-24
 ---

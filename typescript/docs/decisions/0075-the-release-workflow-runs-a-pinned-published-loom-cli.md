@@ -3,6 +3,7 @@ type: adr
 title: ADR-0075 - The release workflow runs a pinned, published Loom CLI
 description: The release workflow's plan and record jobs run a published @loomcli/loom pinned to an exact version by a committed lockfile in .github/release-tool, installed outside the checkout with scripts disabled, and never install or build the workspace. A change to the release commands takes effect once a release publishes it and the pin moves to it.
 status: accepted
+binds: typescript
 created: 2026-10-13
 modified: 2026-10-13
 ---
@@ -11,7 +12,7 @@ modified: 2026-10-13
 
 ## Context
 
-[ADR-0016](0016-a-release-merge-publishes-through-one-idempotent-workflow.md) splits the release workflow into jobs that hold one permission each. Its `plan` and `record` jobs ran the hidden `loom release plan` and `loom release record` commands from the checkout, so each installed the whole workspace from the frozen lockfile and built every package first. In `record`, that install and build ran in the job that holds `contents: write`, before the step that uses the token. The release workflow reference listed this as an accepted risk, and the risk's stated remedy was running the published `@loomcli/loom`, which carries the release commands and ships in the synchronized release set.
+[ADR-0016](../../../docs/decisions/0016-a-release-merge-publishes-through-one-idempotent-workflow.md) splits the release workflow into jobs that hold one permission each. Its `plan` and `record` jobs ran the hidden `loom release plan` and `loom release record` commands from the checkout, so each installed the whole workspace from the frozen lockfile and built every package first. In `record`, that install and build ran in the job that holds `contents: write`, before the step that uses the token. The release workflow reference listed this as an accepted risk, and the risk's stated remedy was running the published `@loomcli/loom`, which carries the release commands and ships in the synchronized release set.
 
 The release commands are the same in `0.10.0` and at the head of `main` when this record was written, and `0.10.0`'s `release plan` produced the expected plan against this repository from an install outside the checkout. The release tool's own `package.json` makes `.github/release-tool` its own npm project, outside the root's `devEngines` setting, and the jobs still install it into the runner's temporary directory so the working tree the plan reads stays untouched.
 

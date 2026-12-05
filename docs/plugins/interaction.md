@@ -1,5 +1,6 @@
 ---
 description: "The interaction plugin: the operator's options for whether a run may ask."
+binds: all
 ---
 
 # Interaction plugin

@@ -1,5 +1,6 @@
 ---
 description: "Where an input reads a value besides argv: environment bindings, configuration sources, and the source resolver contract."
+binds: mixed
 ---
 
 # Input sources

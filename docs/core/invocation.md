@@ -1,5 +1,6 @@
 ---
 description: The phases of one invocation from argv to exit, the exit codes, the order faults are held and raised in, and invocation by name through invoke().
+binds: mixed
 ---
 
 # Invocation
@@ -186,53 +187,7 @@ export const report = new Command('report').action(async ({ invoke, out, style }
 
 ### Typed paths
 
-`invoke` types a literal path and its values from the Command paths the Application declares, so `invoke(['gte'], …)` and `invoke(['get'], { options: { flie: 'x' } })` are compile errors rather than an `UnknownCommandError` and an `UnknownOptionError` at run time. Nothing changes at run time: the typing narrows what a call compiles with, and the rules above hold for every call that compiles.
-
-- **Command paths.** Each Command carries its entry under its canonical name: the value each of its arguments and local options takes, by declared name, and its children's entries, by canonical name. `command()` joins a child's entry to its parent's, and the Application's root entry adds every global option, a plugin's included. `PathsOf<typeof app>` reads an Application's paths, and `CommandPaths` names one entry's shape.
-- **A literal path.** A path written as a tuple of string literals, `[]` for the root, is checked one name at a time against the canonical names its level declares, so a mistyped name reads `Type '"gte"' is not assignable to type '"get" | "remote"'`, and a name after a Command with no children reads as a path one element too long. Its `values` take the routed Command's arguments and local options and every global option, each optional, so an undeclared name is an excess property and a wrongly typed value a type error. Each value takes what [Lowering](#invocation-by-name) accepts for its input: a string or a number on a string option or a scalar argument, a list of them on a multiple option or a variadic argument, `true` as well on an option with an implied value, a Boolean on a Boolean option, a count on a counted option, and a list of words on an arity option, whose length the run checks. `passthrough` is accepted on every path, and the run refuses a non-empty one on a Command without the passthrough mode.
-- **A dynamic path.** A path typed as an array, such as `readonly string[]`, or a tuple with an element typed as the wide `string`, takes the dynamic `InvocationValues`, as every call did before. The MCP plugin and a caller that walks the graph pass their paths this way, and so does a caller whose values are typed as `InvocationValues`.
-- **Canonical names only.** A literal path checked against canonical names takes canonical names alone. An [alias](commands.md#aliases) routes at run time, so a call that names one passes its path as `readonly string[]`; on an Application that installs a plugin, an undeclared root name, an alias at the root included, already reads dynamically, as the next bullets state.
-- **One path, one Command.** A union of literal paths, such as `dry ? ['plan'] : ['apply']`, names no one Command whose values could type the call, so it takes the dynamic `InvocationValues`, and the run reports a misspelled branch. An explicit type argument, such as `invoke<string>(['get'], …)`, leaves the path at its default, so that call is dynamic too.
-- **A union inside one name.** A path whose element is a union of literal names, such as `['remote', dry ? 'add' : 'rm']`, stays typed: its `values` take either Command's values, so an option either Command declares compiles, and a name neither declares is an excess property. The run checks the values against the Command the path routes to, so an option only the other Command declares fails there as an unknown option. A member that names no Command at its level, such as a misspelled `'rmm'`, makes the path read dynamically, so the run reports it.
-- **Options a hook adds.** The values type the options a declaration states. An option a plugin's [`onCommandAttach`](lifecycle-hooks.md) hook adds exists only at run time, so a literal path rejects it: the [formatter](../plugins/format.md)'s `--format`, which it adds to every Command with a result, and `--fields`, which it adds beside `--format` where it appended a `json` or `jsonl` view, are such options. Select a view with the call's `view`, as `invoke(['list'], {}, { view: 'json' })` does in place of `--format json`, or pass the path as a `readonly string[]` to supply them by name.
-- **Where no type states the names.** A path deeper than four Commands reads dynamically, and so does a path through a Command whose name is typed as the wide `string`, from its level on. A plugin may contribute Commands at the root, which no type names, so on an Application that installs any plugin a first name the Application does not declare reads dynamically; the Commands it declares stay typed. The neutral `Application` annotation states no paths, so each of its calls is dynamic.
-- **An action's `invoke`.** A Command declared in its own module cannot name the Application it attaches to, so an action's `invoke` reads the paths the Application registers under `Register.paths`, beside its [environment](commands.md#modular-authoring), and is dynamic where none is registered. Register the completed Application's paths: unlike the environment, they are read only inside an action's body, so the registration creates no circular dependency. The context's `invoke` names them only in the base type of its own interface, so they resolve where a call reads `invoke`, and an action that never calls it does not resolve the Application's type.
-
-```ts
-// src/application.ts
-import { Application } from '@loomcli/core';
-import type { EnvironmentOf, PathsOf } from '@loomcli/core';
-import { get } from './commands/get.js';
-import { report } from './commands/report.js';
-
-const configured = new Application('jsonkit').globalOption('file', { type: 'string' });
-
-export const jsonkit = configured.command(get).command(report);
-
-declare module '@loomcli/core' {
-  interface Register {
-    environment: EnvironmentOf<typeof configured>;
-    paths: PathsOf<typeof jsonkit>;
-  }
-}
-
-// src/commands/get.ts
-import { Command } from '@loomcli/core';
-
-export const get = new Command('get')
-  .argument('path', { required: true })
-  .action(({ args, out }) => out.print(args.path));
-
-// src/commands/report.ts
-import { Command } from '@loomcli/core';
-
-export const report = new Command('report').action(async ({ invoke, out }) => {
-  const result = await invoke(['get'], { args: { path: 'user' }, options: { file: 'doc.json' } });
-  if (result.status === 'completed') await out.print(result.output);
-});
-```
-
-- **Two Applications, two types.** An Application's type carries its Command paths, so two Applications that declare different Commands have different types. A variable or a parameter that holds either takes the `Application` annotation, whose calls are dynamic.
+Whether `invoke` checks a Command path and its values at compile time belongs to each implementation's type system; nothing changes at run time, where the lowering and routing rules above always apply. For TypeScript's literal-path typing (`PathsOf`, `Register.paths`), see [Typed invocation paths](../../typescript/docs/reference/authoring.md#typed-invocation-paths).
 
 ## When author code fails
 

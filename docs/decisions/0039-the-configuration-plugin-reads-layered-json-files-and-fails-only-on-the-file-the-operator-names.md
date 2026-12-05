@@ -3,6 +3,7 @@ type: adr
 title: ADR-0039 - The configuration plugin reads layered JSON files and fails only on the file the operator names
 description: The first-party configuration plugin answers the configuration tier from a user file derived from the application name and the project files the application lists, combined key by key with the first listed file winning. `--config` replaces every file for one run. A file the plugin discovered never breaks a run; a file the operator named, and a wrong value in the file that answers a request, is a usage failure.
 status: accepted
+binds: all
 created: 2026-09-26
 modified: 2026-10-03
 ---
@@ -41,7 +42,7 @@ An author climbs the plugin in rungs. Installing it and binding one option makes
 
 ## Consequences
 
-The plugin reads files, so it is the first module in `@loomcli/plugins` to import `node:fs/promises` and `node:path`, which Node and Bun both provide under [ADR-0011](0011-bun-first-workflow-with-a-portable-core.md). It relies on the context and the `InputError` rule of [ADR-0038](0038-a-configuration-source-warns-and-reports-input-problems-through-the-ordinary-channels.md). TOML, YAML, an ancestor walk, a variable for `--config`, and extended help printing configuration keys stay out of this release.
+The plugin reads files, so it is the first module in `@loomcli/plugins` to import `node:fs/promises` and `node:path`, which Node and Bun both provide under [ADR-0011](../../typescript/docs/decisions/0011-bun-first-workflow-with-a-portable-core.md). It relies on the context and the `InputError` rule of [ADR-0038](0038-a-configuration-source-warns-and-reports-input-problems-through-the-ordinary-channels.md). TOML, YAML, an ancestor walk, a variable for `--config`, and extended help printing configuration keys stay out of this release.
 
 ## Status
 

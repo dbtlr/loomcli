@@ -3,6 +3,7 @@ type: adr
 title: ADR-0056 - An option alias is an unadvertised long spelling of one option
 description: An option declares aliases, each one more long spelling that binds the one option it belongs to. An alias is unadvertised, as a Command's alias is under ADR-0002, so no listing shows it, and it carries no deprecation message of its own.
 status: accepted
+binds: all
 created: 2026-10-04
 modified: 2026-10-05
 ---

@@ -1,5 +1,6 @@
 ---
 description: "The plugin contract: identity and installation, global options and settings from plugins, plugin Commands, activation, environment preparation, and views from plugins."
+binds: mixed
 ---
 
 # Plugin contract

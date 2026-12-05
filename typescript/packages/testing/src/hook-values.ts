@@ -92,7 +92,7 @@ function freezeDeep<Value>(value: Value): Value {
  * writeEvent(event, logDestination({ stderr: process.stderr }));
  * ```
  *
- * @see https://github.com/dbtlr/loomcli/blob/main/docs/libs/testing.md#building-the-values-a-hook-reads
+ * @see https://github.com/dbtlr/loomcli/blob/main/typescript/docs/reference/testing.md#building-the-values-a-hook-reads
  * @public
  */
 function logEvent(values: LogEventValues = {}): LogEvent {
@@ -113,7 +113,7 @@ function logEvent(values: LogEventValues = {}): LogEvent {
  * writeEvent(logEvent({ level: 'error', message: 'Sync failed.' }), destination);
  * ```
  *
- * @see https://github.com/dbtlr/loomcli/blob/main/docs/libs/testing.md#building-the-values-a-hook-reads
+ * @see https://github.com/dbtlr/loomcli/blob/main/typescript/docs/reference/testing.md#building-the-values-a-hook-reads
  * @public
  */
 function logDestination(values: LogDestinationValues = {}): LogDestination {
@@ -134,7 +134,7 @@ function logDestination(values: LogDestinationValues = {}): LogDestination {
  * expect(percent(progressEvent({ completed: 3, state: 'ended', total: 4 }))).toBe('75%');
  * ```
  *
- * @see https://github.com/dbtlr/loomcli/blob/main/docs/libs/testing.md#building-the-values-a-hook-reads
+ * @see https://github.com/dbtlr/loomcli/blob/main/typescript/docs/reference/testing.md#building-the-values-a-hook-reads
  * @public
  */
 function progressEvent(values: ProgressEventValues = {}): ProgressEvent {

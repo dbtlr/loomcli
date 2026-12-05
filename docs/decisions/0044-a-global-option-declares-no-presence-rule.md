@@ -3,6 +3,7 @@ type: adr
 title: ADR-0044 - A global option declares no presence rule
 description: A global option declares neither required nor validateOmitted, so its omission is always plain absence and a rule that a value must exist belongs to the Commands that read it. This supersedes the ADR-0026 clause that a global takes the same configuration as option().
 status: accepted
+binds: all
 created: 2026-09-26
 modified: 2026-10-20
 ---

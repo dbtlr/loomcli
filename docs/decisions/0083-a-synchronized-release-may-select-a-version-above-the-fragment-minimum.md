@@ -3,8 +3,9 @@ type: adr
 title: ADR-0083 - A synchronized release may select a version above the fragment minimum
 description: The synchronized release cut accepts an explicit stable 0.x target at or above the fragment-derived minimum. Omission preserves automatic calculation, and fragment kinds continue to describe consumer effects.
 status: accepted
+binds: all
 created: 2026-10-15
-modified: 2026-11-11
+modified: 2026-12-05
 ---
 
 # ADR-0083 - A synchronized release may select a version above the fragment minimum
@@ -26,7 +27,7 @@ modified: 2026-11-11
 
 The PR title and synchronized manifests record the chosen target, so the cut needs no additional metadata file. A title alone cannot admit a release: the guard still reproduces its changelog, manifests, and lockfile.
 
-The pinned published tool in [ADR-0075](0075-the-release-workflow-runs-a-pinned-published-loom-cli.md) runs only `release plan` and `release record`. Those commands read the selected version instead of recalculating a bump. The PR guard builds the checkout's tool, so this change can ship without first publishing itself or changing the release-tool pin.
+The pinned published tool in [ADR-0075](../../typescript/docs/decisions/0075-the-release-workflow-runs-a-pinned-published-loom-cli.md) runs only `release plan` and `release record`. Those commands read the selected version instead of recalculating a bump. The PR guard builds the checkout's tool, so this change can ship without first publishing itself or changing the release-tool pin.
 
 ## Status
 
@@ -35,3 +36,4 @@ Accepted in 0.13.0.
 ## Changelog
 - 2026-11-01: [ADR-0132](0132-a-packages-changelog-cut-may-choose-its-version-cut-a-prerelease-and-set-a-shared-version.md), proposed, gives the public per-package `loom changelog write` the same floor rule through `--target`, with prereleases and any major, so this record's boundary that kept a chosen version to the synchronized cut gives way. The synchronized cut keeps its stable `0.x` forms and every other safeguard here. It binds when that record is accepted.
 - 2026-11-11: [ADR-0145](0145-below-1-0-0-a-feature-fragment-advances-the-minor.md), proposed, has a feature fragment advance the minor below `1.0.0`, so a feature milestone, this record's motivating case, takes a minor without a target. The target and its floor rule stand, and the floor rises with the fragment minimum. It binds when that record is accepted.
+- 2026-12-05: [ADR-0221](0221-per-language-versions-and-tags.md), accepted, scopes synchronized target selection to each implementation's own workspace and `<language>/v<version>` release under the shared-minor rule.

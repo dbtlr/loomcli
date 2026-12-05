@@ -3,6 +3,7 @@ type: adr
 title: ADR-0149 - init manages a hand-written authoring skill whose version a release cut carries
 description: loom init writes the authoring skill, a skill that teaches a coding agent to author a Loom application, as managed files at .agents/skills/loom/ under the piece skill. It is Markdown written by hand in @loomcli/loom, its links into the repository render at the running version's tag, and init removes an unedited file of its own that it no longer renders. A release PR fails unless the skill's metadata.version equals the release version, so each release reviews the skill in a preparatory PR before the cut.
 status: accepted
+binds: typescript
 created: 2026-11-14
 modified: 2026-11-17
 ---
@@ -13,9 +14,9 @@ modified: 2026-11-17
 
 A coding agent that writes a Loom application reads the code it imports and each export's doc comment, which [ADR-0147](0147-every-published-export-and-member-carries-a-doc-comment-and-every-value-an-example.md) requires of every published library. What neither shows is how the parts fit: how an application is laid out across files, when a middleware fits and when an action does, when a Command returns a result and when it throws a failure, what the `loom` bin does and when to run it, how to test an application, and how to ship one. Nothing in a new package teaches that, so an agent learns it by trial against validation.
 
-`loom init` already writes one agent skill, the changelog skill, as a [managed file](../glossary.md#toolchain) under [ADR-0068](0068-init-writes-scaffold-files-once-and-owns-managed-files.md), so it follows the toolchain an author runs. A skill that teaches authoring describes the libraries as well as the toolchain, so each release can make it wrong, and nothing would say so. The libraries and `@loomcli/loom` share one version under [ADR-0012](0012-synchronized-versions-from-manifests-and-owned-fragments.md), so one version names both.
+`loom init` already writes one agent skill, the changelog skill, as a [managed file](../../../docs/glossary.md#toolchain) under [ADR-0068](../../../docs/decisions/0068-init-writes-scaffold-files-once-and-owns-managed-files.md), so it follows the toolchain an author runs. A skill that teaches authoring describes the libraries as well as the toolchain, so each release can make it wrong, and nothing would say so. The libraries and `@loomcli/loom` share one version under [ADR-0012](../../../docs/decisions/0012-synchronized-versions-from-manifests-and-owned-fragments.md), so one version names both.
 
-The release guard limits a release PR's diff to version fields, the lockfile, the changelog section, consumed-fragment deletions, and decision acceptances, as the [PR guard reference](../maintaining/pr-guards.md#release-prs) states.
+The release guard limits a release PR's diff to version fields, the lockfile, the changelog section, consumed-fragment deletions, and decision acceptances, as the [PR guard reference](../../../docs/maintaining/pr-guards.md#release-prs) states.
 
 ## Decision
 

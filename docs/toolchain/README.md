@@ -1,5 +1,6 @@
 ---
 description: The router into the loom toolchain. What @loomcli/loom is, then one page per command, each listed with the moment to open it.
+binds: mixed
 ---
 
 # Toolchain reference
@@ -8,7 +9,7 @@ description: The router into the loom toolchain. What @loomcli/loom is, then one
 
 Author tooling lives in the toolchain. A tool that writes files into the author's repository, generates sources, or runs checks is a `loom` command, even when `loom` must load or assemble the author's application to do it; it is never a hidden plugin Command inside the application. A [hidden Command](../glossary.md#names-and-routing) is a full operator Command kept off the listings. Operator-facing plugin Commands, such as `skills install`, stay in the application.
 
-The toolchain has no `check` command: the assembly check from [`@loomcli/testing`](../libs/testing.md), which `loom init` wires into a test, replaces it under [ADR-0099](../decisions/0099-an-assembly-check-from-loomcli-testing-replaces-loom-check.md). `loom build` offers no `bun-windows-*` target, under [ADR-0100](../decisions/0100-acceptance-plans-live-beside-the-tests.md).
+The toolchain has no `check` command: the assembly check from [`@loomcli/testing`](../../typescript/docs/reference/testing.md), which `loom init` wires into a test, replaces it under [ADR-0099](../decisions/0099-an-assembly-check-from-loomcli-testing-replaces-loom-check.md). `loom build` offers no `bun-windows-*` target, under [ADR-0100](../decisions/0100-acceptance-plans-live-beside-the-tests.md).
 
 ## Commands
 
@@ -19,4 +20,4 @@ The toolchain has no `check` command: the assembly check from [`@loomcli/testing
 - [loom skills export](skills.md): open it when you keep a committed copy of application skills and generated references.
 - [Installing a release](install.md): open it to publish binaries for `install.sh` or render a Homebrew formula.
 
-This repository's own release commands `loom release cut`, `plan`, and `record` are hidden and not part of this contract. `loom release formula` is the one release command that is, and [Publish a Homebrew formula](install.md#publish-a-homebrew-formula) documents it. The [changelog compiler](../maintaining/changelog-compiler.md), [PR guards](../maintaining/pr-guards.md), and [release workflow](../maintaining/release-workflow.md) references document the hidden commands.
+This repository's own release commands `loom release cut`, `plan`, and `record` are hidden and not part of this contract. `loom release formula` is the one release command that is, and [Publish a Homebrew formula](install.md#publish-a-homebrew-formula) documents it. The [changelog compiler](../../typescript/docs/maintaining/changelog-compiler.md), [PR guards](../maintaining/pr-guards.md), and [release workflow](../maintaining/release-workflow.md) references document the hidden commands.

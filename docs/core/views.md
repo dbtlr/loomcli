@@ -1,5 +1,6 @@
 ---
 description: "The view registry: how a plugin declares a view, how an application overrides it, how core resolves the override, and the lane views core ships."
+binds: mixed
 ---
 
 # Views

@@ -3,21 +3,22 @@ type: adr
 title: ADR-0103 - Process acceptance comes from Loom's own pipeline and the packed consumer
 description: Proof that Loom works as a real process comes from Loom's own pipeline, which runs the loom CLI on every check, PR guard, and release, and from the packed consumer, which runs what an author installs under Node and Bun on Linux and macOS. A process test covers only what a process has; everything else, the example applications included, runs in-process, and each runtime's CI job runs the suite under that runtime. Acceptance evidence still uses only the public API. It supersedes ADR-0014.
 status: accepted
+binds: mixed
 created: 2026-10-21
-modified: 2026-10-24
+modified: 2026-12-05
 ---
 
 # ADR-0103 - Process acceptance comes from Loom's own pipeline and the packed consumer
 
 ## Context
 
-[ADR-0014](0014-acceptance-evidence-runs-against-the-packed-package.md) makes the example applications the acceptance surface and has them run as real processes under Node and Bun on every supported platform. Its dated entries, with [ADR-0016](0016-a-release-merge-publishes-through-one-idempotent-workflow.md), add a runtime consumer that installs the packed tarballs, on Linux only.
+[ADR-0014](../../typescript/docs/decisions/0014-acceptance-evidence-runs-against-the-packed-package.md) makes the example applications the acceptance surface and has them run as real processes under Node and Bun on every supported platform. Its dated entries, with [ADR-0016](0016-a-release-merge-publishes-through-one-idempotent-workflow.md), add a runtime consumer that installs the packed tarballs, on Linux only.
 
 Each child process costs 125 to 420 ms to start. A CI run takes a median of 877 s, nearly all of it in tests, and 190 of 239 test files start children, which hold 1,840 s of the 1,891 s the tests take on Linux under Node. Most of those children prove nothing a test worker could not: a fixture such as the configuration plugin's already calls `application().run({ host })` and runs as a separate script only because it reads `process.argv` and `process.env` at the top of the file.
 
 Two sources of process evidence now exist that ADR-0014 did not have:
 
-- **Loom's own pipeline runs the shipped CLI as a process.** `pnpm check` runs the workspace `loom` bin's `loom build` on the textstat and jsonkit examples and `loom changelog check`. The PR guard runs `loom pr check`, and the release workflow runs the published `loom release plan` and `loom release record` under [ADR-0075](0075-the-release-workflow-runs-a-pinned-published-loom-cli.md).
+- **Loom's own pipeline runs the shipped CLI as a process.** `pnpm check` runs the workspace `loom` bin's `loom build` on the textstat and jsonkit examples and `loom changelog check`. The PR guard runs `loom pr check`, and the release workflow runs the published `loom release plan` and `loom release record` under [ADR-0075](../../typescript/docs/decisions/0075-the-release-workflow-runs-a-pinned-published-loom-cli.md).
 - **`pnpm check:packed` runs what an author installs.** It installs the packed tarballs into a consumer, compiles against their declarations, lints them, and runs the consumer's entries and a `loom build` bundle as processes under Node and Bun. That is closer to an author's application than the examples, which run against the workspace build.
 
 ## Decision
@@ -55,3 +56,4 @@ Accepted on merge. It governs Loom's own test suite and CI, which no release shi
 - 2026-10-21: Accepted. ADR-0014 moves to superseded in the same change, and [ADR-0100](0100-acceptance-plans-live-beside-the-tests.md), proposed, no longer restates the evidence rules this record holds.
 - 2026-10-21: The Bun jobs run the suite under Bun through `pnpm verify:bun`, test workers included, so a test that moves in-process runs under Node in the Node jobs and under Bun in the Bun jobs. `LOOM_TEST_RUNTIME` names the runtime of the whole suite, and a test fails when a worker runs on another. The gap is closed: the Decision's sentence that the Bun jobs do not yet run the suite under Bun, and the Consequences paragraph on vitest running under Node in both jobs, are historical. The decision is unchanged.
 - 2026-10-24: [ADR-0107](0107-a-run-reads-the-process-through-one-process-handle.md), proposed, replaces `run({ host })` in this record's in-process runs with `run({ process: mockProcess(...) })`, a sealed process handle from `@loomcli/testing` that reads nothing from the test's process. The shutdown, the `onShutdown` order, and the re-raise of [ADR-0106](0106-a-signal-ends-the-process-within-one-bounded-shutdown.md) become testable in-process through a mock's signal source, and so do the exit code `run()` writes to the handle and a working directory that cannot be read. A real signal on a real terminal, a pseudo-terminal, a real shell, and a process's own exit status stay what a process test proves, and real-process evidence still comes from Loom's own pipeline and the packed consumer. It binds when that record is accepted.
+- 2026-12-05: **Binding scope.** Shared acceptance principles carried from ADR-0014 (public-API-only tests, in-process vs process-only split, support proved by CI) bind every implementation. `pnpm check:packed`, packed npm tarballs, `.d.ts` type consumer, Node/Bun CI matrix, `vitest`, and `LOOM_TEST_RUNTIME` bind TypeScript alone.

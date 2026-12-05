@@ -784,7 +784,7 @@ function defaultLibc(platform: string): 'glibc' | undefined {
  * expect(mock.stdout.text).toBe('name\nversion\n');
  * ```
  *
- * @see https://github.com/dbtlr/loomcli/blob/main/docs/libs/testing.md#mockprocess
+ * @see https://github.com/dbtlr/loomcli/blob/main/typescript/docs/reference/testing.md#mockprocess
  * @public
  */
 function mockProcess(fields: MockFields = {}): MockProcess {

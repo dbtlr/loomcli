@@ -3,6 +3,7 @@ type: adr
 title: ADR-0115 - Help pages a long page through the operator's pager on opt-in
 description: Core adds out.text(data, view), which returns the text out.render would write and writes nothing. With help's paging setting on, and only on a stdout terminal whose TERM is set, not empty, and not dumb, outside CI, help hands a page that holds at least the terminal's rows of lines to PAGER, less by default, run through /bin/sh -c exec with LESS=FRX when LESS is unset, through host.spawn. An empty PAGER or cat turns it off, a pager that cannot start leaves the page unpaged, and the run exits 0 whatever the pager does. Ctrl-C cancels the run as it does anywhere else and ends the pager with it.
 status: accepted
+binds: all
 created: 2026-10-27
 modified: 2026-11-04
 ---
@@ -56,7 +57,7 @@ A paged page holds the bytes help prints unpaged; only where they go changes. A 
 
 Cleanup on cancellation is guaranteed for a `PAGER` that names one command, and this record accepts a limit for a pipeline. `exec` replaces the shell with no single program there, so ending the child sends `SIGTERM` to the shell alone, and a member of a pipelined `PAGER`, less included, can outlive the run however it is cancelled. A `PAGER` that opens with a variable assignment prints unpaged; `env` in front of it pages.
 
-A test of a paged page under a [mock](../libs/testing.md#mockprocess) scripts `/bin/sh` in `programs`, because the pager starts through `host.spawn` and a mock refuses a program it has no script for. A process fixture proves the real shell, the terminal, and the signal.
+A test of a paged page under a [mock](../../typescript/docs/reference/testing.md#mockprocess) scripts `/bin/sh` in `programs`, because the pager starts through `host.spawn` and a mock refuses a program it has no script for. A process fixture proves the real shell, the terminal, and the signal.
 
 This narrows [ADR-0008](0008-rendered-output-is-a-neutral-call.md)'s statement that `out.render` is the one call that resolves a view: `out.text` resolves a view the same way and writes nothing, and `out.render` stays the one call that writes a rendered value. It adds to [ADR-0058](0058-help-owns-ordered-sections-with-at-most-two-heading-levels.md)'s help plugin a factory setting that changes where a long page goes and nothing in its sections or layout, and it reads the wrapped page of [ADR-0087](0087-help-wraps-its-prose-to-the-destinations-columns-and-keeps-its-literals-whole.md), laid out at stdout's `columns`, to decide whether the page fits. ADR-0008, ADR-0058, and ADR-0087 carry dated entries.
 

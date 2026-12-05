@@ -3,8 +3,9 @@ type: adr
 title: ADR-0069 - Core hands log events to onLog hooks and writes no log record
 description: The action, middleware, source, and onFailure contexts gain a log with five levels. Each call becomes a frozen log event, shaped to the OpenTelemetry log record, that core hands to every installed plugin's onLog hook with the outermost run's destination. Core logs each failure it reports, a defect at fatal with its stack in both builds, and writes no log record itself.
 status: accepted
+binds: mixed
 created: 2026-10-10
-modified: 2026-11-18
+modified: 2026-12-05
 ---
 
 # ADR-0069 - Core hands log events to onLog hooks and writes no log record
@@ -58,3 +59,4 @@ Accepted in 0.11.0.
 - 2026-11-18: [ADR-0176](0176-a-log-binds-fields-with-with-and-an-application-redacts-field-paths-from-every-log-event-at-the-copy.md), proposed, extends the A call clause: `Log` gains `with(fields)`, which copies the fields once and returns a `Log` whose every event carries them, a call's own field winning a shared name, and the copy of a call's or a `with` call's fields writes `"[Redacted]"` for each dotted path the Application lists under `log: { redact }`, so no `onLog` hook reads the value. It binds when that record is accepted.
 - 2026-11-18: [ADR-0178](0178-operators-control-log-files-and-levels-and-failures-name-the-runs-log.md), proposed, narrows the failure-event ordering: the event is recorded after translation and before failure hooks, with no hints, so a hint can name the file that received it as its first record. It binds when that record is accepted.
 - 2026-11-18: [ADR-0179](0179-the-logging-plugin-emits-opentelemetry-records-through-the-authors-logger.md), proposed, supersedes this record's sentence that each field maps to a field of the OpenTelemetry log record, Resource, InstrumentationScope, and the trace id included: its OpenTelemetry logging destination maps the application to `service.*` record attributes, the plugin to `loom.plugin`, and the run to the attribute `loom.run`, and leaves the Resource, the scope, and the trace context to the author's SDK. It binds when that record is accepted.
+- 2026-12-05: **Binding scope.** Shared five-level `log`, OpenTelemetry-shaped `LogEvent`, `onLog` hooks, and fatal defect logging bind every implementation. JavaScript field-copy serialization (`JSON.stringify`, `bigint`, `Error`, `"[Circular]"`) and ADR-0093 getter removals bind TypeScript alone.

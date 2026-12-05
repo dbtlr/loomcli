@@ -3,6 +3,7 @@ type: adr
 title: ADR-0216 - Service units can set environment, output, and stop timeout
 description: The service plugin can set variables from the install host, send stdout and stderr to one file, and set the manager's stop timeout. Without these settings it writes the same unit as before.
 status: accepted
+binds: all
 created: 2026-11-20
 modified: 2026-11-21
 ---

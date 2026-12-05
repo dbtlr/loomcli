@@ -1,5 +1,6 @@
 ---
 description: "Providers: typed values an action opts in to, such as a database pool or a session. The provider value, its opener, opting in through uses, the ephemeral and persistent lifetimes, when core builds and closes a value, and how a failing provider ends a run."
+binds: mixed
 ---
 
 # Providers
@@ -203,15 +204,7 @@ Core closes each value it built at the end of its lifetime.
 
 ## Testing a Command that uses a provider
 
-```ts
-import { vi } from 'vitest';
+How a test substitutes a provider's opener depends on the implementation:
 
-// Every run that builds the pool in this test file reads the fake.
-vi.mock('../src/open-pool.js', () => ({
-  default: () => ({ end: async () => {}, query: async () => [] }),
-}));
-```
-
-A provider's opener loads through `import()`, so the test runner's module mocking substitutes it: `vi.mock` in Vitest or `mock.module` in Bun, on the opener's module or on the driver beneath it. Core has no member that supplies a provided value to `run()` or `invoke`.
-
-A unit test of an extracted handler states its provided values through `@loomcli/testing`'s [`actionContext`](../libs/testing.md#actioncontext), which builds the handler's context with no run, so no opener loads. The rule for a run is unchanged: `run()` and `invoke` still take no provided value.
+- **TypeScript:** Mock the opener's module with `vi.mock` or `mock.module`, or pass provided values directly to an extracted handler through `actionContext`, as [Testing a Command that uses a provider](../../typescript/docs/reference/testing.md#testing-a-command-that-uses-a-provider) describes.
+- **Rust:** Substitute the opener on the run with `RunOptions::substitute(&provider, opener)`, or pass provided values through `loomcli-testing` (see [Core API design](../../rust/docs/design/core-api.md) and [Deviations](../../rust/docs/deviations.md)).

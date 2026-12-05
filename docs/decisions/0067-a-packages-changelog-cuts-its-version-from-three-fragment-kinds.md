@@ -3,6 +3,7 @@ type: adr
 title: ADR-0067 - A package's changelog cuts its version from three fragment kinds
 description: Any package keeps its own .changes/ and CHANGELOG.md in its package directory and reads its version from package.json, never from tags. Fragments are breaking, feature, or fix, and the highest kind present decides the bump, major, minor, or patch from 1.0, and minor or patch below it. loom changelog check validates the fragments, and loom changelog write cuts the version, renders the section, and consumes the fragments atomically. ADR-0012 keeps governing this repository's synchronized release.
 status: accepted
+binds: all
 created: 2026-10-07
 modified: 2026-11-11
 ---

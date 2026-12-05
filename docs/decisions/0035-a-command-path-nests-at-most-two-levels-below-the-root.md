@@ -3,6 +3,7 @@ type: adr
 title: ADR-0035 - A Command path nests at most two levels below the root
 description: A routed path holds at most two Command names below the root, so `app a b` is valid and `app a b c` is a declaration error. The cap is an internal constant rather than a public option, so raising it later relaxes a rule and breaks no application.
 status: superseded
+binds: all
 superseded_by: ADR-0094
 created: 2026-09-25
 modified: 2026-10-22

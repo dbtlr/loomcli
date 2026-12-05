@@ -3,6 +3,7 @@ type: adr
 title: ADR-0046 - A failure view reads where the run was, and plugins add hint lines
 description: Every failure view's context gains the application name and the Command path routing walked, filled where run() catches the failure. Plugins add hint lines to a failure through an optional onFailure lifecycle hook that reads the graph and the Command at that path, and the view receives the hints. A broken hook follows the broken-view rule. Core keeps an issue's own fields and rewrites only its path.
 status: accepted
+binds: all
 created: 2026-09-27
 modified: 2026-11-19
 ---

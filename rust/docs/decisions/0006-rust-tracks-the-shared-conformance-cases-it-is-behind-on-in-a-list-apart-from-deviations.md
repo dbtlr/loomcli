@@ -3,6 +3,7 @@ type: adr
 title: ADR-0006 - Rust tracks the shared conformance cases it is behind on in a list, apart from deviations
 description: The conformance cases live in the repository's shared conformance/ directory, captured from TypeScript, and both implementations check them. A case Rust has yet to match is listed with its differing parts in rust/conformance/behind.json, which Rust work only shrinks and a TypeScript change that alters expected output grows. A listed case that matches, or whose listed parts no longer all differ, fails the run. Deviations stay in docs/deviations.md and rust/conformance/accepted.json.
 status: proposed
+binds: rust
 created: 2026-11-24
 modified: 2026-11-26
 ---

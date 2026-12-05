@@ -3,6 +3,7 @@ type: adr
 title: ADR-0088 - Pack views lay out lists, headings, rules, prose, and boxes
 description: The plugin pack adds five pack views beside the table and records. The list is a whole view over items with nested children. The heading, the rule, prose, and the box are views over a string that take marked text their author owns. A box can frame another view, which it renders with columns narrowed by its frame. Off a terminal nothing wraps, and the rule alone draws a length of its own, 80.
 status: accepted
+binds: all
 created: 2026-10-18
 modified: 2026-10-20
 ---

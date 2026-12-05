@@ -3,8 +3,9 @@ type: adr
 title: ADR-0057 - A counted option counts its occurrences and an implied value fills a bare spelling
 description: An option declares type count to read how many times it was supplied, as a number that is 0 when absent, with no value, validator, default, or presence rule. A string option declares implied to name the value a bare spelling supplies, so an explicit value is attached and the next word is never taken. Both are ordinary options on every declarer, and a parent's own option rebinds to a child's only when both read words the same way.
 status: accepted
+binds: mixed
 created: 2026-10-04
-modified: 2026-10-20
+modified: 2026-12-05
 ---
 
 # ADR-0057 - A counted option counts its occurrences and an implied value fills a bare spelling
@@ -57,3 +58,4 @@ Accepted in 0.8.0.
 - 2026-10-19: [ADR-0090](0090-an-operators-v-or-q-settles-the-runs-verbosity-right-after-graph-build.md), proposed, prints the quiet-marked counted option in help as `-q, --quiet`, with no `...`, because its further occurrences add nothing to the run's verbosity. Every other counted option keeps `-v, --verbose...`, and its count stays uncapped. It binds when accepted.
 - 2026-10-20: [ADR-0093](0093-a-value-that-bypasses-the-types-gets-no-rule.md), proposed, ends this record's clauses that a counted option's call throws for a JavaScript author, under `@loomcli/core/count-option-value-rule`, `@loomcli/core/count-option-multiple`, `@loomcli/core/polarity-on-count`, and `@loomcli/core/implied-on-boolean-or-count`, and that `implied` on a Boolean or counted option or an `implied` that is not a string throws at the call. TypeScript rejects each at the call, and a value that bypasses the types gets no rule. `@loomcli/core/invalid-implied` stays, because an implied value the author declared must never reach the operator as an input problem. It binds when that record is accepted.
 - 2026-11-15: [ADR-0161](0161-a-string-option-may-declare-an-arity-and-each-occurrence-takes-that-many-separate-words.md), proposed, adds one value class per arity count beside the four this record names: a string option that takes that many separate words. A parent's own option rebinds only to an option of the same class, the same count included. It binds when accepted; every other clause remains unchanged.
+- 2026-12-05: **Binding scope.** Shared counted options, implied values, and value-class rebinding bind every implementation. TypeScript union-widening notes and JavaScript-caller runtime checks (removed by ADR-0093) bind TypeScript alone.

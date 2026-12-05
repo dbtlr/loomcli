@@ -3,6 +3,7 @@ type: adr
 title: ADR-0062 - A control option is marked by the plugin that declares it, and core never reads the fact
 description: An option config takes control, a Boolean core fact that marks an option as controlling the invocation rather than feeding the Command's work. Whoever declares the option sets it; help, version, the manifest, the formatter, and the configuration plugin set it on their options. inspect() and the manifest publish it, the MCP tool listing omits marked options, help is unchanged, and core behaves the same at run time.
 status: accepted
+binds: all
 created: 2026-10-05
 modified: 2026-10-06
 ---

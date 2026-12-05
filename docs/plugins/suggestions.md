@@ -1,5 +1,6 @@
 ---
 description: "The suggestions plugin: did-you-mean hints for an unknown Command, option, or rejected closed-set value."
+binds: all
 ---
 
 # Suggestions plugin

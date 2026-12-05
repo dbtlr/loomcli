@@ -1,5 +1,6 @@
 ---
 description: "How a run decides once whether it may ask the operator questions, how the terminal decides whether a question redraws or asks line by line, and how a local string option or a string argument becomes required only when input is not interactive."
+binds: mixed
 ---
 
 # Interaction

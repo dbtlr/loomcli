@@ -3,6 +3,7 @@ type: adr
 title: ADR-0024 - Application registration provides globals to standalone Commands
 description: One shallow Application environment registration supplies global types across modules; the Application alone supplies global values at invocation.
 status: superseded
+binds: typescript
 superseded_by: ADR-0026
 created: 2026-09-13
 modified: 2026-09-13
@@ -40,4 +41,4 @@ Accepted 2026-09-13 with Application registration in the public SDK. `pnpm verif
 
 ## Changelog
 
-- 2026-09-13: Superseded by [ADR-0026](0026-applications-declare-global-options-through-a-fluent-method.md). Global declarations move to `Application.globalOption()`; automatic registration and library contracts remain in force.
+- 2026-09-13: Superseded by [ADR-0026](../../../docs/decisions/0026-applications-declare-global-options-through-a-fluent-method.md). Global declarations move to `Application.globalOption()`; automatic registration and library contracts remain in force.

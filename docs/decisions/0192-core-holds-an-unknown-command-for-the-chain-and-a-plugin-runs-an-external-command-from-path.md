@@ -3,8 +3,9 @@ type: adr
 title: ADR-0192 - Core holds an unknown command for the chain, and a plugin runs an external command from PATH
 description: Routing still finds an unknown command where it does today, but core holds UnknownCommandError and raises it at the dispatch boundary, in run() and invoke() alike, after running only the 'always' middleware. Those middleware read the unknown word and the words after it under a new unknownCommand member of the middleware context, beside invokedBy, so one can take the run over, and a run whose action never dispatched may end with a code a middleware stated. Nothing past the word is parsed or validated, so an application without such a middleware prints and exits as it does today. The first-party externalCommands() plugin uses the seam: when the first word of argv is unknown, it walks the run's PATH for a file named <application>-<word>, starts the file it found, and exits with the child's code. It supersedes in part ADR-0017's and ADR-0055's rule that an unknown command fails before the chain, and narrows ADR-0028, ADR-0032, ADR-0059, ADR-0095, and ADR-0097.
 status: accepted
+binds: mixed
 created: 2026-11-19
-modified: 2026-11-21
+modified: 2026-12-05
 ---
 
 # ADR-0192 - Core holds an unknown command for the chain, and a plugin runs an external command from PATH
@@ -154,7 +155,7 @@ A spawn's error cannot say whether a program exists. On Windows, libuv searches 
   - ADR-0090, because verbosity still settles 0.
 - The reference amends with it:
   - [Commands](../core/commands.md#global-consumption-and-routing), [Middleware](../core/middleware.md), [Invocation](../core/invocation.md), [Input sources](../core/input-sources.md), [Interaction](../core/interaction.md), [Plugin contract](../core/plugin-contract.md#activation), [Failures](../core/failures.md), and [Signals](../core/signals.md).
-  - [Verbosity](../core/verbosity.md), [Testing](../libs/testing.md), and the help and manifest plugins' pages.
+  - [Verbosity](../core/verbosity.md), [Testing](../../typescript/docs/reference/testing.md), and the help and manifest plugins' pages.
   - The glossary's **Routing**, **Lifecycle hook**, **Exit code**, and **Middleware**, and its new **External command**.
   - The plugin pack's index.
 
@@ -168,3 +169,4 @@ Accepted in 0.20.0.
 - 2026-11-19: Matched git's search after review. A candidate on POSIX is a regular file the run's user may execute, checked with `accessSync` and `X_OK`, as git's `locate_in_PATH` checks it, so a file without the execute bit is passed over and a later executable copy runs, and a word with no candidate reports the unknown command. Skipping a relative or empty `PATH` entry is stated as a deliberate deviation. Windows tries `.com` before `.exe`, and takes `PATH` over `Path` by Node's sorted-key rule.
 - 2026-11-19: Settled after review. The plugin finds the program by walking the run's `PATH` itself and spawns the absolute path, because a spawn's error cannot say whether a program exists. The word follows `isPortableName`. The plugin acts only on the first word of argv (LM-q75). `exitCode` is typed `ExitCode` with no run-time check and no diagnostic rule, under ADR-0095 and ADR-0093, and a takeover includes a caught boundary fault. The `completed` outcome's `exitCode` is optional.
 - 2026-11-19: Implemented (LM-396). The owner confirmed LM-q70, LM-q71, LM-q72, LM-q73, and LM-q75 on 2026-11-19. The `completed` outcome carries `exitCode` only when a takeover stated a code other than 0, so an author's existing exact match of a completed outcome still holds. The failure sentence opens with the application's name, because a `FatalError` takes no prefix. `@loomcli/testing`'s `middlewareContext` gains `unknownCommand`, `invokedBy`, and `exitCode`, read as `null`, `'argv'`, and `undefined` when unstated.
+- 2026-12-05: **Binding scope.** Shared held `UnknownCommandError`, `exitCode` 0..255, and `externalCommands()` `PATH` resolution and sentences bind every implementation. TypeScript's type-only `ExitCode` bound, `node:fs` calls, Node sorted-key Windows `PATH` tie-breaks, and Node/Bun no-`exec` notes bind TypeScript alone.

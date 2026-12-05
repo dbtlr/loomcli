@@ -10,7 +10,7 @@ This workspace is the Rust implementation of [Loom CLI](../README.md), a framewo
 
 The reference is the TypeScript workspace at [`../typescript`](../typescript) and the repository's shared documents at [`../docs`](../docs). They bind this port, and the repository's [AGENTS.md](../AGENTS.md) holds the rules every language follows. [ADR-0217](../docs/decisions/0217-parity-between-looms-implementations-is-the-operators-experience.md) states what parity between the two implementations covers.
 
-- In the [principles](../docs/principles.md), "Node and Bun underneath" reads as "std and tokio underneath", and "types, then lint, then diagnostics" reads as "types, then `#[must_use]` and clippy, then diagnostics".
+- [docs/principles.md](docs/principles.md) applies the shared [principles](../docs/principles.md) to Rust (`std` and `tokio` underneath; types, then `#[must_use]` and `clippy`, then diagnostics).
 - `../docs/core`, `../docs/plugins`, `../docs/libs`, and `../docs/toolchain` state behavior. Open the page for the area under change, and the decision records it cites, before writing code.
 - `../typescript/packages/*/tests` are the behavioral oracle. Port a behavior's test cases with the behavior, and give each reference test file a row in its crate's test map (`crates/<crate>/tests/README.md`, or a page under [`crates/loomcli-plugins/tests/maps/`](crates/loomcli-plugins/tests/maps/)): ported, partly ported with what remains, or not applicable with why.
 

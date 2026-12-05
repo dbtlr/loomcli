@@ -3,8 +3,9 @@ type: adr
 title: ADR-0211 - Update notices name the package manager's upgrade command
 description: Core derives a Homebrew installation from a Cellar path, and an npm, pnpm, Bun, or Yarn installation from that package manager's global root, when no installation record matches. The build bakes the npm package name, and loom build --target npm bakes it into each platform binary. The self-update plugin uses GitHub release facts to show notices that name the installer's command for the announced version, and gives the command for the version asked for when it refuses to replace a package-managed installation. A name outside an allow-list grammar gives no command.
 status: accepted
+binds: mixed
 created: 2026-11-19
-modified: 2026-11-21
+modified: 2026-12-05
 ---
 
 # ADR-0211 - Update notices name the package manager's upgrade command
@@ -121,7 +122,7 @@ The exact npm version fixes the prerelease case. A `next` operator's notice name
 - **The type.** Making the digest optional widens a value authors read from `string` to `string | undefined`. Authors who rely on a digest check for one before using it.
 - **The runtime.** `installation` is now present for Homebrew, npm, pnpm, Bun, and Yarn runs, where it was absent before. Code that reads its presence as "installed by the script", such as code that offers its own update path when an installation is present, now takes that path for such a run. Such code reads `installation.method` or `installation.digest` instead. The [installation record](../core/installation-record.md) example shows the check.
 
-The implementation therefore carries a `breaking.` fragment that names both breaks, with migration steps under the [fragment guide](../../typescript/.changes/README.md). It regenerates and commits the public API report with `pnpm check:api --update` and verifies it with `pnpm check:api`. [Public exports](../core/public-exports.md) defines the report contract.
+The implementation therefore carries a `breaking.` fragment that names both breaks, with migration steps under the [fragment guide](../../typescript/.changes/README.md). It regenerates and commits the public API report with `pnpm check:api --update` and verifies it with `pnpm check:api`. [Public exports](../../typescript/docs/reference/public-exports.md) defines the report contract.
 
 The acceptance plans live beside the [installation](../../typescript/packages/plugins/tests/installed-files.test.ts), [notices](../../typescript/packages/plugins/tests/update-notices.test.ts), [replacement](../../typescript/packages/plugins/tests/self-update.test.ts), and [build](../../typescript/packages/loom/tests/build.test.ts) tests.
 
@@ -138,3 +139,4 @@ Accepted in 0.20.0.
 - 2026-11-19: After implementation review, self-update checks the script record's realpath for package-manager ownership through `packageManagerInstallation`, a new `@loomcli/core` export that applies core's Cellar and npm global-root rules to an absolute realpath. The npm refusal names only the manager when the channel cannot be used as a dist-tag.
 - 2026-11-19: After the milestone review, the npm package name rule moves to `@loomcli/core` as `isNpmPackageName`, a new export, so `loom build --target npm` checks the manifest name by the rule the plugin reads `npmPackage` by. ADR-0073 carries a dated entry for the early refusal and the ownership check of the recorded path.
 - 2026-11-20: Derives `pnpm`, `bun`, and `yarn`, each a method of its own, from those package managers' global roots, pnpm's in both its layout through version 10 and its global virtual store from version 11. Notices and refusals name `pnpm add -g`, `bun add -g`, and `yarn global add`, and the skip reason names what core found, an installation record or a package manager's global root, rather than who installed the application (LM-586).
+- 2026-12-05: **Binding scope.** Shared Homebrew Cellar and package-manager global-root detection, allow-list grammars, optional `digest`/`formula`/`npmPackage`, and notice/refusal sentences bind every implementation. Node/Bun bundle entry-script path detection vs compiled binary and `loom build` reading `package.json` `name` bind TypeScript alone.
