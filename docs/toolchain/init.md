@@ -8,8 +8,10 @@ binds: mixed
 This page documents `loom init`, which scaffolds a new application or adds the pieces an existing package lacks, and the managed files it keeps current. An author runs it to start an application or to refresh those files.
 
 ```text
-loom init [--only <piece>]... [--linter oxlint|eslint] [--test-runner bun|vitest] [--force]
+loom init [--language typescript|rust] [--only <piece>]... [--linter oxlint|eslint] [--test-runner bun|vitest] [--force]
 ```
+
+`--language` is proposed in [ADR-0223](../decisions/0223-loom-serves-each-language-through-a-language-adapter.md) and ships with the Rust adapter.
 
 ```sh
 mkdir notes && cd notes
@@ -20,9 +22,9 @@ pnpm check
 
 In an empty directory nothing is installed yet, so the first run goes through the package runner. Inside a package that already depends on `@loomcli/loom`, the bin is `loom`, as the rest of this page writes it.
 
-`loom init` scaffolds a new application in an empty directory, or adds the pieces an existing package lacks. It writes two sorts of files: scaffold files, which become the author's at once, and managed files, which init keeps current.
+`loom init` scaffolds a new application in an empty directory, or adds the pieces an existing package lacks. It writes two sorts of files: scaffold files, which become the author's at once, and managed files, which init keeps current. The scaffold files below are the TypeScript adapter's; a Rust package's are under [A Rust package](#a-rust-package).
 
-- **Where.** In an empty working directory, init scaffolds a new application there, whatever lies above it. Otherwise it acts on the package directory. In a directory that is neither empty nor inside a package, init asks at a terminal whether to create a `package.json` there, and an accepted answer writes the same new `package.json` an empty directory gets and scaffolds the directory. Init checks the directory's name before it asks. Declined, off a terminal, under CI, or under `--no-input`, init fails with exit 1 and says to create a `package.json` with `npm init -y`, or the package manager's equivalent, and run init again. Init has no option that creates one off a terminal.
+- **Where.** In an empty working directory, init scaffolds a new application there, whatever lies above it. Otherwise it acts on the package directory. In a directory that is neither empty nor inside a package, init asks at a terminal whether to create a `package.json` there, and an accepted answer writes the same new `package.json` an empty directory gets and scaffolds the directory. Init checks the directory's name before it asks. Declined, off a terminal, under CI, or under `--no-input`, init fails with exit 1 and says to create a `package.json` with `npm init -y`, or the package manager's equivalent, and run init again; under `--language rust`, it says to create a `Cargo.toml` with `cargo init`. A `package.json` made for a Rust scaffold by mistake is removed before init runs again. Init has no option that creates one off a terminal.
 - **Configured paths.** Each path this page names is its convention. A package's [configuration file](build.md#the-configuration-file) moves it: the application module, the entry, and the test are written at `paths.application`, `paths.entry`, and `<source>/application.test.ts`, the test importing the application module by its relative path; `bin` names the entry's bundle in `paths.out`; the fragment guide is `<changes>/README.md`; and `install.sh` is rendered at `paths.installer` and checked for drift there. Init creates the directories a path needs, and what it writes names the configured paths: the fragment guide and the changelog skill name the configured fragment folder and changelog, the authoring skill alone names the conventions and tells the agent that `loom.config.json` moves them, and `tsconfig.json`'s `include`, the linter's file globs, and the `check` script's lint target name the configured `source`. It writes no `loom.config.json`, because conventions need none.
 - **A new application uses conventions.** When init scaffolds a new application, in an empty directory or one where it creates `package.json`, it uses every path's convention and ignores the configuration, a file `--config` names included, because the lookup from a directory with no `package.json` reaches the package above it, whose file describes that package. The lookup still reads that file, so a broken one, or one holding a value its schema rejects, fails the scaffold, under [a wrong file fails the run](build.md#the-configuration-file). Correct that package's file, or run init with `--no-config`.
 - **Checked first.** Init reads `package.json` before it asks a question or writes a file. A `package.json` that is not valid JSON, or not a JSON object, fails under the [unreadable `package.json`](build.md#one-package-directory) rule, and init never rewrites one. A package that names no application fails with the name rule's fix when a piece the run writes reads the name, which `package`, `application`, `entry`, `test`, and `install` do, so `--only changes` still writes the fragment guide in such a package.
@@ -56,3 +58,27 @@ In an empty directory nothing is installed yet, so the first run goes through th
 - **A file init no longer renders.** When the run writes the piece `skill`, a Markdown file under `.agents/skills/loom/`, reached through no symbolic link, that carries init's header and matches its checksum, but that the running `loom` does not render, such as a reference a later release renamed, is removed, with any directory the removal leaves empty, and init prints one line for it. A drifted one stays, with a warning that the running `loom` no longer ships it, that `--force` removes it, and that deleting its header keeps it.
 - **Leaving management.** Deleting the header releases a file from management. Init then treats it as the author's file and never writes it again, and never warns about it.
 - **Drift is a warning.** `loom init` warns about a drifted managed file and never fails for one. No other command checks managed files.
+
+## A Rust package
+
+```text
+loom init [--language typescript|rust] [--only <piece>]... [--force]
+```
+
+Rust support is proposed in [ADR-0223](../decisions/0223-loom-serves-each-language-through-a-language-adapter.md) and ships with the Rust adapter; until then, `--language rust` is not an option.
+
+```sh
+mkdir notes && cd notes
+loom init --language rust   # a new Rust application: Cargo.toml, src/, its test, clippy.toml, .changes/README.md, and the changelog skill
+cargo test
+```
+
+The [language adapter](../glossary.md#toolchain) for Rust scaffolds a Rust package. Scaffold files and managed files follow the rules above, under [ADR-0068](../decisions/0068-init-writes-scaffold-files-once-and-owns-managed-files.md).
+
+- **The language.** In an empty directory, `--language typescript|rust` chooses the scaffold, by default `typescript`, so a TypeScript scaffold is unchanged; `--language rust` writes a new `Cargo.toml`, as a TypeScript scaffold writes a new `package.json`. In a directory that is neither empty nor inside a package, `--language rust` makes the terminal offer create a `Cargo.toml` in place of a `package.json`. In a directory with a manifest, the manifest decides, under [The package's language](build.md#one-package-directory), and a `--language` that disagrees fails with exit 2.
+- **An existing package.** Scaffold files are written once, so in a package `cargo new` made, init keeps its `src/main.rs`, and it keeps an existing `src/lib.rs`. Make `src/main.rs` run the Application and `src/lib.rs` export `application()`, which `loom docs` and `loom skills export` read.
+- **The scaffold files.** They sit where cargo finds them: at the path `Cargo.toml` gives the library or binary target, or at cargo's conventional path when it gives none, because `paths.source`, `paths.application`, and `paths.entry` do not apply in a Rust package, under [the configuration file](build.md#the-configuration-file). `src/application.rs` holds a public `application()` that returns the Application. `src/lib.rs` exports it, because `loom` reads the application's graph from its library target for [loom docs](docs.md) and [loom skills export](skills.md). `src/main.rs` runs it. A test runs the assembly check from `loomcli-testing` on it. `Cargo.toml` gains the dependencies on `loomcli-core` and `loomcli-plugins` and the development dependency on `loomcli-testing`.
+- **`clippy.toml`.** A managed file whose `disallowed-methods` names, for each process call core owns, the host member to use in its place.
+- **The shared managed files.** The fragment guide, the changelog skill, and the installer script are the same managed files a TypeScript package gets. The installer script reads the release name and the repository as [loom build in a Rust package](build.md#loom-build-in-a-rust-package) does.
+- **The authoring skill.** It teaches TypeScript, so in a Rust package the piece `skill` writes the changelog skill alone, until a Rust authoring skill ships.
+- **TypeScript's pieces.** `--linter`, `--test-runner`, `tsconfig.json`, and the `package.json` keys belong to the TypeScript adapter.

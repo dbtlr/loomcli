@@ -1201,19 +1201,23 @@ _Avoid_: Skills directory, operator skills path, `paths.skills`; not the folder 
 ## Toolchain
 
 **Package directory**:
-The directory of the nearest `package.json` at or above where a `loom` command runs. Every command acts on that one package, never on a repository as a set of packages.
+The directory of the nearest `package.json` or `Cargo.toml` at or above where a `loom` command runs. Every command acts on that one package, never on a repository as a set of packages.
 _Avoid_: Project root, workspace, repository root
+
+**Language adapter**:
+The part of the `loom` toolchain that does, for one implementation's applications, the jobs that differ by language: building a binary, scaffolding a new application, writing the version into the package's manifest, and loading the application to read its command graph. The manifest that depends on Loom's core decides which adapter serves a package; every other toolchain job is the same in every language.
+_Avoid_: Language plugin, backend, driver, cargo loom
 
 **Toolchain configuration file**:
 `loom.config.json`, the configuration file the `loom` bin reads at or below the package directory and never above it. Its `paths` key names where the package keeps what the bin reads and writes, each path defaulting to the convention and resolving against the package directory, its `postInstall` key holds the post-install command and message, and its `npm` key turns on the launcher package and platform packages. A command option beats the file, and the file beats the convention.
 _Avoid_: Loom config, toolchain settings, rc file
 
 **Entry**:
-The module that calls `run()`, by default `src/main.ts`, or the toolchain configuration file's `paths.entry`. `loom build` bundles from it, and a test never imports it, because importing it runs the application.
+The module that calls `run()`, by default `src/main.ts`, or the toolchain configuration file's `paths.entry`, and in a Rust package the binary target's root, by default `src/main.rs`. `loom build` bundles from it in a TypeScript package and cargo builds it in a Rust one, and a test never imports it, because importing it runs the application.
 _Avoid_: Main file, bin script
 
 **Application module**:
-The module that exports the Application, by default `src/application.ts`, or the toolchain configuration file's `paths.application`. A test imports it and passes the Application to the assembly check, which reads every fault, and a `node` or `bun` bundle carries it beside the entry, so a caller imports the built Application with its baked release facts.
+The module that exports the Application, by default `src/application.ts`, or the toolchain configuration file's `paths.application`, and in a Rust package the library's `application` module, by default `src/application.rs`. A test imports it and passes the Application to the assembly check, which reads every fault, and a `node` or `bun` bundle carries it beside the entry, so a caller imports the built Application with its baked release facts.
 _Avoid_: App file, application entry
 
 **Scaffold file**:
