@@ -8,7 +8,7 @@ binds: mixed
 This page documents `loom init`, which scaffolds a new application or adds the pieces an existing package lacks, and the managed files it keeps current. An author runs it to start an application or to refresh those files.
 
 ```text
-loom init [--only <piece>]... [--linter oxlint|eslint] [--test-runner bun|vitest] [--force]
+loom init [--language typescript|rust] [--only <piece>]... [--linter oxlint|eslint] [--test-runner bun|vitest] [--force]
 ```
 
 ```sh

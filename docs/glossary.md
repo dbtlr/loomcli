@@ -1213,11 +1213,11 @@ _Avoid_: Language plugin, backend, driver, cargo loom
 _Avoid_: Loom config, toolchain settings, rc file
 
 **Entry**:
-The module that calls `run()`, by default `src/main.ts`, or the toolchain configuration file's `paths.entry`. `loom build` bundles from it, and a test never imports it, because importing it runs the application.
+The module that calls `run()`, by default `src/main.ts`, or `src/main.rs` in a Rust package, or the toolchain configuration file's `paths.entry`. `loom build` bundles from it, and a test never imports it, because importing it runs the application.
 _Avoid_: Main file, bin script
 
 **Application module**:
-The module that exports the Application, by default `src/application.ts`, or the toolchain configuration file's `paths.application`. A test imports it and passes the Application to the assembly check, which reads every fault, and a `node` or `bun` bundle carries it beside the entry, so a caller imports the built Application with its baked release facts.
+The module that exports the Application, by default `src/application.ts`, or `src/application.rs` in a Rust package, or the toolchain configuration file's `paths.application`. A test imports it and passes the Application to the assembly check, which reads every fault, and a `node` or `bun` bundle carries it beside the entry, so a caller imports the built Application with its baked release facts.
 _Avoid_: App file, application entry
 
 **Scaffold file**:
