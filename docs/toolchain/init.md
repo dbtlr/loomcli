@@ -11,6 +11,8 @@ This page documents `loom init`, which scaffolds a new application or adds the p
 loom init [--language typescript|rust] [--only <piece>]... [--linter oxlint|eslint] [--test-runner bun|vitest] [--force]
 ```
 
+`--language` is proposed in [ADR-0223](../decisions/0223-loom-serves-each-language-through-a-language-adapter.md) and ships with the Rust adapter.
+
 ```sh
 mkdir notes && cd notes
 bunx @loomcli/loom init   # a new application: package.json, src/, its test, the lint configuration, tsconfig.json, .changes/README.md, and the skills
@@ -63,15 +65,18 @@ In an empty directory nothing is installed yet, so the first run goes through th
 loom init [--language typescript|rust] [--only <piece>]... [--force]
 ```
 
+Rust support is proposed in [ADR-0223](../decisions/0223-loom-serves-each-language-through-a-language-adapter.md) and ships with the Rust adapter; until then, `--language rust` is not an option.
+
 ```sh
 mkdir notes && cd notes
 loom init --language rust   # a new Rust application: Cargo.toml, src/, its test, clippy.toml, .changes/README.md, and the changelog skill
 cargo test
 ```
 
-The [language adapter](../glossary.md#toolchain) for Rust scaffolds a Rust package. Scaffold files and managed files follow the rules above, under [ADR-0068](../decisions/0068-init-writes-scaffold-files-once-and-owns-managed-files.md). Rust support is proposed in [ADR-0223](../decisions/0223-loom-serves-each-language-through-a-language-adapter.md) and ships with the Rust adapter.
+The [language adapter](../glossary.md#toolchain) for Rust scaffolds a Rust package. Scaffold files and managed files follow the rules above, under [ADR-0068](../decisions/0068-init-writes-scaffold-files-once-and-owns-managed-files.md).
 
-- **The language.** In an empty directory, `--language typescript|rust` chooses the scaffold, by default `typescript`, so a TypeScript scaffold is unchanged; `--language rust` writes a new `Cargo.toml`, as a TypeScript scaffold writes a new `package.json`. In a directory with a manifest, the manifest decides, under [The package's language](build.md#one-package-directory), and a `--language` that disagrees fails with exit 2.
+- **The language.** In an empty directory, `--language typescript|rust` chooses the scaffold, by default `typescript`, so a TypeScript scaffold is unchanged; `--language rust` writes a new `Cargo.toml`, as a TypeScript scaffold writes a new `package.json`. In a directory that is neither empty nor inside a package, `--language rust` makes the terminal offer create a `Cargo.toml` in place of a `package.json`. In a directory with a manifest, the manifest decides, under [The package's language](build.md#one-package-directory), and a `--language` that disagrees fails with exit 2.
+- **An existing package.** Scaffold files are written once, so in a package `cargo new` made, init keeps its `src/main.rs`, and it keeps an existing `src/lib.rs`. Make `src/main.rs` run the Application and `src/lib.rs` export `application()`, which `loom docs` and `loom skills export` read.
 - **The scaffold files.** They sit where cargo finds them: at the path `Cargo.toml` gives the library or binary target, or at cargo's conventional path when it gives none, because `paths.source`, `paths.application`, and `paths.entry` do not apply in a Rust package, under [the configuration file](build.md#the-configuration-file). `src/application.rs` holds a public `application()` that returns the Application. `src/lib.rs` exports it, because `loom` reads the application's graph from its library target for [loom docs](docs.md) and [loom skills export](skills.md). `src/main.rs` runs it. A test runs the assembly check from `loomcli-testing` on it. `Cargo.toml` gains the dependencies on `loomcli-core` and `loomcli-plugins` and the development dependency on `loomcli-testing`.
 - **`clippy.toml`.** A managed file whose `disallowed-methods` names, for each process call core owns, the host member to use in its place.
 - **The shared managed files.** The fragment guide, the changelog skill, and the installer script are the same managed files a TypeScript package gets. The installer script reads the release name and the repository as [loom build in a Rust package](build.md#loom-build-in-a-rust-package) does.
