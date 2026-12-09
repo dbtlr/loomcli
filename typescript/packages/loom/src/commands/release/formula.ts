@@ -3,8 +3,12 @@ import { dirname, join, resolve } from 'node:path';
 
 import type { ActionHandler } from '@loomcli/core';
 
-import { packageDirectory } from '../../helpers/package-directory.js';
-import { renderReleaseFormula } from '../../helpers/release-formula.js';
+import { loomPackage } from '../../helpers/package-directory.js';
+import {
+  cargoFormulaPackage,
+  npmFormulaPackage,
+  renderReleaseFormula,
+} from '../../helpers/release-formula.js';
 import { report } from '../../helpers/report.js';
 import type { releaseFormula } from './command.js';
 import { wroteFormula } from './messages.js';
@@ -18,12 +22,19 @@ export const writeReleaseFormula: ActionHandler<typeof releaseFormula> = async (
 }) => {
   await report({ out, signal }, () => {
     const { checksums, name, output } = options;
-    const manifest = join(packageDirectory(host.cwd), 'package.json');
+    const { directory, language } = loomPackage(host.cwd, provided.config);
+    const sums = { path: checksums, text: readFileSync(resolve(host.cwd, checksums), 'utf8') };
+    // The release name: `--name`, else the configuration's `name`, else the manifest's, under ADR-0214.
+    const releaseName = name ?? provided.config.name;
+    const manifest = join(directory, 'package.json');
+    const formulaPackage =
+      language === 'rust'
+        ? cargoFormulaPackage(directory, releaseName)
+        : npmFormulaPackage({ path: manifest, text: readFileSync(manifest, 'utf8') }, releaseName);
     const formula = renderReleaseFormula({
-      checksums: { path: checksums, text: readFileSync(resolve(host.cwd, checksums), 'utf8') },
-      manifest: { path: manifest, text: readFileSync(manifest, 'utf8') },
-      name: name ?? provided.config.name,
+      checksums: sums,
       output,
+      package: formulaPackage,
     });
     const target = resolve(host.cwd, output);
     mkdirSync(dirname(target), { recursive: true });

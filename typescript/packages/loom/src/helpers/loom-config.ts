@@ -108,14 +108,19 @@ const npmSettings = pipe(
   ),
 );
 
+/** The languages a language adapter serves, under ADR-0223. */
+const packageLanguages = ['rust', 'typescript'] as const;
+
 /**
  * The schema of `loom.config.json`. Every key is optional, and valibot's `object` strips a key it
- * does not describe, so an unknown key is ignored. `name` is the release name that `loom build`,
+ * does not describe, so an unknown key is ignored. `language` decides a package's language only
+ * when its manifests cannot. `name` is the release name that `loom build`,
  * `loom release formula`, and `loom init` read. The file names no skills folder, which the
  * skills plugin's `folder` setting names. `sharedVersion` passes through as written, and
  * `loom changelog write` checks it as one value and fails on a malformed one.
  */
 const loomConfigSchema = object({
+  language: optional(picklist(packageLanguages)),
   name: releaseName,
   npm: optional(npmSettings),
   paths: optional(
@@ -149,15 +154,16 @@ export type LoomConfig = InferOutput<typeof loomConfigSchema>;
 
 /**
  * The configuration plugin the `loom` bin installs and the provider a command opts in to. The bin
- * reads `loom.config.json` from the working directory up to the package directory and never above
- * it, so a package in a monorepo never reads the root's file as its own. It reads under
+ * reads `loom.config.json` from the working directory up to the package directory, the nearest one
+ * holding a `package.json` or a `Cargo.toml`, and never above it, so a package in a monorepo never
+ * reads the root's file as its own. It reads under
  * `strict: true`, under ADR-0158: a file that cannot be used, and a value the schema rejects, fail
  * the command with code 2, so neither leaves a CI run on conventions. An unknown key, such as a
  * misspelled one, is still ignored.
  */
 export const { plugin: loomConfigPlugin, values: loomConfig } = configuration({
   file: 'loom.config.json',
-  root: 'package.json',
+  root: ['package.json', 'Cargo.toml'],
   schema: loomConfigSchema,
   scopes: ['project'],
   strict: true,
@@ -226,6 +232,9 @@ export function changelogFiles(directory: string, paths: PackagePaths) {
     changes: packageRelative(directory, paths.changes),
   };
 }
+
+/** The language of a package, which picks the language adapter that serves it. */
+export type PackageLanguage = (typeof packageLanguages)[number];
 
 /** One release asset platform, such as `linux-x64-musl`. */
 export type NpmPlatform = (typeof npmPlatforms)[number];

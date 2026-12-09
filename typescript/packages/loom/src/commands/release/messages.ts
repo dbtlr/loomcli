@@ -302,8 +302,11 @@ const tokenRequired = 'Recording a release requires GH_TOKEN.';
 const formulaRepositoryRequired =
   'package.json names no GitHub repository. Set repository to a GitHub address such as owner/name, then run loom release formula again.';
 
-function formulaMetadataRequired(field: string): string {
-  return `package.json has no text for ${escaped(field)}. Set that field, then run loom release formula again.`;
+const formulaCargoRepositoryRequired =
+  'Cargo.toml names no GitHub repository. Set repository in [package] to a GitHub address such as https://github.com/owner/name, then run loom release formula again.';
+
+function formulaMetadataRequired(manifest: string, field: string): string {
+  return `${escaped(manifest)} has no text for ${escaped(field)}. Set that field, then run loom release formula again.`;
 }
 
 function invalidFormulaPath(path: string): string {
@@ -318,8 +321,8 @@ function conflictingFormulaChecksums(path: string, asset: string): string {
   return `${escaped(path)} lists different SHA-256 checksums for ${escaped(asset)}. Regenerate SHA256SUMS with one checksum per asset, then run loom release formula again.`;
 }
 
-function unsupportedFormulaLicense(license: string): string {
-  return `package.json's license, ${escaped(license)}, is an SPDX expression a Homebrew formula cannot state as written. Simplify it to one license, or to licenses joined only by OR or only by AND, then run loom release formula again, or edit the license line of the formula by hand.`;
+function unsupportedFormulaLicense(manifest: string, license: string): string {
+  return `${escaped(manifest)}'s license, ${escaped(license)}, is an SPDX expression a Homebrew formula cannot state as written. Simplify it to one license, or to licenses joined only by OR or only by AND, then run loom release formula again, or edit the license line of the formula by hand.`;
 }
 
 function wroteFormula(path: string): string {
@@ -338,6 +341,7 @@ export {
   createdRelease,
   createdTag,
   deletedAsset,
+  formulaCargoRepositoryRequired,
   formulaMetadataRequired,
   formulaRepositoryRequired,
   initialNeedsZero,

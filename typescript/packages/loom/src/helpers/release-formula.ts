@@ -2,6 +2,7 @@ import { basename } from 'node:path';
 
 import {
   conflictingFormulaChecksums,
+  formulaCargoRepositoryRequired,
   formulaMetadataRequired,
   formulaRepositoryRequired,
   invalidFormulaPath,
@@ -14,13 +15,34 @@ import {
   releaseAssetName,
   releaseVersion,
 } from './build-facts.js';
+import {
+  cargoPackageField,
+  cargoRepository,
+  cargoReleaseName,
+  cargoVersion,
+  readCargoManifest,
+} from './cargo-manifest.js';
 import { parseManifest } from './manifest.js';
+
+/**
+ * What a formula reads from the package's manifest, `package.json` or `Cargo.toml`, which its
+ * sentences name: the release name, the version, the GitHub repository as `owner/name`, and the
+ * metadata fields as the manifest holds them.
+ */
+interface FormulaPackage {
+  readonly description: unknown;
+  readonly homepage: unknown;
+  readonly license: unknown;
+  readonly manifest: 'Cargo.toml' | 'package.json';
+  readonly name: string;
+  readonly repository: string;
+  readonly version: string;
+}
 
 interface FormulaRequest {
   readonly checksums: { readonly path: string; readonly text: string };
-  readonly manifest: { readonly path: string; readonly text: string };
-  readonly name: string | undefined;
   readonly output: string;
+  readonly package: FormulaPackage;
 }
 
 /** Homebrew resolves the Ruby constant from the formula's file name. */
@@ -38,9 +60,9 @@ function formulaClass(path: string): string {
   return constant;
 }
 
-function metadata(field: string, value: unknown): string {
+function metadata(manifest: string, field: string, value: unknown): string {
   if (typeof value !== 'string' || value.trim() === '') {
-    throw new Error(formulaMetadataRequired(field));
+    throw new Error(formulaMetadataRequired(manifest, field));
   }
   return value;
 }
@@ -72,12 +94,12 @@ const licenseLists: ReadonlyMap<string, string> = new Map([
  * `OR`, or only by `AND`, are Homebrew's `any_of:` or `all_of:` list, and any other expression, one
  * with parentheses, `WITH`, or both operators, fails, because Homebrew states it another way.
  */
-function formulaLicense(license: string): string {
+function formulaLicense(manifest: string, license: string): string {
   const words = license.trim().split(/\s+/u);
   const [single] = words;
   if (words.length === 1 && single !== undefined) {
     if (!isLicenseIdentifier(single)) {
-      throw new Error(unsupportedFormulaLicense(license));
+      throw new Error(unsupportedFormulaLicense(manifest, license));
     }
     return rubyString(single);
   }
@@ -91,7 +113,7 @@ function formulaLicense(license: string): string {
     list === undefined ||
     !identifiers.every(isLicenseIdentifier)
   ) {
-    throw new Error(unsupportedFormulaLicense(license));
+    throw new Error(unsupportedFormulaLicense(manifest, license));
   }
   return `${list}: [${identifiers.map(rubyString).join(', ')}]`;
 }
@@ -113,25 +135,14 @@ function listedDigest(checksums: FormulaRequest['checksums'], asset: string): st
   return digest;
 }
 
+/** The formula of a package's release, from its manifest's facts and the release's checksums. */
 export function renderReleaseFormula(request: FormulaRequest): string {
-  const { checksums, manifest, output } = request;
-  const fields = parseManifest(manifest.text, manifest.path);
-  const facts = {
-    bin: fields.bin,
-    name: fields.name,
-    repository: fields.repository,
-    version: fields.version,
-  };
-  const name = applicationName(facts, request.name);
-  const version = releaseVersion(facts);
-  const repository = githubRepository(facts);
-  if (repository === undefined) {
-    throw new Error(formulaRepositoryRequired);
-  }
+  const { checksums, output } = request;
+  const { manifest, name, repository, version } = request.package;
   const base = `https://github.com/${repository}`;
-  const desc = metadata('description', fields.description);
-  const homepage = metadata('homepage', fields.homepage ?? base);
-  const license = metadata('license', fields.license);
+  const desc = metadata(manifest, 'description', request.package.description);
+  const homepage = metadata(manifest, 'homepage', request.package.homepage ?? base);
+  const license = metadata(manifest, 'license', request.package.license);
   const className = formulaClass(output);
 
   function archBlock(block: 'arm' | 'intel', platform: string) {
@@ -146,7 +157,7 @@ export function renderReleaseFormula(request: FormulaRequest): string {
   return `class ${className} < Formula
   desc ${rubyString(desc)}
   homepage ${rubyString(homepage)}
-  license ${formulaLicense(license)}
+  license ${formulaLicense(manifest, license)}
 
   on_macos do
 ${archBlock('arm', 'darwin-arm64')}
@@ -172,4 +183,60 @@ ${archBlock('intel', 'linux-x64')}
   end
 end
 `;
+}
+
+/**
+ * A TypeScript package's formula facts, from its `package.json`. The name is the option, which is
+ * `--name` or the configuration file's `name`, else the one the manifest's `bin` gives.
+ */
+export function npmFormulaPackage(
+  manifest: { readonly path: string; readonly text: string },
+  name: string | undefined,
+): FormulaPackage {
+  const fields = parseManifest(manifest.text, manifest.path);
+  const facts = {
+    bin: fields.bin,
+    name: fields.name,
+    repository: fields.repository,
+    version: fields.version,
+  };
+  const release = applicationName(facts, name);
+  const version = releaseVersion(facts);
+  const repository = githubRepository(facts);
+  if (repository === undefined) {
+    throw new Error(formulaRepositoryRequired);
+  }
+  return {
+    description: fields.description,
+    homepage: fields.homepage,
+    license: fields.license,
+    manifest: 'package.json',
+    name: release,
+    repository,
+    version,
+  };
+}
+
+/**
+ * A Rust package's formula facts, from its `Cargo.toml`, under ADR-0223: the name is the option,
+ * else the package's one binary target, and the version, the repository, and the metadata are
+ * `[package]` fields, each read through the workspace root when the package inherits it.
+ */
+export function cargoFormulaPackage(directory: string, name: string | undefined): FormulaPackage {
+  const manifest = readCargoManifest(directory);
+  const release = cargoReleaseName(manifest, name);
+  const { text: version } = cargoVersion(manifest);
+  const repository = cargoRepository(manifest);
+  if (repository.kind !== 'address' || repository.host !== 'github.com') {
+    throw new Error(formulaCargoRepositoryRequired);
+  }
+  return {
+    description: cargoPackageField(manifest, 'description'),
+    homepage: cargoPackageField(manifest, 'homepage'),
+    license: cargoPackageField(manifest, 'license'),
+    manifest: 'Cargo.toml',
+    name: release,
+    repository: repository.repository,
+    version,
+  };
 }

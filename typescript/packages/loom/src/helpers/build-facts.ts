@@ -61,14 +61,14 @@ function addressOf(address: string): RepositoryAddress | undefined {
     : undefined;
 }
 
-const repositoryAddress = union([string(), object({ url: string() })]);
+const repositoryFieldSchema = union([string(), object({ url: string() })]);
 
 /**
  * The address a `package.json` `repository` field holds: the string itself, or the `url` of an
  * object, else `undefined` for a field that is missing or holds neither.
  */
 function repositoryField(field: unknown): string | undefined {
-  const parsed = safeParse(repositoryAddress, field);
+  const parsed = safeParse(repositoryFieldSchema, field);
   if (!parsed.success) {
     return undefined;
   }
@@ -90,6 +90,14 @@ function unscopedName(name: unknown): string | undefined {
   return typeof name === 'string' && name !== '' ? name.replace(/^@[^/]+\//u, '') : undefined;
 }
 
+/**
+ * The host and `owner/name` a manifest's `repository` field names, a `package.json` string or object
+ * or a `Cargo.toml` string, or `undefined` for a field that names neither.
+ */
+function repositoryAddress(field: unknown): RepositoryAddress | undefined {
+  return addressOf(repositoryField(field) ?? '');
+}
+
 /** The repository a release names: `--repository`, else the `package.json` `repository` field. */
 function releaseRepository(manifest: Manifest, option: string | undefined): string {
   if (option !== undefined) {
@@ -99,7 +107,7 @@ function releaseRepository(manifest: Manifest, option: string | undefined): stri
   if (field === undefined) {
     throw new Error(noRepositoryField);
   }
-  const repository = addressOf(repositoryField(field) ?? '')?.repository;
+  const repository = repositoryAddress(field)?.repository;
   if (repository === undefined) {
     throw new Error(unreadableRepositoryField);
   }
@@ -188,7 +196,7 @@ export const ownerName = /^[\w.-]+\/[\w.-]+$/u;
  * A field that is missing, cannot be read, or names another host reads `undefined`.
  */
 export function githubRepository(manifest: Manifest): string | undefined {
-  const address = addressOf(repositoryField(manifest.repository) ?? '');
+  const address = repositoryAddress(manifest.repository);
   return address?.host === 'github.com' ? address.repository : undefined;
 }
 
@@ -250,4 +258,4 @@ export function readManifest(directory: string): Manifest {
   return manifestOf(readWorkingFile(directory, 'package.json'), join(directory, 'package.json'));
 }
 
-export { releaseAssetName, releaseVersion };
+export { releaseAssetName, releaseVersion, repositoryAddress };

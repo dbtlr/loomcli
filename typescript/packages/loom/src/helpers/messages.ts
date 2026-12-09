@@ -187,8 +187,16 @@ function noHostTarget(name: string): string {
 
 // Modules and the package directory.
 
-function noPackageJson(cwd: string): string {
-  return `No package.json at or above ${escaped(cwd)}. Run loom inside a package directory.`;
+function noPackageManifest(cwd: string): string {
+  return `No package.json or Cargo.toml at or above ${escaped(cwd)}. Run loom inside a package directory.`;
+}
+
+function bothManifestsDependOnCore(packageJson: string, cargoToml: string): string {
+  return `Both ${escaped(packageJson)} and ${escaped(cargoToml)} depend on Loom's core, so the package's language is unclear. Set language to typescript or rust in loom.config.json, then run loom again.`;
+}
+
+function neitherManifestDependsOnCore(packageJson: string, cargoToml: string): string {
+  return `Neither ${escaped(packageJson)} nor ${escaped(cargoToml)} depends on Loom's core, so the package's language is unclear. Set language to typescript or rust in loom.config.json, then run loom again.`;
 }
 
 // Manifests.
@@ -208,6 +216,47 @@ function manifestNotJsonAt(
 
 function manifestNotObject(path: string): string {
   return `${escaped(path)} is not a JSON object, so write its fields between { and } and run loom again.`;
+}
+
+// A list of names as a sentence reads it: one, two joined by and, or more with a serial comma.
+function listed(names: readonly string[]): string {
+  const shown = names.map((name) => escaped(name));
+  const last = shown.pop() ?? '';
+  if (shown.length === 0) {
+    return last;
+  }
+  return [shown.join(', '), last].join(shown.length === 1 ? ' and ' : ', and ');
+}
+
+function cargoManifestNotToml(
+  path: string,
+  { column, line }: { column: number; line: number },
+): string {
+  return `${escaped(path)} is not valid TOML at line ${String(line)}, column ${String(column)}, so fix it there and run loom again.`;
+}
+
+function severalBinaryTargets(path: string, targets: readonly string[]): string {
+  return `${escaped(path)} has several binary targets, ${listed(targets)}, and a release ships one. Keep one binary target in the package, then run loom again.`;
+}
+
+function noBinaryTarget(path: string): string {
+  return `${escaped(path)} has no binary target. Add src/main.rs or a [[bin]] entry, then run loom again.`;
+}
+
+function noCargoVersion(path: string): string {
+  return `${escaped(path)} sets no version in [package]. Set one, such as version = "0.1.0", then run loom again.`;
+}
+
+function noWorkspaceRoot(path: string, field: string): string {
+  return `${escaped(path)} inherits ${escaped(field)} from its workspace, but no Cargo.toml with [workspace] is at or above it. Set ${escaped(field)} in [package], or add the workspace root, then run loom again.`;
+}
+
+function noWorkspaceVersion(root: string, member: string): string {
+  return `${escaped(root)} sets no version in [workspace.package], which ${escaped(member)} inherits. Set one there, such as version = "0.1.0", then run loom again.`;
+}
+
+function cargoVersionUnwritable(path: string, version: string): string {
+  return `${escaped(path)} writes its version in a form loom cannot set. Write it as a plain string, such as version = "${escaped(version)}", then cut again.`;
 }
 
 const notAnObject = 'Invalid type: Expected Object';
@@ -276,7 +325,10 @@ const useHttpUrl = 'Use an http or https URL.';
 
 export {
   acceptedTargets,
+  bothManifestsDependOnCore,
   cannotRun,
+  cargoManifestNotToml,
+  cargoVersionUnwritable,
   cannotUseFile,
   codeNote,
   expectedRegularFile,
@@ -290,12 +342,17 @@ export {
   manifestNotJsonAt,
   manifestNotObject,
   noApplicationName,
+  neitherManifestDependsOnCore,
+  noBinaryTarget,
   noBinName,
+  noCargoVersion,
   noHostTarget,
   noLibraries,
-  noPackageJson,
+  noPackageManifest,
   noRepositoryField,
   noVersionField,
+  noWorkspaceRoot,
+  noWorkspaceVersion,
   notAString,
   notAWordList,
   notPortableName,
@@ -305,6 +362,7 @@ export {
   refusedTarget,
   releaseShallow,
   repeatedPlatform,
+  severalBinaryTargets,
   symlinkedPackage,
   systemCause,
   systemFailure,
@@ -338,6 +396,10 @@ export function sourceSkillsOutput(path: string): string {
 export function occupiedSkillOutput(path: string): string {
   return `Cannot replace ${escaped(path)}: it is not a skill folder, which holds a SKILL.md. Move or remove it, or name another directory.`;
 }
+export const docsReadsNoRust =
+  'loom docs cannot read a Rust application yet. Update loom to a release that reads Rust applications, then run loom docs again.';
+export const skillsReadNoRust =
+  'loom skills export cannot read a Rust application yet. Update loom to a release that reads Rust applications, then run loom skills export again.';
 export const docsUnavailable =
   'The package resolves no @loomcli/plugins that renders command references. Install a current @loomcli/plugins, then run loom docs again.';
 export function authorFileInTheWay(path: string): string {

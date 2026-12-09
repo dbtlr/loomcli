@@ -2,7 +2,7 @@
   "name": "@loomcli/loom",
   "version": "0.20.0",
   "description": "The Loom CLI toolchain.",
-  "license": "MIT AND ISC AND Unicode-3.0",
+  "license": "MIT AND BSD-3-Clause AND ISC AND Unicode-3.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/dbtlr/loomcli.git"
@@ -29,6 +29,7 @@
     "@loomcli/validators": "workspace:*",
     "mdast-util-from-markdown": "^2.1.0",
     "pnpm": "12.21.0",
+    "smol-toml": "^1.9.1",
     "typescript": "^7.0.2",
     "valibot": "^1.5.0",
     "yaml": "^2.9.1"

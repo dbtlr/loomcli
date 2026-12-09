@@ -16,6 +16,7 @@ import { array, boolean, nullable, strictObject, string } from 'valibot';
 import { readApplicationProjection } from '../../helpers/application-exports.js';
 import { packagePaths } from '../../helpers/loom-config.js';
 import {
+  skillsReadNoRust,
   skillsUnavailable,
   noSkills,
   unknownSkill,
@@ -24,7 +25,7 @@ import {
   occupiedSkillOutput,
 } from '../../helpers/messages.js';
 import { existingModule, shown } from '../../helpers/modules.js';
-import { packageDirectory } from '../../helpers/package-directory.js';
+import { loomPackage } from '../../helpers/package-directory.js';
 import { report } from '../../helpers/report.js';
 import type { exportSkills } from './command.js';
 
@@ -54,7 +55,11 @@ function within(parent: string, path: string): boolean {
 export const exportApplicationSkills: ActionHandler<typeof exportSkills> = async (context) => {
   await report(context, async () => {
     const { cwd } = context.host;
-    const directory = packageDirectory(cwd);
+    const { directory, language } = loomPackage(cwd, context.provided.config);
+    // Until the reader crate ships, the Rust adapter reads no application's graph, under ADR-0223.
+    if (language === 'rust') {
+      throw new Error(skillsReadNoRust);
+    }
     const paths = packagePaths(directory, context.provided.config);
     const path = existingModule(
       cwd,

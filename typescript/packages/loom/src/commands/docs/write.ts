@@ -9,11 +9,12 @@ import { packagePaths } from '../../helpers/loom-config.js';
 import {
   authorFileInTheWay,
   cannotUseFile,
+  docsReadsNoRust,
   docsUnavailable,
   wroteDocs,
 } from '../../helpers/messages.js';
 import { existingModule, shown } from '../../helpers/modules.js';
-import { packageDirectory } from '../../helpers/package-directory.js';
+import { loomPackage } from '../../helpers/package-directory.js';
 import { report } from '../../helpers/report.js';
 import { systemErrorFacts } from '../../helpers/system-error.js';
 import type { docs } from './command.js';
@@ -102,7 +103,11 @@ function removeStaleFiles(
 export const writeDocs: ActionHandler<typeof docs> = async (context) => {
   await report(context, async () => {
     const { cwd } = context.host;
-    const directory = packageDirectory(cwd);
+    const { directory, language } = loomPackage(cwd, context.provided.config);
+    // Until the reader crate ships, the Rust adapter reads no application's graph, under ADR-0223.
+    if (language === 'rust') {
+      throw new Error(docsReadsNoRust);
+    }
     const paths = packagePaths(directory, context.provided.config);
     const path = existingModule(
       cwd,
