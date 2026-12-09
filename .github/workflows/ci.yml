@@ -191,61 +191,6 @@ jobs:
       - name: Check the shared conformance cases
         run: pnpm run check:conformance
 
-  # The TypeScript macOS jobs declare no needs, so Hugi, which runs a job only when it has none, can
-  # run them as declared in .github/hugi.yaml. They cannot read the changes job, so they run for
-  # every change, a documentation-only one and one that changes only rust/ included.
-  node_macos:
-    name: node / macos-latest
-    runs-on: macos-latest
-    defaults:
-      run:
-        working-directory: typescript
-    env:
-      LOOM_TEST_RUNTIME: node
-      LOOM_REQUIRE_SHELLS: '1'
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 12.21.0
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          cache: pnpm
-          cache-dependency-path: typescript/pnpm-lock.yaml
-          node-version: 22.23.2
-
-      # The examples are bundled with loom build, which runs bun build, and their source runs under Bun.
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Install the tools mise.toml pins
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
-
-      - name: Install the programs the tests run
-        run: |
-          brew install fish
-          # The single quotes keep the PowerShell variable from the shell.
-          # shellcheck disable=SC2016
-          pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
-
-      - name: Build, check types, and run process tests
-        run: pnpm verify
-
-      - name: Run the packed consumer
-        run: pnpm check:packed
-
   bun_linux:
     needs: changes
     if: needs.changes.outputs.typescript == 'code'
@@ -302,64 +247,10 @@ jobs:
       - name: Run the packed consumer
         run: pnpm check:packed
 
-  bun_macos:
-    name: bun / macos-latest
-    runs-on: macos-latest
-    defaults:
-      run:
-        working-directory: typescript
-    env:
-      LOOM_TEST_RUNTIME: bun
-      LOOM_REQUIRE_SHELLS: '1'
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 12.21.0
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          cache: pnpm
-          cache-dependency-path: typescript/pnpm-lock.yaml
-          node-version: 22.23.2
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Install the tools mise.toml pins
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
-
-      - name: Install the programs the tests run
-        run: |
-          brew install fish
-          # The single quotes keep the PowerShell variable from the shell.
-          # shellcheck disable=SC2016
-          pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
-
-      # The test workers run on Bun, and so do the children a process test starts under
-      # LOOM_TEST_RUNTIME. The script runs vp's own file, because `bun --bun vp` would also make
-      # `node` on PATH start Bun, and a test that starts `node` by name needs Node.
-      - name: Build, check types, and run the tests under Bun
-        run: pnpm verify:bun
-
-      - name: Run the packed consumer
-        run: pnpm check:packed
-
   # A documentation-only change runs only the tests that read files under docs/ on Linux. Each such
-  # test file carries `// @module-tag docs`. The macOS jobs run them too, as part of verify, and
-  # verify's check:types is what compiles the docs pages' TypeScript examples on such a change, so
-  # a change that gates the macOS jobs must move that check here.
+  # test file carries `// @module-tag docs`. The macOS jobs Hugi runs from .github/hugi/ci.yml run
+  # them too, as part of verify, and verify's check:types is what compiles the docs pages' TypeScript
+  # examples on such a change, so a change that gates those jobs must move that check here.
   docs:
     needs: changes
     if: needs.changes.outputs.typescript == 'docs'
@@ -582,23 +473,24 @@ jobs:
       - name: Run the tests
         run: cargo test --workspace --all-features
 
+  # The Node and Bun verify checks cover the Linux jobs. Hugi runs the macOS jobs from
+  # .github/hugi/ci.yml and posts `hugi / node_macos` and `hugi / bun_macos`, which branch protection
+  # requires beside them.
   node:
     name: Node LTS / verify
     if: always()
-    needs: [changes, node_linux, node_macos, node_conformance, docs]
+    needs: [changes, node_linux, node_conformance, docs]
     runs-on: ubuntu-latest
     steps:
-      - name: Require macOS, and Linux or the docs tests as the change's TypeScript paths ask
+      - name: Require Linux or the docs tests as the change's TypeScript paths ask
         env:
           CHANGES: ${{ needs.changes.result }}
           DOCS: ${{ needs.docs.result }}
           LINUX: ${{ needs.node_linux.result }}
-          MACOS: ${{ needs.node_macos.result }}
           TYPESCRIPT: ${{ needs.changes.outputs.typescript }}
         run: |
-          printf 'changes=%s typescript=%s docs=%s node_linux=%s node_macos=%s\n' "$CHANGES" "$TYPESCRIPT" "$DOCS" "$LINUX" "$MACOS"
+          printf 'changes=%s typescript=%s docs=%s node_linux=%s\n' "$CHANGES" "$TYPESCRIPT" "$DOCS" "$LINUX"
           test "$CHANGES" = success
-          test "$MACOS" = success
           case "$TYPESCRIPT" in
             code)
               test "$LINUX" = success
@@ -631,20 +523,18 @@ jobs:
   bun:
     name: Bun / verify
     if: always()
-    needs: [changes, bun_linux, bun_macos, docs]
+    needs: [changes, bun_linux, docs]
     runs-on: ubuntu-latest
     steps:
-      - name: Require macOS, and Linux or the docs tests as the change's TypeScript paths ask
+      - name: Require Linux or the docs tests as the change's TypeScript paths ask
         env:
           CHANGES: ${{ needs.changes.result }}
           DOCS: ${{ needs.docs.result }}
           LINUX: ${{ needs.bun_linux.result }}
-          MACOS: ${{ needs.bun_macos.result }}
           TYPESCRIPT: ${{ needs.changes.outputs.typescript }}
         run: |
-          printf 'changes=%s typescript=%s docs=%s bun_linux=%s bun_macos=%s\n' "$CHANGES" "$TYPESCRIPT" "$DOCS" "$LINUX" "$MACOS"
+          printf 'changes=%s typescript=%s docs=%s bun_linux=%s\n' "$CHANGES" "$TYPESCRIPT" "$DOCS" "$LINUX"
           test "$CHANGES" = success
-          test "$MACOS" = success
           case "$TYPESCRIPT" in
             code)
               test "$LINUX" = success
