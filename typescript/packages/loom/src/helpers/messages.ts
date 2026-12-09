@@ -270,6 +270,9 @@ const notAWordList = 'Expected a non-empty array of strings';
 const notPortableName =
   'Expected a name of letters, digits, ".", "_", and "-", not starting with "-" or "."';
 
+const notTagPrefix =
+  'Expected one or more names of letters, digits, ".", "_", and "-", each followed by "/" and not starting with "-" or "."';
+
 const repeatedPlatform = 'Expected each platform once';
 
 const platformsNeedLauncher = 'Expected npm.launcher to be true beside npm.platforms';
@@ -358,6 +361,7 @@ export {
   notAString,
   notAWordList,
   notPortableName,
+  notTagPrefix,
   notAnObject,
   outsideWorkspace,
   platformsNeedLauncher,

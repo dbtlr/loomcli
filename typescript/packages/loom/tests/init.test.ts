@@ -742,7 +742,9 @@ test('init renders the post-install declaration of loom.config.json into install
   });
   expect(read(root, 'install.sh')).toBe(
     renderManaged(
-      installerScript('notes', 'me/notes', { command: ['setup'], message: 'Run notes init next.' }),
+      installerScript('notes', 'me/notes', {
+        postInstall: { command: ['setup'], message: 'Run notes init next.' },
+      }),
     ),
   );
 });
@@ -751,10 +753,21 @@ test('the name key renders the installer asset as the release name and keeps the
   const root = installPackage({ 'loom.config.json': `${JSON.stringify({ name: 'alternate' })}\n` });
   await expect(loom(root, ['init', '--only', 'install'])).resolves.toMatchObject({ status: 0 });
   const script = read(root, 'install.sh');
-  expect(script).toBe(renderManaged(installerScript('notes', 'me/notes', undefined, 'alternate')));
+  expect(script).toBe(
+    renderManaged(installerScript('notes', 'me/notes', { releaseName: 'alternate' })),
+  );
   expect(script).toContain("asset='alternate'-$platform\n");
   expect(script).toContain("app='notes'\n");
   expect(script).not.toContain('asset=$app-$platform');
+});
+
+test('the tagPrefix key renders the tag of the release a version names', async () => {
+  const config = { tagPrefix: 'typescript/' };
+  const root = installPackage({ 'loom.config.json': `${JSON.stringify(config)}\n` });
+  await expect(loom(root, ['init', '--only', 'install'])).resolves.toMatchObject({ status: 0 });
+  const script = read(root, 'install.sh');
+  expect(script).toBe(renderManaged(installerScript('notes', 'me/notes', config)));
+  expect(script).toContain('/releases/download/typescript/v$version\n');
 });
 
 test('a name key equal to the scaffolded name renders the script it renders with no key', async () => {

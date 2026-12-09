@@ -111,7 +111,7 @@ test('a release name requests that asset, and the binary and record keep the sca
   const alternate = { ...release(latest, { 'alternate-linux-x64': 'test' }) };
   const box = sandbox(
     { release: alternate },
-    renderManaged(installerScript(app, repo, undefined, 'alternate')),
+    renderManaged(installerScript(app, repo, { releaseName: 'alternate' })),
   );
   const result = runScript(box);
   const target = join(defaultDirectory(box), app);
@@ -121,6 +121,30 @@ test('a release name requests that asset, and the binary and record keep the sca
   expect(readFileSync(join(recordDirectory(box), 'install.json'), 'utf8')).toBe(
     recordBytes(target),
   );
+});
+
+/** The release URL of `1.4.0` under the tag prefix `typescript/`. */
+const prefixed = `https://github.com/${repo}/releases/download/typescript/v1.4.0/`;
+
+test('a tag prefix installs a version from the release of <prefix>v<version> and names that release', () => {
+  const box = sandbox(
+    { release: release(prefixed, { [`${app}-linux-x64`]: 'test' }) },
+    renderManaged(installerScript(app, repo, { tagPrefix: 'typescript/' })),
+  );
+  const result = runScript(box, ['v1.4.0']);
+  expect(result.status).toBe(0);
+  expect(requested(box)).toEqual([`${prefixed}SHA256SUMS`, `${prefixed}${app}-linux-x64`]);
+  expect(result.stderr).toContain(
+    `${app}: Downloading ${app}-linux-x64 from release typescript/v1.4.0 of ${repo}.`,
+  );
+});
+
+test('a tag prefix leaves an install that names no version on the latest release', () => {
+  const box = sandbox({}, renderManaged(installerScript(app, repo, { tagPrefix: 'typescript/' })));
+  const result = runScript(box);
+  expect(result.status).toBe(0);
+  expect(requested(box)).toEqual([`${latest}SHA256SUMS`, `${latest}${app}-linux-x64`]);
+  expect(result.stderr).toContain(`from the latest release of ${repo}.`);
 });
 
 test('with no release name install.sh matches the script from before the name key, byte for byte', () => {

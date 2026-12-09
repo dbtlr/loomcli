@@ -44,6 +44,8 @@ interface FormulaRequest {
   readonly checksums: { readonly path: string; readonly text: string };
   readonly output: string;
   readonly package: FormulaPackage;
+  /** The text before `v<version>` in the release's tag, from `loom.config.json`, under ADR-0223. */
+  readonly tagPrefix?: string | undefined;
 }
 
 /** Homebrew resolves the Ruby constant from the formula's file name. */
@@ -138,7 +140,7 @@ function listedDigest(checksums: FormulaRequest['checksums'], asset: string): st
 
 /** The formula of a package's release, from its manifest's facts and the release's checksums. */
 export function renderReleaseFormula(request: FormulaRequest): string {
-  const { checksums, output } = request;
+  const { checksums, output, tagPrefix = '' } = request;
   const { manifest, name, repository, version } = request.package;
   const base = `https://github.com/${repository}`;
   const desc = metadata(manifest, 'description', request.package.description);
@@ -148,7 +150,7 @@ export function renderReleaseFormula(request: FormulaRequest): string {
 
   function archBlock(block: 'arm' | 'intel', platform: string) {
     const asset = releaseAssetName(name, platform);
-    const url = `${base}/releases/download/v${version}/${asset}`;
+    const url = `${base}/releases/download/${tagPrefix}v${version}/${asset}`;
     return `    on_${block} do
       url ${rubyString(url)}
       sha256 ${rubyString(listedDigest(checksums, asset))}

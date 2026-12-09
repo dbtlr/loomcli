@@ -307,6 +307,35 @@ test('a name the schema accepts is a portable name', async () => {
   await expect(runLoom(directory, ['changelog', 'check'])).resolves.toMatchObject({ status: 0 });
 });
 
+test.each([
+  [''],
+  ['typescript'],
+  ['/typescript/'],
+  ['typescript//'],
+  ['-x/'],
+  ['.x/'],
+  ['a/.b/'],
+  ['type script/'],
+  [3],
+])('a tagPrefix of %j fails build and init with code 2 at tagPrefix', async (tagPrefix) => {
+  const directory = configuredPackage({ tagPrefix });
+  const failure = {
+    status: 2,
+    stderr: expect.stringContaining('Configuration value tagPrefix in loom.config.json:'),
+    stdout: '',
+  };
+  await expect(runLoom(directory, ['build', '--target', 'node'])).resolves.toEqual(failure);
+  await expect(runLoom(directory, ['init', '--only', 'install'])).resolves.toEqual(failure);
+});
+
+test.each([['typescript/'], ['packages/my.cli_2-x/']])(
+  'a tagPrefix of %j is accepted: one or more portable names, each followed by /',
+  async (tagPrefix) => {
+    const directory = configuredPackage({ tagPrefix }, { '.changes/fix.md': '- Fix.\n' });
+    await expect(runLoom(directory, ['changelog', 'check'])).resolves.toMatchObject({ status: 0 });
+  },
+);
+
 test('a cut over a wrong file changes nothing: the changelog, package.json, and the fragments stay', async () => {
   for (const config of ['{ "paths": \n', `${JSON.stringify({ paths: { changes: '' } })}\n`]) {
     const directory = configuredPackage(

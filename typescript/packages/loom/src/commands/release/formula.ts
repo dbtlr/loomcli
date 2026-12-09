@@ -35,6 +35,7 @@ export const writeReleaseFormula: ActionHandler<typeof releaseFormula> = async (
       checksums: sums,
       output,
       package: formulaPackage,
+      tagPrefix: provided.config.tagPrefix,
     });
     const target = resolve(host.cwd, output);
     mkdirSync(dirname(target), { recursive: true });

@@ -25,6 +25,7 @@ import { conventionalChangelog, conventionalFragments } from './conventions.js';
 import {
   notAWordList,
   notPortableName,
+  notTagPrefix,
   platformsNeedLauncher,
   repeatedPlatform,
 } from './messages.js';
@@ -40,6 +41,18 @@ const pathValue = optional(pipe(string(), minLength(1)));
  * a URL segment, a Ruby string, and a shell word. Any other value is an issue at `name`.
  */
 const releaseName = optional(pipe(string(), check(isPortableName, notPortableName)));
+
+/**
+ * Whether a value is a tag prefix, under ADR-0223: one or more portable names, each followed by
+ * `/`, such as `typescript/`, because it becomes part of a release URL and a shell word.
+ */
+function isTagPrefix(value: string): boolean {
+  const names = value.split('/');
+  return names.length > 1 && names.pop() === '' && names.every(isPortableName);
+}
+
+/** The text before `v<version>` in the tag of each of the package's releases. */
+const tagPrefix = optional(pipe(string(), check(isTagPrefix, notTagPrefix)));
 
 /** The post-install command's words, which hold at least one. */
 const postInstallWordList = tupleWithRest([string()], string());
@@ -115,7 +128,8 @@ const packageLanguages = ['rust', 'typescript'] as const;
  * The schema of `loom.config.json`. Every key is optional, and valibot's `object` strips a key it
  * does not describe, so an unknown key is ignored. `language` decides a package's language only
  * when its manifests cannot. `name` is the release name that `loom build`,
- * `loom release formula`, and `loom init` read. The file names no skills folder, which the
+ * `loom release formula`, and `loom init` read, and `tagPrefix` the text before `v<version>` in a
+ * release's tag, which `loom release formula` and `loom init` read. The file names no skills folder, which the
  * skills plugin's `folder` setting names. `sharedVersion` passes through as written, and
  * `loom changelog write` checks it as one value and fails on a malformed one.
  */
@@ -136,6 +150,7 @@ const loomConfigSchema = object({
   ),
   postInstall: optional(postInstall),
   sharedVersion: optional(unknown()),
+  tagPrefix,
 });
 
 /** Every key of `paths`. */

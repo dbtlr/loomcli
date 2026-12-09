@@ -590,6 +590,19 @@ test('install.sh reads the release name from the binary target and the repositor
   expect(read(directory, 'install.sh')).toBe(renderManaged(installerScript('jot', 'me/notes')));
 });
 
+test('install.sh in a Rust package renders the tagPrefix key into the tag a version names', async () => {
+  const directory = directoryWith({
+    'Cargo.toml': `[package]\nname = "notes"\nversion = "0.1.0"\nedition = "2024"\nrepository = "https://github.com/me/notes"\n${allCrates}`,
+    'loom.config.json': '{ "tagPrefix": "rust/" }\n',
+    'src/main.rs': 'fn main() {}\n',
+  });
+  const result = await runLoom(directory, ['init', '--only', 'install']);
+  expect(result).toMatchObject({ status: 0, stderr: '', stdout: 'Wrote install.sh.\n' });
+  expect(read(directory, 'install.sh')).toBe(
+    renderManaged(installerScript('notes', 'me/notes', { tagPrefix: 'rust/' })),
+  );
+});
+
 test('install.sh reads a repository the package inherits from its workspace root', async () => {
   const root = temporaryRoot('loom-init-rust-');
   put(

@@ -125,7 +125,8 @@ type ApplicationRead =
 
 /**
  * The package directory init acts on, whether init starts a new application in it, where the run
- * writes each file a key decides, and the post-install declaration the installer script renders.
+ * writes each file a key decides, and the release name, post-install declaration, and tag prefix
+ * the installer script renders.
  */
 interface Target {
   readonly directory: string;
@@ -133,6 +134,7 @@ interface Target {
   readonly layout: ScaffoldLayout;
   readonly name: string | undefined;
   readonly postInstall: PostInstall | undefined;
+  readonly tagPrefix: string | undefined;
 }
 
 /** Where init acts, before the configuration places its files. */
@@ -382,12 +384,12 @@ function writeAuthoringSkill(run: Run) {
 
 /**
  * Keeps the installer script current for the application's name, the package's GitHub repository,
- * and the configuration's release name and post-install declaration, through `writeManaged`. Each
+ * and the configuration's release name, tag prefix, and post-install declaration, through `writeManaged`. Each
  * write sets mode 755, and an unchanged script is left alone, mode and all. A package that names no GitHub
  * repository gets no script and a warning, so an author who sets `repository` gets the script on
  * the next run.
  */
-function writeInstaller(run: Run, config: Pick<LoomConfig, 'name' | 'postInstall'>) {
+function writeInstaller(run: Run, config: Pick<LoomConfig, 'name' | 'postInstall' | 'tagPrefix'>) {
   const manifest = readManifest(run.directory);
   const repository = githubRepository(manifest);
   if (repository === undefined) {
@@ -397,7 +399,11 @@ function writeInstaller(run: Run, config: Pick<LoomConfig, 'name' | 'postInstall
   writeManaged(
     run,
     run.layout.installer,
-    installerScript(scaffoldName(manifest), repository, config.postInstall, config.name),
+    installerScript(scaffoldName(manifest), repository, {
+      postInstall: config.postInstall,
+      releaseName: config.name,
+      tagPrefix: config.tagPrefix,
+    }),
     { mode: executableMode },
   );
 }
@@ -719,6 +725,7 @@ export const initPackage: ActionHandler<typeof init> = async (context) => {
       layout: scaffoldLayout(place.directory, packagePaths(place.directory, config)),
       name: config.name,
       postInstall: config.postInstall,
+      tagPrefix: config.tagPrefix,
     };
     if (place.language === 'rust') {
       const { directory } = place;
