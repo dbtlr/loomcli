@@ -400,8 +400,8 @@ export function occupiedSkillOutput(path: string): string {
   return `Cannot replace ${escaped(path)}: it is not a skill folder, which holds a SKILL.md. Move or remove it, or name another directory.`;
 }
 
-// The Rust adapter's read of an application through its reader crate, under ADR-0223. `command` is
-// The command that reads, loom docs or loom skills export.
+// The Rust adapter's read of an application through its reader crate, under ADR-0223.
+// `command` is the command that reads, loom docs or loom skills export.
 
 export const rustSkillsUnavailable =
   'The application records no skills plugin. Add loomcli-plugins with its skills feature and declare skills(), then export again.';

@@ -17,6 +17,7 @@
  *   without an answer exit 1; and each failure the reader answers reads as its diagnostic, naming
  *   the library target's source file.
  */
+import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -118,14 +119,22 @@ function metadata(root: string, options: MetadataOptions = {}) {
   };
 }
 
+/**
+ * The reader crate's name for the package at root: one per package, so packages that share a
+ * target directory never share a reader's manifest or binary.
+ */
+function readerName(root: string) {
+  return `loom-reader-${createHash('sha256').update(root).digest('hex').slice(0, 12)}`;
+}
+
 /** The reader crate's folder in a package. */
 function readerFolder(root: string) {
-  return join(root, 'target', 'loom-reader');
+  return join(root, 'target', readerName(root));
 }
 
 /** Where the fake cargo says it built the reader. */
 function readerBinary(root: string) {
-  return join(root, 'target', 'debug', 'loom-reader');
+  return join(root, 'target', 'debug', readerName(root));
 }
 
 /** What a run of the fakes saw: every cargo and reader call. */
@@ -156,7 +165,7 @@ function fakes(
     const message = {
       executable: readerBinary(root),
       reason: 'compiler-artifact',
-      target: { kind: ['bin'], name: 'loom-reader' },
+      target: { kind: ['bin'], name: readerName(root) },
     };
     return { stdout: `${JSON.stringify(message)}\n` };
   };
@@ -252,7 +261,7 @@ test('the reader crate is a workspace of its own that depends on the library and
   expect(status).toBe(0);
   const written = readerManifest(root);
   expect(written.workspace).toEqual({});
-  expect(written.package).toMatchObject({ name: 'loom-reader', publish: false });
+  expect(written.package).toMatchObject({ name: readerName(root), publish: false });
   expect(written.dependencies).toEqual({
     'loom-application': { package: 'notes', path: root },
     'loomcli-core': { version: '=0.4.2' },
@@ -265,6 +274,25 @@ test('the reader crate is a workspace of its own that depends on the library and
   expect(readFileSync(join(readerFolder(root), 'src/main.rs'), 'utf8')).toContain(
     'loom_application::application',
   );
+});
+
+test('packages that share a target directory each get their own reader crate', async () => {
+  const shared = temporaryRoot('loom-rust-shared-target-');
+  const roots = [rustPackage(), rustPackage()];
+  for (const root of roots) {
+    const answer = { ...metadata(root), target_directory: shared };
+    const { programs } = fakes(root, docsAnswer, {
+      metadata: () => ({ stdout: JSON.stringify(answer) }),
+    });
+    const { status } = await loomIn(root, ['docs', 'reference'], programs);
+    expect(status).toBe(0);
+  }
+  const names = roots.map((root) => readerName(root));
+  expect(new Set(names).size).toBe(2);
+  for (const name of names) {
+    const written = parse(readFileSync(join(shared, name, 'Cargo.toml'), 'utf8'));
+    expect(written.package).toMatchObject({ name });
+  }
 });
 
 test.each([

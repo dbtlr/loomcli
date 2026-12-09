@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   copyFileSync,
   existsSync,
@@ -44,11 +45,15 @@ type ReadingCommand = 'loom docs' | 'loom skills export';
 /** The projection the reader answers, as the TypeScript reader names it. */
 type Projection = 'docs' | 'skills';
 
-/** The folder under the target directory that holds the reader crate, which each run reuses. */
-const readerFolder = 'loom-reader';
-
-/** The reader crate's package and binary name. */
-const readerName = 'loom-reader';
+/**
+ * The reader crate's package, binary, and folder name for the application package in directory:
+ * `loom-reader-` and a short hash of the directory. Packages that share a target directory, such
+ * as a workspace's members, each get their own manifest and binary, so two reads at once never
+ * read each other's application; each run for one package reuses its reader.
+ */
+function readerNameFor(directory: string): string {
+  return `loom-reader-${createHash('sha256').update(directory).digest('hex').slice(0, 12)}`;
+}
 
 /** The dependency name the reader calls the application's library by. */
 const applicationDependency = 'loom-application';
@@ -93,6 +98,8 @@ interface ReaderFacts {
   /** The `loomcli-core` and `loomcli-plugins` the package resolves, as dependencies. */
   readonly core: DependencySpec;
   readonly plugins: DependencySpec;
+  /** The reader crate's package, binary, and folder name, under readerNameFor. */
+  readonly reader: string;
   readonly targetDirectory: string;
   readonly workspaceRoot: string;
 }
@@ -179,6 +186,7 @@ function readerFacts(
     core: dependencySpec(core),
     library: library.src_path,
     plugins: dependencySpec(plugins),
+    reader: readerNameFor(dirname(application.manifest_path)),
     targetDirectory: metadata.target_directory,
     workspaceRoot: metadata.workspace_root,
   };
@@ -230,7 +238,7 @@ function readerManifest(facts: ReaderFacts): string {
       serde_json: '1',
       tokio: { features: ['rt'], version: '1' },
     },
-    package: { edition: '2021', name: readerName, publish: false, version: '0.0.0' },
+    package: { edition: '2021', name: facts.reader, publish: false, version: '0.0.0' },
     ...(patch === undefined ? {} : { patch }),
     workspace: {},
   };
@@ -252,7 +260,7 @@ function writeChanged(path: string, text: string): void {
  * the crate's folder.
  */
 function writeReaderCrate(facts: ReaderFacts): string {
-  const folder = join(facts.targetDirectory, readerFolder);
+  const folder = join(facts.targetDirectory, facts.reader);
   writeChanged(join(folder, cargoManifestFile), readerManifest(facts));
   writeChanged(join(folder, 'src', 'main.rs'), rustReaderMain);
   const lock = join(facts.workspaceRoot, 'Cargo.lock');
@@ -324,7 +332,7 @@ async function buildReader(
   if (result === undefined) {
     return undefined;
   }
-  const executable = result.code === 0 ? builtExecutable(result.stdout, readerName) : undefined;
+  const executable = result.code === 0 ? builtExecutable(result.stdout, facts.reader) : undefined;
   if (executable === undefined) {
     throw new Error(readerNotBuilt(request.command));
   }
