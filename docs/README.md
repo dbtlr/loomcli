@@ -44,3 +44,5 @@ The [maintaining router](maintaining/README.md) lists the pages for maintainers 
 - [Marked-string wire contract](maintaining/style-wire.md): the internal wire form of marked strings shared by implementations.
 - [Glyph reference](maintaining/glyphs.md): the generated glyph catalog.
 - TypeScript workspace maintenance lives under [TypeScript documentation](../typescript/docs/README.md): [Core source modules](../typescript/docs/maintaining/core-modules.md) and [Changelog compiler](../typescript/docs/maintaining/changelog-compiler.md).
+
+<!-- Hugi fallback rehearsal (HUGI-46); this pull request is closed unmerged. -->
