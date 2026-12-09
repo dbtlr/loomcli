@@ -11,8 +11,6 @@ This page documents `loom init`, which scaffolds a new application or adds the p
 loom init [--language typescript|rust] [--only <piece>]... [--linter oxlint|eslint] [--test-runner bun|vitest] [--force]
 ```
 
-`--language` is proposed in [ADR-0223](../decisions/0223-loom-serves-each-language-through-a-language-adapter.md) and ships with the Rust adapter.
-
 ```sh
 mkdir notes && cd notes
 bunx @loomcli/loom init   # a new application: package.json, src/, its test, the lint configuration, tsconfig.json, .changes/README.md, and the skills
@@ -64,8 +62,6 @@ In an empty directory nothing is installed yet, so the first run goes through th
 ```text
 loom init [--language typescript|rust] [--only <piece>]... [--force]
 ```
-
-Rust support is proposed in [ADR-0223](../decisions/0223-loom-serves-each-language-through-a-language-adapter.md) and ships with the Rust adapter; until then, `--language rust` is not an option.
 
 ```sh
 mkdir notes && cd notes
