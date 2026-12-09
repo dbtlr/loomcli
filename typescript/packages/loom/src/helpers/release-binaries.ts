@@ -86,8 +86,8 @@ function listedDigest(sums: string, text: string, name: string): string {
 
 /**
  * The six `loom` binaries and the `SHA256SUMS` beside them, in the order a Release receives them,
- * `SHA256SUMS` last, under step 5 of `loom release record`. `SHA256SUMS` must list each binary
- * once, and each binary's digest must match its line, or the read fails before anything is written.
+ * `SHA256SUMS` last, under step 5 of `loom release record`. `SHA256SUMS` must list one digest
+ * for each binary, and each binary's digest must match its line, or the read fails before anything is written.
  */
 function readBinaryFolder(folder: BinaryFolder): BinaryFile[] {
   const sums = readFolderFile(folder, sumsAsset);

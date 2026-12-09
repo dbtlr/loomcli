@@ -26,7 +26,7 @@ Each job holds one permission, and the two writing jobs run under the `release` 
 | `plan`    | Every run                | `contents: read`  | None        |
 | `build`   | Publication is missing   | `contents: read`  | None        |
 | `publish` | Publication is missing   | `id-token: write` | `release`   |
-| `binaries` | The plan asks to record | `contents: read`  | None        |
+| `binaries` | The plan asks to record a version above 0.20.0 | `contents: read`  | None        |
 | `record`  | The plan asks to record  | `contents: write` | `release`   |
 
 `plan` checks out `main` with full history, installs the release tool, and runs `loom release plan` from `typescript/`. Until the pin is restored, it builds and packs the release tool from the checkout instead, as [Until the next release](#until-the-next-release) describes. It reports `version`, `publish`, `record`, `provenanceCommit`, `binaries`, and `libraries` as job outputs. `binaries` is whether the plan asks to record a version above 0.20.0, the condition the `binaries` job runs on. `libraries` is a compact JSON array of the participating directories. No job uploads the plan, because the `record` job derives it again from the same checkout.
@@ -39,7 +39,7 @@ npm shows the README a version was published with, so each packed README links t
 
 `publish` runs Node.js 24 for npm 11.5.1 or newer, which trusted publishing requires. It has no checkout, because the repository's `devEngines` setting makes npm refuse to run inside one. For each tarball it reads the registry first with `npm view <name>@<version> version`. A version the registry already carries is skipped. Every other version is published with `npm publish --access public --provenance --ignore-scripts`, and a failed publication fails the job.
 
-`record` checks out `main` with full history, installs the release tool, downloads the `release-binaries` artifact, runs `loom release plan` again, and then runs `loom release record` with that plan, and with `--binaries` naming the artifact's folder when `binaries` ran, both from `typescript/`. It installs and builds nothing from the checkout. It runs after a successful publication, and also when `build` and `publish` were both skipped, which is the case for a version that is already on the registry.
+`record` checks out `main` with full history, installs the release tool, downloads the `release-binaries` artifact, runs `loom release plan` again, and then runs `loom release record` with that plan, and with `--binaries` naming the artifact's folder when `binaries` ran, both from `typescript/`. It installs and builds nothing from the checkout. It runs after a successful publication, and also when `build` and `publish` were both skipped, and only when `binaries` succeeded or was skipped, which is the case for a version that is already on the registry.
 
 Every third-party action is pinned to a full commit SHA with its version tag in a comment. GitHub-owned `actions/*` stay on their major tags.
 
