@@ -320,7 +320,7 @@ async fn a_source_or_development_build_exits_1_with_the_pinned_sentence_and_call
                 1,
                 "",
                 &format!(
-                    "notes is {phrase}, so it cannot install a service that would outlive it. Build it with cargo loom build, then run the built notes service install.\n"
+                    "notes is {phrase}, so it cannot install a service that would outlive it. Build it with loom build, then run the built notes service install.\n"
                 )
             )
         );

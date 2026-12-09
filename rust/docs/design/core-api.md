@@ -1970,7 +1970,7 @@ its stream tasks finish normally while the runtime is active.
 
 `ReleaseFacts { build: Build, release: Option<Release>, installation: Option<Installation> }`; `Build::{Source, Development, Distributed}`; `is_development()` is `Source` or `Development`.
 
-- `cargo loom build`, whose toolchain is not in this tree, runs `cargo build` with `LOOM_RELEASE` set to one line of JSON, the reference's shape for a compiled target: `{"build":"distributed","compiled":true}`, and with `--release` `{"build":"distributed","compiled":true,"release":{"asset":…,"repository":…,"version":…}}`. `--development` bakes `{"build":"development","compiled":true}`. Core accepts a Boolean `compiled` and otherwise ignores it, derives the channel from the version and ignores a baked one, as it ignores every member it does not know.
+- `loom build` in a Rust package runs `cargo build` with `LOOM_RELEASE` set to one line of JSON, the reference's shape for a compiled target: `{"build":"distributed","compiled":true}`, and with `--release` a release group of `version`, `repository`, and `asset` beside them. `--build development` bakes `{"build":"development","compiled":true}`. Core accepts a Boolean `compiled` and otherwise ignores it, derives the channel from the version and ignores a baked one, as it ignores every member it does not know.
 - `loomcli-core`'s `build.rs` declares `rerun-if-env-changed=LOOM_RELEASE`, validates the value with the reader in `shipping/baked.rs`, and bakes its known members as `LOOM_RELEASE_BUILD`, `LOOM_RELEASE_VERSION`, `LOOM_RELEASE_REPOSITORY`, and `LOOM_RELEASE_ASSET` (hexadecimal UTF-8); malformed facts fail the build with the sentence that names the member at fault, such as `The release facts baked into LOOM_RELEASE hold build "staging".` An application needs no build script.
 - A build without the variable, `cargo build` and `cargo run` included, is a `source` build.
 - `ReleaseFacts::baked()` reads the baked value; the real handle reports it; a test supplies facts through `MockFields::release`.
@@ -2357,6 +2357,6 @@ A failed MCP tool call's `content` and `invoke`'s captured `messages` render for
 | `lifecycle-hooks.md` | §8 hooks |
 | `extensions.md` | §8 extensions |
 | `release-facts.md` | §11 |
-| `installation-record.md` | §11 (`installation`, `application_directory`); the record's writer is `cargo-loom`'s installer script, which is not in this tree |
+| `installation-record.md` | §11 (`installation`, `application_directory`); the record's writer is the installer script that `loom init` renders, which is not in this tree |
 | `localization.md` | §14 (ADR-0007) |
 | `public-exports.md` | Conventions (input and output types), §12 crate root |

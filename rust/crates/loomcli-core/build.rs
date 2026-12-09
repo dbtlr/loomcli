@@ -1,6 +1,6 @@
 //! Bakes a build's release facts and target triple.
 //!
-//! `cargo loom build` sets `LOOM_RELEASE` to the release facts as one line of JSON for the cargo
+//! `loom build` sets `LOOM_RELEASE` to the release facts as one line of JSON for the cargo
 //! invocation. This script validates the value and hands its known members to the crate as
 //! `LOOM_RELEASE_BUILD`, `LOOM_RELEASE_VERSION`, `LOOM_RELEASE_REPOSITORY`, and
 //! `LOOM_RELEASE_ASSET` (its UTF-8 bytes in hexadecimal, so no character of it can end the directive
@@ -26,7 +26,7 @@ fn main() {
         match baked::read_facts(&value) {
             Ok(facts) => facts,
             Err(sentence) => {
-                eprintln!("{sentence} Rebuild with cargo loom build.");
+                eprintln!("{sentence} Rebuild with loom build.");
                 std::process::exit(1);
             }
         }

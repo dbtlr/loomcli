@@ -21,7 +21,7 @@ The reference's documents under `docs/core`, `docs/plugins`, `docs/libs`, and `d
 | `@loom/mcp` (private) | `loomcli-mcp` | |
 | `@loomcli/prompts` | `loomcli-prompts` | |
 | `@loomcli/testing` | `loomcli-testing` | |
-| `@loomcli/loom` | `cargo-loom`, not in this tree | The `loom` bin is the cargo subcommand `cargo loom`. The crate stays out of the workspace until its adapter is designed (see [Shipping](shipping.md#the-toolchain-is-not-in-this-tree)). |
+| `@loomcli/loom` | `@loomcli/loom` | One `loom` serves both languages: its Rust language adapter builds a Rust package with cargo, scaffolds it, and writes its version into `Cargo.toml` (see [Shipping](shipping.md#the-loom-toolchain)). |
 | `@loomcli/eslint-plugin` | none | Its rules become compile errors, call faults, a `clippy.toml`, and a test (see [Lint rules](#lint-rules)). |
 
 ## Concepts
@@ -52,7 +52,7 @@ The reference's documents under `docs/core`, `docs/plugins`, `docs/libs`, and `d
 | `assertAssembles` | `assert_assembles(&app)`, plus `assert_described(&app)` for the `undescribed` rule. |
 | `assertSkillsMatch` | `assert_skills_match(&app, directory, skills).await`, with `loomcli-testing`'s `skills` feature. |
 | A provider and module mocking in tests | `Provider::new` or `Provider::persistent`, shared through a factory function, and `RunOptions::substitute(&provider, opener)` in tests. |
-| `__LOOM_RELEASE__` | `LOOM_RELEASE`, set by `cargo loom build` and baked by core's build script. |
+| `__LOOM_RELEASE__` | `LOOM_RELEASE`, set by `loom build` and baked by core's build script. |
 | A skills folder baked in by `loom build` | Embedded data: `SkillFile::embedded(path, include_bytes!(…))`. |
 
 Rust casing and reserved words rename a few calls: `override` is `override_view`, the pack's `box` view is `boxed`, `globalOption` is `global_option`, and `new DeclarationError(sentence)` is `DeclarationError::sentence_only(sentence)`. The [core API design](../design/core-api.md#naming-differences) lists them.
@@ -63,7 +63,7 @@ Rust casing and reserved words rename a few calls: `override` is `override_view`
 | --- | --- |
 | `discarded-declaration` | `#[must_use]` on every builder, so the compiler warns. |
 | `name-shape` | A declaration fault at the call, and a compile error from the derive for a literal name or alias. |
-| `host-bypass` | A `clippy.toml` `disallowed-methods` list, missing until the Rust adapter of the loom toolchain writes it. The toolchain is not in this tree. |
+| `host-bypass` | A `clippy.toml` `disallowed-methods` list, a managed file that `loom init` writes in a Rust package. |
 | `undescribed` | `loomcli_testing::assert_described`, a test the application keeps. |
 | `strict-configuration-schema` | serde's default, which ignores unknown keys. |
 | `unrooted-configuration` | The root markers live in `config::Scope::Project { root }`, so the choice shows at the call. Settings with no `scopes` call read the project scope with no marker, and nothing warns about it. |
@@ -79,5 +79,5 @@ The register, [docs/deviations.md](../deviations.md), holds one row per deviatio
 - **Validators are synchronous**, and `text().pattern` compiles with the `regex` crate after translating the ECMAScript classes, so lookaround and backreferences are faults.
 - **Data is serde's.** Extension values, results, log fields, and configuration files are serde data. A number such as `1e400` and nesting past 128 levels cannot be held, so MCP answers such a line with a parse error and jsonkit reports such a document as invalid JSON.
 - **The host.** `publish_env` adds to a table every real handle reads rather than writing the process environment, so a library that reads `std::env` itself does not see a published variable: the author gives it the value from `host.env` through the library's own configuration, and `set_exit_code` writes nothing because a Rust process exits with what `main` returns.
-- **Shipping.** The toolchain is `cargo loom`, which is not in this tree, and reads `Cargo.toml`; `cargo loom build` writes `SHA256SUMS` beside the binary; `init` writes `loom.config.json` and `clippy.toml` and no TypeScript configuration; malformed release facts fail the build; skills are embedded data.
+- **Shipping.** The same `loom` serves a Rust package and reads `Cargo.toml`; `loom build` builds with cargo and writes `SHA256SUMS` beside the binary; `init` writes `clippy.toml` and no TypeScript configuration; malformed release facts fail the build; skills are embedded data.
 - **Plugins' settings are builders.** A factory takes a builder in place of an options object, and a finding rebuilds the setter call that took the bad value.
