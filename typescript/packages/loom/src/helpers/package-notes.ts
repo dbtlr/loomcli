@@ -8,8 +8,9 @@ import {
 } from '../commands/changelog/messages.js';
 import { landedFragments, renderGroups } from './changelog.js';
 import type { ChangelogFiles } from './changelog.js';
+import type { PackageLanguage } from './loom-config.js';
 import { releaseBody } from './markdown.js';
-import { packageVersion, requireHistory } from './package-changelog.js';
+import { currentVersion, requireHistory } from './package-changelog.js';
 import { readWorkingFile } from './repository.js';
 import type { Checkout } from './repository.js';
 import type { SemVer } from './version.js';
@@ -27,12 +28,13 @@ function stableNotes(directory: string, version: SemVer, files: ChangelogFiles) 
 }
 
 // The pending fragments of the package's current prerelease, grouped as a section renders them.
-async function prereleaseNotes(checkout: Checkout, version: SemVer, files: ChangelogFiles) {
-  const directory = checkout.root;
-  const current = packageVersion(
-    readWorkingFile(directory, 'package.json'),
-    join(directory, 'package.json'),
-  );
+async function prereleaseNotes(
+  checkout: Checkout,
+  version: SemVer,
+  files: ChangelogFiles,
+  language: PackageLanguage,
+) {
+  const current = currentVersion(checkout.root, language);
   if (current.text !== version.text) {
     throw new Error(notCurrentVersion(version.text, current.text));
   }
@@ -48,10 +50,15 @@ async function prereleaseNotes(checkout: Checkout, version: SemVer, files: Chang
 /**
  * One version's notes for a release page. A stable version prints the body of its changelog
  * section and fails when the version has not been cut. A prerelease prints the pending fragments
- * and must be the package's current version.
+ * and must be the package's current version, read from the manifest of the package's language.
  */
-export async function packageNotes(checkout: Checkout, version: SemVer, files: ChangelogFiles) {
+export async function packageNotes(
+  checkout: Checkout,
+  version: SemVer,
+  files: ChangelogFiles,
+  language: PackageLanguage,
+) {
   return version.prerelease.length === 0
     ? stableNotes(checkout.root, version, files)
-    : await prereleaseNotes(checkout, version, files);
+    : await prereleaseNotes(checkout, version, files, language);
 }

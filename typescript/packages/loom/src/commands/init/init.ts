@@ -1,17 +1,7 @@
-import {
-  chmodSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmdirSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import { basename, dirname, join, posix, resolve } from 'node:path';
+import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, rmSync } from 'node:fs';
+import { basename, join, posix, resolve } from 'node:path';
 
+import { UsageError } from '@loomcli/core';
 import type { ActionHandler } from '@loomcli/core';
 import { confirm, select } from '@loomcli/prompts';
 
@@ -37,12 +27,13 @@ import {
   readManifest,
   scaffoldName,
 } from '../../helpers/build-facts.js';
+import { cargoManifestFile } from '../../helpers/cargo-manifest.js';
 import { packagePaths } from '../../helpers/loom-config.js';
-import type { LoomConfig, PostInstall } from '../../helpers/loom-config.js';
+import type { LoomConfig, PackageLanguage, PostInstall } from '../../helpers/loom-config.js';
 import { loomVersion, typescriptRange } from '../../helpers/loom-version.js';
-import { driftWarning, hasDrifted, readManaged, renderManaged } from '../../helpers/managed.js';
+import { hasDrifted, readManaged } from '../../helpers/managed.js';
 import { parseManifest } from '../../helpers/manifest.js';
-import { nearestPackageDirectory } from '../../helpers/package-directory.js';
+import { nearestPackageDirectory, packageLanguage } from '../../helpers/package-directory.js';
 import { report } from '../../helpers/report.js';
 import type { RunHost } from '../../helpers/run-host.js';
 import {
@@ -50,6 +41,7 @@ import {
   applicationIdentifier,
   declaredTypescript,
   existingRunner,
+  isNewCrateName,
   isNewPackageName,
   isTypescriptAlias,
   moduleSpecifier,
@@ -70,53 +62,53 @@ import {
 import type { Linter, TestRunner, Tooling } from '../../helpers/tooling.js';
 import type { init, Piece } from './command.js';
 import {
+  executableMode,
+  isSelected,
+  namedPieces,
+  readFile,
+  skillPath,
+  write,
+  writeFile,
+  writeManaged,
+} from './files.js';
+import type { FileRun } from './files.js';
+import {
   addedKey,
-  cannotRead,
   cannotRemove,
-  cannotWrite,
+  createCargoManifestQuestion,
   createPackageQuestion,
-  fileInTheWay,
   installerWithoutRepository,
+  invalidCrateName,
   invalidDirectoryName,
+  languageDisagrees,
   linterQuestion,
+  notEmptyWithoutCargoManifest,
   notEmptyWithoutPackage,
   plainTypescript,
   removedFile,
   staleSkillFile,
   testRunnerQuestion,
+  typescriptOption,
+  typescriptPiece,
   unexportedApplication,
   unloadedApplication,
   unreadReason,
-  wroteFile,
 } from './messages.js';
-
-/** The pieces that read the application's name from `package.json`. */
-const namedPieces: readonly Piece[] = ['package', 'application', 'entry', 'test', 'install'];
+import { initRust } from './rust.js';
 
 /** The compiler configuration the `check` script's `tsc --noEmit` runs against. */
 const typescriptConfigPath = 'tsconfig.json';
 
-/** The changelog skill, where coding agents look for skills, whatever the configuration holds. */
-const skillPath = '.agents/skills/loom-changelog/SKILL.md';
-
 /** The folder of the authoring skill, where coding agents look for skills, whatever the configuration holds. */
 const authoringSkillFolder = '.agents/skills/loom';
 
-/** The mode init writes the installer script with, so an operator can run it directly. */
-const executableMode = 0o755;
-
 /**
- * Where one init run acts, and how it reports. Each line is written as the file or key lands, so a
- * failure later in the run follows the lines of what was already written. Every path a line names
- * is relative to the package directory, and `layout` places each file a key decides.
+ * Where one init run in a TypeScript package acts, and how it reports, under `FileRun`. `layout`
+ * places each file a key decides.
  */
-interface Run extends RunHost {
-  readonly directory: string;
-  readonly force: boolean;
+interface Run extends FileRun, RunHost {
   readonly layout: ScaffoldLayout;
-  readonly line: (text: string) => void;
   readonly tooling: Tooling;
-  readonly warn: (text: string) => void;
 }
 
 /**
@@ -144,29 +136,91 @@ interface Target {
 }
 
 /** Where init acts, before the configuration places its files. */
-type Place = Omit<Target, 'layout' | 'name' | 'postInstall'>;
+type Where = Pick<Target, 'directory' | 'fresh'>;
 
-/** A directory init starts a new application in, which fails when npm or core would reject its name. */
-function newPackageDirectory(directory: string): Place {
-  const name = basename(directory);
-  if (!isNewPackageName(name)) {
-    throw new Error(invalidDirectoryName(name));
-  }
-  return { directory, fresh: true };
+/** Where init acts, and the language whose adapter serves it. */
+interface Place extends Where {
+  readonly language: PackageLanguage;
 }
 
 /**
- * The package directory init acts on: the working directory when it is empty, so a new application
- * starts there whatever lies above it, else the nearest package directory, else `undefined` when
- * the directory is neither empty nor inside a package.
+ * A `--language`, `--linter`, `--test-runner`, or `--only tsconfig` that does not apply to the
+ * package's language, which fails with exit code 2 before init writes anything or asks.
  */
-function initTarget(cwd: string): Place | undefined {
+class LanguageOptionError extends UsageError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'LanguageOptionError';
+  }
+}
+
+/** The rules and sentences of a new package in each language. */
+const newPackages = {
+  rust: {
+    invalidName: invalidCrateName,
+    isName: isNewCrateName,
+    missing: notEmptyWithoutCargoManifest,
+    question: createCargoManifestQuestion,
+  },
+  typescript: {
+    invalidName: invalidDirectoryName,
+    isName: isNewPackageName,
+    missing: notEmptyWithoutPackage,
+    question: createPackageQuestion,
+  },
+};
+
+/**
+ * A directory init starts a new application in, which fails when the language's package manager or
+ * core would reject its name.
+ */
+function newPackageDirectory(directory: string, language: PackageLanguage): Place {
+  const name = basename(directory);
+  const rules = newPackages[language];
+  if (!rules.isName(name)) {
+    throw new Error(rules.invalidName(name));
+  }
+  return { directory, fresh: true, language };
+}
+
+/** What a run asks of init's place: the language `--language` names, and whether it was supplied. */
+interface Requested {
+  readonly config: LoomConfig;
+  readonly language: PackageLanguage;
+  readonly supplied: boolean;
+}
+
+/** The manifest that makes a package each language's. */
+const manifestFiles: Record<PackageLanguage, string> = {
+  rust: cargoManifestFile,
+  typescript: 'package.json',
+};
+
+/** The name of each language, as a sentence about a package says it. */
+const languageNames: Record<PackageLanguage, string> = { rust: 'Rust', typescript: 'TypeScript' };
+
+/**
+ * The package directory init acts on: the working directory when it is empty, so a new application
+ * in the requested language starts there whatever lies above it, else the nearest package
+ * directory, in the language its manifest decides, else `undefined` when the directory is neither
+ * empty nor inside a package. A supplied `--language` that disagrees with the manifest fails.
+ */
+function initTarget(cwd: string, requested: Requested): Place | undefined {
   const directory = resolve(cwd);
   if (readdirSync(directory).length === 0) {
-    return newPackageDirectory(directory);
+    return newPackageDirectory(directory, requested.language);
   }
   const nearest = nearestPackageDirectory(directory);
-  return nearest === undefined ? undefined : { directory: nearest, fresh: false };
+  if (nearest === undefined) {
+    return undefined;
+  }
+  const language = packageLanguage(nearest, requested.config.language);
+  if (requested.supplied && language !== requested.language) {
+    throw new LanguageOptionError(
+      languageDisagrees(languageNames[language], manifestFiles[language], requested.language),
+    );
+  }
+  return { directory: nearest, fresh: false, language };
 }
 
 /** What a run's questions read from its action context, which `@loomcli/prompts` does not name. */
@@ -175,22 +229,27 @@ type QuestionContext = Parameters<typeof confirm>[0];
 /**
  * The package directory a run acts on. A directory that is neither empty nor inside a package
  * becomes a new one only at a terminal, when the operator accepts the question; declined, off a
- * terminal, or under `--no-input`, init fails and names the command that creates a `package.json`.
+ * terminal, or under `--no-input`, init fails and names the command that creates the manifest of
+ * the requested language. `refuse` checks the options against the language before the question.
  */
-async function chosenPlace(context: QuestionContext, cwd: string): Promise<Place> {
-  const target = initTarget(cwd);
+async function chosenPlace(
+  context: QuestionContext,
+  cwd: string,
+  requested: Requested,
+  refuse: (language: PackageLanguage) => void,
+): Promise<Place> {
+  const target = initTarget(cwd, requested);
   if (target !== undefined) {
     return target;
   }
-  const refusal = new Error(notEmptyWithoutPackage(cwd));
+  const rules = newPackages[requested.language];
+  const refusal = new Error(rules.missing(cwd));
   if (!context.interactive) {
     throw refusal;
   }
-  const created = newPackageDirectory(resolve(cwd));
-  const accepted = await confirm(context, {
-    default: true,
-    message: createPackageQuestion,
-  });
+  const created = newPackageDirectory(resolve(cwd), requested.language);
+  refuse(created.language);
+  const accepted = await confirm(context, { default: true, message: rules.question });
   if (!accepted) {
     throw refusal;
   }
@@ -198,10 +257,33 @@ async function chosenPlace(context: QuestionContext, cwd: string): Promise<Place
 }
 
 /**
+ * Refuses, in a Rust package, the options that belong to the TypeScript adapter: `--linter`,
+ * `--test-runner`, and the piece `tsconfig`.
+ */
+function refuseTypescriptOptions(
+  language: PackageLanguage,
+  supplied: { readonly linter: boolean; readonly runner: boolean },
+  only: readonly Piece[],
+) {
+  if (language !== 'rust') {
+    return;
+  }
+  if (supplied.linter) {
+    throw new LanguageOptionError(typescriptOption('--linter'));
+  }
+  if (supplied.runner) {
+    throw new LanguageOptionError(typescriptOption('--test-runner'));
+  }
+  if (only.includes('tsconfig')) {
+    throw new LanguageOptionError(typescriptPiece('tsconfig'));
+  }
+}
+
+/**
  * Checks the package's `package.json` before init asks or writes anything: it must be a JSON
  * object, and it must name the application when a piece the run writes reads the name.
  */
-function checkManifest(target: Place, only: readonly Piece[]) {
+function checkManifest(target: Where, only: readonly Piece[]) {
   if (target.fresh) {
     return;
   }
@@ -209,100 +291,6 @@ function checkManifest(target: Place, only: readonly Piece[]) {
   if (namedPieces.some((piece) => isSelected(only, piece))) {
     scaffoldName(manifest);
   }
-}
-
-/** What a path is, or `undefined` when it is missing or cannot be read. */
-function statOf(absolute: string) {
-  try {
-    return statSync(absolute, { throwIfNoEntry: false });
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * The first path on the way to `path`, from the package directory, that exists and is not a
- * directory, or `undefined` when every path on the way is a directory, missing, or unreadable.
- */
-function fileOnTheWay(run: Run, path: string): string | undefined {
-  const parts = path.split('/').slice(0, -1);
-  for (let index = 1; index <= parts.length; index += 1) {
-    const on = parts.slice(0, index).join('/');
-    const stats = statOf(join(run.directory, on));
-    if (stats === undefined) {
-      return undefined;
-    }
-    if (!stats.isDirectory()) {
-      return on;
-    }
-  }
-  return undefined;
-}
-
-/**
- * The sentence of a write that failed: the file on the way when a folder could not be made because
- * of it, else the cause the system error's code names.
- */
-function writeFailure(run: Run, path: string, error: unknown): string {
-  const code = systemErrorCode(error);
-  const file = code === 'ENOTDIR' || code === 'EEXIST' ? fileOnTheWay(run, path) : undefined;
-  return file === undefined ? cannotWrite(path, code) : fileInTheWay(path, file);
-}
-
-/**
- * Writes a file under the package directory, creating its directory, and sets its mode when one is
- * given, whether the file is new or rewritten. A failure names the file and the cause.
- */
-function writeFile(run: Run, path: string, text: string, mode?: number) {
-  const absolute = join(run.directory, path);
-  try {
-    mkdirSync(dirname(absolute), { recursive: true });
-    writeFileSync(absolute, text);
-    if (mode !== undefined) {
-      chmodSync(absolute, mode);
-    }
-  } catch (error) {
-    throw new Error(writeFailure(run, path, error), { cause: error });
-  }
-}
-
-/** Reads a file under the package directory that init manages. A failure names the file and the cause. */
-function readFile(run: Run, path: string): string {
-  try {
-    return readFileSync(join(run.directory, path), 'utf8');
-  } catch (error) {
-    throw new Error(cannotRead(path, systemErrorCode(error)), { cause: error });
-  }
-}
-
-/** Writes a file and the line that says so. */
-function write(run: Run, path: string, text: string, mode?: number) {
-  writeFile(run, path, text, mode);
-  run.line(wroteFile(path));
-}
-
-/**
- * Keeps a managed file current: writes it when it is missing, re-renders it while its checksum
- * matches, and warns about a drifted one, re-rendering it under `--force`. A file without a header
- * is the author's, so init never writes it. A mode, when given, applies on every write.
- */
-function writeManaged(run: Run, path: string, content: string, mode?: number) {
-  const absolute = join(run.directory, path);
-  const rendered = renderManaged(content);
-  if (!existsSync(absolute)) {
-    write(run, path, rendered, mode);
-    return;
-  }
-  const text = readFile(run, path);
-  const file = readManaged(text);
-  if (file === undefined || text.replaceAll('\r\n', '\n') === rendered) {
-    return;
-  }
-  if (hasDrifted(file) && !run.force) {
-    run.warn(driftWarning(path));
-    return;
-  }
-  write(run, path, rendered, mode);
 }
 
 /**
@@ -410,7 +398,7 @@ function writeInstaller(run: Run, config: Pick<LoomConfig, 'name' | 'postInstall
     run,
     run.layout.installer,
     installerScript(scaffoldName(manifest), repository, config.postInstall, config.name),
-    executableMode,
+    { mode: executableMode },
   );
 }
 
@@ -424,7 +412,7 @@ const eslintPluginGuide =
  * compiler, and typescript-eslint, which supports TypeScript below 6.1, fails on TypeScript 7
  * when `eslint .` runs.
  */
-function warnPlainTypescript(run: Run, target: Place) {
+function warnPlainTypescript(run: Run, target: Where) {
   if (run.tooling.linter !== 'eslint' || target.fresh) {
     return;
   }
@@ -586,20 +574,15 @@ function writeNewManifest(run: Run) {
   write(run, 'package.json', newManifest(basename(run.directory)));
 }
 
-/** Whether a run over `only` writes the piece: every piece is written when `only` is empty. */
-function isSelected(only: readonly Piece[], piece: Piece) {
-  return only.length === 0 || only.includes(piece);
-}
-
 /** The `package.json` text a run starts from: the new manifest in a new package directory. */
-function manifestSource({ directory, fresh }: Place) {
+function manifestSource({ directory, fresh }: Where) {
   return fresh
     ? newManifest(basename(directory))
     : readFileSync(join(directory, 'package.json'), 'utf8');
 }
 
 /** The `package.json` object a run starts from. */
-function targetManifest(target: Place) {
+function targetManifest(target: Where) {
   return parseManifest(manifestSource(target), join(target.directory, 'package.json'));
 }
 
@@ -608,7 +591,7 @@ function targetManifest(target: Place) {
  * of a lint configuration file, which a directory that gains its `package.json` may already hold,
  * and the runner a dependency field declares, vitest or Bun's types.
  */
-function existingTooling(target: Place): Partial<Tooling> {
+function existingTooling(target: Where): Partial<Tooling> {
   const linter = existingLinter(target.directory);
   const runner = existingRunner(targetManifest(target));
   return {
@@ -714,9 +697,21 @@ async function runInit(
  */
 export const initPackage: ActionHandler<typeof init> = async (context) => {
   const { host, onShutdown, options, out, provided, signal, supplied } = context;
+  const line = (text: string) => host.stdout.write(`${text}\n`);
+  const warn = (text: string) => host.stderr.write(`${text}\n`);
   await report({ out, signal }, async () => {
-    const place = await chosenPlace(context, host.cwd);
-    checkManifest(place, options.only);
+    const refuse = (language: PackageLanguage) => {
+      const linter = supplied.options.linter !== undefined;
+      const runner = supplied.options['test-runner'] !== undefined;
+      refuseTypescriptOptions(language, { linter, runner }, options.only);
+    };
+    const requested = {
+      config: provided.config,
+      language: options.language,
+      supplied: supplied.options.language !== undefined,
+    };
+    const place = await chosenPlace(context, host.cwd, requested, refuse);
+    refuse(place.language);
     // A new application uses every convention: the file the lookup finds describes the package above it.
     const config = place.fresh ? {} : provided.config;
     const target = {
@@ -725,6 +720,13 @@ export const initPackage: ActionHandler<typeof init> = async (context) => {
       name: config.name,
       postInstall: config.postInstall,
     };
+    if (place.language === 'rust') {
+      const { directory } = place;
+      const run = { directory, force: options.force, host, line, onShutdown, signal, warn };
+      await initRust(run, target, options.only);
+      return '';
+    }
+    checkManifest(place, options.only);
     const existing = existingTooling(target);
     const needed = neededQuestions(target, options.only);
     // Precedence: a supplied option, the package's own setting, a terminal question, the default.
@@ -753,13 +755,13 @@ export const initPackage: ActionHandler<typeof init> = async (context) => {
     await runInit({
       force: options.force,
       host,
-      line: (text) => host.stdout.write(`${text}\n`),
+      line,
       onShutdown,
       only: options.only,
       signal,
       target,
       tooling: { linter, runner },
-      warn: (text) => host.stderr.write(`${text}\n`),
+      warn,
     });
     return '';
   });

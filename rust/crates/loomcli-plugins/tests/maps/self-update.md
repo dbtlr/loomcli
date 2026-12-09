@@ -32,7 +32,7 @@ The attestation rows build with the `self-update-attestation` feature. Their fix
 
 ## The toolchain's tests
 
-The toolchain, `@loomcli/loom`, is `cargo loom` in Rust and is not in this tree ([Shipping](../../../../docs/guide/shipping.md#the-toolchain-is-not-in-this-tree)), so its reference tests are not applicable here unless a row says otherwise. Each file is under `typescript/packages/loom/tests`. The behavior of the installed binary that a toolchain probe exercises is core's or a plugin's and has its row in the map for that area.
+The toolchain, `@loomcli/loom`, serves a Rust package through its Rust language adapter and is not in this tree ([Shipping](../../../../docs/guide/shipping.md#the-loom-toolchain)), so its reference tests are not applicable here unless a row says otherwise. Each file is under `typescript/packages/loom/tests`. The behavior of the installed binary that a toolchain probe exercises is core's or a plugin's and has its row in the map for that area.
 
 | Reference file | Status | Notes |
 | --- | --- | --- |
@@ -41,7 +41,7 @@ The toolchain, `@loomcli/loom`, is `cargo loom` in Rust and is not in this tree 
 | `packages/loom/tests/authoring-skill.test.ts` | not applicable | Checks the toolchain module that lists the authoring skill's files and renders its links at a release tag. |
 | `packages/loom/tests/build-readers.test.ts` | not applicable | Checks which configuration readers a built bundle holds. In Rust each reader is a Cargo feature of `loomcli-plugins`, and the build is `cargo`'s. |
 | `packages/loom/tests/build-skills.test.ts` | not applicable | Checks that `loom build` carries an application's skills folder into a bundle and a compiled binary. Rust embeds the folder at compile time as `SkillFile::embedded`; the install of those files is in `maps/skills.md`. |
-| `packages/loom/tests/build.test.ts` | not applicable | `loom build`: its targets, the application module, release facts, and artifacts. `cargo loom build` is the toolchain's. Core's reading of the baked facts is ported in the core map (`release-facts.test.ts`). |
+| `packages/loom/tests/build.test.ts` | not applicable | `loom build`: its targets, the application module, release facts, and artifacts. `loom build` in a Rust package is the toolchain's too. Core's reading of the baked facts is ported in the core map (`release-facts.test.ts`). |
 | `packages/loom/tests/bundle-notices.test.ts` | not applicable | Checks the license notices a JavaScript bundle must carry for the modules it holds. |
 | `packages/loom/tests/changelog.test.ts` | not applicable | `loom changelog`: the version bump table, fragment ordering and checks, and the cut. |
 | `packages/loom/tests/cancellation.test.ts` | not applicable | A SIGTERM, SIGINT, or SIGQUIT during `pr check`, `loom init`, and `release cut`: the exit code, nothing printed, and the lock, stage, scratch folder, and child processes cleaned up. These are the toolchain's own commands. |

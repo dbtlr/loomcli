@@ -4,7 +4,7 @@ import { readNarrative, releaseDate } from '../../helpers/changelog.js';
 import { changelogFiles, packagePaths } from '../../helpers/loom-config.js';
 import { preparePackageCut, writePackageCut } from '../../helpers/package-changelog.js';
 import type { PackageCut } from '../../helpers/package-changelog.js';
-import { packageDirectory } from '../../helpers/package-directory.js';
+import { loomPackage } from '../../helpers/package-directory.js';
 import { report } from '../../helpers/report.js';
 import type { changelogWrite } from './command.js';
 import { nextVersion, pendingFragments } from './messages.js';
@@ -30,7 +30,7 @@ export const writeChangelog: ActionHandler<typeof changelogWrite> = async ({
   signal,
 }) => {
   await report({ out, signal }, async () => {
-    const directory = packageDirectory(host.cwd);
+    const { directory, language } = loomPackage(host.cwd, provided.config);
     const cut = await preparePackageCut(
       { host, onShutdown, root: directory, signal },
       {
@@ -40,6 +40,7 @@ export const writeChangelog: ActionHandler<typeof changelogWrite> = async ({
         target: options.target,
       },
       changelogFiles(directory, packagePaths(directory, provided.config)),
+      language,
     );
     if (!options['dry-run']) {
       writePackageCut(directory, cut);

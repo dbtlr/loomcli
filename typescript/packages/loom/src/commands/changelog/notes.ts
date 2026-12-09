@@ -1,7 +1,7 @@
 import type { ActionHandler } from '@loomcli/core';
 
 import { changelogFiles, packagePaths } from '../../helpers/loom-config.js';
-import { packageDirectory } from '../../helpers/package-directory.js';
+import { loomPackage } from '../../helpers/package-directory.js';
 import { packageNotes } from '../../helpers/package-notes.js';
 import { report } from '../../helpers/report.js';
 import type { changelogNotes } from './command.js';
@@ -16,11 +16,12 @@ export const notesChangelog: ActionHandler<typeof changelogNotes> = async ({
   signal,
 }) => {
   await report({ out, signal }, async () => {
-    const directory = packageDirectory(host.cwd);
+    const { directory, language } = loomPackage(host.cwd, provided.config);
     return await packageNotes(
       { host, onShutdown, root: directory, signal },
       args.version,
       changelogFiles(directory, packagePaths(directory, provided.config)),
+      language,
     );
   });
 };

@@ -47,6 +47,50 @@ const createPackageQuestion = 'No package.json is here or above it. Create one i
 
 const linterQuestion = 'Which linter should the scaffold use?';
 
+// Commands: init in a Rust package.
+
+function invalidCrateName(name: string): string {
+  return `The directory name "${escaped(name)}" is not a valid crate name, so rename the directory or write a Cargo.toml with the name to use.`;
+}
+
+function notEmptyWithoutCargoManifest(cwd: string): string {
+  return `${escaped(cwd)} is not empty and no Cargo.toml is at or above it, so create one with cargo init and run loom init again.`;
+}
+
+const createCargoManifestQuestion =
+  'No Cargo.toml or package.json is here or above it. Create a Cargo.toml in this directory?';
+
+function languageDisagrees(language: string, manifest: string, requested: string): string {
+  return `This package is ${escaped(language)}, as ${escaped(manifest)} decides, so --language ${escaped(requested)} does not apply. Run loom init without --language.`;
+}
+
+function typescriptOption(spelling: string): string {
+  return `${escaped(spelling)} applies to a TypeScript package, and this package is Rust. Run loom init without ${escaped(spelling)}.`;
+}
+
+function typescriptPiece(piece: string): string {
+  return `The piece ${escaped(piece)} applies to a TypeScript package, and this package is Rust. Use application, entry, test, lint, package, changes, skill, or install.`;
+}
+
+function cargoPackageUnnamed(path: string): string {
+  return `${escaped(path)} names no package, so add a [package] table with a name, or run loom init in a member package's directory.`;
+}
+
+function addedCargoKey(key: string): string {
+  return `Added ${escaped(key)} to Cargo.toml.`;
+}
+
+const cargoMissing =
+  "cargo is not on the PATH, and loom init adds Loom's crates to Cargo.toml with it. Install Rust from https://rustup.rs, then run loom init again.";
+
+function cargoAddFailed(output: string): string {
+  return `${output}\n\ncargo add could not add Loom's crates to Cargo.toml. Fix what cargo reported, or declare the crates in Cargo.toml yourself, then run loom init again.`;
+}
+
+function cargoInstallerWithoutRepository(path: string): string {
+  return `warning: ${escaped(path)} was not written because Cargo.toml names no GitHub repository. Set repository in its [package] table to a GitHub address such as https://github.com/owner/name, then run loom init again.`;
+}
+
 const testRunnerQuestion = 'Which test runner should the scaffold use?';
 
 // Each sentence of a file init cannot write, remove, or read names the cause from the code.
@@ -151,25 +195,36 @@ function unexportedApplication(path: string, application: string, noun: string):
 }
 
 export {
+  addedCargoKey,
   addedKey,
   cannotRead,
   cannotRemove,
   cannotWrite,
+  cargoAddFailed,
+  cargoInstallerWithoutRepository,
+  cargoMissing,
+  cargoPackageUnnamed,
   coreUnresolved,
   coreWithoutApplication,
+  createCargoManifestQuestion,
   createPackageQuestion,
   driftedManagedFile,
   fileInTheWay,
   installerWithoutRepository,
+  invalidCrateName,
   invalidDirectoryName,
+  languageDisagrees,
   linterQuestion,
   manyApplicationExports,
   noApplicationExport,
+  notEmptyWithoutCargoManifest,
   notEmptyWithoutPackage,
   plainTypescript,
   removedFile,
   staleSkillFile,
   testRunnerQuestion,
+  typescriptOption,
+  typescriptPiece,
   unexportedApplication,
   unloadedApplication,
   unreadReason,

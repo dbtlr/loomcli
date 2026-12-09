@@ -4,9 +4,10 @@ import { isAbsolute, relative, sep } from 'node:path';
 
 /**
  * A ceiling at the sandbox root for the walks an in-process `loom` run makes up from a fixture
- * directory: to the nearest `package.json`, and to a `node_modules` that resolves a package. A test
- * file installs it by mocking `node:fs` with `ceiled`, which a `vi.mock` factory imports. Above the
- * ceiling, a `package.json` or `node_modules` entry reads as missing to `existsSync`, so a walk
+ * directory: to the nearest `package.json` or `Cargo.toml`, to a Cargo workspace root, and to a
+ * `node_modules` that resolves a package. A test file installs it by mocking `node:fs` with
+ * `ceiled`, which a `vi.mock` factory imports. Above the ceiling, a `package.json`, `Cargo.toml`,
+ * or `node_modules` entry reads as missing to `existsSync`, so a walk
  * ends at the sandbox whatever sits above the temporary directory, such as the checkout a `TMPDIR`
  * inside a repository leaves above every fixture.
  *
@@ -15,7 +16,7 @@ import { isAbsolute, relative, sep } from 'node:path';
  */
 
 /** The entries a walk up from a fixture looks for in each directory above it. */
-const walkMarkers = new Set(['node_modules', 'package.json']);
+const walkMarkers = new Set(['Cargo.toml', 'node_modules', 'package.json']);
 
 /** The real temporary directory, which `ceiled` reads through the unmocked module. */
 let temporaryCeiling: string | undefined = undefined;

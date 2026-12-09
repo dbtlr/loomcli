@@ -115,6 +115,10 @@ function invalidPackageVersion(text: string): string {
   return `package.json version ${escaped(JSON.stringify(text))} is not MAJOR.MINOR.PATCH with an optional prerelease part, so set a version such as 1.2.0 or 1.2.0-rc.1.`;
 }
 
+function invalidCargoVersion(path: string, text: string): string {
+  return `${escaped(path)} sets version ${escaped(JSON.stringify(text))}, which is not MAJOR.MINOR.PATCH with an optional prerelease part, so set a version such as 1.2.0 or 1.2.0-rc.1.`;
+}
+
 function notInRepository(command: string): string {
   return `loom changelog ${escaped(command)} orders fragments by the commits that added them, so run it inside a git repository with the fragments committed.`;
 }
@@ -167,6 +171,12 @@ function sharedFileUnparsed(reason: string): string {
 
 const sharedFileWithoutVersion = 'has no version string';
 
+const sharedCargoWithoutVersion = 'sets no version in [package] or [workspace.package]';
+
+function sharedCargoInherits(entry: string): string {
+  return `sharedVersion lists ${escaped(entry)}, which inherits its version, so list its workspace root's Cargo.toml in its place and cut again.`;
+}
+
 function sharedFileOtherVersion(version: string, current: string): string {
   return `holds version ${escaped(version)}, not ${escaped(current)}`;
 }
@@ -200,6 +210,7 @@ export {
   expectedOneMigration,
   formatCharacterHeld,
   fragmentUnreadable,
+  invalidCargoVersion,
   invalidPackageVersion,
   invalidUtf8Line,
   migrationLabels,
@@ -216,6 +227,8 @@ export {
   restoreFailed,
   sectionExists,
   shallowHistory,
+  sharedCargoInherits,
+  sharedCargoWithoutVersion,
   sharedFileDenied,
   sharedFileIrregular,
   sharedFileMissing,

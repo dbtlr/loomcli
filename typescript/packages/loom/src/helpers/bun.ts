@@ -130,3 +130,5 @@ export async function superviseBun(
     signal.removeEventListener('abort', stop);
   }
 }
+
+export { stopSignal };

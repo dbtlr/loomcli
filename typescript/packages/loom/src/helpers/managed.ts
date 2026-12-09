@@ -30,11 +30,15 @@ export interface ManagedFile {
   readonly content: string;
 }
 
+/** The comment a managed file that opens with no `#!` line carries its header in. */
+export type ManagedSyntax = 'markdown' | 'toml';
+
 /**
  * Reads a managed file's header. In a shell file, one that opens with a `#!` line, the header is a
  * `#` comment on the second line. Otherwise it is a Markdown comment on the file's first line, or,
  * when the file opens with YAML frontmatter, on the first non-blank line after the closing `---`
  * line, because a Markdown formatter separates the frontmatter from the next block with a blank
+ * line. In a TOML file, `syntax: 'toml'`, such as `clippy.toml`, it is the `#` comment on the first
  * line. The content without the header is the file's whole text with exactly that line and its line
  * ending, `\n` or `\r\n`, removed, so the `#!` line, the frontmatter, the blank lines before the
  * header, and every byte after it stay. The checksum a header records covers that content with each
@@ -42,17 +46,21 @@ export interface ManagedFile {
  * read as drift. A file whose header line is not a managed header is not managed, and reads
  * `undefined`.
  */
-export function readManaged(text: string): ManagedFile | undefined {
-  const shell = shebang.exec(text)?.[0].length;
-  const opening = shell === undefined ? frontmatter.exec(text)?.[0].length : undefined;
+export function readManaged(
+  text: string,
+  syntax: ManagedSyntax = 'markdown',
+): ManagedFile | undefined {
+  const toml = syntax === 'toml';
+  const shell = toml ? undefined : shebang.exec(text)?.[0].length;
+  const opening = toml || shell !== undefined ? undefined : frontmatter.exec(text)?.[0].length;
   const start =
     shell ??
     (opening === undefined ? 0 : opening + (blankLines.exec(text.slice(opening))?.[0].length ?? 0));
   const newline = text.indexOf('\n', start);
   const end = newline === -1 ? text.length : newline + 1;
   const line = text.slice(start, end).replace(/\r?\n$/u, '');
-  const checksum = (shell === undefined ? markdownHeader : shellHeader).exec(line)?.groups
-    ?.checksum;
+  const header = toml || shell !== undefined ? shellHeader : markdownHeader;
+  const checksum = header.exec(line)?.groups?.checksum;
   if (checksum === undefined) {
     return undefined;
   }
@@ -72,14 +80,19 @@ export function managedChecksum(content: string): string {
  * `#!/bin/sh`, takes a `#` header on the line after it. Other content takes a Markdown header on the
  * first line, or, when the content opens with YAML frontmatter, after the frontmatter and the one
  * blank line that follows it in the content, so a Markdown formatter finds the blank line it would
- * insert already there. The header records the checksum of the content itself, so `readManaged`
- * reads the content back exactly and finds it undrifted.
+ * insert already there. TOML content, under `syntax: 'toml'`, takes the `#` header on its first
+ * line. The header records the checksum of the content itself, so `readManaged` reads the content
+ * back exactly and finds it undrifted.
  */
-export function renderManaged(content: string): string {
+export function renderManaged(content: string, syntax: ManagedSyntax = 'markdown'): string {
   const checksum = managedChecksum(content);
+  const hashHeader = `# Managed by loom init. sha256:${checksum}\n`;
+  if (syntax === 'toml') {
+    return `${hashHeader}${content}`;
+  }
   const shell = shebang.exec(content)?.[0].length;
   if (shell !== undefined) {
-    return `${content.slice(0, shell)}# Managed by loom init. sha256:${checksum}\n${content.slice(shell)}`;
+    return `${content.slice(0, shell)}${hashHeader}${content.slice(shell)}`;
   }
   const opening = frontmatter.exec(content)?.[0].length;
   const start =

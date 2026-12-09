@@ -1,0 +1,218 @@
+import { basename, posix } from 'node:path';
+
+import { changelogSkill } from '../../content/changelog-skill.js';
+import { fragmentGuide } from '../../content/fragment-guide.js';
+import { installerScript } from '../../content/installer-script.js';
+import {
+  cargoManifest,
+  clippyConfig,
+  rustApplicationModule,
+  rustAssemblyTest,
+  rustEntry,
+  rustLibraryRoot,
+} from '../../content/rust-scaffold.js';
+import {
+  cargoBinaries,
+  cargoReleaseName,
+  cargoRepository,
+  declaresCrate,
+  readCargoManifest,
+  valueAt,
+} from '../../helpers/cargo-manifest.js';
+import type { CargoManifest } from '../../helpers/cargo-manifest.js';
+import type { PostInstall } from '../../helpers/loom-config.js';
+import type { RunHost } from '../../helpers/run-host.js';
+import type { ScaffoldLayout } from '../../helpers/scaffold.js';
+import { cargoAdd } from './cargo-add.js';
+import type { Piece } from './command.js';
+import {
+  executableMode,
+  isSelected,
+  namedPieces,
+  skillPath,
+  write,
+  writeManaged,
+  writeOnce,
+} from './files.js';
+import type { FileRun } from './files.js';
+import { addedCargoKey, cargoInstallerWithoutRepository, cargoPackageUnnamed } from './messages.js';
+
+/*
+ * `loom init` in a Rust package, the Rust language adapter's scaffold under ADR-0223. Init writes
+ * no `package.json` and no `loom.config.json` here. The scaffold files sit where cargo finds them,
+ * because `paths.source`, `paths.application`, and `paths.entry` do not apply in a Rust package;
+ * the fragment guide and the installer script follow the configuration as they do in any package.
+ */
+
+/** Loom's crates a Rust application depends on. */
+const crates = ['loomcli-core'];
+
+/** Loom's crates a Rust application's tests depend on. */
+const developmentCrates = ['loomcli-testing'];
+
+/** The integration test that runs the assembly check, which cargo discovers under `tests/`. */
+const assemblyTestPath = 'tests/application.rs';
+
+/** The managed clippy configuration, in the package directory, where clippy reads it. */
+const clippyPath = 'clippy.toml';
+
+/** An init run in a Rust package: where it writes, how it reports, and the host it runs cargo on. */
+type RustRun = FileRun & RunHost;
+
+/**
+ * The package a run acts on: whether init starts it, where the configuration puts the fragment
+ * guide and the installer script, and the release name and post-install declaration the installer
+ * script renders.
+ */
+interface RustTarget {
+  readonly fresh: boolean;
+  readonly layout: Pick<ScaffoldLayout, 'changelog' | 'changes' | 'guide' | 'installer'>;
+  readonly name: string | undefined;
+  readonly postInstall: PostInstall | undefined;
+}
+
+/**
+ * Where cargo finds a package's scaffold files, each relative to the package directory: the
+ * library root, `[lib] path` or `src/lib.rs`; the application module beside it; the root file of
+ * each binary target, or `src/main.rs` when the package has none. `crate` is the library crate's
+ * name, `[lib] name` or the package name with each `-` as `_`, which the binary and the test import
+ * the Application from, and `name` is the application's name, its one binary target's or the
+ * package's.
+ */
+interface RustLayout {
+  readonly application: string;
+  readonly binaries: readonly string[];
+  readonly crate: string;
+  readonly library: string;
+  readonly name: string;
+}
+
+/** A string at the keys of a manifest, or `undefined` for any other value. */
+function stringAt(manifest: CargoManifest, keys: readonly string[]) {
+  const value = valueAt(manifest.table, keys);
+  return typeof value === 'string' ? value : undefined;
+}
+
+/** The `[package] name` of a manifest. A manifest that names no package fails with a step. */
+function packageName(manifest: CargoManifest): string {
+  const name = stringAt(manifest, ['package', 'name']);
+  if (name === undefined) {
+    throw new Error(cargoPackageUnnamed(manifest.path));
+  }
+  return name;
+}
+
+/** Where cargo finds the package's scaffold files, from its manifest. */
+function rustLayout(manifest: CargoManifest): RustLayout {
+  const name = packageName(manifest);
+  const library = (stringAt(manifest, ['lib', 'path']) ?? 'src/lib.rs').replace(/^\.\//u, '');
+  const targets = cargoBinaries(manifest);
+  const [only] = targets;
+  return {
+    application: posix.join(posix.dirname(library), 'application.rs'),
+    binaries: targets.length === 0 ? ['src/main.rs'] : targets.map((target) => target.path),
+    crate: stringAt(manifest, ['lib', 'name']) ?? name.replaceAll('-', '_'),
+    library,
+    name: targets.length === 1 && only !== undefined ? only.name : name,
+  };
+}
+
+/**
+ * Checks the package's `Cargo.toml` before init writes anything: it must be TOML, and it must
+ * name the package when a piece the run writes reads the name.
+ */
+function checkCargoManifest(directory: string, only: readonly Piece[]) {
+  const manifest = readCargoManifest(directory);
+  if (namedPieces.some((piece) => isSelected(only, piece))) {
+    packageName(manifest);
+  }
+}
+
+/**
+ * Adds Loom's crates the package does not declare in any dependency table through `cargo add`, the
+ * development crate with `--dev`, and prints one line for each crate added. A declared crate is
+ * left where it is, and a package that declares every crate runs no cargo.
+ */
+async function addCrates(run: RustRun) {
+  const manifest = readCargoManifest(run.directory);
+  const groups = [
+    { crates, flags: [], table: 'dependencies' },
+    { crates: developmentCrates, flags: ['--dev'], table: 'dev-dependencies' },
+  ];
+  for (const { crates: group, flags, table } of groups) {
+    const missing = group.filter((crate) => !declaresCrate(manifest, crate));
+    if (missing.length > 0) {
+      await cargoAdd(run, run.directory, flags, missing);
+      for (const crate of missing) {
+        run.line(addedCargoKey(`${table}.${crate}`));
+      }
+    }
+  }
+}
+
+/**
+ * Keeps the installer script current for the release name, the one binary target's or the
+ * configuration's, and the GitHub repository `Cargo.toml` names, read through the workspace root
+ * when the package inherits it. A package that names no GitHub repository gets no script and a
+ * warning.
+ */
+function writeInstaller(run: RustRun, target: RustTarget) {
+  const manifest = readCargoManifest(run.directory);
+  const repository = cargoRepository(manifest);
+  if (repository.kind !== 'address' || repository.host !== 'github.com') {
+    run.warn(cargoInstallerWithoutRepository(target.layout.installer));
+    return;
+  }
+  const script = installerScript(
+    cargoReleaseName(manifest, undefined),
+    repository.repository,
+    target.postInstall,
+    target.name,
+  );
+  writeManaged(run, target.layout.installer, script, { mode: executableMode });
+}
+
+/**
+ * One init run in a Rust package over the pieces it is limited to, all of them by default. A new
+ * package starts with its `Cargo.toml`, named for the directory. The scaffold files come before
+ * `cargo add`, because cargo refuses a manifest that has no target to build, and each piece reads
+ * the manifest as the pieces before it left it.
+ */
+export async function initRust(run: RustRun, target: RustTarget, only: readonly Piece[]) {
+  const selected = (piece: Piece) => isSelected(only, piece);
+  if (target.fresh) {
+    write(run, 'Cargo.toml', cargoManifest(basename(run.directory)));
+  } else {
+    checkCargoManifest(run.directory, only);
+  }
+  const layout = () => rustLayout(readCargoManifest(run.directory));
+  if (selected('application')) {
+    const { application, library, name } = layout();
+    writeOnce(run, application, rustApplicationModule(name));
+    writeOnce(run, library, rustLibraryRoot);
+  }
+  if (selected('entry')) {
+    const { binaries, crate } = layout();
+    for (const binary of binaries) {
+      writeOnce(run, binary, rustEntry(crate));
+    }
+  }
+  if (selected('test')) {
+    writeOnce(run, assemblyTestPath, rustAssemblyTest(layout().crate));
+  }
+  if (selected('package')) {
+    await addCrates(run);
+  }
+  if (selected('lint')) {
+    writeManaged(run, clippyPath, clippyConfig, { syntax: 'toml' });
+  }
+  if (selected('changes')) {
+    writeManaged(run, target.layout.guide, fragmentGuide(target.layout, 'rust'));
+  }
+  if (selected('skill')) {
+    writeManaged(run, skillPath, changelogSkill(target.layout, 'rust'));
+  }
+  if (selected('install')) {
+    writeInstaller(run, target);
+  }
+}

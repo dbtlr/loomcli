@@ -17,7 +17,7 @@ mod sentences {
             "a source build"
         };
         format!(
-            "{name} is {kind}, so it cannot install a service that would outlive it. Build it with cargo loom build, then run the built {name} service install.",
+            "{name} is {kind}, so it cannot install a service that would outlive it. Build it with loom build, then run the built {name} service install.",
             name = shown(name)
         )
     }

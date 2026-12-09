@@ -13,12 +13,15 @@ import { basename, dirname, join } from 'node:path';
 import { object, safeParse, string } from 'valibot';
 
 import {
+  invalidCargoVersion,
   invalidPackageVersion,
   noFragmentsToCut,
   notInRepository,
   restoreFailed,
   shallowHistory,
 } from '../commands/changelog/messages.js';
+import { cargoVersion, readCargoManifest, withCargoVersion } from './cargo-manifest.js';
+import type { CargoVersion } from './cargo-manifest.js';
 import {
   highestKind,
   insertSection,
@@ -33,12 +36,14 @@ import {
   lastRelease,
   requireReleaseSection,
 } from './cut-version.js';
+import type { PackageLanguage } from './loom-config.js';
 import { parseManifest, withVersion } from './manifest.js';
 import { expectedVersionString } from './messages.js';
 import { isRepository, isShallow, readWorkingFile } from './repository.js';
 import type { Checkout } from './repository.js';
-import { sharedManifests } from './shared-version.js';
+import { sharedCargoSites, sharedManifests } from './shared-version.js';
 import { parseSemVer } from './version.js';
+import type { SemVer } from './version.js';
 
 /** One file a cut replaces: its absolute path and its new contents. */
 interface Replacement {
@@ -55,13 +60,85 @@ function manifestVersion(source: string, path: string) {
 }
 
 /** The package's version as `package.json` holds it, or the failure for a form a cut cannot read. */
-export function packageVersion(source: string, path: string) {
+function packageVersion(source: string, path: string) {
   const text = manifestVersion(source, path);
   const version = parseSemVer(text);
   if (version === undefined) {
     throw new Error(invalidPackageVersion(text));
   }
   return version;
+}
+
+/** The version a Rust package's `Cargo.toml` holds, or the failure for a form a cut cannot read. */
+function cargoPackageVersion(site: CargoVersion) {
+  const version = parseSemVer(site.text);
+  if (version === undefined) {
+    throw new Error(invalidCargoVersion(site.path, site.text));
+  }
+  return version;
+}
+
+/**
+ * A package's version files: the version the cut starts from, and the new contents of every file
+ * that carries the version, the manifest and each `sharedVersion` file, for the version it cuts. A
+ * file that fails to read fails here, before history or fragments are read.
+ */
+interface VersionFiles {
+  readonly current: SemVer;
+  readonly replace: (version: string) => Replacement[];
+}
+
+// A TypeScript package's version files: `package.json` and each listed `package.json`.
+function npmVersionFiles(directory: string, sharedVersion: unknown): VersionFiles {
+  const manifestPath = join(directory, 'package.json');
+  const manifest = readWorkingFile(directory, 'package.json');
+  const current = packageVersion(manifest, manifestPath);
+  const shared = sharedManifests(directory, sharedVersion, manifestPath, current.text);
+  return {
+    current,
+    replace: (version) => [
+      { contents: withVersion(manifest, version), path: manifestPath },
+      ...shared.map(({ path, source }) => ({ contents: withVersion(source, version), path })),
+    ],
+  };
+}
+
+/**
+ * A Rust package's version files: the `Cargo.toml` that holds its version, its own or the workspace
+ * root's, and each listed `Cargo.toml`. Two sites in one file, such as a root's `[package]` and
+ * `[workspace.package]` versions, are set in one replacement of that file.
+ */
+function cargoVersionFiles(directory: string, sharedVersion: unknown): VersionFiles {
+  const own = cargoVersion(readCargoManifest(directory));
+  const current = cargoPackageVersion(own);
+  const files = new Map<string, { keys: (readonly string[])[]; source: string }>();
+  for (const site of [own, ...sharedCargoSites(directory, sharedVersion, own)]) {
+    const file = files.get(site.path) ?? { keys: [], source: site.source };
+    file.keys.push(site.keys);
+    files.set(site.path, file);
+  }
+  return {
+    current,
+    replace: (version) =>
+      [...files].map(([path, { keys, source }]) => ({
+        contents: keys.reduce((text, at) => withCargoVersion(text, path, at, version), source),
+        path,
+      })),
+  };
+}
+
+/**
+ * The package's current version, from its manifest: `package.json` `version` in a TypeScript
+ * package, and in a Rust package `[package] version` or the workspace root's version it inherits.
+ */
+export function currentVersion(directory: string, language: PackageLanguage) {
+  if (language === 'rust') {
+    return cargoPackageVersion(cargoVersion(readCargoManifest(directory)));
+  }
+  return packageVersion(
+    readWorkingFile(directory, 'package.json'),
+    join(directory, 'package.json'),
+  );
 }
 
 /**
@@ -98,12 +175,13 @@ export async function preparePackageCut(
   checkout: Checkout,
   options: CutOptions,
   files: ChangelogFiles,
+  language: PackageLanguage,
 ) {
   const directory = checkout.root;
-  const manifestPath = join(directory, 'package.json');
-  const manifest = readWorkingFile(directory, 'package.json');
-  const current = packageVersion(manifest, manifestPath);
-  const shared = sharedManifests(directory, options.sharedVersion, manifestPath, current.text);
+  const { current, replace } =
+    language === 'rust'
+      ? cargoVersionFiles(directory, options.sharedVersion)
+      : npmVersionFiles(directory, options.sharedVersion);
   await requireHistory(checkout, 'write');
   const { fragments } = await landedFragments(checkout, undefined, files.changes);
   if (fragments.length === 0) {
@@ -115,10 +193,7 @@ export async function preparePackageCut(
   const minimum = fragmentMinimum(lastRelease(current, existing), highestKind(fragments));
   const next = chooseVersion(current, minimum, options.target);
   const version = next.text;
-  const replacements: Replacement[] = [
-    { contents: withVersion(manifest, version), path: manifestPath },
-    ...shared.map(({ path, source }) => ({ contents: withVersion(source, version), path })),
-  ];
+  const replacements = replace(version);
   if (next.prerelease.length > 0) {
     if (options.narrative !== undefined) {
       requireNarrative(options.narrative);

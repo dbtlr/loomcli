@@ -1,11 +1,21 @@
 import type { ChangelogFiles } from '../helpers/changelog.js';
+import type { PackageLanguage } from '../helpers/loom-config.js';
+
+/** Where a cut sets the version, by the package's language. */
+const versionFile = {
+  rust: 'the version in `Cargo.toml`',
+  typescript: '`version` in `package.json`',
+} as const;
 
 /**
  * The fragment guide `loom init` manages at `<changes>/README.md`, without its header, naming the
  * package's fragment folder and changelog relative to the package directory. It opens with a blank
  * line, which separates the header init puts above it from the title.
  */
-export function fragmentGuide({ changelog, changes }: ChangelogFiles): string {
+export function fragmentGuide(
+  { changelog, changes }: ChangelogFiles,
+  language: PackageLanguage = 'typescript',
+): string {
   return `
 # Change fragments
 
@@ -71,7 +81,7 @@ The highest kind present decides the next version.
 ## Check and cut
 
 - \`loom changelog check\` validates every fragment, exits 1 for an invalid one, and names it. It needs no git history, so CI can run it.
-- \`loom changelog write\` prepends the release section to \`${changelog}\`, sets \`version\` in \`package.json\`, and deletes the consumed fragments. It orders entries by the commit that added each fragment, so it needs full git history. \`--date YYYY-MM-DD\` dates the release, \`--narrative FILE\` copies prose above the entries, and \`--dry-run\` prints the section and the next version and writes nothing.
+- \`loom changelog write\` prepends the release section to \`${changelog}\`, sets ${versionFile[language]}, and deletes the consumed fragments. It orders entries by the commit that added each fragment, so it needs full git history. \`--date YYYY-MM-DD\` dates the release, \`--narrative FILE\` copies prose above the entries, and \`--dry-run\` prints the section and the next version and writes nothing.
 - \`loom changelog notes VERSION\` prints a cut version's section from \`${changelog}\`, or the pending fragments for the package's current prerelease.
 - \`write\` refreshes no lockfile, so run your package manager after a cut.
 `;

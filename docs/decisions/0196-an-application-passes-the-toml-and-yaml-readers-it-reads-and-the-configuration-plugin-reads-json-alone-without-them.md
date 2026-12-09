@@ -53,3 +53,4 @@ Accepted in 0.20.0.
 
 - 2026-11-19: Proposed with the reader subpaths (LM-552).
 - 2026-12-05: **Binding scope.** Shared JSON-only config default, `*` expansion over enabled formats, `--config`/env refusal sentences, and `file-format` fault bind every implementation. `@loomcli/plugins/config/{toml,yaml}` npm subpath exports, `unique symbol` branding, dynamic imports of `smol-toml`/`yaml`, and `bun build --splitting` notes bind TypeScript alone.
+- 2026-12-09: [ADR-0223](0223-loom-serves-each-language-through-a-language-adapter.md), proposed, narrows **The `loom` bin passes no readers** to the bin's configuration: `loom` still passes the configuration plugin no reader, so `loom.config.json` reads as JSON alone, but the bin bundles `smol-toml` to read a Rust package's `Cargo.toml`, and `@loomcli/loom`'s `license` field carries BSD-3-Clause again.

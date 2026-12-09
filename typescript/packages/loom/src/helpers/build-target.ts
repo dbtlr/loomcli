@@ -2,7 +2,7 @@ import type { Host } from '@loomcli/core';
 import { createValidator } from '@loomcli/validators';
 import type { ParseResult } from '@loomcli/validators';
 
-import { noHostTarget, refusedTarget } from './messages.js';
+import { noHostTarget } from './messages.js';
 
 /**
  * A Bun compile target, as Bun 1.4.2 documents them, for the platforms CI runs: `bun-<os>-<arch>`
@@ -15,8 +15,12 @@ import { noHostTarget, refusedTarget } from './messages.js';
 const compileTarget =
   /^bun-(?<platform>linux-(?:x64(?:-musl)?(?:-baseline|-modern)?|arm64(?:-musl)?)|darwin-(?:x64(?:-baseline|-modern)?|arm64))$/u;
 
-/** Reads one `--target` value, or answers the sentence that refuses it. */
-function readTarget(value: string): TargetChoice | { readonly refused: string } {
+/**
+ * Reads one `--target` value. A value that names no TypeScript target is `other`, which a Rust
+ * package passes to cargo as a target triple and a TypeScript package refuses, so each adapter
+ * judges the value once it knows the package's language.
+ */
+function readTarget(value: string): TargetChoice {
   if (value === 'node' || value === 'bun') {
     return { kind: 'bundle', name: value };
   }
@@ -27,7 +31,7 @@ function readTarget(value: string): TargetChoice | { readonly refused: string } 
   if (platform !== undefined) {
     return { kind: 'compile', name: value, platform };
   }
-  return { refused: refusedTarget(value) };
+  return { kind: 'other', name: value };
 }
 
 /**
@@ -40,10 +44,14 @@ export type BuildTarget =
   | { readonly kind: 'compile'; readonly name: string; readonly platform: string };
 
 /**
- * What `--target` names: one target, or `npm`, the launcher and platform packages, which a build
- * writes from one compile target per platform, under ADR-0213.
+ * What `--target` names: one target, `npm`, the launcher and platform packages, which a build
+ * writes from one compile target per platform, under ADR-0213, or any other value, which only a
+ * Rust package reads, as a target triple, under ADR-0223.
  */
-export type TargetChoice = BuildTarget | { readonly kind: 'npm'; readonly name: 'npm' };
+export type TargetChoice =
+  | BuildTarget
+  | { readonly kind: 'npm'; readonly name: 'npm' }
+  | { readonly kind: 'other'; readonly name: string };
 
 /** The compile target that builds one platform package's binary, such as `bun-linux-x64-musl`. */
 export function platformTarget(platform: string): BuildTarget {
@@ -53,10 +61,7 @@ export function platformTarget(platform: string): BuildTarget {
 /** The `--target` validator, whose output is the target it read. */
 export const targetOption = createValidator({
   inputSchema: { type: 'string' },
-  parse: (raw): ParseResult<TargetChoice> => {
-    const target = readTarget(raw);
-    return 'refused' in target ? { issues: [{ message: target.refused }] } : { value: target };
-  },
+  parse: (raw): ParseResult<TargetChoice> => ({ value: readTarget(raw) }),
 });
 
 /**
@@ -67,7 +72,7 @@ export function hostTarget(host: Pick<Host, 'arch' | 'libc' | 'platform'>): Buil
   const variant = host.libc === 'musl' ? '-musl' : '';
   const name = `bun-${host.platform}-${host.arch}${variant}`;
   const target = readTarget(name);
-  if ('refused' in target || target.kind === 'npm') {
+  if (target.kind === 'npm' || target.kind === 'other') {
     throw new Error(noHostTarget(name));
   }
   return target;

@@ -56,6 +56,12 @@ const exceptions: VoiceExceptions = {
         sites: 3,
       },
     },
+    'commands/init/messages.ts': {
+      '${output}': {
+        reason: "cargoAddFailed repeats cargo's own report whole, its lines included.",
+        sites: 1,
+      },
+    },
     'commands/pr/messages.ts': {
       '${output}': {
         reason:

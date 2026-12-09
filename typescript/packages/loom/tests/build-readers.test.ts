@@ -8,12 +8,13 @@
  * - An application that passes no reader bundles neither `smol-toml` nor `yaml`.
  * - One that passes `toml` bundles `smol-toml` and not `yaml`, and its bundle reads a TOML file
  *   `--config` names.
- * - The `loom` bin passes no reader, so its own bundle holds no `smol-toml`.
+ *
+ * The `loom` bin passes the configuration plugin no reader, which `loom-config.test.ts` proves
+ * through `--config`. Its own bundle holds `smol-toml` for the Cargo manifest reader (ADR-0223).
  */
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 
@@ -112,8 +113,3 @@ test(
   },
   slow,
 );
-
-test("the loom bin's own bundle holds no TOML parser", () => {
-  const dist = fileURLToPath(new URL('../dist', import.meta.url));
-  expect(bundledParsers(dist)).not.toContain('smol-toml');
-});

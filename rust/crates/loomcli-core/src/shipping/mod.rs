@@ -1,6 +1,6 @@
 //! Release facts, the installation record, and the application's directories.
 //!
-//! A build bakes its release facts at compile time: `cargo loom build` sets `LOOM_RELEASE` for the
+//! A build bakes its release facts at compile time: `loom build` sets `LOOM_RELEASE` for the
 //! compilation, core's build script validates it and bakes the normalized facts, and a build without
 //! it is a `source` build. [`ReleaseFacts::baked`] reads them; the real process handle reports them.
 
@@ -25,9 +25,9 @@ use crate::host::{Env, Host, normalized};
 pub enum Build {
     /// No release facts were baked: a source run or a plain `cargo build`.
     Source,
-    /// `cargo loom build --development`.
+    /// `loom build --build development`.
     Development,
-    /// `cargo loom build`, with or without `--release`.
+    /// `loom build`, with or without `--release`.
     Distributed,
 }
 

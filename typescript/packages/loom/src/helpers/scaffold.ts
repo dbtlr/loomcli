@@ -116,6 +116,70 @@ function addKey(
   return false;
 }
 
+/**
+ * The names `cargo new` refuses for a package: Rust's keywords in every edition, reserved ones
+ * included, and the built-in crates a package name would shadow. Cargo compares them with each
+ * `-` read as `_`, because that is the crate's name in Rust source.
+ */
+const refusedCrateNames = new Set([
+  'abstract',
+  'alloc',
+  'as',
+  'async',
+  'await',
+  'become',
+  'box',
+  'break',
+  'const',
+  'continue',
+  'core',
+  'crate',
+  'do',
+  'dyn',
+  'else',
+  'enum',
+  'extern',
+  'false',
+  'final',
+  'fn',
+  'for',
+  'gen',
+  'if',
+  'impl',
+  'in',
+  'let',
+  'loop',
+  'macro',
+  'match',
+  'mod',
+  'move',
+  'mut',
+  'override',
+  'priv',
+  'proc_macro',
+  'pub',
+  'ref',
+  'return',
+  'self',
+  'static',
+  'std',
+  'struct',
+  'super',
+  'test',
+  'trait',
+  'true',
+  'try',
+  'type',
+  'typeof',
+  'unsafe',
+  'unsized',
+  'use',
+  'virtual',
+  'where',
+  'while',
+  'yield',
+]);
+
 /** The `package.json` groups that declare a dependency, any one of which declares it for good. */
 const dependencyGroups = [
   'dependencies',
@@ -202,6 +266,19 @@ export function isTypescriptAlias(range: string): boolean {
  */
 export function isNewPackageName(name: string): boolean {
   return name.length <= 214 && /^[\da-z][\da-z._-]*$/u.test(name);
+}
+
+/**
+ * Whether a directory's name can name a new crate and its Application unchanged: a new package
+ * name that cargo also accepts, which holds no `.`, opens with a letter, and is no name `cargo new`
+ * refuses, so the scaffold's `<crate>::application()` compiles.
+ */
+export function isNewCrateName(name: string): boolean {
+  return (
+    isNewPackageName(name) &&
+    /^[a-z][\da-z_-]*$/u.test(name) &&
+    !refusedCrateNames.has(name.replaceAll('-', '_'))
+  );
 }
 
 /**
