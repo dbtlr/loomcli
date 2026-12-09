@@ -2,7 +2,7 @@ import { Command } from '@loomcli/core';
 import { createValidator } from '@loomcli/validators';
 
 import { loomConfig } from '../../helpers/loom-config.js';
-import { useLinter, usePiece, useTestRunner } from '../../helpers/messages.js';
+import { useLanguage, useLinter, usePiece, useTestRunner } from '../../helpers/messages.js';
 import { defaultTooling, linters, testRunners } from '../../helpers/tooling.js';
 
 /*
@@ -38,6 +38,12 @@ function choiceOption<const Value extends string>(values: readonly Value[], mess
   });
 }
 
+/** The languages init scaffolds, the TypeScript one by default, under ADR-0223. */
+const languages = ['typescript', 'rust'] as const;
+
+/** One `--language` value. */
+const languageOption = choiceOption(languages, useLanguage);
+
 /** One `--only` value. */
 const pieceOption = choiceOption(pieces, usePiece);
 
@@ -52,9 +58,16 @@ export const init = new Command('init', {
     'Scaffold a new application in an empty directory, or add the pieces a package lacks.',
   uses: [loomConfig],
 })
+  .option('language', {
+    default: 'typescript',
+    description:
+      'Scaffold a new application in this language: typescript or rust. In a package, its manifest decides.',
+    type: 'string',
+    validate: languageOption,
+  })
   .option('only', {
     description:
-      'Write only this piece: application, entry, tsconfig, test, lint, package, changes, skill, or install.',
+      'Write only this piece: application, entry, tsconfig, test, lint, package, changes, skill, or install. tsconfig applies to a TypeScript package alone.',
     multiple: true,
     type: 'string',
     validate: pieceOption,

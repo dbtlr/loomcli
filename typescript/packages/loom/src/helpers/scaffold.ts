@@ -205,6 +205,14 @@ export function isNewPackageName(name: string): boolean {
 }
 
 /**
+ * Whether a directory's name can name a new crate and its Application unchanged: a new package
+ * name that cargo also accepts, which holds no `.` and opens with a letter.
+ */
+export function isNewCrateName(name: string): boolean {
+  return isNewPackageName(name) && /^[a-z][\da-z_-]*$/u.test(name);
+}
+
+/**
  * The identifier the application module exports its Application under: the application's name in
  * camel case, so `my-notes` reads as `myNotes`. Characters an identifier cannot hold separate the
  * words and are dropped. A result that is empty, opens with a digit, or is a reserved word gains the

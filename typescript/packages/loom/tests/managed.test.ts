@@ -157,3 +157,22 @@ test.each([
     expect(file && hasDrifted(file)).toBe(true);
   },
 );
+
+test('a TOML file carries its header as a # comment on its first line, and reads back undrifted', () => {
+  const rendered = renderManaged('hello\n', 'toml');
+  expect(rendered).toBe(`# Managed by loom init. sha256:${hello}\nhello\n`);
+  const file = readManaged(rendered, 'toml');
+  expect(file).toEqual({ checksum: hello, content: 'hello\n' });
+  expect(file && hasDrifted(file)).toBe(false);
+});
+
+test('an edited TOML file has drifted', () => {
+  const file = readManaged(`# Managed by loom init. sha256:${hello}\nhello = 1\n`, 'toml');
+  expect(file && hasDrifted(file)).toBe(true);
+});
+
+test('a Markdown header in a TOML file is not managed', () => {
+  expect(readManaged(`<!-- Managed by loom init. sha256:${hello} -->\nhello\n`, 'toml')).toBe(
+    undefined,
+  );
+});

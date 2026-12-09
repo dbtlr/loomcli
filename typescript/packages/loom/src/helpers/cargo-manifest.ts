@@ -207,32 +207,59 @@ function discoveredTargets(directory: string, name: unknown) {
   return [...targets, ...found.toSorted((left, right) => left.name.localeCompare(right.name))];
 }
 
+/** A binary target: its name, and the path of its root file from the package directory. */
+interface CargoBinary {
+  readonly name: string;
+  readonly path: string;
+}
+
 /**
- * The package's binary targets as cargo finds them: each `[[bin]]` entry, then each target cargo
- * discovers unless `[package] autobins` is `false`. A discovered target that a `[[bin]]` entry
- * names or points at is that entry, counted once.
+ * The root file of a `[[bin]]` entry that gives no path, as cargo infers it: the discovered file
+ * of that name, else where cargo looks for it, `src/main.rs` for the package's own name and
+ * `src/bin/<name>.rs` for any other.
  */
-function cargoBinaryTargets(manifest: CargoManifest): string[] {
+function inferredBinaryPath(found: readonly CargoBinary[], name: string, packageName: unknown) {
+  return (
+    found.find((target) => target.name === name)?.path ??
+    (name === packageName ? 'src/main.rs' : `src/bin/${name}.rs`)
+  );
+}
+
+/**
+ * The package's binary targets as cargo finds them, with the path of each one's root file, which
+ * may not exist yet: each `[[bin]]` entry, then each target cargo discovers unless `[package]
+ * autobins` is `false`. A discovered target that a `[[bin]]` entry names or points at is that
+ * entry, counted once.
+ */
+function cargoBinaries(manifest: CargoManifest): CargoBinary[] {
+  const packageTable = tableOf(manifest.table.package);
+  const found = discoveredTargets(dirname(manifest.path), packageTable?.name);
   const declared = (Array.isArray(manifest.table.bin) ? manifest.table.bin : []).flatMap(
     (entry: unknown) => {
       const target = tableOf(entry);
-      return typeof target?.name === 'string'
-        ? [{ name: target.name, path: typeof target.path === 'string' ? target.path : undefined }]
-        : [];
+      if (typeof target?.name !== 'string') {
+        return [];
+      }
+      const path =
+        typeof target.path === 'string'
+          ? target.path.replace(/^\.\//u, '')
+          : inferredBinaryPath(found, target.name, packageTable?.name);
+      return [{ name: target.name, path }];
     },
   );
-  const packageTable = tableOf(manifest.table.package);
   const discovered =
     packageTable?.autobins === false
       ? []
-      : discoveredTargets(dirname(manifest.path), packageTable?.name).filter(
+      : found.filter(
           (target) =>
-            !declared.some(
-              (entry) =>
-                entry.name === target.name || entry.path?.replace(/^\.\//u, '') === target.path,
-            ),
+            !declared.some((entry) => entry.name === target.name || entry.path === target.path),
         );
-  return [...declared, ...discovered].map((target) => target.name);
+  return [...declared, ...discovered];
+}
+
+/** The names of the package's binary targets as cargo finds them, under `cargoBinaries`. */
+function cargoBinaryTargets(manifest: CargoManifest): string[] {
+  return cargoBinaries(manifest).map((target) => target.name);
 }
 
 /**
@@ -270,14 +297,20 @@ function declares(table: unknown, crate: string) {
 }
 
 /**
- * Whether the package depends on `loomcli-core` in any dependency table, a `[target.<cfg>]` one
- * included. `[workspace.dependencies]` declares versions for members and is no dependency itself.
+ * Whether the package declares the crate in any dependency table, a `[target.<cfg>]` one included,
+ * under its own name or renamed to it. `[workspace.dependencies]` declares versions for members and
+ * is no dependency itself.
  */
-function dependsOnLoomCore(manifest: CargoManifest): boolean {
+function declaresCrate(manifest: CargoManifest, crate: string): boolean {
   const scopes = [manifest.table, ...Object.values(tableOf(manifest.table.target) ?? {})];
   return scopes.some((scope) =>
-    dependencyTables.some((name) => declares(tableOf(scope)?.[name], coreCrate)),
+    dependencyTables.some((name) => declares(tableOf(scope)?.[name], crate)),
   );
+}
+
+/** Whether the package depends on `loomcli-core`, under `declaresCrate`. */
+function dependsOnLoomCore(manifest: CargoManifest): boolean {
+  return declaresCrate(manifest, coreCrate);
 }
 
 /** Where each `"<text>"` and `'<text>'` string starts in a source, in order. */
@@ -356,16 +389,18 @@ function withCargoVersion(
 }
 
 export {
+  cargoBinaries,
   cargoBinaryTargets,
   cargoManifestFile,
   cargoPackageField,
   cargoReleaseName,
   cargoRepository,
   cargoVersion,
+  declaresCrate,
   dependsOnLoomCore,
   parseCargoManifest,
   readCargoManifest,
   valueAt,
   withCargoVersion,
 };
-export type { CargoManifest, CargoRepository, CargoSite, CargoVersion };
+export type { CargoBinary, CargoManifest, CargoRepository, CargoSite, CargoVersion };

@@ -315,6 +315,8 @@ const useVersion =
 const usePiece =
   'Use application, entry, tsconfig, test, lint, package, changes, skill, or install.';
 
+const useLanguage = 'Use typescript or rust.';
+
 const useLinter = 'Use oxlint or eslint.';
 
 const useTestRunner = 'Use bun or vitest.';
@@ -371,6 +373,7 @@ export {
   unstableLibraryVersions,
   useBuild,
   useHttpUrl,
+  useLanguage,
   useLinter,
   useOwnerName,
   usePiece,
