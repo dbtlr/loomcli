@@ -126,10 +126,17 @@ export async function readJson(
   });
 }
 
-export async function readBytes(policy: HttpPolicy, url: string) {
+// A request for a GitHub Release asset's bytes names the binary it accepts and carries the token.
+export async function readBytes(
+  policy: HttpPolicy,
+  url: string,
+  request?: { accept: string; token: string },
+) {
   const deadlineMs = policy.requestTimeoutMs * bytesDeadlineFactor;
+  const requestHeaders =
+    request === undefined ? {} : { ...headers(request.token), accept: request.accept };
   return within('GET', url, deadlineMs, async (signal) => {
-    const response = await send('GET', url, { signal });
+    const response = await send('GET', url, { headers: requestHeaders, signal });
     if (!response.ok) {
       throw await refuse('GET', url, response);
     }

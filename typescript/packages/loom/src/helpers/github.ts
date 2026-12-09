@@ -1,8 +1,8 @@
-import { array, looseObject, minLength, number, pipe, string, transform } from 'valibot';
+import { array, looseObject, minLength, nullish, number, pipe, string, transform } from 'valibot';
 import type { InferOutput } from 'valibot';
 
 import { tagObjectMissing, uploadOriginRefused } from '../commands/release/messages.js';
-import { readJson, removeResource, writeBytes, writeJson } from './http.js';
+import { readBytes, readJson, removeResource, writeBytes, writeJson } from './http.js';
 import type { HttpPolicy } from './http.js';
 import { parseOrThrow } from './parse-or-throw.js';
 
@@ -22,7 +22,9 @@ const targetSchema = looseObject({ sha: nonEmpty });
 
 const tagObjectSchema = looseObject({ object: targetSchema, sha: nonEmpty });
 
+// GitHub reports `digest`, `sha256:<hex>`, for each asset uploaded since it began to, and none for an older one.
 const assetSchema = looseObject({
+  digest: nullish(string()),
   id: number(),
   name: string(),
   size: number(),
@@ -61,6 +63,9 @@ export interface GitHubWriter extends GitHubTarget {
 export function isUploadedAsset(asset: InferOutput<typeof assetSchema>) {
   return asset.state === 'uploaded' && asset.size > 0;
 }
+
+/** One asset of a Release as the API lists it. */
+export type ReleaseAsset = InferOutput<typeof assetSchema>;
 
 // The tag reference names an annotated tag object or the commit itself, and callers want the commit.
 export async function readTagCommit(target: GitHubTarget, tag: string) {
@@ -135,18 +140,24 @@ export async function removeAsset(target: GitHubWriter, id: number) {
   );
 }
 
+// The bytes of a Release asset, which its API URL serves to a request that accepts a binary.
+export async function readAssetBytes(target: GitHubWriter, id: number) {
+  const url = repositoryUrl(target, `releases/assets/${String(id)}`);
+  return readBytes(target.policy, url, { accept: 'application/octet-stream', token: target.token });
+}
+
 // The Release publishes its upload endpoint as a URI template whose parameters this call supplies.
 // The endpoint arrives in the Release body, so its origin is checked before the token is sent to it.
 export async function uploadAsset(
   target: GitHubWriter,
   uploadUrl: string,
-  name: string,
-  bytes: Buffer,
+  upload: { bytes: Buffer; contentType: string; name: string },
 ) {
+  const { bytes, contentType, name } = upload;
   const origin = new URL(uploadUrl).origin;
   if (origin !== new URL(target.api).origin && origin !== uploadOrigin) {
     throw new Error(uploadOriginRefused(origin, new URL(target.api).origin, uploadOrigin));
   }
   const endpoint = `${uploadUrl.replace('{?name,label}', '')}?name=${encodeURIComponent(name)}`;
-  await writeBytes(target.policy, endpoint, target.token, bytes, 'application/gzip');
+  await writeBytes(target.policy, endpoint, target.token, bytes, contentType);
 }

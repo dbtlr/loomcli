@@ -78,7 +78,16 @@ export interface ServicesState {
   packages: Record<string, PackageState>;
   release?:
     | {
-        assets: { id: number; name: string; size: number; state?: string }[];
+        assets: {
+          // The bytes the asset serves at its API URL, as text.
+          content?: string;
+          // The digest GitHub reports, `sha256:<hex>`; an asset without one reports none.
+          digest?: string;
+          id: number;
+          name: string;
+          size: number;
+          state?: string;
+        }[];
         id: number;
         // Overrides the host of the Release's upload_url, which the uploader checks before it sends the token.
         uploadHost?: string;

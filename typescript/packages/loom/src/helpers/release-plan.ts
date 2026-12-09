@@ -34,6 +34,7 @@ import { locateRelease } from './markdown.js';
 import { materialBaseline } from './material.js';
 import { readProvenance, readPublished, tarballName } from './registry.js';
 import type { RegistryTarget } from './registry.js';
+import { binaryAssets } from './release-binaries.js';
 import { releaseTag } from './release-tag.js';
 import {
   currentVersion,
@@ -280,7 +281,10 @@ export async function planRelease(request: PlanRequest): Promise<ReleasePlan> {
     provenanceCommit = (await publishedCommit(registry, libraries, version)) ?? null;
     requireTagAtPublication(tag, tagCommit, provenanceCommit, version);
   }
-  const expected = libraries.map((library) => tarballName(library.name, version));
+  const expected = [
+    ...libraries.map((library) => tarballName(library.name, version)),
+    ...binaryAssets(version),
+  ];
   return {
     cutCommit,
     head,

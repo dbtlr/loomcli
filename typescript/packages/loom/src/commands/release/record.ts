@@ -53,7 +53,12 @@ export const recordPlannedRelease: ActionHandler<typeof releaseRecord> = async (
       throw new Error(tokenRequired);
     }
     const source = readPlan(host.cwd, options.plan);
+    const { binaries } = options;
     return recordRelease({
+      binaries:
+        binaries === undefined
+          ? undefined
+          : { folder: resolve(host.cwd, binaries), path: binaries },
       checkout: { host, onShutdown, root: host.cwd, signal },
       githubApi: options['github-api'],
       plan: parseOrThrow(planSchema, source),

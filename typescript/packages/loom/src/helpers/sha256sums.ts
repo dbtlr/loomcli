@@ -1,7 +1,7 @@
 /*
  * The lines of a release's `SHA256SUMS`, in the form docs/toolchain/install.md#the-release-shape
  * states: 64 lowercase hexadecimal digits, two spaces or a space and `*`, and the asset's file
- * name. `loom build` writes a line, and `loom release formula` reads one.
+ * name. `loom build` writes a line, and `loom release formula` and `loom release record` read one.
  */
 
 /** One line of `SHA256SUMS`: the digest and the file name it lists. */
@@ -18,6 +18,18 @@ function sumsEntry(line: string): SumsEntry | undefined {
     : { digest: entry.digest, file: entry.file };
 }
 
+/** The distinct digests a `SHA256SUMS` text lists for a file: none, one, or several that conflict. */
+function listedDigests(text: string, file: string): ReadonlySet<string> {
+  const digests = new Set<string>();
+  for (const line of text.split(/\r?\n/u)) {
+    const entry = sumsEntry(line);
+    if (entry?.file === file) {
+      digests.add(entry.digest);
+    }
+  }
+  return digests;
+}
+
 /**
  * A `SHA256SUMS` text with the file's line set to the digest: every line that lists the file is
  * removed, every other line is kept as it was, and the file's line is added last, as `sha256sum`
@@ -28,5 +40,5 @@ function withSumsLine(text: string, file: string, digest: string): string {
   return [...kept, `${digest}  ${file}`].map((line) => `${line}\n`).join('');
 }
 
-export { sumsEntry, withSumsLine };
+export { listedDigests, sumsEntry, withSumsLine };
 export type { SumsEntry };
