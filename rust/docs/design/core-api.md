@@ -2197,6 +2197,11 @@ loader as install does. It writes nothing. It returns `None` if the graph's appl
 plugin or the graph is a copy. The plugin's `on_graph_built` hook validates the selections and keeps
 a weak, process-wide record of the graph allocation and the declaration that built it.
 
+`skills::source_folder(graph: &Arc<CommandGraph>)` returns `Option<PathBuf>`: the normalized
+absolute folder `Skills::folder` names, whatever the build, so a tool that writes skill folders,
+such as `loom skills export`, can refuse to write into it. It returns `None` for a graph with no
+skills plugin, a copied graph, a plugin with no folder, and a relative folder.
+
 Command references reuse help's usage forms and cells, including the passthrough row and a scalar
 arity option's placeholders, default, and environment delimiter. A Command's visible aliases and
 terminal need appear on its page and in the index. Option entries use the canonical long spelling

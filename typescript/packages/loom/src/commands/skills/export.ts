@@ -16,7 +16,8 @@ import { array, boolean, nullable, strictObject, string } from 'valibot';
 import { readApplicationProjection } from '../../helpers/application-exports.js';
 import { packagePaths } from '../../helpers/loom-config.js';
 import {
-  skillsReadNoRust,
+  rustApplicationOption,
+  rustSkillsUnavailable,
   skillsUnavailable,
   noSkills,
   unknownSkill,
@@ -27,6 +28,9 @@ import {
 import { existingModule, shown } from '../../helpers/modules.js';
 import { loomPackage } from '../../helpers/package-directory.js';
 import { report } from '../../helpers/report.js';
+import { readRustProjection } from '../../helpers/rust-reader.js';
+import type { RustReadRequest } from '../../helpers/rust-reader.js';
+import { optionError } from '../build/option-error.js';
 import type { exportSkills } from './command.js';
 
 const fileSchema = strictObject({ content: string(), executable: boolean(), path: string() });
@@ -52,35 +56,50 @@ function within(parent: string, path: string): boolean {
   );
 }
 
+/** What the export action receives. */
+type ExportContext = Parameters<ActionHandler<typeof exportSkills>>[0];
+
+/** Reads the skills of a TypeScript package's application module under Bun. */
+async function readTypeScript(context: ExportContext, directory: string) {
+  const { cwd } = context.host;
+  const paths = packagePaths(directory, context.provided.config);
+  const path = existingModule(
+    cwd,
+    context.options.application === undefined
+      ? paths.application
+      : resolve(cwd, context.options.application),
+    context.options.application === undefined ? 'paths.application' : '--application',
+  );
+  return await readApplicationProjection(
+    context,
+    { directory, module: shown(cwd, path), path, projection: 'skills', reader: 'read-application' },
+    resultSchema,
+  );
+}
+
+/**
+ * Reads the skills of a Rust package's application through its reader crate, under ADR-0223.
+ * `--application` names a TypeScript module, so it fails with exit code 2.
+ */
+async function readRust(context: ExportContext, directory: string) {
+  const command = 'loom skills export';
+  if (context.options.application !== undefined) {
+    throw optionError('application', rustApplicationOption(command));
+  }
+  const { cwd } = context.host;
+  const request: RustReadRequest = { command, cwd, directory, projection: 'skills' };
+  return await readRustProjection(context, request, resultSchema);
+}
+
 export const exportApplicationSkills: ActionHandler<typeof exportSkills> = async (context) => {
   await report(context, async () => {
     const { cwd } = context.host;
     const { directory, language } = loomPackage(cwd, context.provided.config);
-    // Until the reader crate ships, the Rust adapter reads no application's graph, under ADR-0223.
-    if (language === 'rust') {
-      throw new Error(skillsReadNoRust);
-    }
-    const paths = packagePaths(directory, context.provided.config);
-    const path = existingModule(
-      cwd,
-      context.options.application === undefined
-        ? paths.application
-        : resolve(cwd, context.options.application),
-      context.options.application === undefined ? 'paths.application' : '--application',
-    );
-    const result = await readApplicationProjection(
-      context,
-      {
-        directory,
-        module: shown(cwd, path),
-        path,
-        projection: 'skills',
-        reader: 'read-application',
-      },
-      resultSchema,
-    );
+    const result = await (language === 'rust'
+      ? readRust(context, directory)
+      : readTypeScript(context, directory));
     if (result.folders === null) {
-      throw new Error(skillsUnavailable);
+      throw new Error(language === 'rust' ? rustSkillsUnavailable : skillsUnavailable);
     }
     if (result.folders.length === 0) {
       throw new Error(noSkills);

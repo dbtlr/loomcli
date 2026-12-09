@@ -212,6 +212,19 @@ pub(super) async fn load_for_run<R>(
     Ok(loaded.skills)
 }
 
+/// The source skills folder that [`Skills::folder`](super::Skills::folder) names for the
+/// application that built `graph`, normalized, so a tool that writes skill folders, such as
+/// `loom skills export`, can refuse to write into it. It is the folder the setting names whatever
+/// the build, even when a distributed build installs an embedded copy. An unregistered or copied
+/// graph, a skills plugin with no folder, and a relative folder, which [`skill_folders`] reports
+/// as a fault, give `None`.
+#[must_use]
+pub fn source_folder(graph: &Arc<CommandGraph>) -> Option<PathBuf> {
+    let declared = graphs::declaration(graph)?;
+    let setting = declared.folder.as_deref()?;
+    setting.is_absolute().then(|| normalized(setting))
+}
+
 /// Reads every declared skill in install order from the application that built `graph`.
 /// Each folder includes its generated command references and the executable bits an install uses.
 /// This reads the source folder or the embedded copy for this build and calls each loader without

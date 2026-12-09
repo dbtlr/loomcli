@@ -1208,6 +1208,10 @@ _Avoid_: Project root, workspace, repository root
 The part of the `loom` toolchain that does, for one implementation's applications, the jobs that differ by language: building a binary, scaffolding a new application, writing the version into the package's manifest, and loading the application to read its command graph. The manifest that depends on Loom's core decides which adapter serves a package; every other toolchain job is the same in every language.
 _Avoid_: Language plugin, backend, driver, cargo loom
 
+**Reader crate**:
+The throwaway crate the Rust language adapter writes under a package's Cargo target directory to read the application's command graph for `loom docs` and `loom skills export`. It depends on the library target by path and on the Loom crates the package resolves, calls `application()`, and writes what it read to a result file; it runs no action, and nothing of it reaches the binary an operator runs.
+_Avoid_: Helper crate, shim, probe binary
+
 **Toolchain configuration file**:
 `loom.config.json`, the configuration file the `loom` bin reads at or below the package directory and never above it. Its `paths` key names where the package keeps what the bin reads and writes, each path defaulting to the convention and resolving against the package directory, its `postInstall` key holds the post-install command and message, and its `npm` key turns on the launcher package and platform packages. A command option beats the file, and the file beats the convention.
 _Avoid_: Loom config, toolchain settings, rc file

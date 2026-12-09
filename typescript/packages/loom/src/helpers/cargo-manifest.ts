@@ -400,6 +400,7 @@ export {
   dependsOnLoomCore,
   parseCargoManifest,
   readCargoManifest,
+  tableOf,
   valueAt,
   withCargoVersion,
 };

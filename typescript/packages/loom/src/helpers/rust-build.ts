@@ -276,5 +276,5 @@ async function cargoBuild(plan: CargoPlan, run: RunHost): Promise<boolean> {
   return finished === true;
 }
 
-export { cargoBuild, cargoFacts, hostTriple, releasePlatform };
+export { builtExecutable, cargoBuild, cargoFacts, hostTriple, releasePlatform, supervise };
 export type { CargoPlan };

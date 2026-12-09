@@ -399,10 +399,33 @@ export function sourceSkillsOutput(path: string): string {
 export function occupiedSkillOutput(path: string): string {
   return `Cannot replace ${escaped(path)}: it is not a skill folder, which holds a SKILL.md. Move or remove it, or name another directory.`;
 }
-export const docsReadsNoRust =
-  'loom docs cannot read a Rust application yet. Update loom to a release that reads Rust applications, then run loom docs again.';
-export const skillsReadNoRust =
-  'loom skills export cannot read a Rust application yet. Update loom to a release that reads Rust applications, then run loom skills export again.';
+
+// The Rust adapter's read of an application through its reader crate, under ADR-0223.
+// `command` is the command that reads, loom docs or loom skills export.
+
+export const rustSkillsUnavailable =
+  'The application records no skills plugin. Add loomcli-plugins with its skills feature and declare skills(), then export again.';
+export function rustApplicationOption(command: string): string {
+  return `--application applies to a TypeScript package, and this package is a Rust package, so run ${escaped(command)} without --application.`;
+}
+export function cargoMissingToRead(command: string): string {
+  return `cargo is not on the PATH, and ${escaped(command)} reads a Rust package with it. Install Rust from https://rustup.rs and run ${escaped(command)} again.`;
+}
+export function cargoMetadataFailed(command: string): string {
+  return `cargo metadata could not read the package, so ${escaped(command)} could not read the application. Fix what cargo reported, then run ${escaped(command)} again.`;
+}
+export function noLoomcliPlugins(command: string): string {
+  return `The package resolves no loomcli-plugins that renders command references. Add it with cargo add loomcli-plugins, then run ${escaped(command)} again.`;
+}
+export function noLibraryTarget(manifest: string, command: string): string {
+  return `${escaped(manifest)} has no library target, so ${escaped(command)} cannot call application(). Export application() from a library target, such as src/lib.rs, then run ${escaped(command)} again.`;
+}
+export function readerNotBuilt(command: string): string {
+  return `cargo could not build the reader crate that reads the application, so ${escaped(command)} wrote nothing. Fix what cargo reported, then run ${escaped(command)} again.`;
+}
+export function readerEnded(code: number, command: string): string {
+  return `The reader crate exited with ${String(code)} before it wrote what it read, so ${escaped(command)} wrote nothing. Check that application() returns without ending the process, then run ${escaped(command)} again.`;
+}
 export const docsUnavailable =
   'The package resolves no @loomcli/plugins that renders command references. Install a current @loomcli/plugins, then run loom docs again.';
 export function authorFileInTheWay(path: string): string {

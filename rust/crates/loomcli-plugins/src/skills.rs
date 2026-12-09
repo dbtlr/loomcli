@@ -146,7 +146,7 @@ use loomcli_core::{AnyPlugin, Error, Plugin};
 pub use crate::installation::RefreshContext;
 use crate::installation::{Refresh, refresh_by_running};
 
-pub use load::skill_folders;
+pub use load::{skill_folders, source_folder};
 pub use references::{CommandReference, command_references};
 use selection::{Selection, collect_paths};
 
