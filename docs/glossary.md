@@ -1156,7 +1156,7 @@ A statement, signed through Sigstore, that a run of a GitHub Actions workflow bu
 _Avoid_: Signature (for the whole bundle), provenance (for the attestation), checksum
 
 **Release asset**:
-One platform's binary on an application's GitHub Release of the tag `v<version>`, or `<tag prefix>v<version>`, named `<name>-<os>-<arch>`, where `<name>` is the release name, with `-musl` for a musl Linux build, and listed with its digest in the release's `SHA256SUMS`. The installer script and self-update read this shape, and each repository's own release workflow publishes it.
+One platform's binary on an application's GitHub Release of the tag `v<version>`, or `<tag prefix>v<version>`, named `<name>-<os>-<arch>`, where `<name>` is the release name, with `-musl` for a musl Linux build, and listed with its digest in the release's `SHA256SUMS`. The installer script reads this shape, and self-update reads it only at `v<version>`; each repository's own release workflow publishes it.
 _Avoid_: Artifact, download
 
 **Release name**:
