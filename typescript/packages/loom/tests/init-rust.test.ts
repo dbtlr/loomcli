@@ -12,8 +12,7 @@
  *   `--language` that disagrees fails with code 2 and writes nothing.
  * - TypeScript's pieces. `--linter`, `--test-runner`, and `--only tsconfig` in a Rust package fail
  *   with code 2 and write nothing.
- * - The piece `package`. Init runs `cargo add loomcli-core loomcli-plugins` and `cargo add --dev
- *   loomcli-testing` for only the crates the package does not declare in any dependency table, a
+ * - The piece `package`. Init runs `cargo add loomcli-core` and `cargo add --dev loomcli-testing` for only the crates the package does not declare in any dependency table, a
  *   `[target.<cfg>]` table or a renamed dependency included, and prints one line for each crate it
  *   adds. A run whose pieces leave out `package` runs no cargo. A missing cargo, or a `cargo add`
  *   that fails, fails with code 1 in Loom's words.
@@ -138,7 +137,7 @@ function cargoToml(tables = '') {
 
 /** Every Loom crate declared, so a run calls no cargo. */
 const allCrates =
-  '\n[dependencies]\nloomcli-core = "0.1"\nloomcli-plugins = "0.1"\n\n[dev-dependencies]\nloomcli-testing = "0.1"\n';
+  '\n[dependencies]\nloomcli-core = "0.1"\n\n[dev-dependencies]\nloomcli-testing = "0.1"\n';
 
 /** A Rust package that declares every Loom crate, so init runs no cargo, with the files given. */
 function rustPackage(files: Record<string, string> = {}, tables = allCrates) {
@@ -158,7 +157,7 @@ test('in an empty directory --language rust scaffolds a new Rust application and
   const result = await runLoom(directory, ['init', '--language', 'rust']);
   expect(result).toEqual({
     calls: [
-      ['add', 'loomcli-core', 'loomcli-plugins'],
+      ['add', 'loomcli-core'],
       ['add', '--dev', 'loomcli-testing'],
     ],
     status: 0,
@@ -170,7 +169,6 @@ test('in an empty directory --language rust scaffolds a new Rust application and
       'Wrote src/main.rs.',
       `Wrote ${testPath}.`,
       'Added dependencies.loomcli-core to Cargo.toml.',
-      'Added dependencies.loomcli-plugins to Cargo.toml.',
       'Added dev-dependencies.loomcli-testing to Cargo.toml.',
       'Wrote clippy.toml.',
       `Wrote ${guidePath}.`,
@@ -329,14 +327,11 @@ test('in an empty directory --language rust with --linter fails with code 2 and 
 test.each([
   ['each crate under its own name', allCrates],
   [
-    'a renamed core, plugins in a [target] table, and testing as a build dependency',
+    'a renamed core in a [target] table, and testing as a build dependency',
     [
       '',
-      '[dependencies]',
-      'core = { package = "loomcli-core", version = "0.1" }',
-      '',
       "[target.'cfg(unix)'.dependencies]",
-      'loomcli-plugins = "0.1"',
+      'core = { package = "loomcli-core", version = "0.1" }',
       '',
       '[build-dependencies]',
       'loomcli-testing = "0.1"',
@@ -358,25 +353,21 @@ test('cargo add runs for only the crates the package lacks', async () => {
   );
   const result = await runLoom(directory, ['init', '--only', 'package']);
   expect(result).toEqual({
-    calls: [
-      ['add', 'loomcli-plugins'],
-      ['add', '--dev', 'loomcli-testing'],
-    ],
+    calls: [['add', '--dev', 'loomcli-testing']],
     status: 0,
     stderr: '',
-    stdout:
-      'Added dependencies.loomcli-plugins to Cargo.toml.\nAdded dev-dependencies.loomcli-testing to Cargo.toml.\n',
+    stdout: 'Added dev-dependencies.loomcli-testing to Cargo.toml.\n',
   });
 });
 
 test('a [workspace.dependencies] entry declares nothing for the package, so cargo add still runs', async () => {
   const directory = rustPackage(
     { 'src/main.rs': 'fn main() {}\n' },
-    '\n[workspace]\n\n[workspace.dependencies]\nloomcli-core = "0.1"\nloomcli-plugins = "0.1"\nloomcli-testing = "0.1"\n',
+    '\n[workspace]\n\n[workspace.dependencies]\nloomcli-core = "0.1"\nloomcli-testing = "0.1"\n',
   );
   const result = await runLoom(directory, ['init', '--only', 'package']);
   expect(result.calls).toEqual([
-    ['add', 'loomcli-core', 'loomcli-plugins'],
+    ['add', 'loomcli-core'],
     ['add', '--dev', 'loomcli-testing'],
   ]);
 });

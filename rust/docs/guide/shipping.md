@@ -27,7 +27,7 @@ cargo test
 `loom init --language rust` scaffolds a new application in an empty directory, and `loom init` adds the pieces an existing Rust package lacks. [A Rust package](../../../docs/toolchain/init.md#a-rust-package) states each rule.
 
 - **The scaffold files.** `src/application.rs` holds a public `application()` that returns the Application. `src/lib.rs` exports it, so `loom` can read the application's graph from the library target. `src/main.rs` runs it, and a test runs `loomcli_testing::assert_assembles` on it. Each file is written once and is the author's from then on, so in a package `cargo new` made, init keeps its `src/main.rs`.
-- **The dependencies.** Init runs `cargo add` for `loomcli-core`, `loomcli-plugins`, and the development dependency `loomcli-testing`, each one the package does not already declare, so cargo picks the newest published version. A declared dependency is left where it is.
+- **The dependencies.** Init runs `cargo add` for `loomcli-core` and the development dependency `loomcli-testing`, each one the package does not already declare, so cargo picks the newest published version. A declared dependency is left where it is.
 - **The managed files.** `clippy.toml` disallows the methods that bypass the host, such as `std::env::var`, `std::process::exit`, and `std::io::stdout`, each naming the member of the run's host to use instead. The fragment guide, `.changes/README.md`, and the changelog skill, `.agents/skills/loom-changelog/SKILL.md`, are the same files a TypeScript package gets, and `install.sh` is written once `Cargo.toml` names a GitHub `repository`. Each carries a header with the checksum of its content, so init re-renders an unedited one and warns about an edited one as drift; `--force` re-renders it anyway.
 - **What init leaves out.** Init writes no `loom.config.json`, because conventions need none. The authoring skill teaches TypeScript, so the piece `skill` writes the changelog skill alone until a Rust authoring skill ships.
 
@@ -37,7 +37,6 @@ While Loom's crates are unpublished, `cargo add` cannot find them on the registr
 
 ```sh
 cargo add --path ../loomcli/rust/crates/loomcli-core
-cargo add --path ../loomcli/rust/crates/loomcli-plugins
 cargo add --dev --path ../loomcli/rust/crates/loomcli-testing
 ```
 

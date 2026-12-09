@@ -45,7 +45,7 @@ import { addedCargoKey, cargoInstallerWithoutRepository, cargoPackageUnnamed } f
  */
 
 /** Loom's crates a Rust application depends on. */
-const crates = ['loomcli-core', 'loomcli-plugins'];
+const crates = ['loomcli-core'];
 
 /** Loom's crates a Rust application's tests depend on. */
 const developmentCrates = ['loomcli-testing'];
