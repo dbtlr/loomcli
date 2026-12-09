@@ -51,3 +51,4 @@ Accepted in 0.19.0.
 ## Changelog
 
 - 2026-11-14: Proposed with the contract for the authoring skill (LM-348). It extends ADR-0068's managed files and `--force`, extends ADR-0130's fixed paths, and narrows ADR-0130's rule that init's content names the configured paths, each of which carries a dated entry.
+- 2026-12-09: [ADR-0221](../../../docs/decisions/0221-per-language-versions-and-tags.md), accepted, moves this repository's TypeScript release tags to `typescript/v<version>`, so a link from the authoring skill to Loom's documentation names `https://github.com/dbtlr/loomcli/blob/typescript/v<version>/<path>`. The decision text keeps the earlier `blob/v<version>/` form.
