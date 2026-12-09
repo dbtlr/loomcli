@@ -168,11 +168,24 @@ printf '{"format":1,"method":"script","path":"%s","digest":"sha256:%s"}\\n' "$ta
 mv -f "$staging" "$record/install.json"
 `;
 
+/** What `loom.config.json` adds to an installer script, each optional. */
+export interface InstallerOptions {
+  /** The command and message the script runs and prints after it installs, under ADR-0131. */
+  readonly postInstall?: PostInstall | undefined;
+  /** The release name, under ADR-0214, which names the asset the script requests. */
+  readonly releaseName?: string | undefined;
+  /** The text before `v<version>` in the tag of the release a version names, under ADR-0223. */
+  readonly tagPrefix?: string | undefined;
+}
+
 /**
  * The installer script `loom init` manages at `install.sh`, without its header, for the
  * application's name and the GitHub repository, `owner/name`, it installs releases from. The
  * optional release name, from `loom.config.json` under ADR-0214, names the asset it requests; the
- * installed file, the record, and the sentences keep the application's name. Every
+ * installed file, the record, and the sentences keep the application's name. The optional tag
+ * prefix, which the schema holds to portable names each followed by `/`, opens the tag of the
+ * release a version names, `<tagPrefix>v<version>`; an install that names no version still reads
+ * the latest release. Every
  * step is a function the last line calls inside braces, so a download `curl | sh` cuts short,
  * even within that line, runs nothing. Each downloader writes to stdout, which the shell redirects
  * into the staging file, so a downloader that cannot write hidden paths itself still works. It
@@ -186,8 +199,7 @@ mv -f "$staging" "$record/install.json"
 export function installerScript(
   name: string,
   repository: string,
-  postInstall?: PostInstall,
-  releaseName?: string,
+  { postInstall, releaseName, tagPrefix = '' }: InstallerOptions = {},
 ): string {
   const words = postInstall?.command;
   const message = postInstall?.message;
@@ -459,8 +471,8 @@ read_listed_digest() {
 
 install_binary() {
   if [ -n "$version" ]; then
-    base=https://github.com/$repository/releases/download/v$version
-    release_name="release v$version"
+    base=https://github.com/$repository/releases/download/${tagPrefix}v$version
+    release_name="release ${tagPrefix}v$version"
   else
     base=https://github.com/$repository/releases/latest/download
     release_name='the latest release'

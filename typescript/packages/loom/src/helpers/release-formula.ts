@@ -23,7 +23,7 @@ import {
   readCargoManifest,
 } from './cargo-manifest.js';
 import { parseManifest } from './manifest.js';
-import { sumsEntry } from './sha256sums.js';
+import { listedDigests } from './sha256sums.js';
 
 /**
  * What a formula reads from the package's manifest, `package.json` or `Cargo.toml`, which its
@@ -44,6 +44,8 @@ interface FormulaRequest {
   readonly checksums: { readonly path: string; readonly text: string };
   readonly output: string;
   readonly package: FormulaPackage;
+  /** The text before `v<version>` in the release's tag, from `loom.config.json`, under ADR-0223. */
+  readonly tagPrefix?: string | undefined;
 }
 
 /** Homebrew resolves the Ruby constant from the formula's file name. */
@@ -120,15 +122,9 @@ function formulaLicense(manifest: string, license: string): string {
 }
 
 function listedDigest(checksums: FormulaRequest['checksums'], asset: string): string {
-  let digest: string | undefined = undefined;
-  for (const line of checksums.text.split(/\r?\n/u)) {
-    const entry = sumsEntry(line);
-    if (entry?.file === asset) {
-      if (digest !== undefined && digest !== entry.digest) {
-        throw new Error(conflictingFormulaChecksums(checksums.path, asset));
-      }
-      digest = entry.digest;
-    }
+  const [digest, ...others] = listedDigests(checksums.text, asset);
+  if (others.length > 0) {
+    throw new Error(conflictingFormulaChecksums(checksums.path, asset));
   }
   if (digest === undefined) {
     throw new Error(missingFormulaChecksum(checksums.path, asset));
@@ -138,7 +134,7 @@ function listedDigest(checksums: FormulaRequest['checksums'], asset: string): st
 
 /** The formula of a package's release, from its manifest's facts and the release's checksums. */
 export function renderReleaseFormula(request: FormulaRequest): string {
-  const { checksums, output } = request;
+  const { checksums, output, tagPrefix = '' } = request;
   const { manifest, name, repository, version } = request.package;
   const base = `https://github.com/${repository}`;
   const desc = metadata(manifest, 'description', request.package.description);
@@ -148,7 +144,7 @@ export function renderReleaseFormula(request: FormulaRequest): string {
 
   function archBlock(block: 'arm' | 'intel', platform: string) {
     const asset = releaseAssetName(name, platform);
-    const url = `${base}/releases/download/v${version}/${asset}`;
+    const url = `${base}/releases/download/${tagPrefix}v${version}/${asset}`;
     return `    on_${block} do
       url ${rubyString(url)}
       sha256 ${rubyString(listedDigest(checksums, asset))}

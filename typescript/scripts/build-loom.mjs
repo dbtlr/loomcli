@@ -9,7 +9,8 @@ import { writeNotices } from './bundle-notices.mjs';
  * toolchain ships as the distributed bundle every author's application ships as.
  * `loom build` bundles the entry and the application module. The processes `loom init` and
  * `loom build` start to read an application module each run one more module, which a plain Bun
- * build writes beside them.
+ * build writes beside them. The readers are built first, because the bundle also carries their
+ * text for a compiled `loom` binary, in a chunk only a run inside the binary loads.
  *
  * The bundle carries other packages' code, so their license notices must travel with it:
  * bundle-notices.mjs writes them and checks the loom package's license field against them.
@@ -33,10 +34,10 @@ function bun(args) {
   }
 }
 
-bun(['src/main.ts', 'build', '--target', 'node']);
 for (const reader of ['read-application', 'read-skills']) {
   bun(['build', `src/${reader}.ts`, '--target', 'bun', '--outfile', `dist/${reader}.js`]);
 }
+bun(['src/main.ts', 'build', '--target', 'node']);
 
 try {
   writeNotices(repositoryRoot);

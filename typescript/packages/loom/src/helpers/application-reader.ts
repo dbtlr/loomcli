@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -6,23 +6,31 @@ import type { BaseIssue, BaseSchema, InferOutput } from 'valibot';
 
 import { bunCouldNotRead } from '../commands/build/messages.js';
 import { runBun } from './bun.js';
+import { carriedFiles, insideCompiledBinary } from './compiled.js';
+import type { Reader } from './embedded-files.js';
 import { parseOrThrow } from './parse-or-throw.js';
 import type { RunHost } from './run-host.js';
 
 /**
- * The child programs that load an application module under Bun: `loom init`'s read of its exports
- * and `loom build`'s read of its skills folder.
- */
-type Reader = 'read-application' | 'read-skills';
-
-/**
  * The script a reader runs. The build writes each into `dist` beside the bundle's modules, this one
  * included. A run of `loom` from its source, as the toolchain's own build and its tests make, has
- * no built script beside this module, so it runs the script's source, which Bun runs directly.
+ * no built script beside this module, so it runs the script's source, which Bun runs directly. A
+ * compiled binary has nothing beside it, so it writes the script it carries into the run's
+ * temporary folder, which the reader's run removes. `address` is this module's own.
  */
-function readerScript(reader: Reader): string {
-  const built = fileURLToPath(new URL(`${reader}.js`, import.meta.url));
-  return existsSync(built) ? built : fileURLToPath(new URL(`../${reader}.ts`, import.meta.url));
+async function readerScript(
+  reader: Reader,
+  temporary: string,
+  address: string = import.meta.url,
+): Promise<string> {
+  if (insideCompiledBinary(address)) {
+    const script = join(temporary, `${reader}.js`);
+    const { readers } = await carriedFiles();
+    writeFileSync(script, readers[reader]);
+    return script;
+  }
+  const built = fileURLToPath(new URL(`${reader}.js`, address));
+  return existsSync(built) ? built : fileURLToPath(new URL(`../${reader}.ts`, address));
 }
 
 /** One read of an application module: the reader, the package directory, and the module. */
@@ -45,9 +53,9 @@ interface ReaderRequest {
  * nothing the module prints while it loads can be mistaken for the result. A process that ends
  * without a result fails with what it wrote and `Bun could not read <module>.` Bun runs with
  * `--no-install`, because a package with no `node_modules` would otherwise resolve core and the
- * module's imports from Bun's global cache, which the package never installed. The result file
- * lives in a scratch folder under the run's temporary folder, removed once it is read or when a
- * shutdown ends before the run has unwound. A cancelled run fails with the signal's reason.
+ * module's imports from Bun's global cache, which the package never installed. The result file,
+ * and the reader script a compiled binary writes, live in a scratch folder under the run's
+ * temporary folder, removed once it is read or when a shutdown ends before the run has unwound. A cancelled run fails with the signal's reason.
  */
 async function runReader<Schema extends BaseSchema<unknown, unknown, BaseIssue<unknown>>>(
   run: RunHost,
@@ -66,7 +74,7 @@ async function runReader<Schema extends BaseSchema<unknown, unknown, BaseIssue<u
       run,
       [
         '--no-install',
-        readerScript(request.reader),
+        await readerScript(request.reader, temporary),
         resultFile,
         directory,
         path,
@@ -86,4 +94,4 @@ async function runReader<Schema extends BaseSchema<unknown, unknown, BaseIssue<u
 }
 
 export type { ReaderRequest };
-export { runReader };
+export { readerScript, runReader };

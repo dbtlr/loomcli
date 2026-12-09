@@ -154,6 +154,10 @@ export const releaseRecord = new Command('record', {
     type: 'string',
     validate: count,
   })
+  .option('binaries', {
+    description: 'Upload the loom binaries and the SHA256SUMS in this folder to the Release.',
+    type: 'string',
+  })
   .action(async (context) => {
     const { recordPlannedRelease } = await import('./record.js');
     await recordPlannedRelease(context);

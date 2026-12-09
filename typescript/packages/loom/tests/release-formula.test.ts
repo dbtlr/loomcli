@@ -69,6 +69,18 @@ test('the name key of loom.config.json names the formula assets and the installe
   );
 });
 
+test('the tagPrefix key of loom.config.json names the release in each asset URL', async () => {
+  const root = releasePackage();
+  put(root, 'loom.config.json', '{ "tagPrefix": "typescript/" }\n');
+  await expect(formula(root)).resolves.toMatchObject({ status: 0, stderr: '' });
+  expect(readFileSync(join(root, 'loom-notes.rb'), 'utf8')).toBe(
+    fixture('loom-notes.rb').replaceAll(
+      '/releases/download/v1.4.0/',
+      '/releases/download/typescript/v1.4.0/',
+    ),
+  );
+});
+
 test('--name beats the name key in the formula', async () => {
   const root = alternatePackage({ name: 'ignored' });
   const cwd = join(root, 'release');

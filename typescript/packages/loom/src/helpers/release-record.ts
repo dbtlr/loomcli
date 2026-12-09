@@ -1,4 +1,7 @@
+import { createHash } from 'node:crypto';
+
 import {
+  carriedAssetDisagrees,
   commitOutsideCheckout,
   createdRelease,
   createdTag,
@@ -14,25 +17,31 @@ import {
   tagAwayFromPublication,
   tarballOf,
   theAsset,
+  theAssetBytes,
   theRelease,
   theTag,
   uploadedAsset,
   uploadsDisagree,
+  verifiedBinaries,
   verifiedTarball,
 } from '../commands/release/messages.js';
 import {
   createRelease,
   createTag,
   isUploadedAsset,
+  readAssetBytes,
   readAssets,
   readRelease,
   readTagCommit,
   removeAsset,
   uploadAsset,
 } from './github.js';
+import type { GitHubWriter, ReleaseAsset } from './github.js';
 import { readBytes, until } from './http.js';
 import type { RetryPolicy } from './http.js';
 import { readProvenance, readPublished, tarballName, verifyIntegrity } from './registry.js';
+import { readBinaryFolder, sumsAsset } from './release-binaries.js';
+import type { BinaryFile, BinaryFolder } from './release-binaries.js';
 import type { ReleasePlan } from './release-plan.js';
 import { releaseTag } from './release-tag.js';
 import { git, gitLine } from './repository.js';
@@ -86,7 +95,88 @@ async function requireCommitInCheckout(checkout: Checkout, commit: string, subje
   }
 }
 
+/** One asset a Release receives: its name, its bytes, and the media type its upload names. */
+interface Upload {
+  readonly bytes: Buffer;
+  readonly contentType: string;
+  readonly name: string;
+}
+
+/** The media type of a binary or of `SHA256SUMS`, which a Release serves its download as. */
+function binaryContentType(name: string): string {
+  return name === sumsAsset ? 'text/plain' : 'application/octet-stream';
+}
+
+/**
+ * The SHA-256 digest of a finished asset, in hex: the digest GitHub reports, or for an asset it
+ * reports none for, the digest of its bytes, downloaded.
+ */
+async function carriedDigest(target: GitHubWriter, retry: RetryPolicy, asset: ReleaseAsset) {
+  const prefix = 'sha256:';
+  if (asset.digest?.startsWith(prefix) === true) {
+    return asset.digest.slice(prefix.length);
+  }
+  const bytes = await until(retry, theAssetBytes(asset.name), async () =>
+    readAssetBytes(target, asset.id),
+  );
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+/**
+ * Checks that each binary and `SHA256SUMS` the Release already carries as finished matches the
+ * folder, because recording never replaces a finished asset: `SHA256SUMS` byte for byte, through its
+ * digest, and a binary by its digest. An unfinished asset is replaced, so it is not checked.
+ */
+async function requireCarriedBinariesAgree(
+  target: GitHubWriter,
+  retry: RetryPolicy,
+  assets: readonly ReleaseAsset[],
+  files: readonly BinaryFile[],
+  tag: string,
+) {
+  for (const file of files) {
+    const asset = assets.find((candidate) => candidate.name === file.name);
+    if (asset !== undefined && isUploadedAsset(asset)) {
+      const carried = await carriedDigest(target, retry, asset);
+      if (carried !== file.digest) {
+        throw new Error(carriedAssetDisagrees(tag, file.name, carried, file.digest));
+      }
+    }
+  }
+}
+
+/**
+ * Brings one asset onto the Release: a finished asset of the name is kept, an unfinished one is
+ * deleted and uploaded again, and a missing one is uploaded, each upload read back until it appears.
+ */
+async function reconcileAsset(
+  target: GitHubWriter,
+  retry: RetryPolicy,
+  release: { id: number; uploadUrl: string },
+  upload: Upload,
+  lines: string[],
+) {
+  const assets = await readAssets(target, release.id);
+  const present = assets.find((asset) => asset.name === upload.name);
+  if (present !== undefined && isUploadedAsset(present)) {
+    lines.push(keptAsset(upload.name));
+    return;
+  }
+  if (present !== undefined) {
+    await removeAsset(target, present.id);
+    lines.push(deletedAsset(upload.name));
+  }
+  await uploadAsset(target, release.uploadUrl, upload);
+  await until(retry, theAsset(upload.name), async () => {
+    const uploaded = await readAssets(target, release.id);
+    return uploaded.find((asset) => asset.name === upload.name && isUploadedAsset(asset));
+  });
+  lines.push(uploadedAsset(upload.name));
+}
+
 export interface RecordRequest {
+  /** The folder of compiled `loom` binaries and their `SHA256SUMS`, which `--binaries` names. */
+  binaries: BinaryFolder | undefined;
   checkout: Checkout;
   githubApi: string;
   plan: ReleasePlan;
@@ -98,6 +188,7 @@ export interface RecordRequest {
 
 // Reconciles the tag, the Release, and its assets with the versions the registry already carries.
 // Every step reads before it writes, and the bytes are verified before the first write.
+// The binaries, when the run names them, are checked against their SHA256SUMS and the Release before the first write too.
 export async function recordRelease(request: RecordRequest): Promise<string> {
   const { plan, retry } = request;
   const version = plan.version;
@@ -120,40 +211,43 @@ export async function recordRelease(request: RecordRequest): Promise<string> {
   }
   const commit = first.commit;
   await requireCommitInCheckout(request.checkout, commit, tag);
+  const binaries = request.binaries === undefined ? [] : readBinaryFolder(request.binaries);
+  if (request.binaries !== undefined) {
+    lines.push(verifiedBinaries(request.binaries.path));
+  }
   const tagged = await readTagCommit(target, tag);
+  if (tagged !== undefined && tagged !== commit) {
+    throw new Error(tagAwayFromPublication(tag, tagged, version, commit));
+  }
+  const found = await readRelease(target, tag);
+  if (found !== undefined && binaries.length > 0) {
+    await requireCarriedBinariesAgree(
+      target,
+      retry,
+      await readAssets(target, found.id),
+      binaries,
+      tag,
+    );
+  }
   if (tagged === undefined) {
     await createTag(target, tag, commit);
     await until(retry, theTag(tag), async () => readTagCommit(target, tag));
     lines.push(createdTag(tag, commit));
-  } else if (tagged === commit) {
-    lines.push(reusedTag(tag, commit));
   } else {
-    throw new Error(tagAwayFromPublication(tag, tagged, version, commit));
+    lines.push(reusedTag(tag, commit));
   }
-  const found = await readRelease(target, tag);
   if (found === undefined) {
     await createRelease(target, tag, plan.notes);
   }
   const release =
     found ?? (await until(retry, theRelease(tag), async () => readRelease(target, tag)));
   lines.push(found === undefined ? createdRelease(tag) : reusedRelease(tag));
-  for (const upload of uploads) {
-    const assets = await readAssets(target, release.id);
-    const present = assets.find((asset) => asset.name === upload.name);
-    if (present !== undefined && isUploadedAsset(present)) {
-      lines.push(keptAsset(upload.name));
-    } else {
-      if (present !== undefined) {
-        await removeAsset(target, present.id);
-        lines.push(deletedAsset(upload.name));
-      }
-      await uploadAsset(target, release.uploadUrl, upload.name, upload.bytes);
-      await until(retry, theAsset(upload.name), async () => {
-        const uploaded = await readAssets(target, release.id);
-        return uploaded.find((asset) => asset.name === upload.name && isUploadedAsset(asset));
-      });
-      lines.push(uploadedAsset(upload.name));
-    }
+  const assets: Upload[] = [
+    ...uploads.map(({ bytes, name }) => ({ bytes, contentType: 'application/gzip', name })),
+    ...binaries.map(({ bytes, name }) => ({ bytes, contentType: binaryContentType(name), name })),
+  ];
+  for (const upload of assets) {
+    await reconcileAsset(target, retry, release, upload, lines);
   }
   lines.push(recorded(tag));
   return `${lines.join('\n')}\n`;

@@ -160,8 +160,16 @@ function registry(request, response, path, host) {
 }
 
 // GitHub reports the upload state of every asset, and an asset the fixture leaves unstated finished its upload.
+// An asset's bytes stay on the server, so the listing reports its digest and not its content.
 function releaseAssets() {
-  return state.release.assets.map((asset) => ({ state: 'uploaded', ...asset }));
+  return state.release.assets.map(({ content: _content, ...asset }) => ({
+    state: 'uploaded',
+    ...asset,
+  }));
+}
+
+function sha256Digest(bytes) {
+  return `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
 }
 
 function releaseBody(host) {
@@ -233,6 +241,22 @@ function github(request, response, url, host, body) {
     send(response, 200, releaseAssets().slice(0, size));
     return;
   }
+  // An asset's bytes, which GitHub serves at the asset's API URL to a request that accepts a binary.
+  if (
+    request.method === 'GET' &&
+    path.startsWith(`${repository}/releases/assets/`) &&
+    request.headers.accept === 'application/octet-stream'
+  ) {
+    const id = Number(path.slice(`${repository}/releases/assets/`.length));
+    const found = state.release?.assets.find((asset) => asset.id === id);
+    if (found?.content === undefined) {
+      missing(response);
+      return;
+    }
+    response.writeHead(200, { 'content-type': 'application/octet-stream' });
+    response.end(Buffer.from(found.content, 'utf8'));
+    return;
+  }
   if (request.method === 'DELETE' && path.startsWith(`${repository}/releases/assets/`)) {
     const id = Number(path.slice(`${repository}/releases/assets/`.length));
     writes.push({ method: 'DELETE', path });
@@ -253,14 +277,18 @@ function upload(request, response, url, body) {
     path: url.pathname,
     size: body.length,
   });
+  // GitHub reports the SHA-256 digest of each asset it stores.
   const asset = {
+    content: body.toString('utf8'),
+    digest: sha256Digest(body),
     id: 500 + state.release.assets.length,
     name,
     size: body.length,
     state: 'uploaded',
   };
   state.release.assets = [...state.release.assets, asset];
-  send(response, 201, asset);
+  const { content: _content, ...reported } = asset;
+  send(response, 201, reported);
 }
 
 function collect(request) {

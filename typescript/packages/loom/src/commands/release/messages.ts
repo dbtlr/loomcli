@@ -275,6 +275,34 @@ function uploadedAsset(name: string): string {
   return `Uploaded the ${escaped(name)} asset.`;
 }
 
+function theAssetBytes(name: string): string {
+  return `the bytes of the ${escaped(name)} asset`;
+}
+
+function binaryMissing(folder: string, name: string): string {
+  return `${escaped(folder)} holds no ${escaped(name)}, so compile the six loom binaries into it and write their SHA256SUMS beside them, then run the command again.`;
+}
+
+function binaryUnlisted(sums: string, name: string): string {
+  return `${escaped(sums)} lists no ${escaped(name)}, so write SHA256SUMS again from the six loom binaries beside it, then run the command again.`;
+}
+
+function binaryListedTwice(sums: string, name: string): string {
+  return `${escaped(sums)} lists ${escaped(name)} twice with different digests, so write SHA256SUMS again from the six loom binaries beside it, then run the command again.`;
+}
+
+function binaryDigestMismatch(path: string, actual: string, listed: string): string {
+  return `${escaped(path)} hashes to sha256:${escaped(actual)}, not the sha256:${escaped(listed)} its SHA256SUMS lists, so compile the binaries again and write SHA256SUMS from them, then run the command again.`;
+}
+
+function carriedAssetDisagrees(tag: string, name: string, carried: string, folder: string): string {
+  return `The ${escaped(tag)} Release already carries ${escaped(name)} as sha256:${escaped(carried)}, but --binaries holds sha256:${escaped(folder)}, and recording never replaces a finished asset, so compile the binaries from the commit the Release records, then run the command again.`;
+}
+
+function verifiedBinaries(folder: string): string {
+  return `Verified the loom binaries in ${escaped(folder)} against its SHA256SUMS.`;
+}
+
 function recorded(tag: string): string {
   return `Recorded ${escaped(tag)}.`;
 }
@@ -334,6 +362,11 @@ function wroteFormula(path: string): string {
 export {
   abandonedVersion,
   answerBrokeOff,
+  binaryDigestMismatch,
+  binaryListedTwice,
+  binaryMissing,
+  binaryUnlisted,
+  carriedAssetDisagrees,
   changedDuringPreparation,
   changedSinceCut,
   checkoutChanged,
@@ -396,6 +429,7 @@ export {
   tarballOf,
   targetBelowRelease,
   theAsset,
+  theAssetBytes,
   theRelease,
   theTag,
   tokenRequired,
@@ -404,6 +438,7 @@ export {
   uploadOriginRefused,
   uploadedAsset,
   uploadsDisagree,
+  verifiedBinaries,
   verifiedTarball,
   unsupportedFormulaLicense,
   wroteFormula,

@@ -73,7 +73,7 @@ function defaultDirectory(box: Sandbox) {
  * binary, which finds `install.json` where the script records it.
  */
 function postInstallSandbox(postInstall: PostInstall | undefined) {
-  const box = sandbox({}, renderManaged(installerScript(app, repo, postInstall)));
+  const box = sandbox({}, renderManaged(installerScript(app, repo, { postInstall })));
   const binary = recordingBinary(box, join(recordDirectory(box), 'install.json'));
   publish(box.release, release(latest, { [asset]: binary }));
   return box;
@@ -94,7 +94,9 @@ test('an Application with no post-install declaration gets the script with no po
   // The digest of the script after --unmanaged refused the recorded binary's physical directory; the post-install step adds nothing to it.
   const earlier = '0293bcfa44db143baf35d73ac4cb4e8ea24e2b87bca881976ba6fedc30cca61c';
   expect(sha256(renderManaged(installerScript('notes', 'me/notes')))).toBe(earlier);
-  expect(sha256(renderManaged(installerScript('notes', 'me/notes', undefined)))).toBe(earlier);
+  expect(
+    sha256(renderManaged(installerScript('notes', 'me/notes', { postInstall: undefined }))),
+  ).toBe(earlier);
 });
 
 test('the message prints last, after the PATH advice, each of its lines opening with the name', () => {

@@ -61,14 +61,15 @@ type RustRun = FileRun & RunHost;
 
 /**
  * The package a run acts on: whether init starts it, where the configuration puts the fragment
- * guide and the installer script, and the release name and post-install declaration the installer
- * script renders.
+ * guide and the installer script, and the release name, post-install declaration, and tag prefix
+ * the installer script renders.
  */
 interface RustTarget {
   readonly fresh: boolean;
   readonly layout: Pick<ScaffoldLayout, 'changelog' | 'changes' | 'guide' | 'installer'>;
   readonly name: string | undefined;
   readonly postInstall: PostInstall | undefined;
+  readonly tagPrefix: string | undefined;
 }
 
 /**
@@ -163,12 +164,11 @@ function writeInstaller(run: RustRun, target: RustTarget) {
     run.warn(cargoInstallerWithoutRepository(target.layout.installer));
     return;
   }
-  const script = installerScript(
-    cargoReleaseName(manifest, undefined),
-    repository.repository,
-    target.postInstall,
-    target.name,
-  );
+  const script = installerScript(cargoReleaseName(manifest, undefined), repository.repository, {
+    postInstall: target.postInstall,
+    releaseName: target.name,
+    tagPrefix: target.tagPrefix,
+  });
   writeManaged(run, target.layout.installer, script, { mode: executableMode });
 }
 
