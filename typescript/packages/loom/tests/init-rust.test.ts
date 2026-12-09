@@ -210,7 +210,7 @@ test('the scaffold files name the library crate, which turns each - of the packa
   expect(rustApplicationModule('my-notes')).toContain('Application::new("my-notes")');
 });
 
-test.each(['my.notes', '1notes'])(
+test.each(['my.notes', '1notes', 'test', 'match', 'async', 'self', 'std', 'proc-macro'])(
   'in an empty directory named %s, a name cargo refuses, --language rust fails and writes nothing',
   async (name) => {
     const directory = emptyDirectory(name);

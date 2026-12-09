@@ -16,7 +16,7 @@ The `loom` toolchain builds, versions, scaffolds, and documents one package, und
 
 Most of the toolchain is not about the language. Change fragments, the changelog, picking the next version, the installer script, release asset names, `SHA256SUMS`, and the Homebrew formula are the same job for any application that ships binaries. Four jobs differ by language: building a binary, scaffolding the files of a new application, writing the version into the package's manifest, and loading the application to read its command graph for [loom docs](../toolchain/docs.md) and [loom skills export](../toolchain/skills.md).
 
-The Rust implementation's own toolchain, `cargo loom`, was written before one toolchain was agreed and was left out of this repository. Its documented behavior, in the Rust guide's [shipping page](../../rust/docs/guide/shipping.md), is the reference for what Rust needs: a `cargo build` per target, a mapping from a target triple to an asset name, the `LOOM_RELEASE` variable that Rust core's build script reads, and the scaffold files with a `clippy.toml`.
+The Rust implementation's own toolchain, `cargo loom`, was written before one toolchain was agreed and was left out of this repository. Its documented behavior, in the Rust guide's shipping page as it stood before this record, was the reference for what Rust needs: a `cargo build` per target, a mapping from a target triple to an asset name, the `LOOM_RELEASE` variable that Rust core's build script reads, and the scaffold files with a `clippy.toml`.
 
 ## Decision
 
