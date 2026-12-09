@@ -13,7 +13,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use loomcli_core::Build;
-use loomcli_plugins::skills::{Skill, SkillFile, Skills, skills};
+use loomcli_plugins::skills::{Skill, SkillFile, Skills, skills, source_folder};
 use skills_support::{
     DISTRIBUTED_FAULT, Sandbox, Scenario, application_with, entry, file, holding, lines,
     notes_files, rule_parts, run_application, sandbox, skill_of, tree,
@@ -655,6 +655,36 @@ async fn a_folder_with_a_trailing_slash_or_dot_parts_is_named_normalized() {
     assert_eq!(
         rule_parts(&result.stderr).1,
         format!("The skills folder {root}/app/skills holds no skill.")
+    );
+}
+
+#[test]
+fn the_source_folder_is_the_absolute_setting_normalized_or_none() {
+    let f = folder();
+    let root = f.sandbox.root.to_string_lossy().into_owned();
+    let read = |settings: Skills| source_folder(&application_with(settings).inspect().unwrap());
+    for setting in [
+        format!("{root}/app/skills"),
+        format!("{root}/app/skills/"),
+        format!("{root}/x/../app/./skills"),
+    ] {
+        assert_eq!(
+            read(skills(Vec::new()).folder(PathBuf::from(setting))),
+            Some(f.folder.clone())
+        );
+    }
+    assert_eq!(read(skills(vec![listed("notes", "# Notes")])), None);
+    assert_eq!(read(skills(Vec::new()).folder("app/skills")), None);
+    let plain = loomcli_core::Application::new("plain").command(
+        loomcli_core::Command::new("ping").action(|_: loomcli_core::Context| async { Ok(()) }),
+    );
+    assert_eq!(source_folder(&plain.inspect().unwrap()), None);
+    let graph = application_with(skills(Vec::new()).folder(f.folder.clone()))
+        .inspect()
+        .unwrap();
+    assert_eq!(
+        source_folder(&std::sync::Arc::new(graph.as_ref().clone())),
+        None
     );
 }
 
