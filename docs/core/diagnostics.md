@@ -417,7 +417,7 @@ A [Developer Diagnostic](declaration-faults.md#developer-diagnostics) ends its b
 
 ### @loomcli/loom/command-references-failed
 
-**Command references failed to render.** loom docs loaded the application, then asked the @loomcli/plugins the package resolves to render the command reference files of its Commands. The renderer threw, so nothing was written.
+**Command references failed to render.** loom docs loaded the application, then asked the plugins package it resolves, @loomcli/plugins, or loomcli-plugins in a Rust package, to render the command reference files of its Commands. The renderer failed, so nothing was written.
 
 ### @loomcli/loom/skill-loader-failed
 

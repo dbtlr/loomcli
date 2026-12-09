@@ -23,6 +23,7 @@ import {
   loadFailure,
   readerFailure,
   renderFailure,
+  rustRenderFailure,
   skillLoaderFailure,
   threw,
 } from './application-load-failure.js';
@@ -84,6 +85,9 @@ const projectionFailure = union([
   strictObject({ rendererThrew: string() }),
 ]);
 
+/** The language adapter whose reader answered, which decides the package a renderer failure names. */
+type ReaderLanguage = 'rust' | 'typescript';
+
 /** One read of an application module, a throw while it loaded formatted as its diagnostic. */
 export type ApplicationExports = InferOutput<typeof exportsResult>;
 
@@ -109,37 +113,57 @@ export async function readApplicationExports(
 }
 
 /**
- * Runs a reader request under Bun and validates its successful answer against schema.
- * Throws a worded export-count or core-resolution failure, a DeclarationError's own diagnostic,
- * the diagnostic for author code that threw, naming the skill whose loader threw when the reader
- * told it, or the diagnostic for the plugin that threw. Projections share this bin-side reader boundary.
+ * Runs a reader request under Bun and validates its successful answer against schema, or throws
+ * the failure its answer reports, as `projectionAnswer` reads it.
  */
 export async function readApplicationProjection<
   Schema extends BaseSchema<unknown, unknown, BaseIssue<unknown>>,
 >(run: RunHost, request: ReaderRequest, schema: Schema): Promise<InferOutput<Schema>> {
   const value = await runReader(run, request, unknown());
+  return projectionAnswer({ language: 'typescript', module: request.module, schema, value });
+}
+
+/**
+ * A reader's answer to a projection, validated against schema. Throws a worded export-count or
+ * core-resolution failure, a DeclarationError's own diagnostic, the diagnostic for author code that
+ * threw, naming the skill whose loader threw when the reader told it, or the diagnostic for the
+ * plugin that threw, which names the plugins package of the reader's language. Both language
+ * adapters' readers answer in this shape.
+ */
+export function projectionAnswer<Schema extends BaseSchema<unknown, unknown, BaseIssue<unknown>>>({
+  language,
+  module,
+  schema,
+  value,
+}: {
+  readonly language: ReaderLanguage;
+  readonly module: string;
+  readonly schema: Schema;
+  readonly value: unknown;
+}): InferOutput<Schema> {
   const failure = safeParse(projectionFailure, value);
   if (!failure.success) {
     return parseOrThrow(schema, value);
   }
   const result = failure.output;
   if ('threw' in result) {
-    throw new Error(loadFailure(request.module, result.threw));
+    throw new Error(loadFailure(module, result.threw));
   }
   if ('skill' in result) {
-    throw new Error(skillLoaderFailure(request.module, result.skill, result.loaderThrew));
+    throw new Error(skillLoaderFailure(module, result.skill, result.loaderThrew));
   }
   if ('loaderThrew' in result) {
-    throw new Error(loaderFailure(request.module, result.loaderThrew));
+    throw new Error(loaderFailure(module, result.loaderThrew));
   }
   if ('readerThrew' in result) {
-    throw new Error(readerFailure(request.module, result.readerThrew));
+    throw new Error(readerFailure(module, result.readerThrew));
   }
   if ('rendererThrew' in result) {
-    throw new Error(renderFailure(request.module, result.rendererThrew));
+    const render = language === 'rust' ? rustRenderFailure : renderFailure;
+    throw new Error(render(module, result.rendererThrew));
   }
   if ('failure' in result) {
     throw new Error(result.failure);
   }
-  throw new Error(problemExports(request.module, result).failure);
+  throw new Error(problemExports(module, result).failure);
 }

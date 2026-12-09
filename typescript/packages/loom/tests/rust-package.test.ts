@@ -8,7 +8,8 @@
  * - The language: the manifest that depends on Loom's core decides, a `[target.<cfg>]` dependency
  *   included; a lone manifest decides by its kind; both depending, or both present and neither
  *   depending, fails naming both files unless `language` in `loom.config.json` settles it, and a
- *   rejected `language` fails with code 2. `loom docs` shows which adapter serves the package.
+ *   rejected `language` fails with code 2. `loom docs` shows which adapter serves the package: the
+ *   Rust adapter runs cargo, and the TypeScript adapter reads the module.
  * - The configuration lookup stops at `Cargo.toml`, as it stops at `package.json`.
  * - `loom changelog write` sets `[package] version`, or the inheriting workspace root's
  *   `[workspace.package] version`, changing nothing else and writing no `Cargo.lock`.
@@ -18,7 +19,6 @@
  *   no version are refused.
  * - `loom changelog check` runs in a Rust package, and `notes` reads the version from `Cargo.toml`.
  * - `loom release formula` reads the name, version, repository, and metadata from `Cargo.toml`.
- * - `loom docs` and `loom skills export` fail and say they cannot read a Rust application yet.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -57,15 +57,22 @@ function read(root: string, path: string) {
   return readFileSync(join(root, path), 'utf8');
 }
 
+/** What `loom docs` says when cargo is not on the PATH, which only the Rust adapter runs. */
 const rustDocs =
-  'loom docs cannot read a Rust application yet. Update loom to a release that reads Rust applications, then run loom docs again.\n';
+  'cargo is not on the PATH, and loom docs reads a Rust package with it. Install Rust from https://rustup.rs and run loom docs again.\n';
 
-const rustSkills =
-  'loom skills export cannot read a Rust application yet. Update loom to a release that reads Rust applications, then run loom skills export again.\n';
+/** A cargo that is not on the PATH. */
+function missingCargo(): never {
+  throw Object.assign(new Error('spawn cargo ENOENT'), {
+    code: 'ENOENT',
+    path: 'cargo',
+    syscall: 'spawn cargo',
+  });
+}
 
 /** Which adapter serves the package, as `loom docs` shows it. */
 async function docsIn(cwd: string) {
-  return await run(['docs', 'reference'], { ceiling: cwd, cwd });
+  return await run(['docs', 'reference'], { ceiling: cwd, cwd, programs: { cargo: missingCargo } });
 }
 
 test('the package directory is the nearest one with a Cargo.toml, so check runs from src', async () => {
@@ -137,7 +144,7 @@ test.each([
 ])('the language of %s is %s', async (_label, files, language) => {
   const result = await docsIn(directory(files));
   expect(result.status).toBe(1);
-  // The Rust adapter refuses `loom docs`, and the TypeScript adapter goes on to read the module.
+  // The Rust adapter runs cargo, which is missing, and the TypeScript adapter reads the module.
   expect(result.stderr === rustDocs).toBe(language === 'rust');
 });
 
@@ -479,21 +486,6 @@ test('release formula names Cargo.toml when it names no GitHub repository', asyn
       'Cargo.toml names no GitHub repository. Set repository in [package] to a GitHub address such as https://github.com/owner/name, then run loom release formula again.\n',
     stdout: '',
   });
-});
-
-test('docs and skills export in a Rust package fail and say they cannot read a Rust application yet', async () => {
-  const root = directory({ 'Cargo.toml': cargo('1.0.0', coreDependency), 'src/lib.rs': '' });
-  await expect(run(['docs', 'reference'], { ceiling: root, cwd: root })).resolves.toEqual({
-    status: 1,
-    stderr: rustDocs,
-    stdout: '',
-  });
-  await expect(run(['skills', 'export', 'skills'], { ceiling: root, cwd: root })).resolves.toEqual({
-    status: 1,
-    stderr: rustSkills,
-    stdout: '',
-  });
-  expect(existsSync(join(root, 'reference'))).toBe(false);
 });
 
 test('release formula names Cargo.toml when a metadata field is missing', async () => {

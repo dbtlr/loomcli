@@ -9,14 +9,17 @@ import { packagePaths } from '../../helpers/loom-config.js';
 import {
   authorFileInTheWay,
   cannotUseFile,
-  docsReadsNoRust,
   docsUnavailable,
+  rustApplicationOption,
   wroteDocs,
 } from '../../helpers/messages.js';
 import { existingModule, shown } from '../../helpers/modules.js';
 import { loomPackage } from '../../helpers/package-directory.js';
 import { report } from '../../helpers/report.js';
+import { readRustProjection } from '../../helpers/rust-reader.js';
+import type { RustReadRequest } from '../../helpers/rust-reader.js';
 import { systemErrorFacts } from '../../helpers/system-error.js';
+import { optionError } from '../build/option-error.js';
 import type { docs } from './command.js';
 
 const referenceFile = strictObject({ content: string(), name: string() });
@@ -100,33 +103,47 @@ function removeStaleFiles(
   return removed;
 }
 
+/** What the docs action receives. */
+type DocsContext = Parameters<ActionHandler<typeof docs>>[0];
+
+/** Reads the command references of a TypeScript package's application module under Bun. */
+async function readTypeScript(context: DocsContext, directory: string) {
+  const { cwd } = context.host;
+  const paths = packagePaths(directory, context.provided.config);
+  const path = existingModule(
+    cwd,
+    context.options.application === undefined
+      ? paths.application
+      : resolve(cwd, context.options.application),
+    context.options.application === undefined ? 'paths.application' : '--application',
+  );
+  return await readApplicationProjection(
+    context,
+    { directory, module: shown(cwd, path), path, projection: 'docs', reader: 'read-application' },
+    resultSchema,
+  );
+}
+
+/**
+ * Reads the command references of a Rust package's application through its reader crate, under
+ * ADR-0223. `--application` names a TypeScript module, so it fails with exit code 2.
+ */
+async function readRust(context: DocsContext, directory: string) {
+  if (context.options.application !== undefined) {
+    throw optionError('application', rustApplicationOption('loom docs'));
+  }
+  const { cwd } = context.host;
+  const request: RustReadRequest = { command: 'loom docs', cwd, directory, projection: 'docs' };
+  return await readRustProjection(context, request, resultSchema);
+}
+
 export const writeDocs: ActionHandler<typeof docs> = async (context) => {
   await report(context, async () => {
     const { cwd } = context.host;
     const { directory, language } = loomPackage(cwd, context.provided.config);
-    // Until the reader crate ships, the Rust adapter reads no application's graph, under ADR-0223.
-    if (language === 'rust') {
-      throw new Error(docsReadsNoRust);
-    }
-    const paths = packagePaths(directory, context.provided.config);
-    const path = existingModule(
-      cwd,
-      context.options.application === undefined
-        ? paths.application
-        : resolve(cwd, context.options.application),
-      context.options.application === undefined ? 'paths.application' : '--application',
-    );
-    const result = await readApplicationProjection(
-      context,
-      {
-        directory,
-        module: shown(cwd, path),
-        path,
-        projection: 'docs',
-        reader: 'read-application',
-      },
-      resultSchema,
-    );
+    const result = await (language === 'rust'
+      ? readRust(context, directory)
+      : readTypeScript(context, directory));
     if (result.files === null) {
       throw new Error(docsUnavailable);
     }

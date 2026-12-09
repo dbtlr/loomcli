@@ -12,3 +12,5 @@ pub mod row;
 pub mod views;
 
 pub use application::textstat;
+/// The Application under the name `loom docs` and `loom skills export` call to read it.
+pub use application::textstat as application;

@@ -30,7 +30,7 @@ const readerFailed = diagnosticRule('@loomcli/loom/skills-read-failed', {
 
 const rendererFailed = diagnosticRule('@loomcli/loom/command-references-failed', {
   explanation:
-    'loom docs loaded the application, then asked the @loomcli/plugins the package resolves to render the command reference files of its Commands. The renderer threw, so nothing was written.',
+    'loom docs loaded the application, then asked the plugins package it resolves, @loomcli/plugins, or loomcli-plugins in a Rust package, to render the command reference files of its Commands. The renderer failed, so nothing was written.',
   headline: 'Command references failed to render',
 });
 
@@ -104,5 +104,26 @@ function renderFailure(module: string, reason: string): string {
   });
 }
 
+/**
+ * The Developer Diagnostic of the command reference renderer that failed in a Rust package's reader
+ * crate, for the reason it wrote. The renderer is the `loomcli-plugins` the package resolves, so the
+ * library target is not at fault.
+ */
+function rustRenderFailure(module: string, reason: string): string {
+  return diagnostic(rendererFailed, {
+    correction:
+      'Depend on loomcli-plugins at the version of loomcli-core the package resolves, then run loom docs again.',
+    sentence: `loomcli-plugins failed while it rendered the command references of ${escapeControlCharacters(module)}: ${reason}`,
+  });
+}
+
 export type { Threw };
-export { loaderFailure, loadFailure, readerFailure, renderFailure, skillLoaderFailure, threw };
+export {
+  loaderFailure,
+  loadFailure,
+  readerFailure,
+  renderFailure,
+  rustRenderFailure,
+  skillLoaderFailure,
+  threw,
+};
