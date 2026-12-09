@@ -58,7 +58,8 @@ export type BunStandIn = (call: ProgramCall, real: Program) => ReturnType<Progra
 
 /**
  * One toolchain run, with process facts and effects confined to the fixture. `pnpm`, when given,
- * answers in place of the installed pnpm, and `bun` stands in for each Bun call.
+ * answers in place of the installed pnpm, `bun` stands in for each Bun call, and `programs` adds
+ * other child programs, such as a fake `cargo` and `rustc`.
  */
 export async function run(
   args: string[] = [],
@@ -68,6 +69,7 @@ export async function run(
     cwd?: string;
     env?: Record<string, string | undefined>;
     pnpm?: Program;
+    programs?: Readonly<Record<string, Program>>;
   } = {},
 ) {
   const manifestPath = pnpmManifestPath();
@@ -91,6 +93,7 @@ export async function run(
       bun: standIn === undefined ? bun : (call) => standIn(call, bun),
       git: program,
       [pnpm]: options.pnpm ?? program,
+      ...options.programs,
     },
     tmpdir: home,
   });

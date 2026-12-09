@@ -142,6 +142,52 @@ function launcherCannotStart(name: string, pkg: string, version: string): string
   return `${escaped(name)}: Cannot start {path} from ${escaped(pkg)}-{platform}{cause}. Install ${escaped(pkg)}-{platform}@${escaped(version)} again so its binary is an executable file on disk.`;
 }
 
+// A Rust package, under ADR-0223.
+
+function typeScriptOption(spelling: string): string {
+  return `${escaped(spelling)} applies to a TypeScript package, and this package is a Rust package, so build it without ${escaped(spelling)}.`;
+}
+
+function typeScriptTarget(target: string): string {
+  return `--target ${escaped(target)} applies to a TypeScript package, and this package is a Rust package, so pass a target triple, such as x86_64-unknown-linux-gnu, or no --target.`;
+}
+
+const missingCargo =
+  'cargo is not on the PATH, and loom build builds a Rust package with it. Install Rust from https://rustup.rs and run loom build again.';
+
+const missingRustc =
+  'rustc is not on the PATH, and loom build reads the host target triple from it. Install Rust from https://rustup.rs and run loom build again.';
+
+function rustcFailed(code: number): string {
+  return `rustc -vV exited with ${String(code)}, so loom build could not read the host target triple. Fix what rustc reported, or pass --target <triple>, then run loom build again.`;
+}
+
+const noHostTriple =
+  'rustc -vV reported no host target triple, so pass --target <triple> and run loom build again.';
+
+function noReleasePlatform(triple: string, triples: readonly string[]): string {
+  return `${escaped(triple)} is not a release platform, so a release cannot name its asset. Pass --target with ${escaped(triples.join(', '))}, or build without --release.`;
+}
+
+function noCargoRepository(path: string): string {
+  return `${escaped(path)} names no repository, so pass --repository <owner/name> to name the repository the release belongs to, or set repository in [package].`;
+}
+
+function unreadableCargoRepository(path: string): string {
+  return `The repository ${escaped(path)} names does not read as owner/name, so pass --repository <owner/name>.`;
+}
+
+const cargoBuildFailed =
+  'cargo could not build the application, so no output changed. Fix what cargo reported, then run loom build again.';
+
+function noCargoExecutable(bin: string): string {
+  return `cargo built the package but reported no executable for the binary target ${escaped(bin)}, so loom build has nothing to copy. Check that cargo builds ${escaped(bin)} with cargo build --release --bin ${escaped(bin)}, then run loom build again.`;
+}
+
+function builtBinary(output: string): string {
+  return `Built ${escaped(output)}.`;
+}
+
 function built(output: string, target: string): string {
   return `Built ${escaped(output)} for ${escaped(target)}.`;
 }
@@ -149,7 +195,9 @@ function built(output: string, target: string): string {
 export {
   applicationNeedsBundle,
   built,
+  builtBinary,
   bunBuildFailed,
+  cargoBuildFailed,
   bunCouldNotRead,
   carriedFolderOverlap,
   factsWithDefine,
@@ -157,8 +205,14 @@ export {
   launcherMissingPackage,
   launcherNoPlatform,
   missingBun,
+  missingCargo,
   missingModule,
+  missingRustc,
+  noCargoExecutable,
+  noCargoRepository,
+  noHostTriple,
   noNameField,
+  noReleasePlatform,
   npmApplicationNameInvalid,
   npmDoesNotWatch,
   npmFactsPerPlatform,
@@ -171,11 +225,15 @@ export {
   outputIsDirectory,
   platformPackageDescription,
   repositoryNeedsRelease,
+  rustcFailed,
   sameEntryFile,
   skillsFolderJudged,
   skillsNotCalled,
   skillsNotLoaded,
   twoSkillsFolders,
+  typeScriptOption,
+  typeScriptTarget,
+  unreadableCargoRepository,
   unreadableSkillsRegistry,
   watchExited,
   watchIsDevelopment,

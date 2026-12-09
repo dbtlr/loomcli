@@ -32,13 +32,13 @@ export const buildCommand = new Command('build', {
 })
   .option('target', {
     description:
-      'Build for node, bun, a Bun compile target, or npm, the launcher and platform packages, by default the host compile target on Linux and macOS.',
+      'Build for node, bun, a Bun compile target, or npm, the launcher and platform packages, by default the host compile target on Linux and macOS, or in a Rust package for a target triple cargo builds.',
     type: 'string',
     validate: targetOption,
   })
   .option('out', {
     description:
-      "Write to this path: a bundle's directory, by default paths.out, dist/ by convention, a binary's file, by default <paths.out>/<name>, or the npm packages' directory, by default <paths.out>/npm.",
+      "Write to this path: a bundle's directory, by default paths.out, dist/ by convention, a binary's file, by default <paths.out>/<name>, or <paths.out>/<name>-<platform> for a Rust release, or the npm packages' directory, by default <paths.out>/npm.",
     type: 'string',
   })
   .option('entry', {
@@ -61,17 +61,19 @@ export const buildCommand = new Command('build', {
     type: 'boolean',
   })
   .option('release', {
-    description: "Bake the release group from package.json's version and repository.",
+    description:
+      'Bake the release group from the version and repository of package.json, or Cargo.toml in a Rust package.',
     type: 'boolean',
   })
   .option('repository', {
-    description: 'Name the release repository as owner/name instead of the repository field.',
+    description:
+      "Name the release repository as owner/name instead of the manifest's repository field.",
     type: 'string',
     validate: repositoryOption,
   })
   .option('name', {
     description:
-      "Name the application for a binary's path and asset instead of loom.config.json name or package.json bin.",
+      "Name the application for a binary's path and asset instead of loom.config.json name, package.json bin, or a Rust package's binary target.",
     type: 'string',
   })
   .option('facts', {

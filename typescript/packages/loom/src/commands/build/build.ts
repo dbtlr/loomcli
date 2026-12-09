@@ -1,7 +1,7 @@
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, parse, resolve } from 'node:path';
 
-import { InputError, isNpmPackageName, isPortableName, UsageError } from '@loomcli/core';
+import { isNpmPackageName, isPortableName, UsageError } from '@loomcli/core';
 import type { ActionHandler } from '@loomcli/core';
 
 import {
@@ -20,9 +20,11 @@ import type { BuildPlan } from '../../helpers/build.js';
 import { npmPlatforms, packagePaths } from '../../helpers/loom-config.js';
 import type { LoomConfig, PackagePaths } from '../../helpers/loom-config.js';
 import { parseManifest } from '../../helpers/manifest.js';
+import { refusedTarget } from '../../helpers/messages.js';
 import { existingModule, shown } from '../../helpers/modules.js';
 import { buildNpm, unownedFolder } from '../../helpers/npm-packages.js';
-import { packageDirectory } from '../../helpers/package-directory.js';
+import { loomPackage } from '../../helpers/package-directory.js';
+import type { LoomPackage } from '../../helpers/package-directory.js';
 import { relationOf } from '../../helpers/path-relation.js';
 import { report } from '../../helpers/report.js';
 import { readWorkingFile } from '../../helpers/repository.js';
@@ -44,7 +46,6 @@ import {
   npmOutOverlap,
   npmApplicationNameInvalid,
   npmPackageNameInvalid,
-  optionLine,
   outputIsDirectory,
   repositoryNeedsRelease,
   sameEntryFile,
@@ -52,18 +53,8 @@ import {
   skillsNotLoaded,
   watchIsDevelopment,
 } from './messages.js';
-
-/** The option error one option draws from another it cannot be passed with, with exit code 2. */
-function optionError(name: string, message: string): InputError {
-  return new InputError(optionLine(name, message), [
-    {
-      input: { global: false, kind: 'option', name },
-      issues: [{ message }],
-      reason: 'invalid',
-      spelling: `--${name}`,
-    },
-  ]);
-}
+import { optionError } from './option-error.js';
+import { buildRustPackage } from './rust.js';
 
 /**
  * A `--target npm` in a package whose configuration file does not turn the launcher packages on,
@@ -311,6 +302,7 @@ function skillsOf(
 interface NpmRequest {
   readonly config: LoomConfig;
   readonly cwd: string;
+  readonly directory: string;
   readonly options: {
     readonly entry: string | undefined;
     readonly name: string | undefined;
@@ -326,8 +318,7 @@ interface NpmRequest {
  * bun-<platform>` compiles, whose release facts bake the launcher package's name as `npmPackage`.
  * It answers the directory it wrote, and the warning of a build that carried no skills folder.
  */
-async function buildNpmPackages({ config, cwd, options, run }: NpmRequest) {
-  const directory = packageDirectory(cwd);
+async function buildNpmPackages({ config, cwd, directory, options, run }: NpmRequest) {
   const source = readWorkingFile(directory, 'package.json');
   const raw = parseManifest(source, join(directory, 'package.json'));
   const manifest = manifestOf(source, join(directory, 'package.json'));
@@ -393,22 +384,41 @@ async function buildNpmPackages({ config, cwd, options, run }: NpmRequest) {
   return { out, warning };
 }
 
-/** Builds the package's application for one target, or prints its facts or define pair. */
-export const buildApplication: ActionHandler<typeof buildCommand> = async ({
-  host,
-  onShutdown,
-  options,
-  out,
-  provided,
-  signal,
-}) => {
+/**
+ * The package the build acts on, or `undefined` when it cannot be read here. The TypeScript path
+ * reads it again inside its report, after its option errors, so a failure to find or read the
+ * package reads as it always has.
+ */
+function detectedPackage(cwd: string, config: LoomConfig): LoomPackage | undefined {
+  try {
+    return loomPackage(cwd, config);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Builds the package's application for one target, or prints its facts or define pair, through
+ * the adapter of the package's language, under ADR-0223.
+ */
+export const buildApplication: ActionHandler<typeof buildCommand> = async (context) => {
+  const { host, onShutdown, options, out, provided, signal } = context;
+  const detected = detectedPackage(host.cwd, provided.config);
+  if (detected?.language === 'rust') {
+    await buildRustPackage(context, detected.directory);
+    return;
+  }
+  const choice = options.target;
+  if (choice?.kind === 'other') {
+    throw optionError('target', refusedTarget(choice.name));
+  }
   if (options.facts && options.define) {
     throw optionError('define', factsWithDefine);
   }
-  if (options.application !== undefined && options.target?.kind !== 'bundle') {
+  if (options.application !== undefined && choice?.kind !== 'bundle') {
     throw optionError('application', applicationNeedsBundle);
   }
-  const npm = options.target?.kind === 'npm';
+  const npm = choice?.kind === 'npm';
   if (options.repository !== undefined && !options.release && !npm) {
     throw optionError('repository', repositoryNeedsRelease);
   }
@@ -423,9 +433,11 @@ export const buildApplication: ActionHandler<typeof buildCommand> = async ({
   }
   await report({ out, signal }, async () => {
     const { cwd } = host;
-    if (options.target?.kind === 'npm') {
+    const { directory } = detected ?? loomPackage(cwd, provided.config);
+    if (choice?.kind === 'npm') {
       const run = { host, onShutdown, signal };
-      const npmBuild = await buildNpmPackages({ config: provided.config, cwd, options, run });
+      const config = provided.config;
+      const npmBuild = await buildNpmPackages({ config, cwd, directory, options, run });
       // A cancelled build undid what it wrote, so it reports nothing built.
       if (signal.aborted) {
         return '';
@@ -435,9 +447,8 @@ export const buildApplication: ActionHandler<typeof buildCommand> = async ({
       }
       return `${built(shown(cwd, npmBuild.out), 'npm')}\n`;
     }
-    const directory = packageDirectory(cwd);
     const manifest = readManifest(directory);
-    const target = options.target ?? hostTarget(host);
+    const target = choice ?? hostTarget(host);
     // The release name: `--name`, else the configuration's `name`, else the bin, under ADR-0214.
     const releaseName = options.name ?? provided.config.name;
     const facts = buildFacts({

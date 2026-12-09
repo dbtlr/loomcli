@@ -23,6 +23,7 @@ import {
   readCargoManifest,
 } from './cargo-manifest.js';
 import { parseManifest } from './manifest.js';
+import { sumsEntry } from './sha256sums.js';
 
 /**
  * What a formula reads from the package's manifest, `package.json` or `Cargo.toml`, which its
@@ -121,8 +122,8 @@ function formulaLicense(manifest: string, license: string): string {
 function listedDigest(checksums: FormulaRequest['checksums'], asset: string): string {
   let digest: string | undefined = undefined;
   for (const line of checksums.text.split(/\r?\n/u)) {
-    const entry = /^(?<digest>[\da-f]{64}) [ *](?<file>.+)$/u.exec(line)?.groups;
-    if (entry?.file === asset && entry.digest !== undefined) {
+    const entry = sumsEntry(line);
+    if (entry?.file === asset) {
       if (digest !== undefined && digest !== entry.digest) {
         throw new Error(conflictingFormulaChecksums(checksums.path, asset));
       }
