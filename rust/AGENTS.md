@@ -26,7 +26,7 @@ A difference from the reference contract that the port chooses is a **deviation*
 - [docs/design/core-api.md](docs/design/core-api.md): the authoring contract, concept by concept, and where each rule is enforced.
 - [docs/decisions/README.md](docs/decisions/README.md): the decisions that shape the port, held to the same rules as the repository's records.
 - `../conformance/`: the conformance cases both languages share, invocations of the examples with the stdout, stderr, exit code, and files the TypeScript reference produces. The Rust examples reproduce them, except the cases [conformance/accepted.json](conformance/accepted.json) and [conformance/behind.json](conformance/behind.json), under `rust/`, list; Rust work only shrinks the second.
-- The toolchain, the `cargo-loom` crate, is not in this tree; [Shipping](docs/guide/shipping.md#the-toolchain-is-not-in-this-tree) says what that leaves out.
+- The toolchain is not in this tree: the reference's `loom`, under `../typescript/packages/loom`, serves a Rust package through its Rust language adapter, and [Shipping](docs/guide/shipping.md#the-loom-toolchain) shows what it does for one.
 
 ## Checks
 
@@ -81,4 +81,4 @@ cargo run -p conformance-harness
 
 ## Judging review findings here
 
-Under the repository's [two tests](../AGENTS.md#judging-review-findings), what this implementation ships is the library crates under `crates/` and the files they write. The examples and the conformance harness exercise it and ship nothing. The toolchain is not in this tree, so no layout case applies yet.
+Under the repository's [two tests](../AGENTS.md#judging-review-findings), what this implementation ships is the library crates under `crates/` and the files they write. The examples and the conformance harness exercise it and ship nothing. The toolchain that builds a Rust package ships from the TypeScript root, so no layout case applies here.

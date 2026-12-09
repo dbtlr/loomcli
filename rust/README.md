@@ -212,7 +212,7 @@ The [agents guide](docs/guide/agents.md) covers each of these end to end.
 
 The [examples](examples) are the reference's examples, ported declaration for declaration: `jsonkit` and `textstat` are applications, and `explain` and `doctor` are plugin crates outside the pack.
 
-The toolchain, `cargo loom`, is not in this tree; [Shipping](docs/guide/shipping.md#the-toolchain-is-not-in-this-tree) says what that leaves out.
+The toolchain is not in this tree: the reference's `loom` serves a Rust package through its Rust language adapter, and [Shipping](docs/guide/shipping.md#the-loom-toolchain) shows what it does for one.
 
 ## Checks
 
@@ -224,7 +224,7 @@ See [the Rust workspace checks](AGENTS.md#checks) for the commands and scratch d
 - [The first-party plugins](docs/guide/plugins.md): what each plugin adds for an operator and for an agent, and the feature that compiles it.
 - [Writing a plugin](docs/guide/writing-a-plugin.md): a plugin crate from scratch, with the `explain` and `doctor` examples as worked cases.
 - [Agents](docs/guide/agents.md): the manifest, formats and failure encoding, non-interactive runs, MCP, skills, and completion.
-- [Shipping](docs/guide/shipping.md): `cargo loom`, which is not in this tree, release facts, self-update, and the service plugin.
+- [Shipping](docs/guide/shipping.md): `loom` in a Rust package (init, the changelog, build, the installer script, and the formula), release facts, self-update, and the service plugin.
 - [Coming from TypeScript](docs/guide/from-typescript.md): how each concept of the TypeScript Loom maps to Rust, and the deviations in summary.
 
 The [core API design](docs/design/core-api.md) states the authoring contract concept by concept, and the [decision records](docs/decisions/README.md) record why the port is shaped as it is. The rustdoc holds every signature: `cargo doc --workspace --all-features --open`. [AGENTS.md](AGENTS.md) states the conventions for changes to the Rust implementation.
