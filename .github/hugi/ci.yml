@@ -1,0 +1,125 @@
+name: CI (Hugi)
+
+# Hugi runs these TypeScript macOS jobs in virtual machines on its own host and posts a commit status
+# for each, `hugi / node_macos` and `hugi / bun_macos`, which branch protection requires. GitHub runs
+# only the files directly in .github/workflows/, so it never runs this one. The jobs declare no needs,
+# because Hugi runs a job only when it has none, so they run for every change, a documentation-only
+# one and one that changes only rust/ included. See dbtlr/hugi, ADR-0004.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # Each Node process the tests start reuses compiled code instead of compiling it again.
+  NODE_COMPILE_CACHE: ${{ github.workspace }}/../node-compile-cache
+
+jobs:
+  node_macos:
+    name: node / macos-latest
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: typescript
+    env:
+      LOOM_TEST_RUNTIME: node
+      LOOM_REQUIRE_SHELLS: '1'
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.21.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          cache: pnpm
+          cache-dependency-path: typescript/pnpm-lock.yaml
+          node-version: 22.23.2
+
+      # The examples are bundled with loom build, which runs bun build, and their source runs under Bun.
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install the tools mise.toml pins
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+
+      - name: Install the programs the tests run
+        run: |
+          brew install fish
+          # The single quotes keep the PowerShell variable from the shell.
+          # shellcheck disable=SC2016
+          pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+
+      - name: Build, check types, and run process tests
+        run: pnpm verify
+
+      - name: Run the packed consumer
+        run: pnpm check:packed
+
+  bun_macos:
+    name: bun / macos-latest
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: typescript
+    env:
+      LOOM_TEST_RUNTIME: bun
+      LOOM_REQUIRE_SHELLS: '1'
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.21.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          cache: pnpm
+          cache-dependency-path: typescript/pnpm-lock.yaml
+          node-version: 22.23.2
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install the tools mise.toml pins
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+
+      - name: Install the programs the tests run
+        run: |
+          brew install fish
+          # The single quotes keep the PowerShell variable from the shell.
+          # shellcheck disable=SC2016
+          pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+
+      # The test workers run on Bun, and so do the children a process test starts under
+      # LOOM_TEST_RUNTIME. The script runs vp's own file, because `bun --bun vp` would also make
+      # `node` on PATH start Bun, and a test that starts `node` by name needs Node.
+      - name: Build, check types, and run the tests under Bun
+        run: pnpm verify:bun
+
+      - name: Run the packed consumer
+        run: pnpm check:packed
