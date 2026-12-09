@@ -5,6 +5,8 @@
  */
 import { escapeControlCharacters } from '@loomcli/core';
 
+import { releaseTag } from '../../helpers/release-tag.js';
+
 const escaped = escapeControlCharacters;
 
 // Repository reads.
@@ -30,7 +32,7 @@ function releaseWithoutEntries(version: string): string {
 }
 
 function tagExists(version: string): string {
-  return `Tag v${escaped(version)} already exists, so cut a version no tag names with loom release cut --target <version>.`;
+  return `Tag ${escaped(releaseTag(version))} already exists, so cut a version no tag names with loom release cut --target <version>.`;
 }
 
 // Lockfiles.

@@ -49,7 +49,7 @@ test('pinning points every docs link at the version tag and leaves every other b
   expect(pinLinks(readme, '0.19.0')).toBe(
     readme.replaceAll(
       'https://github.com/dbtlr/loomcli/blob/main/',
-      'https://github.com/dbtlr/loomcli/blob/v0.19.0/',
+      'https://github.com/dbtlr/loomcli/blob/typescript/v0.19.0/',
     ),
   );
 });
@@ -57,8 +57,8 @@ test('pinning points every docs link at the version tag and leaves every other b
 test('a pinned link names the tag, and no link names main', () => {
   const pinned = pinLinks(readme, '1.2.0-next.3');
   expect(repositoryLinks(pinned)).toEqual([
-    'https://github.com/dbtlr/loomcli/blob/v1.2.0-next.3/docs/core/README.md',
-    'https://github.com/dbtlr/loomcli/blob/v1.2.0-next.3/docs/plugins/help.md#pager',
+    'https://github.com/dbtlr/loomcli/blob/typescript/v1.2.0-next.3/docs/core/README.md',
+    'https://github.com/dbtlr/loomcli/blob/typescript/v1.2.0-next.3/docs/plugins/help.md#pager',
   ]);
 });
 

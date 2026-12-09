@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 
 import { childEnvironment } from '../../../scripts/test-process.js';
+import { releaseTag } from '../src/helpers/release-tag.js';
 import { temporaryRoot } from './fixture.js';
 
 const writeSchema = z.object({
@@ -105,7 +106,7 @@ export function stopServices() {
 // The server stays responsive while a toolchain run synchronously starts real git or pnpm.
 export async function startServices(state: ServicesState) {
   const configPath = join(temporaryRoot('loom-services-'), 'services.json');
-  writeFileSync(configPath, JSON.stringify(state));
+  writeFileSync(configPath, JSON.stringify({ ...state, tagName: releaseTag(state.version) }));
   const child = spawn(
     process.execPath,
     [fileURLToPath(new URL('fake-services.mjs', import.meta.url)), configPath],

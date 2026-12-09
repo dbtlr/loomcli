@@ -34,6 +34,7 @@ import { locateRelease } from './markdown.js';
 import { materialBaseline } from './material.js';
 import { readProvenance, readPublished, tarballName } from './registry.js';
 import type { RegistryTarget } from './registry.js';
+import { releaseTag } from './release-tag.js';
 import {
   currentVersion,
   gitLine,
@@ -247,7 +248,7 @@ export async function planRelease(request: PlanRequest): Promise<ReleasePlan> {
   for (const other of others) {
     libraries.push(await describeLibrary(registry, other, version));
   }
-  const tag = `v${version}`;
+  const tag = releaseTag(version);
   const target = {
     api: request.githubApi,
     policy: request.policy,
@@ -298,7 +299,7 @@ export async function planRelease(request: PlanRequest): Promise<ReleasePlan> {
 }
 
 export function renderPlan(plan: ReleasePlan) {
-  const tag = `v${plan.version}`;
+  const tag = releaseTag(plan.version);
   if (plan.version === unreleasedVersion) {
     return `${unreleasedPlan(plan.version, plan.head)}\n`;
   }

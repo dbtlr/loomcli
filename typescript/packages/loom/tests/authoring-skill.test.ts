@@ -5,7 +5,7 @@
  *
  * - It lists every file under the skill folder, `SKILL.md` and each reference, read from the folder
  *   beside the module.
- * - A link to a file outside the skill folder renders as `https://github.com/dbtlr/loomcli/blob/v<version>/<path>`
+ * - A link to a file outside the skill folder renders as `https://github.com/dbtlr/loomcli/blob/typescript/v<version>/<path>`
  *   with its `#fragment`, for an inline link, an image, and a reference definition. A link between the
  *   skill's own files, an absolute URL, an anchor, a link in fenced code, an inline code span, or
  *   the frontmatter stays as written.
@@ -30,7 +30,7 @@ import {
 import { readManaged, renderManaged } from '../src/helpers/managed.js';
 import { extractLinks } from '../src/helpers/markdown-links.js';
 
-const tag = `${repositoryUrl}/blob/v0.19.0`;
+const tag = `${repositoryUrl}/blob/typescript/v0.19.0`;
 
 test('the repository the links name is the one package.json names', () => {
   const manifest: unknown = JSON.parse(

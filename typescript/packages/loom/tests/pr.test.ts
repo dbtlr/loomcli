@@ -50,7 +50,7 @@ function repository(version = '0.4.7', { skill = nextPatch(version), tag = true 
       'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
     },
     prefix: 'loom-pr-',
-    tag: tag && version !== '0.0.0' ? `v${version}` : undefined,
+    tag: tag && version !== '0.0.0' ? `typescript/v${version}` : undefined,
   });
 }
 
@@ -84,7 +84,7 @@ async function releaseCheck(root: string, base: string, version: string) {
       '--base',
       base,
       '--title',
-      `chore(release): Release v${version} - Improve output`,
+      `chore(release): Release typescript/v${version} - Improve output`,
     ],
     { cwd: root },
   );

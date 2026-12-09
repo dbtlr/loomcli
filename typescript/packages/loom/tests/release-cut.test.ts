@@ -59,7 +59,7 @@ function repository(version = '0.0.0', { tag = true } = {}) {
       'pnpm-workspace.yaml': 'packages:\n  - packages/*\n  - examples/*\n',
     },
     prefix: 'loom-changelog-',
-    tag: tag && version !== '0.0.0' ? `v${version}` : undefined,
+    tag: tag && version !== '0.0.0' ? `typescript/v${version}` : undefined,
   }).root;
 }
 
@@ -88,7 +88,7 @@ test('a dry run derives the first version from manifests and preserves fragment 
   const root = repository();
   put(root, '.changes/add.md', '- Add **typed** input.\n\n  - Preserve nested detail.\n');
   commit(root);
-  git(root, ['tag', 'v0.99.0']);
+  git(root, ['tag', 'typescript/v0.99.0']);
   const before = git(root, ['status', '--porcelain']);
   await expect(dryRun(root, '--date', '2026-09-07')).resolves.toEqual({
     status: 0,
@@ -108,7 +108,7 @@ test.each([
   const root = repository(current);
   put(root, `.changes/${name}`, body);
   commit(root);
-  git(root, ['tag', 'v0.90.0']);
+  git(root, ['tag', 'typescript/v0.90.0']);
   const result = await dryRun(root, '--date', '2026-09-07');
   expect(result.status).toBe(0);
   expect(result.stdout).toContain(`## v${expected} - 2026-09-07`);
@@ -229,13 +229,13 @@ test('an explicit target retains the clean-checkout and existing-tag safeguards'
   put(root, '.changes/feature.input.md', '- Add input.\n');
   commit(root);
   put(root, 'local.md', 'Local work.\n');
-  const runResult = await cut(root, '--target', '0.13.0');
+  const runResult = await cut(root, '--target', '0.21.0');
   expect(runResult.stderr).toContain('clean checkout');
   rmSync(join(root, 'local.md'));
-  git(root, ['tag', 'v0.13.0']);
-  const runResult2 = await cut(root, '--target', '0.13.0');
+  git(root, ['tag', 'typescript/v0.21.0']);
+  const runResult2 = await cut(root, '--target', '0.21.0');
   expect(runResult2.stderr).toBe(
-    'Tag v0.13.0 already exists, so cut a version no tag names with loom release cut --target <version>.\n',
+    'Tag typescript/v0.21.0 already exists, so cut a version no tag names with loom release cut --target <version>.\n',
   );
   expect(git(root, ['status', '--porcelain'])).toBe('');
 });
@@ -335,7 +335,7 @@ test('a version tag on an unrelated commit does not move the baseline', async ()
   const root = repository('0.7.0', { tag: false });
   const unrelated = git(root, ['rev-parse', 'HEAD']);
   setVersion(root, '0.8.0', { other: { name: 'other' } });
-  git(root, ['tag', 'v0.8.0', unrelated]);
+  git(root, ['tag', 'typescript/v0.8.0', unrelated]);
   put(root, 'packages/core/source.ts', 'export {};\n');
   put(root, '.changes/fix.md', '- Fix output.\n');
   commit(root);

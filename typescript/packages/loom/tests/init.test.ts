@@ -1212,7 +1212,7 @@ test('a new application gets SKILL.md and all six references, each with its head
     );
   }
   const text = authoringPaths.map((path) => read(directory, path)).join('\n');
-  expect(text).toContain(`https://github.com/dbtlr/loomcli/blob/v${version}/docs/`);
+  expect(text).toContain(`https://github.com/dbtlr/loomcli/blob/typescript/v${version}/docs/`);
   expect(text).not.toMatch(/\]\((?:\.\.\/)+docs\//u);
 });
 

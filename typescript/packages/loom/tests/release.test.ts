@@ -226,11 +226,11 @@ test('an explicit feature-only cut passes admission and plans and records its se
   put(
     root,
     'packages/loom/skills/loom/SKILL.md',
-    "---\nname: loom\ndescription: The authoring skill.\nmetadata:\n  version: '0.13.0'\n---\n\n# Author\n",
+    "---\nname: loom\ndescription: The authoring skill.\nmetadata:\n  version: '0.21.0'\n---\n\n# Author\n",
   );
   const base = commit(root);
   await expect(
-    run(['release', 'cut', '--target', '0.13.0', '--date', '2026-10-15'], { cwd: root }),
+    run(['release', 'cut', '--target', '0.21.0', '--date', '2026-10-15'], { cwd: root }),
   ).resolves.toMatchObject({ status: 0, stderr: '' });
   const cut = commit(root);
   await expect(
@@ -241,35 +241,35 @@ test('an explicit feature-only cut passes admission and plans and records its se
         '--base',
         base,
         '--title',
-        'chore(release): Release v0.13.0 - Add typed input',
+        'chore(release): Release typescript/v0.21.0 - Add typed input',
       ],
       { cwd: root },
     ),
   ).resolves.toMatchObject({ status: 0, stderr: '' });
-  const absent = await startServices({ packages: {}, repository: owner, version: '0.13.0' });
+  const absent = await startServices({ packages: {}, repository: owner, version: '0.21.0' });
   await expect(plan(root, absent)).resolves.toMatchObject({ status: 0, stderr: '' });
   expect(planned(root)).toMatchObject({
     cutCommit: cut,
     head: cut,
     publish: true,
     record: true,
-    version: '0.13.0',
+    version: '0.21.0',
   });
   const published = await startServices({
     packages: {
       [library]: { provenanceCommit: cut, published: true, tarball: 'typed input bytes' },
     },
     repository: owner,
-    version: '0.13.0',
+    version: '0.21.0',
   });
   await expect(plan(root, published)).resolves.toMatchObject({ status: 0, stderr: '' });
-  expect(planned(root)).toMatchObject({ provenanceCommit: cut, publish: false, version: '0.13.0' });
+  expect(planned(root)).toMatchObject({ provenanceCommit: cut, publish: false, version: '0.21.0' });
   await expect(record(root, published)).resolves.toMatchObject({ status: 0, stderr: '' });
   await expect(published.writes()).resolves.toMatchObject([
-    { body: { object: cut, tag: 'v0.13.0' }, method: 'POST' },
-    { body: { ref: 'refs/tags/v0.13.0' }, method: 'POST' },
-    { body: { name: 'v0.13.0', tag_name: 'v0.13.0' }, method: 'POST' },
-    { name: 'sample-core-0.13.0.tgz', size: 17 },
+    { body: { object: cut, tag: 'typescript/v0.21.0' }, method: 'POST' },
+    { body: { ref: 'refs/tags/typescript/v0.21.0' }, method: 'POST' },
+    { body: { name: 'typescript/v0.21.0', tag_name: 'typescript/v0.21.0' }, method: 'POST' },
+    { name: 'sample-core-0.21.0.tgz', size: 17 },
   ]);
 });
 
@@ -591,16 +591,30 @@ test('an absent tag and Release are created at the provenance commit with the no
   await expect(record(root, endpoints)).resolves.toMatchObject({ status: 0, stderr: '' });
   await expect(endpoints.writes()).resolves.toMatchObject([
     {
-      body: { message: 'v0.2.0', object: published, tag: 'v0.2.0', type: 'commit' },
+      body: {
+        message: 'v0.2.0',
+        object: published,
+        tag: 'v0.2.0',
+        type: 'commit',
+      },
       method: 'POST',
     },
     { body: { ref: 'refs/tags/v0.2.0', sha: `tagobject-${published}` }, method: 'POST' },
     {
-      body: { body: notes, draft: false, name: 'v0.2.0', prerelease: false, tag_name: 'v0.2.0' },
+      body: {
+        body: notes,
+        draft: false,
+        name: 'v0.2.0',
+        prerelease: false,
+        tag_name: 'v0.2.0',
+      },
       method: 'POST',
     },
     { contentType: 'application/gzip', name: asset, size: tarball.length },
   ]);
+  // A version through 0.20.0 keeps the bare tag of its historical release and never gains a typescript/v one.
+  const writes = JSON.stringify(await endpoints.writes());
+  expect(writes).not.toContain('typescript/v');
 });
 
 test('a head past the published commit tags the commit the run published from', async () => {

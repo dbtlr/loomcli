@@ -6,6 +6,7 @@ import type { ActionHandler } from '@loomcli/core';
 import { insertSection, readNarrative, releaseDate } from '../../helpers/changelog.js';
 import { withVersion } from '../../helpers/manifest.js';
 import { prepareLockfile } from '../../helpers/release-files.js';
+import { releaseTag } from '../../helpers/release-tag.js';
 import { prepareRelease, requireReleaseNotes } from '../../helpers/release.js';
 import type { Release } from '../../helpers/release.js';
 import { report } from '../../helpers/report.js';
@@ -44,7 +45,7 @@ async function installRelease(checkout: Checkout, release: Release) {
   if (await gitLine(checkout, ['status', '--porcelain', '--untracked-files=all'])) {
     throw new Error(cleanCheckoutRequired);
   }
-  if (await gitLine(checkout, ['tag', '--list', `v${release.version}`])) {
+  if (await gitLine(checkout, ['tag', '--list', releaseTag(release.version)])) {
     throw new Error(tagExists(release.version));
   }
   const original = new Map<string, string | undefined>();
