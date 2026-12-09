@@ -207,10 +207,10 @@ export async function initRust(run: RustRun, target: RustTarget, only: readonly 
     writeManaged(run, clippyPath, clippyConfig, { syntax: 'toml' });
   }
   if (selected('changes')) {
-    writeManaged(run, target.layout.guide, fragmentGuide(target.layout));
+    writeManaged(run, target.layout.guide, fragmentGuide(target.layout, 'rust'));
   }
   if (selected('skill')) {
-    writeManaged(run, skillPath, changelogSkill(target.layout));
+    writeManaged(run, skillPath, changelogSkill(target.layout, 'rust'));
   }
   if (selected('install')) {
     writeInstaller(run, target);

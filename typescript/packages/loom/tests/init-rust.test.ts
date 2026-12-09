@@ -182,10 +182,26 @@ test('in an empty directory --language rust scaffolds a new Rust application and
   expect(read(directory, 'src/main.rs')).toBe(rustEntry('notes'));
   expect(read(directory, testPath)).toBe(rustAssemblyTest('notes'));
   expect(read(directory, 'clippy.toml')).toBe(renderManaged(clippyConfig, 'toml'));
-  expect(read(directory, guidePath)).toBe(renderManaged(fragmentGuide(conventionalFiles)));
-  expect(read(directory, skillPath)).toBe(renderManaged(changelogSkill(conventionalFiles)));
+  expect(read(directory, guidePath)).toBe(renderManaged(fragmentGuide(conventionalFiles, 'rust')));
+  expect(read(directory, skillPath)).toBe(renderManaged(changelogSkill(conventionalFiles, 'rust')));
   for (const absent of ['package.json', 'loom.config.json', '.agents/skills/loom', 'install.sh']) {
     expect(existsSync(join(directory, absent))).toBe(false);
+  }
+});
+
+test('the changelog skill and fragment guide name cargo and Cargo.toml in a Rust package, not the TypeScript tools', async () => {
+  const directory = emptyDirectory();
+  await runLoom(directory, ['init', '--language', 'rust']);
+  const skill = read(directory, skillPath);
+  const guide = read(directory, guidePath);
+  expect(skill).toContain('Run `loom` from the package directory, such as `loom changelog check`');
+  expect(skill).toContain('Run `cargo check`, because the cut refreshes no `Cargo.lock`.');
+  expect(skill).toContain(
+    "Commit `CHANGELOG.md`, `Cargo.toml`, or the workspace root's `Cargo.toml`",
+  );
+  expect(guide).toContain('sets the version in `Cargo.toml`');
+  for (const text of [skill, guide]) {
+    expect(text).not.toMatch(/package\.json|pnpm|npx|tsc/u);
   }
 });
 
