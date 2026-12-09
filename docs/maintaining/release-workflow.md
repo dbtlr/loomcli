@@ -29,7 +29,7 @@ Each job holds one permission, and the two writing jobs run under the `release` 
 | `binaries` | The plan asks to record | `contents: read`  | None        |
 | `record`  | The plan asks to record  | `contents: write` | `release`   |
 
-`plan` checks out `main` with full history, installs the release tool, and runs `loom release plan` from `typescript/`. Until the pin is restored, it builds and packs the release tool from the checkout instead, as [Until the next release](#until-the-next-release) describes. It reports `version`, `publish`, `record`, `provenanceCommit`, and `libraries` as job outputs. `libraries` is a compact JSON array of the participating directories. No job uploads the plan, because the `record` job derives it again from the same checkout.
+`plan` checks out `main` with full history, installs the release tool, and runs `loom release plan` from `typescript/`. Until the pin is restored, it builds and packs the release tool from the checkout instead, as [Until the next release](#until-the-next-release) describes. It reports `version`, `publish`, `record`, `provenanceCommit`, `binaries`, and `libraries` as job outputs. `binaries` is whether the plan asks to record a version above 0.20.0, the condition the `binaries` job runs on. `libraries` is a compact JSON array of the participating directories. No job uploads the plan, because the `record` job derives it again from the same checkout.
 
 `build` checks out the commit the run attests, installs with a frozen lockfile, builds, and runs `pnpm check:packed`. It then packs each directory in `libraries` with `pnpm --dir <directory> pack`, so a private or non-participating package is never packed. It uploads the tarballs as the `release-tarballs` artifact.
 
