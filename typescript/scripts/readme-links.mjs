@@ -9,7 +9,7 @@ import { extractLinks, proseLines } from '../packages/loom/src/helpers/markdown-
  * Points a published package's README at the docs of its own version. npm shows the README a
  * version was published with, so a link to `main` would describe later behavior and break when a
  * docs page moves. Each published package runs `pin` as its prepack script and `unpin` as its
- * postpack script, so the tarball's README links to `blob/v<version>/` while the source README keeps
+ * postpack script, so the tarball's README links to `blob/typescript/v<version>/` while the source README keeps
  * `blob/main/`, which reads correctly on GitHub between releases. Both run in the package's
  * directory, as pnpm runs a lifecycle script, and read the version from its `package.json`.
  */
@@ -19,7 +19,7 @@ const sourceRef = `${repository}blob/main/`;
 
 /** The prefix of a link to a file at the given version's release tag. */
 function taggedRef(version) {
-  return `${repository}blob/v${version}/`;
+  return `${repository}blob/typescript/v${version}/`;
 }
 
 /** The README text with every link to a file on `main` pointed at the version's tag instead. */

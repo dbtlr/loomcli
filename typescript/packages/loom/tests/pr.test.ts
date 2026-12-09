@@ -50,7 +50,7 @@ function repository(version = '0.4.7', { skill = nextPatch(version), tag = true 
       'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
     },
     prefix: 'loom-pr-',
-    tag: tag && version !== '0.0.0' ? `v${version}` : undefined,
+    tag: tag && version !== '0.0.0' ? `typescript/v${version}` : undefined,
   });
 }
 
@@ -84,7 +84,7 @@ async function releaseCheck(root: string, base: string, version: string) {
       '--base',
       base,
       '--title',
-      `chore(release): Release v${version} - Improve output`,
+      `chore(release): Release typescript/v${version} - Improve output`,
     ],
     { cwd: root },
   );
@@ -649,9 +649,9 @@ test('the initial empty cut and a narrative round-trip through the compiler', as
   commit(root);
   const runResult2 = await releaseCheck(root, base, '0.1.0');
   expect(runResult2.status).toBe(0);
-  git(root, ['tag', 'v0.1.0']);
+  git(root, ['tag', 'typescript/v0.1.0']);
   const runResult3 = await releaseCheck(root, base, '0.1.0');
-  expect(runResult3.stderr).toContain('Tag v0.1.0 already exists');
+  expect(runResult3.stderr).toContain('Tag typescript/v0.1.0 already exists');
 });
 
 test('an initial cut whose section lost its narrative carries no notes and fails', async () => {

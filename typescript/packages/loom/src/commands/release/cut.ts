@@ -44,7 +44,7 @@ async function installRelease(checkout: Checkout, release: Release) {
   if (await gitLine(checkout, ['status', '--porcelain', '--untracked-files=all'])) {
     throw new Error(cleanCheckoutRequired);
   }
-  if (await gitLine(checkout, ['tag', '--list', `v${release.version}`])) {
+  if (await gitLine(checkout, ['tag', '--list', `typescript/v${release.version}`])) {
     throw new Error(tagExists(release.version));
   }
   const original = new Map<string, string | undefined>();

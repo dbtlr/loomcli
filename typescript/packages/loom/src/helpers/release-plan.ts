@@ -247,7 +247,7 @@ export async function planRelease(request: PlanRequest): Promise<ReleasePlan> {
   for (const other of others) {
     libraries.push(await describeLibrary(registry, other, version));
   }
-  const tag = `v${version}`;
+  const tag = `typescript/v${version}`;
   const target = {
     api: request.githubApi,
     policy: request.policy,
@@ -298,7 +298,7 @@ export async function planRelease(request: PlanRequest): Promise<ReleasePlan> {
 }
 
 export function renderPlan(plan: ReleasePlan) {
-  const tag = `v${plan.version}`;
+  const tag = `typescript/v${plan.version}`;
   if (plan.version === unreleasedVersion) {
     return `${unreleasedPlan(plan.version, plan.head)}\n`;
   }

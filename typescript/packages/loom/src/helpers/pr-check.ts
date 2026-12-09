@@ -54,7 +54,7 @@ export async function checkPullRequest(
   ]);
   if (options.title.startsWith('chore(release)')) {
     const version =
-      /^chore\(release\): Release v(?<version>0\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)) - (?:\S[^\r\n]*)$/u.exec(
+      /^chore\(release\): Release typescript\/v(?<version>0\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)) - (?:\S[^\r\n]*)$/u.exec(
         options.title,
       )?.groups?.version;
     if (version === undefined) {

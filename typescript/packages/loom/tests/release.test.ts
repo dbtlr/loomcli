@@ -194,7 +194,7 @@ test('a tag reference whose tag object the API does not carry fails', async () =
   });
   const result = await plan(root, endpoints);
   expect(result.status).toBe(1);
-  expect(result.stderr).toContain(`Tag v0.2.0 names tag object tagobject-${cut}`);
+  expect(result.stderr).toContain(`Tag typescript/v0.2.0 names tag object tagobject-${cut}`);
   expect(result.stderr).toContain('which the API does not return');
 });
 
@@ -241,7 +241,7 @@ test('an explicit feature-only cut passes admission and plans and records its se
         '--base',
         base,
         '--title',
-        'chore(release): Release v0.13.0 - Add typed input',
+        'chore(release): Release typescript/v0.13.0 - Add typed input',
       ],
       { cwd: root },
     ),
@@ -266,9 +266,9 @@ test('an explicit feature-only cut passes admission and plans and records its se
   expect(planned(root)).toMatchObject({ provenanceCommit: cut, publish: false, version: '0.13.0' });
   await expect(record(root, published)).resolves.toMatchObject({ status: 0, stderr: '' });
   await expect(published.writes()).resolves.toMatchObject([
-    { body: { object: cut, tag: 'v0.13.0' }, method: 'POST' },
-    { body: { ref: 'refs/tags/v0.13.0' }, method: 'POST' },
-    { body: { name: 'v0.13.0', tag_name: 'v0.13.0' }, method: 'POST' },
+    { body: { object: cut, tag: 'typescript/v0.13.0' }, method: 'POST' },
+    { body: { ref: 'refs/tags/typescript/v0.13.0' }, method: 'POST' },
+    { body: { name: 'typescript/v0.13.0', tag_name: 'typescript/v0.13.0' }, method: 'POST' },
     { name: 'sample-core-0.13.0.tgz', size: 17 },
   ]);
 });
@@ -591,12 +591,23 @@ test('an absent tag and Release are created at the provenance commit with the no
   await expect(record(root, endpoints)).resolves.toMatchObject({ status: 0, stderr: '' });
   await expect(endpoints.writes()).resolves.toMatchObject([
     {
-      body: { message: 'v0.2.0', object: published, tag: 'v0.2.0', type: 'commit' },
+      body: {
+        message: 'typescript/v0.2.0',
+        object: published,
+        tag: 'typescript/v0.2.0',
+        type: 'commit',
+      },
       method: 'POST',
     },
-    { body: { ref: 'refs/tags/v0.2.0', sha: `tagobject-${published}` }, method: 'POST' },
+    { body: { ref: 'refs/tags/typescript/v0.2.0', sha: `tagobject-${published}` }, method: 'POST' },
     {
-      body: { body: notes, draft: false, name: 'v0.2.0', prerelease: false, tag_name: 'v0.2.0' },
+      body: {
+        body: notes,
+        draft: false,
+        name: 'typescript/v0.2.0',
+        prerelease: false,
+        tag_name: 'typescript/v0.2.0',
+      },
       method: 'POST',
     },
     { contentType: 'application/gzip', name: asset, size: tarball.length },

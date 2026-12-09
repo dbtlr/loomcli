@@ -23,7 +23,7 @@ Read the repository's [fragment guide](../../../typescript/.changes/README.md), 
 
 Confirm that the previous version, the one the manifests carry at the cut base, is in one of two states:
 
-- **Published.** It is tagged `v<version>` at the commit its registry provenance names, which is an ancestor of the cut base, and every participating package is published on npm at that version with `latest` pointing at it.
+- **Published.** It is tagged `typescript/v<version>` at the commit its registry provenance names, which is an ancestor of the cut base, and every participating package is published on npm at that version with `latest` pointing at it.
 - **Abandoned unpublished.** It never reached the registry, has no tag and no GitHub Release, and the maintainer confirms that it was abandoned, for example because its release run refused publication. Record the abandonment in the cut's narrative so the changelog says the version was never published.
 
 Any other state, such as a published version without its tag or Release, stops the cut for maintainer reconciliation: dispatch the release workflow on `main` first. The initial cut has no previous release; it starts from synchronized `0.0.0` manifests and uses `--initial`, defaulting to `0.1.0`.
@@ -84,7 +84,7 @@ IFS= read -r release_title < "$release_title_file"
 pnpm loom pr check --base "$base_sha" --head "$head_sha" --title "$release_title"
 ```
 
-Use the title form `chore(release): Release v<version> - <description>`. Keep prose out of shell source, including variable assignments. Run the repository verification commands against the prepared cut. Local verification does not publish anything.
+Use the title form `chore(release): Release typescript/v<version> - <description>`. Keep prose out of shell source, including variable assignments. Run the repository verification commands against the prepared cut. Local verification does not publish anything.
 
 ## Publish the PR for review
 
@@ -111,8 +111,8 @@ Report the PR URL, validated head, check state, and remaining blockers. Explicit
 The squash merge is the only publication step. Watch the `Release` workflow run for the merge commit on `main` until it completes, then confirm the three records it reconciles:
 
 - Every participating package is on npm at the new version with `latest` pointing at it, and its provenance names the commit the run published from. That is the merge commit, unless a dispatch recovered the release after later commits landed on `main`.
-- The annotated tag `v<version>` exists at the commit the run published from.
-- The GitHub Release `v<version>` exists on that tag with the changelog section as its notes and one registry tarball per package as its assets.
+- The annotated tag `typescript/v<version>` exists at the commit the run published from.
+- The GitHub Release `typescript/v<version>` exists on that tag with the changelog section as its notes and one registry tarball per package as its assets.
 
 The `plan` and `record` jobs run the published Loom CLI that `.github/release-tool` pins, not the CLI in the cut. When the cycle changed `loom release plan` or `loom release record`, this release still ran the pinned version. Once the release is confirmed, move the pin to the new version through an ordinary PR, as the [release workflow reference](../../../docs/maintaining/release-workflow.md#release-tool) describes; Dependabot also proposes it.
 

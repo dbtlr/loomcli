@@ -55,7 +55,7 @@ function renderedTarget(path: string, version: string, target: string): string {
   if (fromRepositoryRoot.startsWith('../') || resolved.startsWith(`${authoringSkillSource}/`)) {
     return target;
   }
-  return `${repositoryUrl}/blob/v${version}/${fromRepositoryRoot}${hash === -1 ? '' : clean.slice(hash)}`;
+  return `${repositoryUrl}/blob/typescript/v${version}/${fromRepositoryRoot}${hash === -1 ? '' : clean.slice(hash)}`;
 }
 
 /**

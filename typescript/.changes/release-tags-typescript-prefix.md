@@ -1,0 +1,2 @@
+- Change `loom release plan`, `loom release record`, `loom release cut`, and `loom pr check` to name this repository's TypeScript releases `typescript/v<version>`, in the annotated tag, the GitHub Release, and the release PR title `chore(release): Release typescript/v<version> - <description>`. Tags `v0.1.0` through `v0.20.0` stay in place.
+- Change the authoring skill's links to Loom's documentation to name the page at `blob/typescript/v<version>/`.

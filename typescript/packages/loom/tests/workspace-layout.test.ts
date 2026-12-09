@@ -100,11 +100,15 @@ function layoutRepository(workspace: string, extra: Record<string, string> = {})
   for (const [path, body] of Object.entries({ ...workspaceFiles, ...extra })) {
     files[workspace === '' ? path : `${workspace}/${path}`] = body;
   }
-  const { base, root: top } = repository({ files, prefix: 'loom-layout-', tag: 'v0.4.7' });
+  const { base, root: top } = repository({
+    files,
+    prefix: 'loom-layout-',
+    tag: 'typescript/v0.4.7',
+  });
   return { base, root: join(top, workspace), top };
 }
 
-const releaseTitle = 'chore(release): Release v0.4.8 - Fix output';
+const releaseTitle = 'chore(release): Release typescript/v0.4.8 - Fix output';
 
 const section =
   '## v0.4.8 - 2026-09-07\n\n### Fixes\n\n- Fix output.\n\nNo material changes: @sample/core.\n\n';
@@ -229,9 +233,9 @@ test.each(layouts)(
     expect(planned(top)).toMatchObject({ provenanceCommit: head, publish: false, record: true });
     await expect(record(root, top, published)).resolves.toMatchObject({ status: 0, stderr: '' });
     await expect(published.writes()).resolves.toMatchObject([
-      { body: { object: head, tag: 'v0.4.8' }, method: 'POST' },
-      { body: { ref: 'refs/tags/v0.4.8' }, method: 'POST' },
-      { body: { name: 'v0.4.8', tag_name: 'v0.4.8' }, method: 'POST' },
+      { body: { object: head, tag: 'typescript/v0.4.8' }, method: 'POST' },
+      { body: { ref: 'refs/tags/typescript/v0.4.8' }, method: 'POST' },
+      { body: { name: 'typescript/v0.4.8', tag_name: 'typescript/v0.4.8' }, method: 'POST' },
       { name: 'sample-core-0.4.8.tgz', size: 9 },
     ]);
   },
@@ -482,7 +486,7 @@ test('the first release after the workspace moved into typescript/ cuts, plans, 
   expect(cut).toEqual({ status: 0, stderr: '', stdout: fixes });
   const head = commit(top);
   await expect(
-    prCheck(root, base, 'chore(release): Release v0.4.9 - Change the value'),
+    prCheck(root, base, 'chore(release): Release typescript/v0.4.9 - Change the value'),
   ).resolves.toEqual({ status: 0, stderr: '', stdout: 'PR checks passed.\n' });
   const output = temporaryRoot('loom-layout-plan-');
   const absent = await startServices({ packages: {}, repository: owner, version: '0.4.9' });
@@ -512,9 +516,9 @@ test('the first release after the workspace moved into typescript/ cuts, plans, 
   expect(planned(output)).toMatchObject({ provenanceCommit: head, publish: false, record: true });
   await expect(record(root, output, published)).resolves.toMatchObject({ status: 0, stderr: '' });
   await expect(published.writes()).resolves.toMatchObject([
-    { body: { object: head, tag: 'v0.4.9' }, method: 'POST' },
-    { body: { ref: 'refs/tags/v0.4.9' }, method: 'POST' },
-    { body: { name: 'v0.4.9', tag_name: 'v0.4.9' }, method: 'POST' },
+    { body: { object: head, tag: 'typescript/v0.4.9' }, method: 'POST' },
+    { body: { ref: 'refs/tags/typescript/v0.4.9' }, method: 'POST' },
+    { body: { name: 'typescript/v0.4.9', tag_name: 'typescript/v0.4.9' }, method: 'POST' },
     { name: 'sample-core-0.4.9.tgz', size: 9 },
   ]);
 });
@@ -537,7 +541,9 @@ test('a release cut from typescript/ lists the fragments the move carried in the
   const cut = await run(['release', 'cut', '--date', '2026-09-14'], { cwd: root });
   expect(cut).toEqual({ status: 0, stderr: '', stdout: fixes });
   commit(top);
-  await expect(prCheck(root, base, 'chore(release): Release v0.4.9 - Zeta')).resolves.toEqual({
+  await expect(
+    prCheck(root, base, 'chore(release): Release typescript/v0.4.9 - Zeta'),
+  ).resolves.toEqual({
     status: 0,
     stderr: '',
     stdout: 'PR checks passed.\n',

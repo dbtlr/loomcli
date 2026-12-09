@@ -100,7 +100,7 @@ export interface RecordRequest {
 export async function recordRelease(request: RecordRequest): Promise<string> {
   const { plan, retry } = request;
   const version = plan.version;
-  const tag = `v${version}`;
+  const tag = `typescript/v${version}`;
   const target = {
     api: request.githubApi,
     policy: retry,

@@ -168,7 +168,7 @@ function releaseBody(host) {
   return {
     assets: releaseAssets(),
     id: state.release.id,
-    tag_name: `v${state.version}`,
+    tag_name: `typescript/v${state.version}`,
     upload_url: `http://${state.release.uploadHost ?? host}/github/uploads/repos/${state.repository}/releases/${state.release.id}/assets{?name,label}`,
   };
 }
@@ -176,7 +176,10 @@ function releaseBody(host) {
 function github(request, response, url, host, body) {
   const path = url.pathname.slice('/github'.length);
   const repository = `/repos/${state.repository}`;
-  if (request.method === 'GET' && path === `${repository}/git/ref/tags/v${state.version}`) {
+  if (
+    request.method === 'GET' &&
+    path === `${repository}/git/ref/tags/typescript/v${state.version}`
+  ) {
     if (!state.tag) {
       missing(response);
       return;
@@ -185,7 +188,7 @@ function github(request, response, url, host, body) {
       object: state.tag.annotated
         ? { sha: `tagobject-${state.tag.commit}`, type: 'tag' }
         : { sha: state.tag.commit, type: 'commit' },
-      ref: `refs/tags/v${state.version}`,
+      ref: `refs/tags/typescript/v${state.version}`,
     });
     return;
   }
@@ -198,7 +201,7 @@ function github(request, response, url, host, body) {
     send(response, 200, {
       object: { sha: sha.replace('tagobject-', ''), type: 'commit' },
       sha,
-      tag: `v${state.version}`,
+      tag: `typescript/v${state.version}`,
     });
     return;
   }
@@ -213,7 +216,10 @@ function github(request, response, url, host, body) {
     send(response, 201, { object: { sha: body.sha, type: 'tag' }, ref: body.ref });
     return;
   }
-  if (request.method === 'GET' && path === `${repository}/releases/tags/v${state.version}`) {
+  if (
+    request.method === 'GET' &&
+    path === `${repository}/releases/tags/typescript/v${state.version}`
+  ) {
     if (!state.release) {
       missing(response);
       return;

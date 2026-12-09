@@ -12,7 +12,7 @@ const escaped = escapeControlCharacters;
 const prShallow = 'PR checks require full Git history.';
 
 const expectedReleaseTitle =
-  'Expected release title: chore(release): Release v<version> - <description>';
+  'Expected release title: chore(release): Release typescript/v<version> - <description>';
 
 const releaseBranchBehind =
   'Release branch must include the current base commit. Update the release cut.';

@@ -155,7 +155,7 @@ export async function checkRelease(
     throw new Error(librariesOffTitle(version));
   }
   await checkSkillVersion(checkout, head, version);
-  if (await gitLine(checkout, ['tag', '--list', `v${version}`])) {
+  if (await gitLine(checkout, ['tag', '--list', `typescript/v${version}`])) {
     throw new Error(tagExists(version));
   }
   if (

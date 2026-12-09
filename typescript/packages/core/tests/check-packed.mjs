@@ -190,7 +190,7 @@ async function checkAuthoringSkill(directory, label) {
       readFile(join(directory, '.agents/skills/loom', file), 'utf8'),
     ),
   );
-  const links = `https://github.com/dbtlr/loomcli/blob/v${version}/`;
+  const links = `https://github.com/dbtlr/loomcli/blob/typescript/v${version}/`;
   assert.ok(
     written.some((text) => text.includes(`${links}docs/`)),
     `${label}: no documentation link names ${links}`,
@@ -354,8 +354,8 @@ try {
     assert.ok(links.length > 0, `The packed ${name} README holds no link into the repository.`);
     for (const link of links) {
       assert.ok(
-        link.startsWith(`https://github.com/dbtlr/loomcli/blob/v${version}/`),
-        `The packed ${name} README links to ${link}, not to the v${version} tag.`,
+        link.startsWith(`https://github.com/dbtlr/loomcli/blob/typescript/v${version}/`),
+        `The packed ${name} README links to ${link}, not to the typescript/v${version} tag.`,
       );
     }
     assert.equal(
