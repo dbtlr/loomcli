@@ -123,7 +123,7 @@ loom build --release --facts                              # prints the facts JSO
 
 In a Rust package, `loom build` builds the package's binary with cargo and bakes its [release facts](../core/release-facts.md) through the `LOOM_RELEASE` variable. Rust support is proposed in [ADR-0223](../decisions/0223-loom-serves-each-language-through-a-language-adapter.md) and ships with the Rust adapter.
 
-- **One target per call.** `loom build` runs `cargo build --release` for the package's binary, with `--target <triple>` passed to cargo. Several targets take several calls. Cross-compiling toolchains are the author's to install; `loom` adds none.
+- **One target per call.** `loom build` runs `cargo build --release` for the package's binary, with `--target <triple>` passed to cargo. Without `--target`, cargo builds for the host, and a release names the platform from the host triple that `rustc -vV` reports. Several targets take several calls. Cross-compiling toolchains are the author's to install; `loom` adds none.
 - **The output.** The built binary is copied to the file `--out` names, by default `<out>/<name>` with `<out>` from `paths.out`, `dist` by convention, and its line is written to `SHA256SUMS` in that file's directory, in the form [the release shape](install.md#the-release-shape) states.
 - **A release.** `--release` adds the release group and names the binary by its asset, `<name>-<platform>`, through the asset-name function the TypeScript adapter and the installer script use. These triples map to platforms, and a release build for any other triple fails before it builds:
 
