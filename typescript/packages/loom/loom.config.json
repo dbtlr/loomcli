@@ -1,0 +1,4 @@
+{
+  "paths": { "installer": "../../../install.sh" },
+  "tagPrefix": "typescript/"
+}

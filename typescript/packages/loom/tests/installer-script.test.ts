@@ -147,6 +147,16 @@ test('a tag prefix leaves an install that names no version on the latest release
   expect(result.stderr).toContain(`from the latest release of ${repo}.`);
 });
 
+test("the repository's root install.sh is the script loom init renders for @loomcli/loom", () => {
+  // The package's loom.config.json sets tagPrefix and puts paths.installer at the root.
+  // After a change to the script, run loom init --only install in packages/loom.
+  const root = new URL('../../../../install.sh', import.meta.url);
+  const rendered = renderManaged(
+    installerScript('loom', 'dbtlr/loomcli', { tagPrefix: 'typescript/' }),
+  );
+  expect(readFileSync(root, 'utf8')).toBe(rendered);
+});
+
 test('with no release name install.sh matches the script from before the name key, byte for byte', () => {
   const golden = new URL('fixtures/installer-script/without-release-name.sh', import.meta.url);
   expect(Buffer.from(renderManaged(installerScript(app, repo)))).toEqual(readFileSync(golden));
