@@ -233,9 +233,9 @@ test.each(layouts)(
     expect(planned(top)).toMatchObject({ provenanceCommit: head, publish: false, record: true });
     await expect(record(root, top, published)).resolves.toMatchObject({ status: 0, stderr: '' });
     await expect(published.writes()).resolves.toMatchObject([
-      { body: { object: head, tag: 'typescript/v0.4.8' }, method: 'POST' },
-      { body: { ref: 'refs/tags/typescript/v0.4.8' }, method: 'POST' },
-      { body: { name: 'typescript/v0.4.8', tag_name: 'typescript/v0.4.8' }, method: 'POST' },
+      { body: { object: head, tag: 'v0.4.8' }, method: 'POST' },
+      { body: { ref: 'refs/tags/v0.4.8' }, method: 'POST' },
+      { body: { name: 'v0.4.8', tag_name: 'v0.4.8' }, method: 'POST' },
       { name: 'sample-core-0.4.8.tgz', size: 9 },
     ]);
   },
@@ -516,9 +516,9 @@ test('the first release after the workspace moved into typescript/ cuts, plans, 
   expect(planned(output)).toMatchObject({ provenanceCommit: head, publish: false, record: true });
   await expect(record(root, output, published)).resolves.toMatchObject({ status: 0, stderr: '' });
   await expect(published.writes()).resolves.toMatchObject([
-    { body: { object: head, tag: 'typescript/v0.4.9' }, method: 'POST' },
-    { body: { ref: 'refs/tags/typescript/v0.4.9' }, method: 'POST' },
-    { body: { name: 'typescript/v0.4.9', tag_name: 'typescript/v0.4.9' }, method: 'POST' },
+    { body: { object: head, tag: 'v0.4.9' }, method: 'POST' },
+    { body: { ref: 'refs/tags/v0.4.9' }, method: 'POST' },
+    { body: { name: 'v0.4.9', tag_name: 'v0.4.9' }, method: 'POST' },
     { name: 'sample-core-0.4.9.tgz', size: 9 },
   ]);
 });

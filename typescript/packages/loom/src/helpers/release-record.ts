@@ -34,6 +34,7 @@ import { readBytes, until } from './http.js';
 import type { RetryPolicy } from './http.js';
 import { readProvenance, readPublished, tarballName, verifyIntegrity } from './registry.js';
 import type { ReleasePlan } from './release-plan.js';
+import { releaseTag } from './release-tag.js';
 import { git, gitLine } from './repository.js';
 import type { Checkout } from './repository.js';
 
@@ -100,7 +101,7 @@ export interface RecordRequest {
 export async function recordRelease(request: RecordRequest): Promise<string> {
   const { plan, retry } = request;
   const version = plan.version;
-  const tag = `typescript/v${version}`;
+  const tag = releaseTag(version);
   const target = {
     api: request.githubApi,
     policy: retry,

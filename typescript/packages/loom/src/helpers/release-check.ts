@@ -28,6 +28,7 @@ import { requireSafeCharacters } from './fragments.js';
 import { frontmatter } from './managed.js';
 import { checkDecisions } from './release-decisions.js';
 import { prepareLockfile } from './release-files.js';
+import { releaseTag } from './release-tag.js';
 import { prepareRelease, requireReleaseNotes } from './release.js';
 import {
   currentVersion,
@@ -155,7 +156,7 @@ export async function checkRelease(
     throw new Error(librariesOffTitle(version));
   }
   await checkSkillVersion(checkout, head, version);
-  if (await gitLine(checkout, ['tag', '--list', `typescript/v${version}`])) {
+  if (await gitLine(checkout, ['tag', '--list', releaseTag(version)])) {
     throw new Error(tagExists(version));
   }
   if (

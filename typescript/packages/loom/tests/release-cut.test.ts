@@ -229,13 +229,13 @@ test('an explicit target retains the clean-checkout and existing-tag safeguards'
   put(root, '.changes/feature.input.md', '- Add input.\n');
   commit(root);
   put(root, 'local.md', 'Local work.\n');
-  const runResult = await cut(root, '--target', '0.13.0');
+  const runResult = await cut(root, '--target', '0.21.0');
   expect(runResult.stderr).toContain('clean checkout');
   rmSync(join(root, 'local.md'));
-  git(root, ['tag', 'typescript/v0.13.0']);
-  const runResult2 = await cut(root, '--target', '0.13.0');
+  git(root, ['tag', 'typescript/v0.21.0']);
+  const runResult2 = await cut(root, '--target', '0.21.0');
   expect(runResult2.stderr).toBe(
-    'Tag typescript/v0.13.0 already exists, so cut a version no tag names with loom release cut --target <version>.\n',
+    'Tag typescript/v0.21.0 already exists, so cut a version no tag names with loom release cut --target <version>.\n',
   );
   expect(git(root, ['status', '--porcelain'])).toBe('');
 });
@@ -562,10 +562,10 @@ test('the cut refuses dirty inputs and existing tags without edits', async () =>
   const runResult = await cut(root);
   expect(runResult.stderr).toContain('clean checkout');
   rmSync(join(root, 'local.txt'));
-  git(root, ['tag', 'typescript/v0.1.0']);
+  git(root, ['tag', 'v0.1.0']);
   const runResult2 = await cut(root);
   expect(runResult2.stderr).toBe(
-    'Tag typescript/v0.1.0 already exists, so cut a version no tag names with loom release cut --target <version>.\n',
+    'Tag v0.1.0 already exists, so cut a version no tag names with loom release cut --target <version>.\n',
   );
   expect(git(root, ['status', '--porcelain'])).toBe('');
 });

@@ -649,9 +649,9 @@ test('the initial empty cut and a narrative round-trip through the compiler', as
   commit(root);
   const runResult2 = await releaseCheck(root, base, '0.1.0');
   expect(runResult2.status).toBe(0);
-  git(root, ['tag', 'typescript/v0.1.0']);
+  git(root, ['tag', 'v0.1.0']);
   const runResult3 = await releaseCheck(root, base, '0.1.0');
-  expect(runResult3.stderr).toContain('Tag typescript/v0.1.0 already exists');
+  expect(runResult3.stderr).toContain('Tag v0.1.0 already exists');
 });
 
 test('an initial cut whose section lost its narrative carries no notes and fails', async () => {
