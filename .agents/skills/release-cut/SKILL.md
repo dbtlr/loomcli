@@ -23,7 +23,7 @@ Read the repository's [fragment guide](../../../typescript/.changes/README.md), 
 
 Confirm that the previous version, the one the manifests carry at the cut base, is in one of two states:
 
-- **Published.** It is tagged `typescript/v<version>` at the commit its registry provenance names, which is an ancestor of the cut base, and every participating package is published on npm at that version with `latest` pointing at it.
+- **Published.** It is tagged `typescript/v<version>`, or `v<version>` for 0.20.0 and every release before it, at the commit its registry provenance names, which is an ancestor of the cut base, and every participating package is published on npm at that version with `latest` pointing at it.
 - **Abandoned unpublished.** It never reached the registry, has no tag and no GitHub Release, and the maintainer confirms that it was abandoned, for example because its release run refused publication. Record the abandonment in the cut's narrative so the changelog says the version was never published.
 
 Any other state, such as a published version without its tag or Release, stops the cut for maintainer reconciliation: dispatch the release workflow on `main` first. The initial cut has no previous release; it starts from synchronized `0.0.0` manifests and uses `--initial`, defaulting to `0.1.0`.
