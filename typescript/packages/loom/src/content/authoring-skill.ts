@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { carriedFiles, insideCompiledBinary } from '../helpers/compiled.js';
 import { frontmatter } from '../helpers/managed.js';
 import { rewriteLinkTargets } from '../helpers/markdown-links.js';
 
@@ -16,6 +17,12 @@ const repositoryUrl = 'https://github.com/dbtlr/loomcli';
 
 /** A target that opens with a URL scheme (`https:`, `mailto:`), is protocol-relative, or is absolute. */
 const notRelative = /^(?:[a-z][a-z0-9+.-]*:|\/)/iu;
+
+/** One file of the authoring skill as the package ships it: its path below the folder and its text. */
+interface SkillSource {
+  readonly path: string;
+  readonly text: string;
+}
 
 /**
  * The skill folder `loom init` reads. A built `loom` runs from `dist`, with the folder beside it, and
@@ -36,6 +43,27 @@ function filesUnder(folder: string, prefix = ''): string[] {
         : [`${prefix}${entry.name}`],
     )
     .toSorted();
+}
+
+/** The authoring skill's files, read from the folder the running copy ships beside it. */
+function skillFolderFiles(): SkillSource[] {
+  const folder = skillFolder();
+  return filesUnder(folder).map((path) => ({
+    path,
+    text: readFileSync(join(folder, path), 'utf8'),
+  }));
+}
+
+/**
+ * The authoring skill's files the running `loom` ships: the ones a compiled binary carries, or the
+ * folder beside the bundle or the source. `address` is this module's own.
+ */
+async function shippedSkillFiles(address: string = import.meta.url): Promise<SkillSource[]> {
+  if (!insideCompiledBinary(address)) {
+    return skillFolderFiles();
+  }
+  const { skill } = await carriedFiles();
+  return skill;
 }
 
 /**
@@ -82,14 +110,26 @@ function managedContent(text: string): string {
 /**
  * The authoring skill `loom init` manages at `.agents/skills/loom/`, as each file's path below that
  * folder and its content without the header, with its repository links rendered at the tag of the
- * given version. The skill is Markdown written by hand and read from the package's `skills` folder.
+ * given version. The skill is Markdown written by hand, read from the package's `skills` folder
+ * unless the caller passes the files the running copy ships.
  */
-function authoringSkill(version: string): { content: string; path: string }[] {
-  const folder = skillFolder();
-  return filesUnder(folder).map((path) => {
-    const source = readFileSync(join(folder, path), 'utf8');
-    return { content: managedContent(renderSkillLinks(source, path, version)), path };
-  });
+function authoringSkill(
+  version: string,
+  files: readonly SkillSource[] = skillFolderFiles(),
+): { content: string; path: string }[] {
+  return files.map(({ path, text }) => ({
+    content: managedContent(renderSkillLinks(text, path, version)),
+    path,
+  }));
 }
 
-export { authoringSkill, authoringSkillSource, managedContent, renderSkillLinks, repositoryUrl };
+export {
+  authoringSkill,
+  authoringSkillSource,
+  managedContent,
+  renderSkillLinks,
+  repositoryUrl,
+  shippedSkillFiles,
+  skillFolderFiles,
+};
+export type { SkillSource };

@@ -5,7 +5,7 @@ import { UsageError } from '@loomcli/core';
 import type { ActionHandler } from '@loomcli/core';
 import { confirm, select } from '@loomcli/prompts';
 
-import { authoringSkill } from '../../content/authoring-skill.js';
+import { authoringSkill, shippedSkillFiles } from '../../content/authoring-skill.js';
 import { changelogSkill } from '../../content/changelog-skill.js';
 import { fragmentGuide } from '../../content/fragment-guide.js';
 import { installerScript } from '../../content/installer-script.js';
@@ -371,8 +371,8 @@ function sweepStaleSkillFiles(run: Run, rendered: ReadonlySet<string>) {
  * Keeps the authoring skill current, one managed file for each file the running loom ships under
  * `.agents/skills/loom/`, then sweeps the files it no longer renders.
  */
-function writeAuthoringSkill(run: Run) {
-  const files = authoringSkill(loomVersion).map(({ content, path }) => ({
+async function writeAuthoringSkill(run: Run) {
+  const files = authoringSkill(loomVersion, await shippedSkillFiles()).map(({ content, path }) => ({
     content,
     path: posix.join(authoringSkillFolder, path),
   }));
@@ -690,7 +690,7 @@ async function runInit(
   }
   if (selected('skill')) {
     writeManaged(context, skillPath, changelogSkill(layout));
-    writeAuthoringSkill(context);
+    await writeAuthoringSkill(context);
   }
   if (selected('install')) {
     writeInstaller(context, run.target);
