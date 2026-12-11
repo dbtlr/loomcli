@@ -382,7 +382,10 @@ test('the cut updates only release files, preserves workspace references, and re
   put(root, '.changes/add.md', '- Add input.\n');
   commit(root);
   const previewed = await dryRun(root, '--date', '2026-09-07');
-  const result = await cut(root, '--date', '2026-09-07');
+  const result = await run(['release', 'cut', '--date', '2026-09-07'], {
+    cwd: root,
+    pnpm: 'real',
+  });
   expect(result).toEqual({ status: 0, stderr: '', stdout: previewed.stdout });
   expect(readFileSync(join(root, 'packages/core/package.json'), 'utf8')).toContain(
     '"version": "0.1.0"',
@@ -412,7 +415,10 @@ test('the cut reads no key of the loom.config.json at the repository root, and k
   put(root, '.changes/add.md', '- Add input.\n');
   put(root, 'notes/other.md', '- Not read.\n');
   commit(root);
-  const result = await cut(root, '--date', '2026-09-07');
+  const result = await run(['release', 'cut', '--date', '2026-09-07'], {
+    cwd: root,
+    pnpm: 'real',
+  });
   expect(result.status).toBe(0);
   expect(result.stdout).toBe('## v0.1.0 - 2026-09-07\n\n### Fixes\n\n- Add input.\n\n');
   expect(readFileSync(join(root, 'CHANGELOG.md'), 'utf8')).toContain('## v0.1.0 - 2026-09-07');
@@ -485,7 +491,10 @@ test('the cut restores release files after a filesystem write fails', async () =
     }
     return original(path, ...args);
   });
-  const result = await cut(root, '--date', '2026-09-07');
+  const result = await run(['release', 'cut', '--date', '2026-09-07'], {
+    cwd: root,
+    pnpm: 'real',
+  });
   expect(result.status).toBe(1);
   expect(result.stderr).toContain('induced write failure');
   expect(git(root, ['status', '--porcelain'])).toBe('');
@@ -765,7 +774,10 @@ test('the cut renders a fragment that starts with a byte order mark as a list an
   const root = repository();
   put(root, '.changes/add.md', '﻿- Add input.\n');
   commit(root);
-  const result = await cut(root, '--date', '2026-09-07');
+  const result = await run(['release', 'cut', '--date', '2026-09-07'], {
+    cwd: root,
+    pnpm: 'real',
+  });
   expect(result).toEqual({
     status: 0,
     stderr: '',

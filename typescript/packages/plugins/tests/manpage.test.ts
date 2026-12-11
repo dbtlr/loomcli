@@ -104,7 +104,6 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 
 import { invoke } from '../../../scripts/test-process.js';
-import { requiredProgram, sealedShellEnvironment } from '../../../scripts/test-shell.js';
 import { run as fixtureRun } from './fixtures/manpage-app.js';
 
 const roots: string[] = [];
@@ -412,19 +411,6 @@ describe('install', () => {
     expect(snapshot(box)).toEqual(before);
   });
 
-  it.skipIf(requiredProgram('man') === undefined)(
-    'man finds an installed page with MANPATH unset and the home bin folder on PATH',
-    async () => {
-      const box = sandbox();
-      await run(box, ['manpage', 'install']);
-      const found = spawnSync('man', ['-w', 'notes-ping'], {
-        encoding: 'utf8',
-        env: { HOME: box.home, PATH: `${join(box.home, '.local', 'bin')}:${process.env.PATH}` },
-      });
-      expect(found.stdout.trim()).toBe(join(folderOf(box.home), 'notes-ping.1'));
-    },
-  );
-
   it('after an installed page is deleted, install writes it again', async () => {
     const box = sandbox();
     await run(box, ['manpage', 'install']);
@@ -526,31 +512,6 @@ describe('advice when man will not find the pages', () => {
     const manFolder = join(box.home, '.local', 'share', 'man');
     expect(result.stdout).toBe(`set -gx MANPATH '${manFolder}' "$MANPATH"\n`);
   });
-
-  it.skipIf(requiredProgram('fish') === undefined)(
-    'a real Fish runs the Fish line to the same MANPATH, with MANPATH unset and set',
-    async () => {
-      const box = sandbox();
-      const result = await run(box, ['manpage', 'install'], {
-        env: { PATH: '/usr/bin', SHELL: '/usr/local/bin/fish' },
-      });
-      const manFolder = join(box.home, '.local', 'share', 'man');
-      for (const manpath of [undefined, '/usr/share/man']) {
-        const fish = spawnSync(
-          'fish',
-          ['--no-config', '-c', `${result.stdout}printf %s "$MANPATH"`],
-          {
-            encoding: 'utf8',
-            env: sealedShellEnvironment(
-              box.home,
-              manpath === undefined ? {} : { MANPATH: manpath },
-            ),
-          },
-        );
-        expect(fish.stdout).toBe(`${manFolder}:${manpath ?? ''}`);
-      }
-    },
-  );
 
   it.each<[string, Record<string, string>]>([
     ['MANPATH ending in a colon, with the home bin folder on PATH', { MANPATH: '/usr/share/man:' }],

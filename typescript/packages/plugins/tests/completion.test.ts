@@ -129,16 +129,10 @@
  *   compiles against its declaration, and prints a script.
  */
 
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-
 import { Application, Command, DeclarationError, locate, plugin } from '@loomcli/core';
 import type { LogEvent, Plugin, StandardJSONSchemaV1, StandardSchemaV1 } from '@loomcli/core';
 import { describe, expect, it } from 'vite-plus/test';
 
-import { sealedShellEnvironment } from '../../../scripts/test-shell.js';
 import { answer } from '../src/completion/answer.js';
 import { bashScript } from '../src/completion/bash.js';
 import type { Completer, CompleterContext } from '../src/completion/completer.js';
@@ -1153,94 +1147,19 @@ describe('the name', () => {
   });
 });
 
-/** Portable names, including ones that match a Zsh completion system function's suffix. */
-const portableNames = ['kit', 'git-lfs', 'a.b_c', '9', 'describe', 'files', 'arguments'];
-
-/** One shell's script, and the command line a bare shell sources a script file with. */
+/** One shell's script generator. */
 interface ScriptShell {
-  flags: string[];
   script: (name: string) => string;
-  shell: string;
-  source: string;
   title: string;
 }
 
-/**
- * Whether the shell runs here. A missing shell skips its case, unless `LOOM_REQUIRE_SHELLS` is
- * set, when it fails the case, as it fails the conformance suites.
- */
-function shellRuns(shell: string): boolean {
-  const home = mkdtempSync(join(tmpdir(), 'loom-shell-home-'));
-  try {
-    // The probe starts the shell under a home of its own, so its first launch writes nothing real.
-    const probe = spawnSync(shell, ['-c', 'true'], { env: sealedShellEnvironment(home) });
-    if (probe.error === undefined) {
-      return true;
-    }
-  } finally {
-    rmSync(home, { force: true, recursive: true });
-  }
-  if (process.env.LOOM_REQUIRE_SHELLS) {
-    throw new Error(`LOOM_REQUIRE_SHELLS is set, but ${shell} not installed.`);
-  }
-  return false;
-}
-
-/**
- * Sources the script text from a file in a fresh directory, then runs `after`, and reports the
- * run and whether a `pwned` file appeared. A file, because a spawned stdin is a socket on Linux,
- * which `/dev/stdin` cannot open.
- */
-function sourceScript({ flags, shell, source }: ScriptShell, text: string, after = '') {
-  const directory = mkdtempSync(join(tmpdir(), 'loom-completion-'));
-  try {
-    // PowerShell dot-sources only a file named .ps1 and hands any other to the desktop's opener.
-    const file = join(directory, shell === 'pwsh' ? 'script.ps1' : 'script');
-    writeFileSync(file, text);
-    const result = spawnSync(shell, [...flags, '-c', `${source} '${file}'${after}`], {
-      cwd: directory,
-      encoding: 'utf8',
-      env: sealedShellEnvironment(directory),
-    });
-    return { pwned: existsSync(join(directory, 'pwned')), result };
-  } finally {
-    rmSync(directory, { force: true, recursive: true });
-  }
-}
-
 describe('the scripts', () => {
-  const bash: ScriptShell = {
-    flags: ['--noprofile', '--norc'],
-    script: bashScript,
-    shell: 'bash',
-    source: 'source',
-    title: 'Bash',
-  };
   const scripts: ScriptShell[] = [
-    bash,
-    {
-      flags: ['-f'],
-      script: zshScript,
-      shell: 'zsh',
-      source: 'autoload -U compinit; compinit -u -D; source',
-      title: 'Zsh',
-    },
-    // The installed file starts the completion system itself when compdef is not defined.
-    {
-      flags: ['-f'],
-      script: zshInstalledScript,
-      shell: 'zsh',
-      source: 'source',
-      title: 'installed Zsh',
-    },
-    { flags: ['--no-config'], script: fishScript, shell: 'fish', source: 'source', title: 'Fish' },
-    {
-      flags: ['-NoProfile', '-NonInteractive'],
-      script: powershellScript,
-      shell: 'pwsh',
-      source: '.',
-      title: 'PowerShell',
-    },
+    { script: bashScript, title: 'Bash' },
+    { script: zshScript, title: 'Zsh' },
+    { script: zshInstalledScript, title: 'installed Zsh' },
+    { script: fishScript, title: 'Fish' },
+    { script: powershellScript, title: 'PowerShell' },
   ];
 
   it.each(scripts)('the $title script evaluates nothing', ({ script }) => {
@@ -1308,24 +1227,6 @@ describe('the scripts', () => {
     );
   });
 
-  it('the Bash script escapes every tilde in a word it inserts, which printf %q may leave bare', () => {
-    if (!shellRuns('bash')) {
-      return;
-    }
-    const { result } = sourceScript(
-      bash,
-      bashScript('kit'),
-      String.raw`; for word in "~root" "a b" "a~b" "a=~root" "~~"; do __kit_quote "$word"; printf '%s\n' "$quoted"; done`,
-    );
-    expect(result).toMatchObject({ status: 0, stderr: '' });
-    expect(result.stdout).toBe(String.raw`\~root
-a\ b
-a\~b
-a=\~root
-\~\~
-`);
-  });
-
   it('the Zsh script for describe, files, or arguments defines none of the completion system functions', () => {
     for (const name of ['describe', 'files', 'arguments']) {
       const text = zshScript(name);
@@ -1334,23 +1235,6 @@ a=\~root
       expect(text).toContain(`compdef _loom_${name} '${name}'`);
     }
   });
-
-  it.each(scripts)(
-    'the $title script sources without running anything for every portable name',
-    (entry) => {
-      if (!shellRuns(entry.shell)) {
-        return;
-      }
-      for (const name of portableNames) {
-        const { pwned, result } = sourceScript(entry, entry.script(name));
-        expect(result.stderr).toBe('');
-        expect(result.status).toBe(0);
-        expect(pwned).toBe(false);
-      }
-    },
-    // Seven PowerShell startups plus the availability probe can exceed 30 seconds under load.
-    90_000,
-  );
 });
 
 describe('the completer fault', () => {

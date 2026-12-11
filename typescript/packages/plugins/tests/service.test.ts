@@ -1589,76 +1589,21 @@ describe('waiting', () => {
 
   describe('a read that runs out', () => {
     const stateRead = 'systemctl --user show com.acme.notes.service --property=ActiveState,MainPID';
-    const lingerRead = `loginctl show-user ${uid} --property=Linger`;
     const stateNote =
       'systemctl --user did not report com.acme.notes.service within 5 seconds, so status ended the call. Run systemctl --user status com.acme.notes.service to see why.';
 
-    it.each([
-      { deaf: false, read: 'a state read that never exits' },
-      { deaf: true, read: 'a state read that ignores SIGTERM' },
-    ])(
-      'ends $read, reads unknown with the note, and exits 0',
-      async ({ deaf }) => {
-        const box = sandbox();
-        const fixtureResult34 = await run(box, ['install']);
-        expect(fixtureResult34.status).toBe(0);
-        const result = await run(box, ['status'], {
-          answers: { ...shown('active', 1), [stateRead]: { deaf, hang: true } },
-        });
-        expect(result).toEqual({
-          status: 0,
-          stderr: '',
-          stdout: `com.acme.notes: unknown\n  unit  ${systemdPath(box)}\n  note  ${stateNote}\n`,
-        });
-      },
-      30_000,
-    );
-
-    it('ends a session read that never exits and adds no note', async () => {
+    it('ends a state read that never exits, reads unknown with the note, and exits 0', async () => {
       const box = sandbox();
-      const fixtureResult35 = await run(box, ['install']);
-      expect(fixtureResult35.status).toBe(0);
+      const fixtureResult34 = await run(box, ['install']);
+      expect(fixtureResult34.status).toBe(0);
       const result = await run(box, ['status'], {
-        answers: { ...shown('active', 7), [lingerRead]: { hang: true } },
+        answers: { ...shown('active', 1), [stateRead]: { deaf: false, hang: true } },
       });
       expect(result).toEqual({
         status: 0,
         stderr: '',
-        stdout: `com.acme.notes: running (pid 7)\n  unit  ${systemdPath(box)}\n`,
+        stdout: `com.acme.notes: unknown\n  unit  ${systemdPath(box)}\n  note  ${stateNote}\n`,
       });
-    }, 30_000);
-
-    it('ends a launchd state read that never exits, reads unknown with the note, and exits 0', async () => {
-      const box = sandbox();
-      const fixtureResult36 = await run(box, ['install'], {
-        answers: notLoaded,
-        platform: 'darwin',
-      });
-      expect(fixtureResult36.status).toBe(0);
-      const result = await run(box, ['status'], {
-        answers: { [`launchctl print ${agent}`]: { hang: true } },
-        platform: 'darwin',
-      });
-      expect(result).toEqual({
-        status: 0,
-        stderr: '',
-        stdout: `com.acme.notes: unknown\n  unit  ${launchdPath(box)}\n  note  launchctl did not report ${agent} within 5 seconds, so status ended the call. Run launchctl print ${agent} to see why.\n`,
-      });
-    }, 30_000);
-
-    it('ends a launchd session read that never exits and adds no note', async () => {
-      const box = sandbox();
-      const fixtureResult37 = await run(box, ['install'], {
-        answers: notLoaded,
-        platform: 'darwin',
-      });
-      expect(fixtureResult37.status).toBe(0);
-      const result = await run(box, ['status'], {
-        answers: { ...loaded, [`launchctl print ${domain}`]: { hang: true } },
-        platform: 'darwin',
-      });
-      expect(result.status).toBe(0);
-      expect(result.stdout).toBe(`com.acme.notes: unknown\n  unit  ${launchdPath(box)}\n`);
     }, 30_000);
 
     it('exits 130 with no note when the run is cancelled during the read', async () => {

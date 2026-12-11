@@ -134,9 +134,3 @@ subtle = { workspace = true }
 
 [target.'cfg(unix)'.dev-dependencies]
 rustix = { workspace = true, features = ["fs", "process"] }
-
-# The shell tests start this executable again as the CLI the generated scripts call.
-[[test]]
-name = "completion_shells"
-harness = false
-required-features = ["completion", "help"]

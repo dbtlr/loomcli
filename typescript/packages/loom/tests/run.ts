@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 
 import { mockProcess } from '@loomcli/testing';
@@ -10,6 +10,43 @@ import { childEnvironment } from '../../../scripts/test-process.js';
 import { loom } from '../src/application.js';
 import { pnpmManifestPath } from '../src/helpers/release-files.js';
 import { temporaryRoot } from './fixture.js';
+
+const packageManifestSchema = z.object({
+  dependencies: z.record(z.string(), z.string()).optional(),
+  version: z.string().optional(),
+});
+
+/** Fast deterministic lockfile stand-in reflecting package manifests in `call.cwd`. */
+function fakePnpm(call: ProgramCall) {
+  const packagesDir = join(call.cwd, 'packages');
+  const lines = ['lockfileVersion: "9.0"', 'settings:', '  autoInstallPeers: true', 'importers:'];
+  if (existsSync(packagesDir)) {
+    const entries = readdirSync(packagesDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .toSorted((left, right) => left.name.localeCompare(right.name));
+    for (const entry of entries) {
+      const pkgPath = join(packagesDir, entry.name, 'package.json');
+      if (existsSync(pkgPath)) {
+        const manifest = packageManifestSchema.parse(JSON.parse(readFileSync(pkgPath, 'utf8')));
+        lines.push(`  packages/${entry.name}:`);
+        if (manifest.version !== undefined) {
+          lines.push(`    version: "${manifest.version}"`);
+        }
+        if (manifest.dependencies !== undefined) {
+          const deps = Object.entries(manifest.dependencies).toSorted(([left], [right]) =>
+            left.localeCompare(right),
+          );
+          for (const [dep, spec] of deps) {
+            lines.push(`    ${dep}:`);
+            lines.push(`      specifier: ${spec}`);
+          }
+        }
+      }
+    }
+  }
+  writeFileSync(join(call.cwd, 'pnpm-lock.yaml'), `${lines.join('\n')}\n`);
+  return { code: 0, stderr: '', stdout: '' };
+}
 
 /** Runs one of the toolchain's child programs against the fixture's real files and repositories. */
 function spawnProgram(command: string, args: readonly string[], call: ProgramCall) {
@@ -68,7 +105,7 @@ export async function run(
     ceiling?: string;
     cwd?: string;
     env?: Record<string, string | undefined>;
-    pnpm?: Program;
+    pnpm?: Program | 'real';
     programs?: Readonly<Record<string, Program>>;
   } = {},
 ) {
@@ -81,6 +118,7 @@ export async function run(
   const missing: Error[] = [];
   const bun = bunProgram(missing);
   const { bun: standIn } = options;
+  const pnpmProgram = options.pnpm === 'real' ? program : (options.pnpm ?? fakePnpm);
   const mock = mockProcess({
     arch: process.arch,
     argv: args,
@@ -92,7 +130,7 @@ export async function run(
     programs: {
       bun: standIn === undefined ? bun : (call) => standIn(call, bun),
       git: program,
-      [pnpm]: options.pnpm ?? program,
+      [pnpm]: pnpmProgram,
       ...options.programs,
     },
     tmpdir: home,

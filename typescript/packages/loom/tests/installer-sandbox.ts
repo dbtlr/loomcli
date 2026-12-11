@@ -1,7 +1,9 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  accessSync,
   chmodSync,
+  constants,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -9,13 +11,28 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { setTimeout as after } from 'node:timers/promises';
 
-import { findOnPath } from '../../../scripts/test-shell.js';
 import { installerScript } from '../src/content/installer-script.js';
 import { renderManaged } from '../src/helpers/managed.js';
 import { temporaryRoot } from './fixture.js';
+
+/** First executable named `program` on PATH, or undefined if absent. */
+function findOnPath(program: string): string | undefined {
+  for (const directory of (process.env.PATH ?? '').split(delimiter)) {
+    if (directory !== '') {
+      const candidate = join(directory, program);
+      try {
+        accessSync(candidate, constants.X_OK);
+        return candidate;
+      } catch {
+        // Try the next PATH entry.
+      }
+    }
+  }
+  return undefined;
+}
 
 /** How long one run of the script may take before the test fails. */
 const runTimeout = 20_000;
@@ -473,3 +490,5 @@ export async function runDetached(
   child.stdin.end(reading === 'stdin' ? readFileSync(box.script, 'utf8') : input);
   return { status: await exited, stderr, stdout };
 }
+
+export { findOnPath };

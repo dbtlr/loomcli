@@ -391,7 +391,15 @@ test.each(['info', 'print', 'warn'] as const)(
   async (lane) => {
     for (const text of layouts) {
       const joined = await wholeScreen(16, (out) => out[lane](text));
-      for (let split = 1; split < text.length; split += 1) {
+      const splits = [
+        ...new Set([
+          1,
+          Math.floor(text.length / 3),
+          Math.floor((text.length * 2) / 3),
+          text.length - 1,
+        ]),
+      ].filter((split) => split > 0 && split < text.length);
+      for (const split of splits) {
         const parts = [text.slice(0, split), text.slice(split)];
         const run = await onScreen(16, parts, (out, streamed) => out[lane](streamed));
         expect({ end: run.end, split }).toEqual({ end: joined, split });

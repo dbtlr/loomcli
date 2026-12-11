@@ -38,8 +38,3 @@ tokio-util = { workspace = true }
 
 [target.'cfg(unix)'.dev-dependencies]
 rustix = { workspace = true, features = ["fs", "pipe", "pty"] }
-
-# The real-process shutdown test runs itself again as the probe it signals, so it has its own main.
-[[test]]
-name = "shutdown_process"
-harness = false

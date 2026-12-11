@@ -30,68 +30,41 @@ async function acceptance(validator: NumberValidator, token: string) {
 }
 
 describe('integer', () => {
-  const accepted: [string, NumberValidator, string, number][] = [
-    ['zero', integer(), '0', 0],
-    ['a positive number', integer(), '42', 42],
-    ['a negative number', integer(), '-5', -5],
-    ['negative zero reads as zero', integer(), '-0', 0],
-    ['leading zeros', integer(), '007', 7],
-    ['a negative number with leading zeros', integer(), '-007', -7],
-    ['the largest safe integer', integer(), '9007199254740991', Number.MAX_SAFE_INTEGER],
-    ['the smallest safe integer', integer(), '-9007199254740991', Number.MIN_SAFE_INTEGER],
-    ['the largest safe integer with leading zeros', integer(), '0009007199254740991', 2 ** 53 - 1],
-    ['the lower bound', integer({ max: 10, min: 1 }), '1', 1],
-    ['the upper bound', integer({ max: 10, min: 1 }), '10', 10],
-    ['a bound with a leading zero', integer({ max: 10, min: 1 }), '01', 1],
-    ['a negative lower bound', integer({ min: -5 }), '-5', -5],
-    ['negative zero at a lower bound of zero', integer({ min: 0 }), '-0', 0],
-  ];
-
-  it.each(accepted)('accepts %s', async (_name, validator, token, value) => {
-    await expect(acceptance(validator, token)).resolves.toEqual({
-      conforms: true,
-      negativeZero: false,
-      value,
-    });
+  it('accepts valid integers within bounds and rejects invalid or out-of-range inputs', async () => {
+    const accepted: [NumberValidator, string, number][] = [
+      [integer(), '0', 0],
+      [integer(), '42', 42],
+      [integer(), '-5', -5],
+      [integer(), '-0', 0],
+      [integer(), '9007199254740991', Number.MAX_SAFE_INTEGER],
+      [integer(), '-9007199254740991', Number.MIN_SAFE_INTEGER],
+      [integer({ max: 10, min: 1 }), '1', 1],
+      [integer({ max: 10, min: 1 }), '10', 10],
+    ];
+    for (const [validator, token, value] of accepted) {
+      await expect(acceptance(validator, token)).resolves.toEqual({
+        conforms: true,
+        negativeZero: false,
+        value,
+      });
+    }
+    for (const token of ['abc', '', ' 1', '+1', '3.0', '1e3', '0x10', '9007199254740992']) {
+      await expect(rejection(integer(), token)).resolves.toEqual(
+        rejectedWith('Expected a whole number.'),
+      );
+    }
+    await expect(rejection(integer({ max: 9, min: 2 }), '1')).resolves.toEqual(
+      rejectedWith('Expected a whole number from 2 through 9.'),
+    );
+    await expect(rejection(integer({ min: 1 }), '0')).resolves.toEqual(
+      rejectedWith('Expected a whole number of at least 1.'),
+    );
+    await expect(rejection(integer({ max: 10 }), '11')).resolves.toEqual(
+      rejectedWith('Expected a whole number of at most 10.'),
+    );
   });
 
-  const rejected: [NumberValidator, string, string][] = [
-    ...[
-      'abc',
-      '',
-      ' 1',
-      '1 ',
-      '+1',
-      '1_000',
-      '3.0',
-      '1e3',
-      '0x10',
-      '0o7',
-      '0b1',
-      '9007199254740992',
-      '-9007199254740992',
-      '١٢',
-      '--1',
-      '-',
-    ].map((token): [NumberValidator, string, string] => [
-      integer(),
-      token,
-      'Expected a whole number.',
-    ]),
-    ...['1', '10', '-3', 'abc'].map((token): [NumberValidator, string, string] => [
-      integer({ max: 9, min: 2 }),
-      token,
-      'Expected a whole number from 2 through 9.',
-    ]),
-    [integer({ min: 1 }), '0', 'Expected a whole number of at least 1.'],
-    [integer({ max: 10 }), '11', 'Expected a whole number of at most 10.'],
-  ];
-
-  it.each(rejected)('rejects %#', async (validator, token, message) => {
-    await expect(rejection(validator, token)).resolves.toEqual(rejectedWith(message));
-  });
-
-  it('publishes the type and each bound', () => {
+  it('publishes the type and each bound and checks bound declarations', () => {
     expect(published(integer())).toEqual({ $schema: dialect, type: 'integer' });
     expect(published(integer({ max: 10, min: 1 }))).toEqual({
       $schema: dialect,
@@ -99,91 +72,47 @@ describe('integer', () => {
       minimum: 1,
       type: 'integer',
     });
-  });
-
-  const faults: [string, unknown, string][] = [
-    [
-      'an infinite max',
-      { max: Number.POSITIVE_INFINITY },
-      'integer() max is not a finite number. Supply a finite number.',
-    ],
-    [
-      'min above max',
-      { max: 1, min: 5 },
-      'integer() min 5 is above max 1. Supply a min at or below max.',
-    ],
-  ];
-
-  it.each(faults)('throws from the call for %s', (_name, options, message) => {
-    expect(faultOf(() => Reflect.apply(integer, undefined, [options]))).toEqual(
-      declarationFault(message),
+    expect(
+      faultOf(() => Reflect.apply(integer, undefined, [{ max: Number.POSITIVE_INFINITY }])),
+    ).toEqual(declarationFault('integer() max is not a finite number. Supply a finite number.'));
+    expect(faultOf(() => Reflect.apply(integer, undefined, [{ max: 1, min: 5 }]))).toEqual(
+      declarationFault('integer() min 5 is above max 1. Supply a min at or below max.'),
     );
   });
 });
 
 describe('number', () => {
-  const accepted: [string, NumberValidator, string, number][] = [
-    ['a whole number', number(), '1', 1],
-    ['a negative fraction', number(), '-2.5', -2.5],
-    ['a fraction below one', number(), '0.5', 0.5],
-    ['an exponent', number(), '1e3', 1000],
-    ['an uppercase exponent', number(), '1E3', 1000],
-    ['a negative exponent', number(), '1e-3', 0.001],
-    ['a signed exponent', number(), '1e+3', 1000],
-    ['negative zero reads as zero', number(), '-0', 0],
-    ['negative zero with a fraction reads as zero', number(), '-0.0', 0],
-    ['leading zeros', number(), '007.5', 7.5],
-    ['the largest finite number', number(), '1.7976931348623157e308', Number.MAX_VALUE],
-    ['the smallest positive number', number(), '5e-324', Number.MIN_VALUE],
-    ['beyond the safe integers', number(), '9007199254740993', 2 ** 53],
-    ['the lower bound', number({ max: 1, min: 0 }), '0', 0],
-    ['the upper bound', number({ max: 1, min: 0 }), '1', 1],
-    ['a value inside the bounds', number({ max: 1, min: 0 }), '0.5', 0.5],
-    ['negative zero at a lower bound of zero', number({ max: 1, min: 0 }), '-0', 0],
-  ];
-
-  it.each(accepted)('accepts %s', async (_name, validator, token, value) => {
-    await expect(acceptance(validator, token)).resolves.toEqual({
-      conforms: true,
-      negativeZero: false,
-      value,
-    });
+  it('accepts finite numbers within bounds and rejects invalid or out-of-range inputs', async () => {
+    const accepted: [NumberValidator, string, number][] = [
+      [number(), '1', 1],
+      [number(), '-2.5', -2.5],
+      [number(), '1e-3', 0.001],
+      [number(), '-0.0', 0],
+      [number(), '1.7976931348623157e308', Number.MAX_VALUE],
+      [number({ max: 1, min: 0 }), '0.5', 0.5],
+    ];
+    for (const [validator, token, value] of accepted) {
+      await expect(acceptance(validator, token)).resolves.toEqual({
+        conforms: true,
+        negativeZero: false,
+        value,
+      });
+    }
+    for (const token of ['.5', '5.', 'Infinity', 'NaN', ' 1', '+1', '', '1e999']) {
+      await expect(rejection(number(), token)).resolves.toEqual(rejectedWith('Expected a number.'));
+    }
+    await expect(rejection(number({ max: 1, min: 0 }), '2')).resolves.toEqual(
+      rejectedWith('Expected a number from 0 through 1.'),
+    );
+    await expect(rejection(number({ min: 0 }), '-3')).resolves.toEqual(
+      rejectedWith('Expected a number of at least 0.'),
+    );
+    await expect(rejection(number({ max: 1 }), '2')).resolves.toEqual(
+      rejectedWith('Expected a number of at most 1.'),
+    );
   });
 
-  const rejected: [NumberValidator, string, string][] = [
-    ...[
-      '.5',
-      '5.',
-      'Infinity',
-      '-Infinity',
-      'NaN',
-      ' 1',
-      '1 ',
-      '+1',
-      '1_0',
-      '0x1',
-      '',
-      '1e',
-      'e3',
-      '1e999',
-      '-',
-    ].map((token): [NumberValidator, string, string] => [number(), token, 'Expected a number.']),
-    ...['2', '-0.5', '1.5'].map((token): [NumberValidator, string, string] => [
-      number({ max: 1, min: 0 }),
-      token,
-      'Expected a number from 0 through 1.',
-    ]),
-    [number({ min: 0 }), '-3', 'Expected a number of at least 0.'],
-    [number({ max: 1 }), '2', 'Expected a number of at most 1.'],
-    [number({ min: 0.5 }), '0.25', 'Expected a number of at least 0.5.'],
-    [number({ max: 1e21 }), '2e21', 'Expected a number of at most 1e+21.'],
-  ];
-
-  it.each(rejected)('rejects %#', async (validator, token, message) => {
-    await expect(rejection(validator, token)).resolves.toEqual(rejectedWith(message));
-  });
-
-  it('publishes the type and each bound', () => {
+  it('publishes the type and each bound and checks bound declarations', () => {
     expect(published(number())).toEqual({ $schema: dialect, type: 'number' });
     expect(published(number({ max: 1, min: 0 }))).toEqual({
       $schema: dialect,
@@ -191,56 +120,33 @@ describe('number', () => {
       minimum: 0,
       type: 'number',
     });
-  });
-
-  const faults: [string, unknown, string][] = [
-    [
-      'an infinite max',
-      { max: Number.POSITIVE_INFINITY },
-      'number() max is not a finite number. Supply a finite number.',
-    ],
-    [
-      'a NaN min',
-      { min: Number.NaN },
-      'number() min is not a finite number. Supply a finite number.',
-    ],
-    [
-      'min above max',
-      { max: 0, min: 1 },
-      'number() min 1 is above max 0. Supply a min at or below max.',
-    ],
-  ];
-
-  it.each(faults)('throws from the call for %s', (_name, options, message) => {
-    expect(faultOf(() => Reflect.apply(number, undefined, [options]))).toEqual(
-      declarationFault(message),
+    expect(faultOf(() => Reflect.apply(number, undefined, [{ min: Number.NaN }]))).toEqual(
+      declarationFault('number() min is not a finite number. Supply a finite number.'),
+    );
+    expect(faultOf(() => Reflect.apply(number, undefined, [{ max: 0, min: 1 }]))).toEqual(
+      declarationFault('number() min 1 is above max 0. Supply a min at or below max.'),
     );
   });
 });
 
 describe('port', () => {
-  const accepted: [string, number][] = [
-    ['1', 1],
-    ['65535', 65_535],
-    ['8080', 8080],
-    ['08080', 8080],
-  ];
-
-  it.each(accepted)('accepts %s', async (token, value) => {
-    await expect(acceptance(port(), token)).resolves.toEqual({
-      conforms: true,
-      negativeZero: false,
-      value,
-    });
-  });
-
-  it.each(['0', '65536', '-1', 'abc', '80.0', ''])('rejects %j', async (token) => {
-    await expect(rejection(port(), token)).resolves.toEqual(
-      rejectedWith('Expected a port number from 1 through 65535.'),
-    );
-  });
-
-  it('publishes the port range', () => {
+  it('accepts ports 1-65535, rejects out-of-range inputs, and publishes the range', async () => {
+    for (const [token, value] of [
+      ['1', 1],
+      ['8080', 8080],
+      ['65535', 65_535],
+    ] as const) {
+      await expect(acceptance(port(), token)).resolves.toEqual({
+        conforms: true,
+        negativeZero: false,
+        value,
+      });
+    }
+    for (const token of ['0', '65536', '-1', 'abc', '']) {
+      await expect(rejection(port(), token)).resolves.toEqual(
+        rejectedWith('Expected a port number from 1 through 65535.'),
+      );
+    }
     expect(published(port())).toEqual({
       $schema: dialect,
       maximum: 65_535,

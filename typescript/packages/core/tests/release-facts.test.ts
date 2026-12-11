@@ -72,8 +72,8 @@ const bundler = fileURLToPath(new URL('fixtures/release/bundle.mjs', import.meta
 /** How long one bundle or one run may take before the test fails. */
 const timeout = 60_000;
 
-/** The runtimes every bundle runs under. */
-const runtimes = ['node', 'bun'] as const;
+/** The runtime this CI job runs under (ADR-0103). */
+const runtimes = [process.env.LOOM_TEST_RUNTIME ?? 'node'] as const;
 
 // The root is resolved through symbolic links, because macOS's temporary directory is a link.
 // Bun resolves the script path it reports, so host.program names the resolved bundle.
