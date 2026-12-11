@@ -453,22 +453,33 @@ async function main() {
     const failures = [];
     const concurrency = Math.max(1, Math.min(availableParallelism(), 8));
     let cursor = 0;
+    let firstError = undefined;
     const worker = async () => {
-      while (cursor < cases.length) {
+      while (cursor < cases.length && firstError === undefined) {
         const example = cases[cursor++];
-        const captured = await runCase(example, sandboxes, before);
-        assertClean(example, captured, forbidden);
-        if (update) {
-          writeExpected(example, captured, staged);
-        } else {
-          const parts = differingParts(example, captured);
-          if (parts.length) {
-            failures.push(`${example.id}: ${parts.join(', ')}`);
+        try {
+          const captured = await runCase(example, sandboxes, before);
+          assertClean(example, captured, forbidden);
+          if (update) {
+            writeExpected(example, captured, staged);
+          } else {
+            const parts = differingParts(example, captured);
+            if (parts.length) {
+              failures.push(`${example.id}: ${parts.join(', ')}`);
+            }
           }
+        } catch (error) {
+          if (firstError === undefined) {
+            firstError = error;
+          }
+          break;
         }
       }
     };
     await Promise.all(Array.from({ length: Math.min(concurrency, cases.length) }, worker));
+    if (firstError !== undefined) {
+      throw firstError;
+    }
     failures.sort((left, right) => left.localeCompare(right, 'en'));
     if (fixtureSnapshot() !== before) {
       fail('a case changed conformance/fixtures');
