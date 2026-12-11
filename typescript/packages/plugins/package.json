@@ -200,7 +200,7 @@
   "dependencies": {
     "@loomcli/validators": "workspace:*",
     "smol-toml": "^1.9.1",
-    "valibot": "^1.5.0",
+    "valibot": "^1.6.0",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
@@ -208,8 +208,8 @@
     "@loom/mcp": "workspace:*",
     "@opentelemetry/api-logs": "0.223.0",
     "@sigstore/bundle": "5.0.1",
-    "@sigstore/tuf": "5.0.1",
-    "@sigstore/verify": "4.1.3",
+    "@sigstore/tuf": "5.0.2",
+    "@sigstore/verify": "4.1.4",
     "@types/make-fetch-happen": "10.0.4"
   },
   "peerDependencies": {
