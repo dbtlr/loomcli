@@ -1,16 +1,16 @@
-//! Ports the `project installs` cases of `skills.test.ts`: `install --project` from a repository,
-//! the never-the-global-folder guard, replacement of what is at a project folder, and the
+//! Ports the project installs of `skills.test.ts` and `installation-write-errors.test.ts`:
+//! the repository root, the global folder guard, preflight, whole-folder replacement, and the
 //! `--directory` option. The two cases that need no `.git` above the sandbox run only where no
 //! stray `.git` sits above the system's temporary folder, as the reference's process fixture
 //! traps `lstat` at its ceiling.
 
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use crate::skills_support::{
-    AGENTS, CLAUDE, Scenario, entry, file, folder_of, git_above, holding, lines, loaded, mode_of,
-    project_folder, run, sandbox, tree, written,
+    AGENTS, CLAUDE, Sandbox, Scenario, entry, file, folder_of, git_above, holding, lines, loaded,
+    mode_of, notes, project_folder, run, sandbox, tree, written,
 };
 
 /// The path from the test process's working directory to `target`, as the reference's
@@ -42,6 +42,144 @@ fn guard(path: &std::path::Path) -> String {
 
 fn written_tree() -> std::collections::BTreeMap<String, String> {
     holding(&written())
+}
+
+fn project_with_copies(targets: &[&str]) -> Sandbox {
+    let box_ = sandbox();
+    fs::create_dir(box_.repo.join(".git")).unwrap();
+    for target in targets {
+        let folder = project_folder(&box_.repo, target);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("SKILL.md"), "Old copy\n").unwrap();
+    }
+    box_
+}
+
+async fn assert_unwritable(
+    box_: &Sandbox,
+    scenario: &Scenario,
+    locked: &Path,
+    mode: u32,
+    named: &Path,
+) {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let before = tree(&box_.repo);
+    // Restore the original directory even if a failed install renamed it.
+    let directory = fs::File::open(locked).unwrap();
+    let permissions = directory.metadata().unwrap().permissions();
+    directory
+        .set_permissions(fs::Permissions::from_mode(mode))
+        .unwrap();
+    let result = run(box_, &["skills", "install", "--project"], scenario).await;
+    directory.set_permissions(permissions).unwrap();
+    assert_eq!(result.status, 1);
+    assert_eq!(result.stdout, "");
+    assert_eq!(
+        result.stderr,
+        format!(
+            "Cannot write {} because you do not have permission to write or search there. Make the location writable and searchable, then run the command again.\n",
+            named.display()
+        )
+    );
+    assert_eq!(tree(&box_.repo), before);
+}
+
+#[tokio::test]
+async fn names_the_agents_skill_its_parent_cannot_take_and_replaces_no_copy() {
+    let box_ = project_with_copies(&[CLAUDE]);
+    let agents = project_folder(&box_.repo, AGENTS);
+    fs::create_dir_all(agents.parent().unwrap()).unwrap();
+    assert_unwritable(
+        &box_,
+        &Scenario::default(),
+        agents.parent().unwrap(),
+        0o555,
+        &agents,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn names_the_outermost_missing_folder_and_creates_no_parents() {
+    let box_ = project_with_copies(&[]);
+    let agents = box_.repo.join(".agents");
+    fs::create_dir(&agents).unwrap();
+    assert_unwritable(
+        &box_,
+        &Scenario::default(),
+        &agents,
+        0o555,
+        &agents.join("skills"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn names_a_copy_it_cannot_empty_before_creating_the_other_target() {
+    let box_ = project_with_copies(&[AGENTS]);
+    let agents = project_folder(&box_.repo, AGENTS);
+    assert_unwritable(&box_, &Scenario::default(), &agents, 0o555, &agents).await;
+}
+
+#[tokio::test]
+async fn names_an_unsearchable_subfolder_of_the_last_skill_and_replaces_no_copy() {
+    let box_ = project_with_copies(&[CLAUDE, AGENTS]);
+    let scenario = Scenario::default().skills(vec![
+        notes(),
+        entry("publish", vec![file("SKILL.md", "New\n")]),
+    ]);
+    let locked = box_.repo.join(".agents/skills/publish/references");
+    fs::create_dir_all(&locked).unwrap();
+    fs::write(locked.join("guide.md"), "Old guide\n").unwrap();
+    assert_unwritable(&box_, &scenario, &locked, 0o644, &locked).await;
+}
+
+#[tokio::test]
+async fn names_a_locked_subfolder_in_a_leftover_and_keeps_the_leftover_and_every_copy() {
+    for suffix in ["loom-retired", "loom-staging"] {
+        let box_ = project_with_copies(&[CLAUDE]);
+        let locked = box_.repo.join(format!(
+            ".agents/skills/.notes.0123456789abcdef.{suffix}/sub"
+        ));
+        fs::create_dir_all(&locked).unwrap();
+        fs::write(locked.join("left.md"), "Left by a stopped run\n").unwrap();
+        assert_unwritable(&box_, &Scenario::default(), &locked, 0o555, &locked).await;
+    }
+}
+
+#[tokio::test]
+async fn a_file_or_dangling_link_in_place_of_the_agents_skills_folder_blocks_both_targets() {
+    for dangling in [false, true] {
+        let box_ = project_with_copies(&[CLAUDE]);
+        let skills = box_.repo.join(".agents/skills");
+        fs::create_dir(box_.repo.join(".agents")).unwrap();
+        let expected = if dangling {
+            symlink(box_.elsewhere.join("gone"), &skills).unwrap();
+            format!(
+                "Cannot reach {} because one of its folders is a link to a folder that does not exist. Create that folder or remove the link, then run the command again.\n",
+                skills.join("notes").display()
+            )
+        } else {
+            fs::write(&skills, "In the way\n").unwrap();
+            format!(
+                "Cannot reach {} because a file sits where one of its folders is needed. Remove or rename that file, then run the command again.\n",
+                skills.display()
+            )
+        };
+        let before = tree(&box_.repo);
+        let result = run(
+            &box_,
+            &["skills", "install", "--project"],
+            &Scenario::default(),
+        )
+        .await;
+        assert_eq!(result.status, 1);
+        assert_eq!(result.stdout, "");
+        assert_eq!(result.stderr, expected);
+        assert_eq!(tree(&box_.repo), before);
+    }
 }
 
 #[tokio::test]
