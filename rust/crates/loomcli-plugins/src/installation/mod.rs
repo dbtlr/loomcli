@@ -61,7 +61,7 @@
 //! | Judge targets before acting (`status`, `--check`) | [`target_refusals`], [`folder_refusals`] |
 //! | Hand a shared directory to a sibling file | [`PluginRecord::adopt_directories`] |
 //! | Judge a startup file before listing a line | [`inspect_startup_file`] |
-//! | Write or check a folder with no record (a project skill) | [`write_folder`] |
+//! | Prepare and write folders with no record (project skills) | `prepare_unrecorded_folders`, then [`write_folder`] |
 //! | Replace one file atomically (self-update's `install.json`) | [`replace_file`] with [`ReplaceOptions`] |
 //! | Run the new binary's `update` after a self-update | [`refresh_by_running`] |
 //!
@@ -170,6 +170,8 @@ pub use disk::{
     exists, missing_parents, observe, real_path, remove_empty_directory, remove_staging_files,
     replace_file, retired_path, set_probe, staging_path,
 };
+#[cfg(feature = "skills")]
+pub(crate) use files::prepare_unrecorded_folders;
 pub use files::{
     InstallOutcome, InstallRequest, Installed, InstalledFile, InstalledFolder, PluginRecord,
     RecordedRead, Refusal, RefusalReason, RegistrationRead, UninstallOutcome, Uninstalled,

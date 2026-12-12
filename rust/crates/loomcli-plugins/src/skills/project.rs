@@ -13,7 +13,7 @@ use super::global::ChildRun;
 use super::load::{LoadedSkill, load_for_run};
 use super::messages;
 use super::targets::{Target, real_folder, selected_targets, skills_directory};
-use crate::installation::{InstallationError, exists, write_folder};
+use crate::installation::{InstallationError, exists, prepare_unrecorded_folders, write_folder};
 
 /// An input problem on the `--directory` option, which exits 2.
 fn directory_problem(message: loomcli_core::Phrase, issue: loomcli_core::Phrase) -> InputError {
@@ -169,9 +169,6 @@ async fn replace_folder(
     target: Target,
 ) -> Result<(), Error> {
     let replacing = exists(folder).map_err(InstallationError::from)?;
-    if let Some(parent) = folder.parent() {
-        fs::create_dir_all(parent)?;
-    }
     write_folder(folder, &loaded.files, Some(run.log))?;
     let line = if replacing {
         messages::installed_over(&loaded.name, target.name(), folder)
@@ -181,9 +178,7 @@ async fn replace_folder(
     run.out.success(&line).await
 }
 
-/// `install --project`: the root, the guard against the global folder, the folder and the loaders,
-/// and the guard again for the folder's skills, all before any write, then each skill's folder
-/// replaced whole for each selected target.
+/// Checks every skill folder of every selected target before replacing any project copy.
 pub(super) async fn install_project(
     run: &ChildRun<'_>,
     declared: &Declared,
@@ -191,11 +186,16 @@ pub(super) async fn install_project(
 ) -> Result<(), Error> {
     let (root, loaded) = project_skills(run, declared, request, false).await?;
     run.signal.throw_if_cancelled()?;
+    let mut writes = Vec::new();
     for target in selected_targets(request.agent) {
         for skill in &loaded {
             let folder = project_folder(&root, target, &skill.name);
-            replace_folder(run, &folder, skill, target).await?;
+            writes.push((folder, skill, target));
         }
+    }
+    prepare_unrecorded_folders(writes.iter().map(|(folder, _, _)| folder.as_path()))?;
+    for (folder, skill, target) in writes {
+        replace_folder(run, &folder, skill, target).await?;
     }
     Ok(())
 }

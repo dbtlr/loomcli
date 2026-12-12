@@ -1242,12 +1242,38 @@ fn check_install_writes(
         preflight::check_writable(target)?;
     }
 
+    check_folder_cleanup(written_folders, removed_folders)
+}
+
+/// A folder write also clears staging and retired folders left beside that destination.
+#[cfg(any(feature = "service", feature = "completion", feature = "skills"))]
+fn check_folder_cleanup<'a>(
+    written_folders: impl Iterator<Item = &'a Path> + Clone,
+    removed_folders: impl IntoIterator<Item = &'a Path>,
+) -> Result<(), InstallationError> {
     let leftovers = preflight::leftovers(written_folders.clone())?;
-    for folder in written_folders
-        .chain(removed_folders)
-        .chain(leftovers.iter().map(PathBuf::as_path))
-    {
+    for folder in written_folders.chain(removed_folders) {
         preflight::check_emptiable(folder)?;
+    }
+    for leftover in leftovers {
+        preflight::check_emptiable(&leftover)?;
+    }
+    Ok(())
+}
+
+/// Checks every unrecorded folder before creating any missing parents in install order.
+#[cfg(feature = "skills")]
+pub(crate) fn prepare_unrecorded_folders<'a>(
+    folders: impl Iterator<Item = &'a Path> + Clone,
+) -> Result<(), InstallationError> {
+    let mut parents = Vec::new();
+    for folder in folders.clone() {
+        parents.extend(preflight::check_writable(folder)?);
+    }
+    check_folder_cleanup(folders, [])?;
+    for directory in unique(parents) {
+        disk::create_directory(&directory, None)
+            .map_err(|error| write_failure(&directory, error))?;
     }
     Ok(())
 }
