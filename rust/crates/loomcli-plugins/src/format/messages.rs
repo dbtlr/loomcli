@@ -27,11 +27,6 @@ mod sentences {
 
     pub(super) fn fields_need_encoding(spelling: &str, format: &str, views: &[String]) -> String {
         let fields = quoted(spelling);
-        if views.is_empty() {
-            return format!(
-                "Option {fields} applies only to output the formatter provides, and the formatter provides none here. Remove the option."
-            );
-        }
         let view_list = || views.iter().map(String::as_str);
         let named = joined(view_list(), " and ");
         let choices = joined(view_list(), " or ");
