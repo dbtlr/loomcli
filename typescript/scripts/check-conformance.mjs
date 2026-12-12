@@ -14,6 +14,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -450,18 +451,36 @@ async function main() {
       cpSync(expectedDir, staged, { recursive: true });
     }
     const failures = [];
-    for (const example of cases) {
-      const captured = await runCase(example, sandboxes, before);
-      assertClean(example, captured, forbidden);
-      if (update) {
-        writeExpected(example, captured, staged);
-      } else {
-        const parts = differingParts(example, captured);
-        if (parts.length) {
-          failures.push(`${example.id}: ${parts.join(', ')}`);
+    const concurrency = Math.max(1, Math.min(availableParallelism(), 8));
+    let cursor = 0;
+    let firstError = undefined;
+    const worker = async () => {
+      while (cursor < cases.length && firstError === undefined) {
+        const example = cases[cursor++];
+        try {
+          const captured = await runCase(example, sandboxes, before);
+          assertClean(example, captured, forbidden);
+          if (update) {
+            writeExpected(example, captured, staged);
+          } else {
+            const parts = differingParts(example, captured);
+            if (parts.length) {
+              failures.push(`${example.id}: ${parts.join(', ')}`);
+            }
+          }
+        } catch (error) {
+          if (firstError === undefined) {
+            firstError = error;
+          }
+          break;
         }
       }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, cases.length) }, worker));
+    if (firstError !== undefined) {
+      throw firstError;
     }
+    failures.sort((left, right) => left.localeCompare(right, 'en'));
     if (fixtureSnapshot() !== before) {
       fail('a case changed conformance/fixtures');
     }

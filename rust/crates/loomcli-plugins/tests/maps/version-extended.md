@@ -1,6 +1,6 @@
 # Test map for extended version output
 
-The reference is `packages/plugins/tests/version-extended.test.ts` at `v0.20.0`. The Rust cases are in [controls_version_extended.rs](../controls_version_extended.rs). Tests that install the formatter are in its `formatted` module. The Rust `runtime` fixture is a Cargo target triple.
+The reference is `packages/plugins/tests/version-extended.test.ts` at `v0.20.0`. Core version tests live in [controls_version.rs](../suite/controls_version.rs). The Rust `runtime` fixture is a Cargo target triple.
 
 | Reference case | Rust test |
 | --- | --- |

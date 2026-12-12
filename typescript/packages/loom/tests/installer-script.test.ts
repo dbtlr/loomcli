@@ -64,7 +64,6 @@ import { applicationDirectory } from '@loomcli/core';
 import { afterEach, expect, test } from 'vite-plus/test';
 
 import { installationRecipeParts } from '../../../scripts/test-installation.js';
-import { requiredProgram } from '../../../scripts/test-shell.js';
 import { installerScript } from '../src/content/installer-script.js';
 import { renderManaged } from '../src/helpers/managed.js';
 import { removeRoots } from './fixture.js';
@@ -72,6 +71,7 @@ import {
   app,
   commandLines,
   entries,
+  findOnPath,
   latest,
   release,
   repo,
@@ -575,7 +575,7 @@ test('no digest tool exits 1, names sha256sum, and downloads nothing', () => {
   expect(requested(box)).toEqual([]);
 });
 
-test.skipIf(requiredProgram('shasum') === undefined)(
+test.skipIf(findOnPath('shasum') === undefined)(
   'with no sha256sum, shasum -a 256 verifies the download',
   () => {
     const box = sandbox({ tools: scriptTools.filter((tool) => tool !== 'sha256sum') });

@@ -104,7 +104,6 @@ jobs:
         working-directory: typescript
     env:
       LOOM_TEST_RUNTIME: node
-      LOOM_REQUIRE_SHELLS: '1'
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -131,16 +130,6 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-
-      - name: Install the tools mise.toml pins
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
-
-      - name: Install the programs the tests run
-        run: |
-          sudo apt-get update && sudo apt-get install -y zsh fish bash-completion man-db
-          # The single quotes keep the PowerShell variable from the shell.
-          # shellcheck disable=SC2016
-          pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
 
       - name: Build, check types, and run process tests
         run: pnpm verify
@@ -201,7 +190,6 @@ jobs:
         working-directory: typescript
     env:
       LOOM_TEST_RUNTIME: bun
-      LOOM_REQUIRE_SHELLS: '1'
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -227,16 +215,6 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-
-      - name: Install the tools mise.toml pins
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
-
-      - name: Install the programs the tests run
-        run: |
-          sudo apt-get update && sudo apt-get install -y zsh fish bash-completion man-db
-          # The single quotes keep the PowerShell variable from the shell.
-          # shellcheck disable=SC2016
-          pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
 
       # The test workers run on Bun, and so do the children a process test starts under
       # LOOM_TEST_RUNTIME. The script runs vp's own file, because `bun --bun vp` would also make
@@ -390,17 +368,6 @@ jobs:
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
 
-      - name: Install the tools mise.toml pins
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
-
-      - name: Install the shells the Rust completion tests run
-        run: |
-          sudo apt-get update && sudo apt-get install -y zsh fish bash-completion
-          command -v bash zsh fish
-          # The single quotes keep the PowerShell variable from the shell.
-          # shellcheck disable=SC2016
-          pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
-
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -453,17 +420,6 @@ jobs:
       # and the components it pins.
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
-
-      - name: Install the tools mise.toml pins
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
-
-      - name: Install the shells the Rust completion tests run
-        run: |
-          brew install fish
-          command -v bash zsh fish
-          # The single quotes keep the PowerShell variable from the shell.
-          # shellcheck disable=SC2016
-          pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

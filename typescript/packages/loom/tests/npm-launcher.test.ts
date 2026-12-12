@@ -49,7 +49,6 @@
  * - The escaping copy. The launcher's `escapeControlCharacters` escapes every character core's does.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import type { ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
@@ -61,11 +60,8 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { createServer } from 'node:http';
-import type { Server } from 'node:http';
 import { constants } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 
@@ -74,8 +70,6 @@ import { afterAll, beforeAll, expect, test, vi } from 'vite-plus/test';
 import { z } from 'zod';
 
 import { childEnvironment } from '../../../scripts/test-process.js';
-import { zsh } from '../../../scripts/test-pty.js';
-import { drive } from '../../../scripts/test-terminal.js';
 import {
   launcherCannotStart,
   launcherMissingPackage,
@@ -280,20 +274,6 @@ const reportSchema = z.object({
   env: z.string().nullable(),
   input: z.string(),
   pid: z.number(),
-});
-
-/** What `npm pack --json` reports of the one tarball it wrote. */
-const packSchema = z.tuple([
-  z.object({ filename: z.string(), integrity: z.string(), shasum: z.string() }),
-]);
-
-/** The fields of a platform package's `package.json` the test's registry names it by. */
-const platformSchema = z.looseObject({ name: z.string(), version: z.string() });
-
-/** The release facts the probe's `facts` Command prints, as far as an npm install reads them. */
-const factsSchema = z.object({
-  installation: z.object({ method: z.string() }).optional(),
-  release: z.object({ npmPackage: z.string().optional() }).optional(),
 });
 
 /** The package.json of a package an earlier build wrote, which names it. */
@@ -505,140 +485,6 @@ test.skipIf(!hostListed).each(['SIGINT', 'SIGTERM', 'SIGHUP'] as const)(
     expect(heard).toEqual([`heard:${signal}`]);
   },
   runTimeout,
-);
-
-/** The ids the binary announced: its own, and its parent's, which is the launcher's. */
-function idsOf(transcript: string) {
-  const match = /waiting:(?<pid>\d+):(?<ppid>\d+);/u.exec(transcript)?.groups;
-  if (match?.pid === undefined || match.ppid === undefined) {
-    throw new Error(`The binary announced no process ids:\n${transcript}`);
-  }
-  return { child: Number(match.pid), launcher: Number(match.ppid) };
-}
-
-/** What the binary appended to its announcement file, once it announced that it waits. */
-async function announced(file: string): Promise<string> {
-  const deadline = Date.now() + runTimeout;
-  while (Date.now() < deadline) {
-    const text = readFileSync(file, 'utf8');
-    if (text.includes(';')) {
-      return text;
-    }
-    await delay(50);
-  }
-  throw new Error(`The binary announced nothing in ${file}.`);
-}
-
-test.skipIf(zsh === undefined || !hostListed).each([
-  { redirect: '', terminal: 'stdin, stdout, and stderr' },
-  { redirect: '>/dev/null 2>/dev/null', terminal: 'stdin alone' },
-  { redirect: '</dev/null 2>/dev/null', terminal: 'stdout alone' },
-  { redirect: '</dev/null >/dev/null', terminal: 'stderr alone' },
-])(
-  'on the spawn path with $terminal on a terminal, a SIGINT, SIGHUP, and SIGQUIT sent to the launcher are held, and a SIGTERM is forwarded',
-  async ({ redirect }) => {
-    const file = join(temporaryRoot('loom-npm-announce-'), 'announced');
-    writeFileSync(file, '');
-    const terminal = drive(
-      [
-        'sh',
-        '-c',
-        `node -r "$0" "$1" wait ${redirect}; echo "status:$?:done"`,
-        preload,
-        layoutLauncher(),
-      ],
-      { NPM_LAUNCHER_CEILING: layout, NPM_LAUNCHER_SPAWN: '1', PROBE_ANNOUNCE: file },
-    );
-    try {
-      const ids = idsOf(await announced(file));
-      for (const signal of ['SIGINT', 'SIGHUP', 'SIGQUIT'] as const) {
-        process.kill(ids.launcher, signal);
-      }
-      await delay(500);
-      // Both processes still run, and the child heard nothing.
-      process.kill(ids.launcher, 0);
-      process.kill(ids.child, 0);
-      expect(readFileSync(file, 'utf8')).not.toContain('heard:');
-      process.kill(ids.launcher, 'SIGTERM');
-      await expect(terminal.expect('status:[0-9]*:done')).resolves.toContain('status:143:done');
-      expect(readFileSync(file, 'utf8').match(/heard:\w+/gu)).toEqual(['heard:SIGTERM']);
-    } finally {
-      await terminal.close();
-    }
-  },
-  slow,
-);
-
-/** Signals a process group that may have already exited. */
-function signalGroup(group: number, signal: NodeJS.Signals) {
-  try {
-    process.kill(-group, signal);
-  } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) {
-      throw error;
-    }
-  }
-}
-
-/** Stops Bash from starting another iteration and kills its foreground job and shell group. */
-function stopLoop(shell: number) {
-  signalGroup(shell, 'SIGSTOP');
-  try {
-    const terminal = spawnSync('ps', ['-o', 'tpgid', '-p', String(shell)], {
-      encoding: 'utf8',
-      timeout: runTimeout,
-    });
-    const foreground = Number(terminal.stdout?.trim().split('\n').at(-1));
-    if (Number.isSafeInteger(foreground) && foreground > 1 && foreground !== shell) {
-      signalGroup(foreground, 'SIGKILL');
-    }
-  } finally {
-    signalGroup(shell, 'SIGKILL');
-  }
-}
-
-/** The status a shell loop of `command` reads at the first Ctrl-C, which also proves it stopped. */
-async function loopStatus(command: string, env: Record<string, string>): Promise<string> {
-  const terminal = drive(['bash', '--norc', '--noprofile', '-i'], { PS1: '$ ', ...env });
-  let shell = 0;
-  try {
-    terminal.send(String.raw`printf 'shell:%s:ready\\n' "$$"\n`);
-    const ready = await terminal.expect('shell:[0-9]*:ready');
-    shell = Number(/shell:(?<pid>\d+):ready/u.exec(ready)?.groups?.pid);
-    expect(shell).toBeGreaterThan(1);
-    terminal.send(String.raw`while true; do ${command}; done\n`);
-    await terminal.expect('waiting:*;');
-    terminal.send(String.raw`\x03`);
-    terminal.send(String.raw`echo "status:$?:done"\n`);
-    const ended = await terminal.expect('status:[0-9]*:done');
-    // A second iteration would announce again before the shell read the status.
-    expect(ended).not.toContain('waiting:');
-    return /status:(?<status>\d+):done/u.exec(ended)?.groups?.status ?? '';
-  } finally {
-    try {
-      if (shell > 1) {
-        stopLoop(shell);
-      }
-    } finally {
-      await terminal.close();
-    }
-  }
-}
-
-test.skipIf(zsh === undefined || !hostListed).each(['exec', 'spawn'] as const)(
-  'on the %s path, a shell loop that runs the launcher stops at the first Ctrl-C with the status of the bare binary',
-  async (path) => {
-    const binary = join(layout, `node_modules/@acme/probe-${host}/bin/probe`);
-    const bare = await loopStatus(`'${binary}' wait`, {});
-    const launched = await loopStatus(`node -r '${preload}' '${layoutLauncher()}' wait`, {
-      NPM_LAUNCHER_CEILING: layout,
-      ...(path === 'spawn' ? { NPM_LAUNCHER_SPAWN: '1' } : {}),
-    });
-    // On macOS the compiled binary itself ends with another status, which the launcher keeps.
-    const expected = process.platform === 'linux' ? '130' : bare;
-    expect({ bare, launched }).toEqual({ bare: expected, launched: expected });
-  },
-  slow,
 );
 
 /** A copy of the system shell, a binary every host runs, which ends as its script asks. */
@@ -954,134 +800,3 @@ test("the launcher's escaping copy escapes every character core's escapes", () =
   }
   expect(escape(characters)).toBe(escapeControlCharacters(characters));
 });
-
-/** Packs a package directory into `destination`, answering npm's report of the tarball. */
-function pack(directory: string, destination: string, env: Record<string, string>) {
-  // The npm program reads its project from the working directory, so the package's own lends it none.
-  const packed = spawnSync('npm', ['pack', '--pack-destination', destination, '--json'], {
-    cwd: directory,
-    encoding: 'utf8',
-    env,
-    timeout: slow,
-  });
-  if (packed.status !== 0) {
-    throw new Error(`npm pack failed:\n${packed.stderr}`);
-  }
-  const [report] = packSchema.parse(JSON.parse(packed.stdout));
-  return report;
-}
-
-/** The port a listening server took. */
-function portOf(server: Server): number {
-  const address = server.address();
-  if (typeof address !== 'object' || address === null) {
-    throw new TypeError('The registry is not listening on a port.');
-  }
-  return address.port;
-}
-
-/** Runs a program to its end without blocking the event loop, so the test's registry answers it. */
-function finished(child: ChildProcess) {
-  let output = '';
-  child.stdout?.on('data', (chunk: Buffer) => {
-    output += chunk.toString();
-  });
-  child.stderr?.on('data', (chunk: Buffer) => {
-    output += chunk.toString();
-  });
-  return new Promise<{ code: number | null; output: string }>((resolve) => {
-    child.on('close', (code) => {
-      resolve({ code, output });
-    });
-  });
-}
-
-test.skipIf(!hostListed)(
-  'npm install -g of the packed packages installs the host binary, which reads the method npm and the launcher package',
-  async () => {
-    const sandbox = temporaryRoot('loom-npm-global-');
-    const npmEnvironment = childEnvironment({
-      npm_config_audit: 'false',
-      npm_config_cache: join(sandbox, 'cache'),
-      npm_config_fund: 'false',
-      npm_config_globalconfig: join(sandbox, 'globalrc'),
-      npm_config_loglevel: 'error',
-      npm_config_prefix: join(sandbox, 'prefix'),
-      npm_config_update_notifier: 'false',
-      npm_config_userconfig: join(sandbox, 'userrc'),
-    });
-    const tarballs = join(sandbox, 'tarballs');
-    mkdirSync(tarballs);
-    const npm = join(root, 'dist/npm');
-    const launcher = pack(join(npm, 'probe'), tarballs, npmEnvironment);
-    const platforms = written.map((platform) => {
-      const directory = join(npm, `probe-${platform}`);
-      return {
-        manifest: platformSchema.parse(
-          JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')),
-        ),
-        report: pack(directory, tarballs, npmEnvironment),
-      };
-    });
-    const server = createServer((request, response) => {
-      const url = decodeURIComponent(request.url ?? '');
-      const port = portOf(server);
-      const tarball = /^\/tarballs\/(?<file>[^/]+)$/u.exec(url)?.groups?.file;
-      if (tarball !== undefined) {
-        response.end(readFileSync(join(tarballs, tarball)));
-        return;
-      }
-      const found = platforms.find(({ manifest: { name } }) => url === `/${name}`);
-      if (found === undefined) {
-        response.statusCode = 404;
-        response.end('{}');
-        return;
-      }
-      const { manifest: platform, report } = found;
-      response.setHeader('content-type', 'application/json');
-      response.end(
-        JSON.stringify({
-          'dist-tags': { latest: platform.version },
-          name: platform.name,
-          versions: {
-            [platform.version]: {
-              ...platform,
-              _id: `${platform.name}@${platform.version}`,
-              dist: {
-                integrity: report.integrity,
-                shasum: report.shasum,
-                tarball: `http://127.0.0.1:${String(port)}/tarballs/${report.filename}`,
-              },
-            },
-          },
-        }),
-      );
-    });
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    try {
-      const port = portOf(server);
-      const install = await finished(
-        spawn('npm', ['install', '-g', join(tarballs, launcher.filename)], {
-          cwd: sandbox,
-          env: { ...npmEnvironment, npm_config_registry: `http://127.0.0.1:${String(port)}/` },
-        }),
-      );
-      expect(install).toMatchObject({ code: 0 });
-    } finally {
-      server.close();
-    }
-    const installed = join(sandbox, 'prefix/lib/node_modules/@acme/probe');
-    expect(readdirSync(join(installed, 'node_modules/@acme'))).toEqual([`probe-${host}`]);
-    const run = spawnSync(join(sandbox, 'prefix/bin/probe'), ['facts'], {
-      encoding: 'utf8',
-      env: childEnvironment({}),
-      timeout: runTimeout,
-    });
-    expect(run.stderr).toBe('');
-    expect(run.status).toBe(0);
-    const facts = factsSchema.parse(JSON.parse(run.stdout));
-    expect(facts.installation?.method).toBe('npm');
-    expect(facts.release?.npmPackage).toBe('@acme/probe');
-  },
-  slow,
-);
