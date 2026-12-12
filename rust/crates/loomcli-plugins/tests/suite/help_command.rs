@@ -267,3 +267,25 @@ async fn a_word_after_the_delimiter_is_an_argument_of_the_help_command() {
     assert_eq!(expected.status, 0);
     assert_eq!(run(&app, &["help", "--", "add"]).await, expected);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn help_still_takes_over_a_held_non_unicode_text_error() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let app = Application::new("notes").plugins((help(),)).command(
+        Command::new("add")
+            .argument("title", loomcli_core::Arg::string())
+            .action(noop),
+    );
+    let expected = run(&app, &["add", "--help"]).await;
+    assert_eq!(expected.status, 0);
+    let args = [
+        "add".into(),
+        OsString::from_vec(vec![0xff]),
+        "--help".into(),
+    ];
+    let (actual, _) = run_with(&app, MockFields::new().argv(args), None).await;
+    assert_eq!(actual, expected);
+}

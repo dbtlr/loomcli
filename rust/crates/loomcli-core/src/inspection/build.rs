@@ -181,6 +181,7 @@ fn command_node(
             .passthrough
             .as_ref()
             .map(|mode| super::PassthroughNode {
+                native: mode.native,
                 description: mode.description.clone(),
             }),
         stdin: command.stdin.as_ref().map(|stdin| StdinNode {

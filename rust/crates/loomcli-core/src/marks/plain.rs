@@ -11,7 +11,7 @@ pub(crate) fn accessible(env: &Env) -> bool {
 
 /// Whether argv names the mark before the first bare `--`. A value attached to a Boolean
 /// spelling matches no entry in the global table.
-pub(crate) fn chosen(application: &ApplicationDeclaration, argv: &[String]) -> bool {
+pub(crate) fn chosen(application: &ApplicationDeclaration, argv: &[std::ffi::OsString]) -> bool {
     let Some(name) = marked(application, "plain") else {
         return false;
     };
@@ -20,6 +20,6 @@ pub(crate) fn chosen(application: &ApplicationDeclaration, argv: &[String]) -> b
             .global_table
             .table
             .iter()
-            .any(|(spelling, entry)| spelling == word && entry.name == name)
+            .any(|(spelling, entry)| word == spelling.as_str() && entry.name == name)
     })
 }

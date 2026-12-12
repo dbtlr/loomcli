@@ -89,11 +89,14 @@ fn word(word: String) -> Offer {
     }
 }
 
-fn reached_offers(graph: &CommandGraph, path: &[String], prefix: &str) -> Vec<Offer> {
+fn reached_offers(graph: &CommandGraph, path: &[std::ffi::OsString], prefix: &str) -> Vec<Offer> {
     let mut reached = &graph.root;
     for word in path {
+        let Some(word) = word.to_str() else {
+            return Vec::new();
+        };
         let Some(child) = reached.children.iter().find(|child| {
-            child.name.as_deref() == Some(word.as_str()) || child.aliases.contains(word)
+            child.name.as_deref() == Some(word) || child.aliases.iter().any(|alias| alias == word)
         }) else {
             return Vec::new();
         };

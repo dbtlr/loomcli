@@ -841,3 +841,70 @@ async fn rejects_each_structural_fault_without_dispatch() {
         );
     }
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn unknown_command_keeps_native_words_and_quotes_the_display_spelling_once() {
+    use loomcli_core::{Activation, NoOptions, Plugin, RunOptions};
+    use loomcli_testing::{MockFields, mock_process};
+    use std::ffi::OsString;
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+
+    let reader =
+        Plugin::<NoOptions>::new("reader").middleware(Activation::Always, |ctx, next| async move {
+            let unknown = ctx.unknown_command.as_ref().unwrap();
+            assert_eq!(unknown.word.as_bytes(), b"bad\xff");
+            assert_eq!(unknown.rest[0].as_bytes(), b"bad\xfe");
+            next.run().await.map(|_| ())
+        });
+    let app = Application::new("kit")
+        .plugins([reader])
+        .command(Command::new("get").action(report));
+    let process = mock_process(MockFields::new().argv([
+        OsString::from_vec(b"bad\xff".to_vec()),
+        OsString::from_vec(b"bad\xfe".to_vec()),
+    ]));
+    assert_eq!(
+        app.run(RunOptions::new().process(process.clone()))
+            .await
+            .get(),
+        2
+    );
+    assert_eq!(
+        process.stderr_text(),
+        "kit: Unknown command \"bad\\xFF\". Use one of: get.\n"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn only_native_passthrough_accepts_non_unicode_words() {
+    use loomcli_core::{Context, Passthrough, RunOptions};
+    use loomcli_testing::{MockFields, mock_process};
+    use std::ffi::OsString;
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+
+    for (mode, expected) in [(Passthrough::new(), 2), (Passthrough::new().native(), 0)] {
+        let app = Application::new("probe")
+            .passthrough(mode)
+            .action(|ctx: Context| async move {
+                assert_eq!(ctx.passthrough[0].as_bytes(), b"bad\xff");
+                ctx.out.print("dispatched").await
+            });
+        let process = mock_process(
+            MockFields::new().argv(["--".into(), OsString::from_vec(b"bad\xff".to_vec())]),
+        );
+        assert_eq!(
+            app.run(RunOptions::new().process(process.clone()))
+                .await
+                .get(),
+            expected
+        );
+        if expected == 2 {
+            assert_eq!(process.stderr_text(), "probe: Supply valid UTF-8 text.\n");
+            assert!(process.stdout_text().is_empty());
+        } else {
+            assert_eq!(process.stdout_text(), "dispatched\n");
+        }
+    }
+}

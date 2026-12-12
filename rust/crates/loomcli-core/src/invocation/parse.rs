@@ -10,6 +10,8 @@
 //! sits, and only the first fault in word order is held. An unknown Command stops the walk.
 //! `locate` reads the earlier words of an unfinished invocation through the same walk.
 
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStrExt;
 use std::sync::Arc;
 
 use crate::commands::declaration::ErasedAction;
@@ -18,8 +20,8 @@ use crate::failures::{
     RepeatedOptionError, UnexpectedArgumentError, UnexpectedValueError, UnknownCommandError,
     UnknownOptionError,
 };
-use crate::inputs::SuppliedValue;
 use crate::inputs::table::{Form, Table};
+use crate::inputs::{SuppliedValue, display_word};
 use crate::inspection::{CommandNode, TypedInputs};
 use crate::plugins::UnknownCommand;
 
@@ -76,7 +78,7 @@ impl Entry {
     }
 
     /// How many words a bare spelling can take from those remaining.
-    fn separate_words(&self, following: &[String]) -> usize {
+    fn separate_words(&self, following: &[OsString]) -> usize {
         let count = match self.form {
             Form::Arity { words, .. } => words,
             Form::Separate { .. } => 1,
@@ -169,25 +171,24 @@ pub(crate) struct Grammar {
 
 /// Whether a word is an option word: `--` and at least one more character, or `-` and an ASCII
 /// letter. Every other word is a plain word, so `-`, `-5`, and `-.5` are values or arguments.
-pub(crate) fn is_option_word(word: &str) -> bool {
-    if let Some(rest) = word.strip_prefix("--") {
-        return !rest.is_empty();
+pub(crate) fn is_option_word(word: impl AsRef<OsStr>) -> bool {
+    match word.as_ref().as_bytes() {
+        [b'-', b'-', _, ..] => true,
+        [b'-', letter, ..] => letter.is_ascii_alphabetic(),
+        _ => false,
     }
-    word.strip_prefix('-')
-        .and_then(|rest| rest.chars().next())
-        .is_some_and(|letter| letter.is_ascii_alphabetic())
 }
 
 /// A word the grammar never consumes as a separate value: an option word or the bare `--`.
-pub(crate) fn refuses_value(word: &str) -> bool {
-    word == "--" || is_option_word(word)
+pub(crate) fn refuses_value(word: impl AsRef<OsStr>) -> bool {
+    word.as_ref() == "--" || is_option_word(word)
 }
 
 /// The value one occurrence supplies. A tuple holds a complete arity occurrence.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Supplied {
-    Text(String),
-    Tuple(Vec<String>),
+    Text(OsString),
+    Tuple(Vec<OsString>),
     Flag(bool),
     Count(u32),
 }
@@ -229,7 +230,7 @@ pub(crate) enum Occurrence<'g> {
     Awaiting {
         option: &'g Entry,
         spelling: String,
-        words: Vec<String>,
+        words: Vec<OsString>,
     },
 }
 
@@ -273,9 +274,9 @@ pub(crate) struct WordReading<'g> {
 /// One scope's parsed option values, each map in the order the words first supplied each name.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct OptionValues {
-    pub(crate) strings: Vec<(String, String)>,
-    pub(crate) lists: Vec<(String, Vec<String>)>,
-    pub(crate) tuples: Vec<(String, Vec<Vec<String>>)>,
+    pub(crate) strings: Vec<(String, OsString)>,
+    pub(crate) lists: Vec<(String, Vec<OsString>)>,
+    pub(crate) tuples: Vec<(String, Vec<Vec<OsString>>)>,
     pub(crate) booleans: Vec<(String, bool)>,
     pub(crate) counts: Vec<(String, u32)>,
     /// The spelling of the token that last supplied each option.
@@ -332,17 +333,17 @@ impl OptionValues {
     }
 
     /// The one string supplied for `name`.
-    pub(crate) fn string(&self, name: &str) -> Option<&String> {
+    pub(crate) fn string(&self, name: &str) -> Option<&OsString> {
         get(&self.strings, name)
     }
 
     /// The strings a multiple option collected for `name`.
-    pub(crate) fn list(&self, name: &str) -> Option<&Vec<String>> {
+    pub(crate) fn list(&self, name: &str) -> Option<&Vec<OsString>> {
         get(&self.lists, name)
     }
 
     /// The groups of words, one per supplied arity occurrence.
-    pub(crate) fn tuples(&self, name: &str) -> Option<&[Vec<String>]> {
+    pub(crate) fn tuples(&self, name: &str) -> Option<&[Vec<OsString>]> {
         get(&self.tuples, name).map(Vec::as_slice)
     }
 
@@ -364,9 +365,20 @@ impl OptionValues {
     /// Writes one value an input source filled, where its shape keeps it.
     pub(crate) fn fill(&mut self, name: &str, value: Fill) {
         match value {
-            Fill::Text(text) => set(&mut self.strings, name, text),
-            Fill::List(list) => set(&mut self.lists, name, list),
-            Fill::Tuples(tuples) => set(&mut self.tuples, name, tuples),
+            Fill::Text(text) => set(&mut self.strings, name, text.into()),
+            Fill::List(list) => set(
+                &mut self.lists,
+                name,
+                list.into_iter().map(Into::into).collect(),
+            ),
+            Fill::Tuples(tuples) => set(
+                &mut self.tuples,
+                name,
+                tuples
+                    .into_iter()
+                    .map(|words| words.into_iter().map(Into::into).collect())
+                    .collect(),
+            ),
             Fill::Flag(flag) => set(&mut self.booleans, name, flag),
             Fill::Count(count) => set(&mut self.counts, name, count),
         }
@@ -444,7 +456,7 @@ impl OptionValues {
     }
 
     /// Records one string value, and answers the position it took.
-    fn write_string(&mut self, option: &Entry, value: &str) -> usize {
+    fn write_string(&mut self, option: &Entry, value: &OsStr) -> usize {
         let name = option.name.as_str();
         if !option.collects() {
             set(&mut self.strings, name, value.to_owned());
@@ -507,7 +519,7 @@ fn bare_value<'g>(option: &'g Entry, spelling: &str) -> Option<Occurrence<'g>> {
     let (value, implied) = match &option.form {
         Form::Boolean { value } => (Supplied::Flag(*value), false),
         Form::Count => (Supplied::Count(1), false),
-        Form::Implied { implied, .. } => (Supplied::Text(implied.clone()), true),
+        Form::Implied { implied, .. } => (Supplied::Text(implied.into()), true),
         Form::Separate { .. } | Form::Arity { .. } => return None,
     };
     Some(Occurrence::Value {
@@ -531,7 +543,11 @@ fn refused_spelling(word: &str) -> Option<String> {
 }
 
 /// Reads the separate words after a spelling. The next option word stays available to the parser.
-fn separate_value<'g>(option: &'g Entry, spelling: &str, following: &[String]) -> WordReading<'g> {
+fn separate_value<'g>(
+    option: &'g Entry,
+    spelling: &str,
+    following: &[OsString],
+) -> WordReading<'g> {
     let takes = option.separate_words(following);
     let arity = option.arity();
     let spelling = spelling.to_owned();
@@ -553,7 +569,7 @@ fn separate_value<'g>(option: &'g Entry, spelling: &str, following: &[String]) -
             option,
             spelling,
             received: takes,
-            refused: arity.and_then(|_| refused_spelling(refused)),
+            refused: arity.and_then(|_| refused_spelling(&display_word(refused))),
         }
     } else {
         Occurrence::Awaiting {
@@ -571,17 +587,19 @@ fn separate_value<'g>(option: &'g Entry, spelling: &str, following: &[String]) -
 /// A word that starts with `--`, split at its first `=` into the spelling and the value it carries.
 fn read_long<'g>(
     context: &WordContext<'_, 'g>,
-    word: &str,
-    following: &[String],
+    word: &OsStr,
+    following: &[OsString],
 ) -> WordReading<'g> {
-    let (spelling, inline) = match word.split_once('=') {
-        Some((spelling, inline)) => (spelling, Some(inline)),
-        None => (word, None),
-    };
-    let Some(option) = lookup(context.table, spelling) else {
+    let mut parts = word.as_bytes().splitn(2, |byte| *byte == b'=');
+    let name = OsStr::from_bytes(parts.next().unwrap_or_default());
+    let inline = parts.next().map(OsStr::from_bytes);
+    let Some((spelling, option)) = name
+        .to_str()
+        .and_then(|spelling| lookup(context.table, spelling).map(|option| (spelling, option)))
+    else {
         return WordReading {
             occurrences: vec![Occurrence::Unknown {
-                spelling: spelling.to_owned(),
+                spelling: display_word(name),
             }],
             takes: 0,
         };
@@ -609,7 +627,7 @@ fn read_long<'g>(
         Occurrence::Value {
             option,
             spelling: spelling.to_owned(),
-            value: Supplied::Text(inline.to_owned()),
+            value: Supplied::Text(inline.into()),
             lead: Some(format!("{spelling}=")),
             implied: false,
         }
@@ -617,7 +635,7 @@ fn read_long<'g>(
         Occurrence::Unexpected {
             option,
             spelling: spelling.to_owned(),
-            value: inline.to_owned(),
+            value: display_word(inline),
         }
     };
     WordReading {
@@ -626,14 +644,13 @@ fn read_long<'g>(
     }
 }
 
-/// One short group being walked: its word, its letters by code point, the word after it, and the
+/// One short group being walked: its word, the words after it, and the
 /// options its earlier letters set, which a later letter repeats.
 struct Group<'a, 'b, 'g> {
     context: &'b WordContext<'a, 'g>,
-    letters: Vec<char>,
-    following: &'b [String],
+    following: &'b [OsString],
     set: Vec<String>,
-    word: &'b str,
+    word: &'b [u8],
 }
 
 /// What one letter of a group holds, and whether it ends the walk.
@@ -644,12 +661,12 @@ struct LetterReading<'g> {
 
 /// A Boolean letter is set and a counted letter adds one, and the walk continues; a `=` after either
 /// is a value it cannot take.
-fn valueless_letter<'g>(option: &'g Entry, spelling: String, rest: &str) -> LetterReading<'g> {
-    let occurrence = match rest.strip_prefix('=') {
+fn valueless_letter<'g>(option: &'g Entry, spelling: String, rest: &[u8]) -> LetterReading<'g> {
+    let occurrence = match rest.strip_prefix(b"=") {
         Some(value) => Occurrence::Unexpected {
             option,
             spelling,
-            value: value.to_owned(),
+            value: display_word(OsStr::from_bytes(value)),
         },
         None => {
             let value = match option.form {
@@ -681,7 +698,7 @@ fn value_letter<'g>(
     group: &Group<'_, '_, 'g>,
     option: &'g Entry,
     spelling: String,
-    rest: &str,
+    rest: &[u8],
 ) -> LetterReading<'g> {
     if rest.is_empty() {
         let reading = match bare_value(option, &spelling) {
@@ -696,19 +713,22 @@ fn value_letter<'g>(
             ends: true,
         };
     }
-    let value = rest.strip_prefix('=').unwrap_or(rest);
+    let value = rest.strip_prefix(b"=").unwrap_or(rest);
     let occurrence = if option.arity().is_some() {
         Occurrence::Unexpected {
             option,
             spelling,
-            value: value.to_owned(),
+            value: display_word(OsStr::from_bytes(value)),
         }
     } else {
-        let lead = group.word[..group.word.len() - value.len()].to_owned();
+        // Only ASCII option letters and an optional '=' precede the native value.
+        let lead = display_word(OsStr::from_bytes(
+            &group.word[..group.word.len() - value.len()],
+        ));
         Occurrence::Value {
             option,
             spelling,
-            value: Supplied::Text(value.to_owned()),
+            value: Supplied::Text(OsStr::from_bytes(value).to_owned()),
             lead: Some(lead),
             implied: false,
         }
@@ -724,8 +744,19 @@ fn value_letter<'g>(
 
 /// The letter at one index of a group, read against the group's table.
 fn read_letter<'g>(group: &mut Group<'_, '_, 'g>, index: usize) -> LetterReading<'g> {
-    let spelling = format!("-{}", group.letters[index]);
-    let rest: String = group.letters[index + 1..].iter().collect();
+    // A non-ASCII letter ends the group with an unknown spelling. Decode only
+    // that diagnostic, never the bytes after a value-taking letter.
+    let byte = group.word[index];
+    let letter = if byte.is_ascii() {
+        char::from(byte)
+    } else {
+        String::from_utf8_lossy(&group.word[index..])
+            .chars()
+            .next()
+            .unwrap_or(char::REPLACEMENT_CHARACTER)
+    };
+    let spelling = format!("-{letter}");
+    let rest = &group.word[index + 1..];
     let Some(option) = lookup(group.context.table, &spelling) else {
         return LetterReading {
             reading: WordReading {
@@ -752,9 +783,9 @@ fn read_letter<'g>(group: &mut Group<'_, '_, 'g>, index: usize) -> LetterReading
     }
     group.set.push(option.name.clone());
     if option.is_string() {
-        value_letter(group, option, spelling, &rest)
+        value_letter(group, option, spelling, rest)
     } else {
-        valueless_letter(option, spelling, &rest)
+        valueless_letter(option, spelling, rest)
     }
 }
 
@@ -763,18 +794,17 @@ fn read_letter<'g>(group: &mut Group<'_, '_, 'g>, index: usize) -> LetterReading
 /// are never read as letters.
 fn read_group<'g>(
     context: &WordContext<'_, 'g>,
-    word: &str,
-    following: &[String],
+    word: &OsStr,
+    following: &[OsString],
 ) -> WordReading<'g> {
     let mut group = Group {
         context,
-        letters: word.chars().skip(1).collect(),
         following,
         set: Vec::new(),
-        word,
+        word: word.as_bytes(),
     };
     let mut occurrences = Vec::new();
-    for index in 0..group.letters.len() {
+    for index in 1..group.word.len() {
         let letter = read_letter(&mut group, index);
         occurrences.extend(letter.reading.occurrences);
         if letter.ends {
@@ -790,15 +820,19 @@ fn read_group<'g>(
     }
 }
 
-/// One option word read against one table, with its remaining words available as values.
+fn display_words(words: &[OsString]) -> Vec<String> {
+    words.iter().map(|word| display_word(word)).collect()
+}
+
+/// One option word and the remaining words available as values.
 fn read_option_word<'g>(
     table: &'g SpellingTable,
     values: &ScopeValues,
-    word: &str,
-    following: &[String],
+    word: &OsStr,
+    following: &[OsString],
 ) -> WordReading<'g> {
     let context = WordContext { table, values };
-    if word.starts_with("--") {
+    if word.as_bytes().starts_with(b"--") {
         read_long(&context, word, following)
     } else {
         read_group(&context, word, following)
@@ -825,7 +859,7 @@ pub(crate) struct AwaitingValue {
     pub(crate) name: String,
     pub(crate) spelling: String,
     pub(crate) arity: Option<usize>,
-    pub(crate) words: Vec<String>,
+    pub(crate) words: Vec<OsString>,
 }
 
 /// The state one reading carries from word to word, through routing and the routed Command's words
@@ -842,7 +876,7 @@ struct ReadState<'g> {
     held_booleans: Vec<(String, bool)>,
     path: Vec<String>,
     pending: Vec<(usize, Occurrence<'g>)>,
-    positionals: Vec<String>,
+    positionals: Vec<OsString>,
     read: usize,
     routed: bool,
     supplied: Vec<(usize, String)>,
@@ -1107,7 +1141,7 @@ impl<'g> ReadState<'g> {
     }
 
     /// One plain word after routing: the routed Command's next positional.
-    fn positional(&mut self, word: &str) {
+    fn positional(&mut self, word: &OsStr) {
         self.stamp();
         self.positionals.push(word.to_owned());
         let position = self.positionals.len() - 1;
@@ -1120,7 +1154,7 @@ impl<'g> ReadState<'g> {
     }
 
     /// One word of the routed Command, read against its table. Answers how many later words it took.
-    fn read_command_word(&mut self, word: &str, following: &[String]) -> usize {
+    fn read_command_word(&mut self, word: &OsStr, following: &[OsString]) -> usize {
         if !is_option_word(word) {
             self.positional(word);
             return 0;
@@ -1183,25 +1217,29 @@ pub(crate) struct RoutingFailure<'g> {
 }
 
 impl<'g> RoutingFailure<'g> {
-    pub(crate) fn new(
+    pub(crate) fn new<W: AsRef<OsStr>>(
         command: &'g GrammarCommand,
         path: Vec<String>,
-        word: &str,
-        rest: &[String],
+        word: &W,
+        rest: &[W],
     ) -> Self {
         Self {
             command,
             path,
             unknown: Arc::new(UnknownCommand {
-                word: word.to_owned(),
-                rest: rest.to_vec(),
+                word: word.as_ref().to_owned(),
+                rest: rest.iter().map(|word| word.as_ref().to_owned()).collect(),
             }),
         }
     }
 
     /// Builds the error for the chain. Completion and the verbosity scan need only the route.
     pub(crate) fn error(&self) -> Error {
-        UnknownCommandError::new(&self.unknown.word, candidates_of(self.command)).into()
+        UnknownCommandError::new(
+            display_word(&self.unknown.word),
+            candidates_of(self.command),
+        )
+        .into()
     }
 }
 
@@ -1218,9 +1256,9 @@ pub(crate) struct WordsRead<'g> {
     pub(crate) faulted: Vec<String>,
     pub(crate) global_fault: bool,
     pub(crate) held_booleans: Vec<(String, bool)>,
-    pub(crate) passthrough: Vec<String>,
+    pub(crate) passthrough: Vec<OsString>,
     pub(crate) path: Vec<String>,
-    pub(crate) positionals: Vec<String>,
+    pub(crate) positionals: Vec<OsString>,
     pub(crate) read: usize,
     pub(crate) supplied: Vec<String>,
     pub(crate) values: ScopeValues,
@@ -1300,7 +1338,7 @@ impl WordsRead<'_> {
 /// children, and a parent's own option stays unbound.
 pub(crate) fn read_words<'g>(
     grammar: &'g Grammar,
-    words: &[String],
+    words: &[OsString],
     partial: bool,
 ) -> Result<WordsRead<'g>, RoutingFailure<'g>> {
     let mut state = ReadState {
@@ -1342,8 +1380,16 @@ pub(crate) fn read_words<'g>(
         if word == "--" {
             delimited = true;
             let tail = &words[index + 1..];
-            if state.command.node.passthrough.is_some() {
-                passthrough = tail.to_vec();
+            if let Some(mode) = &state.command.node.passthrough {
+                if mode.native || tail.iter().all(|word| word.to_str().is_some()) {
+                    passthrough = tail.to_vec();
+                } else {
+                    state.stamp();
+                    state.hold(
+                        crate::InputError::new(crate::inputs::messages::UTF8_TEXT, vec![]).into(),
+                        false,
+                    );
+                }
             } else {
                 for word in tail {
                     state.positional(word);
@@ -1379,7 +1425,7 @@ pub(crate) fn read_words<'g>(
 fn route<'g>(
     grammar: &'g Grammar,
     state: &mut ReadState<'g>,
-    words: &[String],
+    words: &[OsString],
 ) -> Result<usize, RoutingFailure<'g>> {
     let mut index = 0;
     while let Some(word) = words.get(index) {
@@ -1409,7 +1455,7 @@ fn route<'g>(
             if command.children.is_empty() {
                 break;
             }
-            let Some((name, child)) = command.route(word) else {
+            let Some((name, child)) = word.to_str().and_then(|name| command.route(name)) else {
                 if !command.arguments.is_empty() {
                     break;
                 }
@@ -1422,7 +1468,7 @@ fn route<'g>(
             };
             // An alias routes like the canonical name, and the path reports that name alone.
             state.escapable = (!command.arguments.is_empty() && command.node.passthrough.is_none())
-                .then(|| word.clone());
+                .then(|| display_word(word));
             state.command = child;
             state.path.push(name.clone());
             1
@@ -1444,7 +1490,7 @@ pub(crate) struct ParsedInvocation<'g> {
     pub(crate) faulted: Vec<String>,
     /// Whether a global option faulted.
     pub(crate) global_fault: bool,
-    pub(crate) passthrough: Vec<String>,
+    pub(crate) passthrough: Vec<OsString>,
     pub(crate) path: Vec<String>,
     pub(crate) values: ScopeValues,
     /// Under an invocation by name, each input whose value no token spells, with the issue that
@@ -1457,7 +1503,7 @@ pub(crate) struct ParsedInvocation<'g> {
 /// The words each positional slot received: a variadic slot collects them, any other holds one.
 fn bind_arguments(
     command: &GrammarCommand,
-    positionals: &[String],
+    positionals: &[OsString],
 ) -> Vec<(String, SuppliedValue)> {
     let mut bound: Vec<(String, SuppliedValue)> = Vec::new();
     let mut prefix = positionals;
@@ -1493,7 +1539,7 @@ fn bind_arguments(
 /// the words is a missing value.
 pub(crate) fn parse_invocation<'g>(
     grammar: &'g Grammar,
-    argv: &[String],
+    argv: &[OsString],
 ) -> Result<ParsedInvocation<'g>, RoutingFailure<'g>> {
     let read = read_words(grammar, argv, false)?;
     let missing = read.awaiting.as_ref().map(|awaiting| HeldFault {
@@ -1520,7 +1566,7 @@ pub(crate) fn parse_invocation<'g>(
         FaultKind::Extra(position) => UnexpectedArgumentError::new(
             read.path.clone(),
             read.command.arguments.len(),
-            read.positionals[position..].to_vec(),
+            display_words(&read.positionals[position..]),
         )
         .into(),
     });
@@ -1548,5 +1594,5 @@ pub(crate) fn parse_invocation<'g>(
 /// What locate reads of one option word: the occurrences it holds against the routed Command's
 /// table and the earlier words' values, with no next word.
 pub(crate) fn read_last_word<'g>(read: &WordsRead<'g>, word: &str) -> Vec<Occurrence<'g>> {
-    read_option_word(&read.command.table, &read.values, word, &[]).occurrences
+    read_option_word(&read.command.table, &read.values, OsStr::new(word), &[]).occurrences
 }

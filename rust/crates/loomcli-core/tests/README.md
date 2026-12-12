@@ -210,3 +210,7 @@ See the [testing crate test map](../../loomcli-testing/tests/README.md).
 | `packages/eslint-plugin/tests/unrooted-configuration.test.ts` | Not applicable: tests the ESLint rule that reports a `configuration()` call whose scopes can read the project scope with no root markers. In Rust the root markers live in `config::Scope::Project { root }`, so the choice is in the call and nothing needs a rule; the project-scope lookup is in `config_lookup.rs` (the `config.test.ts` row of `maps/config.md`). |
 | `packages/eslint-plugin/tests/undescribed.test.ts` | Not applicable: tests the ESLint rule that reports a Command, option, or argument declared without a description. Its Rust form is `loomcli_testing::assert_described(&app)`, a test the application keeps, as `docs/guide/from-typescript.md` ("Lint rules") says; it is tested in `crates/loomcli-testing/tests/assert_assembles.rs`. |
 | `packages/eslint-plugin/tests/plugin.test.ts` | Not applicable: checks that the ESLint plugin ships exactly its six rules, each with a description and a link into the reference page, the plugin's name and version against its manifest, and the shape of the `recommended` and `oxlint` configurations. Rust has no plugin to ship; the per-rule Rust forms are listed in the rows above and in `docs/guide/from-typescript.md` ("Lint rules"). |
+
+## Native arguments
+
+The Rust cases in [suite/parse.rs](suite/parse.rs) check native unknown-command words, one layer of diagnostic quoting, and the distinction between text and native passthrough.

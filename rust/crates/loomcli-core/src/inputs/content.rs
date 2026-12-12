@@ -1,7 +1,7 @@
 //! Content inputs and the standalone stdin declaration: the lazy handles an action reads, and the
 //! preparation that checks each source's count, existence, and readability without reading it.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,7 +21,7 @@ pub enum ContentKind {
     /// dot segments and trailing separators reach the file system as written.
     File {
         /// The absolute path.
-        path: String,
+        path: PathBuf,
     },
     /// Piped stdin.
     Stdin,
@@ -41,7 +41,8 @@ pub(crate) enum ContentSource {
 pub struct Content {
     /// Where it reads from.
     pub kind: ContentKind,
-    /// The name a message prints: the operand as the operator supplied it, or `stdin`.
+    /// The display name, with non-Unicode operands escaped, or `stdin`. Read the
+    /// native file path from [`ContentKind::File`].
     pub name: String,
     pub(crate) source: ContentSource,
 }
@@ -211,21 +212,8 @@ fn stdin_content(host: &Host) -> Content {
 
 /// The operand as a path under the run's working directory, joined to it without normalizing, so
 /// its dot segments and trailing separators reach file system resolution.
-fn absolute_source(name: &str, host: &Host) -> PathBuf {
-    if Path::new(name).is_absolute() {
-        return PathBuf::from(name);
-    }
-    let mut path = OsString::from(host.cwd.as_os_str());
-    if !host
-        .cwd
-        .as_os_str()
-        .to_string_lossy()
-        .ends_with(std::path::MAIN_SEPARATOR)
-    {
-        path.push(std::path::MAIN_SEPARATOR_STR);
-    }
-    path.push(name);
-    PathBuf::from(path)
+fn absolute_source(name: &OsStr, host: &Host) -> PathBuf {
+    host.cwd.join(name)
 }
 
 /// Whether a probe's error is a verdict on the path, which rejects it, rather than a failure of
@@ -332,8 +320,8 @@ fn readable(path: &Path) -> Result<bool, Error> {
 }
 
 /// A successful probe leaves opening the file to the action's first read.
-fn file_content(name: &str, scope: &ContentScope<'_>) -> Result<Result<Content, Issue>, Error> {
-    if name.is_empty() || name.contains('\0') {
+fn file_content(name: &OsStr, scope: &ContentScope<'_>) -> Result<Result<Content, Issue>, Error> {
+    if name.is_empty() || name.as_encoded_bytes().contains(&0) {
         return Ok(Err(Issue::new(messages::UNREADABLE_FILE)));
     }
     let path = absolute_source(name, scope.host);
@@ -341,10 +329,8 @@ fn file_content(name: &str, scope: &ContentScope<'_>) -> Result<Result<Content, 
         return Ok(Err(Issue::new(messages::UNREADABLE_FILE)));
     }
     Ok(Ok(Content {
-        kind: ContentKind::File {
-            path: path.to_string_lossy().into_owned(),
-        },
-        name: name.to_owned(),
+        kind: ContentKind::File { path: path.clone() },
+        name: super::display_word(name),
         source: ContentSource::File(path),
     }))
 }
@@ -352,10 +338,10 @@ fn file_content(name: &str, scope: &ContentScope<'_>) -> Result<Result<Content, 
 /// The operands one input names, with `-` appended when the input claims stdin, the run is an
 /// argv run whose stdin is no terminal, and a collection or an input with no operand reads it.
 fn source_tokens(
-    raw: &[String],
+    raw: &[OsString],
     settings: &ContentSettings,
     scope: &ContentScope<'_>,
-) -> Vec<String> {
+) -> Vec<OsString> {
     let mut tokens = raw.to_vec();
     if settings.stdin
         && !scope.named
@@ -363,14 +349,14 @@ fn source_tokens(
         && !tokens.iter().any(|token| token == "-")
         && (scope.collected || tokens.is_empty())
     {
-        tokens.push("-".to_owned());
+        tokens.push("-".into());
     }
     tokens
 }
 
 /// One operand's source: a file, or stdin for `-` on the input that claims it.
 fn source_content(
-    token: &str,
+    token: &OsStr,
     settings: &ContentSettings,
     scope: &ContentScope<'_>,
 ) -> Result<Result<Content, Issue>, Error> {
@@ -405,7 +391,7 @@ fn count_issues(count: usize, settings: &ContentSettings) -> Vec<Issue> {
 /// never a read of stdin or of a file's contents. A probe that fails for a reason other than a
 /// verdict on the path is the run's failure.
 pub(crate) fn prepare_content(
-    raw: &[String],
+    raw: &[OsString],
     settings: &ContentSettings,
     scope: &ContentScope<'_>,
 ) -> Result<PreparedContent, Error> {

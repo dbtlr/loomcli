@@ -91,7 +91,7 @@ pub use inspection::{
     ArgumentNode, BooleanOptionNode, CommandGraph, CommandNode, ConfigurationNode,
     ContentOptionNode, ContentType, CountOptionNode, DeclaredDefault, InputSchema, OptionGroup,
     OptionGroupKind, OptionNode, PassthroughNode, ResultKindName, ResultNode, StdinNode,
-    StringOptionNode, TypedInputs, WordPosition, locate, reported_spelling,
+    StringOptionNode, TypedInputs, WordPosition, locate, locate_os, reported_spelling,
 };
 pub use inspection::{JSON_SCHEMA_DIALECT, with_schema_dialect};
 pub use invocation::{

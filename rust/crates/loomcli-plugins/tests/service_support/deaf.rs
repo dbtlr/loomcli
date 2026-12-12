@@ -82,7 +82,7 @@ impl DeafChild {
 }
 
 impl ProcessHandle for Deaf {
-    fn argv(&self) -> Vec<String> {
+    fn argv(&self) -> Vec<std::ffi::OsString> {
         self.inner.argv()
     }
     fn program(&self) -> Vec<String> {

@@ -6,6 +6,8 @@
 //! the order `options` keys, then `exclude` names, then `args` keys arrive. An unknown Command
 //! stops lowering before any named values are read.
 
+use std::ffi::OsString;
+
 use serde_json::Value;
 
 use crate::failures::{Error, UnexpectedArgumentError, UnknownOptionError};
@@ -29,20 +31,21 @@ pub(crate) struct NamedCall<'c> {
 }
 
 /// The token one value gives: a string as it is, a finite number as `String` writes it, or none.
-fn token_of(value: &Value) -> Option<String> {
+fn token_of(value: &Value) -> Option<OsString> {
     match value {
-        Value::String(text) => Some(text.clone()),
+        Value::String(text) => Some(text.into()),
         // JSON numbers are doubles in the reference, so a whole number past 2^53 reads rounded.
         Value::Number(number) => number
             .as_f64()
             .filter(|float| float.is_finite())
-            .map(js_number_text),
+            .map(js_number_text)
+            .map(OsString::from),
         _ => None,
     }
 }
 
 /// The tokens one value of a collecting input gives, one per element, or none when one cannot be.
-fn tokens_of(value: &Value) -> Option<Vec<String>> {
+fn tokens_of(value: &Value) -> Option<Vec<OsString>> {
     match value {
         Value::Array(elements) => elements.iter().map(token_of).collect(),
         other => token_of(other).map(|token| vec![token]),
@@ -145,7 +148,7 @@ fn option_occurrences<'g>(entries: &[&'g Entry], value: &Value) -> Lowering<Vec<
             if let (Value::Bool(true), Some(implied)) = (value, implied) {
                 return Lowering::Occurrences(vec![Lowered {
                     option,
-                    value: Supplied::Text(implied.clone()),
+                    value: Supplied::Text(implied.into()),
                     implied: true,
                 }]);
             }
@@ -325,7 +328,7 @@ pub(crate) fn lower_invocation<'g>(
         }
     }
     let passthrough = if command.node.passthrough.is_some() {
-        call.passthrough.to_vec()
+        call.passthrough.iter().map(OsString::from).collect()
     } else {
         if !call.passthrough.is_empty() && fault.is_none() {
             fault = Some(
@@ -418,8 +421,8 @@ mod tests {
             Ok(parsed) => {
                 let scope = |values: &crate::invocation::parse::OptionValues| {
                     json!({
-                        "strings": values.strings,
-                        "lists": values.lists,
+                        "strings": values.strings.iter().map(|(name, word)| (name, word.to_str())).collect::<Vec<_>>(),
+                        "lists": values.lists.iter().map(|(name, words)| (name, words.iter().map(|w| w.to_str()).collect::<Vec<_>>())).collect::<Vec<_>>(),
                         "booleans": values.booleans,
                         "counts": values.counts,
                         "implied": values.implied,
@@ -431,8 +434,8 @@ mod tests {
                     "locals": scope(&parsed.values.locals),
                     "args": parsed.args.iter().map(|(name, value)| {
                         let value = match value {
-                            SuppliedValue::One(one) => json!(one),
-                            SuppliedValue::Many(many) => json!(many),
+                            SuppliedValue::One(one) => json!(one.to_str()),
+                            SuppliedValue::Many(many) => json!(many.iter().map(|w| w.to_str()).collect::<Vec<_>>()),
                             _ => Value::Null,
                         };
                         (name.clone(), value)

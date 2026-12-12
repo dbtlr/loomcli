@@ -19,3 +19,5 @@ Reference tests live in `typescript/packages/plugins/tests`. The Rust tests driv
 Added beyond the reference: an asynchronous loader (`Skill::loaded_async`); the skill-name grammar rows (`skills_settings.rs`); an embedded-copy settings fault and the control-character escape of a name; the embedded-copy cases of `skills_folder.rs`; and the two module rustdoc examples (doc tests), which compile the embedded-data example against `tests/skills_data/`.
 
 The Rust test in `tests/suite/skills_loading.rs` also checks the order in [Loading the files](../../../../../docs/plugins/skills.md). When the first listed skill lacks `SKILL.md`, the run reports that fault without calling the next loader, creating either target or writing an installation record.
+
+The Linux case in `suite/skills_project.rs` checks that `-C` and `--directory` select the same native repository for install and status, leaving a sibling with a literal replacement character untouched.

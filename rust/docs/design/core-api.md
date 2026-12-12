@@ -102,6 +102,8 @@ A Command with an action may declare arguments and attach children in either ord
 
 `Passthrough::new()` declares the mode. `.description(text)` on that builder supplies the optional description for help, man pages, and the manifest. `passthrough(Passthrough::new().description(text))` sets that declaration on the Command or the root. Each setting applies only to the declaration that sets it. Both setters require an open declaration and fault on a second call. A typed input may declare passthrough through `#[passthrough]`. The terminal need is declared through `needs_terminal()`.
 
+The default passthrough requires valid UTF-8. `Passthrough::new().native()` accepts every OS word. A derived `#[passthrough]` field remains text-only. The native setting affects which OS words a run accepts, leaving the JSON shape unchanged.
+
 The first bare `--` ends routing and option parsing. With passthrough enabled, every later word reaches the action in `Context::passthrough` in order, including any empty word or later `--`. With the mode off, the parser reads those words as positional arguments. A word that has no argument slot raises `UnexpectedArgumentError` with exit 2. When the routed Command has arguments and the mode is off, `UnknownOptionError` suggests passing the word as an argument after `--`.
 
 `needs_terminal()` requires terminal stdin and stderr outside CI. A redirected stdout or the operator's choice to turn questions off has no effect on that requirement. A Command that needs a terminal always fails with `TerminalUnavailableError` on an invocation by name, even when the calling action runs at a terminal. Help and the man page include the requirement, and opting the Command in as an MCP tool raises `@loomcli/plugins/mcp/tool-needs-terminal` during graph build.
@@ -485,7 +487,7 @@ let show = Command::new("show")
 	.action(|_| async { Ok(()) });
 let completion = completion().completer("task", |ctx: CompleterContext| async move {
 	let project = ctx.typed.options.get("project").and_then(|words| words.first());
-	let value = match project.map(String::as_str) {
+	let value = match project.and_then(|word| word.to_str()) {
 		Some("cli") => CompletionValue::new("T-1").description("Fix the build."),
 		_ => CompletionValue::new("T-2"),
 	};
@@ -673,7 +675,7 @@ follows the ordinary lookup rules. [Reference strict setting](../../../docs/plug
 | An argument has no `hidden`, `deprecated`, `control`, `env`, spelling | Type: argument builders lack the setters | (types) |
 | A content option is local | Type: no `From<ContentOpt> for GlobalOptionDecl` | (types) |
 | `validateOmitted` needs a validator that takes the omission | Type: `validate_omitted(impl OmissionValidator)` | (types) |
-| A validator of several values judges one string | Type: `Validator::validate(&str, …)` | (types) |
+| A validator of several values judges one word | Type: `Validator::validate_os(&OsStr, …)` | (types) |
 | A default and an implied value are in the validator's input type | Type: `DefaultValue` and `implied` are raw strings | (types) |
 | Plugins install before the application's own declarations | Type: `plugins()` exists on `Configuring` only | (types) |
 | Shutdown handlers are synchronous | Type: handlers return `()` | (types) |
@@ -911,6 +913,7 @@ passthrough, an option set, a group, or a content option faults there under `opt
 pub trait Validator: Send + Sync + 'static {
     type Output: Clone + Send + Sync + 'static;
     fn validate(&self, input: &str, context: &ValidationContext) -> Result<Self::Output, Vec<Issue>>;
+    fn validate_os(&self, input: &OsStr, context: &ValidationContext) -> Result<Self::Output, Vec<Issue>> { /* default checks UTF-8 and calls validate */ }
     fn input_schema(&self) -> InputSchema { None }
 }
 pub trait OmissionValidator: Validator {
@@ -918,7 +921,7 @@ pub trait OmissionValidator: Validator {
 }
 ```
 
-- **Synchronous.** A validator judges one string and returns. It holds no state between calls; on a multiple option or a variadic argument it judges each value. `path` probes the file system synchronously.
+- **Synchronous.** A validator judges one word and returns. The [native argument rule](../decisions/0009-native-argument-words.md) preserves OS bytes through parsing. Text inputs reject invalid UTF-8 before dispatch. The path validator receives the original word and returns a `PathBuf`. It holds no state between calls; on a multiple option or a variadic argument it judges each value. `path` probes the file system synchronously.
 - **Arity.** One validator judges every word in each supplied occurrence in order. An issue's path starts with the zero-based word position, and a multiple arity option prefixes that with the occurrence position. The same rule applies to default words.
 - **Issues.** `Issue { message, path: Vec<PathSegment>, code, params }`, built with `Issue::new(message).at(segment).code(code, params)`. A rejection with no issue reads as core's "rejected without an explanation" issue. `issue_path(&issue)` returns the dotted path. `loomcli-validators` declares typed codes with `issue_code::<P>(code, message)`.
 - **Context.** `ValidationContext { phase, host, input, command, passthrough, supplied }`. Phases: `Default` (a declared default or implied value, once per run before any token), `Invocation` (a supplied or filled value), `Question` (a prompt's answer). Outside a run, `validation_context(handle: Arc<dyn ProcessHandle>, ValidationFacts) -> Result<ValidationContext, Error>` builds one, the reference's `validationOptions`: it captures a host of its own from the handle, with the background its terminal states, and returns the `WorkingDirectoryError` a run would report for a working directory the handle cannot read. `ValidationFacts::default_phase(input)` or `::invocation(input)`, then `.command(path)`, `.passthrough(words)`, `.supplied(record)`, which the default phase ignores. The context is a parameter, so the reference's `validationContext(options)` and `validationContextKey` have no counterpart.
@@ -926,7 +929,7 @@ pub trait OmissionValidator: Validator {
 - **Input schema.** `input_schema()` returns `Option<serde_json::Map>`: the published JSON Schema of the token, sound and never stricter than the validator. A content input publishes `{"minLength":1,"type":"string"}`. `with_schema_dialect(schema)` puts the `$schema` member naming `JSON_SCHEMA_DIALECT` (draft 2020-12) ahead of a schema's own members, as the reference's `createValidator` publishes it; every first-party validator publishes through it, and core's own content schema carries no `$schema`. A converter cannot fail by type, so `schema-converter-failed` is unreachable.
 - **Identity.** `InputIdentity::new(global, kind, name)` builds the identity a test hands `ValidationFacts`.
 - **Problems.** `InputProblem::{Group, Missing, Invalid}` aggregate in authoring order, globals first, the standalone stdin's in its declaration position and the groups' last, into `InputError`, whose message is every problem's lines in core's sentences. `reported_spelling(&option)` names an option as core does.
-- **Content.** A content input's sources are prepared before dispatch: counted, probed for existence and readability with no read, and each a lazy `Content` handle. `ContentKind::File { path }` holds the absolute path (the operand joined to the run's `cwd` without normalizing) and `name` the operand; `text()` and `bytes()` read the rest of the source, a file opened afresh on each read and stdin read on from where it stands; `stream()` hands the stream itself.
+- **Content.** A content input's sources are prepared before dispatch: counted, probed for existence and readability with no read, and each a lazy `Content` handle. `ContentKind::File { path }` holds the absolute `PathBuf` (the operand joined to the run's `cwd` without normalizing). The display name escapes non-Unicode operands. `text()` and `bytes()` read the rest of the source, a file opened afresh on each read and stdin read on from where it stands; `stream()` hands the stream itself.
 - **Linked and missing inputs.** `ValueLink::option(name, message)` or `ValueLink::argument(name, message)` names the input a question links. `validate_linked_value::<T>(ctx, &link, value) -> Result<Result<T, Vec<Issue>>, Error>`, `question_validation_context(ctx, link, message)`, and `missing_input_error(ctx, &link) -> Error` serve the prompts. `validate_linked_value` runs the linked input's declared validator on one value in the question phase: the inner result is the validator's verdict, an input with no validator answers the value as a `String`, and the outer `Err` is the `input-read` fault of a `T` the validator does not produce. `missing_input_error` returns the error to return: core's `InputError`, or, for a link that names no local option or argument of the routed Command, the `missing-input-name` `DeclarationError`.
 - **Arity and questions.** The prompts link check refuses an arity option. An action may ask an unlinked question and use `missing_input_error(ctx, &ValueLink::option(name, message))` to report an unanswered option. The missing-input correction names the arity and, for a multiple option, asks for at least one set of that many values.
 
@@ -939,7 +942,7 @@ pub trait OmissionValidator: Validator {
 | `args`, `options` | `ctx.inputs: I` (arguments and local options); globals through `ctx.globals::<G>()`; by name through `ctx.argument::<T>()`, `ctx.option::<T>()` |
 | `supplied` | `ctx.supplied: SuppliedInputs` (`args`, `options` maps of `SuppliedValue`) |
 | `interactive` | `ctx.interactive: bool` |
-| `passthrough` | `ctx.passthrough: Vec<String>`, empty when the Command leaves the mode off or the invocation supplies no tail |
+| `passthrough` | `ctx.passthrough: Vec<OsString>`, empty when the Command leaves the mode off or the invocation supplies no tail |
 | `graph` | `ctx.graph: Arc<CommandGraph>` |
 | `command` | `ctx.command: Arc<CommandNode>` |
 | `out` | `ctx.out: Out<R>` |
@@ -970,8 +973,8 @@ validated values. `ctx.option::<T>(name)` reads a local option or falls back to 
 options, both under the rules of section 2.
 
 `ctx.supplied` holds the raw values any tier supplied after exclusive group withdrawal.
-`SuppliedValue::One` holds one string and `SuppliedValue::Many` holds a flat list, including
-the words of a scalar arity option. `SuppliedValue::Tuples(Vec<Vec<String>>)` holds one group
+`SuppliedValue::One` holds one `OsString` and `SuppliedValue::Many` holds a flat list, including
+the words of a scalar arity option. `SuppliedValue::Tuples(Vec<Vec<OsString>>)` holds one group
 per occurrence of a multiple arity option. A multiple arity option records `Tuples(vec![])`
 when omitted or invoked with an empty outer array. An omitted scalar input has no key and
 other omitted collected inputs have an empty flat list. A supplied Boolean or count reads as
@@ -1400,7 +1403,7 @@ through the report. The only public reader of that association is
 `FailureHookContext::received(&self, problem: &InputProblem) -> Option<SuppliedValue>`.
 It returns the value core held before validation or content preparation, from argv, an invocation
 by name, the environment, or a configuration fill that validation keeps. `SuppliedValue::One`
-holds a string, `SuppliedValue::Many` holds a flat collection, and `SuppliedValue::Tuples`
+holds an `OsString`, `SuppliedValue::Many` holds a flat collection, and `SuppliedValue::Tuples`
 holds the groups of a multiple arity option. An issue's path identifies its rejected element.
 The reader returns `None` for missing or group problems, copies of problems, problems from another
 failure, and problems with no recorded value. An author's own problem, a rejected omission, an
@@ -1503,9 +1506,11 @@ arity occurrence one word at a time. An attached value on an arity spelling give
 
 ### Locating a word
 
+`locate_os(graph, earlier, prefix)` reads the native words before the cursor and a UTF-8 prefix using the same parser as `locate`. The completion plugin accepts native passthrough words. When the prefix itself is outside UTF-8, the plugin leaves filename completion to the shell.
+
 Every `WordPosition` variant with a prefix carries `typed: TypedInputs`.
 `loomcli_core::TypedInputs` is a `#[non_exhaustive]` struct with `options` and `arguments`, each
-a `BTreeMap<String, Vec<String>>`. Both maps use the input's declared name as the key. The
+a `BTreeMap<String, Vec<OsString>>`. Both maps use the input's declared name as the key. The
 keys iterate in name order, and each list holds that input's words in the order the parser
 read them. The position reports the word being completed as `prefix`. The maps contain only
 earlier words, before validation, input sources, or defaults.
@@ -1657,15 +1662,15 @@ The reference has no test of a shared failure. Its two tests on this path are al
 ### Held unknown commands
 
 `MiddlewareContext::unknown_command` is `Option<Arc<UnknownCommand>>`. Core exports
-`UnknownCommand` at the crate root as a `#[non_exhaustive]` struct with `word: String` and
-`rest: Vec<String>`. `word` is the spelling routing could not match. On an argv run, `rest`
+`UnknownCommand` at the crate root as a `#[non_exhaustive]` struct with `word: OsString` and
+`rest: Vec<OsString>`. `word` is the spelling routing could not match. On an argv run, `rest`
 holds every word after it in order, including option words and a bare `--`. For an invocation
 by name, `rest` is the tail of the supplied path. Named arguments, options, and passthrough
 values are outside that path. Each middleware shares the same routing snapshot through `Arc`.
 The field is `None` for a run that holds no unknown command.
 
 Routing keeps the last Command it reached and holds the `UnknownCommandError` with its
-original token, candidates, path, and exit code 2. An argv word fills an available argument
+display token, candidates, path, and exit code 2. The diagnostic escapes non-Unicode bytes with `inputs::display_word`, while middleware receives the original words. An argv word fills an available argument
 or routes to an exact child name or alias according to the ordinary parser rules. When routing
 holds an unknown command, it skips parsing or lowering the remaining inputs, the input-source
 stage, interaction, and input validation, including validation of a plugin's own options.
@@ -1796,7 +1801,8 @@ Entry points: `run(RunOptions) -> BoxFuture<'static, ExitCode>`, which enters it
 
 | Method | Reference member |
 | --- | --- |
-| `argv()`, `program()`, `env()` | `argv`, `program`, `env` |
+| `argv() -> Vec<OsString>` | `argv`, the native words after the program, captured once in `Host::argv` |
+| `program()`, `env()` | `program`, `env` |
 | `cwd() -> io::Result<PathBuf>` | `cwd()` |
 | `ceiling() -> io::Result<Option<PathBuf>>` | `ceiling` |
 | `home()`, `tmpdir()`, `platform()`, `arch()`, `libc()`, `uid()`, `time_zone()` | same |
@@ -2027,7 +2033,7 @@ A built context writes through core's output onto its process handle, by default
 `impl Fn(&InputProblem) -> Option<SuppliedValue> + Send + Sync + 'static`. The unit context passes
 each problem directly to that reader, so the test can choose which problems receive a value.
 
-`MiddlewareValues::unknown_command(word: &str, rest: &[&str])` supplies the held word and tail.
+`MiddlewareValues::unknown_command(word, rest)` accepts text or native words for the unmatched command and its tail.
 `MiddlewareValues::exit_code(code: ExitCode)` supplies an initial middleware assignment.
 The returned `MiddlewareProbe` shares the fixture's state. A test can call `probe.exit_code()`,
 `probe.media_type()`, and `probe.transform()` after giving the context to a middleware by value.

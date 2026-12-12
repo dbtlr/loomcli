@@ -274,9 +274,9 @@ pub(crate) fn text(value: &str) -> ErasedOutput {
 
 /// One raw value through an input's validator, or as itself without one: a list value by value,
 /// each issue at its position before its own path, and every other value once.
-pub(crate) fn validate_list(
+pub(crate) fn validate_list<S: AsRef<std::ffi::OsStr>>(
     validator: Option<&ErasedValidator>,
-    values: &[String],
+    values: &[S],
     context: &dyn Fn() -> ValidationContext,
     implied: Option<(&[usize], &ErasedOutput)>,
     cancelled: &dyn Fn() -> bool,
@@ -295,7 +295,7 @@ pub(crate) fn validate_list(
         }
         let verdict = match validator {
             Some(validator) => validator.validate(value, &context()),
-            None => Ok(text(value)),
+            None => super::validation::utf8(value.as_ref()).map(text),
         };
         match verdict {
             Ok(output) => outputs.push(output),
@@ -314,9 +314,9 @@ pub(crate) fn validate_list(
 }
 
 /// Validates every word of each arity occurrence, retaining the occurrence boundaries.
-pub(crate) fn validate_arity(
+pub(crate) fn validate_arity<S: AsRef<std::ffi::OsStr>>(
     validator: Option<&ErasedValidator>,
-    tuples: &[Vec<String>],
+    tuples: &[Vec<S>],
     multiple: bool,
     context: &dyn Fn() -> ValidationContext,
     cancelled: &dyn Fn() -> bool,
@@ -324,14 +324,13 @@ pub(crate) fn validate_arity(
     let mut outputs = Vec::new();
     let mut issues = Vec::new();
     for (occurrence, words) in tuples.iter().enumerate() {
-        let Some(validator) = validator else {
-            outputs.push(Arc::new(words.clone()) as ErasedOutput);
-            continue;
-        };
-        match validate_list(Some(validator), words, context, None, cancelled) {
-            Ok(words) => {
-                // Each word was erased by this same validator, so its pack knows the output type.
-                if let Some(output) = (validator.pack)(&words) {
+        match validate_list(validator, words, context, None, cancelled) {
+            Ok(outputs_for_group) => {
+                let pack = match validator {
+                    Some(validator) => validator.pack,
+                    None => super::options::pack::<String>,
+                };
+                if let Some(output) = pack(&outputs_for_group) {
                     outputs.push(output);
                 } else {
                     issues.extend(reported(Vec::new()));

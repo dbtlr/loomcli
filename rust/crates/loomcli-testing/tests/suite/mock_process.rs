@@ -67,7 +67,7 @@ mod the_sealed_defaults {
     #[test]
     fn every_fact_has_a_fixed_default() {
         let mock = mock_process(MockFields::new());
-        assert_eq!(mock.argv(), Vec::<String>::new());
+        assert_eq!(mock.argv(), Vec::<std::ffi::OsString>::new());
         assert_eq!(mock.env(), Env::new());
         assert_eq!(mock.cwd().unwrap(), PathBuf::from("/loom-test"));
         assert_eq!(mock.ceiling().unwrap(), Some(PathBuf::from("/loom-test")));

@@ -175,7 +175,7 @@ pub(crate) async fn prepare_dispatch(run: &Run<'_>, mut parsed: ParsedInvocation
     });
     let local_inputs: &[InputDeclaration] = local.map_or(&[], |declaration| &declaration.inputs);
     let groups = local.map_or(&[][..], |declaration| &declaration.groups);
-    let passthrough: &[String] = if local.is_some() {
+    let passthrough: &[std::ffi::OsString] = if local.is_some() {
         &parsed.passthrough
     } else {
         &[]

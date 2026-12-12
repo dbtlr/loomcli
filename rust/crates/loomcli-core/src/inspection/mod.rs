@@ -550,6 +550,9 @@ impl OptionNode {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct PassthroughNode {
+    /// Whether the command accepts native words outside UTF-8.
+    #[serde(skip)]
+    pub native: bool,
     /// The optional description for the words after the delimiter.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -657,9 +660,9 @@ impl CommandGraph {
 #[non_exhaustive]
 pub struct TypedInputs {
     /// Raw option words, with arity occurrences flattened in the order read.
-    pub options: std::collections::BTreeMap<String, Vec<String>>,
+    pub options: std::collections::BTreeMap<String, Vec<std::ffi::OsString>>,
     /// Raw positional words bound to their argument slots.
-    pub arguments: std::collections::BTreeMap<String, Vec<String>>,
+    pub arguments: std::collections::BTreeMap<String, Vec<std::ffi::OsString>>,
 }
 
 /// Where a word in an unfinished invocation sits, for completion. Every node is the graph's own
@@ -745,8 +748,19 @@ pub fn locate(graph: &CommandGraph, words: &[&str]) -> WordPosition {
     let (last, earlier) = words
         .split_last()
         .map_or(("", &[][..]), |(last, earlier)| (*last, earlier));
-    let earlier: Vec<String> = earlier.iter().map(|word| (*word).to_owned()).collect();
-    let Ok(read) = parse::read_words(&graph.link.grammar, &earlier, true) else {
+    let earlier: Vec<_> = earlier.iter().map(std::ffi::OsString::from).collect();
+    locate_os(graph, &earlier, last)
+}
+
+/// Locates a text prefix at the cursor after the given native argument words.
+/// Each earlier value retains its original bytes in [`TypedInputs`].
+#[must_use]
+pub fn locate_os(
+    graph: &CommandGraph,
+    earlier: &[std::ffi::OsString],
+    prefix: &str,
+) -> WordPosition {
+    let Ok(read) = parse::read_words(&graph.link.grammar, earlier, true) else {
         return WordPosition::None;
     };
     if read.fault.is_some() {
@@ -757,7 +771,7 @@ pub fn locate(graph: &CommandGraph, words: &[&str]) -> WordPosition {
         command: Arc::clone(&read.command.node),
         earlier: &read,
     }
-    .last_word(last)
+    .last_word(prefix)
 }
 
 /// What the last word is read against: the inspected graph, its routed node, and the earlier words.

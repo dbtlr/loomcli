@@ -37,3 +37,12 @@ A fault at a factory call is a panic at the author's line that carries the Devel
 | `key-value-email.test.ts` | ported, 8 tests in `key_value_email.rs` | Splitting, every separator, rejection, the schema per separator, the separator faults, and `email`. |
 | `path.test.ts` | ported, 11 tests in `path.rs`, plus 1 Rust test | Resolution, the NUL and empty rejection, every read and write access case on a temporary directory (the permission cases skip for a privileged process), and the schema. The Rust test resolves a relative host cwd against the test process's directory, as the reference's `path.resolve` does. Not applicable: the outside-a-run sentence and the type check for `kind` without an `access`. |
 | `probe.test.ts` | not applicable | Every probe failure rejects the token (a recorded deviation), so there is no class of failure that throws. The `ENOENT`, `ENOTDIR`, `EACCES`, and `ELOOP` verdicts and a name too long run in `path.rs`. |
+
+## Native argument words
+
+[os_paths.rs](os_paths.rs) starts a real Loom application with Unix arguments that the
+standard Rust test harness cannot parse. It distinguishes two non-Unicode filenames from
+a literal replacement character, covers global options, operands, content, hyphen handling
+and text validation, and checks argument bytes directly where macOS refuses those filenames.
+[suite/path.rs](suite/path.rs) checks the same path bytes through a validator pipe on a
+multiple option and a variadic argument.

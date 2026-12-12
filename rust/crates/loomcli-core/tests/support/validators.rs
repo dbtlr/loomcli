@@ -135,11 +135,11 @@ pub fn context_json(context: &ValidationContext) -> Value {
     }
     reduced.insert(
         "host".into(),
-        json!({ "argv": context.host.argv, "cwd": context.host.cwd }),
+        json!({ "argv": super::text_words(&context.host.argv), "cwd": context.host.cwd }),
     );
     reduced.insert("input".into(), json!(context.input));
     if let Some(passthrough) = &context.passthrough {
-        reduced.insert("passthrough".into(), json!(passthrough));
+        reduced.insert("passthrough".into(), json!(super::text_words(passthrough)));
     }
     reduced.insert("phase".into(), json!(phase(context.phase)));
     if let Some(supplied) = &context.supplied {

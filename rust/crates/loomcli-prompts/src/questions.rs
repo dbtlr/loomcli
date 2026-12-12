@@ -636,7 +636,7 @@ fn typed_prefill(
     declared: Option<&serde_json::Value>,
 ) -> Option<String> {
     if let Some(SuppliedValue::One(raw)) = supplied {
-        return Some(raw.clone());
+        return raw.to_str().map(str::to_owned);
     }
     default
         .cloned()

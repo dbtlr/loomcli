@@ -176,7 +176,7 @@ struct SessionProcess {
 }
 
 impl ProcessHandle for SessionProcess {
-    fn argv(&self) -> Vec<String> {
+    fn argv(&self) -> Vec<std::ffi::OsString> {
         self.inner.argv()
     }
     fn program(&self) -> Vec<String> {

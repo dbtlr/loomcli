@@ -39,12 +39,22 @@ pub fn usage(stderr: &str) -> Ran {
     }
 }
 
+/// Text fixtures express native argument words as JSON strings.
+pub fn text_words(words: &[std::ffi::OsString]) -> Vec<&str> {
+    words.iter().map(|word| word.to_str().unwrap()).collect()
+}
+
 /// One supplied value as JSON: a string, a list, a Boolean, or a count.
 pub fn value_json(value: &SuppliedValue) -> Value {
     match value {
-        SuppliedValue::One(text) => json!(text),
-        SuppliedValue::Many(texts) => json!(texts),
-        SuppliedValue::Tuples(groups) => json!(groups),
+        SuppliedValue::One(text) => json!(text.to_str()),
+        SuppliedValue::Many(texts) => json!(texts.iter().map(|s| s.to_str()).collect::<Vec<_>>()),
+        SuppliedValue::Tuples(groups) => json!(
+            groups
+                .iter()
+                .map(|row| row.iter().map(|s| s.to_str()).collect::<Vec<_>>())
+                .collect::<Vec<_>>()
+        ),
         SuppliedValue::Flag(flag) => json!(flag),
         SuppliedValue::Count(count) => json!(count),
         _ => Value::Null,
@@ -68,7 +78,7 @@ pub async fn report(ctx: Context) -> Outcome {
         "args": record_json(&ctx.supplied.args),
         "command": ctx.command.path,
         "options": record_json(&ctx.supplied.options),
-        "passthrough": ctx.passthrough,
+        "passthrough": crate::support::text_words(&ctx.passthrough),
     });
     ctx.out.print(&line.to_string()).await
 }

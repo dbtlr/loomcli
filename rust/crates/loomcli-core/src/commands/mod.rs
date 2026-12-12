@@ -450,6 +450,7 @@ impl<I, R, S: State> From<Command<I, R, S>> for AnyCommand {
 #[derive(Clone, Debug, Default)]
 #[must_use]
 pub struct Passthrough {
+    pub(crate) native: bool,
     pub(crate) description: Option<String>,
 }
 
@@ -459,6 +460,13 @@ impl Passthrough {
         Self::default()
     }
 
+    /// Accept the original OS words after `--`, including non-Unicode filenames.
+    /// The default requires UTF-8 before dispatch.
+    pub fn native(mut self) -> Self {
+        self.native = true;
+        self
+    }
+
     /// Sets the description the Command's projections read.
     pub fn description(mut self, text: impl Into<String>) -> Self {
         self.description = Some(text.into());
@@ -466,7 +474,10 @@ impl Passthrough {
     }
 
     pub(crate) fn literal(&self) -> crate::diagnostics::Literal {
-        let literal = crate::diagnostics::Literal::builder("Passthrough::new()");
+        let mut literal = crate::diagnostics::Literal::builder("Passthrough::new()");
+        if self.native {
+            literal = literal.call("native", Vec::new());
+        }
         match &self.description {
             Some(description) => literal.call("description", vec![description.as_str().into()]),
             None => literal,

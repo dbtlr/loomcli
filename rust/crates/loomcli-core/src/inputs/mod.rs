@@ -40,3 +40,19 @@ pub use validation::{
     InputIdentity, InputKind, InputProblem, Issue, OmissionValidator, PathSegment,
     ValidationContext, ValidationFacts, ValidationPhase, Validator, issue_path, validation_context,
 };
+
+/// Formats an argument for a diagnostic, without surrounding quotes. Non-Unicode
+/// bytes appear as `\xFF`. Use the original OS word for file system operations.
+#[must_use]
+pub fn display_word(word: &std::ffi::OsStr) -> String {
+    use std::fmt::Write;
+
+    let mut text = String::with_capacity(word.len());
+    for chunk in word.as_encoded_bytes().utf8_chunks() {
+        text.push_str(chunk.valid());
+        for byte in chunk.invalid() {
+            let _ = write!(text, "\\x{byte:02X}");
+        }
+    }
+    text
+}

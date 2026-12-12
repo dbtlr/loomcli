@@ -309,7 +309,7 @@ pub struct InputValues {
     pub(crate) arguments: BTreeMap<String, RawValue>,
     pub(crate) options: BTreeMap<String, RawValue>,
     pub(crate) stdin: Option<Content>,
-    pub(crate) passthrough: Vec<String>,
+    pub(crate) passthrough: Vec<std::ffi::OsString>,
 }
 
 impl InputValues {
@@ -349,14 +349,14 @@ impl InputValues {
 
     /// Sets the passthrough words for a typed field or a unit context.
     #[must_use]
-    pub fn with_passthrough(mut self, words: Vec<String>) -> Self {
-        self.passthrough = words;
+    pub fn with_passthrough(mut self, words: Vec<impl Into<std::ffi::OsString>>) -> Self {
+        self.passthrough = words.into_iter().map(Into::into).collect();
         self
     }
 
     /// The words the invocation supplied after its delimiter in passthrough mode.
     #[must_use]
-    pub fn passthrough(&self) -> &[String] {
+    pub fn passthrough(&self) -> &[std::ffi::OsString] {
         &self.passthrough
     }
 
@@ -514,12 +514,12 @@ fn read_present<T: Clone + Send + Sync + 'static>(
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SuppliedValue {
-    /// One raw string.
-    One(String),
-    /// Several raw strings.
-    Many(Vec<String>),
+    /// One raw argument word.
+    One(std::ffi::OsString),
+    /// Several raw words.
+    Many(Vec<std::ffi::OsString>),
     /// Raw words grouped by occurrence of a multiple arity option.
-    Tuples(Vec<Vec<String>>),
+    Tuples(Vec<Vec<std::ffi::OsString>>),
     /// A Boolean option's value.
     Flag(bool),
     /// A counted option's count.

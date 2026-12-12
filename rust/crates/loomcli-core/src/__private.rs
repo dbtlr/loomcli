@@ -6,6 +6,18 @@ pub type Localize = std::sync::Arc<dyn Fn(&crate::Phrase) -> String + Send + Syn
 pub mod time_zone;
 pub mod unit;
 
+/// A derived `Vec<String>` field declares text passthrough, checked before dispatch.
+pub fn text_passthrough(words: &[std::ffi::OsString]) -> Result<Vec<String>, crate::Error> {
+    words
+        .iter()
+        .map(|word| {
+            word.to_str().map(str::to_owned).ok_or_else(|| {
+                crate::InputError::new(crate::inputs::messages::UTF8_TEXT, vec![]).into()
+            })
+        })
+        .collect()
+}
+
 /// Reads the vector of one arity occurrence as the fixed array of a derived field.
 pub fn arity_array<T, const N: usize>(name: &str, words: Vec<T>) -> Result<[T; N], crate::Error> {
     words.try_into().map_err(|words: Vec<T>| {

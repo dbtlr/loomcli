@@ -301,7 +301,7 @@ Enable the `external-commands` feature and install `external_commands()`.
 When the first word of argv is an unknown Command, the plugin looks for an executable
 named `<app>-<word>` on `PATH`. For example, `notes sync --all` runs `notes-sync` with
 `--all` and uses its exit code. On Linux, if an executable script without a shebang fails
-to start with `ENOEXEC`, the plugin runs it through `/bin/sh` with the same separate arguments.
+to start with `ENOEXEC`, the plugin runs it through `/bin/sh` with the same separate arguments. External commands take text arguments. A non-UTF-8 argument fails with exit 2 before the child starts.
 
 ```rust
 use loomcli_core::{Application, Command, Context};
@@ -358,6 +358,7 @@ Feature `skills`; `skills(list)`, with `.folder(path)` and `.embedded_folder(lis
 
 - **Agent:** `app skills install` writes the application's agent skills to the Claude folder and the shared agents folder, and `--project` to the repository root; `update` and `uninstall` keep them current or remove them. A skill's files are embedded in the binary with `SkillFile::embedded(path, include_bytes!(…))`.
   `app skills status` reports whether each skill is installed and up to date, and `--project` checks the repository's skills.
+  On both commands, `--project -C <directory>` or `--project --directory <directory>` starts the search at the named directory, including Unix paths outside UTF-8. Status escapes non-Unicode bytes in the folder name and uses dollar-single-quotes with octal escapes for those bytes in a suggested Bash or Zsh command.
 - **Author:** Use `Skills::select_commands` to choose which Command references a skill includes, or call `skills::command_references` to generate the Markdown from a built graph. See [skill Command references](../design/core-api.md#skills).
 
 ## Lifecycle

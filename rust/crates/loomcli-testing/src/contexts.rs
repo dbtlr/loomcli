@@ -165,7 +165,7 @@ pub fn file_content(cwd: impl AsRef<std::path::Path>, path: &str) -> Content {
 pub struct ActionValues<I> {
     pub(crate) inputs: I,
     pub(crate) globals: InputValues,
-    pub(crate) passthrough: Option<Vec<String>>,
+    pub(crate) passthrough: Option<Vec<std::ffi::OsString>>,
     pub(crate) interactive: bool,
     pub(crate) process: Option<Arc<dyn ProcessHandle>>,
     pub(crate) graph: Option<Arc<CommandGraph>>,
@@ -198,9 +198,20 @@ impl<I: Inputs> ActionValues<I> {
         self
     }
 
-    /// Overrides the passthrough words the typed inputs supply.
-    pub fn passthrough(mut self, words: &[&str]) -> Self {
-        self.passthrough = Some(words.iter().map(|word| (*word).to_owned()).collect());
+    /// Overrides the passthrough words the typed inputs supply, preserving native filenames.
+    ///
+    /// ```
+    /// use loomcli_core::{Context, NoInputs};
+    /// use loomcli_testing::{ActionValues, action_context};
+    /// use std::ffi::OsStr;
+    /// use std::os::unix::ffi::OsStrExt;
+    ///
+    /// let file = OsStr::from_bytes(b"notes\xff");
+    /// let ctx: Context = action_context(ActionValues::new(NoInputs).passthrough(&[file]));
+    /// assert_eq!(ctx.passthrough, [file]);
+    /// ```
+    pub fn passthrough(mut self, words: &[impl AsRef<std::ffi::OsStr>]) -> Self {
+        self.passthrough = Some(words.iter().map(|word| word.as_ref().to_owned()).collect());
         self
     }
 
@@ -294,7 +305,7 @@ pub struct MiddlewareValues<O> {
     pub(crate) own_options: Option<InputValues>,
     pub(crate) request: Option<InputValues>,
     pub(crate) invoked_by: InvokedBy,
-    pub(crate) unknown_command: Option<(String, Vec<String>)>,
+    pub(crate) unknown_command: Option<(std::ffi::OsString, Vec<std::ffi::OsString>)>,
     pub(crate) exit_code: Option<ExitCode>,
     pub(crate) outcome: Option<ChainOutcome>,
     pub(crate) process: Option<Arc<dyn ProcessHandle>>,
@@ -359,10 +370,14 @@ impl<O: Inputs> MiddlewareValues<O> {
     }
 
     /// Supplies the unmatched command word and the words routing left unread.
-    pub fn unknown_command(mut self, word: &str, rest: &[&str]) -> Self {
+    pub fn unknown_command(
+        mut self,
+        word: impl Into<std::ffi::OsString>,
+        rest: &[impl AsRef<std::ffi::OsStr>],
+    ) -> Self {
         self.unknown_command = Some((
-            word.to_owned(),
-            rest.iter().map(|word| (*word).to_owned()).collect(),
+            word.into(),
+            rest.iter().map(|word| word.as_ref().to_owned()).collect(),
         ));
         self
     }

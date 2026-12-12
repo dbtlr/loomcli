@@ -345,3 +345,48 @@ fn write_of_a_directory_and_of_any() {
         refused(WRITE_ANY)
     );
 }
+
+#[tokio::test]
+async fn a_pipe_receives_each_original_path_in_a_multiple_option_and_variadic_argument() {
+    use loomcli_core::{Application, Arg, Context, Opt, RunOptions, SuppliedValue};
+    use loomcli_testing::{MockFields, mock_process};
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let first = OsString::from_vec(b"bad\xff".to_vec());
+    let second = OsString::from_vec(b"bad\xfe".to_vec());
+    let fields = MockFields::new().cwd("/work").argv([
+        "--from".into(),
+        first.clone(),
+        "--from".into(),
+        second.clone(),
+        "--".into(),
+        second.clone(),
+        first.clone(),
+    ]);
+    let last = || loomcli_validators::pipe(path(), |p, _| Ok(p.file_name().unwrap().to_owned()));
+    let app = Application::new("copy")
+        .option("from", Opt::string().multiple().validate(last()))
+        .argument("dest", Arg::string().variadic().validate(last()))
+        .action(move |ctx: Context| {
+            let expected = vec![first.clone(), second.clone()];
+            async move {
+                assert_eq!(ctx.option::<Vec<OsString>>("from")?, expected);
+                assert_eq!(
+                    ctx.supplied.options["from"],
+                    SuppliedValue::Many(expected.clone())
+                );
+                assert_eq!(
+                    ctx.argument::<Vec<OsString>>("dest")?,
+                    expected.into_iter().rev().collect::<Vec<_>>()
+                );
+                Ok(())
+            }
+        });
+    assert_eq!(
+        app.run(RunOptions::new().process(mock_process(fields)))
+            .await
+            .get(),
+        0
+    );
+}

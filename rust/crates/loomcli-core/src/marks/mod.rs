@@ -142,7 +142,7 @@ pub(crate) fn declares_background(application: &ApplicationDeclaration) -> bool 
 /// run without a choice. A word that attaches a value equals no spelling.
 pub(crate) fn color_choice(
     application: &ApplicationDeclaration,
-    argv: &[String],
+    argv: &[std::ffi::OsString],
 ) -> Option<ColorChoice> {
     let name = marked(application, "color")?;
     let table = &application.global_table.table;
@@ -154,7 +154,7 @@ pub(crate) fn color_choice(
         let spelling = table
             .iter()
             .find(|(spelling, entry)| {
-                spelling == word && entry.name == name && entry.role != Role::Short
+                word == spelling.as_str() && entry.name == name && entry.role != Role::Short
             })
             .map(|(_, entry)| &entry.form);
         if let Some(Form::Boolean { value }) = spelling {
@@ -175,7 +175,7 @@ pub(crate) fn color_choice(
 /// choices leaves the background to the remaining sources.
 pub(crate) fn background_choice(
     application: &ApplicationDeclaration,
-    argv: &[String],
+    argv: &[std::ffi::OsString],
 ) -> Option<Background> {
     let name = marked(application, "background")?;
     let table = &application.global_table.table;
@@ -191,11 +191,14 @@ pub(crate) fn background_choice(
         if word == "--" {
             break;
         }
-        let value = if spellings.contains(&word.as_str()) {
+        let Some(word) = word.to_str() else {
+            continue;
+        };
+        let value = if spellings.contains(&word) {
             match argv.get(index) {
                 Some(next) if !refuses_value(next) => {
                     index += 1;
-                    Some(next.as_str())
+                    next.to_str()
                 }
                 _ => None,
             }
@@ -222,7 +225,7 @@ pub(crate) fn background_choice(
 pub(crate) fn verbosity(
     application: &ApplicationDeclaration,
     grammar: &Grammar,
-    argv: &[String],
+    argv: &[std::ffi::OsString],
 ) -> i8 {
     let verbose = marked(application, "verbose");
     let quiet = marked(application, "quiet");

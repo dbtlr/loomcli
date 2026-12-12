@@ -201,6 +201,13 @@ const PINS: &[Pin<'_>] = &[
         COMMAND_ESCAPE,
     ),
     Pin::new(
+        Check::Escaping,
+        "skills/wording.rs",
+        "{byte:03o}",
+        1,
+        "The shell argument encodes one native byte as three octal digits. The field can only emit digits 0 through 7.",
+    ),
+    Pin::new(
         Check::OutsideText,
         "config/settings.rs",
         "FailureFacts::message(&fault)",

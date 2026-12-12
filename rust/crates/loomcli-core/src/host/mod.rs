@@ -15,6 +15,7 @@ mod sys;
 pub(crate) mod tests;
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -606,8 +607,8 @@ impl KillSignal {
 /// Everything a run reads from or writes to its process. The real process's handle comes from
 /// [`process_handle`]; `loomcli-testing` supplies a mock.
 pub trait ProcessHandle: Send + Sync + 'static {
-    /// The words after the program, as the operator typed them.
-    fn argv(&self) -> Vec<String>;
+    /// The original words after the program, including native path bytes.
+    fn argv(&self) -> Vec<OsString>;
     /// The program words argv omits.
     fn program(&self) -> Vec<String>;
     /// The environment.
@@ -692,7 +693,7 @@ pub trait ProcessHandle: Send + Sync + 'static {
 #[derive(Clone, Default)]
 #[must_use]
 pub struct ProcessFields {
-    pub(crate) argv: Option<Vec<String>>,
+    pub(crate) argv: Option<Vec<OsString>>,
     pub(crate) program: Option<Vec<String>>,
     pub(crate) env: Option<Env>,
     pub(crate) cwd: Option<CwdField>,
@@ -736,8 +737,8 @@ impl ProcessFields {
         Self::default()
     }
 
-    /// Replaces argv.
-    pub fn argv(self, argv: impl IntoIterator<Item = impl Into<String>>) -> Self {
+    /// Sets the native argument words after the program, including paths outside UTF-8.
+    pub fn argv(self, argv: impl IntoIterator<Item = impl Into<OsString>>) -> Self {
         Self {
             argv: Some(argv.into_iter().map(Into::into).collect()),
             ..self
@@ -1026,8 +1027,8 @@ pub enum InterruptSignal {
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct Host {
-    /// The words after the program.
-    pub argv: Vec<String>,
+    /// The original argument words, including the exact bytes of Unix paths.
+    pub argv: Vec<OsString>,
     /// The program words argv omits.
     pub program: Vec<String>,
     /// The working directory.

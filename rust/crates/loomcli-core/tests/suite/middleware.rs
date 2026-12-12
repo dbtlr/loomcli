@@ -146,7 +146,7 @@ fn request_json(command: &CommandNode, request: Option<&loomcli_core::Request>) 
             options.insert(node.name().to_owned(), value);
         }
     }
-    json!({ "args": args, "options": options, "passthrough": request.passthrough }).to_string()
+    json!({ "args": args, "options": options, "passthrough": crate::support::text_words(&request.passthrough) }).to_string()
 }
 
 // The plugin fixture application (fixtures/plugins/invoke.mjs).
@@ -1388,7 +1388,7 @@ fn request_app(list: Vec<AnyPlugin>) -> App {
         .passthrough(loomcli_core::Passthrough::new())
         .action(|ctx: Context| async move {
             let values = support::values_json(&ctx);
-            let line = json!({"args": values["args"], "options": values["options"], "passthrough": ctx.passthrough});
+            let line = json!({"args": values["args"], "options": values["options"], "passthrough": crate::support::text_words(&ctx.passthrough)});
             ctx.out.print(&format!("get:{line}")).await
         });
     let cache = Command::new("cache")

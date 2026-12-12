@@ -1,6 +1,7 @@
 //! The mock process: a process handle with recording streams and no machine facts.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::ffi::OsString;
 use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -227,7 +228,7 @@ enum MockCwd {
 #[derive(Clone, Default)]
 #[must_use]
 pub struct MockFields {
-    pub(crate) argv: Vec<String>,
+    pub(crate) argv: Vec<OsString>,
     pub(crate) env: Env,
     cwd: Option<MockCwd>,
     ceiling: Option<PathBuf>,
@@ -255,8 +256,8 @@ impl MockFields {
         Self::default()
     }
 
-    /// Sets argv.
-    pub fn argv(self, argv: impl IntoIterator<Item = impl Into<String>>) -> Self {
+    /// Sets the native argument words after the program, including paths outside UTF-8.
+    pub fn argv(self, argv: impl IntoIterator<Item = impl Into<OsString>>) -> Self {
         Self {
             argv: argv.into_iter().map(Into::into).collect(),
             ..self
@@ -457,7 +458,7 @@ struct Record {
 /// The file system stays outside the handle, as the reference leaves it: a test that needs files
 /// writes them to a temporary directory and points `cwd` there.
 pub struct MockProcess {
-    argv: Vec<String>,
+    argv: Vec<OsString>,
     env: Env,
     cwd: MockCwd,
     ceiling: Option<PathBuf>,
@@ -689,7 +690,7 @@ impl MockProcess {
 }
 
 impl ProcessHandle for MockProcess {
-    fn argv(&self) -> Vec<String> {
+    fn argv(&self) -> Vec<OsString> {
         self.argv.clone()
     }
     fn program(&self) -> Vec<String> {

@@ -37,3 +37,5 @@ The TypeScript reference's tests are the behavioral oracle. Each row names one f
 | `signals.test.ts` | Not applicable: every case runs a real process under `zsh` job control (SIGINT ending a shell loop, Ctrl-Z and `fg`, a process that exits mid-question or mid-editor). The mock-process cases cover the same rules: Ctrl-C and Ctrl-\ at each kind (`interactive.rs`, `questions.rs`), Ctrl-Z's bracketed paste and its resume (`editing.rs`), a suspend while the editor runs (`editor.rs`), and a shutdown that cuts the run off while the editor runs (`editor.rs`). |
 | `viewport.test.ts` | Ported: `viewport.rs`, every case (10). The rows a frame moves down are counted by drawing each recorded frame again once the question answered. |
 | `support.ts`, `terminal.ts` | Helpers, not tests. |
+
+The Rust case in [suite/lists.rs](suite/lists.rs) checks that a linked multiselect retains valid selections and reports an unmatched non-Unicode filename.
