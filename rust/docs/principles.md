@@ -17,6 +17,10 @@ This page applies Loom's [eight shared principles](../../docs/principles.md) to 
 - **What Loom ships here** is the library crates under `rust/crates/` and the files they write. Author code is trusted. `Result` is the ordinary failure path for actions, views, encoders, and hooks; a panic in author code is Rust's own report of a broken invariant and core does not catch unwinds around author futures.
 - **No `unsafe` outside one audited core module.** Workspace crates forbid `unsafe` except for the audited OS calls recorded in [port ADR-0008](decisions/0008-unsafe-is-forbidden-outside-one-audited-module-of-core.md).
 
+## 2. Preserve the operator’s input
+
+**Keep native paths intact and reject invalid text.** A Unix filename can contain bytes outside UTF-8. Keep the original OS words through argument parsing and pass native paths to the file system. When a declaration requires text, reject invalid UTF-8 with a usage error before dispatch. Never substitute a replacement character to make an input fit. A literal U+FFFD is valid text. The encoding of a file’s contents is independent of its name.
+
 ## 5. One system per concept
 
 - **One builder and one mechanism per concept.** One dynamic builder (`Application`, `Command`) serves both dynamic declarations and the derive macros that expand to it ([port ADR-0004](decisions/0004-one-dynamic-builder-and-a-derive-that-expands-to-it.md)). One `IntoList<T>` pattern accepts single items, arrays, slices, `Vec`, and heterogeneous tuples.
