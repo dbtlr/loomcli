@@ -1,7 +1,5 @@
-//! Ports `format-plugin.test.ts`: `--format`, the views the hook adds, the middleware, the hook
-//! collisions, and the short setting. The reference installs `help()` and `version()` ahead of the
-//! formatter; those plugins belong to other packages, so a fixture that read their output reads the
-//! graph instead, and the test map names each such case.
+//! The formatter's options, views, hook collisions, and short setting. The field selection
+//! cases use the help and completion plugins when their features are enabled.
 
 use std::sync::Arc;
 
@@ -10,7 +8,7 @@ use loomcli_core::{
     NoInputs, NoResult, Opt, Plugin, ProcessHandle, ReleaseFacts, ResultViews, RunOptions, State,
     ValueResult, View,
 };
-use loomcli_plugins::format::{format, json_mapped};
+use loomcli_plugins::format::{format, json as json_view, json_mapped, jsonl};
 use loomcli_testing::{MockFields, mock_process};
 use serde_json::{Value, json};
 
@@ -69,6 +67,12 @@ fn counting(views: ResultViews<Value>) -> Command<NoInputs, ValueResult<Value>> 
 
 fn only_table() -> ResultViews<Value> {
     ResultViews::new().view("table", table())
+}
+
+fn author_views() -> ResultViews<Value> {
+    only_table()
+        .view("json", json_view())
+        .view("jsonl", jsonl())
 }
 
 fn app_of(command: Command<NoInputs, ValueResult<Value>>, plugins: Vec<AnyPlugin>) -> App {
@@ -186,6 +190,155 @@ fn short_app() -> App {
 }
 
 const ROW: &str = "{\n  \"label\": \"a\",\n  \"value\": 1\n}\n";
+
+fn json_usage_error(code: &str, message: &str) -> Ran {
+    let line = json!({
+        "error": { "code": code, "exitCode": 2, "message": message, "hints": [] }
+    });
+    ran(2, "", &format!("{line}\n"))
+}
+
+#[tokio::test]
+async fn fields_is_unknown_when_the_author_supplies_both_machine_views() {
+    let application = app_of(counting(author_views()), formatted());
+    let unknown = json_usage_error(
+        "unknown-option",
+        r#"Unknown option "--fields". Supply a declared option; prefix a hyphenated path with "./"."#,
+    );
+    for (view, output) in [("json", ROW), ("jsonl", "{\"label\":\"a\",\"value\":1}\n")] {
+        assert_eq!(
+            run(&application, &["count", "--format", view]).await,
+            ran(0, output, "")
+        );
+        let argv = ["count", "--format", view, "--fields", "label"];
+        assert_eq!(run(&application, &argv).await, unknown);
+    }
+}
+
+#[cfg(feature = "help")]
+#[tokio::test]
+async fn help_and_the_graph_list_fields_only_when_the_formatter_added_a_view() {
+    for (views, has_fields) in [
+        (author_views(), false),
+        (only_table().view("json", json_view()), true),
+        (only_table().view("jsonl", jsonl()), true),
+    ] {
+        let application = app_of(
+            counting(views),
+            vec![loomcli_plugins::help::help().into(), format().into()],
+        );
+        let (_, options) = inspected(&application);
+        let names: Vec<_> = options
+            .iter()
+            .map(|option| option["name"].as_str().unwrap())
+            .collect();
+        if has_fields {
+            assert_eq!(names, ["format", "fields"]);
+            assert_eq!(options[1]["control"], true);
+            assert_eq!(options[1]["hidden"], false);
+        } else {
+            assert_eq!(names, ["format"]);
+        }
+        let page = run(&application, &["count", "--help"]).await;
+        assert_eq!((page.status, page.stderr.as_str()), (0, ""));
+        assert!(page.stdout.contains("--format <format>"));
+        assert_eq!(page.stdout.contains("--fields"), has_fields);
+    }
+}
+
+#[cfg(feature = "completion")]
+#[tokio::test]
+async fn completion_offers_format_alone_when_the_author_supplies_both_machine_views() {
+    let application = app_of(
+        counting(author_views()),
+        vec![
+            format().into(),
+            loomcli_plugins::completion::completion().into(),
+        ],
+    );
+    let argv = ["completion", "__complete", "--", "count", "--f"];
+    assert_eq!(
+        run(&application, &argv).await,
+        ran(
+            0,
+            "--format\tSelect the output format, table by default.\n:4\n",
+            ""
+        )
+    );
+}
+
+#[tokio::test]
+async fn an_author_who_supplies_both_machine_views_can_use_fields_as_a_local_option() {
+    let count = Command::new("count")
+        .option("fields", Opt::string())
+        .result(author_views())
+        .action(|ctx: Context<NoInputs, ValueResult<Value>>| async move {
+            let label = ctx.option::<Option<String>>("fields")?;
+            ctx.out.results(json!({ "label": label, "value": 1 })).await
+        });
+    let application = app_of(count, formatted());
+    let argv = ["count", "--format", "jsonl", "--fields", "a,b"];
+    assert_eq!(
+        run(&application, &argv).await,
+        ran(0, "{\"label\":\"a,b\",\"value\":1}\n", "")
+    );
+}
+
+#[tokio::test]
+async fn fields_selects_only_the_machine_view_the_formatter_appended() {
+    for (views, declared, appended, selected) in [
+        (
+            only_table().view("json", json_view()),
+            "json",
+            "jsonl",
+            "{\"value\":1}\n",
+        ),
+        (
+            only_table().view("jsonl", jsonl()),
+            "jsonl",
+            "json",
+            "{\n  \"value\": 1\n}\n",
+        ),
+    ] {
+        let application = app_of(counting(views), formatted());
+        let project = ["count", "--format", appended, "--fields", "value"];
+        assert_eq!(run(&application, &project).await, ran(0, selected, ""));
+
+        let refuse = ["count", "--format", declared, "--fields", "value"];
+        let message = format!(
+            r#"Option "--fields" applies only to the {appended} output the formatter provides. Remove the option, or select {appended} with "--format"."#
+        );
+        assert_eq!(
+            run(&application, &refuse).await,
+            json_usage_error("invalid-input", &message)
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_root_and_a_nested_group_hide_fields_and_route_it_to_the_child() {
+    let application = Application::new("app")
+        .plugins(formatted())
+        .command(Command::new("cache").command(counting(only_table())));
+    let graph = application.inspect().unwrap();
+    for group in [&graph.root, graph.command(&["cache"]).unwrap()] {
+        assert!(
+            group
+                .options
+                .iter()
+                .any(|option| option.name() == "fields" && option.hidden())
+        );
+    }
+    for argv in [
+        ["--fields", "value", "cache", "count", "--format", "jsonl"],
+        ["cache", "--fields", "value", "count", "--format", "jsonl"],
+    ] {
+        assert_eq!(
+            run(&application, &argv).await,
+            ran(0, "{\"value\":1}\n", "")
+        );
+    }
+}
 
 #[tokio::test]
 async fn an_author_declared_json_view_is_kept_with_its_own_map_and_its_declared_position() {

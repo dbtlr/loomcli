@@ -32,9 +32,9 @@ mod plugin {
         short: Option<char>,
     }
 
-    /// The formatter contributes `--format` and `--fields` on Commands with results and as
-    /// hidden options on groups. It adds missing `json` and `jsonl` views and their failure
-    /// encoders.
+    /// The formatter declares `--format` on Commands with results and `--fields` where it
+    /// adds a missing `json` or `jsonl` view. It hides both options on groups and supplies
+    /// failure encoders for both media types.
     pub fn format() -> Format {
         Format { short: None }
     }
@@ -85,7 +85,8 @@ mod plugin {
         let Some(result) = command.result() else {
             if !command.has_action() {
                 let names = ["json", "jsonl"].map(str::to_owned).to_vec();
-                declare_options(command, names, "Select the output format.", short, true)?;
+                declare_format(command, names, "Select the output format.", short, true)?;
+                declare_fields(command, true)?;
             }
             return Ok(());
         };
@@ -104,12 +105,13 @@ mod plugin {
             };
             provided.push("jsonl".to_owned());
         }
-        if !provided.is_empty() {
+        let with_fields = !provided.is_empty();
+        if with_fields {
             command.views(added)?;
         }
         names.extend(provided.iter().cloned());
         command.extend([PROVIDED_VIEWS.value(provided)])?;
-        declare_options(
+        declare_format(
             command,
             names,
             &format!(
@@ -118,10 +120,14 @@ mod plugin {
             ),
             short,
             false,
-        )
+        )?;
+        if with_fields {
+            declare_fields(command, false)?;
+        }
+        Ok(())
     }
 
-    fn declare_options(
+    fn declare_format(
         command: &mut AttachedCommand,
         names: Vec<String>,
         description: &str,
@@ -132,19 +138,25 @@ mod plugin {
             .control()
             .description(description)
             .validate(FormatName::over(names));
-        let mut fields = Opt::string()
-            .control()
-            .multiple()
-            .description("Select top-level fields of json and jsonl output, as a comma list.")
-            .validate(FieldList);
         if let Some(letter) = short {
             option = option.short(letter);
         }
         if hidden {
             option = option.hidden();
-            fields = fields.hidden();
         }
         command.option("format", option)?;
+        Ok(())
+    }
+
+    fn declare_fields(command: &mut AttachedCommand, hidden: bool) -> Result<(), Error> {
+        let mut fields = Opt::string()
+            .control()
+            .multiple()
+            .description("Select top-level fields of json and jsonl output, as a comma list.")
+            .validate(FieldList);
+        if hidden {
+            fields = fields.hidden();
+        }
         command.option("fields", fields)?;
         Ok(())
     }
@@ -166,7 +178,10 @@ mod plugin {
                 context.set_media_type(media_type);
             }
         }
-        select_fields(&context)?;
+        // With both views already declared, a local `fields` belongs to the author.
+        if context.own_options.validated("fields") {
+            select_fields(&context)?;
+        }
         next.run().await?;
         Ok(())
     }
