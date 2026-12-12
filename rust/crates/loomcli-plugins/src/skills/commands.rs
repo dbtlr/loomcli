@@ -1,5 +1,6 @@
 //! The `skills` Command group and the plugin that attaches it.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use loomcli_core::{Command, Context, Error, Inputs, Plugin, RowView, RowViews, RowsResult};
@@ -8,7 +9,7 @@ use loomcli_validators::one_of;
 use super::Declared;
 use super::WritingVerb;
 use super::global::{ChildRun, InstallRequestFacts, install_global, uninstall_global};
-use super::project::{ProjectRequest, directory_needs_project, install_project};
+use super::project::{ProjectDirectory, ProjectRequest, directory_needs_project, install_project};
 use super::status::{self, SkillStatus};
 use super::targets::Target;
 use crate::PACKAGE_NAME;
@@ -24,8 +25,8 @@ struct InstallInputs {
     #[option]
     project: bool,
     /// Find the repository from this directory instead of the current one.
-    #[option(short = 'C')]
-    directory: Option<String>,
+    #[option(short = 'C', validate = ProjectDirectory)]
+    directory: Option<PathBuf>,
     /// Replace skill files that something else wrote or that you changed.
     #[option]
     force: bool,
@@ -131,8 +132,8 @@ struct StatusInputs {
     #[option]
     project: bool,
     /// Find the repository from this directory instead of the current one.
-    #[option(short = 'C')]
-    directory: Option<String>,
+    #[option(short = 'C', validate = ProjectDirectory)]
+    directory: Option<PathBuf>,
 }
 
 fn status_command(declared: &Arc<Declared>) -> Command<StatusInputs, RowsResult<SkillStatus>> {

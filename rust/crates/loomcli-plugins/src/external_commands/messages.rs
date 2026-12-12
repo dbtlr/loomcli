@@ -4,6 +4,8 @@ use loomcli_core::escape_control_characters;
 
 #[loomcli_core::messages(module = "external_commands")]
 mod sentences {
+    pub(super) const UTF8_ARGUMENTS: &str = "Supply valid UTF-8 arguments to the external command.";
+
     pub(super) fn cannot_run(application: &str, program: &str, code: Option<&str>) -> String {
         let application = escape_control_characters(application);
         let program = escape_control_characters(program);

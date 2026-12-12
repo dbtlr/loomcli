@@ -116,7 +116,7 @@ fn row_for(
         target,
         scope,
         state,
-        folder: folder.to_string_lossy().into_owned(),
+        folder: loomcli_core::inputs::display_word(folder.as_os_str()),
         files,
         notes: note.iter().map(|note| note.text().to_owned()).collect(),
         note_phrase: note,

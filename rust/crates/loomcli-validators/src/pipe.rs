@@ -43,7 +43,15 @@ where
     type Output = O;
 
     fn validate(&self, input: &str, context: &ValidationContext) -> Result<O, Vec<Issue>> {
-        let value = self.first.validate(input, context)?;
+        self.validate_os(input.as_ref(), context)
+    }
+
+    fn validate_os(
+        &self,
+        input: &std::ffi::OsStr,
+        context: &ValidationContext,
+    ) -> Result<O, Vec<Issue>> {
+        let value = self.first.validate_os(input, context)?;
         (self.step)(value, context)
     }
 

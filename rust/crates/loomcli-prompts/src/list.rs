@@ -5,6 +5,7 @@ mod lines;
 
 use crate::messages;
 use std::any::Any;
+use std::ffi::OsString;
 use std::future::Future;
 use std::pin::{Pin, pin};
 use std::task::Poll;
@@ -35,14 +36,14 @@ pub(crate) struct ListQuestion<T> {
 #[derive(Clone)]
 enum Prefill<T> {
     Value(T),
-    Raw(String),
+    Raw(OsString),
 }
 
 impl<T: PartialEq + 'static> Prefill<T> {
     fn matches(&self, value: &T) -> bool {
         match self {
             Prefill::Value(own) => own == value,
-            Prefill::Raw(raw) => text_of(value).is_some_and(|text| text == raw),
+            Prefill::Raw(raw) => text_of(value).is_some_and(|text| raw == text),
         }
     }
 
@@ -57,7 +58,7 @@ impl<T: PartialEq + 'static> Prefill<T> {
     /// The text a sentence repeats for this prefill.
     fn shown(&self) -> String {
         match self {
-            Prefill::Raw(raw) => raw.clone(),
+            Prefill::Raw(raw) => loomcli_core::inputs::display_word(raw),
             Prefill::Value(value) => text_of(value).unwrap_or_default().to_owned(),
         }
     }
@@ -403,10 +404,10 @@ pub(crate) fn begin_list<
             .collect()
     } else {
         match declared {
-            Some(serde_json::Value::String(value)) if !multiple => vec![Prefill::Raw(value)],
+            Some(serde_json::Value::String(value)) if !multiple => vec![Prefill::Raw(value.into())],
             Some(serde_json::Value::Array(values)) if multiple => values
                 .into_iter()
-                .filter_map(|value| value.as_str().map(|value| Prefill::Raw(value.to_owned())))
+                .filter_map(|value| value.as_str().map(|value| Prefill::Raw(value.into())))
                 .collect(),
             _ => Vec::new(),
         }
@@ -548,10 +549,11 @@ async fn apply_prefill<I, R: 'static, T: Clone + PartialEq + Send + Sync + 'stat
         if found_match.is_none()
             && state.supplied
             && let (Prefill::Raw(raw), Some(source)) = (&value, state.source.clone())
+            && let Some(raw) = raw.to_str()
         {
             let token = CancellationToken::new();
             state.tokens.push(token.clone());
-            let mut call = source(raw.clone(), token);
+            let mut call = source(raw.to_owned(), token);
             let found = match ready_now(&mut call) {
                 Some(found) => found?,
                 None => {

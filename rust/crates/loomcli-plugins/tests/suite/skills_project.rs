@@ -554,3 +554,53 @@ async fn writes_nothing_to_the_installation_record() {
     .await;
     assert!(!box_.state.join("notes").exists());
 }
+
+// Linux lets the fixture create a non-Unicode directory beside the literal U+FFFD spelling.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn directory_and_short_c_select_the_native_repository_for_install_and_status() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    use loomcli_core::RunOptions;
+    use loomcli_testing::{MockFields, mock_process};
+
+    let box_ = sandbox();
+    let name = OsStr::from_bytes(b"repo\xff");
+    let target = box_.root.join(name);
+    let sibling = box_.root.join("repo�");
+    for root in [&target, &sibling] {
+        fs::create_dir_all(root.join(".git")).unwrap();
+    }
+    let app = crate::skills_support::application(&box_, &Scenario::default());
+    for (verb, flag) in [
+        ("status", "-C"),
+        ("install", "-C"),
+        ("status", "--directory"),
+    ] {
+        let process = mock_process(MockFields::new().home(&box_.home).cwd(&box_.root).argv([
+            OsStr::new("skills"),
+            OsStr::new(verb),
+            OsStr::new("--project"),
+            OsStr::new("--agent"),
+            OsStr::new(CLAUDE),
+            OsStr::new(flag),
+            name,
+        ]));
+        let code = app.run(RunOptions::new().process(process.clone())).await;
+        assert_eq!(code.get(), 0, "{}", process.stderr_text());
+        if verb == "status" && flag == "-C" {
+            let output = process.stdout_text();
+            assert!(output.contains("notes for claude: missing"));
+            assert!(output.contains(r"repo\xFF/"), "{output}");
+            assert!(output.contains(r"repo\377'"), "{output}");
+            assert!(!target.join(".claude").exists());
+        } else {
+            if verb == "status" {
+                assert!(process.stdout_text().contains("notes for claude: current"));
+            }
+            assert_eq!(tree(&project_folder(&target, CLAUDE)), written_tree());
+        }
+        assert!(!sibling.join(".claude").exists());
+    }
+}

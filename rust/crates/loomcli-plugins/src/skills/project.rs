@@ -2,11 +2,15 @@
 //! whole every time. Nothing is recorded, so a project folder has no update, uninstall, or takeover
 //! check.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
-use loomcli_core::{Error, FatalError, InputError, InputIdentity, InputKind, InputProblem, Issue};
+use loomcli_core::{
+    Error, FatalError, InputError, InputIdentity, InputKind, InputProblem, Issue,
+    ValidationContext, Validator,
+};
 
 use super::Declared;
 use super::global::ChildRun;
@@ -35,46 +39,39 @@ pub(super) fn directory_needs_project() -> InputError {
     )
 }
 
-/// `base` joined with `path` and normalized by its words alone, as Node's `path.resolve` does: a
-/// `.` part goes, a `..` part removes the part before it, and an absolute `path` replaces `base`.
-fn resolve(base: &Path, path: &Path) -> PathBuf {
-    let mut resolved = PathBuf::new();
-    for component in base.join(path).components() {
-        match component {
-            Component::ParentDir => {
-                resolved.pop();
-            }
-            Component::CurDir => {}
-            other => resolved.push(other.as_os_str()),
-        }
+/// Like the reference's directory walk, an empty spelling starts at the working
+/// directory. The path validator resolves every other word without decoding it.
+pub(super) struct ProjectDirectory;
+
+impl Validator for ProjectDirectory {
+    type Output = PathBuf;
+
+    fn validate(&self, input: &str, context: &ValidationContext) -> Result<PathBuf, Vec<Issue>> {
+        self.validate_os(input.as_ref(), context)
     }
-    resolved
+
+    fn validate_os(
+        &self,
+        input: &OsStr,
+        context: &ValidationContext,
+    ) -> Result<PathBuf, Vec<Issue>> {
+        let directory = if input.is_empty() {
+            OsStr::new(".")
+        } else {
+            input
+        };
+        loomcli_validators::path().validate_os(directory, context)
+    }
 }
 
-/// The working directory as an absolute path. A relative `host.cwd`, which only a handle the
-/// author builds gives (a mock, or a real handle with a `cwd` reader), resolves against the
-/// process's own working directory, as the reference's `path.resolve` does, or against `/` when
-/// that directory cannot be read.
-fn absolute_cwd(cwd: &Path) -> PathBuf {
-    if cwd.is_absolute() {
-        return cwd.to_path_buf();
-    }
-    std::env::current_dir()
-        .unwrap_or_else(|_| PathBuf::from("/"))
-        .join(cwd)
-}
-
-/// The directory the walk starts at: the working directory, or `--directory` resolved against it.
-fn start_of<R>(run: &ChildRun<'_, R>, directory: Option<&str>) -> Result<PathBuf, Error> {
-    let start = directory.map_or_else(
-        || run.host.cwd.clone(),
-        |directory| resolve(&absolute_cwd(&run.host.cwd), Path::new(directory)),
-    );
+/// The working directory or the resolved directory the operator named.
+fn start_of<R>(run: &ChildRun<'_, R>, directory: Option<&Path>) -> Result<PathBuf, Error> {
+    let start = directory.unwrap_or(&run.host.cwd).to_path_buf();
     if fs::metadata(&start).is_ok_and(|metadata| metadata.is_dir()) {
         return Ok(start);
     }
     Err(directory_problem(
-        messages::directory_missing(start.to_string_lossy()),
+        messages::directory_missing(loomcli_core::inputs::display_word(start.as_os_str())),
         messages::DIRECTORY_MISSING_ISSUE,
     )
     .into())
@@ -158,7 +155,7 @@ fn guard_global<R>(
 /// What `install --project` reads from the command line.
 pub(super) struct ProjectRequest<'a> {
     pub(super) agent: Option<Target>,
-    pub(super) directory: Option<&'a str>,
+    pub(super) directory: Option<&'a Path>,
 }
 
 /// Replaces one skill's folder under the root whole and states it.

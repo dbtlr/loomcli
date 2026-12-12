@@ -2,6 +2,7 @@
 //! signals, and termios, and starts a real child program.
 
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -74,14 +75,11 @@ pub(super) fn process_handle(fields: ProcessFields) -> Arc<dyn ProcessHandle> {
 }
 
 impl ProcessHandle for RealProcess {
-    fn argv(&self) -> Vec<String> {
-        match &self.fields.argv {
-            Some(argv) => argv.clone(),
-            None => std::env::args_os()
-                .skip(1)
-                .map(|word| word.to_string_lossy().into_owned())
-                .collect(),
-        }
+    fn argv(&self) -> Vec<OsString> {
+        self.fields
+            .argv
+            .clone()
+            .unwrap_or_else(|| std::env::args_os().skip(1).collect())
     }
 
     fn program(&self) -> Vec<String> {

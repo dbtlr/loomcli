@@ -88,7 +88,7 @@ pub struct Request {
     /// The argument and local option values, read by name.
     pub values: InputValues,
     /// The passthrough words.
-    pub passthrough: Vec<String>,
+    pub passthrough: Vec<std::ffi::OsString>,
     /// The standalone stdin.
     pub stdin: Option<Content>,
 }
@@ -142,9 +142,9 @@ impl OwnOptions {
 #[non_exhaustive]
 pub struct UnknownCommand {
     /// The unmatched word as supplied in argv or the named path.
-    pub word: String,
+    pub word: std::ffi::OsString,
     /// Every argv word or named path element after it, in order.
-    pub rest: Vec<String>,
+    pub rest: Vec<std::ffi::OsString>,
 }
 
 /// What a middleware receives. `O` is its plugin's options struct.

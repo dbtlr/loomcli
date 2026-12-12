@@ -23,6 +23,12 @@ async fn middleware(ctx: MiddlewareContext<NoOptions>, next: Next) -> Outcome {
     let Some((program, rest)) = program_for(&ctx) else {
         return next.run().await.map(|_| ());
     };
+    // Spawn arguments are text. Never forward a display spelling as a filename.
+    let rest = rest
+        .iter()
+        .map(|word| word.to_str())
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| loomcli_core::InputError::new(messages::UTF8_ARGUMENTS, vec![]))?;
     ctx.log.debug(
         messages::RUNNING,
         LogFields::new().field("program", escape_control_characters(&program)),
@@ -37,7 +43,7 @@ async fn middleware(ctx: MiddlewareContext<NoOptions>, next: Next) -> Outcome {
                 .signal(ctx.signal.token());
             let ended = ctx
                 .host
-                .spawn(&program, rest, options.clone())
+                .spawn(&program, rest.iter().copied(), options.clone())
                 .exited()
                 .await;
             let ChildExit::Unstarted { error } = &ended else {
@@ -49,7 +55,7 @@ async fn middleware(ctx: MiddlewareContext<NoOptions>, next: Next) -> Outcome {
                 return ended;
             }
 
-            let args = std::iter::once(&program).chain(rest);
+            let args = std::iter::once(program.as_str()).chain(rest);
             match ctx.host.spawn("/bin/sh", args, options).exited().await {
                 ChildExit::Unstarted { .. } => ended,
                 shell => shell,
@@ -72,18 +78,19 @@ async fn middleware(ctx: MiddlewareContext<NoOptions>, next: Next) -> Outcome {
     Ok(())
 }
 
-fn program_for(ctx: &MiddlewareContext<NoOptions>) -> Option<(String, &[String])> {
+fn program_for(ctx: &MiddlewareContext<NoOptions>) -> Option<(String, &[std::ffi::OsString])> {
     let unknown = ctx.unknown_command.as_deref()?;
     let (first, rest) = ctx.host.argv.split_first()?;
+    let word = unknown.word.to_str()?;
     // The same spelling can appear first and again as an unknown word beneath a group.
     if ctx.invoked_by != InvokedBy::Argv
-        || first != &unknown.word
+        || first != word
         || rest.len() != unknown.rest.len()
-        || !is_portable_name(&unknown.word)
+        || !is_portable_name(word)
     {
         return None;
     }
-    let name = format!("{}-{}", ctx.graph.name, unknown.word);
+    let name = format!("{}-{word}", ctx.graph.name);
     let program = search::find_program(&name, &ctx.host, &ctx.log)?;
     Some((program, &unknown.rest))
 }

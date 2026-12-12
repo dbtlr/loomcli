@@ -435,7 +435,7 @@ fn an_invocation_context_holds_the_supplied_route_passthrough_and_record() {
     let mut supplied = SuppliedInputs::default();
     supplied
         .options
-        .insert("tag".to_owned(), SuppliedValue::Many(vec!["a".to_owned()]));
+        .insert("tag".to_owned(), SuppliedValue::Many(vec!["a".into()]));
     let context = validation_context(
         mock_process(MockFields::new()),
         ValidationFacts::invocation(at())
@@ -445,10 +445,7 @@ fn an_invocation_context_holds_the_supplied_route_passthrough_and_record() {
     )
     .unwrap_or_else(|_| panic!("the handle captures"));
     assert_eq!(context.command, Some(vec!["deploy".to_owned()]));
-    assert_eq!(
-        context.passthrough,
-        Some(vec!["--".to_owned(), "x".to_owned()])
-    );
+    assert_eq!(context.passthrough, Some(vec!["--".into(), "x".into()]));
     assert_eq!(context.supplied, Some(supplied));
 }
 
@@ -1353,8 +1350,8 @@ async fn a_variadic_validator_transforms_each_value_leaving_passthrough_and_argv
             let files: Vec<String> = ctx.argument("files")?;
             let line = json!({
                 "args": { "files": { "count": files.len(), "joined": files.join(":") } },
-                "argv": ctx.host.argv,
-                "passthrough": ctx.passthrough,
+                "argv": crate::support::text_words(&ctx.host.argv),
+                "passthrough": crate::support::text_words(&ctx.passthrough),
             });
             ctx.out.print(&line.to_string()).await
         });

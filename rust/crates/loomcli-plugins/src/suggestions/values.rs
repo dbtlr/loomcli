@@ -12,10 +12,8 @@ use super::{Spelled, messages, nearest, offered_option};
 /// The rejected word of an issue, using its index to select a collected input's element.
 fn received_at<'a>(raw: &'a SuppliedValue, path: &[PathSegment]) -> Option<&'a str> {
     match (raw, path) {
-        (SuppliedValue::One(value), []) => Some(value),
-        (SuppliedValue::Many(values), [PathSegment::Index(index)]) => {
-            values.get(*index).map(String::as_str)
-        }
+        (SuppliedValue::One(value), []) => value.to_str(),
+        (SuppliedValue::Many(values), [PathSegment::Index(index)]) => values.get(*index)?.to_str(),
         _ => None,
     }
 }

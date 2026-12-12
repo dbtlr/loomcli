@@ -21,3 +21,5 @@ Reference tests live in `typescript/packages/plugins/tests`. The shell tests and
 | `completion-shells.test.ts` | removed (real shell PTY tests) | Interactive shell PTY tests were removed to eliminate external shell infrastructure (`zsh`, `fish`, `nu`, `pwsh`, `bash-completion`) from CI and local test runs; protocol and script-content contracts stay covered in `completion_protocol.rs`, `completion_scripts.rs`, and `completion_install.rs`. |
 
 `completion_uninstall.rs` checks that a dangling script folder for an unselected shell fails before any recorded directories change hands. It checks that a blocked staging file leaves every shell and record intact during removal or directory handover. It also checks that an unreachable directory needed for a later handover leaves every shell installed.
+
+The Rust cases in [completion_protocol.rs](../suite/completion_protocol.rs) check that earlier non-Unicode filenames preserve later option completion and that a non-Unicode cursor prefix leaves completion to the shell.

@@ -466,7 +466,7 @@ async fn a_control_character_in_the_cache_path_is_escaped() {
 struct NoChild(Arc<MockProcess>);
 
 impl ProcessHandle for NoChild {
-    fn argv(&self) -> Vec<String> {
+    fn argv(&self) -> Vec<std::ffi::OsString> {
         self.0.argv()
     }
     fn program(&self) -> Vec<String> {

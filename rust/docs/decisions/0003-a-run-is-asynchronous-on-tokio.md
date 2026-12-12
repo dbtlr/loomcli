@@ -5,7 +5,7 @@ description: Actions, middleware, provider openers, and environment hooks are as
 status: accepted
 binds: rust
 created: 2026-11-12
-modified: 2026-12-02
+modified: 2026-12-13
 ---
 
 # ADR-0003 - A run is asynchronous on tokio, and an action is an async closure
@@ -38,3 +38,4 @@ Accepted on 2026-11-12. The code that enforces this record has landed: a run is 
 
 - 2026-12-02: [ADR-0008](0008-unsafe-is-forbidden-outside-one-audited-module-of-core.md), proposed, supersedes, for `SIGTSTP`, the Context's statement that `signal-hook`'s default-action emulation stops the process as the reference's re-raise does: the emulation stops it with `SIGSTOP`, and an audited function gives `SIGTSTP` its own default action. The real process handle still reaches signals through `signal-hook`.
 - 2026-12-02: ADR-0008 accepted with the module `crates/loomcli-core/src/host/sys.rs`; the Context's `SIGTSTP` statement stays superseded as the entry above records.
+- 2026-12-13. [ADR-0009](0009-native-argument-words.md) narrows the validation wording in Consequences. A validator judges one native argument word synchronously. Its default implementation checks UTF-8 before calling the text validator.

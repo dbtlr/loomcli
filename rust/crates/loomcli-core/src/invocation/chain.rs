@@ -145,7 +145,7 @@ pub(crate) struct Dispatch {
     pub(crate) path: Vec<String>,
     pub(crate) node: Arc<CommandNode>,
     pub(crate) ready: Ready,
-    pub(crate) passthrough: Vec<String>,
+    pub(crate) passthrough: Vec<std::ffi::OsString>,
     pub(crate) uses: Vec<AnyProvider>,
     pub(crate) typed_stdin: bool,
     pub(crate) result: Option<DeclaredResult>,

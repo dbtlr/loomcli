@@ -70,7 +70,7 @@ fn held(app: &App, argv: &[&str]) -> Value {
     let graph = app
         .inspect()
         .unwrap_or_else(|fault| panic!("{}", fault.message()));
-    let argv: Vec<String> = argv.iter().map(|word| (*word).to_owned()).collect();
+    let argv: Vec<std::ffi::OsString> = argv.iter().map(Into::into).collect();
     match parse_invocation(&graph.link.grammar, &argv) {
         Err(failure) => facts(&failure.path, &failure.error()),
         Ok(parsed) => match parsed.fault {

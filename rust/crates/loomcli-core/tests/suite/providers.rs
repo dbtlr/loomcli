@@ -250,7 +250,11 @@ async fn hands_an_opener_the_validated_globals_the_host_the_log_and_the_signal()
                 format!(
                     "{} {} {} {:?}",
                     token.clone().unwrap_or_default(),
-                    ctx.host.argv.join(" "),
+                    ctx.host
+                        .argv
+                        .join(std::ffi::OsStr::new(" "))
+                        .to_str()
+                        .unwrap(),
                     ctx.signal.is_cancelled(),
                     ctx.invoked_by
                 ),

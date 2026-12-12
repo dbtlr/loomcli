@@ -103,8 +103,8 @@ impl HandBuilt {
 }
 
 impl ProcessHandle for HandBuilt {
-    fn argv(&self) -> Vec<String> {
-        vec!["original".to_owned()]
+    fn argv(&self) -> Vec<std::ffi::OsString> {
+        vec!["original".into()]
     }
     fn program(&self) -> Vec<String> {
         vec!["/bin/notes".to_owned()]

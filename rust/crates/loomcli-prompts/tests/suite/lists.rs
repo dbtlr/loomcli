@@ -836,3 +836,46 @@ async fn a_non_interactive_multiselect_over_an_omitted_list_input_reports_the_mi
         );
     }
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn one_non_unicode_path_cannot_clear_another_linked_selection() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    use std::path::PathBuf;
+
+    let mock = terminal(
+        MockFields::new().cwd("/work").argv([
+            "--file".into(),
+            "München.txt".into(),
+            "--file".into(),
+            OsString::from_vec(b"gone\xff.txt".to_vec()),
+        ]),
+        vec![entry(key::ENTER)],
+    );
+    let app = Application::new("picker")
+        .option(
+            "file",
+            Opt::string()
+                .multiple()
+                .validate(loomcli_validators::path()),
+        )
+        .action(|ctx: Context| async move {
+            let selected: Vec<PathBuf> = multiselect_as(
+                &ctx,
+                MultiselectSettings::new(
+                    "Files",
+                    vec![Choice::text("München.txt"), Choice::text("gone�.txt")],
+                )
+                .option("file"),
+            )
+            .await?;
+            assert_eq!(selected, [PathBuf::from("/work/München.txt")]);
+            Ok(())
+        });
+    assert_eq!(run(app, &mock).await, 0);
+    assert!(
+        strip(&mock.stderr_text())
+            .contains(r#"Cannot select "gone\xFF.txt". Choose from the list."#)
+    );
+}

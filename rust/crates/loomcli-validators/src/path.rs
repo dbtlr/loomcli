@@ -1,5 +1,6 @@
 //! `path`.
 
+use std::ffi::OsStr;
 use std::path::{Component, Path as FsPath, PathBuf};
 
 use loomcli_core::{InputSchema, Issue, ValidationContext, Validator};
@@ -37,7 +38,8 @@ pub struct Path {
 }
 
 /// Validates a path, resolved against the run's working directory and normalized without following
-/// symbolic links. A token that is empty or holds NUL is rejected before any probe. With
+/// symbolic links. On Unix the input keeps its original bytes, even outside UTF-8.
+/// A token that is empty or holds NUL is rejected before any probe. With
 /// [`Path::access`], the validator probes the file system synchronously; the probe is advisory,
 /// since the file system can change before the action runs.
 pub fn path() -> Path {
@@ -157,6 +159,14 @@ impl Validator for Path {
     type Output = PathBuf;
 
     fn validate(&self, input: &str, context: &ValidationContext) -> Result<PathBuf, Vec<Issue>> {
+        self.validate_os(input.as_ref(), context)
+    }
+
+    fn validate_os(
+        &self,
+        input: &OsStr,
+        context: &ValidationContext,
+    ) -> Result<PathBuf, Vec<Issue>> {
         let issue = || {
             let kind = Kind { kind: self.kind };
             vec![match self.access {
@@ -165,7 +175,7 @@ impl Validator for Path {
                 Some(PathAccess::Write) => PATH_WRITABLE_ISSUE.issue(kind),
             }]
         };
-        if input.is_empty() || input.contains('\0') {
+        if input.is_empty() || input.as_encoded_bytes().contains(&0) {
             return Err(issue());
         }
         let resolved = resolve(&working_directory(&context.host.cwd), input);

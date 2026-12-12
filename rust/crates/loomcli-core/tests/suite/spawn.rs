@@ -356,7 +356,7 @@ impl Recording {
 }
 
 impl ProcessHandle for Recording {
-    fn argv(&self) -> Vec<String> {
+    fn argv(&self) -> Vec<std::ffi::OsString> {
         self.mock.argv()
     }
     fn program(&self) -> Vec<String> {

@@ -2,10 +2,10 @@ use std::{future::Future, sync::Arc};
 
 use loomcli_core::{
     AnyPlugin, Arg, Command, Context, Error, Issue, Plugin, ValidationContext, Validator, View,
-    locate,
+    locate_os,
 };
 
-use super::answer::answer_with;
+use super::answer::{SHELL_DEFAULT, answer_with};
 use super::completer::{CompleterContext, CompletionValue};
 use super::judge::check_completers;
 use super::named::Completers;
@@ -110,15 +110,27 @@ fn answer_command(
     completers: Arc<Completers>,
 ) -> Command<loomcli_core::NoInputs, loomcli_core::NoResult, loomcli_core::Done> {
     Command::new("__complete")
-        .passthrough(loomcli_core::Passthrough::new())
+        .passthrough(loomcli_core::Passthrough::new().native())
         .description("Answer a completion script.")
         .hidden()
         .action(move |context: Context| {
             let completers = Arc::clone(&completers);
             async move {
-                let words: Vec<&str> = context.passthrough.iter().map(String::as_str).collect();
-                let position = locate(&context.graph, &words);
-                let text = answer_with(&context, position, &completers).await?;
+                // The line protocol offers text. Let the shell complete an undecodable
+                // prefix itself, but keep any earlier path words for the grammar.
+                let (prefix, earlier) = context
+                    .passthrough
+                    .split_last()
+                    .map_or((Some(""), &[][..]), |(last, earlier)| {
+                        (last.to_str(), earlier)
+                    });
+                let text = match prefix {
+                    Some(prefix) => {
+                        let position = locate_os(&context.graph, earlier, prefix);
+                        answer_with(&context, position, &completers).await?
+                    }
+                    None => format!(":{SHELL_DEFAULT}\n"),
+                };
                 context.out.render(&text, &exact_text()).await
             }
         })
@@ -193,8 +205,8 @@ impl Completion {
     /// let _plugin = completion().completer("tasks", |ctx| async move {
     ///     let mut words = ctx.typed.options.get("project").cloned().unwrap_or_default();
     ///     words.extend(ctx.typed.arguments.get("ref").into_iter().flatten().cloned());
-    ///     words.push(ctx.word);
-    ///     Ok(words)
+    ///     words.push(ctx.word.into());
+    ///     Ok(words.into_iter().filter_map(|word| word.into_string().ok()).collect::<Vec<_>>())
     /// });
     /// ```
     ///

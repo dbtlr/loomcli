@@ -324,9 +324,7 @@ pub fn stdin_content(stream: Arc<dyn crate::host::InputStream>) -> Content {
 #[must_use]
 pub fn file_content(path: std::path::PathBuf, name: &str) -> Content {
     Content {
-        kind: crate::inputs::ContentKind::File {
-            path: path.to_string_lossy().into_owned(),
-        },
+        kind: crate::inputs::ContentKind::File { path: path.clone() },
         name: name.to_owned(),
         source: crate::inputs::content::ContentSource::File(path),
     }
@@ -341,7 +339,7 @@ pub struct ActionParts<I> {
     /// The global options' values by name, which `ctx.globals` reads.
     pub globals: InputValues,
     /// The passthrough words.
-    pub passthrough: Vec<String>,
+    pub passthrough: Vec<std::ffi::OsString>,
     /// Whether the run may ask.
     pub interactive: bool,
     /// The graph.
@@ -392,11 +390,11 @@ pub struct MiddlewareParts<O> {
     /// The plugin's own options that validated.
     pub own_options: InputValues,
     /// The routed request's values, or `None` as under a held fault.
-    pub request: Option<(InputValues, Vec<String>, Option<Content>)>,
+    pub request: Option<(InputValues, Vec<std::ffi::OsString>, Option<Content>)>,
     /// How the run received its inputs.
     pub invoked_by: InvokedBy,
     /// The unmatched word and unread tail, if stated.
-    pub unknown_command: Option<(String, Vec<String>)>,
+    pub unknown_command: Option<(std::ffi::OsString, Vec<std::ffi::OsString>)>,
     /// The exit code the fixture starts with, if stated.
     pub exit_code: Option<ExitCode>,
     /// The spelling that supplied each of the plugin's options.

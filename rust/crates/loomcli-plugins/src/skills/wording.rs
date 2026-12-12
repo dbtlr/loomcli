@@ -84,12 +84,26 @@ pub(super) fn selected_skill_missing(folder: &Path, name: &str) -> (String, Stri
 }
 
 pub(super) fn directory_word(root: &Path) -> String {
-    let root = root.to_string_lossy();
+    // The suggested command must select the same repository. For a native
+    // path use shell dollar-single-quotes and fixed-width octal byte escapes.
+    let Some(root) = root.to_str() else {
+        use std::fmt::Write;
+        let mut word = String::from("$'");
+        for &byte in root.as_os_str().as_encoded_bytes() {
+            if byte.is_ascii_alphanumeric() || b"_./:-".contains(&byte) {
+                word.push(char::from(byte));
+            } else {
+                let _ = write!(word, "\\{byte:03o}");
+            }
+        }
+        word.push('\'');
+        return word;
+    };
     if root
         .bytes()
         .all(|byte| byte.is_ascii_alphanumeric() || b"_./:-".contains(&byte))
     {
-        shown(&root)
+        shown(root)
     } else {
         escape_control_characters(&format!("'{}'", root.replace('\'', r"'\''")))
     }

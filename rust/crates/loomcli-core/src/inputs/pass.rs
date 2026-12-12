@@ -8,6 +8,7 @@
 
 use crate::{MessageText, Phrase};
 
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -185,7 +186,7 @@ pub(crate) struct Invocation<'a> {
     /// Present for an invocation by name, which names every option by its declared name, with
     /// each input whose value no token spells and the issue that says what it takes.
     pub(crate) named: Option<&'a [(InputIdentity, MessageText)]>,
-    pub(crate) passthrough: &'a [String],
+    pub(crate) passthrough: &'a [OsString],
     /// The declarations this pass validates, when it validates only some of them.
     pub(crate) only: Option<&'a [InputIdentity]>,
     pub(crate) sources: &'a Provenance,
@@ -356,9 +357,9 @@ fn missing_message(
 
 /// A raw value as validation reads it: one string, a list, or none.
 enum Raw<'a> {
-    One(&'a str),
-    Many(&'a [String]),
-    Tuples(&'a [Vec<String>], bool),
+    One(&'a OsStr),
+    Many(&'a [OsString]),
+    Tuples(&'a [Vec<OsString>], bool),
     None,
 }
 
@@ -562,7 +563,7 @@ impl Pass<'_, '_> {
                         .validate(value, &self.context(entry))
                         .map(RawValue::One)
                         .map_err(reported),
-                    None => Ok(RawValue::One(text(value))),
+                    None => super::validation::utf8(value).map(|value| RawValue::One(text(value))),
                 }
             }
             Raw::Many(values) => validate_list(
@@ -644,7 +645,7 @@ impl Pass<'_, '_> {
         let spelling = self.spelling(input);
         let origin = self.origin(input);
         let prepare = |pass: &Self, from: &Raw<'_>| {
-            let tokens: Vec<String> = match from {
+            let tokens: Vec<OsString> = match from {
                 Raw::One(value) => vec![(*value).to_owned()],
                 Raw::Many(values) => values.to_vec(),
                 Raw::None | Raw::Tuples(..) => Vec::new(),

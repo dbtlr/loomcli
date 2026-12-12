@@ -1205,7 +1205,9 @@ fn expand_passthrough(description: Option<&LitStr>) -> Expanded {
     }
     Expanded {
         declare: quote!(let declarations = declarations.passthrough(#mode);),
-        extract: quote!(values.passthrough().to_vec()),
+        extract: quote!(::loomcli_core::__private::text_passthrough(
+            values.passthrough()
+        )?),
         insert: quote!(),
         global: false,
     }

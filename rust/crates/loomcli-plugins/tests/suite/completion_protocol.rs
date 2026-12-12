@@ -593,3 +593,50 @@ fn arity_offers_every_value_and_last_wins_offers_another_occurrence() {
     );
     assert!(matches!(locate(&graph, &["--point="]), WordPosition::None));
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_native_filename_does_not_hide_later_option_completions() {
+    use loomcli_core::RunOptions;
+    use loomcli_testing::{MockFields, mock_process};
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let expected = complete(&["--file", "normal", "--co"]).await;
+    assert!(expected.contains("--color"));
+    let process = mock_process(MockFields::new().argv([
+        "completion".into(),
+        "__complete".into(),
+        "--".into(),
+        "--file".into(),
+        OsString::from_vec(b"bad\xff".to_vec()),
+        "--co".into(),
+    ]));
+    let code = completion_support::kit()
+        .run(RunOptions::new().process(process.clone()))
+        .await;
+    assert_eq!(code.get(), 0, "{}", process.stderr_text());
+    assert_eq!(process.stdout_text(), expected);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_non_unicode_prefix_leaves_file_completion_to_the_shell() {
+    use loomcli_core::RunOptions;
+    use loomcli_testing::{MockFields, mock_process};
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let process = mock_process(MockFields::new().argv([
+        "completion".into(),
+        "__complete".into(),
+        "--".into(),
+        "--file".into(),
+        OsString::from_vec(b"bad\xff".to_vec()),
+    ]));
+    let code = completion_support::kit()
+        .run(RunOptions::new().process(process.clone()))
+        .await;
+    assert_eq!(code.get(), 0, "{}", process.stderr_text());
+    assert_eq!(process.stdout_text(), framed(&[], 0));
+}

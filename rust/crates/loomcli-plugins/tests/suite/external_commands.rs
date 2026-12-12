@@ -360,6 +360,26 @@ mod unix {
     }
 
     #[tokio::test]
+    async fn does_not_forward_a_different_file_name_to_an_external_command() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+
+        let scratch = Scratch::new();
+        let bin = scratch.folder("bin");
+        program(&bin, "notes-foo");
+        let (code, process) = run(
+            &notes(plugins(true)),
+            MockFields::new()
+                .argv(["foo".into(), OsString::from_vec(b"bad\xff".to_vec())])
+                .env("PATH", path_text(&bin)),
+        )
+        .await;
+        assert!(process.calls().is_empty());
+        assert_eq!(code, 2);
+        assert!(process.stderr_text().contains("UTF-8"));
+    }
+
+    #[tokio::test]
     async fn a_word_outside_the_portable_grammar_never_starts_a_program() {
         let scratch = Scratch::new();
         let bin = scratch.folder("bin");

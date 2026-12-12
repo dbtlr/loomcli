@@ -115,7 +115,7 @@ let about = Command::new("about")
 
 ## Passthrough and terminal need
 
-A bare `--` ends routing and option parsing. The words after it fill positional arguments. To forward those words unchanged through `ctx.passthrough`, declare `.passthrough(Passthrough::new())` on the Command and add `.description(text)` to describe the forwarded words in help.
+A bare `--` ends routing and option parsing. The words after it fill positional arguments. To collect them in `ctx.passthrough`, declare `.passthrough(Passthrough::new())` on the Command. Add `.description(text)` to describe the words in help. By default the parser rejects invalid UTF-8 before dispatch. Use `Passthrough::new().native()` for a tail that can contain native Unix filenames. The action reads a `Vec<OsString>` in both modes.
 
 An action that needs stdin and stderr at a terminal outside CI declares `.needs_terminal()`. The Command’s help remains available on a pipe. Invoking the action by name fails with `TerminalUnavailableError`.
 
@@ -408,6 +408,49 @@ let name = Opt::string().description("The note's slug.").validate(slug);
 ```
 
 A type of your own implements `loomcli_core::Validator`: `validate(&self, token, context)` returns `Result<Self::Output, Vec<Issue>>`, and `input_schema()` returns the schema or `None`. Validators are synchronous.
+
+### Native paths
+
+Use `path()` for a filename, including a global option. The action reads a `PathBuf`.
+On Unix a filename can contain bytes that have no UTF-8 spelling.
+
+```rust
+use std::path::PathBuf;
+use loomcli_core::{Application, Arg, Command, Context, Opt};
+use loomcli_validators::path;
+
+let app = Application::new("notes")
+    .global_option("config", Opt::string().validate(path()))
+    .command(
+        Command::new("serve")
+            .argument("folder", Arg::string().validate(path()))
+            .action(|ctx: Context| async move {
+                let config = ctx.option::<Option<PathBuf>>("config")?;
+                let folder = ctx.argument::<Option<PathBuf>>("folder")?;
+                // Pass the paths directly to file system calls.
+                if let Some(file) = config {
+                    let _bytes = std::fs::read(file)?;
+                }
+                if let Some(dir) = folder {
+                    let _entries = std::fs::read_dir(dir)?;
+                }
+                Ok(())
+            }),
+    );
+
+loomcli_testing::assert_assembles(&app);
+```
+
+`notes --config file serve` and `notes serve --config=file` select the same file.
+Use `--config=-settings.toml` for an option-like filename. The validator resolves
+relative paths against the run's working directory and normalizes dot components
+without following symbolic links. To read a file as content, `Arg::content()` and
+`Opt::content()` open the native path and let the action choose bytes or text.
+
+A plain string input requires valid UTF-8. Invalid text gives a usage error (exit 2)
+before the action runs. A literal `�` is valid. For a custom validator that accepts
+native words, implement `Validator::validate_os`. The default checks UTF-8 before
+calling `validate`. Use `MockFields::argv` with `OsString` values to test native paths.
 
 ## Output, results, and views
 

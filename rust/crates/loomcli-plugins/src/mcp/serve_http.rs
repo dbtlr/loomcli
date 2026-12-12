@@ -618,7 +618,7 @@ mod tests {
     }
 
     impl ProcessHandle for Process {
-        fn argv(&self) -> Vec<String> {
+        fn argv(&self) -> Vec<std::ffi::OsString> {
             self.inner.argv()
         }
         fn program(&self) -> Vec<String> {

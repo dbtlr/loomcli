@@ -1,5 +1,6 @@
 //! Validators, issues, and the validation context.
 
+use std::ffi::OsStr;
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -163,7 +164,7 @@ pub struct ValidationContext {
     /// The routed path, in the invocation and question phases.
     pub command: Option<Vec<String>>,
     /// The passthrough words, in the invocation and question phases.
-    pub passthrough: Option<Vec<String>>,
+    pub passthrough: Option<Vec<std::ffi::OsString>>,
     /// What the invocation supplied, in the invocation and question phases.
     pub supplied: Option<SuppliedInputs>,
 }
@@ -175,7 +176,7 @@ pub struct ValidationFacts {
     pub(crate) phase: ValidationPhase,
     pub(crate) input: InputIdentity,
     pub(crate) command: Option<Vec<String>>,
-    pub(crate) passthrough: Option<Vec<String>>,
+    pub(crate) passthrough: Option<Vec<std::ffi::OsString>>,
     pub(crate) supplied: Option<SuppliedInputs>,
 }
 
@@ -212,9 +213,9 @@ impl ValidationFacts {
     }
 
     /// Sets the passthrough words. The default phase has none, so there it changes nothing.
-    pub fn passthrough(mut self, words: Vec<String>) -> Self {
+    pub fn passthrough(mut self, words: Vec<impl Into<std::ffi::OsString>>) -> Self {
         if self.phase == ValidationPhase::Invocation {
-            self.passthrough = Some(words);
+            self.passthrough = Some(words.into_iter().map(Into::into).collect());
         }
         self
     }
@@ -256,9 +257,14 @@ pub fn validation_context(
     })
 }
 
-/// Judges one string and returns a typed value or the issues that reject it.
+pub(super) fn utf8(word: &OsStr) -> Result<&str, Vec<Issue>> {
+    word.to_str()
+        .ok_or_else(|| vec![Issue::new(super::messages::UTF8_TEXT)])
+}
+
+/// Judges one input word and returns a typed value or the issues that reject it.
 ///
-/// A validator is synchronous: it judges one string. It holds no state between calls, so one value
+/// A validator is synchronous and judges one word. It holds no state between calls, so one value
 /// serves many inputs, and on a multiple option or a variadic argument it judges each value. It
 /// publishes the JSON Schema of the value its token stands for, which the graph carries; the schema
 /// is sound, never stricter than the validator.
@@ -273,6 +279,16 @@ pub trait Validator: Send + Sync + 'static {
         input: &str,
         context: &ValidationContext,
     ) -> Result<Self::Output, Vec<Issue>>;
+
+    /// Judges a native argument. Text validators reject invalid UTF-8 before reading it.
+    /// Path validators can accept the original OS word without decoding it.
+    fn validate_os(
+        &self,
+        input: &OsStr,
+        context: &ValidationContext,
+    ) -> Result<Self::Output, Vec<Issue>> {
+        self.validate(utf8(input)?, context)
+    }
 
     /// The input JSON Schema this validator publishes, or `None` when it publishes none.
     fn input_schema(&self) -> InputSchema {

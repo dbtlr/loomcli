@@ -1,5 +1,6 @@
 //! Host capture: the facts one run copies from its process handle at entry, each read once.
 
+use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -56,7 +57,7 @@ pub(crate) fn capture_host(application: &str, handle: Arc<dyn ProcessHandle>) ->
 pub(crate) fn capture_parts(
     application: &str,
     handle: Arc<dyn ProcessHandle>,
-    argv: Vec<String>,
+    argv: Vec<OsString>,
     streams: RunStreams,
     own: OwnStreams,
 ) -> HostCapture {

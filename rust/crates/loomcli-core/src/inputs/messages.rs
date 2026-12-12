@@ -11,6 +11,8 @@ use crate::style::escape_control_characters;
 
 #[loomcli_core::messages(module = "inputs")]
 mod sentences {
+    pub(crate) const UTF8_TEXT: &str = "Supply valid UTF-8 text.";
+
     pub(super) fn invalid_alias(name: &str, alias: &str) -> String {
         format!(
             "Option {} declares an alias named {}.",

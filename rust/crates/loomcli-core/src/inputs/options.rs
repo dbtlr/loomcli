@@ -79,11 +79,23 @@ pub(crate) type ErasedOutput = Arc<dyn std::any::Any + Send + Sync>;
 /// A validator's verdict on one value, its output erased.
 pub(crate) type ErasedVerdict = Result<ErasedOutput, Vec<super::Issue>>;
 
-type JudgeFn = Arc<dyn Fn(&str, &super::ValidationContext) -> ErasedVerdict + Send + Sync>;
+type JudgeFn =
+    Arc<dyn Fn(&std::ffi::OsStr, &super::ValidationContext) -> ErasedVerdict + Send + Sync>;
 type OmissionFn = Arc<dyn Fn(&super::ValidationContext) -> ErasedVerdict + Send + Sync>;
 
+/// Restore the element type of an arity occurrence after validating its words.
+pub(super) fn pack<T: Clone + Send + Sync + 'static>(
+    outputs: &[ErasedOutput],
+) -> Option<ErasedOutput> {
+    let words = outputs
+        .iter()
+        .map(|output| output.downcast_ref::<T>().cloned())
+        .collect::<Option<Vec<_>>>()?;
+    Some(Arc::new(words))
+}
+
 /// A validator with its output type erased, as a declaration stores it: the call that judges one
-/// string, and for a validator that judges omission too, the call that judges it.
+/// word, and for a validator that judges omission too, the call that judges it.
 #[derive(Clone)]
 pub(crate) struct ErasedValidator {
     judge: JudgeFn,
@@ -118,28 +130,22 @@ impl ErasedValidator {
         Self {
             judge: Arc::new(move |input, context| {
                 validator
-                    .validate(input, context)
+                    .validate_os(input, context)
                     .map(|output| Arc::new(output) as ErasedOutput)
             }),
-            pack: |outputs| {
-                let words = outputs
-                    .iter()
-                    .map(|output| output.downcast_ref::<V::Output>().cloned())
-                    .collect::<Option<Vec<_>>>()?;
-                Some(Arc::new(words))
-            },
+            pack: pack::<V::Output>,
             omission: None,
             schema,
         }
     }
 
-    /// Judges one string.
+    /// Judges one word in the original encoding.
     pub(crate) fn validate(
         &self,
-        input: &str,
+        input: impl AsRef<std::ffi::OsStr>,
         context: &super::ValidationContext,
     ) -> ErasedVerdict {
-        (self.judge)(input, context)
+        (self.judge)(input.as_ref(), context)
     }
 
     /// Judges the omission, for a validator declared through `validate_omitted`.

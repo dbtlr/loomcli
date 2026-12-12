@@ -60,7 +60,7 @@ pub struct Context<I = NoInputs, R = NoResult> {
     /// The routed Command's arguments and local options, typed.
     pub inputs: I,
     /// The words after `--`.
-    pub passthrough: Vec<String>,
+    pub passthrough: Vec<std::ffi::OsString>,
     /// What the invocation supplied, before validation, by declared name.
     pub supplied: SuppliedInputs,
     /// Whether the run may ask the operator.

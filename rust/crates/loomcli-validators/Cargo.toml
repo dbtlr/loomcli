@@ -24,3 +24,8 @@ rustix = { workspace = true, features = ["fs"] }
 loomcli-voice = { workspace = true }
 loomcli-testing = { path = "../loomcli-testing" }
 tokio = { workspace = true, features = ["macros", "rt"] }
+
+# The standard test harness parses argv as Unicode before the test can run.
+[[test]]
+name = "os_paths"
+harness = false

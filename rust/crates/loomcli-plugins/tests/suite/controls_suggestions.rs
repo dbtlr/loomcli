@@ -105,7 +105,7 @@ fn kit(plugins: Vec<Plugin>, overrides: Vec<loomcli_core::ViewOverride>) -> App 
                 .option("end", Opt::string())
                 .action(|ctx: Context| async move {
                     let ending = match ctx.supplied.options.get("end") {
-                        Some(SuppliedValue::One(text)) => text.clone(),
+                        Some(SuppliedValue::One(text)) => text.to_str().unwrap().to_owned(),
                         _ => String::new(),
                     };
                     match ending.as_str() {
