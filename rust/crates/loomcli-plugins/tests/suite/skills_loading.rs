@@ -42,6 +42,24 @@ async fn calls_each_loader_once_in_declaration_order() {
     assert_eq!(loaded(&box_), ["second", "notes"]);
 }
 
+#[tokio::test]
+async fn invalid_files_stop_loading_before_the_next_loader_can_mask_the_fault() {
+    let box_ = sandbox();
+    let invalid = entry("notes", vec![file("README.md", "# Notes")]);
+    let scenario = Scenario::default()
+        .build(Build::Development)
+        .skills(vec![invalid, throwing("second")]);
+    let result = run(&box_, &["skills", "install"], &scenario).await;
+
+    assert_eq!(result.status, 1);
+    assert_eq!(loaded(&box_), ["notes"], "{}", result.stderr);
+    assert!(result.stderr.contains("@loomcli/plugins/skills/files"));
+    assert!(result.stderr.contains("Skill \"notes\" lists no SKILL.md."));
+    assert!(!box_.home.join(".claude").exists());
+    assert!(!box_.home.join(".agents").exists());
+    assert!(!box_.state.join("notes").exists());
+}
+
 fn faults() -> Vec<(&'static str, Entry, &'static str, &'static str)> {
     let path = "Use a relative path with no .. part, such as references/commands.md.";
     vec![

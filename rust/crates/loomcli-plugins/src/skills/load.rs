@@ -129,16 +129,11 @@ async fn folder_skills(declared: &Declared, build: Build) -> Result<Vec<FolderSk
     read_skills_folder(&folder, &listed, &selecting, missing)
 }
 
-/// Reads the skills folder, then calls each listed skill's loader once, in declaration order,
-/// awaiting each, then judges every result before anything is written. The folder's skills come
-/// first, in name order, then the listed skills. The first fault is returned as a
-/// `DeclarationError`, and a loader that fails fails the run as it did.
+/// Reads the folder's skills in name order, then calls the listed loaders in declaration order.
+/// Each result is judged before the next call and before anything is written. Invalid files
+/// return a `DeclarationError`, and a loader's own error passes through unchanged.
 async fn load_skills(declared: &Declared, build: Build) -> Result<Vec<LoadedSkill>, Error> {
     let from_folder = folder_skills(declared, build).await?;
-    let mut answers = Vec::new();
-    for skill in &declared.listed {
-        answers.push((skill.name(), skill.files().await?));
-    }
     let mut loaded: Vec<LoadedSkill> = from_folder
         .into_iter()
         .map(|skill| LoadedSkill {
@@ -146,10 +141,12 @@ async fn load_skills(declared: &Declared, build: Build) -> Result<Vec<LoadedSkil
             files: with_modes(skill.files),
         })
         .collect();
-    for (name, files) in answers {
+    for skill in &declared.listed {
+        let name = skill.name();
+        let files = judged(name, skill.files().await?)?;
         loaded.push(LoadedSkill {
             name: name.to_owned(),
-            files: with_modes(judged(name, files)?),
+            files: with_modes(files),
         });
     }
     Ok(loaded)
