@@ -259,8 +259,36 @@ fn option_description(node: &OptionNode) -> Option<&str> {
     }
 }
 
-/// The input's declared default, which is always plain JSON data in a Rust graph.
-fn property_default(property: &Property) -> Option<Value> {
+/// Keep the arrays of declared words intact. One unrepresentable word drops the whole default.
+fn numeric_default(value: &Value, kind: &str) -> Option<Value> {
+    if let Value::Array(items) = value {
+        return items
+            .iter()
+            .map(|item| numeric_default(item, kind))
+            .collect::<Option<_>>()
+            .map(Value::Array);
+    }
+    let word = value.as_str()?;
+    // Rust's parsers also accept a leading plus and decimals with a missing whole or fraction.
+    let unsigned = word.strip_prefix('-').unwrap_or(word);
+    if !unsigned.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    if kind == "integer" {
+        let integer = word.parse::<i64>().ok()?;
+        return (integer.unsigned_abs() <= 9_007_199_254_740_991).then(|| Value::from(integer));
+    }
+    if let Some((_, fraction)) = unsigned.split_once('.')
+        && !fraction.starts_with(|c: char| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let number = word.parse::<f64>().ok()?;
+    number.is_finite().then(|| Value::from(number))
+}
+
+/// The input's declared default in the type the tool advertises.
+fn property_default(property: &Property, word: &mut Schema) -> Option<Value> {
     let declared = match property {
         Property::Argument(node) => node.default.as_ref(),
         Property::Option { node, .. } => match node.as_ref() {
@@ -268,8 +296,20 @@ fn property_default(property: &Property) -> Option<Value> {
             OptionNode::Content(node) => node.default.as_ref(),
             _ => None,
         },
+    }?;
+    let Some(kind @ ("integer" | "number")) = word.get("type").and_then(Value::as_str) else {
+        return Some(declared.value.clone());
     };
-    declared.map(|default| default.value.clone())
+    let Some(value) = numeric_default(&declared.value, kind) else {
+        // A converter's default cannot stand in for the unrepresentable declared value.
+        word.shift_remove("default");
+        return None;
+    };
+    // Rust also accepts a single word as the default of a multiple option or variadic argument.
+    if takes_several(property) && !value.is_array() {
+        return Some(Value::Array(vec![value]));
+    }
+    Some(value)
 }
 
 /// The bounds of a content input: whether it is required, and its declared minimum and maximum.
@@ -308,6 +348,7 @@ fn list_bounds(property: &Property, schema: &mut Schema) {
 /// plugin sets in place of any the converter wrote.
 fn property_schema(property: &Property) -> Result<Schema, Error> {
     let mut value = value_schema(property);
+    let default = property_default(property, &mut value);
     if let Property::Option { node, .. } = property
         && let Some(arity) = node.arity()
     {
@@ -330,7 +371,7 @@ fn property_schema(property: &Property) -> Result<Schema, Error> {
     if let Some(description) = property_description(property)? {
         schema.insert("description".into(), Value::String(description));
     }
-    if let Some(default) = property_default(property) {
+    if let Some(default) = default {
         schema.insert("default".into(), default);
     }
     Ok(schema)

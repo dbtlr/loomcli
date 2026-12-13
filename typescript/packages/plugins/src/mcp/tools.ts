@@ -1,5 +1,6 @@
 import { readExtension } from '@loomcli/core';
 import type { ArgumentNode, CommandGraph, CommandNode, OptionNode } from '@loomcli/core';
+import { integer, number } from '@loomcli/validators';
 
 import { singleLine, singleLineOf } from '../lines.js';
 import { isPlainJson } from '../plain-data.js';
@@ -166,13 +167,40 @@ function propertyDescription(property: Property): string | undefined {
   );
 }
 
-/** The input's declared default, when it is plain JSON data. */
-function propertyDefault(property: Property): { readonly default: unknown } | undefined {
+const numericReaders = {
+  integer: integer()['~standard'].validate,
+  number: number()['~standard'].validate,
+};
+
+/** Read the declared words without running the application's validator or changing the graph. */
+function numericDefault(value: unknown, type: keyof typeof numericReaders): unknown {
+  if (Array.isArray(value)) {
+    const items = value.map((item: unknown) => numericDefault(item, type));
+    return items.includes(undefined) ? undefined : items;
+  }
+  if (typeof value === 'number') {
+    return type === 'number' || Number.isInteger(value) ? value : undefined;
+  }
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const parsed = numericReaders[type](value);
+  return 'value' in parsed ? parsed.value : undefined;
+}
+
+/** The input's declared default in the type the tool advertises. */
+function propertyDefault(
+  property: Property,
+  word: Schema,
+): { readonly default: unknown } | undefined {
   const { node } = property;
   if (!('default' in node) || node.default === undefined || !isPlainJson(node.default.value)) {
     return undefined;
   }
-  return { default: node.default.value };
+  const { value } = node.default;
+  const { type } = word;
+  // An undefined value also clears a converter's default when the listing is serialized.
+  return { default: type === 'integer' || type === 'number' ? numericDefault(value, type) : value };
 }
 
 /**
@@ -206,7 +234,7 @@ function propertySchema(property: Property): Schema {
   return {
     ...(takesSeveral(property) ? { ...listOf(value), ...listBounds(property) } : value),
     ...(description === undefined ? {} : { description }),
-    ...propertyDefault(property),
+    ...propertyDefault(property, word),
   };
 }
 

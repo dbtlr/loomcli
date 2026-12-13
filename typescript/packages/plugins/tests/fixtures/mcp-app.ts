@@ -17,7 +17,7 @@ import { records } from '@loomcli/plugins/records';
 import { table } from '@loomcli/plugins/table';
 import { verbose } from '@loomcli/plugins/verbose';
 import { progress as progressLine } from '@loomcli/prompts';
-import { dateTime } from '@loomcli/validators';
+import { dateTime, integer, number } from '@loomcli/validators';
 import { z } from 'zod';
 
 import { runOnMock } from './in-process.ts';
@@ -188,6 +188,34 @@ function listing() {
     .command(worded)
     .command(bare)
     .command(plain)
+    .action(dispatch);
+}
+
+function numericDefaults() {
+  return new Application('draw', { extensions: [mcpCommand({})], plugins: [mcp()] })
+    .option('scale', { default: '1.25e-1', type: 'string', validate: number() })
+    .option('limit', { default: 3, type: 'string', validate: z.coerce.number() })
+    .option('point', {
+      arity: 2,
+      default: [
+        ['007', '-2'],
+        ['0', '4'],
+      ],
+      multiple: true,
+      type: 'string',
+      validate: integer(),
+    })
+    .option('steps', {
+      default: ['1', '1e3'],
+      multiple: true,
+      type: 'string',
+      validate: z.coerce.number().int(),
+    })
+    .option('timeout', {
+      default: '+10',
+      type: 'string',
+      validate: z.coerce.number().default(5),
+    })
     .action(dispatch);
 }
 
@@ -677,6 +705,7 @@ const scenarios = {
   fitted,
   listing,
   multiline,
+  numericDefaults,
   progress,
   served,
   timeZone,
