@@ -290,6 +290,7 @@ pub struct Log {
 #[derive(Clone)]
 enum LogRun {
     Context(Arc<RunLog>),
+    Deferred(Arc<DeferredLog>),
     Destination(Weak<RunLog>, usize),
 }
 
@@ -318,6 +319,7 @@ impl Log {
     fn run(&self) -> Option<(Arc<RunLog>, Option<usize>)> {
         match self.run.as_ref()? {
             LogRun::Context(run) => Some((Arc::clone(run), None)),
+            LogRun::Deferred(log) => Some((Arc::clone(&log.run), None)),
             LogRun::Destination(run, index) => Some((run.upgrade()?, Some(*index))),
         }
     }
@@ -351,7 +353,7 @@ impl Log {
                 fields.rendered(localizer),
             )
         });
-        log.deliver(
+        let delivery = log.capture(
             EventParts {
                 level,
                 message: message.english().into_owned(),
@@ -362,8 +364,12 @@ impl Log {
                 defect: None,
             },
             visible,
-            exclude,
         );
+        if let Some(LogRun::Deferred(deferred)) = &self.run {
+            deferred.submit(delivery);
+        } else {
+            log.deliver(delivery, exclude);
+        }
     }
 
     /// Publishes a trace event.
@@ -417,6 +423,48 @@ struct EventParts {
     plugin: Option<String>,
     failure: Option<FailureForm>,
     defect: Option<LogDefect>,
+}
+
+/// A captured event and the information its visible line needs.
+struct LogDelivery {
+    event: Arc<LogEvent>,
+    visible: Option<LogLineLevel>,
+    line: Option<(String, Map<String, Value>)>,
+}
+
+/// Holds the environment hooks' events until preparation settles. Other logs deliver immediately.
+pub(crate) struct DeferredLog {
+    run: Arc<RunLog>,
+    pending: Mutex<Option<Vec<LogDelivery>>>,
+}
+
+impl DeferredLog {
+    pub(crate) fn bind(self: &Arc<Self>, plugin: &str) -> Log {
+        Log {
+            run: Some(LogRun::Deferred(Arc::clone(self))),
+            plugin: Some(Arc::from(plugin)),
+            bound: None,
+        }
+    }
+
+    fn submit(&self, delivery: LogDelivery) {
+        {
+            let mut pending = locked(&self.pending);
+            if let Some(pending) = pending.as_mut() {
+                pending.push(delivery);
+                return;
+            }
+        }
+        self.run.deliver(delivery, None);
+    }
+
+    /// Ends the deferral and delivers the pending events in order, with the prepared environment.
+    pub(crate) fn flush(&self) {
+        let pending = locked(&self.pending).take();
+        for delivery in pending.into_iter().flatten() {
+            self.run.deliver(delivery, None);
+        }
+    }
 }
 
 /// The first `Err` a hook returned in the run: held until the run reports it once.
@@ -554,6 +602,13 @@ impl RunLog {
         }
     }
 
+    pub(crate) fn defer(self: &Arc<Self>) -> Arc<DeferredLog> {
+        Arc::new(DeferredLog {
+            run: Arc::clone(self),
+            pending: Mutex::new(Some(Vec::new())),
+        })
+    }
+
     /// Hands every later event's hooks the environment preparation has merged.
     pub(crate) fn set_env(&self, env: Env) {
         let mut receivers = locked(&self.outermost().receivers);
@@ -585,7 +640,7 @@ impl RunLog {
             return;
         }
         let author = is_author_fault(failure);
-        self.deliver(
+        let delivery = self.capture(
             EventParts {
                 level: if author {
                     LogLevel::Fatal
@@ -600,8 +655,8 @@ impl RunLog {
                 defect: author.then(|| defect_detail(failure)),
             },
             None,
-            None,
         );
+        self.deliver(delivery, None);
     }
 
     /// The first `Err` a hook returned, once: the run reports it after every other report, and a
@@ -618,8 +673,7 @@ impl RunLog {
         }
     }
 
-    /// Shows an eligible line and hands its event to the hooks in installation order.
-    fn deliver(&self, parts: EventParts, visible: Option<LogLineLevel>, exclude: Option<usize>) {
+    fn capture(&self, parts: EventParts, visible: Option<LogLineLevel>) -> LogDelivery {
         let event = Arc::new(LogEvent {
             time: now(),
             level: parts.level,
@@ -632,11 +686,25 @@ impl RunLog {
             failure: parts.failure,
             defect: parts.defect,
         });
+        LogDelivery {
+            event,
+            visible,
+            line: parts.line,
+        }
+    }
+
+    /// Shows an eligible line and hands its event to the hooks in installation order.
+    fn deliver(&self, delivery: LogDelivery, exclude: Option<usize>) {
+        let LogDelivery {
+            event,
+            visible,
+            line,
+        } = delivery;
         let outer = self.outermost();
         if let Some(level) = visible {
             outer
                 .output
-                .show_log(Arc::clone(&event), level, parts.line.as_ref());
+                .show_log(Arc::clone(&event), level, line.as_ref());
         }
         let receivers = Arc::clone(&locked(&outer.receivers));
         for (index, receiver) in receivers.iter().enumerate() {

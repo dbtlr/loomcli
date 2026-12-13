@@ -63,7 +63,7 @@ pub struct RunSignal {
     /// cannot be its parent too: the call reads it whenever it reads its own state, and cancels
     /// itself with `Caller` once it finds it cancelled, for the whole life of the call.
     caller: Option<CancellationToken>,
-    /// What core runs synchronously as the run is aborted: its live regions closing.
+    /// Core closes live regions and delivers pending environment logs as the run is aborted.
     listeners: Arc<Mutex<AbortListeners>>,
 }
 

@@ -1,5 +1,5 @@
 import type { Host } from '../host/types.js';
-import type { Log, LogBinder } from '../output/log.js';
+import type { Log, LogBinder, RunLog } from '../output/log.js';
 import type { Out } from '../output/types.js';
 import type { BuiltPlugin } from './plugin.js';
 
@@ -23,7 +23,7 @@ interface EnvironmentContext {
    * shows at the run's verbosity, settled before environment preparation.
    */
   readonly out: Pick<Out, 'warn'>;
-  /** Records a log event under the identity of the plugin whose hook is running. */
+  /** Events carry the hook's plugin identity and reach observers when preparation ends or is cancelled. */
   readonly log: Log;
 }
 
@@ -41,7 +41,7 @@ type EnvironmentHook = (
 
 interface EnvironmentSetup {
   host: Host;
-  log: LogBinder;
+  logs: () => RunLog;
   out: EnvironmentContext['out'];
   plugins: readonly BuiltPlugin[];
   /** Where an argv run copies each accepted addition out: its process handle's `publishEnv`. */
@@ -56,8 +56,9 @@ interface EnvironmentSetup {
 async function callHook(
   installed: BuiltPlugin,
   setup: EnvironmentSetup,
+  log: LogBinder,
 ): Promise<[string, string][]> {
-  const { host, log, out } = setup;
+  const { host, out } = setup;
   const answer = await installed.onEnvironment?.({
     host: { cwd: host.cwd, env: Object.freeze({ ...host.env }) },
     log: log(installed.identity),
@@ -84,18 +85,22 @@ function mergeAdditions(setup: EnvironmentSetup, additions: readonly [string, st
 
 async function prepareEnvironment(setup: EnvironmentSetup): Promise<void> {
   const { plugins, signal } = setup;
-  for (const installed of plugins) {
-    if (signal.aborted) {
-      return;
-    }
-    if (installed.onEnvironment !== undefined) {
-      const additions = await callHook(installed, setup);
+  const hooks = plugins.filter(({ onEnvironment }) => onEnvironment !== undefined);
+  if (hooks.length === 0) {
+    return;
+  }
+  await setup.logs().withDeferredDelivery(signal, async (log) => {
+    for (const installed of hooks) {
+      if (signal.aborted) {
+        return;
+      }
+      const additions = await callHook(installed, setup, log);
       if (signal.aborted) {
         return;
       }
       mergeAdditions(setup, additions);
     }
-  }
+  });
 }
 
 export type { EnvironmentContext, EnvironmentHook };

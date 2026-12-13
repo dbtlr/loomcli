@@ -42,13 +42,15 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { Application, Command, FatalError, readExtension } from '@loomcli/core';
+import { Application, Command, FatalError, plugin, readExtension } from '@loomcli/core';
 import { configuration } from '@loomcli/plugins/config';
 import { configInput } from '@loomcli/plugins/config/extension';
+import { dotenv } from '@loomcli/plugins/dotenv';
 import { logging } from '@loomcli/plugins/logging';
 import type { LoggingSettings } from '@loomcli/plugins/logging';
 import { loggingFiles, resolveLoggingFiles } from '@loomcli/plugins/logging/extension';
 import type { LoggingFilesFacts } from '@loomcli/plugins/logging/extension';
+import { verbose } from '@loomcli/plugins/verbose';
 import { mockProcess } from '@loomcli/testing';
 import { afterEach, expect, test } from 'vite-plus/test';
 import { z } from 'zod';
@@ -629,6 +631,167 @@ test('the application log level variable overrides the author before records are
   });
   expect(lines(box.file)).toEqual([logged.debug, logged.info, logged.warn, logged.error]);
 });
+
+test.each([false, true])(
+  'dotenv log variables govern the whole run with process overrides %s',
+  async (processOverrides) => {
+    const box = sandbox();
+    const imported = join(box.root, 'imported.jsonl');
+    const processFile = join(box.root, 'process.jsonl');
+    writeFileSync(
+      join(box.work, '.env'),
+      `HEIMDALL_LOG_FILE=${imported}\nHEIMDALL_LOG_LEVEL=trace\n`,
+    );
+    writeFileSync(join(box.work, '.env.local'), 'TOKEN=private-value\n');
+    const startup = plugin('fixture/startup', {
+      onEnvironment: ({ log }) => {
+        const fields = { stage: 'initial' };
+        log.with({ token: 'private-bound-value' }).debug('Startup {stage}.', fields);
+        fields.stage = 'changed';
+      },
+    });
+    const app = new Application('heimdall', {
+      log: { redact: ['token'] },
+      plugins: [startup, dotenv(), logging({ level: 'debug' }), verbose()],
+    }).action(({ log }) => {
+      log.trace('Trace detail.');
+      log.debug('Debug detail.');
+      log.info('Ready.');
+    });
+    const mock = mockProcess({
+      argv: ['-v'],
+      cwd: box.work,
+      env: {
+        ...(processOverrides
+          ? { HEIMDALL_LOG_FILE: processFile, HEIMDALL_LOG_LEVEL: 'debug' }
+          : {}),
+        HOME: box.home,
+        XDG_STATE_HOME: box.state,
+      },
+      home: box.home,
+      platform: 'linux',
+    });
+    const file = processOverrides ? processFile : imported;
+    await app.run({ process: mock });
+    expect(mock.exitCode).toBe(0);
+    expect(mock.stdout.text).toBe('');
+    expect(existsSync(box.file)).toBe(false);
+    expect(mock.stderr.text).toBe(
+      `› Startup initial. token=[Redacted]\n› Logging to ${file}.\n` +
+        `› Imported 1 variable from .env.local.\n` +
+        `${processOverrides ? '' : '› Imported 2 variables from .env.\n'}› Debug detail.\n› Ready.\n`,
+    );
+    expect(existsSync(processOverrides ? imported : processFile)).toBe(false);
+    const records = lines(file);
+    expect(records.join('\n')).not.toContain('private-value');
+    const expected = processOverrides
+      ? ['Imported {count} variable from {file}.', 'Debug detail.', 'Ready.']
+      : [
+          'Imported {count} variable from {file}.',
+          'Imported {count} variables from {file}.',
+          'Trace detail.',
+          'Debug detail.',
+          'Ready.',
+        ];
+    expect(records.map((line) => JSON.parse(line))).toMatchObject([
+      {
+        fields: { stage: 'initial', token: '[Redacted]' },
+        message: 'Startup {stage}.',
+        path: [],
+        plugin: 'fixture/startup',
+      },
+      ...expected.map((message) => ({ message })),
+    ]);
+  },
+);
+
+test('an invalid level imported by dotenv warns once on the import event', async () => {
+  const box = sandbox();
+  writeFileSync(join(box.work, '.env'), 'HEIMDALL_LOG_LEVEL=verbose\n');
+  const app = new Application('heimdall', {
+    plugins: [dotenv(), logging(), verbose()],
+  }).action(({ log }) => {
+    log.info('Ready.');
+    log.info('Done.');
+  });
+  const mock = mockProcess({
+    argv: ['-v'],
+    cwd: box.work,
+    env: { HOME: box.home, XDG_STATE_HOME: box.state },
+    home: box.home,
+    platform: 'linux',
+  });
+  await app.run({ process: mock });
+  expect(mock.exitCode).toBe(0);
+  expect(mock.stderr.text).toBe(
+    `› Imported 1 variable from .env.\n` +
+      `⚠ Cannot use HEIMDALL_LOG_LEVEL=verbose as a log level. Use trace, debug, info, warn, or error; using the application's log levels for this run.\n` +
+      `› Ready.\n› Logging to ${box.file}.\n› Done.\n`,
+  );
+  expect(lines(box.file).map((line) => JSON.parse(line))).toMatchObject([
+    { message: 'Ready.' },
+    { message: 'Done.' },
+  ]);
+});
+
+test.each(['failure', 'cancellation'])(
+  'environment log events use the accepted dotenv file on %s',
+  async (ending) => {
+    const box = sandbox();
+    const imported = join(box.root, 'imported.jsonl');
+    writeFileSync(join(box.work, '.env'), `HEIMDALL_LOG_FILE=${imported}\n`);
+    const controller = new AbortController();
+    let recordsBeforeReturn: string[] = [];
+    const startup = plugin('fixture/startup', {
+      onEnvironment: ({ log }) => log.info('Preparing.'),
+    });
+    const stop = plugin('fixture/stop', {
+      onEnvironment: async ({ log, out }) => {
+        log.info('Stopping.');
+        await out.warn('Preparation stopped.');
+        if (ending === 'failure') {
+          throw new FatalError('Preparation failed.');
+        }
+        controller.abort();
+        // A slow hook can outlive the shutdown budget. Check while it still holds its answer.
+        await Promise.resolve();
+        recordsBeforeReturn = existsSync(imported) ? lines(imported) : [];
+        return { HEIMDALL_LOG_LEVEL: 'error' };
+      },
+    });
+    const app = new Application('heimdall', {
+      plugins: [startup, dotenv(), stop, logging(), verbose()],
+    }).action(({ log }) => log.info('Action ran.'));
+    const mock = mockProcess({
+      argv: ['-v'],
+      cwd: box.work,
+      env: { HOME: box.home, XDG_STATE_HOME: box.state },
+      home: box.home,
+      platform: 'linux',
+    });
+    await app.run({ process: mock, signal: controller.signal });
+    expect(mock.stdout.text).toBe('');
+    expect(existsSync(box.file)).toBe(false);
+    const records = lines(imported).map((line) => JSON.parse(line));
+    const prefix =
+      `⚠ Preparation stopped.\n› Preparing.\n› Logging to ${imported}.\n` +
+      `› Imported 1 variable from .env.\n› Stopping.\n`;
+    const failed = ending === 'failure';
+    expect(recordsBeforeReturn).toEqual(failed ? [] : lines(imported));
+    const failureReport = failed
+      ? `Preparation failed.\nRead the log of this run in ${imported} (run R).\n`
+      : '';
+    expect(mock.exitCode).toBe(failed ? 1 : 130);
+    expect(mock.stderr.text.replace(/\(run [0-9a-f]{32}\)\.\n$/u, '(run R).\n')).toBe(
+      prefix + failureReport,
+    );
+    expect(records).toMatchObject([
+      { message: 'Preparing.' },
+      { message: 'Stopping.' },
+      ...(failed ? [{ failure: { code: 'fatal' }, message: 'Preparation failed.' }] : []),
+    ]);
+  },
+);
 
 test.each(['DEBUG', ' debug '])(
   'the level variable accepts %j without a warning',

@@ -1,6 +1,6 @@
 # Test map: the dotenv and logging plugins
 
-Reference tests live in `typescript/packages/plugins/tests`. The Rust tests are `tests/dotenv_plugin.rs`, `tests/logging_records.rs`, `tests/logging_rotation.rs`, `tests/logging_failures.rs`, `tests/logging_controls.rs`, `tests/logging_extension.rs`, and `tests/logging_otel.rs` (with the fixture in `tests/logging_support/`), plus the unit tests in `src/logging/file.rs`. Run them with `cargo test -p loomcli-plugins --no-default-features --features "config dotenv logging"`. Every case runs through `Application::run` (or `invoke`) on the mock process with a temporary directory.
+Reference tests live in `typescript/packages/plugins/tests`. The Rust tests are `tests/dotenv_plugin.rs`, `tests/logging_records.rs`, `tests/logging_rotation.rs`, `tests/logging_failures.rs`, `tests/logging_controls.rs`, `tests/logging_extension.rs`, and `tests/logging_otel.rs` (with the fixture in `tests/logging_support/`), plus the unit tests in `src/logging/file.rs`. Run them with `cargo test -p loomcli-plugins --no-default-features --features "config dotenv logging verbose" -j 4`. Every case runs through `Application::run` (or `invoke`) on the mock process with a temporary directory.
 
 | Reference file | Status | Notes |
 | --- | --- | --- |
@@ -14,3 +14,5 @@ Reference tests live in `typescript/packages/plugins/tests`. The Rust tests are 
 | `extension-facts.test.ts` | Logging case ported | `logging_extension.rs` round-trips every field, including renamed and disabled bindings. The Rust-only fatal floor appears in the same fact. |
 | `packages/core/tests/type-consumer/logging-settings.ts` | Ported as Rust type checks | The destination-list tests compile with file and console entries, and the base tests use the shorthand. The `Logging::destinations` compile-fail doctests check all six unavailable shorthand setters on a list. Rust has no settings object to mix through a variable. |
 | `message-voice.test.ts` | ported | [message_voice.rs](../suite/message_voice.rs) checks the plugin crate and pins the English log and issue fields it relays. |
+
+The dotenv logging cases in `logging.test.ts` (LM-684) are ported in [logging_controls.rs](../suite/logging_controls.rs). They cover the first record from an earlier hook, layer order, redacted fields, process precedence, the `-v` file announcement, and the warning on an invalid level. Failure and cancellation use the last accepted environment. Cancellation delivers pending records while the hook is still running.

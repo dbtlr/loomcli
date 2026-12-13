@@ -179,6 +179,12 @@ type LogHook = (event: LogEvent, destination: LogDestination) => undefined;
 /** Gives one context its `log`, bound to the plugin core is calling, or to none. */
 type LogBinder = (plugin: string | null) => Log;
 
+/** How a bound log hands off each event and which hook it skips, if any. */
+interface LogDelivery {
+  readonly except: LogHook | undefined;
+  readonly send: (event: LogEvent) => void;
+}
+
 /** What one run's events read beside the call itself. */
 interface LogScene {
   readonly application: { readonly name: string; readonly version: string };
@@ -465,7 +471,39 @@ class RunLog {
 
   /** The `log` of one context, bound to the plugin core is calling, or to none. */
   bind(plugin: string | null): Log {
-    return this.#logFor(plugin, undefined, noFields);
+    return this.#logFor(plugin, noFields);
+  }
+
+  /** A cancelled run can exhaust its shutdown budget before the current hook returns. */
+  async withDeferredDelivery(
+    signal: AbortSignal,
+    prepare: (bind: LogBinder) => Promise<void>,
+  ): Promise<void> {
+    let pending: LogEvent[] | undefined = [];
+    const delivery: LogDelivery = {
+      except: undefined,
+      send: (event) => {
+        if (pending === undefined) {
+          this.#deliver(event, undefined);
+        } else {
+          pending.push(event);
+        }
+      },
+    };
+    const flush = () => {
+      const ready = pending;
+      pending = undefined;
+      for (const event of ready ?? []) {
+        this.#deliver(event, undefined);
+      }
+    };
+    signal.addEventListener('abort', flush, { once: true });
+    try {
+      await prepare((plugin) => this.#logFor(plugin, noFields, delivery));
+    } finally {
+      signal.removeEventListener('abort', flush);
+      flush();
+    }
   }
 
   /**
@@ -478,27 +516,26 @@ class RunLog {
       return;
     }
     const base = { failure: form, fields: noFields, message: form.message, plugin: null };
-    this.#deliver(
-      isAuthorFault(failure)
-        ? { ...base, defect: Object.freeze(defectDetail(failure)), level: 'fatal' }
-        : { ...base, level: 'error' },
-      undefined,
-    );
+    const parts: EventParts = isAuthorFault(failure)
+      ? { ...base, defect: Object.freeze(defectDetail(failure)), level: 'fatal' }
+      : { ...base, level: 'error' };
+    this.#deliver(this.#event(parts), undefined);
   }
 
   /** Each hook with its destination, whose `log` this run's events go through. */
   #outletOf({ facts, hooks, screen }: OutletParts): LogOutlet {
-    const receivers = hooks.map(({ hook, plugin }) =>
-      Object.freeze({
-        destination: Object.freeze({
-          ...facts,
-          log: this.#logFor(plugin, hook, noFields),
-          out: screen.out,
-        }),
+    const receivers = hooks.map(({ hook, plugin }) => {
+      const log = this.#logFor(plugin, noFields, this.#immediate(hook));
+      return Object.freeze({
+        destination: Object.freeze({ ...facts, log, out: screen.out }),
         hook,
-      }),
-    );
+      });
+    });
     return Object.freeze({ receivers: Object.freeze(receivers), screen });
+  }
+
+  #immediate(except?: LogHook): LogDelivery {
+    return { except, send: (event) => this.#deliver(event, except) };
   }
 
   /**
@@ -509,27 +546,38 @@ class RunLog {
    */
   #logFor(
     plugin: string | null,
-    except: LogHook | undefined,
     bound: Readonly<Record<string, JsonValue>>,
+    delivery: LogDelivery = this.#immediate(),
   ): Log {
     const { redaction } = this.#scene;
+    const { except, send } = delivery;
     return logOf(
       (level, message, fields) => {
         const { receivers, screen } = this.#outlet;
         if (!screen.shows(level) && receivers.every(({ hook }) => hook === except)) {
           return;
         }
-        const said = new Map<string, Phrase>();
-        const copied = withBound(bound, copyFields(fields, redaction, said));
-        const text = typeof message === 'string' ? message : message.text;
-        this.#deliver(
-          { fields: copied, level, message: text, plugin },
-          except,
-          callPhrases(message, said),
-        );
+        const fieldPhrases = new Map<string, Phrase>();
+        const copied = withBound(bound, copyFields(fields, redaction, fieldPhrases));
+        const event = this.#callEvent(message, fieldPhrases, { fields: copied, level, plugin });
+        send(event);
       },
-      (fields) => this.#logFor(plugin, except, withBound(bound, copyFields(fields, redaction))),
+      (fields) => this.#logFor(plugin, withBound(bound, copyFields(fields, redaction)), delivery),
     );
+  }
+
+  #callEvent(
+    message: string | Phrase,
+    fieldPhrases: ReadonlyMap<string, Phrase>,
+    { fields, level, plugin }: Pick<EventParts, 'fields' | 'level' | 'plugin'>,
+  ): LogEvent {
+    const text = typeof message === 'string' ? message : message.text;
+    const event = this.#event({ fields, level, message: text, plugin });
+    const said = callPhrases(message, fieldPhrases);
+    if (said !== undefined) {
+      loggedPhrases.set(event, said);
+    }
+    return event;
   }
 
   #runId(): string {
@@ -551,11 +599,7 @@ class RunLog {
    * Shows one event on the screen, then hands it to every hook but `except`, in installation
    * order, before returning. The screen and every hook read the same frozen event.
    */
-  #deliver(parts: EventParts, except: LogHook | undefined, said?: LoggedPhrases): void {
-    const event = this.#event(parts);
-    if (said !== undefined) {
-      loggedPhrases.set(event, said);
-    }
+  #deliver(event: LogEvent, except: LogHook | undefined): void {
     this.#outlet.screen.show(event);
     for (const { destination, hook } of this.#outlet.receivers) {
       if (hook !== except) {
