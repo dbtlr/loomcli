@@ -878,6 +878,25 @@ describe('uninstalling', () => {
     expect(result.status).toBe(0);
     expect(loaded(box)).toEqual([]);
   });
+
+  it.skipIf(process.getuid?.() === 0)(
+    'names a stopped install’s leftover it cannot take out of a skills folder and removes no target',
+    async () => {
+      const box = sandbox();
+      await run(box, ['skills', 'install']);
+      killedAfterSwap(box);
+      const skills = join(box.home, '.agents', 'skills');
+      chmodSync(skills, 0o555);
+      const before = writeState(box);
+      const result = await run(box, ['skills', 'uninstall']);
+      chmodSync(skills, 0o755);
+      expect(result.status).toBe(1);
+      expect(pinned(box, result.stderr)).toEqual([
+        'Cannot write HOME/.agents/skills/.notes.0123456789abcdef.loom-retired because you do not have permission to write or search there. Make the location writable and searchable, then run the command again.',
+      ]);
+      expect(writeState(box)).toEqual(before);
+    },
+  );
 });
 
 /** A home where `~/.claude/skills` links to `~/.agents/skills`, as operators who share skills arrange. */

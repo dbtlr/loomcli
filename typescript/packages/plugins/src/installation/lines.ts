@@ -5,7 +5,7 @@
  */
 import type { Log } from '@loomcli/core';
 
-import { missingParents, recordLeftovers, removeStagingFiles } from './disk.js';
+import { checkStagingFiles, missingParents, recordLeftovers, removeStagingFiles } from './disk.js';
 import type { PendingLine, StartupLine } from './record.js';
 import {
   appendLine,
@@ -341,9 +341,15 @@ function removeLineLeftovers(entry: PendingLine, log: Log): void {
   recordLeftovers(log, removeStagingFiles(realPathOf(entry.path)));
 }
 
+/** Checks, removing nothing, that `removeLineLeftovers` can remove what it finds for the line. */
+function checkLineLeftovers(entry: PendingLine): void {
+  checkStagingFiles(realPathOf(entry.path));
+}
+
 export type { InstalledLine, LineAction, LineListing, LineRefusal, StartupLinesOutcome };
 export {
   applyLine,
+  checkLineLeftovers,
   committedOf,
   createdParentsOf,
   heldLine,

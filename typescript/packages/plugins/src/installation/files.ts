@@ -15,12 +15,14 @@ import type { Log } from '@loomcli/core';
 import { fileRemoved, fileWritten } from '../change-events.js';
 import {
   checkEmptiable,
+  checkStagingFiles,
   checkWritable,
   createDirectory,
   digestOf,
   exists,
   folderLeftovers,
   lstatIfPresent,
+  mayRemoveIn,
   missingParents,
   observe,
   recordLeftovers,
@@ -40,6 +42,7 @@ import {
 import type { FolderFile } from './folders.js';
 import {
   applyLine,
+  checkLineLeftovers,
   committedOf,
   createdParentsOf,
   heldLine,
@@ -50,7 +53,7 @@ import {
   unlistedActions,
 } from './lines.js';
 import type { InstalledLine, LineAction, LineListing, StartupLinesOutcome } from './lines.js';
-import { writing } from './reach.js';
+import { changedMeanwhile, writing } from './reach.js';
 import { nothingRecorded, pluginFilePath, readPluginFile, writePluginFile } from './record.js';
 import type {
   Committed,
@@ -245,6 +248,24 @@ function removeRecoveryLeftovers(pending: Pending, log: Log): void {
 }
 
 /**
+ * Checks, removing nothing, that `removeRecoveryLeftovers` can remove what it finds for a pending
+ * plugin's file: each folder that may hold a leftover is listed, and one that holds a leftover is
+ * one the run's user may write and search. A leftover staging file fails naming the file it sits
+ * beside, and a leftover folder fails naming itself.
+ */
+function checkRecoveryLeftovers(pending: Pending): void {
+  for (const entry of pending.files) {
+    checkStagingFiles(entry.path);
+  }
+  for (const leftover of pending.folders.flatMap((folder) => folderLeftovers(folder.path))) {
+    mayRemoveIn(leftover);
+  }
+  for (const entry of pending.lines) {
+    checkLineLeftovers(entry);
+  }
+}
+
+/**
  * A pending registration resolved without reading the agent: the command line it intended, or the
  * one it held before when it was being removed, and none when that is `null` too.
  */
@@ -324,6 +345,20 @@ function settle({ committed, path, read }: Found, log: Log): void {
   if (read.kind === 'read' && read.file.state === 'pending') {
     removeRecoveryLeftovers(read.file, log);
     writeRecordFile(path, committed, log);
+  }
+}
+
+/**
+ * Checks, changing nothing, that `settle` can make its changes: remove the plugin's file's leftover
+ * staging files and, for a pending file, the leftovers of the run that stopped. An uninstall and a
+ * handover make the check before they change anything, so a leftover they may not remove fails the
+ * run with every target and every plugin's file as it was. An install does not, and meets such a
+ * leftover in `settle`.
+ */
+function checkSettle({ path, read }: Found): void {
+  checkStagingFiles(path);
+  if (read.kind === 'read' && read.file.state === 'pending') {
+    checkRecoveryLeftovers(read.file);
   }
 }
 
@@ -836,8 +871,9 @@ interface UninstallPlan {
 /**
  * Everything an uninstall reads and checks before it removes anything, without changing anything:
  * the plugin's file, every recorded file and folder, each recorded startup line's file it does not
- * release, and whether it may remove each file, folder, and directory it removes and the plugin's
- * file and empty each folder it removes. It answers the refusal of a plugin's file it cannot read, or what it removes.
+ * release, and whether it may remove the leftovers `settle` removes, each file, folder, and
+ * directory it removes, and the plugin's file, and empty each folder it removes. It answers the
+ * refusal of a plugin's file it cannot read, or what it removes.
  */
 function prepareUninstall(
   path: string,
@@ -847,6 +883,7 @@ function prepareUninstall(
   if ('refused' in found) {
     return found;
   }
+  checkSettle(found);
   const { committed } = found;
   const lines = unlistedActions(committed.lines, release);
   const removals = judgeRemovals(committed.files, committed.folders);
@@ -950,19 +987,36 @@ function recordedDirectories(request: RecordRequest): readonly string[] {
 }
 
 /**
- * Adds directories to those the plugin's file records the module created, so the plugin's own
- * uninstall removes each once it is empty: a plugin that keeps one file per shell or target hands
- * a directory two of its files share to the file that outlives the other. A pending file is
- * recovered first. Answers whether the file records them; a missing, damaged, or unknown file
- * records none and is left as it is.
+ * Checks, changing nothing, that the plugin's file can receive directories: it is there and reads,
+ * `settle` can make its changes to it, and the run's user may write it. Answers whether it can; a
+ * missing, damaged, or unknown file records none and answers `false`. A plugin that hands
+ * directories to several files checks each before it writes any.
  */
-function adoptDirectories(
-  request: RecordChange & { readonly directories: readonly string[] },
-): boolean {
+function checkAdoption(request: RecordRequest): boolean {
   const path = pluginFilePath(request.record, request.plugin);
   const found = examineRecorded(path);
   if (found === undefined) {
     return false;
+  }
+  checkSettle(found);
+  checkWritable([path]);
+  return true;
+}
+
+/**
+ * Adds directories to those the plugin's file records the module created, so the plugin's own
+ * uninstall removes each once it is empty: a plugin that keeps one file per shell or target hands
+ * a directory two of its files share to the file that outlives the other. A pending file is
+ * recovered first. The caller made `checkAdoption` and it answered `true`, so a file that is
+ * missing, damaged, or unknown by now was changed by another run, and fails the run saying so.
+ */
+function adoptDirectories(
+  request: RecordChange & { readonly directories: readonly string[] },
+): void {
+  const path = pluginFilePath(request.record, request.plugin);
+  const found = examineRecorded(path);
+  if (found === undefined) {
+    throw changedMeanwhile(path);
   }
   settle(found, request.log);
   const { committed } = found;
@@ -970,7 +1024,6 @@ function adoptDirectories(
   if (directories.length !== committed.directories.length) {
     writeRecordFile(path, { ...committed, directories }, request.log);
   }
-  return true;
 }
 
 /**
@@ -1096,6 +1149,7 @@ export type { StartupEncoding, StartupFileState } from './startup.js';
 export { inspectStartupFile } from './startup.js';
 export {
   adoptDirectories,
+  checkAdoption,
   checkInstall,
   checkUninstall,
   deletePluginFile,
