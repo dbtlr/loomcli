@@ -129,8 +129,9 @@ const packageLanguages = ['rust', 'typescript'] as const;
  * does not describe, so an unknown key is ignored. `language` decides a package's language only
  * when its manifests cannot. `name` is the release name that `loom build`,
  * `loom release formula`, and `loom init` read, and `tagPrefix` the text before `v<version>` in a
- * release's tag, which `loom release formula` and `loom init` read. The file names no skills folder, which the
- * skills plugin's `folder` setting names. `sharedVersion` passes through as written, and
+ * release's tag, which `loom release formula` and `loom init` read. `paths.skillRoot` names the
+ * skill root, which only `loom init` reads, under ADR-0228. The file names no skills folder, which
+ * the skills plugin's `folder` setting names. `sharedVersion` passes through as written, and
  * `loom changelog write` checks it as one value and fails on a malformed one.
  */
 const loomConfigSchema = object({
@@ -145,6 +146,7 @@ const loomConfigSchema = object({
       entry: pathValue,
       installer: pathValue,
       out: pathValue,
+      skillRoot: pathValue,
       source: pathValue,
     }),
   ),
@@ -161,6 +163,7 @@ const pathKeys = [
   'entry',
   'installer',
   'out',
+  'skillRoot',
   'source',
 ] as const satisfies readonly PathKey[];
 

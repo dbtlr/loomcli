@@ -88,7 +88,7 @@ export const init = new Command('init', {
   })
   .option('force', {
     description:
-      'Re-render a managed file that was edited, or remove an edited file of the authoring skill that this loom no longer ships. Scaffold files are never overwritten.',
+      'Re-render a managed file that was edited, remove an edited skill file that this loom no longer ships, or replace a Claude Code skill link that points elsewhere. Scaffold files are never overwritten.',
     type: 'boolean',
   })
   .action(async (context) => {

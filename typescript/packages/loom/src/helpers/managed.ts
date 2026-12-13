@@ -2,8 +2,13 @@ import { createHash } from 'node:crypto';
 
 import { driftedManagedFile } from '../commands/init/messages.js';
 
-/** The header line of a managed Markdown file, which records the checksum of the file's content. */
-const markdownHeader = /^<!-- Managed by loom init\. sha256:(?<checksum>[\da-f]{64}) -->$/u;
+/**
+ * The header line of a managed Markdown file, which records the checksum of the file's content. A
+ * skill file's header also names the version of the `loom` that wrote it, under ADR-0228, as in
+ * `<!-- Managed by loom init 0.21.0. sha256:… -->`.
+ */
+const markdownHeader =
+  /^<!-- Managed by loom init(?: (?<version>\d+\.\d+\.\d+(?:-[\dA-Za-z.-]+)?))?\. sha256:(?<checksum>[\da-f]{64}) -->$/u;
 
 /** The header line of a managed shell file, which records the checksum of the file's content. */
 const shellHeader = /^# Managed by loom init\. sha256:(?<checksum>[\da-f]{64})$/u;
@@ -24,10 +29,14 @@ const frontmatter = /^---\r?\n(?<yaml>(?:[\s\S]*?\r?\n)?)---(?:\r?\n|$)/u;
 /** The empty lines at the start of a text. */
 const blankLines = /^(?:\r?\n)*/u;
 
-/** A managed file read apart: the checksum its header records and its content without the header. */
+/**
+ * A managed file read apart: the checksum its header records, its content without the header, and
+ * the version of the `loom` that wrote it when the header names one.
+ */
 export interface ManagedFile {
   readonly checksum: string;
   readonly content: string;
+  readonly version?: string;
 }
 
 /** The comment a managed file that opens with no `#!` line carries its header in. */
@@ -44,7 +53,7 @@ export type ManagedSyntax = 'markdown' | 'toml';
  * header, and every byte after it stay. The checksum a header records covers that content with each
  * CRLF read as LF, so a checkout that converts line endings, as `core.autocrlf=true` does, does not
  * read as drift. A file whose header line is not a managed header is not managed, and reads
- * `undefined`.
+ * `undefined`. A Markdown header that names the writer's version gives it as `version`.
  */
 export function readManaged(
   text: string,
@@ -60,11 +69,14 @@ export function readManaged(
   const end = newline === -1 ? text.length : newline + 1;
   const line = text.slice(start, end).replace(/\r?\n$/u, '');
   const header = toml || shell !== undefined ? shellHeader : markdownHeader;
-  const checksum = header.exec(line)?.groups?.checksum;
+  const groups = header.exec(line)?.groups;
+  const checksum = groups?.checksum;
   if (checksum === undefined) {
     return undefined;
   }
-  return { checksum, content: text.slice(0, start) + text.slice(end) };
+  const content = text.slice(0, start) + text.slice(end);
+  const version = groups?.version;
+  return version === undefined ? { checksum, content } : { checksum, content, version };
 }
 
 /**
@@ -82,9 +94,14 @@ export function managedChecksum(content: string): string {
  * blank line that follows it in the content, so a Markdown formatter finds the blank line it would
  * insert already there. TOML content, under `syntax: 'toml'`, takes the `#` header on its first
  * line. The header records the checksum of the content itself, so `readManaged` reads the content
- * back exactly and finds it undrifted.
+ * back exactly and finds it undrifted. A Markdown header names `version` when one is given, as a
+ * skill file's does.
  */
-export function renderManaged(content: string, syntax: ManagedSyntax = 'markdown'): string {
+export function renderManaged(
+  content: string,
+  syntax: ManagedSyntax = 'markdown',
+  version?: string,
+): string {
   const checksum = managedChecksum(content);
   const hashHeader = `# Managed by loom init. sha256:${checksum}\n`;
   if (syntax === 'toml') {
@@ -97,7 +114,8 @@ export function renderManaged(content: string, syntax: ManagedSyntax = 'markdown
   const opening = frontmatter.exec(content)?.[0].length;
   const start =
     opening === undefined ? 0 : opening + (/^\r?\n/u.exec(content.slice(opening))?.[0].length ?? 0);
-  const line = `<!-- Managed by loom init. sha256:${checksum} -->`;
+  const writer = version === undefined ? '' : ` ${version}`;
+  const line = `<!-- Managed by loom init${writer}. sha256:${checksum} -->`;
   return `${content.slice(0, start)}${line}\n${content.slice(start)}`;
 }
 

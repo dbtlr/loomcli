@@ -235,7 +235,7 @@ ADR-0172 counts a line's own row as one row, also when the terminal wraps a long
 
   No export is added, and none is removed.
 
-The contract is in the [prompts reference](../libs/prompts.md#task-groups), its [progress view](../libs/prompts.md#progress-view), the authoring skill's [middleware and actions reference](../../typescript/packages/loom/skills/loom/references/middleware-and-actions.md), and the [glossary](../glossary.md#product-surface).
+The contract is in the [prompts reference](../libs/prompts.md#task-groups), its [progress view](../libs/prompts.md#progress-view), the authoring skill's [middleware and actions reference](../../typescript/packages/loom/skills/loom-typescript/references/middleware-and-actions.md), and the [glossary](../glossary.md#product-surface).
 
 ## Considered options
 

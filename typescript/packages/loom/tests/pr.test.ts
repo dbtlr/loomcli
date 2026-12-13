@@ -19,7 +19,7 @@ import {
 import { cli } from './package.js';
 import { run } from './run.js';
 
-const skillPath = 'packages/loom/skills/loom/SKILL.md';
+const skillPath = 'packages/loom/skills/loom-typescript/SKILL.md';
 
 /** The version one patch above a stable version, the target most release tests cut. */
 function nextPatch(version: string) {
@@ -46,7 +46,7 @@ function repository(version = '0.4.7', { skill = nextPatch(version), tag = true 
       'packages/core/package.json': JSON.stringify({ name: '@sample/core', version }),
       // The skill sits in a package of its own, as in the repository, and every packages/ entry needs a manifest.
       'packages/loom/package.json': JSON.stringify({ name: '@sample/loom', private: true }),
-      'packages/loom/skills/loom/SKILL.md': skillFile(`'${skill}'`),
+      'packages/loom/skills/loom-typescript/SKILL.md': skillFile(`'${skill}'`),
       'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
     },
     prefix: 'loom-pr-',

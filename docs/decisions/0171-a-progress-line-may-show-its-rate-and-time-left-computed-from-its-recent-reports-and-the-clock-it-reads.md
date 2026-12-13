@@ -108,7 +108,7 @@ The owner settled the shape on 2026-11-16 (LM-530): an opt-in `estimate` setting
 
   No export is added, and none is removed.
 
-The contract is in the [prompts reference](../libs/prompts.md#rate-and-time-left), its [progress view](../libs/prompts.md#progress-view), the authoring skill's [middleware and actions reference](../../typescript/packages/loom/skills/loom/references/middleware-and-actions.md), and the [glossary](../glossary.md#product-surface).
+The contract is in the [prompts reference](../libs/prompts.md#rate-and-time-left), its [progress view](../libs/prompts.md#progress-view), the authoring skill's [middleware and actions reference](../../typescript/packages/loom/skills/loom-typescript/references/middleware-and-actions.md), and the [glossary](../glossary.md#product-surface).
 
 ## Considered options
 

@@ -7,7 +7,7 @@ import { frontmatter } from '../helpers/managed.js';
 import { rewriteLinkTargets } from '../helpers/markdown-links.js';
 
 /** The folder of the authoring skill in this repository, from the workspace root. */
-const authoringSkillSource = 'packages/loom/skills/loom';
+const authoringSkillSource = 'packages/loom/skills/loom-typescript';
 
 /** The workspace's folder in this repository, from the repository root, which the blob URLs need. */
 const workspaceFolder = 'typescript';
@@ -30,8 +30,10 @@ interface SkillSource {
  * exists is the one the running copy ships.
  */
 function skillFolder(): string {
-  const built = fileURLToPath(new URL('../skills/loom/', import.meta.url));
-  return existsSync(built) ? built : fileURLToPath(new URL('../../skills/loom/', import.meta.url));
+  const built = fileURLToPath(new URL('../skills/loom-typescript/', import.meta.url));
+  return existsSync(built)
+    ? built
+    : fileURLToPath(new URL('../../skills/loom-typescript/', import.meta.url));
 }
 
 /** The paths of every file under a folder, relative to it with `/` separators, sorted. */
@@ -108,9 +110,9 @@ function managedContent(text: string): string {
 }
 
 /**
- * The authoring skill `loom init` manages at `.agents/skills/loom/`, as each file's path below that
- * folder and its content without the header, with its repository links rendered at the tag of the
- * given version. The skill is Markdown written by hand, read from the package's `skills` folder
+ * The authoring skill `loom init` manages at `.agents/skills/loom-typescript/` under the skill
+ * root, as each file's path below that folder and its content without the header, with its
+ * repository links rendered at the tag of the given version. The skill is Markdown written by hand, read from the package's `skills` folder
  * unless the caller passes the files the running copy ships.
  */
 function authoringSkill(

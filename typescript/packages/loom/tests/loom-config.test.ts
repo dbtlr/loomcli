@@ -10,8 +10,9 @@
  *   it. `paths.application` and `paths.entry` place their modules, and the entry and the test
  *   import the application module by its relative path.
  * - `paths.out` names the entry's bundle in the scaffold's `bin`.
- * - `paths.changes` and `paths.changelog` move the fragment guide, and its text and the skill's name
- *   the configured folder and changelog. `changelog check` reads the configured folder.
+ * - `paths.changes` and `paths.changelog` move the fragment guide, and its text names the
+ *   configured folder and changelog; the changelog skill names no package's paths (ADR-0228).
+ *   `changelog check` reads the configured folder.
  * - `paths.installer` renders `install.sh` at a monorepo's root and checks its drift there.
  * - A new application uses conventions whatever the configuration holds, a file `--config` names
  *   included. A broken file above it fails the scaffold, and `--no-config` scaffolds past it.
@@ -28,7 +29,6 @@ import { mockProcess } from '@loomcli/testing';
 import { afterEach, expect, test } from 'vite-plus/test';
 
 import { loom } from '../src/application.js';
-import { authoringSkill } from '../src/content/authoring-skill.js';
 import { changelogSkill } from '../src/content/changelog-skill.js';
 import { fragmentGuide } from '../src/content/fragment-guide.js';
 import { installerScript } from '../src/content/installer-script.js';
@@ -126,33 +126,26 @@ test("paths.out names the entry's bundle in the scaffold's bin", async () => {
   expect(JSON.parse(read(directory, 'package.json')).bin).toEqual({ notes: 'build/cli.js' });
 });
 
-test('paths.changes and paths.changelog move the fragment guide, whose text and the skill name them', async () => {
+test('paths.changes and paths.changelog move the fragment guide, whose text names them, and the changelog skill names neither', async () => {
   const directory = configuredPackage({
     paths: { changelog: 'docs/CHANGELOG.md', changes: 'notes/changes' },
   });
   const result = await runLoom(directory, ['init', '--only', 'changes', '--only', 'skill']);
-  expect(result).toEqual({
-    status: 0,
-    stderr: '',
-    stdout: [
-      'Wrote notes/changes/README.md.',
-      'Wrote .agents/skills/loom-changelog/SKILL.md.',
-      // The authoring skill names the conventions whatever the configuration holds.
-      ...authoringSkill(loomVersion).map(({ path }) => `Wrote .agents/skills/loom/${path}.`),
-      '',
-    ].join('\n'),
-  });
+  expect(result.status).toBe(0);
+  expect(result.stdout.split('\n').slice(0, 2)).toEqual([
+    'Wrote notes/changes/README.md.',
+    'Wrote .agents/skills/loom-changelog/SKILL.md.',
+  ]);
   const changelog = { changelog: 'docs/CHANGELOG.md', changes: 'notes/changes' };
   const guide = read(directory, 'notes/changes/README.md');
   expect(guide).toBe(renderManaged(fragmentGuide(changelog)));
   expect(guide).toContain('`notes/changes/`');
   expect(guide).toContain('`docs/CHANGELOG.md`');
   expect(guide).not.toContain('.changes');
-  expect(read(directory, '.agents/skills/loom/SKILL.md')).not.toContain('notes/changes');
+  expect(read(directory, '.agents/skills/loom-typescript/SKILL.md')).not.toContain('notes/changes');
   const skill = read(directory, '.agents/skills/loom-changelog/SKILL.md');
-  expect(skill).toBe(renderManaged(changelogSkill(changelog)));
-  expect(skill).toContain('`notes/changes/README.md`');
-  expect(skill).not.toContain('.changes');
+  expect(skill).toBe(renderManaged(changelogSkill, 'markdown', loomVersion));
+  expect(skill).not.toMatch(/notes\/changes|docs\/CHANGELOG/u);
 });
 
 test('changelog check reads the folder paths.changes names and names an invalid fragment there', async () => {

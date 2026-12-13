@@ -180,7 +180,7 @@ The owner settled the shape on 2026-11-16 (LM-531): a `log()` method on the hand
 
   No export is added, and none is removed.
 
-The contract is in the [prompts reference](../libs/prompts.md#a-lines-log), its [progress view](../libs/prompts.md#progress-view), the authoring skill's [middleware and actions reference](../../typescript/packages/loom/skills/loom/references/middleware-and-actions.md), and the [glossary](../glossary.md#product-surface).
+The contract is in the [prompts reference](../libs/prompts.md#a-lines-log), its [progress view](../libs/prompts.md#progress-view), the authoring skill's [middleware and actions reference](../../typescript/packages/loom/skills/loom-typescript/references/middleware-and-actions.md), and the [glossary](../glossary.md#product-surface).
 
 ## Considered options
 

@@ -20,14 +20,15 @@
  * - Managed files. Re-running init on an unedited managed file re-renders it. An edited one draws
  *   one warning and stays byte-identical, and `--force` re-renders it. A file whose header was
  *   deleted stays byte-identical under `--force` and draws no warning.
- * - The authoring skill. A new application gets `.agents/skills/loom/SKILL.md` and the six
- *   references under `references/`, each a managed file whose header sits where the changelog
- *   skill's does for `SKILL.md` and on the first line for a reference, and each link into the
- *   repository names the running version's tag. `--only skill` writes it beside the changelog
- *   skill. Re-running re-renders an unedited file and warns about an edited one, as for any managed
- *   file.
+ * - The authoring skill. A new application gets `.agents/skills/loom-typescript/SKILL.md` and the
+ *   six references under `references/`, each a managed file whose header names the running version
+ *   and sits where the changelog skill's does for `SKILL.md` and on the first line for a reference,
+ *   and each link into the repository names the running version's tag. `--only skill` writes it
+ *   beside the changelog skill, each with its link under `.claude/skills/`. Re-running re-renders
+ *   an unedited file and warns about an edited one, as for any managed file. `skill-root.test.ts`
+ *   proves the skill root, the links, the version rule, and the earlier `loom` folder (ADR-0228).
  * - A file the running loom no longer ships. With the piece `skill` selected, a Markdown file under
- *   `.agents/skills/loom/` that carries init's header and matches its checksum is removed with one
+ *   a skill's folder that carries init's header and matches its checksum is removed with one
  *   line, and so is a directory the removal empties. An edited one stays and draws a warning of its
  *   own, which `--force` removes. A file without the header is never touched. `--only changes`
  *   sweeps nothing.
@@ -102,10 +103,10 @@ const skillPath = '.agents/skills/loom-changelog/SKILL.md';
 
 /** The fragment guide and the changelog skill a package with no configuration file gets. */
 const guide = fragmentGuide(conventionalFiles);
-const skill = changelogSkill(conventionalFiles);
+const skill = changelogSkill;
 
 /** The folder of the authoring skill, and each file the running loom renders there. */
-const authoringFolder = '.agents/skills/loom';
+const authoringFolder = '.agents/skills/loom-typescript';
 const authoringFiles = authoringSkill(version).map(({ content, path }) => ({
   content,
   path: `${authoringFolder}/${path}`,
@@ -114,6 +115,18 @@ const authoringPaths = authoringFiles.map(({ path }) => path);
 
 /** The lines init prints when it writes the whole authoring skill. */
 const authoringLines = authoringPaths.map((path) => `Wrote ${path}.`);
+
+/** The lines init prints when it links each skill for Claude Code in the package directory. */
+const changelogLink =
+  'Linked .claude/skills/loom-changelog to ../../.agents/skills/loom-changelog.';
+const authoringLink =
+  'Linked .claude/skills/loom-typescript to ../../.agents/skills/loom-typescript.';
+
+/** The lines of a first run of the piece `skill`: both skills, each followed by its link. */
+const skillLines = [`Wrote ${skillPath}.`, changelogLink, ...authoringLines, authoringLink];
+
+/** A skill file as init writes it, its header naming the running version. */
+const managedSkill = (content: string) => renderManaged(content, 'markdown', version);
 
 /** An empty directory with the supplied name, where init scaffolds a new application. */
 function emptyDirectory(name: string) {
@@ -198,13 +211,12 @@ test('in an empty directory init writes package.json, the scaffold files, the te
       `Wrote ${testPath}.`,
       'Wrote .oxlintrc.json.',
       `Wrote ${guidePath}.`,
-      `Wrote ${skillPath}.`,
-      ...authoringLines,
+      ...skillLines,
       '',
     ].join('\n'),
   });
   expect(read(directory, guidePath)).toBe(renderManaged(guide));
-  expect(read(directory, skillPath)).toBe(renderManaged(skill));
+  expect(read(directory, skillPath)).toBe(managedSkill(skill));
   expect(existsSync(join(directory, 'install.sh'))).toBe(false);
 });
 
@@ -284,8 +296,7 @@ test('in an existing package init writes the missing pieces and leaves its appli
       `Wrote ${testPath}.`,
       'Wrote .oxlintrc.json.',
       `Wrote ${guidePath}.`,
-      `Wrote ${skillPath}.`,
-      ...authoringLines,
+      ...skillLines,
       '',
     ].join('\n'),
   });
@@ -330,9 +341,7 @@ test('--only changes writes .changes/README.md alone', async () => {
 test('--only repeats, and each piece it names is written', async () => {
   const root = ownPackage();
   const runResult = await loom(root, ['init', '--only', 'skill', '--only', 'entry']);
-  expect(runResult.stdout).toBe(
-    ['Wrote src/main.ts.', `Wrote ${skillPath}.`, ...authoringLines, ''].join('\n'),
-  );
+  expect(runResult.stdout).toBe(['Wrote src/main.ts.', ...skillLines, ''].join('\n'));
 });
 
 test('init in a subdirectory acts on the package directory and names paths relative to it', async () => {
@@ -373,12 +382,12 @@ test('an unedited managed file from an older loom is re-rendered with the curren
 });
 
 test('an edited managed file draws exactly one warning and stays byte-identical', async () => {
-  const edited = `${renderManaged(skill)}An edit.\n`;
+  const edited = `${managedSkill(skill)}An edit.\n`;
   const root = ownPackage({ [skillPath]: edited });
   await expect(loom(root, ['init', '--only', 'skill'])).resolves.toEqual({
     status: 0,
     stderr: warning(skillPath),
-    stdout: [...authoringLines, ''].join('\n'),
+    stdout: [changelogLink, ...authoringLines, authoringLink, ''].join('\n'),
   });
   expect(read(root, skillPath)).toBe(edited);
 });
@@ -566,10 +575,13 @@ test('--only skill in an empty directory writes package.json and the skill alone
   await expect(loom(directory, ['init', '--only', 'skill'])).resolves.toEqual({
     status: 0,
     stderr: '',
-    stdout: ['Wrote package.json.', `Wrote ${skillPath}.`, ...authoringLines, ''].join('\n'),
+    stdout: ['Wrote package.json.', ...skillLines, ''].join('\n'),
   });
+  // The snapshot follows each skill's link under .claude/skills to the files it reaches.
+  const written = [skillPath, ...authoringPaths];
+  const linked = written.map((path) => path.replace('.agents/', '.claude/'));
   expect([...snapshot(directory).keys()].toSorted()).toEqual(
-    [skillPath, ...authoringPaths, 'package.json'].toSorted(),
+    [...written, ...linked, 'package.json'].toSorted(),
   );
 });
 
@@ -634,7 +646,7 @@ test('--only install writes install.sh alone, executable, with the shell header,
 test('a full init in a package with a GitHub repository writes install.sh after the skill', async () => {
   const root = repositoryPackage('git+https://github.com/me/notes.git');
   const { stdout } = await loom(root, ['init']);
-  expect(stdout.endsWith(`${authoringLines.at(-1)}\nWrote install.sh.\n`)).toBe(true);
+  expect(stdout.endsWith(`${authoringLink}\nWrote install.sh.\n`)).toBe(true);
 });
 
 test('after repository changes, init re-renders an unedited install.sh with the new repository and keeps it executable', async () => {
@@ -1109,11 +1121,15 @@ test('a new application gets SKILL.md and all six references, each with its head
   await loom(directory, ['init']);
   expect(authoringPaths).toHaveLength(7);
   for (const { content, path } of authoringFiles) {
-    expect(read(directory, path)).toBe(renderManaged(content));
+    expect(read(directory, path)).toBe(managedSkill(content));
     expect(read(directory, path)).toMatch(
-      /^(?:---\n[\s\S]*?\n---\n\n)?<!-- Managed by loom init\. /u,
+      new RegExp(
+        String.raw`^(?:---\n[\s\S]*?\n---\n\n)?<!-- Managed by loom init ${version.replaceAll('.', String.raw`\.`)}\. `,
+        'u',
+      ),
     );
   }
+  expect(read(directory, `${authoringFolder}/SKILL.md`)).toMatch(/^---\nname: loom-typescript\n/u);
   const text = authoringPaths.map((path) => read(directory, path)).join('\n');
   expect(text).toContain(`https://github.com/dbtlr/loomcli/blob/typescript/v${version}/docs/`);
   expect(text).not.toMatch(/\]\((?:\.\.\/)+docs\//u);
@@ -1124,24 +1140,29 @@ test('--only skill writes the changelog skill and the authoring skill', async ()
   await expect(loom(root, ['init', '--only', 'skill'])).resolves.toEqual({
     status: 0,
     stderr: '',
-    stdout: [`Wrote ${skillPath}.`, ...authoringLines, ''].join('\n'),
+    stdout: [...skillLines, ''].join('\n'),
   });
-  expect(read(root, skillPath)).toBe(renderManaged(skill));
+  expect(read(root, skillPath)).toBe(managedSkill(skill));
 });
 
 test('re-running init re-renders an unedited authoring file and warns about an edited one', async () => {
   const [first, second] = authoringFiles;
   const stale = renderManaged('\n# An older reference\n');
-  const edited = `${renderManaged(second?.content ?? '')}An edit.\n`;
+  const edited = `${managedSkill(second?.content ?? '')}An edit.\n`;
   const root = ownPackage({ [first?.path ?? '']: stale, [second?.path ?? '']: edited });
   await expect(loom(root, ['init', '--only', 'skill'])).resolves.toEqual({
     status: 0,
     stderr: warning(second?.path ?? ''),
-    stdout: [`Wrote ${skillPath}.`, `Wrote ${first?.path}.`, ...authoringLines.slice(2), ''].join(
-      '\n',
-    ),
+    stdout: [
+      `Wrote ${skillPath}.`,
+      changelogLink,
+      `Wrote ${first?.path}.`,
+      ...authoringLines.slice(2),
+      authoringLink,
+      '',
+    ].join('\n'),
   });
-  expect(read(root, first?.path ?? '')).toBe(renderManaged(first?.content ?? ''));
+  expect(read(root, first?.path ?? '')).toBe(managedSkill(first?.content ?? ''));
   expect(read(root, second?.path ?? '')).toBe(edited);
   await expect(loom(root, ['init', '--only', 'skill', '--force'])).resolves.toEqual({
     status: 0,
@@ -1175,9 +1196,11 @@ test('an unedited file the running loom no longer ships is removed with one line
   expect(result.stdout).toBe(
     [
       `Wrote ${skillPath}.`,
+      changelogLink,
       ...authoringLines,
       `Removed ${nested}.`,
       `Removed ${retiredPath}.`,
+      authoringLink,
       '',
     ].join('\n'),
   );
@@ -1208,15 +1231,15 @@ test('a file without the header under the authoring skill folder is never touche
   expect(read(root, retiredPath)).toBe('# Mine\n');
 });
 
-test('a managed file outside the authoring skill folder, and a file that is not Markdown, stay', async () => {
+test("the sweep reaches the changelog skill's folder too, and a file that is not Markdown stays", async () => {
   const other = '.agents/skills/loom-changelog/references/old.md';
   const root = ownPackage({
     [other]: retiredUnedited,
     [`${authoringFolder}/old.txt`]: retiredUnedited,
   });
   const result = await loom(root, ['init', '--only', 'skill']);
-  expect(result.stdout).not.toContain('Removed');
-  expect(read(root, other)).toBe(retiredUnedited);
+  expect(result.stdout).toContain(`Removed ${other}.`);
+  expect(existsSync(join(root, '.agents/skills/loom-changelog/references'))).toBe(false);
   expect(read(root, `${authoringFolder}/old.txt`)).toBe(retiredUnedited);
 });
 

@@ -1,6 +1,5 @@
 import { basename, posix } from 'node:path';
 
-import { changelogSkill } from '../../content/changelog-skill.js';
 import { fragmentGuide } from '../../content/fragment-guide.js';
 import { installerScript } from '../../content/installer-script.js';
 import {
@@ -29,17 +28,19 @@ import {
   executableMode,
   isSelected,
   namedPieces,
-  skillPath,
   write,
   writeManaged,
   writeOnce,
 } from './files.js';
 import type { FileRun } from './files.js';
 import { addedCargoKey, cargoInstallerWithoutRepository, cargoPackageUnnamed } from './messages.js';
+import type { SkillRootPlan } from './skill-root.js';
+import { rustSkills, writeSkills } from './skills.js';
 
 /*
  * `loom init` in a Rust package, the Rust language adapter's scaffold under ADR-0223. Init writes
- * no `package.json` and no `loom.config.json` here. The scaffold files sit where cargo finds them,
+ * no `package.json` here, and writes `loom.config.json` only to hold a confirmed
+ * `paths.skillRoot`. The scaffold files sit where cargo finds them,
  * because `paths.source`, `paths.application`, and `paths.entry` do not apply in a Rust package;
  * the fragment guide and the installer script follow the configuration as they do in any package.
  */
@@ -62,10 +63,12 @@ type RustRun = FileRun & RunHost;
 /**
  * The package a run acts on: whether init starts it, where the configuration puts the fragment
  * guide and the installer script, and the release name, post-install declaration, and tag prefix
- * the installer script renders.
+ * the installer script renders, and the plan of the skill root, which a run that writes the piece
+ * `skill` makes before it writes any file.
  */
 interface RustTarget {
   readonly fresh: boolean;
+  readonly planSkills: () => Promise<SkillRootPlan | undefined>;
   readonly layout: Pick<ScaffoldLayout, 'changelog' | 'changes' | 'guide' | 'installer'>;
   readonly name: string | undefined;
   readonly postInstall: PostInstall | undefined;
@@ -180,10 +183,12 @@ function writeInstaller(run: RustRun, target: RustTarget) {
  */
 export async function initRust(run: RustRun, target: RustTarget, only: readonly Piece[]) {
   const selected = (piece: Piece) => isSelected(only, piece);
+  if (!target.fresh) {
+    checkCargoManifest(run.directory, only);
+  }
+  const skills = await target.planSkills();
   if (target.fresh) {
     write(run, 'Cargo.toml', cargoManifest(basename(run.directory)));
-  } else {
-    checkCargoManifest(run.directory, only);
   }
   const layout = () => rustLayout(readCargoManifest(run.directory));
   if (selected('application')) {
@@ -209,8 +214,8 @@ export async function initRust(run: RustRun, target: RustTarget, only: readonly 
   if (selected('changes')) {
     writeManaged(run, target.layout.guide, fragmentGuide(target.layout, 'rust'));
   }
-  if (selected('skill')) {
-    writeManaged(run, skillPath, changelogSkill(target.layout, 'rust'));
+  if (skills !== undefined) {
+    writeSkills(run, skills, rustSkills);
   }
   if (selected('install')) {
     writeInstaller(run, target);

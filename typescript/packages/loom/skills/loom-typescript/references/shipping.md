@@ -42,7 +42,7 @@ When the Application's name differs from the `bin` key, a binary that `install.s
 - Print the release page's body with `loom changelog notes <version>`.
 - A prerelease cut, `loom changelog write --target 1.5.0-next.1`, sets the version and keeps the fragments pending until the stable cut.
 - One cut can set several binaries' versions through `sharedVersion`, so they ship from one tag.
-- Follow the loom-changelog skill, at `.agents/skills/loom-changelog/SKILL.md`, for the steps, and the [changelog reference](../../../../../../docs/toolchain/changelog.md) for the rules.
+- Follow the loom-changelog skill, at `.agents/skills/loom-changelog/SKILL.md` under the skill root, for the steps, and the [changelog reference](../../../../../../docs/toolchain/changelog.md) for the rules.
 
 ## Publish the release shape
 
