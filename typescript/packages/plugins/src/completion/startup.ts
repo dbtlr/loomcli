@@ -71,7 +71,7 @@ function ownedByAnother(file: {
  * run's user, which a runtime with no user ID reports as `undefined`.
  */
 function mayChangeFile(path: string, user: number | undefined): boolean {
-  const real = realpathSync(path);
+  const real = realpathSync.native(path);
   const owner = statSync(real).uid;
   return mayWrite(real) && mayWrite(dirname(real)) && !ownedByAnother({ owner, user });
 }

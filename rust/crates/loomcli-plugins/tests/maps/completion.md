@@ -22,4 +22,6 @@ Reference tests live in `typescript/packages/plugins/tests`. The shell tests and
 
 Three `completion-install.test.ts` uninstall cases are ported in [completion_install.rs](../suite/completion_install.rs), each skipped as root and each checking exit 1, empty stdout, the reference's `Cannot write` or `Cannot read` sentence, and unchanged trees: `uninstall_with_no_shell_removes_none_when_a_pending_shells_leftover_staging_file_cannot_be_removed`, `uninstall_of_one_shell_checks_every_shell_that_receives_a_folder_before_it_writes_any_plugins_file`, and `uninstall_with_no_shell_resolves_every_folder_a_later_shell_hands_over_before_it_removes_any_shell`. Each builds a hand-written pending plugin's file and staging file named `.<name>.0123456789abcdef.loom-staging`.
 
+[completion_install.rs](../suite/completion_install.rs) also checks that a broken directory link behind `.zshrc` stops install, update, and uninstall before they change a pending or committed record, the script, or the startup file. Uninstall removes the recorded line after repair. When only the final file is missing, uninstall still removes the script.
+
 The Rust cases in [completion_protocol.rs](../suite/completion_protocol.rs) check that earlier non-Unicode filenames preserve later option completion and that a non-Unicode cursor prefix leaves completion to the shell.

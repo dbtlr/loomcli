@@ -113,6 +113,9 @@
  *     line, and a script the operator edited stays and prints the left-in-place line. `uninstall`
  *     with no shell removes every installed shell, and `uninstall zsh` leaves Bash's script and
  *     line.
+ *   - If a broken directory link hides a startup file, install, update, and uninstall fail before
+ *     changing the script, startup line, or pending or committed record. After repair, uninstall
+ *     removes the line. A missing final file still counts as gone.
  *   - `install pwsh` against a fixture `pwsh` on `PATH` that answers a Base64 profile path holding
  *     non-ASCII characters writes the line there. Fixtures that cannot start, exit 1, or answer a
  *     relative path each fail with the pinned sentence and write nothing. A fixture `pwsh` in the

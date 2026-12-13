@@ -4,7 +4,7 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
-use super::super::preflight::has_dangling_link;
+use super::super::reach::has_dangling_link;
 use super::Sandbox;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

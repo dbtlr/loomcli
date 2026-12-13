@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use super::InstallationError;
 use super::disk::{self, PERMISSION_BITS, ReplaceOptions};
-use super::reach::read_failure;
+use super::reach::{lstat_if_present, read_failure};
 
 /// The encodings the module reads: UTF-8 with or without its byte order mark.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,16 +83,30 @@ fn encode(text: &str, encoding: StartupEncoding) -> Vec<u8> {
     bytes
 }
 
+/// A failed metadata read follows every link at once. Retrace only the links naming the startup
+/// file to tell a missing file from one hidden behind a broken directory link.
+fn check_startup_target(path: &Path) -> io::Result<()> {
+    let mut link = path.to_path_buf();
+    loop {
+        let target = fs::read_link(&link).map_err(|error| read_failure(path, error))?;
+        link = disk::parent_of(&link).join(target);
+        if !lstat_if_present(&link, path)?.is_some_and(|own| own.is_symlink()) {
+            return Ok(());
+        }
+    }
+}
+
 /// What `path` is, followed through a symbolic link, without reading its content: `None` for a
 /// regular file.
 fn startup_kind(path: &Path) -> io::Result<Option<StartupRead>> {
-    let Some(own) = disk::lstat(path)? else {
+    let Some(own) = lstat_if_present(path, path)? else {
         return Ok(Some(StartupRead::Absent));
     };
     let followed = if own.file_type().is_symlink() {
         match fs::metadata(path) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                check_startup_target(path)?;
                 return Ok(Some(StartupRead::NotFile(NotFile::Link)));
             }
             Err(error) => return Err(read_failure(path, error)),

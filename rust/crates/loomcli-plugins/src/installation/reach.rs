@@ -1,10 +1,11 @@
 //! Maps a blocked installation path to a failure at the path the caller named.
 
 use std::fmt;
+use std::fs::{self, Metadata};
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
-use super::messages;
+use super::{disk, messages};
 
 #[derive(Debug)]
 pub(super) struct ReachFailure(pub(super) loomcli_core::Phrase);
@@ -19,6 +20,38 @@ impl std::error::Error for ReachFailure {}
 
 pub(super) fn with_sentence(error: io::Error, sentence: loomcli_core::Phrase) -> io::Error {
     io::Error::new(error.kind(), ReachFailure(sentence))
+}
+
+/// Called after a path is found missing to check whether a dangling link explains its absence.
+pub(super) fn has_dangling_link(path: &Path) -> io::Result<bool> {
+    for ancestor in path.ancestors() {
+        if let Some(metadata) = disk::lstat(ancestor)? {
+            return if metadata.is_symlink() {
+                match fs::metadata(ancestor) {
+                    Ok(_) => Ok(false),
+                    Err(error) if error.kind() == ErrorKind::NotFound => Ok(true),
+                    Err(error) => Err(read_failure(ancestor, error)),
+                }
+            } else {
+                Ok(false)
+            };
+        }
+    }
+    Ok(false)
+}
+
+pub(super) fn dangling(path: &Path) -> io::Error {
+    with_sentence(ErrorKind::NotFound.into(), messages::path_dangling(path))
+}
+
+/// Read a path without following its final link, naming the startup file or other original
+/// path if a dangling directory link hides it.
+pub(super) fn lstat_if_present(path: &Path, named: &Path) -> io::Result<Option<Metadata>> {
+    let metadata = disk::lstat(path)?;
+    if metadata.is_none() && has_dangling_link(&disk::parent_of(path))? {
+        return Err(dangling(named));
+    }
+    Ok(metadata)
 }
 
 /// The fatal failure when another run changed the folder a write needs.

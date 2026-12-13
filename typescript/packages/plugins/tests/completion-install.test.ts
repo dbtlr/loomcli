@@ -10,6 +10,7 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -1270,6 +1271,81 @@ describe('uninstall', () => {
     expect(removing.status).toBe(0);
     expect(lines(removing.stderr)).toEqual([`Removed ${script}.`]);
     expect(readFileSync(startup, 'utf8')).toBe(text);
+  });
+
+  it.each(['committed', 'pending'])(
+    'keeps the %s startup line until a broken directory link behind .zshrc is repaired',
+    async (state) => {
+      const box = sandbox();
+      const startup = join(box.home, '.zshrc');
+      const release = join(box.home, 'dotfiles', 'release');
+      const moved = join(box.home, 'unavailable');
+      mkdirSync(release, { recursive: true });
+      writeFileSync(join(release, 'zshrc'), 'setopt autocd\n');
+      symlinkSync('release', join(box.home, 'dotfiles', 'current'));
+      if (state === 'pending') {
+        // The parent of the linked folder is dotfiles, even though the link sits in home.
+        const profile = join(box.home, 'profile');
+        mkdirSync(join(box.home, 'dotfiles', 'sub'));
+        symlinkSync('dotfiles/sub', join(box.home, 'alias'));
+        symlinkSync(profile, startup);
+        symlinkSync('alias/../current/zshrc', profile);
+      } else {
+        symlinkSync('dotfiles/current/zshrc', startup);
+      }
+      const install = await run(box, ['completion', 'install', 'zsh']);
+      expect(install.status).toBe(0);
+      const held = recorded(box, 'zsh');
+      const line = zshLine(scripts.zsh(box));
+      expect(held.lines).toEqual([{ line, path: startup }]);
+      if (state === 'pending') {
+        // The first install stopped just before it committed the record.
+        editRecord(box, 'zsh', (file) => {
+          file.state = 'pending';
+          file.files = held.files.map(({ digest, path }) => ({
+            intended: digest,
+            path,
+            prior: null,
+          }));
+          file.lines = [{ intended: line, path: startup, prior: null }];
+        });
+      }
+      renameSync(release, moved);
+      const before = tree(box.root);
+      for (const args of [['uninstall', 'zsh'], ['update'], ['install', 'zsh']]) {
+        const result = await run(box, ['completion', ...args]);
+        expect(result.status).toBe(1);
+        expect(result.stdout).toBe('');
+        expect(lines(result.stderr)).toEqual([
+          `Cannot reach ${startup} because one of its folders is a link to a folder that does not exist. Create that folder or remove the link, then run the command again.`,
+        ]);
+        expect(tree(box.root)).toEqual(before);
+      }
+      renameSync(moved, release);
+      const uninstall = await run(box, ['completion', 'uninstall', 'zsh']);
+      expect(uninstall.status).toBe(0);
+      expect(readFileSync(startup, 'utf8')).toBe('setopt autocd\n');
+      expect(existsSync(recordPath(box, 'zsh'))).toBe(false);
+    },
+  );
+
+  it('removes the script when a linked startup file has a missing final target', async () => {
+    const box = sandbox();
+    const startup = join(box.home, '.zshrc');
+    const target = join(box.home, 'profile');
+    writeFileSync(target, '');
+    symlinkSync('profile', startup);
+    const install = await run(box, ['completion', 'install', 'zsh']);
+    expect(install.status).toBe(0);
+    rmSync(target);
+    const result = await run(box, ['completion', 'uninstall', 'zsh']);
+    expect(result.status).toBe(0);
+    expect(lines(result.stderr)).toEqual([
+      `Removed ${scripts.zsh(box)}.`,
+      `${startup} no longer holds the line jsonkit completion install added, so it was left as it is.`,
+    ]);
+    expect(readlinkSync(startup)).toBe('profile');
+    expect(existsSync(recordPath(box, 'zsh'))).toBe(false);
   });
 
   it('leaves an edited line and an edited script, stating each', async () => {
