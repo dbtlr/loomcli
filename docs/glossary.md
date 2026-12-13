@@ -1186,6 +1186,10 @@ _Avoid_: Update notice (for the check), version check, update poll
 The file that has the platform supervise one of the application's own Commands for the user: a systemd user unit on Linux or a launchd user agent on macOS, named by the application's reverse-DNS label. The service plugin writes it through the installation record, runs `host.program` with the declared argument words from home, and starts, stops, restarts, reports, and removes it.
 _Avoid_: Daemon (for the file), job, supervisor config
 
+**Start window**:
+The three seconds between the service plugin's two readings of a unit when it confirms a start or checks a running service with `status --check`. The plugin compares the process ids and restart counts the manager reports.
+_Avoid_: Observation window, startup timeout, grace period, health check
+
 **Agent skill**:
 A folder of instructions a coding agent loads to use the application, holding `SKILL.md` and any reference files beside it, named by a skill name of lowercase letters, digits, and hyphens. The application ships its skills inside itself, and the skills plugin writes each one where agents read it as a whole folder, with a command reference for each Command the skill selects, so an installed skill speaks the surface of the binary that installed it.
 _Avoid_: Prompt, plugin (for the folder), instructions file

@@ -5,7 +5,7 @@ description: The service plugin contributes service install, uninstall, start, s
 status: accepted
 binds: all
 created: 2026-10-13
-modified: 2026-11-15
+modified: 2026-12-13
 ---
 
 # ADR-0074 - The service plugin supervises one user unit per application through the installation record
@@ -63,3 +63,4 @@ Accepted in 0.11.0.
 - 2026-11-15: [ADR-0160](0160-a-command-with-an-action-may-declare-arguments-and-hold-children-and-an-exact-child-name-routes-first.md), proposed, withdraws this record's sentence that an application whose root declares arguments cannot install the service plugin. A Command with an action, the root included, may declare arguments and hold children, so such a root holds the plugin's Commands like any children. It binds when that record is accepted.
 - 2026-11-18: [ADR-0178](0178-operators-control-log-files-and-levels-and-failures-name-the-runs-log.md), proposed, adds to `status` one `log` row per file the logging plugin writes, resolved in the status command's own environment, or a row naming the manager's console capture, and the optional `logs` member of `ServiceStatus`. It binds when that record is accepted.
 - 2026-11-20: [ADR-0216](0216-service-units-can-set-environment-output-and-stop-timeout.md), proposed, narrows the environment clause of **Argument words the graph routes** and **No output redirection** to units whose corresponding settings are absent. It also lets the author set the manager's stop timeout and adds a status row for the redirected output file. It narrows **An author probe** too. The `probe` is one of several optional settings, and `environment` is a second author function alongside it. It binds when that record is accepted.
+- 2026-12-13: [ADR-0225](0225-service-starts-and-status-check-verify-a-stable-process.md), proposed, narrows **No time limit** for observations after an accepted start and the comparison under `status --check`. It extends **Typed status** with the restarting state, optional restart count and last exit code, and a stability check on request. Ordinary status keeps exit 0 for every report. The change binds when ADR-0225 is accepted.
