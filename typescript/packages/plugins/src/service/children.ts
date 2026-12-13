@@ -24,6 +24,7 @@ import type { Backend, Service } from './backend.js';
 import { launchd } from './launchd.js';
 import type { Child } from './messages.js';
 import { servicePhrase } from './phrases.js';
+import { confirmStart } from './stability.js';
 import { systemd } from './systemd.js';
 import type { ServiceSettings } from './types.js';
 
@@ -391,8 +392,8 @@ async function installChild(run: ChildRun, settings: ServiceSettings): Promise<v
     ? run.info(servicePhrase('unitUnchanged', service.unit))
     : writeUnit(prepared, request, files));
   giveUnitMode(service);
-  await prepared.backend.install(service, !unchanged);
-  await run.success(servicePhrase('startedService', run.label));
+  const method = await prepared.backend.install(service, !unchanged);
+  await run.success(await confirmStart(prepared, 'install', method));
 }
 
 /** The line one recorded file's removal states: removed, kept because it changed, or already gone. */
@@ -449,20 +450,17 @@ function installedService(run: ChildRun): Prepared {
   return prepared;
 }
 
-/** The line each control child states once its call succeeded. */
-const controlLines: Readonly<
-  Record<'restart' | 'start' | 'stop', 'restartedService' | 'startedService' | 'stoppedService'>
-> = {
-  restart: 'restartedService',
-  start: 'startedService',
-  stop: 'stoppedService',
-};
-
 /** `start`, `stop`, and `restart`: the manager's call for an installed unit, then its line. */
-async function control(run: ChildRun, verb: keyof typeof controlLines): Promise<void> {
-  const { backend, service } = installedService(run);
-  await backend[verb](service);
-  await run.success(servicePhrase(controlLines[verb], run.label));
+async function control(run: ChildRun, verb: 'restart' | 'start' | 'stop'): Promise<void> {
+  const prepared = installedService(run);
+  const { backend, service } = prepared;
+  if (verb === 'stop') {
+    await backend.stop(service);
+    await run.success(servicePhrase('stoppedService', run.label));
+    return;
+  }
+  const method = await backend[verb](service);
+  await run.success(await confirmStart(prepared, verb, method));
 }
 
 export type { ChildRun, Prepared };

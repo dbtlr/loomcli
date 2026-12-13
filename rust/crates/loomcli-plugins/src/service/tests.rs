@@ -5,7 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use loomcli_core::nowrap;
+use loomcli_core::{MessageText, nowrap};
 use loomcli_testing::{ViewValues, view_context};
 
 use super::backend::Reading;
@@ -114,9 +114,10 @@ fn systemctl_show_reads_its_state() {
         ),
     ];
     for (stdout, installed, (state, running, pid)) in cases {
+        let actual = read_shown(stdout, installed);
         assert_eq!(
-            read_shown(stdout, installed),
-            (state.to_owned(), running, pid),
+            (actual.state.as_str(), actual.running, actual.pid),
+            (state, running, pid),
             "{stdout:?} {installed}"
         );
     }
@@ -143,31 +144,32 @@ fn launchctl_print_reads_its_top_level_one_tab_in() {
         ),
     ];
     for (stdout, (state, running, pid)) in cases {
+        let actual = read_printed(stdout);
         assert_eq!(
-            read_printed(stdout),
-            (state.to_owned(), running, pid),
+            (actual.state.as_str(), actual.running, actual.pid),
+            (state, running, pid),
             "{stdout:?}"
         );
     }
 }
 
-fn state_of(unit: &str, installed: bool, reading: Reading) -> ServiceState {
+fn state_of(unit: &str, installed: bool, reading: Reading, notes: &[MessageText]) -> ServiceState {
     ServiceState::of(
         &Subject {
             label: "com.acme.notes",
             unit: std::path::Path::new(unit),
             installed,
         },
-        reading,
+        &reading,
+        notes,
     )
 }
 
-fn reading(state: &str, running: bool, pid: Option<u64>, notes: &[&str]) -> Reading {
+fn reading(state: &str, running: bool, pid: Option<u64>) -> Reading {
     Reading {
-        state: state.to_owned(),
         running,
         pid,
-        notes: notes.iter().map(|note| (*note).into()).collect(),
+        ..Reading::stopped(state)
     }
 }
 
@@ -178,7 +180,7 @@ fn text_of(status: &ServiceStatus) -> String {
 #[test]
 fn the_text_view_keeps_the_unit_path_whole_for_line_breaking() {
     let unit = "/Users/me/Library/Application Support/com.acme.notes.plist";
-    let state = state_of(unit, true, reading("not running", false, None, &[]));
+    let state = state_of(unit, true, reading("not running", false, None), &[]);
     assert_eq!(
         text_of(&ServiceStatus::of(&state, Vec::new())),
         format!("com.acme.notes: not running\n  unit  {}\n", nowrap(unit))
@@ -191,7 +193,8 @@ fn the_text_view_pads_the_names_to_the_longest_plus_two_prints_author_rows_as_gi
     let state = state_of(
         "/units/a\nb.service",
         true,
-        reading("active", true, Some(9), &["A note."]),
+        reading("active", true, Some(9)),
+        &["A note.".into()],
     );
     let status = ServiceStatus::of(&state, vec![ServiceDetail::new("connections", "3")]);
     assert_eq!(
@@ -202,7 +205,7 @@ fn the_text_view_pads_the_names_to_the_longest_plus_two_prints_author_rows_as_gi
         )
     );
     let unknown = ServiceStatus::of(
-        &state_of("/u", false, reading("odd\u{1b}word", false, None, &[])),
+        &state_of("/u", false, reading("odd\u{1b}word", false, None), &[]),
         Vec::new(),
     );
     assert_eq!(
@@ -210,7 +213,7 @@ fn the_text_view_pads_the_names_to_the_longest_plus_two_prints_author_rows_as_gi
         format!("com.acme.notes: odd\\u001bword\n  unit  {}\n", nowrap("/u"))
     );
     let running = ServiceStatus::of(
-        &state_of("/u", true, reading("running", true, None, &[])),
+        &state_of("/u", true, reading("running", true, None), &[]),
         Vec::new(),
     );
     assert_eq!(
@@ -228,7 +231,7 @@ fn the_status_members_keep_the_order_the_type_lists_them_with_no_pid_when_none_i
         }),
         logs: Some(ServiceLogs::Files { files: Vec::new() }),
         ..ServiceStatus::of(
-            &state_of("/u", true, reading("active", true, Some(1), &[])),
+            &state_of("/u", true, reading("active", true, Some(1)), &[]),
             Vec::new(),
         )
     };
@@ -255,7 +258,7 @@ fn the_status_members_keep_the_order_the_type_lists_them_with_no_pid_when_none_i
         ]
     );
     let without_pid = ServiceStatus::of(
-        &state_of("/u", true, reading("failed", false, None, &[])),
+        &state_of("/u", true, reading("failed", false, None), &[]),
         Vec::new(),
     );
     assert!(
@@ -269,7 +272,7 @@ fn the_status_members_keep_the_order_the_type_lists_them_with_no_pid_when_none_i
 
 #[test]
 fn the_output_row_keeps_the_path_and_absence_together() {
-    let state = state_of("/u", false, reading("not installed", false, None, &[]));
+    let state = state_of("/u", false, reading("not installed", false, None), &[]);
     let status = ServiceStatus {
         output: Some(ServiceFile {
             path: "/logs/notes.log".to_owned(),
@@ -296,6 +299,8 @@ fn the_text_view_keeps_each_log_row_whole_for_line_breaking() {
         running: false,
         state: "inactive".to_owned(),
         pid: None,
+        restarts: None,
+        last_exit_code: None,
         notes: Vec::new(),
         note_phrases: Default::default(),
         details: Vec::new(),
@@ -326,11 +331,13 @@ fn the_text_view_keeps_each_log_row_whole_for_line_breaking() {
 
 #[test]
 fn status_aligns_translated_labels_and_renders_the_note_separately() {
-    let reading = Reading {
-        notes: vec![super::messages::no_session("com.acme.notes").into()],
-        ..reading("active", true, Some(9), &[])
-    };
-    let state = state_of("/units/a.service", true, reading);
+    let notes = [super::messages::no_session("com.acme.notes").into()];
+    let state = state_of(
+        "/units/a.service",
+        true,
+        reading("active", true, Some(9)),
+        &notes,
+    );
     let status = ServiceStatus::of(&state, vec![ServiceDetail::new("connections", "3")]);
     let context = view_context(ViewValues::new().localize(|phrase| match phrase.text() {
         "unit" => "Einheit".to_owned(),
@@ -353,7 +360,7 @@ fn status_aligns_translated_labels_and_renders_the_note_separately() {
 
 #[test]
 fn status_aligns_a_translated_label_by_display_width() {
-    let state = state_of("/u", true, reading("active", true, None, &[]));
+    let state = state_of("/u", true, reading("active", true, None), &[]);
     let status = ServiceStatus::of(&state, vec![ServiceDetail::new("health", "ok")]);
     let context = view_context(ViewValues::new().localize(|phrase| match phrase.text() {
         "unit" => "設備".to_owned(),
@@ -370,7 +377,7 @@ fn status_aligns_a_translated_label_by_display_width() {
 
 #[test]
 fn status_localizes_the_output_label_and_the_missing_file_text() {
-    let state = state_of("/u", false, reading("not installed", false, None, &[]));
+    let state = state_of("/u", false, reading("not installed", false, None), &[]);
     let status = ServiceStatus {
         output: Some(ServiceFile {
             path: "/logs/notes.log".to_owned(),

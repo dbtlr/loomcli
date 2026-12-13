@@ -16,13 +16,15 @@ interface Answer {
   readonly stdout?: string;
   readonly stderr?: string;
   readonly abort?: boolean;
+  readonly delay?: number;
+  readonly hang?: boolean;
 }
 
 /** The same scripted manager answers as the process fixture, without starting a manager. */
 export function servicePrograms(scenario: {
   bin: string;
   calls: string;
-  abortMarker: string;
+  abort: () => void;
   answers: readonly { call: string; results: readonly Answer[] }[];
 }): Record<string, Program> {
   const programs: Record<string, Program> = {};
@@ -51,7 +53,22 @@ export function servicePrograms(scenario: {
       counts[words] = used + 1;
       writeFileSync(countsPath, JSON.stringify(counts));
       if (answer.abort === true) {
-        writeFileSync(scenario.abortMarker, '');
+        scenario.abort();
+      }
+      if (answer.hang === true || answer.delay !== undefined) {
+        await new Promise<void>((resolve) => {
+          if (call.signal.aborted) {
+            resolve();
+            return;
+          }
+          const finish = () => {
+            clearTimeout(timer);
+            call.signal.removeEventListener('abort', finish);
+            resolve();
+          };
+          const timer = answer.hang === true ? undefined : setTimeout(finish, answer.delay);
+          call.signal.addEventListener('abort', finish, { once: true });
+        });
       }
       return {
         code: answer.exit ?? 0,

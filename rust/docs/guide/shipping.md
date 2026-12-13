@@ -183,7 +183,9 @@ Feature `service`. `service(label, run)` runs one of the application's own Comma
 
 - `service install` writes the unit, records it in the installation record, loads it, and starts it. It is refused for a source or development build, which the service would outlive.
 - `service uninstall`, `start`, `stop`, and `restart` act on the installed unit.
+- After the manager accepts an `install`, `start`, or `restart` start call, the plugin checks that the process stays running across two readings three seconds apart. It reports the process ID when known. A failed check leaves the unit installed.
 - `service status` reports the unit's state as a result with `text` and `json` views. The text view shows an `output` row when the unit has an output file and one `log` row per file the logging plugin writes. When the logging plugin is installed but writes to no file, and the unit has no output file, one `log` row says where the service manager sends the console output: to journald under systemd, and nowhere under launchd. `.probe(probe)` adds rows to the result.
+- `service status --check` reports the final state once and exits 1 unless the process passes the same stability check. Ordinary status exits 0 whenever it reports. The typed status and probe state expose `restarts` and `last_exit_code` when available. The JSON view spells the second field `lastExitCode`.
 
 `.environment(callback)` writes the environment values returned by the callback to the unit file only. `.output(path)` sets the unit's stdout and stderr destinations to the same file. `.stop_timeout(milliseconds)` writes the manager's stop timeout as `TimeoutStopSec` on systemd or `ExitTimeOut` on launchd, which takes whole seconds rounded up.
 

@@ -1,6 +1,6 @@
 //! The service managers' programs, run as child programs through the run's `host.spawn`, with no
-//! shell. A call runs until it exits, and the run signal ends it with `SIGTERM`; only a read that
-//! status makes has a time limit. Each call's output is captured and never printed.
+//! shell. A call runs until it exits, and the run signal ends it with `SIGTERM`. The state reads
+//! after a start and the reads that status makes have a time limit. Output is captured and never printed.
 
 use std::future::{Future, poll_fn};
 use std::io;
@@ -43,7 +43,7 @@ pub(super) struct Call {
 
 impl Call {
     /// The words of a call as a sentence repeats them.
-    fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         std::iter::once(self.program)
             .chain(self.args.iter().map(String::as_str))
             .collect::<Vec<_>>()
@@ -68,7 +68,7 @@ pub(super) const SUCCEEDED: i32 = 0;
 /// The status of an abandoned call without a reported exit code.
 const FAILED: i32 = 1;
 
-/// How many seconds one read that status makes may run before the plugin ends it.
+/// How many seconds a bounded read may run before the plugin ends it.
 pub(super) const READ_LIMIT_SECONDS: u64 = 5;
 
 /// The read limit, which no setting changes.

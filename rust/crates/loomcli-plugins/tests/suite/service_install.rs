@@ -7,11 +7,11 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 use crate::service_support::{
-    Answer, Scenario, agent, committed_record, digest_of, domain, lines, loaded, not_loaded, one,
-    ran, run, sandbox, turns,
+    Answer, ObservedService, SHOW, Scenario, agent, bootstrapping, committed_record, digest_of,
+    domain, lines, loaded, one, ran, run, sandbox, turns,
 };
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn systemd_renders_environment_output_and_timeout_and_uninstall_keeps_output() {
     let box_ = sandbox();
     let bin = box_.root.join("bin");
@@ -63,13 +63,13 @@ async fn systemd_renders_environment_output_and_timeout_and_uninstall_keeps_outp
     assert_eq!(fs::read_to_string(output).unwrap(), "service output\n");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn launchd_renders_environment_and_output_as_xml_and_rounds_timeout_up() {
     let box_ = sandbox();
     let bin = box_.root.join("bin");
     let output = box_.home.join("logs/notes & < > \" ' %$.log");
     let scenario = Scenario::darwin()
-        .answers(not_loaded())
+        .answers(bootstrapping("com.acme.notes", []))
         .with_env("PATH", bin.to_str().unwrap())
         .environment([
             (
@@ -116,11 +116,11 @@ async fn launchd_renders_environment_and_output_as_xml_and_rounds_timeout_up() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn launchd_escapes_environment_variable_names_as_xml_keys() {
     let box_ = sandbox();
     let scenario = Scenario::darwin()
-        .answers(not_loaded())
+        .answers(bootstrapping("com.acme.notes", []))
         .environment([("A&B<C", "value")]);
     let installed = run(&box_, &["service", "install"], &scenario).await;
     assert_eq!(installed.status, 0, "{}", installed.stderr);
@@ -131,7 +131,7 @@ async fn launchd_escapes_environment_variable_names_as_xml_keys() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_distributed_install_on_linux_writes_the_pinned_unit_records_it_and_reloads_enables_and_restarts_and_a_second_is_unchanged()
  {
     let box_ = sandbox();
@@ -143,7 +143,7 @@ async fn a_distributed_install_on_linux_writes_the_pinned_unit_records_it_and_re
         lines(&result.stderr),
         [
             format!("Wrote {}.", unit.display()),
-            "Started com.acme.notes.".to_owned()
+            "Started com.acme.notes (pid 4120).".to_owned()
         ]
     );
     assert_eq!(fs::read_to_string(&unit).unwrap(), box_.pinned_unit());
@@ -162,6 +162,8 @@ async fn a_distributed_install_on_linux_writes_the_pinned_unit_records_it_and_re
             "systemctl --user daemon-reload",
             "systemctl --user enable com.acme.notes.service",
             "systemctl --user restart com.acme.notes.service",
+            SHOW,
+            SHOW,
         ]
     );
     box_.clear_calls();
@@ -172,7 +174,7 @@ async fn a_distributed_install_on_linux_writes_the_pinned_unit_records_it_and_re
         lines(&second.stderr),
         [
             format!("{} is unchanged.", unit.display()),
-            "Started com.acme.notes.".to_owned()
+            "Started com.acme.notes (pid 4120).".to_owned()
         ]
     );
     assert_eq!(
@@ -180,11 +182,13 @@ async fn a_distributed_install_on_linux_writes_the_pinned_unit_records_it_and_re
         [
             "systemctl --user enable com.acme.notes.service",
             "systemctl --user restart com.acme.notes.service",
+            SHOW,
+            SHOW,
         ]
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn install_after_a_refused_commit_reloads_the_manager_and_commits_the_record() {
     let box_ = sandbox();
     let scenario = Scenario::default();
@@ -207,7 +211,7 @@ async fn install_after_a_refused_commit_reloads_the_manager_and_commits_the_reco
             0,
             "",
             &format!(
-                "ℹ Wrote {}.\n✔ Started com.acme.notes.\n",
+                "ℹ Wrote {}.\n✔ Started com.acme.notes (pid 4120).\n",
                 box_.unit_path("linux").display()
             )
         )
@@ -218,12 +222,14 @@ async fn install_after_a_refused_commit_reloads_the_manager_and_commits_the_reco
             "systemctl --user daemon-reload",
             "systemctl --user enable com.acme.notes.service",
             "systemctl --user restart com.acme.notes.service",
+            SHOW,
+            SHOW,
         ]
     );
     assert_eq!(fs::read_to_string(record).unwrap(), committed);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn install_commits_a_pending_record_when_the_unchanged_units_folder_is_unwritable() {
     if rustix::process::geteuid().is_root() {
         return;
@@ -251,13 +257,16 @@ async fn install_commits_a_pending_record_when_the_unchanged_units_folder_is_unw
         ran(
             0,
             "",
-            &format!("ℹ Wrote {}.\n✔ Started com.acme.notes.\n", unit.display())
+            &format!(
+                "ℹ Wrote {}.\n✔ Started com.acme.notes (pid 4120).\n",
+                unit.display()
+            )
         )
     );
     assert_eq!(fs::read_to_string(record).unwrap(), committed);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_distributed_install_on_darwin_writes_the_pinned_plist_enables_and_bootstraps_and_a_second_unloads_waits_and_bootstraps_changed_or_not()
  {
     let box_ = sandbox();
@@ -266,7 +275,7 @@ async fn a_distributed_install_on_darwin_writes_the_pinned_plist_enables_and_boo
     let first = run(
         &box_,
         &["service", "install"],
-        &Scenario::darwin().answers(not_loaded()),
+        &Scenario::darwin().answers(bootstrapping("com.acme.notes", [])),
     )
     .await;
     assert_eq!(first.status, 0, "{}", first.stderr);
@@ -292,6 +301,8 @@ async fn a_distributed_install_on_darwin_writes_the_pinned_plist_enables_and_boo
             format!("launchctl bootout {target}"),
             format!("launchctl print {target}"),
             format!("launchctl bootstrap {} {}", domain(), plist.display()),
+            format!("launchctl print {target}"),
+            format!("launchctl print {target}"),
         ]
     );
 
@@ -299,9 +310,9 @@ async fn a_distributed_install_on_darwin_writes_the_pinned_plist_enables_and_boo
     let again = run(
         &box_,
         &["service", "install"],
-        &Scenario::darwin().answers(turns(
-            format!("launchctl print {target}"),
-            vec![Answer::exit(0), Answer::exit(113)],
+        &Scenario::darwin().answers(bootstrapping(
+            "com.acme.notes",
+            [Answer::exit(0).after(std::time::Duration::from_secs(6))],
         )),
     )
     .await;
@@ -321,6 +332,8 @@ async fn a_distributed_install_on_darwin_writes_the_pinned_plist_enables_and_boo
             format!("launchctl print {target}"),
             format!("launchctl print {target}"),
             format!("launchctl bootstrap {} {}", domain(), plist.display()),
+            format!("launchctl print {target}"),
+            format!("launchctl print {target}"),
         ]
     );
 
@@ -328,9 +341,9 @@ async fn a_distributed_install_on_darwin_writes_the_pinned_plist_enables_and_boo
     let changed = run(
         &box_,
         &["service", "install"],
-        &Scenario::darwin().run(&["serve"]).answers(turns(
-            format!("launchctl print {target}"),
-            vec![Answer::exit(0), Answer::exit(0), Answer::exit(113)],
+        &Scenario::darwin().run(&["serve"]).answers(bootstrapping(
+            "com.acme.notes",
+            [Answer::exit(0), Answer::exit(0)],
         )),
     )
     .await;
@@ -345,6 +358,8 @@ async fn a_distributed_install_on_darwin_writes_the_pinned_plist_enables_and_boo
             format!("launchctl print {target}"),
             format!("launchctl print {target}"),
             format!("launchctl bootstrap {} {}", domain(), plist.display()),
+            format!("launchctl print {target}"),
+            format!("launchctl print {target}"),
         ]
     );
     assert!(
@@ -354,7 +369,7 @@ async fn a_distributed_install_on_darwin_writes_the_pinned_plist_enables_and_boo
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_interpreter_and_a_script_a_run_word_with_a_space_quote_dollar_and_percent_and_a_description_with_ampersand_and_angle_render_with_the_pinned_quoting()
  {
     let scenario = Scenario::default()
@@ -374,7 +389,7 @@ async fn an_interpreter_and_a_script_a_run_word_with_a_space_quote_dollar_and_pe
     let darwin = sandbox();
     let scenario = Scenario {
         platform: "darwin".to_owned(),
-        answers: not_loaded(),
+        answers: bootstrapping("com.acme.notes", []),
         ..scenario
     };
     let result = run(&darwin, &["service", "install"], &scenario).await;
@@ -386,7 +401,7 @@ async fn an_interpreter_and_a_script_a_run_word_with_a_space_quote_dollar_and_pe
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_install_after_the_label_changed_stops_and_disables_the_earlier_unit_and_removes_its_file()
  {
     let box_ = sandbox();
@@ -407,7 +422,7 @@ async fn an_install_after_the_label_changed_stops_and_disables_the_earlier_unit_
         [
             format!("Wrote {}.", box_.systemd_path("com.acme.notes").display()),
             format!("Removed {}.", old.display()),
-            "Started com.acme.notes.".to_owned(),
+            "Started com.acme.notes (pid 4120).".to_owned(),
         ]
     );
     assert!(!old.exists());
@@ -419,6 +434,8 @@ async fn an_install_after_the_label_changed_stops_and_disables_the_earlier_unit_
             "systemctl --user daemon-reload",
             "systemctl --user enable com.acme.notes.service",
             "systemctl --user restart com.acme.notes.service",
+            SHOW,
+            SHOW,
         ]
     );
     let record: serde_json::Value =
@@ -432,7 +449,7 @@ async fn an_install_after_the_label_changed_stops_and_disables_the_earlier_unit_
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_install_after_an_earlier_one_failed_between_its_write_and_bootstrap_prints_the_unchanged_line_and_loads_the_plist_on_disk()
  {
     let box_ = sandbox();
@@ -441,7 +458,7 @@ async fn an_install_after_an_earlier_one_failed_between_its_write_and_bootstrap_
     let first = run(
         &box_,
         &["service", "install"],
-        &Scenario::darwin().answers(not_loaded()),
+        &Scenario::darwin().answers(bootstrapping("com.acme.notes", [])),
     )
     .await;
     assert_eq!(first.status, 0);
@@ -467,10 +484,9 @@ async fn an_install_after_an_earlier_one_failed_between_its_write_and_bootstrap_
     let rerun = run(
         &box_,
         &["service", "install"],
-        &Scenario::darwin().run(&["serve"]).answers(turns(
-            format!("launchctl print {target}"),
-            vec![Answer::exit(0), Answer::exit(113)],
-        )),
+        &Scenario::darwin()
+            .run(&["serve"])
+            .answers(bootstrapping("com.acme.notes", [Answer::exit(0)])),
     )
     .await;
     assert_eq!(rerun.status, 0, "{}", rerun.stderr);
@@ -489,18 +505,20 @@ async fn an_install_after_an_earlier_one_failed_between_its_write_and_bootstrap_
             format!("launchctl print {target}"),
             format!("launchctl print {target}"),
             format!("launchctl bootstrap {} {}", domain(), plist.display()),
+            format!("launchctl print {target}"),
+            format!("launchctl print {target}"),
         ]
     );
     assert!(!box_.calls().iter().any(|words| words.contains("kickstart")));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_install_on_darwin_after_the_label_changed_unloads_the_earlier_agent_and_removes_its_plist()
  {
     let box_ = sandbox();
     let old = agent("com.acme.old");
     let answers = service_support::both(
-        not_loaded(),
+        bootstrapping("com.acme.notes", []),
         one(format!("launchctl print {old}"), Answer::exit(113)),
     );
     let first = run(
@@ -508,7 +526,7 @@ async fn an_install_on_darwin_after_the_label_changed_unloads_the_earlier_agent_
         &["service", "install"],
         &Scenario::darwin()
             .label("com.acme.old")
-            .answers(answers.clone()),
+            .answers(bootstrapping("com.acme.old", [])),
     )
     .await;
     assert_eq!(first.status, 0, "{}", first.stderr);
@@ -530,7 +548,7 @@ async fn an_install_on_darwin_after_the_label_changed_unloads_the_earlier_agent_
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_application_with_no_description_renders_its_name_as_the_description() {
     let box_ = sandbox();
     let result = run(
@@ -547,7 +565,7 @@ async fn an_application_with_no_description_renders_its_name_as_the_description(
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_description_with_a_line_break_installs_with_a_space_in_its_place() {
     for line_break in ["\n", "\r\n"] {
         let box_ = sandbox();
@@ -567,7 +585,7 @@ async fn a_description_with_a_line_break_installs_with_a_space_in_its_place() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_install_that_finds_a_unit_with_mode_644_unchanged_leaves_it_with_mode_600() {
     let linux = sandbox();
     let darwin = sandbox();
@@ -580,7 +598,7 @@ async fn an_install_that_finds_a_unit_with_mode_644_unchanged_leaves_it_with_mod
         (
             &darwin,
             darwin.launchd_path("com.acme.notes"),
-            Scenario::darwin().answers(not_loaded()),
+            Scenario::darwin().answers(bootstrapping("com.acme.notes", [])),
         ),
     ];
     for (box_, path, scenario) in cases {
@@ -593,4 +611,86 @@ async fn an_install_that_finds_a_unit_with_mode_644_unchanged_leaves_it_with_mod
         let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "{}", path.display());
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn launchd_allows_the_first_launch_after_bootstrap_only() {
+    let box_ = sandbox();
+    let observed = ObservedService::new(&box_, "darwin");
+    let pending = Answer::stdout("\tstate = spawn scheduled\n\truns = 0\n\tpid = 17\n");
+    let running = Answer::stdout("\tstate = running\n\tpid = 4120\n\truns = 1\n");
+    let report = run(
+        &box_,
+        &["service", "status"],
+        &observed
+            .scenario
+            .clone()
+            .answers(one(&observed.status, pending.clone())),
+    )
+    .await;
+    assert_eq!(
+        report,
+        ran(
+            0,
+            &format!(
+                "com.acme.notes: activating\n  unit  {}\n",
+                observed.path.display()
+            ),
+            ""
+        )
+    );
+
+    let started = run(
+        &box_,
+        &["service", "install"],
+        &observed.after_bootstrap(vec![pending.clone(), running.clone()]),
+    )
+    .await;
+    assert_eq!(started.status, 0, "{}", started.stderr);
+    assert_eq!(
+        lines(&started.stderr).last().unwrap(),
+        "Started com.acme.notes (pid 4120)."
+    );
+
+    let refused = run(
+        &box_,
+        &["service", "start"],
+        &observed.scenario.clone().answers(turns(
+            &observed.status,
+            vec![running.clone(), pending.clone(), running],
+        )),
+    )
+    .await;
+    assert_eq!(
+        refused,
+        ran(
+            1,
+            "",
+            &format!(
+                "com.acme.notes is activating. Run {} to see why.\n",
+                observed.report
+            )
+        )
+    );
+
+    let restarted = run(
+        &box_,
+        &["service", "restart"],
+        &observed.after_bootstrap(vec![
+            pending,
+            Answer::stdout("\tstate = running\n\tpid = 4120\n\truns = 2\n"),
+        ]),
+    )
+    .await;
+    assert_eq!(
+        restarted,
+        ran(
+            1,
+            "",
+            &format!(
+                "com.acme.notes restarted during the check. Run {} to see why.\n",
+                observed.report
+            )
+        )
+    );
 }

@@ -12,6 +12,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use loomcli_core::{
     AnyPlugin, Application, Build, Command, Context, Env, Group, KillSignal, LogEvent, NoInputs,
@@ -33,6 +34,7 @@ pub type App = Application<NoInputs, NoResult, Group>;
 
 /// The user id the mock process reports.
 pub const UID: u32 = 1000;
+pub const SHOW: &str = "systemctl --user show com.acme.notes.service --property=ActiveState,SubState,MainPID,NRestarts,Result,ExecMainCode,ExecMainStatus";
 
 /// What one run left.
 #[derive(Debug, PartialEq, Eq)]
@@ -56,6 +58,7 @@ pub struct Answer {
     pub stdout: Option<String>,
     pub abort: bool,
     pub hang: bool,
+    pub delay: Duration,
 }
 
 impl Answer {
@@ -85,6 +88,10 @@ impl Answer {
             abort: true,
             ..self
         }
+    }
+
+    pub fn after(self, delay: Duration) -> Self {
+        Self { delay, ..self }
     }
 }
 
@@ -328,6 +335,7 @@ pub struct Scenario {
     /// The words of a call whose child ignores `SIGTERM`, and whether the run is sent `SIGTERM`
     /// shortly after it starts.
     pub deaf: Option<(String, bool)>,
+    pub cancel_after: Option<Duration>,
 }
 
 impl Default for Scenario {
@@ -356,6 +364,7 @@ impl Default for Scenario {
             missing: Vec::new(),
             narrow_terminal: false,
             deaf: None,
+            cancel_after: None,
         }
     }
 }
@@ -665,6 +674,9 @@ fn manager_program(
             if answer.hang {
                 std::future::pending::<()>().await;
             }
+            if !answer.delay.is_zero() {
+                tokio::time::sleep(answer.delay).await;
+            }
             Ok(ProgramAnswer::new()
                 .code(answer.exit)
                 .stdout(
@@ -726,13 +738,22 @@ fn fields_of(
         fields = fields
             .terminal(MockTerminal::new(20, 24).streams([StreamName::Stdout, StreamName::Stderr]));
     }
+    let mut answers = scenario.answers.clone();
+    if scenario.platform == "linux"
+        && matches!(argv.get(1), Some(&("install" | "start" | "restart")))
+    {
+        answers.extend(one(
+            SHOW.replace("com.acme.notes", &scenario.label),
+            Answer::stdout("ActiveState=active\nMainPID=4120\n"),
+        ));
+    }
     for name in ["systemctl", "loginctl", "launchctl"] {
         fields = fields.script(
             name,
             manager_program(
                 name,
                 Arc::clone(&sandbox.calls),
-                scenario.answers.clone(),
+                answers.clone(),
                 scenario.missing.iter().any(|each| each == name),
                 Arc::clone(cell),
                 scenario.output_folder_watch.clone(),
@@ -744,6 +765,7 @@ fn fields_of(
 
 /// Runs `notes ...argv` in the sandbox against the fake managers the scenario describes.
 pub async fn run(sandbox: &Sandbox, argv: &[&str], scenario: &Scenario) -> Ran {
+    sandbox.calls.lock().unwrap().counts.clear();
     let cell: ProcessCell = Arc::default();
     let fields = fields_of(sandbox, argv, scenario, &cell);
     let process = mock_process(fields);
@@ -760,7 +782,20 @@ pub async fn run(sandbox: &Sandbox, argv: &[&str], scenario: &Scenario) -> Ran {
         }),
         None => Arc::clone(&process) as Arc<dyn ProcessHandle>,
     };
-    let code = application.run(RunOptions::new().process(handle)).await;
+    let run = application.run(RunOptions::new().process(handle));
+    let code = if let Some(delay) = scenario.cancel_after {
+        tokio::select! {
+            biased;
+            code = run => code,
+            _ = async {
+                tokio::time::sleep(delay).await;
+                process.raise(ProcessSignal::Int);
+                std::future::pending::<()>().await;
+            } => unreachable!("the cancellation branch keeps polling the run"),
+        }
+    } else {
+        run.await
+    };
     Ran {
         status: code.get(),
         stdout: process.stdout_text(),
@@ -845,7 +880,7 @@ pub fn agent(label: &str) -> String {
     format!("{}/{label}", domain())
 }
 
-/// The answers that leave a launchd agent not loaded until it is bootstrapped.
+/// The answers that report a launchd agent is not loaded.
 pub fn not_loaded() -> Answers {
     one(
         format!("launchctl print {}", agent("com.acme.notes")),
@@ -857,6 +892,87 @@ pub fn not_loaded() -> Answers {
 pub fn loaded() -> Answers {
     one(
         format!("launchctl print {}", agent("com.acme.notes")),
-        Answer::exit(0),
+        Answer::stdout("\tstate = running\n"),
     )
+}
+
+/// After an optional wait to unload, the fake agent runs once bootstrap is accepted.
+pub fn bootstrapping(label: &str, before: impl IntoIterator<Item = Answer>) -> Answers {
+    turns(
+        format!("launchctl print {}", agent(label)),
+        before
+            .into_iter()
+            .chain([Answer::exit(113), Answer::stdout("\tstate = running\n")])
+            .collect(),
+    )
+}
+
+/// The reports and commands of the service's stability cases, for one fake manager.
+pub struct ObservedService {
+    pub scenario: Scenario,
+    pub status: String,
+    pub session: String,
+    pub report: String,
+    pub path: PathBuf,
+    pub record: PathBuf,
+    pub linux: bool,
+}
+
+impl ObservedService {
+    pub fn new(sandbox: &Sandbox, platform: &str) -> Self {
+        let linux = platform == "linux";
+        let (status, session, report, record) = if linux {
+            (
+                SHOW.to_owned(),
+                format!("loginctl show-user {UID} --property=Linger"),
+                "systemctl --user status com.acme.notes.service".to_owned(),
+                sandbox.linux_record(),
+            )
+        } else {
+            let print = format!("launchctl print {}", agent("com.acme.notes"));
+            (
+                print.clone(),
+                format!("launchctl print {}", domain()),
+                print,
+                sandbox.darwin_record(),
+            )
+        };
+        Self {
+            scenario: Scenario::default().platform(platform),
+            status,
+            session,
+            report,
+            path: sandbox.unit_path(platform),
+            record,
+            linux,
+        }
+    }
+
+    /// Creates the unit file so status reports an installed service and can call the probe.
+    pub fn write_unit(&self) {
+        fs::create_dir_all(self.path.parent().unwrap()).unwrap();
+        fs::write(&self.path, "").unwrap();
+    }
+
+    /// A running process with a prior exit and the given restart count.
+    pub fn running(&self, pid: u32, restarts: u32) -> Answer {
+        if self.linux {
+            Answer::stdout(&format!(
+                "ActiveState=active\nMainPID={pid}\nNRestarts={restarts}\nResult=exit-code\nExecMainCode=exited\nExecMainStatus=78\n"
+            ))
+        } else {
+            Answer::stdout(&format!(
+                "\tstate = running\n\tpid = {pid}\n\truns = {}\n\tlast exit code = 78: EX_CONFIG\n",
+                restarts + 1
+            ))
+        }
+    }
+
+    pub fn after_bootstrap(&self, answers: Vec<Answer>) -> Scenario {
+        let first = (!self.linux).then(|| Answer::exit(113));
+        self.scenario.clone().answers(turns(
+            &self.status,
+            first.into_iter().chain(answers).collect(),
+        ))
+    }
 }

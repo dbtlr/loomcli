@@ -7,6 +7,8 @@
 //! loads it, and starts it; `uninstall`; `start`; `stop`; `restart`; and `status`, whose result is a
 //! [`ServiceStatus`] with the views `text` and `json`. Every call to `systemctl --user`, `loginctl`,
 //! and `launchctl` goes through `host.spawn`, so a test scripts the programs on the mock process.
+//! Start confirmation and `status --check` compare manager readings three seconds apart. A failed
+//! check exits 1 and leaves the unit file and its installation record in place.
 //!
 //! `install` is refused for a build that is not distributed. The plugin never touches a file it did
 //! not record: a file at the unit's path that the record does not list refuses the install and the
@@ -67,6 +69,7 @@ impl Child {
 
 mod route;
 mod settings;
+mod stability;
 mod status;
 mod systemd;
 #[cfg(test)]
@@ -77,13 +80,14 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use loomcli_core::{
-    AnyPlugin, BoxFuture, Command, Context, Env, Error, Group, Host, InvocationOutcome,
+    AnyPlugin, BoxFuture, Command, Context, Env, Error, Group, Host, Inputs, InvocationOutcome,
     InvocationValues, InvokeOptions, Log, NoInputs, NoResult, Plugin, Registration, ResultViews,
     RunSignal, ShutdownEvent, ValueResult, View, ViewContext,
 };
 
 use self::children::{ChildRun, Control, control, install_child, prepare, uninstall_child};
 use self::manager::OnShutdown;
+use self::stability::{check_failure, compare};
 use self::status::{Subject, logs_of, output_of, status_text};
 use crate::PACKAGE_NAME;
 use crate::format::json;
@@ -112,7 +116,7 @@ pub struct ProbeContext<'a> {
     pub signal: RunSignal,
     /// The run's log.
     pub log: Log,
-    context: &'a Context<NoInputs, ValueResult<ServiceStatus>>,
+    context: &'a Context<StatusInputs, ValueResult<ServiceStatus>>,
 }
 
 impl ProbeContext<'_> {
@@ -201,7 +205,7 @@ impl Service {
     }
 
     /// Rows `status` adds under the unit, once the unit is installed. The probe is called once with
-    /// the state `status` read, whatever it is. A probe that returns an error takes the ordinary
+    /// the final state `status` read, whatever it is. A probe that returns an error takes the ordinary
     /// failure path.
     pub fn probe<F>(mut self, probe: F) -> Self
     where
@@ -278,9 +282,16 @@ fn child(settings: &Arc<Service>, name: &str, description: &str, verb: Verb) -> 
         })
 }
 
-/// `status`: the checks, then the manager's state, the probe's rows for an installed unit, and one
-/// result. It exits 0 whenever it produced a report.
-fn status_command(settings: &Arc<Service>) -> Command<NoInputs, ValueResult<ServiceStatus>> {
+#[derive(Inputs)]
+struct StatusInputs {
+    /// Exit with 1 unless the service stays running for three seconds.
+    #[option]
+    check: bool,
+}
+
+/// `status`: one report with the manager's state and the probe's rows for an installed unit.
+/// With `--check`, the report precedes any failure of the stability check.
+fn status_command(settings: &Arc<Service>) -> Command<StatusInputs, ValueResult<ServiceStatus>> {
     let settings = Arc::clone(settings);
     let views = ResultViews::new()
         .view(
@@ -291,9 +302,10 @@ fn status_command(settings: &Arc<Service>) -> Command<NoInputs, ValueResult<Serv
         .default_view("text");
     Command::new("status")
         .description("Report whether the service is running.")
+        .inputs::<StatusInputs>()
         .result(views)
         .action(
-            move |context: Context<NoInputs, ValueResult<ServiceStatus>>| {
+            move |context: Context<StatusInputs, ValueResult<ServiceStatus>>| {
                 let settings = Arc::clone(&settings);
                 async move {
                     let on_shutdown = shutdown_of(&context);
@@ -303,13 +315,28 @@ fn status_command(settings: &Arc<Service>) -> Command<NoInputs, ValueResult<Serv
                     let output = prepared.output_path(&settings).map(output_of);
                     let logs = logs_of(&context.graph, &context.host, output.is_some())?;
                     let installed = exists(&prepared.unit.path)?;
-                    let reading = prepared.backend.read(&prepared.unit, installed).await?;
+                    let (backend, unit) = (prepared.backend, &prepared.unit);
+                    let first = backend.read(unit, installed).await?;
+                    let check = context.inputs.check;
+                    let (reading, replaced) = if check && first.running {
+                        compare(backend, unit, installed, &first).await?
+                    } else {
+                        (first, false)
+                    };
+                    let mut notes = if installed {
+                        backend.session_notes(unit).await?
+                    } else {
+                        Vec::new()
+                    };
+                    if let Some(unreadable) = &reading.unreadable {
+                        notes.insert(0, unreadable.note(unit).into());
+                    }
                     let subject = Subject {
                         label: &settings.label,
                         unit: &prepared.unit.path,
                         installed,
                     };
-                    let state = ServiceState::of(&subject, reading);
+                    let state = ServiceState::of(&subject, &reading, &notes);
                     let details = match (&settings.probe, installed) {
                         (Some(probe), true) => {
                             probe(ProbeContext {
@@ -330,7 +357,11 @@ fn status_command(settings: &Arc<Service>) -> Command<NoInputs, ValueResult<Serv
                             logs,
                             ..ServiceStatus::of(&state, details)
                         })
-                        .await
+                        .await?;
+                    if check && (!reading.running || replaced) {
+                        return Err(check_failure(backend, unit, &reading, replaced));
+                    }
+                    Ok(())
                 }
             },
         )
@@ -372,11 +403,4 @@ fn service_command(settings: Service) -> Command<NoInputs, NoResult, Group> {
             Verb::Control(Control::Restart),
         ))
         .command(status_command(&settings))
-}
-
-/// The manager call a status note describes.
-struct UnreadableCall<'a> {
-    manager: &'a str,
-    target: &'a str,
-    report: &'a str,
 }

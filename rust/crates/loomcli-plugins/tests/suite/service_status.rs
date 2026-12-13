@@ -3,14 +3,13 @@
 
 use crate::service_support;
 use std::fs;
+use std::time::Duration;
 
 use crate::service_support::{
-    Answer, Answers, Probe, Scenario, UID, agent, both, domain, invoke_view, not_loaded, one, ran,
-    run, sandbox,
+    Answer, Answers, ObservedService, Probe, SHOW, Scenario, UID, agent, bootstrapping, both,
+    domain, invoke_view, not_loaded, one, ran, run, sandbox, turns,
 };
 use serde_json::{Value, json};
-
-const SHOW: &str = "systemctl --user show com.acme.notes.service --property=ActiveState,MainPID";
 
 async fn read_status(box_: &service_support::Sandbox, scenario: &Scenario) -> Value {
     #[cfg(feature = "format")]
@@ -41,6 +40,230 @@ fn shown(active: &str, pid: u32) -> Answers {
     )
 }
 
+#[tokio::test(start_paused = true)]
+async fn checking_a_running_process_waits_three_seconds_after_the_read_even_with_a_previous_exit() {
+    for platform in ["linux", "darwin"] {
+        let box_ = sandbox();
+        let observed = ObservedService::new(&box_, platform);
+        observed.write_unit();
+        let answer = observed.running(4120, 3);
+        let scenario = observed.scenario.clone().probe(Probe::Rows).answers(turns(
+            &observed.status,
+            vec![answer.clone().after(Duration::from_millis(1250)), answer],
+        ));
+        let started = tokio::time::Instant::now();
+        let result = run(&box_, &["service", "status", "--check"], &scenario).await;
+        assert_eq!(started.elapsed(), Duration::from_millis(4250));
+        assert_eq!(
+            result,
+            ran(
+                0,
+                &format!(
+                    "com.acme.notes: running (pid 4120)\n  unit    {}\n  health  ok, v1.5.0\n",
+                    observed.path.display()
+                ),
+                ""
+            )
+        );
+        assert_eq!(
+            box_.calls(),
+            [
+                observed.status.as_str(),
+                observed.status.as_str(),
+                observed.session.as_str()
+            ]
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_pid_or_restart_count_fails_check_after_one_final_report_and_fails_restart() {
+    for platform in ["linux", "darwin"] {
+        for (pid, restarts) in [(4121, 3), (4120, 4)] {
+            let box_ = sandbox();
+            let observed = ObservedService::new(&box_, platform);
+            observed.write_unit();
+            let first = observed.running(4120, 3);
+            let last = observed.running(pid, restarts);
+            let scenario = observed
+                .scenario
+                .clone()
+                .answers(turns(&observed.status, vec![first.clone(), last.clone()]));
+            let failure = format!(
+                "com.acme.notes exited with 78 and restarted during the check. Run {} to see why.",
+                observed.report
+            );
+            let result = run(&box_, &["service", "status", "--check"], &scenario).await;
+            assert_eq!(
+                result,
+                ran(
+                    1,
+                    &format!(
+                        "com.acme.notes: running (pid {pid})\n  unit  {}\n",
+                        observed.path.display()
+                    ),
+                    &format!("{failure}\n")
+                )
+            );
+            assert_eq!(
+                box_.calls(),
+                [
+                    observed.status.as_str(),
+                    observed.status.as_str(),
+                    observed.session.as_str()
+                ]
+            );
+
+            #[cfg(feature = "format")]
+            {
+                let formatted = run(
+                    &box_,
+                    &["service", "status", "--check", "--format", "json"],
+                    &scenario,
+                )
+                .await;
+                let state = if observed.linux { "active" } else { "running" };
+                let stdout = format!(
+                    "{{\n  \"label\": \"com.acme.notes\",\n  \"unit\": {},\n  \"installed\": true,\n  \"running\": true,\n  \"state\": \"{state}\",\n  \"pid\": {pid},\n  \"restarts\": {restarts},\n  \"lastExitCode\": 78,\n  \"notes\": [],\n  \"details\": []\n}}\n",
+                    serde_json::to_string(&observed.path).unwrap()
+                );
+                let stderr = format!(
+                    "{}\n",
+                    json!({ "error": { "code": "fatal", "exitCode": 1, "message": failure, "hints": [] } })
+                );
+                assert_eq!(formatted, ran(1, &stdout, &stderr));
+            }
+
+            box_.clear_calls();
+            let prior = (!observed.linux).then(|| first.clone());
+            let answers = turns(
+                &observed.status,
+                prior.into_iter().chain([first, last]).collect(),
+            );
+            let scenario = observed
+                .scenario
+                .clone()
+                .probe(Probe::Throw)
+                .answers(answers);
+            let restarted = run(&box_, &["service", "restart"], &scenario).await;
+            assert_eq!(restarted, ran(1, "", &format!("{failure}\n")));
+            assert!(!box_.calls().contains(&observed.session));
+            assert!(box_.probe_log.lock().unwrap().is_none());
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn check_reports_the_missing_or_stopped_service_without_comparing() {
+    for platform in ["linux", "darwin"] {
+        let box_ = sandbox();
+        let observed = ObservedService::new(&box_, platform);
+        let (stopped, answer) = if observed.linux {
+            (
+                "inactive",
+                Answer::stdout("ActiveState=inactive\nNRestarts=3\n"),
+            )
+        } else {
+            ("not loaded", Answer::exit(113))
+        };
+        let scenario = observed
+            .scenario
+            .clone()
+            .answers(one(&observed.status, answer));
+        let result = run(&box_, &["service", "status", "--check"], &scenario).await;
+        let path = observed.path.display();
+        assert_eq!(
+            result,
+            ran(
+                1,
+                &format!("com.acme.notes: not installed\n  unit  {path}\n"),
+                "com.acme.notes is not installed. Run notes service install first.\n"
+            )
+        );
+        assert_eq!(box_.calls(), [observed.status.as_str()]);
+
+        observed.write_unit();
+        box_.clear_calls();
+        let result = run(&box_, &["service", "status", "--check"], &scenario).await;
+        assert_eq!(
+            result,
+            ran(
+                1,
+                &format!("com.acme.notes: {stopped}\n  unit  {path}\n"),
+                &format!("com.acme.notes is {stopped}. Run notes service start to start it.\n")
+            )
+        );
+        assert_eq!(
+            box_.calls(),
+            [observed.status.as_str(), observed.session.as_str()]
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn activation_and_pending_restart_keep_their_own_exit_facts() {
+    let cases = [
+        (
+            "linux",
+            "ActiveState=activating\nSubState=start\nMainPID=17\nNRestarts=0\nResult=exit-code\nExecMainCode=0\nExecMainStatus=78\n",
+            "activating",
+            "activating",
+            json!({ "pid": 17, "restarts": 0 }),
+        ),
+        (
+            "linux",
+            "ActiveState=activating\nSubState=auto-restart-queued\nResult=signal\nExecMainCode=dumped\nExecMainStatus=9\n",
+            "restarting",
+            "restarting (exit 137)",
+            json!({ "lastExitCode": 137 }),
+        ),
+        (
+            "linux",
+            "ActiveState=activating\nSubState=auto-restart\nNRestarts=2\nResult=exit-code\nExecMainStatus=1\n",
+            "restarting",
+            "restarting (restarts 2)",
+            json!({ "restarts": 2 }),
+        ),
+        (
+            "darwin",
+            "\tstate = spawn scheduled\n\tpid = 17\n\tlast terminating signal = Killed: 9\n\t\truns = 12\n",
+            "restarting",
+            "restarting (exit 137)",
+            json!({ "pid": 17, "lastExitCode": 137 }),
+        ),
+    ];
+    for (platform, output, state, summary, fields) in cases {
+        let box_ = sandbox();
+        let observed = ObservedService::new(&box_, platform);
+        let scenario = observed
+            .scenario
+            .clone()
+            .answers(one(&observed.status, Answer::stdout(output)));
+        let result = run(&box_, &["service", "status", "--check"], &scenario).await;
+        assert_eq!(
+            result,
+            ran(
+                1,
+                &format!(
+                    "com.acme.notes: {summary}\n  unit  {}\n",
+                    observed.path.display()
+                ),
+                &format!(
+                    "The state of com.acme.notes is {state}. Run {} to see why.\n",
+                    observed.report
+                )
+            )
+        );
+        assert_eq!(box_.calls(), [observed.status.as_str()]);
+        let report = read_status(&box_, &scenario).await;
+        assert_eq!(report["state"], state);
+        assert_eq!(report["running"], false);
+        for field in ["pid", "restarts", "lastExitCode"] {
+            assert_eq!(report.get(field), fields.get(field), "{field}");
+        }
+    }
+}
+
 async fn installed_linux() -> service_support::Sandbox {
     let box_ = sandbox();
     let installed = run(&box_, &["service", "install"], &Scenario::default()).await;
@@ -53,14 +276,14 @@ async fn installed_darwin() -> service_support::Sandbox {
     let installed = run(
         &box_,
         &["service", "install"],
-        &Scenario::darwin().answers(not_loaded()),
+        &Scenario::darwin().answers(bootstrapping("com.acme.notes", [])),
     )
     .await;
     assert_eq!(installed.status, 0, "{}", installed.stderr);
     box_
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn status_still_reports_state_when_a_file_blocks_the_output_folder() {
     let box_ = installed_linux().await;
     fs::write(box_.home.join("logs"), "").unwrap();
@@ -77,7 +300,7 @@ async fn status_still_reports_state_when_a_file_blocks_the_output_folder() {
 }
 
 #[cfg(feature = "logging")]
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn status_names_each_log_file_in_order_even_before_the_first_record() {
     for platform in ["linux", "darwin"] {
         let box_ = if platform == "linux" {
@@ -115,7 +338,7 @@ async fn status_names_each_log_file_in_order_even_before_the_first_record() {
 }
 
 #[cfg(feature = "logging")]
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn status_names_the_managers_default_console_capture_without_file_destinations() {
     for (platform, capture, line) in [
         (
@@ -151,7 +374,7 @@ async fn status_names_the_managers_default_console_capture_without_file_destinat
 }
 
 #[cfg(feature = "logging")]
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn status_separates_redirected_console_output_from_log_files() {
     for platform in ["linux", "darwin"] {
         let box_ = sandbox();
@@ -201,7 +424,7 @@ async fn status_separates_redirected_console_output_from_log_files() {
 }
 
 #[cfg(feature = "logging")]
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn status_checks_for_log_files_before_its_debug_records_reach_them() {
     for platform in ["linux", "darwin"] {
         let box_ = if platform == "linux" {
@@ -230,7 +453,7 @@ async fn status_checks_for_log_files_before_its_debug_records_reach_them() {
 }
 
 #[cfg(feature = "logging")]
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn status_resolves_the_first_file_override_and_other_files_from_its_own_host() {
     for platform in ["linux", "darwin"] {
         let box_ = sandbox();
@@ -265,7 +488,7 @@ async fn status_resolves_the_first_file_override_and_other_files_from_its_own_ho
 }
 
 #[cfg(feature = "logging")]
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn status_escapes_controls_in_text_log_paths_and_keeps_them_in_json() {
     let box_ = sandbox();
     let path = box_.root.join("a\nb.jsonl");
@@ -306,7 +529,7 @@ fn status_json(unit: &std::path::Path, pid: Option<u32>, running: bool, state: &
     )
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn it_prints_the_same_bytes_on_a_narrow_terminal_as_on_a_pipe_its_unit_path_whole() {
     let box_ = installed_linux().await;
     let scenario = Scenario::default()
@@ -326,7 +549,7 @@ async fn it_prints_the_same_bytes_on_a_narrow_terminal_as_on_a_pipe_its_unit_pat
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn each_active_state_gives_the_pinned_text_and_json() {
     let cases = [
         (
@@ -373,7 +596,7 @@ async fn each_active_state_gives_the_pinned_text_and_json() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_launchd_print_gives_the_pinned_text_and_json() {
     let target = agent("com.acme.notes");
     let cases = [
@@ -422,7 +645,7 @@ async fn a_launchd_print_gives_the_pinned_text_and_json() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_unit_with_no_file_and_no_loaded_job_reads_not_installed_and_one_whose_job_runs_reads_its_state_and_pid()
  {
     let box_ = sandbox();
@@ -482,7 +705,7 @@ async fn a_unit_with_no_file_and_no_loaded_job_reads_not_installed_and_one_whose
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_show_that_exits_1_gives_unknown_with_its_note_and_exits_0() {
     let box_ = installed_linux().await;
     let scenario =
@@ -522,7 +745,7 @@ async fn a_show_that_exits_1_gives_unknown_with_its_note_and_exits_0() {
     ));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_read_that_exits_143_or_137_on_its_own_is_an_exit_and_not_a_read_that_ran_out() {
     let box_ = installed_linux().await;
     for code in [143, 137] {
@@ -540,7 +763,7 @@ async fn a_read_that_exits_143_or_137_on_its_own_is_an_exit_and_not_a_read_that_
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn linger_no_and_a_print_of_the_domain_that_exits_113_add_their_notes() {
     let box_ = installed_linux().await;
     let answers = both(
@@ -580,7 +803,7 @@ async fn linger_no_and_a_print_of_the_domain_that_exits_113_add_their_notes() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_probes_rows_print_under_unit_and_the_probe_receives_the_state_and_an_invoke_that_runs_the_applications_own_command()
  {
     let box_ = installed_linux().await;
@@ -627,7 +850,7 @@ async fn a_probes_rows_print_under_unit_and_the_probe_receives_the_state_and_an_
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_probe_is_not_called_for_a_unit_that_is_not_installed_and_a_probe_that_fails_exits_1() {
     let box_ = sandbox();
     let missing = run(
@@ -656,7 +879,7 @@ async fn a_probe_is_not_called_for_a_unit_that_is_not_installed_and_a_probe_that
 }
 
 #[cfg(feature = "format")]
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_installed_formatter_selects_json_and_jsonl_for_status() {
     let box_ = installed_linux().await;
     let scenario = Scenario::default().answers(shown("active", 4120));

@@ -41,8 +41,10 @@ export interface ServiceSettings {
 export interface ServiceState {
     readonly installed: boolean;
     readonly label: string;
+    readonly lastExitCode?: number;
     readonly notes: readonly string[];
     readonly pid?: number;
+    readonly restarts?: number;
     readonly running: boolean;
     readonly state: string;
     readonly unit: string;

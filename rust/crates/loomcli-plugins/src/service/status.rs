@@ -5,7 +5,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use loomcli_core::{
-    CommandGraph, DirectoryFacts, Error, Host, ViewContext, nowrap, read_extension, width,
+    CommandGraph, DirectoryFacts, Error, Host, MessageText, ViewContext, nowrap, read_extension,
+    width,
 };
 use serde::Serialize;
 
@@ -53,11 +54,17 @@ pub struct ServiceState {
     pub installed: bool,
     /// Whether the manager reports a running process.
     pub running: bool,
-    /// The manager's state word, `not installed`, `not loaded`, or `unknown`.
+    /// The manager's state word, `activating`, `restarting`, `not installed`, `not loaded`, or `unknown`.
     pub state: String,
     /// The running process, when the manager reports one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pid: Option<u64>,
+    /// How often the manager started the process again, when it reports a count.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restarts: Option<u64>,
+    /// The code the last process exited with, when the manager reports one.
+    #[serde(rename = "lastExitCode", skip_serializing_if = "Option::is_none")]
+    pub last_exit_code: Option<u64>,
     /// Sentences about the user's session and an unreadable state.
     pub notes: Vec<String>,
     #[serde(skip)]
@@ -114,11 +121,17 @@ pub struct ServiceStatus {
     pub installed: bool,
     /// Whether the manager reports a running process.
     pub running: bool,
-    /// The manager's state word, `not installed`, `not loaded`, or `unknown`.
+    /// The manager's state word, `activating`, `restarting`, `not installed`, `not loaded`, or `unknown`.
     pub state: String,
     /// The running process, when the manager reports one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pid: Option<u64>,
+    /// How often the manager started the process again, when it reports a count.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restarts: Option<u64>,
+    /// The code the last process exited with, when the manager reports one.
+    #[serde(rename = "lastExitCode", skip_serializing_if = "Option::is_none")]
+    pub last_exit_code: Option<u64>,
     /// Sentences about the user's session and an unreadable state.
     pub notes: Vec<String>,
     #[serde(skip)]
@@ -142,26 +155,21 @@ pub(super) struct Subject<'a> {
 
 impl ServiceState {
     /// The state `status` reports for what the manager answered.
-    pub(super) fn of(subject: &Subject<'_>, reading: Reading) -> Self {
+    pub(super) fn of(subject: &Subject<'_>, reading: &Reading, notes: &[MessageText]) -> Self {
         Self {
             label: subject.label.to_owned(),
             unit: subject.unit.to_string_lossy().into_owned(),
             installed: subject.installed,
             running: reading.running,
-            state: reading.state,
+            state: reading.state.clone(),
             pid: reading.pid,
-            notes: reading
-                .notes
+            restarts: reading.restarts,
+            last_exit_code: reading.last_exit_code,
+            notes: notes
                 .iter()
                 .map(|note| note.english().into_owned())
                 .collect(),
-            note_phrases: NotePhrases(
-                reading
-                    .notes
-                    .iter()
-                    .map(|note| note.phrase().cloned())
-                    .collect(),
-            ),
+            note_phrases: NotePhrases(notes.iter().map(|note| note.phrase().cloned()).collect()),
         }
     }
 }
@@ -176,6 +184,8 @@ impl ServiceStatus {
             running: state.running,
             state: state.state.clone(),
             pid: state.pid,
+            restarts: state.restarts,
+            last_exit_code: state.last_exit_code,
             notes: state.notes.clone(),
             note_phrases: state.note_phrases.clone(),
             details,
@@ -228,6 +238,14 @@ pub(super) fn logs_of(
 
 /// The summary after the label: running with its pid, running, or the state word.
 fn summary_of(status: &ServiceStatus) -> String {
+    if status.state == "restarting" {
+        return match (status.last_exit_code, status.restarts) {
+            (Some(code), Some(count)) => format!("restarting (exit {code}, restarts {count})"),
+            (Some(code), None) => format!("restarting (exit {code})"),
+            (None, Some(count)) => format!("restarting (restarts {count})"),
+            (None, None) => status.state.clone(),
+        };
+    }
     if !status.running {
         return status.state.clone();
     }

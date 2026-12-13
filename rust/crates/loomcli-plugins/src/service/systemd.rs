@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use loomcli_core::{Env, Error};
 
-use super::backend::{Reading, Unit, normalized};
-use super::manager::{Answer, Call, READ_LIMIT, READ_LIMIT_SECONDS, Read, SUCCEEDED};
-use super::{UnreadableCall, messages};
+use super::backend::{Reading, StateCall, Unit, decimal, normalized};
+use super::manager::{Answer, Call, READ_LIMIT, Read, SUCCEEDED};
+use super::messages;
 use crate::installation::exists;
 
 /// `systemctl stop`'s code for a unit that is not loaded.
@@ -102,29 +102,47 @@ fn shown_properties(stdout: &str) -> HashMap<String, String> {
     properties
 }
 
-/// The state one `show --property=ActiveState,MainPID` output reads: the `ActiveState` value,
-/// running when it is `active` with a `MainPID` above 0, and that pid. A unit with no file that is
-/// inactive reads not installed.
-pub(super) fn read_shown(stdout: &str, installed: bool) -> (String, bool, Option<u64>) {
+/// Converts the main process's exit or signal to an exit code. Result can report success for a restart.
+fn last_exit_of(properties: &HashMap<String, String>) -> Option<u64> {
+    let status = decimal(properties.get("ExecMainStatus")?)?;
+    match properties.get("ExecMainCode")?.as_str() {
+        "1" | "exited" => Some(status),
+        "2" | "3" | "killed" | "dumped" => status.checked_add(128),
+        _ => None,
+    }
+}
+
+/// Reads the active state, a pending automatic restart, and the main process's facts.
+pub(super) fn read_shown(stdout: &str, installed: bool) -> Reading {
     let properties = shown_properties(stdout);
     let active = properties
         .get("ActiveState")
         .map_or("unknown", String::as_str);
-    let main_pid = properties.get("MainPID").map_or("", String::as_str);
-    let pid = (main_pid.bytes().all(|byte| byte.is_ascii_digit())
-        && !main_pid.starts_with('0')
-        && !main_pid.is_empty())
-    .then(|| main_pid.parse::<u64>().ok())
-    .flatten();
     if !installed && active == "inactive" {
-        return ("not installed".to_owned(), false, None);
+        return Reading::stopped("not installed");
     }
-    let running = active == "active" && pid.is_some();
-    (active.to_owned(), running, pid)
+    if active == "unknown" {
+        return Reading::stopped(active);
+    }
+    let pid = properties
+        .get("MainPID")
+        .and_then(|value| decimal(value))
+        .filter(|&pid| pid > 0);
+    let restarting = active == "activating"
+        && properties
+            .get("SubState")
+            .is_some_and(|value| value.starts_with("auto-restart"));
+    Reading {
+        running: active == "active" && pid.is_some(),
+        pid,
+        restarts: properties.get("NRestarts").and_then(|value| decimal(value)),
+        last_exit_code: last_exit_of(&properties),
+        ..Reading::stopped(if restarting { "restarting" } else { active })
+    }
 }
 
 /// The note `Linger=no` adds, or none for any other answer.
-async fn linger_notes(unit: &Unit<'_>) -> Result<Vec<loomcli_core::MessageText>, Error> {
+pub(super) async fn linger_notes(unit: &Unit<'_>) -> Result<Vec<loomcli_core::MessageText>, Error> {
     let call = Call {
         program: "loginctl",
         args: vec![
@@ -146,47 +164,18 @@ async fn linger_notes(unit: &Unit<'_>) -> Result<Vec<loomcli_core::MessageText>,
     })
 }
 
-/// The note of a `show` call that could not report the unit.
-fn unreadable_note(unit: &Unit<'_>, name: &str, answer: &Read) -> loomcli_core::Phrase {
-    let report = status_command(name);
-    let call = UnreadableCall {
+pub(super) fn state_call(unit: &Unit<'_>) -> StateCall {
+    let name = unit_name(unit.label);
+    StateCall {
+        command: systemctl(
+            &name,
+            &[
+                "show",
+                &name,
+                "--property=ActiveState,SubState,MainPID,NRestarts,Result,ExecMainCode,ExecMainStatus",
+            ],
+        ),
         manager: "systemctl --user",
         target: name,
-        report: &report,
-    };
-    match answer {
-        Read::Answered(Answer::Missing(_)) => {
-            messages::missing_sentence(unit.manager.name, "systemctl")
-        }
-        Read::TimedOut => {
-            messages::timed_out(call.manager, call.target, call.report, READ_LIMIT_SECONDS)
-        }
-        Read::Answered(Answer::Exited { code, .. }) => {
-            messages::unreadable(call.manager, call.target, call.report, *code)
-        }
     }
-}
-
-/// The manager's state of the label's unit, and the session note for an installed one.
-pub(super) async fn read(unit: &Unit<'_>, installed: bool) -> Result<Reading, Error> {
-    let name = unit_name(unit.label);
-    let call = systemctl(&name, &["show", &name, "--property=ActiveState,MainPID"]);
-    let answer = unit.manager.read(&call, READ_LIMIT).await?;
-    let session = if installed {
-        linger_notes(unit).await?
-    } else {
-        Vec::new()
-    };
-    Ok(match &answer {
-        Read::Answered(Answer::Exited { code, stdout }) if *code == SUCCEEDED => {
-            let (state, running, pid) = read_shown(stdout, installed);
-            Reading {
-                state,
-                running,
-                pid,
-                notes: session,
-            }
-        }
-        _ => Reading::unknown(unreadable_note(unit, &name, &answer), session),
-    })
 }

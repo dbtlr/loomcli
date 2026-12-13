@@ -115,7 +115,7 @@ export const notes = new Application("notes", {
 });
 ```
 
-- **Restart a service unit after a replace.** A [service unit](../../../../../../docs/plugins/service.md) runs `host.program` and keeps the replaced process running, so run `path` with `service restart` from `afterReplace`. The unit runs the copy that installed it, so install the service from the installed binary.
+- **Restart a service unit after a replace.** A [service unit](../../../../../../docs/plugins/service.md) runs `host.program` and keeps the replaced process running, so run `path` with `service restart` from `afterReplace`. The restart command confirms that the process stays running across two manager readings three seconds apart. The unit runs the copy that installed it, so install the service from the installed binary.
 - **A failing hook fails the run after the update line.** The new binary and its record stay.
 
 ## What your repository keeps
