@@ -213,11 +213,17 @@ export function declareResult<Args, Options, Globals>(
   return { ...state, results: [...state.results, call] };
 }
 
+/** The names a `views()` call may state: the default view, and the view core renders off a terminal. */
+export interface ViewsOptions {
+  readonly default?: string | undefined;
+  readonly piped?: string | undefined;
+}
+
 /** A `views()` call reshapes views and closes nothing. */
 export function declareResultViews<Args, Options, Globals>(
   state: CommandState<Args, Options, Globals>,
   replacements: Readonly<Record<string, ResultView>>,
-  options: { readonly default?: string | undefined } | undefined,
+  options: ViewsOptions | undefined,
 ): CommandState<Args, Options, Globals> {
   return { ...state, results: [...state.results, viewsCall(replacements, options)] };
 }
@@ -225,7 +231,12 @@ export function declareResultViews<Args, Options, Globals>(
 /** One `views()` call as the results lane records it. */
 export function viewsCall(
   replacements: Readonly<Record<string, ResultView>>,
-  options: { readonly default?: string | undefined } | undefined,
+  options: ViewsOptions | undefined,
 ): ResultCall {
-  return { default: options?.default, entries: viewEntries(replacements), kind: 'views' };
+  return {
+    default: options?.default,
+    entries: viewEntries(replacements),
+    kind: 'views',
+    piped: options?.piped,
+  };
 }

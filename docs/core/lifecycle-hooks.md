@@ -37,7 +37,7 @@ interface AttachedCommand {
 type ResultView = View<never> | RowView<never>; // the erased view a result names
 ```
 
-```ts sketch
+```ts
 // src/format/attach.ts, the hook of the @loomcli/plugins/format subpath
 import type { AttachedCommand, CommandAttachHook } from '@loomcli/core';
 

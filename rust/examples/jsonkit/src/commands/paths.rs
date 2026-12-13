@@ -11,7 +11,9 @@ use crate::entries::Entry;
 use crate::failures::read_failures;
 
 /// `paths` is a hidden Command, so no listing shows it and no candidate names it. It declares a
-/// sequence of rows, so stdout carries the walk and nothing else the action writes.
+/// sequence of rows, so stdout carries the walk and nothing else the action writes. A person at a
+/// terminal reads the `list` records, and a pipe reads the `jsonl` view the formatter appends, one
+/// line for each path.
 pub fn paths() -> Command<DocumentInputs, RowsResult<Entry>> {
     Command::new("paths")
         .description("List every path in the document.")
@@ -24,7 +26,8 @@ pub fn paths() -> Command<DocumentInputs, RowsResult<Entry>> {
                 .view(
                     "table",
                     table(vec![Column::from("path"), Column::from("kind")]),
-                ),
+                )
+                .piped_view("jsonl"),
         )
         .action(list_paths)
 }

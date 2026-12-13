@@ -135,10 +135,12 @@ fn shared_rules_keep_their_pinned_headlines_and_explanations() {
         ),
     ];
     // Keep the wording for the features Rust currently supports until the corresponding ports land.
+    // `failure-encoder-taken` is the exception: Rust has the piped view, and its entry holds the
+    // reference's wording after ADR-0226, which is newer than the captured file.
     let pending = [
         (
             "@loomcli/core/failure-encoder-taken",
-            "A failed run writes its failure through the one encoder registered for the media type its selected view declares. Two encoders for one media type leave core no way to choose between them.",
+            "A failed run writes its failure through the one encoder registered for its media type: the one the selected view declares, the declared default standing in for the piped view, or on a Command that declares no result the one a middleware assigned. Two encoders for one media type leave core no way to choose between them.",
         ),
         (
             "@loomcli/core/foreign-value",

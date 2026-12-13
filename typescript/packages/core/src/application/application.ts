@@ -767,7 +767,7 @@ class ApplicationBuilder<
   /** Views after the fact, merged by key, as it is on a Command. */
   views<const Replacements extends ResultViewsOf<Result>>(
     replacements: Replacements,
-    options?: { default?: keyof Replacements & string },
+    options?: { default?: keyof Replacements & string; piped?: string },
   ): Application<Args, Options, Globals, State, Plugins, Result, Stdin, Provided, Requires, Paths> {
     return this.derive(declareResultViews(this.#root, replacements, options));
   }

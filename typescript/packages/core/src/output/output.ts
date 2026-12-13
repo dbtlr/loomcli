@@ -1025,8 +1025,8 @@ export class Output {
   /**
    * One `out.results` call on the action's channel. The declaration decides the unit, the selected
    * view decides how it renders, and stdout carries the result under either one. The selected
-   * view is the one a middleware named before the action dispatched, or the declaration's default
-   * when none did. A second call rejects with a `ResultError` and writes nothing.
+   * view is the one a middleware named before the action dispatched, or, when none did, the
+   * declaration's default on a terminal and its piped view otherwise. A second call rejects with a `ResultError` and writes nothing.
    */
   private results(binding: ResultBinding, emission: Emission, value: unknown): Promise<void> {
     const { path, result } = binding;
@@ -1040,8 +1040,9 @@ export class Output {
     const selected = binding.view ?? result.default;
     const view = result.views.get(selected);
     if (!view) {
-      // The boundary proved a selected name is a view, but only the types tie the default to one.
-      // So an empty views record or a default no view matches fails here, as a broken view does.
+      // The boundary proved a selected name is a view, but only the types tie the default to one,
+      // And nothing ties the piped name to one. So an empty views record, or a default or a piped
+      // Name no view matches, fails here, as a broken view does.
       return this.renderFailed(new Error(`The view "${selected}" is not declared.`));
     }
     const { transform } = binding;

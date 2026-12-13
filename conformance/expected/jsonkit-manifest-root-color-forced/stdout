@@ -165,6 +165,7 @@
         "jsonl"
       ],
       "default": "records",
+      "piped": "records",
       "mediaTypes": {
         "records": null,
         "json": "application/json",

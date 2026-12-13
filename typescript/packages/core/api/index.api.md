@@ -168,6 +168,7 @@ export interface AttachedCommand {
     readonly result: ResultNode | null;
     views<const Replacements extends Readonly<Record<string, ResultView>>>(replacements: Replacements, options?: {
         default?: keyof Replacements & string;
+        piped?: string;
     }): AttachedCommand;
 }
 
@@ -1774,6 +1775,7 @@ export interface ResultNode {
     readonly default: string;
     readonly kind: 'value' | 'rows';
     readonly mediaTypes: Readonly<Record<string, string | null>>;
+    readonly piped: string;
     readonly views: readonly string[];
 }
 

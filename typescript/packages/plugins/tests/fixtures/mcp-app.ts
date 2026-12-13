@@ -339,6 +339,29 @@ function calls(env: Record<string, string | undefined> = {}) {
 }
 
 /**
+ * Two tools that name a piped view. `chosen` has a view under `application/json`, which the call
+ * still gets, and `unjsoned` has none, so its call renders the piped view.
+ */
+function piped() {
+  const opted = { extensions: [mcpCommand({})] };
+  const chosen = new Command('chosen', { description: 'Pipe text.', ...opted })
+    .result<{ key: string }>({
+      views: { text: { render: (value) => `${value.key}\n` }, wire: json() },
+    })
+    .views({}, { piped: 'text' })
+    .action(({ out }) => out.results({ key: 'a' }));
+  const unjsoned = new Command('unjsoned', { description: 'Pipe lines.', ...opted })
+    .result<{ key: string }>({
+      views: { lines: jsonl(), text: { render: (value) => `${value.key}\n` } },
+    })
+    .views({}, { piped: 'lines' })
+    .action(({ out }) => out.results({ key: 'a' }));
+  return new Application('piped', { plugins: [mcp()], version: '2.0.0' })
+    .command(chosen)
+    .command(unjsoned);
+}
+
+/**
  * One tool with a local and a global option the author excluded, both bound to a variable and
  * declaring a default, a group of two options that carry only an `mcpInput` description, and help
  * and the manifest installed, which still show the excluded options.
@@ -706,6 +729,7 @@ const scenarios = {
   listing,
   multiline,
   numericDefaults,
+  piped,
   progress,
   served,
   timeZone,

@@ -64,6 +64,7 @@ test('an author-declared json view is kept with its own map and its declared pos
     kind: 'value',
     // The author's own json() declares its media type under its own map.
     mediaTypes: { json: 'application/json', jsonl: 'application/jsonl', table: null },
+    piped: 'json',
     views: ['json', 'table', 'jsonl'],
   });
   // The default view is the author's json, so an omitted --format renders through its own map.
@@ -86,6 +87,7 @@ test('an author-declared ndjson key is not served by the alias, which names it d
     default: 'ndjson',
     kind: 'value',
     mediaTypes: { json: 'application/json', jsonl: 'application/jsonl', ndjson: null, table: null },
+    piped: 'ndjson',
     views: ['ndjson', 'table', 'json', 'jsonl'],
   });
   await expect(run('author-ndjson', ['count', '--format', 'ndjson'])).resolves.toEqual({

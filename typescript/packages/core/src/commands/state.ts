@@ -29,7 +29,7 @@ import type { BuildContext, CommandNodeHandle, AttachedChild } from './types.js'
  */
 export type ResultCall = { entries: readonly ViewEntry[] } & (
   | { kind: 'value' | 'rows' }
-  | { default: string | undefined; kind: 'views' }
+  | { default: string | undefined; kind: 'views'; piped: string | undefined }
 );
 
 /**

@@ -1,4 +1,4 @@
-import type { AttachedCommand, CommandAttachHook } from '@loomcli/core';
+import type { AttachedCommand, CommandAttachHook, ResultNode } from '@loomcli/core';
 
 import { providedViews } from './extension.js';
 import { fieldList, formatName } from './names.js';
@@ -52,6 +52,16 @@ function attachToGroup(command: AttachedCommand, short: FormatSettings['short'])
 }
 
 /**
+ * The `--format` line: the one default when a terminal and a pipe render the same view, and both
+ * views otherwise, so help, the references, the man page, completion, and the manifest agree.
+ */
+function formatDescription(result: ResultNode): string {
+  return result.piped === result.default
+    ? `Select the output format, ${result.default} by default.`
+    : `Select the output format, ${result.default} on a terminal and ${result.piped} otherwise.`;
+}
+
+/**
  * The hook that appends `json` and `jsonl`, `jsonl` as a row view under a rows result, to a
  * Command's result where its record lacks the key, then declares `--format` over the resulting
  * names, with `short` as its short spelling or none when it is undefined, and `--fields` when it
@@ -79,7 +89,7 @@ export function attachFormat(short: FormatSettings['short']): CommandAttachHook 
     // `--format` says how the run prints, not what the Command works on, so it is a control option.
     const formatted = reshaped.option('format', {
       control: true,
-      description: `Select the output format, ${result.default} by default.`,
+      description: formatDescription(result),
       ...(short === undefined ? {} : { short }),
       type: 'string',
       validate: formatName(names),

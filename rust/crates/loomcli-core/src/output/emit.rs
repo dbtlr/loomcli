@@ -190,7 +190,8 @@ pub(crate) type OwnedRender<R> =
 pub(crate) struct ResultBinding {
     pub(crate) declared: DeclaredResult,
     pub(crate) path: Vec<String>,
-    /// The view a middleware selected, or `None` for the declaration's default.
+    /// The view the run selected, else the default on a terminal and the piped view otherwise,
+    /// resolved at the dispatch boundary; `None` only where the boundary read none.
     pub(crate) selected: Option<String>,
     pub(crate) transform: Option<(Arc<str>, ResultTransform)>,
 }
@@ -2074,7 +2075,7 @@ impl Output {
     }
 
     /// The view an emission renders through: the one a middleware selected, else the declaration's
-    /// default. A second call writes nothing and rejects with `ResultError`; a selection no view
+    /// default on a terminal and its piped view otherwise. A second call writes nothing and rejects with `ResultError`; a selection no view
     /// answers fails as a broken view does.
     fn selected<'b>(
         &self,

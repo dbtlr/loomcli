@@ -73,7 +73,7 @@ A [Developer Diagnostic](declaration-faults.md#developer-diagnostics) ends its b
 
 ### @loomcli/core/failure-encoder-taken
 
-**Failure encoder taken.** A failed run writes its failure through the one encoder registered for its media type: the one its selected view declares, or on a Command that declares no result the one a middleware assigned. Two encoders for one media type leave core no way to choose between them.
+**Failure encoder taken.** A failed run writes its failure through the one encoder registered for its media type: the one the selected view declares, the declared default standing in for the piped view, or on a Command that declares no result the one a middleware assigned. Two encoders for one media type leave core no way to choose between them.
 
 ### @loomcli/core/foreign-graph
 

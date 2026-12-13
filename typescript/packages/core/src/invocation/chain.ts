@@ -215,9 +215,15 @@ class ViewSelection {
   #transform: ResultTransform | undefined;
   #reached = false;
   readonly #result: DeclaredResult | undefined;
+  readonly #terminal: boolean;
 
-  constructor(result: DeclaredResult | undefined, start: StartingView | undefined) {
+  constructor(
+    result: DeclaredResult | undefined,
+    start: StartingView | undefined,
+    terminal: boolean,
+  ) {
     this.#result = result;
+    this.#terminal = terminal;
     this.#assigned = start && {
       correction: invokeViewCorrection,
       name: start.name,
@@ -226,14 +232,20 @@ class ViewSelection {
   }
 
   /**
-   * What `view` reads: the assigned name, or the declaration's default until one is assigned, and
-   * `null` on a Command that declares no result, whatever was assigned there.
+   * What `view` reads: the assigned name, or the declaration's default on a terminal and its piped
+   * view otherwise until one is assigned, and `null` on a Command that declares no result,
+   * whatever was assigned there.
    */
   read(): string | null {
     if (!this.#result) {
       return null;
     }
-    return this.#assigned?.name ?? this.#result.default;
+    return this.#assigned?.name ?? this.#unselected(this.#result);
+  }
+
+  /** The view that renders when nothing selected one: only stdout's terminal fact decides. */
+  #unselected(result: DeclaredResult): string {
+    return this.#terminal ? result.default : result.piped;
   }
 
   /**
@@ -245,13 +257,13 @@ class ViewSelection {
     if (!result) {
       return this.#mediaType?.type;
     }
-    const name = this.read() ?? result.default;
+    const name = this.read() ?? this.#unselected(result);
     return result.mediaTypes.get(name) ?? undefined;
   }
 
   /**
-   * The selection a failure reads: the last assignment, else the starting view, else the default,
-   * the rule the boundary applies, read the same before and after dispatch. A name the boundary
+   * The selection a failure reads: the last assignment, else the starting view, else the declared
+   * default, whether or not stdout is a terminal, read the same before and after dispatch. A name the boundary
    * would reject selects nothing. On a Command with no result it is the assigned media type alone.
    */
   atFailure(): FailureSelection {
@@ -303,9 +315,9 @@ class ViewSelection {
   }
 
   /**
-   * The name the boundary dispatches through: `null` when nothing selected one and the
-   * declaration's default stands. A plugin or a caller that selected a view has the name checked
-   * here.
+   * The name the boundary dispatches through: the selected view, checked here, or on a Command
+   * that declares a result, the default on a terminal and the piped view otherwise. It is `null`
+   * on a Command that declares none.
    */
   resolve(path: readonly string[]): string | null {
     const name = this.#resolveView(path);
@@ -323,7 +335,7 @@ class ViewSelection {
   #resolveView(path: readonly string[]): string | null {
     const assigned = this.#assigned;
     if (assigned === undefined) {
-      return null;
+      return this.#result ? this.#unselected(this.#result) : null;
     }
     const { correction, name, subject } = assigned;
     if (!this.#result) {
@@ -623,7 +635,11 @@ async function runChain(
     invoked: false,
     stated: undefined,
   };
-  const selection = new ViewSelection(prepared.result, invocation.start);
+  const selection = new ViewSelection(
+    prepared.result,
+    invocation.start,
+    invocation.host.terminal.stdout.isTTY,
+  );
   invocation.select(() => selection.atFailure());
   /**
    * The dispatch boundary: the point the chain reaches when its last middleware continues. Core

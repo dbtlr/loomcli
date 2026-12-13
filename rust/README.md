@@ -164,6 +164,7 @@ $ wordlen count Ada --min 0 --format json
         "jsonl"
       ],
       "default": "table",
+      "piped": "table",
       "mediaTypes": {
         "table": null,
         "json": "application/json",

@@ -223,10 +223,10 @@ fn reports_the_declared_result_on_every_command_and_null_where_none_is_declared(
     assert_eq!(
         results,
         [
-            r#"{"default":"table","kind":"value","mediaTypes":{"table":null},"views":["table"]}"#,
+            r#"{"default":"table","kind":"value","mediaTypes":{"table":null},"piped":"table","views":["table"]}"#,
             // The names keep their record order; the later views() call appended one name and
             // moved the default to it.
-            r#"{"default":"wide","kind":"rows","mediaTypes":{"list":null,"table":null,"wide":null},"views":["list","table","wide"]}"#,
+            r#"{"default":"wide","kind":"rows","mediaTypes":{"list":null,"table":null,"wide":null},"piped":"wide","views":["list","table","wide"]}"#,
             "null",
         ]
     );

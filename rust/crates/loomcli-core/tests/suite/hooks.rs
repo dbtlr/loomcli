@@ -145,7 +145,7 @@ async fn a_hook_declares_an_option_the_action_reads_the_request_carries_and_insp
     assert_eq!(options, ["format"]);
     assert_eq!(
         serde_json::to_value(&count.result).unwrap(),
-        json!({ "default": "text", "kind": "value", "mediaTypes": { "text": null }, "views": ["text"] })
+        json!({ "default": "text", "kind": "value", "mediaTypes": { "text": null }, "piped": "text", "views": ["text"] })
     );
 }
 
@@ -375,12 +375,12 @@ async fn a_views_call_reshapes_the_result_the_same_hook_then_reads() {
     assert_eq!(ran.stdout, "json:{}\n");
     assert_eq!(
         serde_json::to_string(&noted(&notes)[0]).unwrap(),
-        r#"{"after":{"default":"json","kind":"value","mediaTypes":{"text":null,"json":null},"views":["text","json"]},"before":{"default":"text","kind":"value","mediaTypes":{"text":null},"views":["text"]}}"#
+        r#"{"after":{"default":"json","kind":"value","mediaTypes":{"text":null,"json":null},"piped":"json","views":["text","json"]},"before":{"default":"text","kind":"value","mediaTypes":{"text":null},"piped":"text","views":["text"]}}"#
     );
     let graph = application.inspect().unwrap();
     assert_eq!(
         serde_json::to_string(&graph.command(&["count"]).unwrap().result).unwrap(),
-        r#"{"default":"json","kind":"value","mediaTypes":{"text":null,"json":null},"views":["text","json"]}"#
+        r#"{"default":"json","kind":"value","mediaTypes":{"text":null,"json":null},"piped":"json","views":["text","json"]}"#
     );
 }
 

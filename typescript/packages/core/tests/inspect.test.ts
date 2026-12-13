@@ -433,7 +433,16 @@ test('reports the declared result on every Command, and null where none is decla
     ]),
   );
   expect(children).toEqual([
-    ['count', { default: 'table', kind: 'value', mediaTypes: { table: null }, views: ['table'] }],
+    [
+      'count',
+      {
+        default: 'table',
+        kind: 'value',
+        mediaTypes: { table: null },
+        piped: 'table',
+        views: ['table'],
+      },
+    ],
     // The names keep their record order.
     // The later views() call appended one name and moved the default to it.
     [
@@ -442,6 +451,7 @@ test('reports the declared result on every Command, and null where none is decla
         default: 'wide',
         kind: 'rows',
         mediaTypes: { list: null, table: null, wide: null },
+        piped: 'wide',
         views: ['list', 'table', 'wide'],
       },
     ],

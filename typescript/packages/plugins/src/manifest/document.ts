@@ -432,6 +432,7 @@ function commandEntry(node: CommandNode): ManifestCommand {
             kind: node.result.kind,
             views: node.result.views,
             default: node.result.default,
+            piped: node.result.piped,
             mediaTypes: node.result.mediaTypes,
           },
     failures: failuresOf(node),

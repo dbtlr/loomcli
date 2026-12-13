@@ -555,11 +555,25 @@ export class CommandBuilder<
   /**
    * Views after the fact. It merges by key, so an existing name is replaced in place and a new one
    * is appended, and `default` names the key core renders when nothing selects another, one of the
-   * keys this call supplies.
+   * keys this call supplies. `piped` names the view core renders instead when stdout is not a
+   * terminal, which a later call may name or leave to follow the default.
+   *
+   * @example
+   * ```ts
+   * import { Command } from '@loomcli/core';
+   * import { records } from '@loomcli/plugins/records';
+   *
+   * // Records for a person at a terminal, and for a script that reads the pipe, the json view the
+   * // formatter appends.
+   * export const triage = new Command('triage')
+   *   .rows<{ id: string }>({ views: { records: records({ identifier: 'id' }) } })
+   *   .views({}, { piped: 'json' })
+   *   .action(({ out }) => out.results([{ id: 'a' }]));
+   * ```
    */
   views<const Replacements extends ResultViewsOf<Result>>(
     replacements: Replacements,
-    options?: { default?: keyof Replacements & string },
+    options?: { default?: keyof Replacements & string; piped?: string },
   ): Command<Args, Options, Globals, State, Result, Stdin, Provided, CommandName, Paths> {
     return this.#derive(declareResultViews(this.#state, replacements, options));
   }

@@ -273,6 +273,7 @@ impl AttachedCommand {
             kind: ResultCallKind::Views,
             entries,
             default: replacements.default,
+            piped: replacements.piped,
         });
         self.inner.result = result_node(&self.inner.command);
         Ok(self)
@@ -308,12 +309,13 @@ impl AttachedCommand {
 }
 
 /// The result views a hook adds to any Command's result, with their data type erased, and the
-/// default: the hook's form of [`ResultViews`](crate::ResultViews).
+/// default and piped view: the hook's form of [`ResultViews`](crate::ResultViews).
 #[derive(Clone, Default)]
 #[must_use]
 pub struct AttachedViews {
     pub(crate) views: Vec<(String, ResultView)>,
     pub(crate) default: Option<String>,
+    pub(crate) piped: Option<String>,
 }
 
 impl AttachedViews {
@@ -338,6 +340,15 @@ impl AttachedViews {
     pub fn default_view(self, name: &str) -> Self {
         Self {
             default: Some(name.to_owned()),
+            ..self
+        }
+    }
+
+    /// Names the piped view, which core renders when nothing selects another view and stdout is
+    /// not a terminal, as [`ResultViews::piped_view`](crate::ResultViews::piped_view) does.
+    pub fn piped_view(self, name: &str) -> Self {
+        Self {
+            piped: Some(name.to_owned()),
             ..self
         }
     }

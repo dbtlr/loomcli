@@ -135,7 +135,7 @@ pub enum ResultKindName {
     Rows,
 }
 
-/// A declared result. Keys: `default`, `kind`, `mediaTypes`, `views`.
+/// A declared result. Keys: `default`, `kind`, `mediaTypes`, `piped`, `views`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
@@ -146,6 +146,9 @@ pub struct ResultNode {
     pub kind: ResultKindName,
     /// Each view's media type by view name, `null` where a view declares none.
     pub media_types: serde_json::Map<String, serde_json::Value>,
+    /// The name of the view core renders when nothing selects another and stdout is not a
+    /// terminal, equal to `default` when the declaration names none.
+    pub piped: String,
     /// The view names, in declaration order.
     pub views: Vec<String>,
 }

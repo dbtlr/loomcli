@@ -216,7 +216,7 @@ async fn a_sequence_that_stops_early_leaves_its_rows_and_the_incomplete_line() {
     assert_eq!(
         run_in(
             &folder("boom"),
-            &["paths"],
+            &["paths", "-o", "list"],
             r#"{"a":1,"boom":{"b":2},"c":3}"#
         )
         .await,

@@ -457,10 +457,14 @@ async fn a_result_reads_kind_views_default_and_media_types_each_encoding_from_th
             "kind": "value",
             "views": ["json", "wire", "jsonl"],
             "default": "json",
+            "piped": "json",
             "mediaTypes": { "json": null, "wire": "application/json", "jsonl": "application/jsonl" },
         })
     );
-    assert_eq!(keys(result), ["kind", "views", "default", "mediaTypes"]);
+    assert_eq!(
+        keys(result),
+        ["kind", "views", "default", "piped", "mediaTypes"]
+    );
 }
 
 fn multiline() -> App {

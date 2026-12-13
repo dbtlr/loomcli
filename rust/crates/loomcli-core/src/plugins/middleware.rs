@@ -270,7 +270,7 @@ impl<O> MiddlewareContext<O> {
         if selection.unit_context {
             return selection.assigned_media_type();
         }
-        selection.at_failure().media_type
+        selection.read_media_type()
     }
 
     /// Sets the media type on a run with no result. The last assignment before dispatch wins.
@@ -360,11 +360,14 @@ pub(crate) struct ViewSelection {
     reached: bool,
     result: Option<DeclaredResult>,
     unit_context: bool,
+    /// Whether stdout is a terminal, the one fact that picks between the default and the piped
+    /// view when nothing selected one.
+    terminal: bool,
 }
 
 impl ViewSelection {
     /// The selection of a run routed to a Command with this result.
-    pub(crate) fn new(result: Option<DeclaredResult>) -> Self {
+    pub(crate) fn new(result: Option<DeclaredResult>, terminal: bool) -> Self {
         Self {
             assigned: None,
             media_type: None,
@@ -372,6 +375,7 @@ impl ViewSelection {
             reached: false,
             result,
             unit_context: false,
+            terminal,
         }
     }
 
@@ -379,32 +383,60 @@ impl ViewSelection {
     pub(crate) fn for_unit_context(result: Option<DeclaredResult>) -> Self {
         Self {
             unit_context: true,
-            ..Self::new(result)
+            ..Self::new(result, false)
         }
     }
 
     /// The selection of an invocation by name, which starts from the view its caller selected: an
     /// assignment made before any middleware's, so a later one wins.
-    pub(crate) fn starting(result: Option<DeclaredResult>, start: Option<String>) -> Self {
+    pub(crate) fn starting(
+        result: Option<DeclaredResult>,
+        start: Option<String>,
+        terminal: bool,
+    ) -> Self {
         Self {
             assigned: start.map(|name| Assignment {
                 name,
                 subject: "invoke()".to_owned(),
                 correction: rules::INVOKE_VIEW_CORRECTION,
             }),
-            ..Self::new(result)
+            ..Self::new(result, terminal)
         }
     }
 
-    /// What `view()` reads: the assigned name, or the declaration's default until one is
-    /// assigned, and `None` on a Command that declares no result, whatever was assigned there.
+    /// The view that renders when nothing selected one: the default on a terminal and the piped
+    /// view otherwise. Only stdout's terminal fact decides.
+    fn unselected<'a>(&self, result: &'a DeclaredResult) -> &'a String {
+        if self.terminal {
+            &result.default
+        } else {
+            &result.piped
+        }
+    }
+
+    /// What `view()` reads: the assigned name, or the declaration's default on a terminal and its
+    /// piped view otherwise until one is assigned, and `None` on a Command that declares no
+    /// result, whatever was assigned there.
     fn read(&self) -> Option<String> {
         let result = self.result.as_ref()?;
-        Some(
-            self.assigned
-                .as_ref()
-                .map_or_else(|| result.default.clone(), |assigned| assigned.name.clone()),
-        )
+        Some(self.assigned.as_ref().map_or_else(
+            || self.unselected(result).clone(),
+            |assigned| assigned.name.clone(),
+        ))
+    }
+
+    /// What `media_type()` reads: the media type of the view `view()` reads on a Command that
+    /// declares a result, whatever was assigned, and the last assignment on one that declares none.
+    fn read_media_type(&self) -> Option<String> {
+        let Some(result) = &self.result else {
+            return self.assigned_media_type();
+        };
+        let name = self.read()?;
+        result
+            .views
+            .iter()
+            .find(|entry| entry.key == name)
+            .and_then(|entry| entry.media_type.clone())
     }
 
     pub(crate) fn assigned_media_type(&self) -> Option<String> {
@@ -419,8 +451,9 @@ impl ViewSelection {
             .map(|(_, transform)| transform.clone())
     }
 
-    /// The selection a failure reads: the last assignment, else the default, the rule the boundary
-    /// applies, read the same before and after dispatch. A name the boundary would reject selects
+    /// The selection a failure reads: the last assignment, else the declared default, whether or
+    /// not stdout is a terminal, the rule the boundary applies, read the same before and after
+    /// dispatch. A name the boundary would reject selects
     /// nothing.
     pub(crate) fn at_failure(&self) -> FailureSelection {
         let Some(result) = &self.result else {
@@ -458,8 +491,9 @@ impl ViewSelection {
         self.reached = true;
     }
 
-    /// The name the boundary dispatches through: `None` when nothing selected one and the
-    /// declaration's default stands. A selected name is checked here.
+    /// The name the boundary dispatches through: the selected view, checked here, or on a Command
+    /// that declares a result, the default on a terminal and the piped view otherwise. `None` on a
+    /// Command that declares no result.
     pub(crate) fn resolve(&self, path: &[String]) -> Result<Option<String>, Error> {
         let view = self.resolve_view(path)?;
         if self.result.is_some()
@@ -477,7 +511,10 @@ impl ViewSelection {
 
     fn resolve_view(&self, path: &[String]) -> Result<Option<String>, Error> {
         let Some(assigned) = &self.assigned else {
-            return Ok(None);
+            return Ok(self
+                .result
+                .as_ref()
+                .map(|result| self.unselected(result).clone()));
         };
         let Some(result) = &self.result else {
             return Err(selection_fault(

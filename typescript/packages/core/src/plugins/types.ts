@@ -52,11 +52,12 @@ export interface AttachedCommand {
   /**
    * Reshapes the views of the Command's result: a view under a name the result already holds
    * replaces it in place, and a new name is appended. It returns a new value whose `result` lists
-   * them, and `options.default` names the default view.
+   * them, `options.default` names the default view, and `options.piped` names the view core renders
+   * off a terminal.
    */
   views<const Replacements extends Readonly<Record<string, ResultView>>>(
     replacements: Replacements,
-    options?: { default?: keyof Replacements & string },
+    options?: { default?: keyof Replacements & string; piped?: string },
   ): AttachedCommand;
   /**
    * Adds command-targeted extension values and returns a new value whose `extensions` carry them.
