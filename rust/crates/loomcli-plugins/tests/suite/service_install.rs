@@ -694,3 +694,39 @@ async fn launchd_allows_the_first_launch_after_bootstrap_only() {
         )
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn uninstall_names_a_record_folder_it_cannot_list_before_it_stops_or_disables_the_unit() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let box_ = sandbox();
+    let scenario = Scenario::default();
+    let installed = run(&box_, &["service", "install"], &scenario).await;
+    assert_eq!(installed.status, 0, "{}", installed.stderr);
+    box_.clear_calls();
+    let record = box_.linux_record();
+    let folder = record.parent().unwrap().to_owned();
+    let unit = fs::read_to_string(box_.unit_path("linux")).unwrap();
+    let held = fs::read_to_string(&record).unwrap();
+    // The record reads by name, and the folder that holds it cannot be listed.
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o300)).unwrap();
+
+    let result = run(&box_, &["service", "uninstall"], &scenario).await;
+
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        result,
+        ran(
+            1,
+            "",
+            &format!(
+                "Cannot read {} because you do not have permission to reach or read it. Make it readable, then run the command again.\n",
+                folder.display()
+            )
+        )
+    );
+    assert_eq!(box_.calls(), Vec::<String>::new());
+    assert_eq!(fs::read_to_string(box_.unit_path("linux")).unwrap(), unit);
+    assert_eq!(fs::read_to_string(record).unwrap(), held);
+}

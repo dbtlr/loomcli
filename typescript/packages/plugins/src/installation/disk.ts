@@ -251,23 +251,52 @@ function isStagingFile(entry: string, name: string): boolean {
 }
 
 /**
+ * The staging files a run left beside `path`, and nothing else in its directory, or none when the
+ * directory is gone. A directory the run's user may not list fails the read, naming the directory.
+ */
+function stagingFiles(path: string): string[] {
+  const directory = dirname(path);
+  const name = basename(path);
+  return entriesOf(directory)
+    .filter((entry) => isStagingFile(entry, name))
+    .map((entry) => join(directory, entry));
+}
+
+/**
  * Removes every staging file a run left beside `path`, and nothing else in its directory, and
  * answers the paths it removed. A removal its folder refuses fails naming `path`, the file the
  * folder holds.
  */
 function removeStagingFiles(path: string): string[] {
-  const directory = dirname(path);
   const removed: string[] = [];
-  for (const entry of entriesOf(directory)) {
-    if (isStagingFile(entry, basename(path))) {
-      const staging = join(directory, entry);
-      writing(path, () => {
-        rmSync(staging, { force: true });
-      });
-      removed.push(staging);
-    }
+  for (const staging of stagingFiles(path)) {
+    writing(path, () => {
+      rmSync(staging, { force: true });
+    });
+    removed.push(staging);
   }
   return removed;
+}
+
+/**
+ * Checks, removing nothing, that `removeStagingFiles(path)` can do its work: it lists the
+ * directory, and when a staging file of `path` is there, checks that the run's user may write and
+ * search the directory, failing naming `path` as the removal does. A directory another run took
+ * away since the listing leaves nothing to remove.
+ */
+function checkStagingFiles(path: string): void {
+  const [leftover] = stagingFiles(path);
+  if (leftover !== undefined) {
+    mayRemoveIn(path);
+  }
+}
+
+/**
+ * Checks that the run's user may take the entry at `path` out of its folder, by removing or
+ * renaming it: write and search the folder. A folder that is gone holds nothing to take.
+ */
+function mayRemoveIn(path: string): void {
+  accessible(path, dirname(path), constants.W_OK | constants.X_OK);
 }
 
 /**
@@ -476,6 +505,7 @@ function folderLeftovers(path: string): string[] {
 export type { Observed, ReplaceOptions };
 export {
   checkEmptiable,
+  checkStagingFiles,
   checkWritable,
   createDirectory,
   createNew,
@@ -486,6 +516,7 @@ export {
   hasDanglingLink,
   isMarkedEntry,
   lstatIfPresent,
+  mayRemoveIn,
   missingParents,
   observe,
   permissionBits,

@@ -12,6 +12,7 @@ import { recordDirectory } from '../application-folders.js';
 import { realPath } from '../installation/disk.js';
 import {
   adoptDirectories,
+  checkAdoption,
   checkUninstall,
   readRecorded,
   recordedDirectories,
@@ -75,13 +76,6 @@ function uninstallRequestOf(record: string, { recorded, released }: Planned) {
   };
 }
 
-/** The module's reads and checks of every shell an uninstall removes, before it removes any. */
-function checkShells(record: string, planned: readonly Planned[]): void {
-  for (const entry of planned) {
-    checkUninstall(uninstallRequestOf(record, entry));
-  }
-}
-
 /** Removes one shell's recorded script and lines through the module, then states each. */
 async function removeShell(run: ChildRun, record: string, planned: Planned): Promise<void> {
   const { recorded, released } = planned;
@@ -141,37 +135,92 @@ function sitsUnder(script: string, folder: string): boolean {
   return scriptFolder === realFolder || scriptFolder.startsWith(`${realFolder}${sep}`);
 }
 
+/** The directories one other shell's plugin's file receives in a handover. */
+interface Handover {
+  readonly plugin: string;
+  readonly directories: readonly string[];
+}
+
 /**
- * Hands each folder a shell's plugin's file records it created to the plugin's file of another
- * installed shell whose script sits under it, before the shell's file is deleted. That folder
- * still holds the other shell's script, or its folders, after this uninstall, and the other
- * shell's uninstall removes it once it is empty. Every other shell's plugin's file is read before
- * any is written, so a path one of them cannot reach fails the run with no plugin's file changed.
+ * Plans the handover of each folder a shell's plugin's file records it created to the plugin's
+ * file of another installed shell whose script sits under it, and changes nothing. Every other
+ * shell's plugin's file is read, and each one that receives a folder is checked, so a path one of
+ * them cannot reach, or a leftover one of them cannot remove, fails the run with no plugin's file
+ * changed.
  */
-function handOverFolders(log: Log, record: string, shell: Shell): void {
+function planHandovers(record: string, shell: Shell): readonly Handover[] {
   const remaining = new Set(recordedDirectories({ plugin: recordName(shell), record }));
   const heirs = shells
     .filter((other) => other !== shell)
     .map((heir) => ({ heir, scripts: scriptsOf(record, heir) }));
+  const handovers: Handover[] = [];
   for (const { heir, scripts } of heirs) {
     const held = [...remaining].filter((folder) =>
       scripts.some((script) => sitsUnder(script, folder)),
     );
-    if (
-      held.length > none &&
-      adoptDirectories({ directories: held, log, plugin: recordName(heir), record })
-    ) {
+    if (held.length > none && checkAdoption({ plugin: recordName(heir), record })) {
+      handovers.push({ directories: held, plugin: recordName(heir) });
       for (const folder of held) {
         remaining.delete(folder);
       }
     }
   }
+  return handovers;
+}
+
+/**
+ * Hands each folder a shell's plugin's file records it created to the plugin's file of another
+ * installed shell whose script sits under it, before the shell's file is deleted. That folder
+ * still holds the other shell's script, or its folders, after this uninstall, and the other
+ * shell's uninstall removes it once it is empty. Every handover is planned and checked before any
+ * plugin's file is written.
+ */
+function handOverFolders(log: Log, record: string, shell: Shell): void {
+  for (const handover of planHandovers(record, shell)) {
+    adoptDirectories({ ...handover, log, record });
+  }
+}
+
+/**
+ * Resolves, before any shell is removed, each path a later shell's handover will resolve once the
+ * shells before it are gone: each folder a selected shell's plugin's file records, against the
+ * scripts of the shells removed after it. A folder a shell receives during the run is resolved
+ * here from the plugin's file that first hands it over. A path that cannot be resolved fails the
+ * run with every shell in place.
+ */
+function checkHandoverPaths(record: string, [donor, ...later]: readonly Planned[]): void {
+  if (donor === undefined) {
+    return;
+  }
+  const scripts = later.flatMap((entry) => entry.recorded.files);
+  const folders =
+    scripts.length > none
+      ? recordedDirectories({ plugin: recordName(donor.recorded.shell), record })
+      : [];
+  for (const folder of folders) {
+    for (const script of scripts) {
+      sitsUnder(script.path, folder);
+    }
+  }
+  checkHandoverPaths(record, later);
+}
+
+/**
+ * The module's reads and checks of every shell an uninstall removes, and the paths of each later
+ * handover resolved, before it removes any.
+ */
+function checkShells(record: string, planned: readonly Planned[]): void {
+  for (const entry of planned) {
+    checkUninstall(uninstallRequestOf(record, entry));
+  }
+  checkHandoverPaths(record, planned);
 }
 
 /**
  * `uninstall`: the platform, then the record's directory and each selected shell's plugin's file
- * read, and the module's reads and checks of each shell's removals made, before any is changed,
- * then each shell whose plugin's file exists removed and stated, its
+ * read, the module's reads and checks of each shell's removals made, and the paths of each later
+ * handover resolved, before any is changed, then each shell whose plugin's file exists removed and
+ * stated, its
  * shared folders handed first to a shell that outlives it. With nothing recorded, it states there
  * was nothing to remove.
  */

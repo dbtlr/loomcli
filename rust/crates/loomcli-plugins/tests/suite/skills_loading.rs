@@ -1,17 +1,21 @@
-//! Ports the `loading` and `the Commands` cases of `skills.test.ts` and the home-folder case of
-//! `host-facts.test.ts`: which Commands call a loader, in what order, the pinned faults of a
-//! loader's files, a loader that fails, the declared Commands, and the install under `host.home`.
+//! Ports the `loading` and `the Commands` cases of `skills.test.ts`, its uninstall over a stopped
+//! install's leftover, and the home-folder case of `host-facts.test.ts`: which Commands call a
+//! loader, in what order, the pinned faults of a loader's files, a loader that fails, the declared
+//! Commands, the install under `host.home`, and the leftover an uninstall cannot remove.
 
 use crate::skills_support;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 
 use crate::skills_support::{
-    Entry, Scenario, application, application_with, entry, file, loaded, run, sandbox, throwing,
+    AGENTS, CLAUDE, Entry, Scenario, application, application_with, entry, file, folder_of, loaded,
+    pinned, record_path, run, sandbox, throwing, write_state,
 };
 use loomcli_core::{Application, Build, ProcessHandle, ReleaseFacts, RunOptions};
 use loomcli_plugins::skills::{Skill, SkillFile, skills};
 use loomcli_testing::{MockFields, mock_process};
+use serde_json::json;
 
 #[tokio::test]
 async fn calls_no_loader_for_a_run_of_any_command_outside_skills() {
@@ -229,4 +233,58 @@ async fn installs_under_host_home_not_under_home_in_the_environment() {
     )));
     assert!(!elsewhere.join(".agents").exists());
     assert!(box_.home.join(".agents/skills/notes").exists());
+}
+
+/// Ports `names a stopped install's leftover it cannot take out of a skills folder and removes no
+/// target` (`skills.test.ts`): a process killed after the swap left each target's record pending
+/// and a stale copy retired beside its folder, and the Agents skills folder cannot be written.
+#[tokio::test]
+async fn uninstall_names_a_stopped_installs_leftover_it_cannot_take_out_of_a_skills_folder_and_removes_no_target()
+ {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let box_ = sandbox();
+    let scenario = Scenario::default();
+    let installed = run(&box_, &["skills", "install"], &scenario).await;
+    assert_eq!(installed.status, 0, "{}", installed.stderr);
+    for target in [CLAUDE, AGENTS] {
+        let leftover = folder_of(&box_, target, "notes")
+            .with_file_name(".notes.0123456789abcdef.loom-retired");
+        fs::create_dir(&leftover).unwrap();
+        fs::write(leftover.join("SKILL.md"), "stale\n").unwrap();
+        let path = record_path(&box_, target);
+        let mut record: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let folders: Vec<_> = record["folders"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|folder| {
+                json!({
+                    "intended": folder["files"],
+                    "path": folder["path"],
+                    "prior": [{ "digest": format!("sha256:{}", "0".repeat(64)), "path": "SKILL.md" }],
+                })
+            })
+            .collect();
+        record["folders"] = json!(folders);
+        record["state"] = json!("pending");
+        fs::write(&path, format!("{record}\n")).unwrap();
+    }
+    let skills = box_.home.join(".agents/skills");
+    fs::set_permissions(&skills, fs::Permissions::from_mode(0o555)).unwrap();
+    let before = write_state(&box_);
+
+    let result = run(&box_, &["skills", "uninstall"], &scenario).await;
+
+    fs::set_permissions(&skills, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(result.status, 1);
+    assert_eq!(
+        pinned(&box_, &result.stderr),
+        [
+            "Cannot write HOME/.agents/skills/.notes.0123456789abcdef.loom-retired because you do not have permission to write or search there. Make the location writable and searchable, then run the command again."
+        ]
+    );
+    assert_eq!(write_state(&box_), before);
 }

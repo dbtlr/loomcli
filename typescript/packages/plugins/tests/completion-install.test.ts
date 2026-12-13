@@ -135,6 +135,13 @@ const scripts = {
 
 const marker = '# added by jsonkit completion install';
 
+/** A run as root may write any folder, so a case about a folder the run may not write is skipped. */
+const isRoot = process.getuid?.() === 0;
+
+/** The rest of the sentence that names a path whose folder the run may not write or search. */
+const unwritable =
+  'because you do not have permission to write or search there. Make the location writable and searchable, then run the command again.';
+
 function bashLine(script: string): string {
   return `if [ -n "\${BASH_VERSION-}" ] && [ -f '${script}' ]; then . '${script}'; fi ${marker}`;
 }
@@ -1410,6 +1417,126 @@ describe('uninstall', () => {
     ]);
     expect({ ...tree(box.home), ...tree(box.data), ...tree(box.state) }).toEqual(before);
   });
+
+  it.skipIf(isRoot)(
+    'with no shell removes none when a pending shell’s leftover staging file cannot be removed',
+    async () => {
+      const box = sandbox();
+      const zdotdir = join(box.home, 'zdot');
+      mkdirSync(zdotdir);
+      const env = { ZDOTDIR: zdotdir };
+      // Zsh comes first and records the folders both scripts share, so Bash hands none over.
+      const zsh = await run(box, ['completion', 'install', 'zsh'], { env });
+      const bash = await run(box, ['completion', 'install', 'bash']);
+      expect([zsh.status, bash.status]).toEqual([0, 0]);
+      // A Zsh reinstall stopped before it renamed its staging file over .zshrc.
+      const { files, lines: held } = recorded(box, 'zsh');
+      editRecord(box, 'zsh', (file) => {
+        file.state = 'pending';
+        file.files = files.map(({ digest, path }) => ({ intended: digest, path, prior: digest }));
+        file.lines = held.map(({ line, path }) => ({
+          intended: `${line} # moved`,
+          path,
+          prior: line,
+        }));
+      });
+      writeFileSync(join(zdotdir, '..zshrc.0123456789abcdef.loom-staging'), '');
+      chmodSync(zdotdir, 0o555);
+      const before = { ...tree(box.home), ...tree(box.data), ...tree(box.state) };
+      const result = await run(box, ['completion', 'uninstall'], { env });
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe('');
+      expect(lines(result.stderr)).toEqual([
+        `Cannot write ${realpathSync(join(zdotdir, '.zshrc'))} ${unwritable}`,
+      ]);
+      expect({ ...tree(box.home), ...tree(box.data), ...tree(box.state) }).toEqual(before);
+    },
+  );
+
+  it.skipIf(isRoot)(
+    'of one shell checks every shell that receives a folder before it writes any plugin’s file',
+    async () => {
+      const box = sandbox();
+      const outer = join(box.data, 'jsonkit');
+      const inner = join(outer, 'completion');
+      const bash = await run(box, ['completion', 'install', 'bash']);
+      // Zsh's script sits under Bash's outer folder alone, and Fish's under its inner one.
+      const zsh = await run(box, ['completion', 'install', 'zsh'], {
+        env: { XDG_DATA_HOME: outer },
+      });
+      const fish = await run(box, ['completion', 'install', 'fish'], {
+        env: { XDG_CONFIG_HOME: inner },
+      });
+      expect([bash.status, zsh.status, fish.status]).toEqual([0, 0, 0]);
+      // A Fish reinstall stopped before it renamed its staging file into the configuration folder.
+      const moved = scripts.fish(box);
+      const { files } = recorded(box, 'fish');
+      mkdirSync(dirname(moved), { recursive: true });
+      writeFileSync(join(dirname(moved), '.jsonkit.fish.0123456789abcdef.loom-staging'), '');
+      editRecord(box, 'fish', (file) => {
+        file.state = 'pending';
+        file.files = [
+          ...files.map(({ digest, path }) => ({ intended: null, path, prior: digest })),
+          ...files.map(({ digest }) => ({ intended: digest, path: moved, prior: null })),
+        ];
+      });
+      chmodSync(dirname(moved), 0o555);
+      const trees = () => ({
+        ...tree(box.home),
+        ...tree(box.data),
+        ...tree(box.state),
+        ...tree(box.config),
+      });
+      const before = trees();
+      const result = await run(box, ['completion', 'uninstall', 'bash']);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe('');
+      expect(lines(result.stderr)).toEqual([`Cannot write ${moved} ${unwritable}`]);
+      expect(trees()).toEqual(before);
+    },
+  );
+
+  it.skipIf(isRoot)(
+    'with no shell resolves every folder a later shell hands over before it removes any shell',
+    async () => {
+      const box = sandbox();
+      const older = join(box.root, 'older-data');
+      const newer = join(box.root, 'newer-data');
+      const installs = [await run(box, ['completion', 'install', 'bash'])];
+      for (const data of [older, newer]) {
+        mkdirSync(data);
+        installs.push(
+          await run(box, ['completion', 'install', 'zsh'], { env: { XDG_DATA_HOME: data } }),
+        );
+      }
+      installs.push(await run(box, ['completion', 'install', 'fish']));
+      expect(installs.map(({ status }) => status)).toEqual([0, 0, 0, 0]);
+      // The folder Zsh's first install created is now a link through a folder nobody may search.
+      const folder = join(older, 'jsonkit', 'completion', 'zsh');
+      expect(recorded(box, 'zsh').directories).toContain(folder);
+      const blocked = join(box.root, 'blocked');
+      mkdirSync(join(blocked, 'completions'), { recursive: true });
+      rmSync(folder, { recursive: true });
+      symlinkSync(join(blocked, 'completions'), folder);
+      chmodSync(blocked, 0o600);
+      const trees = () => ({
+        ...tree(box.home),
+        ...tree(box.data),
+        ...tree(box.state),
+        ...tree(box.config),
+        ...tree(older),
+        ...tree(newer),
+      });
+      const before = trees();
+      const result = await run(box, ['completion', 'uninstall']);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe('');
+      expect(lines(result.stderr)).toEqual([
+        `Cannot read ${folder} because you do not have permission to reach or read it. Make it readable, then run the command again.`,
+      ]);
+      expect(trees()).toEqual(before);
+    },
+  );
 });
 
 /** A fixture `pwsh`: a shell script that records how it ran and answers the given text. */

@@ -1035,6 +1035,34 @@ describe('children', () => {
     expect(existsSync(linuxRecord(box))).toBe(false);
   });
 
+  it.skipIf(uid === 0)(
+    'uninstall names a record folder it cannot list before it stops or disables the unit',
+    async () => {
+      const box = sandbox();
+      const installed = await run(box, ['install']);
+      expect(installed.status).toBe(0);
+      clearCalls(box);
+      const folder = dirname(linuxRecord(box));
+      const unit = readFileSync(systemdPath(box), 'utf8');
+      const record = readFileSync(linuxRecord(box), 'utf8');
+      // The record reads by name, and the folder that holds it cannot be listed.
+      chmodSync(folder, 0o300);
+      try {
+        const result = await run(box, ['uninstall']);
+        expect(result.status).toBe(1);
+        expect(result.stdout).toBe('');
+        expect(lines(result.stderr)).toEqual([
+          `Cannot read ${folder} because you do not have permission to reach or read it. Make it readable, then run the command again.`,
+        ]);
+        expect(calls(box)).toEqual([]);
+      } finally {
+        chmodSync(folder, 0o755);
+      }
+      expect(readFileSync(systemdPath(box), 'utf8')).toBe(unit);
+      expect(readFileSync(linuxRecord(box), 'utf8')).toBe(record);
+    },
+  );
+
   it('uninstall on launchd unloads the agent and removes the plist', async () => {
     const box = sandbox();
     const fixtureResult14 = await run(box, ['install'], {
