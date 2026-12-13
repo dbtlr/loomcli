@@ -5,7 +5,7 @@ description: Every crate of the Rust workspace forbids unsafe code, except one p
 status: accepted
 binds: rust
 created: 2026-12-02
-modified: 2026-12-02
+modified: 2026-12-13
 ---
 
 # ADR-0008 - unsafe is forbidden outside one audited module of core
@@ -62,3 +62,4 @@ Accepted on 2026-12-02 with the change that adds the module, `crates/loomcli-cor
 
 - 2026-12-02: Proposed.
 - 2026-12-02: Accepted with the module.
+- 2026-12-13: [ADR-0227](../../../docs/decisions/0227-an-attached-child-program-can-lead-a-process-group-name-its-ending-signal-and-take-piped-stdin.md), proposed, gives the first function, `lead_new_session`, a second caller: an attached child started with `SpawnOptions::process_group()`. No function enters the module, and its soundness comment is unchanged. The group is signalled through `rustix::process::kill_process_group`, a safe function. It binds when that record is accepted.

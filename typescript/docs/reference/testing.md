@@ -113,15 +113,21 @@ interface ProgramCall {
   readonly args: readonly string[];
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
-  readonly input: string; // what the spawn wrote to the child's stdin, or the mock's stdin under stdin: 'inherit', decoded as UTF-8
+  readonly input: string; // what the spawn wrote to the child's stdin, or the mock's stdin under stdin: 'inherit', decoded as UTF-8; empty under stdin: 'pipe'
+  readonly stdin: Readable; // the bytes the child reads, each piped write as it is written, then the end
+  readonly stdout: Writable; // output the script writes before it answers, delivered as it is written
+  readonly stderr: Writable;
   readonly detached: boolean;
-  readonly signal: AbortSignal; // aborts when the child is ended, by the spawn's signal or a kill of an ending signal
+  readonly processGroup: boolean; // true when the spawn named processGroup: true
+  readonly signal: AbortSignal; // aborts when the child is ended, by the spawn's signal or a kill of an ending signal, with the signal's name as its reason
 }
-interface ProgramAnswer {
-  readonly code?: number; // 0 when omitted
+type ProgramAnswer = {
   readonly stdout?: string | Uint8Array; // empty when omitted
   readonly stderr?: string | Uint8Array; // empty when omitted
-}
+} & (
+  | { readonly code?: number; readonly signal?: undefined } // 0 when omitted
+  | { readonly signal: 'SIGHUP' | 'SIGINT' | 'SIGKILL' | 'SIGQUIT' | 'SIGTERM'; readonly code?: undefined } // ended by the signal: code is 128 plus its number
+);
 type Program = (call: ProgramCall) => ProgramAnswer | Promise<ProgramAnswer>;
 interface MockFacts extends Omit<ProcessFields, 'stdin' | 'stdout' | 'stderr' | 'terminal'> {
   readonly programs?: Readonly<Record<string, Program>>; // each child program by its command; none when omitted
@@ -162,6 +168,8 @@ function mockProcess(fields?: MockFields): MockProcess;
 ```
 
 ```ts sketch
+import { createInterface } from 'node:readline';
+
 import { mockProcess } from '@loomcli/testing';
 import { expect, test } from 'vitest';
 
@@ -198,6 +206,23 @@ test('revision prints the commit git reports, with no git run', async () => {
   await application.run({ process: mock });
   expect(calls).toEqual([['rev-parse', 'HEAD']]);
   expect(mock.stdout.text).toBe('3f2a9c1\n');
+});
+
+test('sum writes each question once the answer before it is read', async () => {
+  const mock = mockProcess({
+    argv: ['sum'],
+    programs: {
+      bc: async ({ stdin, stdout }) => {
+        for await (const line of createInterface({ input: stdin })) {
+          const [left = 0, right = 0] = line.split(' + ').map(Number);
+          stdout.write(`${left + right}\n`);
+        }
+        return {};
+      },
+    },
+  });
+  await application.run({ process: mock });
+  expect(mock.stdout.text).toBe('2\n5\n');
 });
 ```
 
@@ -240,10 +265,12 @@ test('revision prints the commit git reports, with no git run', async () => {
 - **The background query.** A keyboard mock answers core's [background query](../../../docs/core/background.md) at once with the DA1 reply alone, as a terminal that reports no background does, so the query has no answer and settlement continues at `COLORFGBG`, no entry is used, and nothing waits on the query's deadline. Core writes the query only when the test's `env` sets `TERM`. A test that wants a background states `terminal.background`, and then no query runs.
 - **Running out of keys.** A switch to raw mode with no entry left fails the keyboard with the error `mockProcess has no keys left for this read. Add an entry to terminal.keys.`: once the switch returns, stdin emits it as an `error`, so the reader's pending read rejects with it, whether the switch opens a question or resumes one after Ctrl-Z. The run fails through the ordinary failure path, with exit code 1 and the sentence in its Developer Diagnostic on stderr, as a child program with no script does. Entries left over when the run ends are never read.
 - **What it records.** `stdout.text` and `stderr.text` hold everything written to each stream, decoded as UTF-8, and `transcript` holds each write in the order the run made it, tagged by stream. `exitCode` holds the code `run()` wrote; `app.invoke` writes none. Recording reads no clock and adds no timeout, so a run that never resolves leaves the test to its runner's own timeout.
-- **Child programs.** No child program runs. A run's [`host.spawn`](../../../docs/core/host.md#child-programs) calls the script `programs` holds under the exact command the run named, with no `PATH` lookup, so `git` and `/usr/bin/git` are two scripts. The script receives the call, with the `cwd` and `env` core filled in, and answers the child's exit code and output: a `capture` stream holds it in the exit, an `inherit` stream writes it to the mock's own stream, so `transcript` holds it, a `Writable` receives it, and `ignore` drops it. An invocation by name writes to none of the handle's streams, so under `app.invoke` core passes the call's capture sink as a `Writable` in place of `inherit`, and the output reaches the outcome. Under `stdin: 'inherit'` the call's `input` is the mock's `stdin`, bytes decoded as UTF-8, and the empty string for a keyboard, whose keys reach the run's own readers alone, so a script that stands for an interactive child, such as the [editor question](../../../docs/libs/prompts.md#testing-an-editor-question)'s editor, does its work in the script rather than reading keys. `exited` resolves after the script answers unless a signal or `abandon()` settles it first. A script that throws stands for a program that could not start, and the exit is `unstarted` with what it threw as its `error`. The call's `signal` aborts when the child is ended: by the spawn's `signal`, which ends it with `SIGTERM`, or by a `kill` of an ending signal, `SIGHUP`, `SIGINT`, `SIGKILL`, `SIGQUIT`, or `SIGTERM`. The child then ends at once with code 128 plus that signal's number and no output, whatever the script answers later. A `kill` of `SIGTSTP` or `SIGCONT` aborts nothing and does not end the child. A call to `abandon()` before settlement resolves `exited` as `abandoned` with empty output. The call leaves the script's signal untouched and discards any later answer, including its output. An ending `kill` or an abort of the spawn's signal still aborts the script's signal until the script answers. A command with no script throws from `spawn`, `mockProcess has no program for "git". Add a "git" entry to programs.`, naming the command, so the run fails with it.
+- **Child programs.** No child program runs. A run's [`host.spawn`](../../../docs/core/host.md#child-programs) calls the script `programs` holds under the exact command the run named, with no `PATH` lookup, so `git` and `/usr/bin/git` are two scripts. The script receives the call, with the `cwd` and `env` core filled in, and answers the child's exit code and output: a `capture` stream holds it in the exit, an `inherit` stream writes it to the mock's own stream, so `transcript` holds it, a `Writable` receives it, and `ignore` drops it. An invocation by name writes to none of the handle's streams, so under `app.invoke` core passes the call's capture sink as a `Writable` in place of `inherit`, and the output reaches the outcome. Under `stdin: 'inherit'` the call's `input` is the mock's `stdin`, bytes decoded as UTF-8, and the empty string for a keyboard, whose keys reach the run's own readers alone, so a script that stands for an interactive child, such as the [editor question](../../../docs/libs/prompts.md#testing-an-editor-question)'s editor, does its work in the script rather than reading keys. `exited` resolves after the script answers unless a signal or `abandon()` settles it first. A script that throws stands for a program that could not start, and the exit is `unstarted` with what it threw as its `error`. An answer that names `signal`, one of the ending signals below, in place of `code` stands for a child that signal ended: the exit is `exited` with that `signal` and code 128 plus its number. An answer that names neither exits 0, and an answer with a `code` has `signal` `undefined`. The call's `signal` aborts when the child is ended: by the spawn's `signal`, which ends it with `SIGTERM`, or by a `kill` of an ending signal, `SIGHUP`, `SIGINT`, `SIGKILL`, `SIGQUIT`, or `SIGTERM`, and its `reason` is that signal's name. The child then ends at once with code 128 plus that signal's number, the signal's name as `signal`, and the output its captured streams collected before then, whatever the script answers later. A `kill` of `SIGTSTP` or `SIGCONT` aborts nothing and does not end the child. A call to `abandon()` before settlement resolves `exited` as `abandoned` with the output its captured streams collected before the call. The call leaves the script's signal untouched and discards any later answer, including its output. An ending `kill` or an abort of the spawn's signal still aborts the script's signal until the script answers. A command with no script throws from `spawn`, `mockProcess has no program for "git". Add a "git" entry to programs.`, naming the command, so the run fails with it.
 - **What it does not seal.** A mock seals the process, not the machine. Clocks, timers, randomness, the network, and the file system stay real, so a run reads the real time, and a test that compares output holding a timestamp or an elapsed time masks it before comparing. The ceiling bounds where the configuration walk looks, not what a run's code reads, so a run still reads any file it names.
 - **Signals.** The mock's `signals` is a source of its own, and its `terminal` is the keyboard when the mock has one, and `undefined` otherwise. `mock.signals.raise(signal)` delivers the signal to the runs that hold the mock and reaches no other run and no real process. An ending signal, `SIGHUP`, `SIGINT`, `SIGQUIT`, or `SIGTERM`, raised while nothing listens for it, as the re-raise that ends a shutdown is, ends the mock's process: `endedBy` records the signal, and the mock delivers no later signal and records no later write or exit status, as an ended process writes nothing. `run()` still resolves when its run ends, so a test of a run that ignores its signal reads `endedBy` and does not await the run. A `SIGTSTP` or `SIGCONT` raised while nothing listens does nothing, so core's re-raise of `SIGTSTP` stops nothing and returns at once, and a `SIGTSTP` a test raises runs the suspend handlers and then the resume handlers back to back. A `run()` listens on the mock's source from the moment it is called, so a signal raised right after the call reaches the run. The mock accepts `exit` listeners and never calls them, because its process never ends except by a signal no listener heard. The mock has no `publishEnv`, so environment preparation changes no environment outside the run.
 - **One run or several.** A mock records every run given it, in order, so a test that runs twice reads both runs' writes. A test that wants each run apart builds a mock per run.
+- **Streamed stdin and output.** A script's call reads the child's stdin from `stdin`, a `Readable`: under `stdin: 'pipe'`, each chunk the run writes to `child.stdin`, as it is written, then the end when the run calls `end()`; under `input` or `stdin: 'inherit'`, the bytes of the spawn's `input`, or of the mock's `stdin` under `stdin: 'inherit'`, undecoded, then the end; and an ended stream when the child reads nothing or is detached. A write to `child.stdin` resolves once the chunk is in the script's `stdin`, `end()` resolves once that stream has ended, and a write after the child has settled does nothing. Settling the scripted child, by `abandon()` or an ending signal, ends the call's `stdin`, as the real handle closes the pipe, and `end()` after settlement resolves at once. A script writes output before it answers to `stdout` and `stderr`, two `Writable`s. Each write is delivered where the spawn sent that stream as it is written: an `inherit` stream and a `Writable` receive it at once, and a `capture` stream collects it into the exit, ahead of the answer's own output. A write after the child has settled, by an ending signal or `abandon()`, reaches no stream, and neither does a detached child's. So a script that reads a line from `stdin` and writes its answer to `stdout` before it reads the next serves a per-line protocol, and the run reads each answer through the `Writable` it gave the spawn.
+- **A process group.** The call's `processGroup` is `true` when the spawn named `processGroup: true`. The script stands for the whole group, so a group's `kill()` and abort end it as they end any scripted child, and nothing else changes.
 - **Names.** `mockProcess` and [`key`](#the-key-table) are exported from `@loomcli/testing`, and so are the types `MockFields`, `MockFacts`, `MockTerminal`, `MockProcess`, `MockStdin`, `RecordingStream`, `Write`, `Program`, `ProgramCall`, `ProgramAnswer`, and `KeyLetter`. `MockFacts` names the facts beside stdin and the terminal, so a test file can share a base, such as `const base: MockFacts = { cwd: '/repo' }`, and spread it into each `mockProcess({ ...base, stdin: 'x' })`. `Write` names one entry of `transcript`.
 
 ### The key table

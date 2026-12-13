@@ -205,10 +205,11 @@ type SpawnOptions = {
       readonly detached?: false;
       readonly stdout?: 'capture' | 'ignore' | 'inherit' | Writable; // 'capture' when omitted
       readonly stderr?: 'capture' | 'ignore' | 'inherit' | Writable; // 'capture' when omitted
-      readonly signal?: AbortSignal; // an abort ends the child with SIGTERM
+      readonly signal?: AbortSignal; // an abort ends the child, or its process group, with SIGTERM
     } & (
-      | { readonly input?: string | Uint8Array; readonly stdin?: never } // written to the child's stdin, which then ends; an empty stdin when omitted
-      | { readonly stdin: 'inherit'; readonly input?: never } // the run's own stdin
+      | { readonly input?: string | Uint8Array; readonly stdin?: never; readonly processGroup?: boolean } // written to the child's stdin, which then ends; an empty stdin when omitted
+      | { readonly stdin: 'pipe'; readonly input?: never; readonly processGroup?: boolean } // written through child.stdin while the child runs
+      | { readonly stdin: 'inherit'; readonly input?: never; readonly processGroup?: false } // the run's own stdin
     ))
   | { readonly detached: true } // its own process group, every stream ignored, and the process never waits for it
 );
@@ -217,13 +218,24 @@ interface ChildOutput {
   readonly text: string; // the bytes decoded as UTF-8
 }
 type ChildExit =
-  | { readonly kind: 'exited'; readonly code: number; readonly stdout: ChildOutput; readonly stderr: ChildOutput }
+  | {
+      readonly kind: 'exited';
+      readonly code: number; // the exit status, or 128 plus the number of the signal that ended the child
+      readonly signal?: string | undefined; // the name of the signal that ended the child, such as 'SIGTERM'
+      readonly stdout: ChildOutput;
+      readonly stderr: ChildOutput;
+    }
   | { readonly kind: 'unstarted'; readonly error: Error }
   | { readonly kind: 'abandoned'; readonly stdout: ChildOutput; readonly stderr: ChildOutput };
+interface ChildStdin {
+  write(chunk: string | Uint8Array): Promise<void>; // resolves once the chunk is accepted; never rejects
+  end(): Promise<void>; // resolves once stdin is flushed and closed; never rejects
+}
 interface Child {
   readonly exited: Promise<ChildExit>; // never rejects
+  readonly stdin?: ChildStdin | undefined; // present when the spawn named stdin: 'pipe'
   abandon(): void; // releases the host’s connections without signalling the child
-  kill(signal?: ProcessSignal | 'SIGKILL'): void; // SIGTERM when omitted; does nothing once the child has exited
+  kill(signal?: ProcessSignal | 'SIGKILL'): void; // SIGTERM when omitted; the whole group under processGroup; does nothing once the child has exited
 }
 ```
 
@@ -244,22 +256,69 @@ export const revision = new Command('revision', { description: 'Print the commit
 );
 ```
 
+```ts sketch
+import { createInterface } from 'node:readline';
+import { PassThrough } from 'node:stream';
+
+import { Command, FatalError } from '@loomcli/core';
+
+// git and every helper it starts end together, at the deadline or when the run is cancelled.
+export const fetch = new Command('fetch', { description: 'Fetch the notes remote.' }).action(
+  async ({ host, signal }) => {
+    const child = host.spawn('git', ['fetch', 'origin'], { cwd: 'notes', processGroup: true, signal });
+    const deadline = setTimeout(() => child.kill('SIGTERM'), 60_000);
+    const exit = await child.exited;
+    clearTimeout(deadline);
+    if (exit.kind === 'exited' && exit.signal === 'SIGTERM' && !signal.aborted) {
+      throw new FatalError('git fetch ran past one minute. Check the network, then run the command again.');
+    }
+  },
+);
+
+// Each question is written once the answer to the one before it has been read.
+export const sum = new Command('sum', { description: 'Add each pair of numbers.' }).action(
+  async ({ host, out, signal }) => {
+    const answers = new PassThrough();
+    const lines = createInterface({ input: answers })[Symbol.asyncIterator]();
+    const child = host.spawn('bc', [], { signal, stdin: 'pipe', stdout: answers });
+    void child.exited.then(() => answers.end());
+    for (const question of ['1 + 1', '2 + 3']) {
+      await child.stdin?.write(`${question}\n`);
+      const answer = await lines.next();
+      if (answer.done) throw new FatalError('bc ended before it answered. Install bc, then run the command again.');
+      await out.print(answer.value);
+    }
+    await child.stdin?.end();
+    await child.exited;
+  },
+);
+```
+
 `host.spawn(command, args, options)` starts a child program through the run's process handle. It is the one way a run starts another program, a [child program](../glossary.md#compilation-and-invocation): Loom's own children start this way, the service plugin's `systemctl`, `loginctl`, and `launchctl`, the MCP plugin's `claude` and `codex`, the completion plugin's profile query, the skills, completion, and manpage refreshes, the update notices' refresh, and the toolchain's `git`, `pnpm`, and `bun`, the help plugin's pager, and the prompts library's editor, so a [mock](../../typescript/docs/reference/testing.md#mockprocess)'s run starts no real program. The one child core starts outside it is the [background](background.md) query's `ps`, which the foreground check runs where `/proc` is missing: it is the real handle's own child, run inside the real handle's module, and a mock's run never reaches it. [ADR-0107](../decisions/0107-a-run-reads-the-process-through-one-process-handle.md) records the decision.
 
 - **No shell.** `command` is a path, or a name the `PATH` of the child's environment resolves, and each word of `args` reaches the child as it is. No shell runs, so no word is evaluated or split. A caller that needs one names it as the program, as [help paging](../plugins/help.md#help-paging) runs `/bin/sh -c` for the operator's `PAGER` and the [editor question](../libs/prompts.md#which-editor) for the operator's `VISUAL` or `EDITOR`, the two children Loom ships that run through a shell, because each command line is the operator's own.
 - **Where it runs.** The child runs in `host.cwd` and with `host.env`, which holds what environment preparation added, unless the options name others. A relative `cwd` resolves against `host.cwd`, and a supplied `env` is the child's entire environment, as a supplied field is everywhere else. Core fills both before it calls the handle's `spawn`, so the handle always receives an absolute `cwd` and a whole `env`.
-- **Its stdin.** The child reads `input` and then the end of its stdin, or an ended stdin when there is no `input`, so it reads the run's stdin only under `stdin: 'inherit'`. A child that exits before it reads all of its `input` closes the pipe early, which is no failure: the rest of the input is dropped, and the exit reports the child's code. `stdin: 'inherit'` gives the child the run's own stdin, the descriptor itself when that is the real process's own, so an interactive child such as `$EDITOR`, `git commit` without `-m`, or `ssh` reads the operator's keys. `host.spawn` does not lend the terminal. When live regions are open, the caller starts such a child inside [`out.lendTerminal`](output.md#lending-the-terminal), as the editor question does, so no frame draws over the child's screen. A type allows `input` or `stdin: 'inherit'`, never both.
+- **Its stdin.** The child reads `input` and then the end of its stdin, or an ended stdin when there is no `input`, so it reads the run's stdin only under `stdin: 'inherit'`, and what the caller writes while it runs only under `stdin: 'pipe'`. A child that exits before it reads all of its `input` closes the pipe early, which is no failure: the rest of the input is dropped, and the exit reports the child's code. `stdin: 'inherit'` gives the child the run's own stdin, the descriptor itself when that is the real process's own, so an interactive child such as `$EDITOR`, `git commit` without `-m`, or `ssh` reads the operator's keys. `host.spawn` does not lend the terminal. When live regions are open, the caller starts such a child inside [`out.lendTerminal`](output.md#lending-the-terminal), as the editor question does, so no frame draws over the child's screen. A type allows `input`, `stdin: 'pipe'`, or `stdin: 'inherit'`, at most one.
+- **A piped stdin.** Under `stdin: 'pipe'`, `child.stdin` is the child's stdin, which the caller writes while the child runs and then ends; `child.stdin` is present exactly then, a child that never started included, and absent on any other child. Core passes `stdin: 'pipe'` to the handle unchanged under every door, because it involves none of the run's streams.
+  - **`write(chunk)`** writes a string as UTF-8, or bytes as they are, and resolves once the runtime has accepted the chunk for the pipe, so a caller that awaits each write never has more than one chunk queued, and chunks reach the child in call order. A write after the child has exited, after `abandon()`, or after `end()` does nothing and resolves. A write the pipe refuses, because the child closed its stdin, resolves and drops the chunk: a child that stops reading is no failure, as one that exits before it reads all of its `input` is none.
+  - **`end()`** resolves once every accepted chunk is flushed and the pipe is closed, so the child reads the end of its stdin. On a child that has exited or been abandoned it resolves at once, and a second call resolves once the first has closed the pipe.
+  - **A call still pending.** A `write()` or `end()` still pending when the runtime reports the child's exit or its failed start, or when the caller calls `abandon()`, resolves then and drops its unaccepted bytes. On a child that never started, `write()` and `end()` do nothing and resolve at once.
+  - **Neither rejects, and neither signals.** Neither promise rejects. Ending stdin sends no signal, and `kill()` and an abort of the spawn's `signal` neither write to nor end stdin. When the runtime reports the child's exit, the host closes its end of the pipe. `exited` does not wait for stdin to end.
 - **Its streams.** A `capture` stream collects bytes the child writes to it until settlement, with no size limit, into the exit's `stdout` or `stderr`. Streams that were not captured have empty output. An `ignore` stream discards them. An `inherit` stream is the run's own stream of the same name, `host.stdout` or `host.stderr`. A `Writable` receives the bytes through a pipe as the child writes them, so the child never sees a terminal there. Neither stream is ended, so the run writes after the child.
 - **What the handle receives.** Core passes `inherit`, for stdin, stdout, or stderr, to the handle's `spawn` only when the run's stream is the handle's own stream. Otherwise, under `app.invoke`, an action's `invoke`, an MCP tool call, or any run whose stream is a capture sink, core passes the run's stream as a `Writable`, and for stdin, which an invocation by name does not have, no `input`, so the child reads an ended stdin. The handle answers `inherit` with its own stream: the real process's handle passes the descriptor when the stream is `process.stdin`, `process.stdout`, or `process.stderr`, so the child sees a terminal there as the run does, and pipes any other stream; a mock answers it from its own streams.
-- **Waiting for it.** `spawn` returns the child at once, and the real handle's `spawn` never throws: a child that cannot start arrives through `exited`. A [mock](../../typescript/docs/reference/testing.md#mockprocess)'s `spawn` throws for a command it has no script for, so a test learns of the missing script at once instead of through an `unstarted` exit that code may pass over; code that must survive any handle catches a throw from `spawn` as it handles `unstarted`. `exited` resolves after the child exits and its streams close, when the runtime reports a failed start, or when the caller calls `abandon()`. It never rejects. `code` is the child's exit code, or 128 plus the number of the signal that ended it, as a shell reports. `unstarted` means no child ran: no program answered to the command, or the runtime refused to start it, and `error` is the runtime's error, whose `code`, such as `ENOENT`, says which. An attached child and its open pipes keep the process alive until the child ends and the pipes close, or until the caller abandons it.
-- **Signalling it.** An abort of `signal` sends `SIGTERM` to the child, and a signal already aborted sends it as soon as the child starts. Pass the run's `signal` to signal the child when the run is cancelled, a [shutdown](signals.md#the-shutdown) included. `kill(signal)` delivers a signal to the child, such as one the run forwards, or `SIGKILL`, which no child can handle, for an [`onShutdown`](signals.md#onshutdown) handler that must end the child before the process ends. `spawn` sets no time limit; a caller that wants one passes `AbortSignal.timeout(ms)`, or combines it with the run's signal through `AbortSignal.any`.
+- **Waiting for it.** `spawn` returns the child at once, and the real handle's `spawn` never throws: a child that cannot start arrives through `exited`. A [mock](../../typescript/docs/reference/testing.md#mockprocess)'s `spawn` throws for a command it has no script for, so a test learns of the missing script at once instead of through an `unstarted` exit that code may pass over; code that must survive any handle catches a throw from `spawn` as it handles `unstarted`. `exited` resolves after the child exits and its streams close, when the runtime reports a failed start, or when the caller calls `abandon()`. It never rejects. `code` is the child's exit code, or 128 plus the number of the signal that ended it, as a shell reports, and `signal` is that signal's name as the runtime reports it, such as `'SIGTERM'`, or `undefined` for a child that exited on its own, so a child that `SIGTERM` ended answers `code` 143 and `signal` `'SIGTERM'`, and one that exited with status 143 answers `code` 143 and `signal` `undefined`. `signal` names any signal, one the child received from Loom, from another process, or from itself. It is optional on the type, so a hand-built handle's children compile without it, and `processHandle` and `mockProcess` set it on every `exited` answer. `unstarted` means no child ran: no program answered to the command, or the runtime refused to start it, and `error` is the runtime's error, whose `code`, such as `ENOENT`, says which. An attached child and its open pipes keep the process alive until the child ends and the pipes close, or until the caller abandons it.
+- **Signalling it.** An abort of `signal` sends `SIGTERM` to the child, or to its whole group under `processGroup`, and a signal already aborted sends it as soon as the child starts. Pass the run's `signal` to signal the child when the run is cancelled, a [shutdown](signals.md#the-shutdown) included. `kill(signal)` delivers a signal to the child, such as one the run forwards, or `SIGKILL`, which no child can handle, for an [`onShutdown`](signals.md#onshutdown) handler that must end the child before the process ends. `spawn` sets no time limit; a caller that wants one passes `AbortSignal.timeout(ms)`, or combines it with the run's signal through `AbortSignal.any`, and a caller that escalates from `SIGTERM` to `SIGKILL` calls `kill('SIGKILL')` on its own timer. `Child` exposes no process id, so no caller signals an id that may already name another process.
 - **Abandoning it.** Call `abandon()` to stop waiting and allow the host process to exit. The call sends no signal. To signal and then stop waiting, call `kill()` first. Both `kill()` and an abort of the spawn's `signal` still deliver signals until the runtime reports the child's own exit.
   - **The answer.** `exited` settles at once as `abandoned`, with the output captured so far and no `code`. If the runtime already reported the child's exit and its pipes are still open, for example because a descendant holds them, the answer is `exited` with the reported code and the output captured so far. Once settled, the answer stays the same on later calls to `abandon()` or later events from the child. Abandoning a detached child settles `abandoned` with empty output.
   - **Output pipes.** The handle unreferences the child and its piped stdout and stderr. It stops capturing output and unpipes each destination while continuing to drain the pipes while the host runs. This includes `Writable` destinations and inherited streams that the handle pipes. Bytes already written to a destination remain its responsibility and can still keep the process alive. After the host exits, writing to an abandoned pipe can end a child with the default `SIGPIPE` disposition.
   - **Stdin pipe.** The handle unpipes the stdin source, if any, and closes the child's pipe. The source stays open. The child reads the bytes already in the pipe, then receives EOF. Node.js drops queued input. Bun can still deliver input that its runtime already queued. That write can keep the host alive until the child reads the input or ends.
-  - **Directly inherited descriptors.** A child can keep reading or writing the process's own descriptors, including the terminal. An abandoned child stays in its process group, so terminal Ctrl-C still reaches it while the group is in the foreground.
+  - **Directly inherited descriptors.** A child can keep reading or writing the process's own descriptors, including the terminal. An abandoned child without `processGroup` stays in the application's own process group, so terminal Ctrl-C still reaches it while the group is in the foreground. An abandoned group child stays in its own group, and no terminal key reaches it.
+- **A process group of its own.** With `processGroup: true` an attached child starts in a session and process group of its own, as `setsid` makes it, with no controlling terminal, while its streams connect as any attached child's do and the process waits for it. `kill(signal)` and an abort of the spawn's `signal` always deliver the signal to the whole group, the child and every process it started that stayed in its group, so a `git fetch` and the helpers it starts end together. Delivery stops when the runtime reports the child's own exit, as it does for any attached child: a member that outlives the child takes no later signal. A type forbids `processGroup: true` with `stdin: 'inherit'`, because the child would read the terminal while no terminal key reaches it. The terminal sends its keys' signals to its own foreground group, so:
+  - **Ctrl-C and Ctrl-\\** no longer reach the child. They start the run's [shutdown](signals.md#the-shutdown), which aborts the run's `signal`, so a caller that passes the run's `signal` to the spawn ends the group with `SIGTERM`. A group child spawned without it, and never killed, outlives a Ctrl-C. A terminal hangup reaches the child the same way, through the run's `SIGHUP` shutdown.
+  - **Ctrl-Z** stops the run and not the child. The group has no parent in its session, so the kernel discards a `SIGTSTP` with the default disposition sent to it, and `kill('SIGTSTP')` does not stop it either; a child that handles `SIGTSTP` still receives it.
+  - **`/dev/tty`** cannot be opened in the child, so a program that asks the operator there, such as `git` or `ssh` asking for a password, fails its question with its own error.
 - **Detached.** With `detached: true` the child starts in a session and process group of its own, with no controlling terminal, every stream ignored, and no input, and the process never waits for it, so it outlives the run and a Ctrl-C at the terminal does not reach it. It takes no `signal`, because nothing in the run ends it, which is what the update notices' refresh needs.
-- **Names.** The types `SpawnOptions`, `Child`, `ChildExit`, and `ChildOutput` are exported from `@loomcli/core`.
+- **Names.** The types `SpawnOptions`, `Child`, `ChildExit`, `ChildOutput`, and `ChildStdin` are exported from `@loomcli/core`. [ADR-0227](../decisions/0227-an-attached-child-program-can-lead-a-process-group-name-its-ending-signal-and-take-piped-stdin.md) records the process group, the exit's `signal`, and the piped stdin.
 
 ## An unreadable working directory
 
