@@ -31,13 +31,13 @@ interface AttachedCommand {
   oneRequired(...names: [string, string, ...string[]]): AttachedCommand;
   requiredTogether(...names: [string, string, ...string[]]): AttachedCommand;
   requires(option: string, ...needed: [string, ...string[]]): AttachedCommand;
-  views<const R extends Readonly<Record<string, ResultView>>>(replacements: R, options?: { default?: keyof R & string }): AttachedCommand;
+  views<const R extends Readonly<Record<string, ResultView>>>(replacements: R, options?: { default?: keyof R & string; piped?: string }): AttachedCommand;
   extend(...values: readonly ExtensionValue<'command'>[]): AttachedCommand;
 }
 type ResultView = View<never> | RowView<never>; // the erased view a result names
 ```
 
-```ts
+```ts sketch
 // src/format/attach.ts, the hook of the @loomcli/plugins/format subpath
 import type { AttachedCommand, CommandAttachHook } from '@loomcli/core';
 
@@ -75,7 +75,10 @@ export function attachFormat(short: FormatSettings['short']): CommandAttachHook 
     const names = [...result.views, ...added.map(([name]) => name)];
     return reshaped.option('format', {
       control: true,
-      description: `Select the output format, ${result.default} by default.`,
+      description:
+        result.piped === result.default
+          ? `Select the output format, ${result.default} by default.`
+          : `Select the output format, ${result.default} on a terminal and ${result.piped} otherwise.`,
       ...(short === undefined ? {} : { short }),
       type: 'string',
       validate: formatName(names),
@@ -84,7 +87,7 @@ export function attachFormat(short: FormatSettings['short']): CommandAttachHook 
 }
 ```
 
-The hook includes the declared default in its description, as specified by the [help restyle](../plugins/help.md#help-and-version-restyle), and leaves the view names to the help page's [accepted values](../plugins/help.md#accepted-values), which read them from the option's input schema.
+The hook includes the declared default in its description, and the [piped view](results.md#the-piped-view) when it differs from the default, as specified by the [help restyle](../plugins/help.md#help-and-version-restyle), and leaves the view names to the help page's [accepted values](../plugins/help.md#accepted-values), which read them from the option's input schema.
 
 - **When.** Graph build, once per Command, the root first and then each child depth first in authoring order; for each Command, every installed plugin's hook in installation order, each receiving what the previous returned. The author's result record passed the rules under [Result declaration errors](results.md#result-declaration-errors) at its own calls and at attach, so `result` is exact, and build runs those rules over what the hooks returned. A hook is synchronous and costs one call per Command on every graph build. An Application keeps the graph it built for each build, development or distributed, so a later `run()`, `app.invoke()`, or `inspect()` on it in that build calls no hook, and `check()` builds anew, under [Reusing the built graph](graph-inspection.md#reusing-the-built-graph). A hook gives the same result on every graph build of one Application in one build: it reads the declaration it receives and nothing of a host or a run.
 - **What it receives.** The declaration unlocked, with its types erased: the facts `inspect()` publishes, including the extension values, and the four calls above. Each call returns a new value whose facts include what the call added, so `result.views` inside the hook lists the names the hook's own earlier calls appended. `extensions` is the record `inspect()` would publish for the Command at that hook: the author's layers, then every value an earlier hook or this hook's earlier `extend()` calls added, each validated and frozen. `readExtension` reads it through a Command-target descriptor, as it reads a `CommandNode`. The author's layers were validated at the calls that declared them, so a hook never reads an unvalidated value, and an invalid value the author declared has thrown before any hook runs. A value passed to `extend()` is validated at the call: every rule under [Plugin declaration errors](plugin-contract.md#plugin-declaration-errors) that applies to a declaration's `extensions` applies there too, and it throws its `DeclarationError` from the call, which reports as itself. A hook that catches the throw continues, and the rejected value is not added. Only the value a hook returns carries its `extend()` values into the build, so a descriptor used in a call that threw, or in a value the hook discarded, registers nothing. Build stores the output validated at the call and runs no schema twice. The root arrives through the same surface with `name` `null`; `option()` on it declares a root-local option, and nothing declares a global. On a group, `option()` declares an option that reaches the plugin's own middleware alone, under [Nested Commands and groups](commands.md#nested-commands-and-groups), as the formatter's hidden `--format` on a group does. `result()`, `rows()`, `alias()`, `command()`, and `action()` are not published, because each changes what the action was compiled against or the graph's shape; a plugin attaches a Command to the root through its definition's [`commands`](plugin-contract.md#plugin-commands) instead.

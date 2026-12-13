@@ -575,11 +575,11 @@ A named, unstyled mark from core's inventory with main and compatibility forms. 
 _Avoid_: Icon, symbol, emoji, bullet
 
 **Media type**:
-The type a view declares for the text it writes, such as `application/json` or `application/jsonl`, which a result publishes by view name. Core stores the string and never checks it, and a reader parses a view's output by its media type rather than by its view name. A run's media type is its selected view's on a Command that declares a result, and the one a middleware assigned on a Command that declares none; a takeover reads it to choose its encoding, and a failed run reads it to find a failure encoder.
+The type a view declares for the text it writes, such as `application/json` or `application/jsonl`, which a result publishes by view name. Core stores the string and never checks it, and a reader parses a view's output by its media type rather than by its view name. A run's media type is its selected view's on a Command that declares a result, the piped view's off a terminal when nothing selects another, and the one a middleware assigned on a Command that declares none; a takeover reads it to choose its encoding, and a failed run reads its declared default's media type in the piped view's place to find a failure encoder.
 _Avoid_: Encoding (for the fact), format, content type, encoding name
 
 **Result**:
-What a Command declares it produces and its action emits once through `out.results`: one value under `result<Value>()`, or a sequence of rows under `rows<Row>()`, emitted as any iterable or async iterable. The author states the type, the declaration carries a record of views keyed by view name with the first as the default, replaced by name through `views()` and never by identity, and a declared result owns stdout on that Command. No schema and no cardinality are part of it.
+What a Command declares it produces and its action emits once through `out.results`: one value under `result<Value>()`, or a sequence of rows under `rows<Row>()`, emitted as any iterable or async iterable. The author states the type, the declaration carries a record of views keyed by view name with the first as the default and an optional piped view for a stdout that is not a terminal, replaced by name through `views()` and never by identity, and a declared result owns stdout on that Command. No schema and no cardinality are part of it.
 _Avoid_: Return value, payload, output value, document, stream (for the declaration)
 
 **View name**:
@@ -587,8 +587,12 @@ A key in a result's `views` record: the bare-token name by which `--format` sele
 _Avoid_: Presentation, presentation name, format name, view identity, encoding name
 
 **Selected view**:
-The view a result renders through on one run: the view name a middleware assigned to `view` on its context before the dispatch boundary, or the declaration's default when none did.
+The view a result renders through on one run: the view name a middleware assigned to `view` on its context before the dispatch boundary, else the view an invocation by name started with, else the declaration's default when stdout is a terminal and its piped view otherwise.
 _Avoid_: Active view, current format, output mode
+
+**Piped view**:
+The view a result renders through when nothing selects another and stdout is not a terminal: a pipe, a file, or a captured run. The declaration names it beside its default, through `views()`'s `piped` in TypeScript and `piped_view()` in Rust, and until it names one the piped view is the default. A failure never reads it: a failed run keeps the declared default's media type whether or not stdout is a terminal.
+_Avoid_: Machine default, non-TTY view, script view, pipe format
 
 **Result transform**:
 The function a middleware assigns to `transform` on its context before the dispatch boundary, which reshapes a run's result before the selected view renders it: a value once, and each row of a rows result as it arrives under a row view or when the collected rows render under a whole view. The view stays pure; the formatter's `--fields` sets one.
@@ -681,7 +685,7 @@ The test of Loom's own repository, `tests/message-voice.test.ts` in each package
 _Avoid_: Message lint, voice rule (for the test), message check
 
 **Failure view**:
-The view core declares for one failure class, keyed by the class, whose function receives the failure instance and the failure view context: the stderr view context, the application name, the path routing walked, the hints plugins added, the failure's sentence in the run's language, whether the run received argv or names, and the view the result would render through when the run failed, a middleware's assignment, else the view an invocation by name started with, else the Command's default view, with that view's media type. An application or plugin replaces it with a view override keyed by the class, and resolution follows the thrown failure's prototype chain, most derived first. A failure carries what went wrong, and the context carries where the run was.
+The view core declares for one failure class, keyed by the class, whose function receives the failure instance and the failure view context: the stderr view context, the application name, the path routing walked, the hints plugins added, the failure's sentence in the run's language, whether the run received argv or names, and the view the result would render through when the run failed, a middleware's assignment, else the view an invocation by name started with, else the Command's declared default view whether or not stdout is a terminal, with that view's media type. An application or plugin replaces it with a view override keyed by the class, and resolution follows the thrown failure's prototype chain, most derived first. A failure carries what went wrong, and the context carries where the run was.
 _Avoid_: Failure renderer, error handler, error formatter, catch
 
 **Failure code**:
@@ -866,7 +870,7 @@ The connection the MCP plugin's HTTP server keeps for one client that opened wit
 _Avoid_: HTTP connection (for the session), run, login
 
 **Formatter**:
-The first-party plugin, `@loomcli/plugins/format`, that puts `--format` on every Command that declares a result, so a run selects a view by name, and that ships `json()` and `jsonl()` as whole views whose map reshapes the value under `result()` and the collected rows under `rows()`, `jsonlRows()` as the row view of `jsonl` that the hook declares under `rows()` so each line prints as the row arrives, failure encoders for their two media types, and `--fields`, which keeps the named top-level keys of its own json and jsonl output through a result transform, applies to no view an author declared, and is absent from a Command whose author declares both json and jsonl. A result has no encoding outside the view model: a machine view is a view like a table is.
+The first-party plugin, `@loomcli/plugins/format`, that puts `--format` on every Command that declares a result, so a run selects a view by name, with a description that names the default view and any piped view, and that ships `json()` and `jsonl()` as whole views whose map reshapes the value under `result()` and the collected rows under `rows()`, `jsonlRows()` as the row view of `jsonl` that the hook declares under `rows()` so each line prints as the row arrives, failure encoders for their two media types, and `--fields`, which keeps the named top-level keys of its own json and jsonl output through a result transform, applies to no view an author declared, and is absent from a Command whose author declares both json and jsonl. A result has no encoding outside the view model: a machine view is a view like a table is.
 _Avoid_: Format plugin, encoder (for the plugin), serializer, format (for the view), output mode
 
 **Theme**:

@@ -18,7 +18,7 @@ The output on this page is captured from the jsonkit example, run from the repos
 - `encodings`: what `json` and `jsonl` output holds, when the formatter is installed.
 - `globals`: every global option, the plugins' included.
 - `configuration`: the configuration file's JSON Schema, or `null`.
-- `command`: the Command's name, path, description, details, examples, deprecation, result (kind, views, default view, media types), declared failures, arguments, option groups, options, and children. Each input lists its spellings, environment variables, default, and the JSON Schema one token must satisfy.
+- `command`: the Command's name, path, description, details, examples, deprecation, result (kind, views, default view, piped view, media types), declared failures, arguments, option groups, options, and children. Each input lists its spellings, environment variables, default, and the JSON Schema one token must satisfy.
 
 jsonkit's root declares the failures its document Commands raise, so its exit codes read:
 
