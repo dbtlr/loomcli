@@ -1229,7 +1229,7 @@ The throwaway crate the Rust language adapter writes under a package's Cargo tar
 _Avoid_: Helper crate, shim, probe binary
 
 **Toolchain configuration file**:
-`loom.config.json`, the configuration file the `loom` bin reads at or below the package directory and never above it. Its `paths` key names where the package keeps what the bin reads and writes, each path defaulting to the convention and resolving against the package directory, its `postInstall` key holds the post-install command and message, and its `npm` key turns on the launcher package and platform packages. A command option beats the file, and the file beats the convention.
+`loom.config.json`, the configuration file the `loom` bin reads at or below the package directory and never above it. Its `paths` key names where the package keeps what the bin reads and writes, each path defaulting to the convention and resolving against the package directory, `paths.skillRoot` among them, the one key `loom init` itself may write, its `postInstall` key holds the post-install command and message, and its `npm` key turns on the launcher package and platform packages. A command option beats the file, and the file beats the convention.
 _Avoid_: Loom config, toolchain settings, rc file
 
 **Entry**:
@@ -1245,12 +1245,20 @@ A file or `package.json` key `loom init` writes once, when it is missing, and ne
 _Avoid_: Template, generated file, boilerplate
 
 **Managed file**:
-A file `loom init` keeps current, such as the fragment guide, marked by a header that holds a checksum of its content. Init re-renders it while the checksum matches, removes an unedited one in the authoring skill's folder that the running version no longer renders, and warns once it drifts; deleting the header makes it the author's file.
+A file `loom init` keeps current, such as the fragment guide, marked by a header that holds a checksum of its content, and in a skill's file the version of the `loom` that wrote it. Init re-renders it while the checksum matches, removes an unedited one in a skill's folder that the running version no longer renders, leaves a skill a newer `loom` wrote, and warns once it drifts; deleting the header makes it the author's file.
 _Avoid_: Generated file, owned file, vendored file
 
+**Skill root**:
+The directory under which `loom init` writes the skills it manages: each skill's folder at `.agents/skills/<name>/` and a relative symbolic link to it at `.claude/skills/<name>`. `paths.skillRoot` in the toolchain configuration file names it. Without the key, init finds the nearest directory at or above the package that holds `.git`, or else a workspace file, confirms it at a terminal, and writes the answer as the key; off a terminal the skill root is the package directory.
+_Avoid_: Skills root, repository root (for the setting), skills folder, agent target
+
 **Authoring skill**:
-The skill `loom init` writes as managed files at `.agents/skills/loom/`, which teaches a coding agent to author a Loom application: how the parts fit, which the code and its doc comments do not show. It is written by hand, never generated, and its `metadata.version` names the release it was last reviewed against.
+The skill `loom init` writes as managed files under the skill root, which teaches a coding agent to author a Loom application: how the parts fit, which the code and its doc comments do not show. It is written by hand, never generated, and its `metadata.version` names the release it was last reviewed against. Each language has its own, named for the language: the TypeScript one is `loom-typescript`, at `.agents/skills/loom-typescript/`, and the Rust one, once it ships, is `loom-rust`. Init removes the TypeScript one's earlier `loom` folder.
 _Avoid_: Loom skill, author guide
+
+**Changelog skill**:
+The skill `loom init` writes as a managed file at `.agents/skills/loom-changelog/` under the skill root, which teaches a coding agent to record change fragments and cut a version. Its text names no package's paths, so one copy serves every package that shares the skill root: it tells the agent to work in the package being changed and read that package's paths from its toolchain configuration file.
+_Avoid_: Changelog guide, release skill
 
 **Launcher package**:
 The npm package, named for the application's own package, that `loom build --target npm` writes when `loom.config.json` sets `npm.launcher`. It holds a Loom-rendered Node.js launcher as its bin and lists each platform package as an optional dependency at the exact version. When the launcher runs, it finds the platform package that matches the host, at its own version, and replaces itself with that package's binary, passing its arguments, or, on a Node without `process.execve`, runs the binary as a child and ends as the child ended. It has no dependencies and no install script.
