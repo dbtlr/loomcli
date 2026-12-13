@@ -5,7 +5,7 @@ USAGE
 
 OPTIONS
   -f, --file <path>      The document to read. Omit it to read piped text.  (file or piped stdin, - selects stdin; required)
-  -o, --format <format>  Select the output format, list by default. One of: list, table, json, jsonl.
+  -o, --format <format>  Select the output format, list on a terminal and jsonl otherwise. One of: list, table, json, jsonl.
       --fields <fields>  Select top-level fields of json and jsonl output, as a comma list.  (repeatable)
 
 GLOBAL OPTIONS

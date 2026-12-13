@@ -177,6 +177,7 @@
         "jsonl"
       ],
       "default": "table",
+      "piped": "table",
       "mediaTypes": {
         "table": null,
         "json": "application/json",

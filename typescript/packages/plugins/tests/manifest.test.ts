@@ -445,9 +445,16 @@ test('a result reads kind, views, default, and media types in order, and the for
     default: 'text',
     kind: 'value',
     mediaTypes: { json: 'application/json', jsonl: 'application/jsonl', text: null },
+    piped: 'text',
     views: ['text', 'json', 'jsonl'],
   });
-  expect(Object.keys(Object(show.result))).toEqual(['kind', 'views', 'default', 'mediaTypes']);
+  expect(Object.keys(Object(show.result))).toEqual([
+    'kind',
+    'views',
+    'default',
+    'piped',
+    'mediaTypes',
+  ]);
   expect(show.options).toEqual([
     {
       aliases: [],
@@ -509,6 +516,7 @@ test('a result reads each encoding from the media types its views declare, never
     kind: 'value',
     views: ['json', 'wire', 'jsonl'],
     default: 'json',
+    piped: 'json',
     mediaTypes: { json: null, wire: 'application/json', jsonl: 'application/jsonl' },
   });
 });

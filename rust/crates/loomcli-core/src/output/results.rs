@@ -81,11 +81,13 @@ impl ResultTransform {
 }
 
 /// The named whole views of a value result. The first view is the default unless
-/// [`ResultViews::default_view`] names another.
+/// [`ResultViews::default_view`] names another, and [`ResultViews::piped_view`] names the view a
+/// pipe renders instead.
 #[must_use]
 pub struct ResultViews<V: ?Sized> {
     pub(crate) views: Vec<(String, View<V>)>,
     pub(crate) default: Option<String>,
+    pub(crate) piped: Option<String>,
 }
 
 impl<V: ?Sized + Serialize + 'static> ResultViews<V> {
@@ -94,6 +96,7 @@ impl<V: ?Sized + Serialize + 'static> ResultViews<V> {
         Self {
             views: Vec::new(),
             default: None,
+            piped: None,
         }
     }
 
@@ -114,6 +117,26 @@ impl<V: ?Sized + Serialize + 'static> ResultViews<V> {
         self
     }
 
+    /// Names the piped view, which core renders when nothing selects another view and stdout is
+    /// not a terminal. It persists through later calls that name none, and until one is named it
+    /// is the default. It may name a view a hook adds later, such as the formatter's `json`; a
+    /// name no view answers fails where the result renders, off a terminal.
+    ///
+    /// ```
+    /// use loomcli_core::{ResultViews, View};
+    ///
+    /// let views = ResultViews::<String>::new()
+    ///     .view("records", View::new(|text: &String, _| format!("{text}\n")))
+    ///     .default_view("records")
+    ///     .piped_view("json");
+    /// # let _ = views;
+    /// ```
+    #[track_caller]
+    pub fn piped_view(mut self, name: &str) -> Self {
+        self.piped = Some(name.to_owned());
+        self
+    }
+
     /// The record as one result call of `kind`.
     pub(crate) fn call(self, kind: ResultCallKind) -> ResultCall {
         ResultCall {
@@ -128,6 +151,7 @@ impl<V: ?Sized + Serialize + 'static> ResultViews<V> {
                 })
                 .collect(),
             default: self.default,
+            piped: self.piped,
         }
     }
 }
@@ -164,6 +188,7 @@ impl<R> From<RowView<R>> for RowViewEntry<R> {
 pub struct RowViews<R> {
     pub(crate) views: Vec<(String, RowViewEntry<R>)>,
     pub(crate) default: Option<String>,
+    pub(crate) piped: Option<String>,
 }
 
 impl<R: Serialize + 'static> RowViews<R> {
@@ -172,6 +197,7 @@ impl<R: Serialize + 'static> RowViews<R> {
         Self {
             views: Vec::new(),
             default: None,
+            piped: None,
         }
     }
 
@@ -190,6 +216,14 @@ impl<R: Serialize + 'static> RowViews<R> {
     #[track_caller]
     pub fn default_view(mut self, name: &str) -> Self {
         self.default = Some(name.to_owned());
+        self
+    }
+
+    /// Names the piped view, which core renders when nothing selects another view and stdout is
+    /// not a terminal, as [`ResultViews::piped_view`] does.
+    #[track_caller]
+    pub fn piped_view(mut self, name: &str) -> Self {
+        self.piped = Some(name.to_owned());
         self
     }
 
@@ -213,6 +247,7 @@ impl<R: Serialize + 'static> RowViews<R> {
                 })
                 .collect(),
             default: self.default,
+            piped: self.piped,
         }
     }
 }

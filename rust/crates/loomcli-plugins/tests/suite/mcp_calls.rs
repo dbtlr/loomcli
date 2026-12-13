@@ -218,6 +218,72 @@ fn app() -> App {
     calls(&Observed::default())
 }
 
+/// Two tools that name a piped view. `chosen` has a view under `application/json`, which the call
+/// still gets, and `unjsoned` has none, so its call renders the piped view.
+fn piped_tools() -> App {
+    let text = || View::new(|value: &Value, _: &ViewContext| format!("{}\n", value["key"]));
+    let chosen = Command::new("chosen")
+        .description("Pipe text.")
+        .extend([opted()])
+        .result(
+            ResultViews::new()
+                .view("text", text())
+                .view(
+                    "wire",
+                    View::new(|value: &Value, _: &ViewContext| {
+                        format!("{}\n", serde_json::to_string_pretty(value).unwrap())
+                    })
+                    .media_type("application/json"),
+                )
+                .piped_view("text"),
+        )
+        .action(|ctx: Context<NoInputs, ValueResult<Value>>| async move {
+            ctx.out.results(json!({ "key": "a" })).await
+        });
+    let unjsoned = Command::new("unjsoned")
+        .description("Pipe lines.")
+        .extend([opted()])
+        .result(
+            ResultViews::new()
+                .view("text", text())
+                .view(
+                    "lines",
+                    View::new(|value: &Value, _: &ViewContext| format!("{value}\n"))
+                        .media_type("application/jsonl"),
+                )
+                .piped_view("lines"),
+        )
+        .action(|ctx: Context<NoInputs, ValueResult<Value>>| async move {
+            ctx.out.results(json!({ "key": "a" })).await
+        });
+    Application::new("piped")
+        .plugins([mcp()])
+        .version("2.0.0")
+        .command(chosen)
+        .command(unjsoned)
+        .action(|_: Context| async { Ok(()) })
+}
+
+#[tokio::test]
+async fn a_command_that_names_a_piped_view_still_gets_its_application_json_view() {
+    assert_eq!(
+        result_of(&piped_tools(), "chosen", None).await,
+        json!({
+            "content": [{ "type": "text", "text": "{\n  \"key\": \"a\"\n}\n" }],
+            "isError": false,
+            "structuredContent": { "key": "a" },
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_command_with_no_application_json_view_renders_its_piped_view() {
+    assert_eq!(
+        result_of(&piped_tools(), "unjsoned", None).await,
+        json!({ "content": [{ "type": "text", "text": "{\"key\":\"a\"}\n" }], "isError": false })
+    );
+}
+
 /// The calls application's listing reads `listing` and `read` from the listing scenario; this one
 /// declares hidden and control inputs of its own.
 fn listing() -> App {

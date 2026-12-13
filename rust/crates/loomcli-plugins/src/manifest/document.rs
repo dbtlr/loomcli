@@ -212,6 +212,7 @@ fn result_entry(node: &ResultNode) -> Value {
         "kind": serialized(&node.kind),
         "views": node.views,
         "default": node.default,
+        "piped": node.piped,
         "mediaTypes": node.media_types,
     })
 }

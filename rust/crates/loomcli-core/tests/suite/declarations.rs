@@ -1622,7 +1622,7 @@ fn each_result_keeps_the_media_type_its_view_declared_and_views_replaces_one_in_
         .expect("the graph builds");
     assert_eq!(
         serde_json::to_string(&graph.root.children[0].result).expect("serializes"),
-        r#"{"default":"text","kind":"value","mediaTypes":{"text":"text/csv","json":"application/json"},"views":["text","json"]}"#
+        r#"{"default":"text","kind":"value","mediaTypes":{"text":"text/csv","json":"application/json"},"piped":"text","views":["text","json"]}"#
     );
 }
 

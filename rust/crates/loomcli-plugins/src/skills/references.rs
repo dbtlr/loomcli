@@ -216,8 +216,16 @@ fn result(command: &CommandNode) -> Vec<String> {
         .iter()
         .map(|view| {
             let label = code_span(view);
+            let split = result.piped != result.default;
             if view == &result.default {
-                format!("{label} (default)")
+                let mark = if split {
+                    "default on a terminal"
+                } else {
+                    "default"
+                };
+                format!("{label} ({mark})")
+            } else if split && view == &result.piped {
+                format!("{label} (default otherwise)")
             } else {
                 label
             }

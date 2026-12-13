@@ -938,6 +938,7 @@ async fn run_body(
             .and_then(|parsed| application.root.at(&parsed.path))
             .and_then(crate::commands::declaration::CommandDeclaration::result),
         start_view,
+        host.terminal.stdout().is_tty,
     )));
     reached.selection = Some(Arc::clone(&selection));
     let calls = Arc::new(CallScope {

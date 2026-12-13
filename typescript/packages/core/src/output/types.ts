@@ -104,10 +104,12 @@ export type ResultView = View<never> | RowView<never>;
 
 /**
  * One declared result as the write site reads it: the unit the action emits, the view names it
- * declares in record order, and the key core renders when nothing selects another.
+ * declares in record order, and the key core renders when nothing selects another, and the key it renders instead off a terminal.
  */
 export interface DeclaredResult {
   default: string;
+  /** The view core renders when nothing selects another and stdout is not a terminal. */
+  piped: string;
   kind: 'value' | 'rows';
   views: ReadonlyMap<string, ResultView>;
   /** Each view's media type as the call that stored it read it, by view name, `null` for none. */
@@ -364,8 +366,9 @@ export interface ProgressEvent {
  * What the action's channel answers to: the routed path its diagnostics name, the result the
  * routed Command declared, and the view this run selected. The declaration decides the
  * destinations the channel carries, so the redirect is read from the graph once and never from the
- * view a run selected; `view` decides the rendering alone, and is `null` when nothing selected one
- * and the declaration's default stands.
+ * view a run selected; `view` decides the rendering alone. It is the name the run selected, else
+ * the declaration's default on a terminal and its piped view otherwise, and `null` only on a
+ * Command that declares no result.
  */
 export interface ResultBinding {
   path: readonly string[];

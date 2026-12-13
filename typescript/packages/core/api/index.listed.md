@@ -85,6 +85,7 @@ declare class ApplicationBuilder<Args, Options, Globals, State extends Applicati
     }, Stdin, Provided, Requires, Paths>;
     views<const Replacements extends ResultViewsOf<Result>>(replacements: Replacements, options?: {
         default?: keyof Replacements & string;
+        piped?: string;
     }): Application<Args, Options, Globals, State, Plugins, Result, Stdin, Provided, Requires, Paths>;
     extend(...values: readonly ExtensionValue<'command'>[]): Application<Args, Options, Globals, State, Plugins, Result, Stdin, Provided, Requires, Paths>;
     private table;
@@ -271,6 +272,7 @@ export declare class CommandBuilder<Args, Options, Globals, State extends Comman
     }, Stdin, Provided, CommandName, Paths>;
     views<const Replacements extends ResultViewsOf<Result>>(replacements: Replacements, options?: {
         default?: keyof Replacements & string;
+        piped?: string;
     }): Command<Args, Options, Globals, State, Result, Stdin, Provided, CommandName, Paths>;
     action(handler: Action<Args, Globals & Options, Result, Stdin, Provided>): Command<Args, Options, Globals, AfterAction, Result, Stdin, Provided, CommandName, Paths>;
     extend(...values: readonly ExtensionValue<'command'>[]): Command<Args, Options, Globals, State, Result, Stdin, Provided, CommandName, Paths>;

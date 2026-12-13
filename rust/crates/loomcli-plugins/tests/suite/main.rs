@@ -118,6 +118,16 @@ mod pack_box;
 mod pack_records;
 #[cfg(feature = "table")]
 mod pack_table;
+#[cfg(all(
+    feature = "format",
+    feature = "help",
+    feature = "manifest",
+    feature = "completion",
+    feature = "manpage",
+    feature = "skills",
+    feature = "plain"
+))]
+mod piped_views;
 #[cfg(all(feature = "self-update-attestation", feature = "verbose"))]
 mod self_update_attestation;
 #[cfg(feature = "self-update")]

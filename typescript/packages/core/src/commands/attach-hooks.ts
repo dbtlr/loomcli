@@ -161,7 +161,7 @@ class AttachedCommandValue implements AttachedCommand {
 
   views<const Replacements extends Readonly<Record<string, ResultView>>>(
     replacements: Replacements,
-    options?: { default?: keyof Replacements & string },
+    options?: { default?: keyof Replacements & string; piped?: string },
   ): AttachedCommand {
     const call = viewsCall(replacements, options);
     const { declared } = this.#state;

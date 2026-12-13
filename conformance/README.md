@@ -76,7 +76,7 @@ The script uses the workspace's built examples and never rebuilds them. Repeat c
 
 ## Cases
 
-The shared set has 733 cases.
+The shared set has 736 cases.
 
 | Group file               | Cases | Covers |
 | ------------------------ | ----: | ------ |
@@ -84,7 +84,7 @@ The shared set has 733 cases.
 | `jsonkit-meta`           |    23 | `--version`, `--explain`, `doctor` |
 | `jsonkit-usage`          |   100 | Every usage failure class, validation issues, option value forms, `--`, plain words such as `-5`, the layout set's range and exclusivity |
 | `jsonkit-actions`        |    98 | Each command's results over fixtures and stdin, `--compact` and `--indent`, exit 65 failures, the translator, `-v`, `-vv`, `-q` |
-| `jsonkit-formats`        |    40 | `json`, `jsonl`, `ndjson`, `records`, `list`, `table`, failures under a format, incomplete sequences |
+| `jsonkit-formats`        |    43 | `json`, `jsonl`, `ndjson`, `records`, `list`, `table`, failures under a format, incomplete sequences, a piped view and a failed piped run |
 | `jsonkit-manifest`       |    26 | `--manifest` at the root and at commands |
 | `jsonkit-completion`     |    66 | The four scripts, the hidden `completion __complete -- words...` protocol |
 | `jsonkit-mcp`            |    79 | Scripted sessions on all three protocol revisions |
@@ -101,6 +101,7 @@ textstat has no `-v` or `-q`, no `--color` flag, no `help` command, and no `mcp`
 Capture runs on pipes, so these cannot be exercised:
 
 - Terminal-only behavior: wrapping at a live terminal width (pipes print unwrapped), paging, live regions and progress rendering, spinners, and every question or prompt. The "missing required input" failure that appears when `--file` is absent at a terminal never occurs, because an empty stdin pipe counts as an available source (the case `jsonkit-usage-missing-document-empty-stdin` records what happens instead).
+- The default view of a Command that names a piped view, such as `jsonkit paths`: off a terminal the piped view renders, so a case reaches the default only by selecting it, as the `paths` cases do with `-o list`.
 - Signals, cancellation exit codes (129, 130, 131, 143), and the closed-reader exit 141.
 - Machine-specific output, excluded rather than normalized: `mcp config` and `mcp install` (they embed the absolute path of the program), `manpage install`, `manpage update`, and `completion install` (they write into the home folder and print its path), and the textstat hidden `--timing` line (it prints elapsed milliseconds). The `logging` and `configuration` plugins' on-disk state under the sandbox home is not captured.
 - Output that depends on the platform: `jsonkit doctor` prints `Platform: linux`, so its expected files are the Linux capture (see `platform` in `META.json`).

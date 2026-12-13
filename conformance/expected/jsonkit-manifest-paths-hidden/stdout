@@ -157,6 +157,7 @@
         "jsonl"
       ],
       "default": "list",
+      "piped": "jsonl",
       "mediaTypes": {
         "list": null,
         "table": null,
@@ -201,7 +202,7 @@
       {
         "type": "string",
         "name": "format",
-        "description": "Select the output format, list by default.",
+        "description": "Select the output format, list on a terminal and jsonl otherwise.",
         "deprecated": null,
         "control": true,
         "long": "--format",

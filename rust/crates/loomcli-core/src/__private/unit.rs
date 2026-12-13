@@ -290,6 +290,7 @@ fn json_binding(kind: ResultCallKind, view: ResultView, path: &[String]) -> Resu
                 view: Arc::new(view),
             }],
             default: "json".to_owned(),
+            piped: "json".to_owned(),
         },
         path: path.to_vec(),
         selected: None,
@@ -455,6 +456,7 @@ pub fn middleware_context<O>(
     let result = parts.view.map(|name| DeclaredResult {
         kind: ResultCallKind::Views,
         views: Vec::new(),
+        piped: name.clone(),
         default: name,
     });
     let context = MiddlewareContext {

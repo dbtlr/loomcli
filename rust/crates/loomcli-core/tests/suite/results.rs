@@ -674,7 +674,7 @@ async fn a_views_call_replaces_appends_and_moves_the_default() {
     assert_eq!(
         reshaped(&replace, false).await,
         (
-            json!({"default":"list","kind":"rows","mediaTypes":{"list":null,"table":null},"views":["list","table"]}),
+            json!({"default":"list","kind":"rows","mediaTypes":{"list":null,"table":null},"piped":"list","views":["list","table"]}),
             "- one.txt\n- two words.txt\n".to_owned()
         )
     );
@@ -683,7 +683,7 @@ async fn a_views_call_replaces_appends_and_moves_the_default() {
     assert_eq!(
         reshaped(&append, false).await,
         (
-            json!({"default":"list","kind":"rows","mediaTypes":{"list":null,"table":null,"wide":null},"views":["list","table","wide"]}),
+            json!({"default":"list","kind":"rows","mediaTypes":{"list":null,"table":null,"wide":null},"piped":"list","views":["list","table","wide"]}),
             SEQUENCE.to_owned()
         )
     );
@@ -698,7 +698,7 @@ async fn a_views_call_replaces_appends_and_moves_the_default() {
     assert_eq!(
         reshaped(&persisted, false).await,
         (
-            json!({"default":"wide","kind":"rows","mediaTypes":{"list":null,"table":null,"wide":null,"narrow":null},"views":["list","table","wide","narrow"]}),
+            json!({"default":"wide","kind":"rows","mediaTypes":{"list":null,"table":null,"wide":null,"narrow":null},"piped":"wide","views":["list","table","wide","narrow"]}),
             "wide 2\n".to_owned()
         )
     );

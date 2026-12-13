@@ -102,15 +102,19 @@ pub(crate) struct ResultCall {
     pub(crate) kind: ResultCallKind,
     pub(crate) entries: Vec<ViewEntry>,
     pub(crate) default: Option<String>,
+    pub(crate) piped: Option<String>,
 }
 
 /// The finished result: every call read as one declaration. A later call replaces a key in place
-/// and appends a new one, a default once named persists, and the first key answers until one is.
+/// and appends a new one, a default or a piped view once named persists, and the first key answers until a default is.
 #[derive(Clone)]
 pub(crate) struct DeclaredResult {
     pub(crate) kind: ResultCallKind,
     pub(crate) views: Vec<ViewEntry>,
     pub(crate) default: String,
+    /// The view rendered when nothing selects another and stdout is not a terminal; the default
+    /// when none is named.
+    pub(crate) piped: String,
 }
 
 /// A Command's collected declarations.
@@ -1147,6 +1151,7 @@ impl CommandDeclaration {
             .find(|call| call.kind != ResultCallKind::Views)?;
         let mut views: Vec<ViewEntry> = Vec::new();
         let mut selected: Option<String> = None;
+        let mut piped: Option<String> = None;
         for call in &self.results {
             for entry in &call.entries {
                 match views.iter_mut().find(|known| known.key == entry.key) {
@@ -1157,15 +1162,20 @@ impl CommandDeclaration {
             if let Some(default) = &call.default {
                 selected = Some(default.clone());
             }
+            if let Some(name) = &call.piped {
+                piped = Some(name.clone());
+            }
         }
         let fallback = views
             .first()
             .map(|entry| entry.key.clone())
             .unwrap_or_default();
+        let default = selected.unwrap_or(fallback);
         Some(DeclaredResult {
             kind: declaration.kind,
             views,
-            default: selected.unwrap_or(fallback),
+            piped: piped.unwrap_or_else(|| default.clone()),
+            default,
         })
     }
 }

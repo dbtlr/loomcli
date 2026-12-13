@@ -16,7 +16,8 @@ pub mod views;
 mod plugin {
     use loomcli_core::{
         Activation, AnyPlugin, AttachedCommand, AttachedViews, Error, FailureForm,
-        MiddlewareContext, Next, NoOptions, Opt, Outcome, Plugin, ResultKindName, encode_failure,
+        MiddlewareContext, Next, NoOptions, Opt, Outcome, Plugin, ResultKindName, ResultNode,
+        encode_failure,
     };
     use serde::Serialize;
 
@@ -90,6 +91,7 @@ mod plugin {
             }
             return Ok(());
         };
+        let description = format_description(&result);
         let mut names = result.views;
         let mut provided = Vec::new();
         let mut added = AttachedViews::new();
@@ -111,20 +113,23 @@ mod plugin {
         }
         names.extend(provided.iter().cloned());
         command.extend([PROVIDED_VIEWS.value(provided)])?;
-        declare_format(
-            command,
-            names,
-            &format!(
-                "Select the output format, {} by default.",
-                loomcli_core::escape_control_characters(&result.default)
-            ),
-            short,
-            false,
-        )?;
+        declare_format(command, names, &description, short, false)?;
         if with_fields {
             declare_fields(command, false)?;
         }
         Ok(())
+    }
+
+    /// The `--format` line: the one default when a terminal and a pipe render the same view, and
+    /// both views otherwise, so help, the references, the man page, completion, and the manifest
+    /// say one sentence.
+    fn format_description(result: &ResultNode) -> String {
+        let default = loomcli_core::escape_control_characters(&result.default);
+        if result.piped == result.default {
+            return format!("Select the output format, {default} by default.");
+        }
+        let piped = loomcli_core::escape_control_characters(&result.piped);
+        format!("Select the output format, {default} on a terminal and {piped} otherwise.")
     }
 
     fn declare_format(

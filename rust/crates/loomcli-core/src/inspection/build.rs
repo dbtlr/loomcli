@@ -240,6 +240,7 @@ pub(crate) fn result_node(command: &CommandDeclaration) -> Option<ResultNode> {
             ResultKindName::Value
         },
         media_types,
+        piped: result.piped,
         views: result.views.into_iter().map(|entry| entry.key).collect(),
     })
 }

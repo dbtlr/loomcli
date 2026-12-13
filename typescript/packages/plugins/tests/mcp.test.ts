@@ -359,6 +359,21 @@ describe('a completed call', () => {
     });
   });
 
+  it('a Command that names a piped view still gets its application/json view', async () => {
+    await expect(resultOf('piped', 'chosen')).resolves.toEqual({
+      content: [{ text: '{\n  "key": "a"\n}\n', type: 'text' }],
+      isError: false,
+      structuredContent: { key: 'a' },
+    });
+  });
+
+  it('a Command with no application/json view renders its piped view', async () => {
+    await expect(resultOf('piped', 'unjsoned')).resolves.toEqual({
+      content: [{ text: '{"key":"a"}\n', type: 'text' }],
+      isError: false,
+    });
+  });
+
   it('a jsonl view stays text', async () => {
     await expect(resultOf('calls', 'lines')).resolves.toEqual({
       content: [{ text: '1\n2\n', type: 'text' }],

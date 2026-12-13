@@ -165,15 +165,23 @@ function optionsBlock({ command }: Subject): string[] {
   ]);
 }
 
-/** The result's kind and its views, the default marked. */
+/**
+ * The result's kind and its views, the default marked. When a pipe renders another view, the
+ * default is marked as the one on a terminal and the piped view as the one otherwise.
+ */
 function resultBlock({ command }: Subject): string[] {
   const { result } = command;
   if (result === null) {
     return [];
   }
-  const views = result.views
-    .map((view) => (view === result.default ? `${codeSpan(view)} (default)` : codeSpan(view)))
-    .join(', ');
+  const split = result.piped !== result.default;
+  const mark = (view: string): string => {
+    if (view === result.default) {
+      return split ? ' (default on a terminal)' : ' (default)';
+    }
+    return split && view === result.piped ? ' (default otherwise)' : '';
+  };
+  const views = result.views.map((view) => `${codeSpan(view)}${mark(view)}`).join(', ');
   return headed('Result', [`Kind: ${codeSpan(result.kind)}. Views: ${views}.`]);
 }
 

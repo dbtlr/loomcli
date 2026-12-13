@@ -298,8 +298,8 @@ interface CommandNode {
 
 /**
  * The result one Command declares: the unit its action emits, the view names in record order, the
- * name of the view core renders when nothing selects another, and the media type each view
- * declares, by view name, `null` where a view declares none.
+ * name of the view core renders when nothing selects another, the name it renders instead when
+ * stdout is not a terminal, and the media type each view declares, by view name, `null` where a view declares none.
  *
  * @public
  * @sealed
@@ -311,6 +311,11 @@ interface ResultNode {
   readonly views: readonly string[];
   /** The name of the view core renders when nothing selects another. */
   readonly default: string;
+  /**
+   * The name of the view core renders when nothing selects another and stdout is not a terminal,
+   * equal to `default` when the declaration names none.
+   */
+  readonly piped: string;
   /** The media type each view declares, by view name, and `null` where a view declares none. */
   readonly mediaTypes: Readonly<Record<string, string | null>>;
 }
@@ -706,6 +711,7 @@ function resultNode(result: DeclaredResult | undefined): ResultNode | null {
     default: result.default,
     kind: result.kind,
     mediaTypes: Object.freeze(Object.fromEntries(result.mediaTypes)),
+    piped: result.piped,
     views: Object.freeze([...result.views.keys()]),
   });
 }

@@ -350,6 +350,7 @@ async fn an_author_declared_json_view_is_kept_with_its_own_map_and_its_declared_
             "default": "json",
             "kind": "value",
             "mediaTypes": { "json": "application/json", "jsonl": "application/jsonl", "table": null },
+            "piped": "json",
             "views": ["json", "table", "jsonl"],
         })
     );
@@ -379,6 +380,7 @@ async fn an_author_declared_ndjson_key_is_not_served_by_the_alias_which_names_it
                 "ndjson": null,
                 "table": null,
             },
+            "piped": "ndjson",
             "views": ["ndjson", "table", "json", "jsonl"],
         })
     );
