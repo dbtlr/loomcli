@@ -178,7 +178,7 @@ $ wordlen count Ada --min 0 --format json
 → initialize, protocolVersion 2025-11-25
 {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"wordlen","version":"1.0.0","description":"Measure words."}}}
 → tools/list
-{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"count","description":"Print the length of each word.","inputSchema":{"type":"object","properties":{"words":{"type":"array","items":{"type":"string"},"minItems":1,"description":"The words to measure."},"min":{"type":"integer","minimum":1,"description":"Leave out a word shorter than this many characters.","default":"1"}},"required":["words"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}]}}
+{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"count","description":"Print the length of each word.","inputSchema":{"type":"object","properties":{"words":{"type":"array","items":{"type":"string"},"minItems":1,"description":"The words to measure."},"min":{"type":"integer","minimum":1,"description":"Leave out a word shorter than this many characters.","default":1}},"required":["words"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}]}}
 → tools/call count {"words":["Ada","Grace"],"min":4}
 {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"[\n  {\n    \"word\": \"Grace\",\n    \"length\": 5\n  }\n]\n"}],"isError":false}}
 → tools/call count {"words":["Ada"],"min":0}

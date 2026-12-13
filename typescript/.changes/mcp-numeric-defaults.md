@@ -1,0 +1,1 @@
+- Fix MCP `tools/list` so integer and number inputs advertise numeric defaults, including values in lists and tuples. The listing omits a default if any value cannot be converted.

@@ -322,7 +322,7 @@ async fn a_tool_lists_arguments_then_local_options_then_globals_with_each_publis
         concat!(
             r#"{"name":"read","description":"Read one value.","inputSchema":{"type":"object","properties":{"#,
             r#""path":{"type":"string","description":"A dot path from the document root."},"#,
-            r#""depth":{"description":"How deep to read.","minimum":1,"type":"integer","default":"1"},"#,
+            r#""depth":{"description":"How deep to read.","minimum":1,"type":"integer","default":1},"#,
             r#""quiet":{"type":"boolean","description":"Print the value alone."},"#,
             r#""old-depth":{"type":"string","description":"Deprecated: Use depth instead.\nThe former depth."},"#,
             r#""file":{"type":"string","description":"The document."},"#,
@@ -331,6 +331,58 @@ async fn a_tool_lists_arguments_then_local_options_then_globals_with_each_publis
             r#""annotations":{"readOnlyHint":true,"openWorldHint":false}}"#
         )
     );
+}
+
+#[tokio::test]
+async fn numeric_defaults_keep_their_shape_and_one_bad_word_omits_the_whole_default() {
+    let app = Application::new("draw")
+        .plugins([mcp()])
+        .extend([opted()])
+        .option(
+            "scale",
+            Opt::string()
+                .default("1.25e-1")
+                .validate(loomcli_validators::number()),
+        )
+        .option(
+            "point",
+            Opt::string()
+                .arity(2)
+                .multiple()
+                .default([["007", "-2"], ["0", "4"]])
+                .validate(loomcli_validators::integer()),
+        )
+        .option(
+            "steps",
+            Opt::string()
+                .multiple()
+                .default(["1", "1e3"])
+                .validate(Shaped(json!({"type": "integer"}))),
+        )
+        .option(
+            "timeout",
+            Opt::string()
+                .default("+10")
+                .validate(Shaped(json!({"type": "number", "default": 5}))),
+        )
+        .option(
+            "port",
+            Opt::string()
+                .multiple()
+                .default("8080")
+                .validate(loomcli_validators::port()),
+        )
+        .action(dispatch);
+    let tools = tools_of(&app).await;
+    let properties = &tool_named(&tools, "draw").unwrap()["inputSchema"]["properties"];
+    assert_eq!(
+        properties["scale"],
+        json!({"type": "number", "default": 0.125})
+    );
+    assert_eq!(properties["point"]["default"], json!([[7, -2], [0, 4]]));
+    assert!(properties["steps"].get("default").is_none());
+    assert!(properties["timeout"].get("default").is_none());
+    assert_eq!(properties["port"]["default"], json!([8080]));
 }
 
 #[tokio::test]
@@ -474,7 +526,7 @@ async fn a_tool_describes_the_word_schema_inside_each_fixed_size_group() {
     let properties = &tool_named(&tools, "draw").unwrap()["inputSchema"]["properties"];
     assert_eq!(
         serde_json::to_string(&properties["resize"]).unwrap(),
-        r#"{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2,"default":["800","600"]}"#
+        r#"{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2,"default":[800,600]}"#
     );
     assert_eq!(
         serde_json::to_string(&properties["point"]).unwrap(),

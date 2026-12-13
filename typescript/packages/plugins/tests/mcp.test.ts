@@ -169,7 +169,7 @@ describe('the listing', () => {
       inputSchema: {
         additionalProperties: false,
         properties: {
-          depth: { default: '1', description: 'How deep to read.', minimum: 1, type: 'integer' },
+          depth: { default: 1, description: 'How deep to read.', minimum: 1, type: 'integer' },
           file: { description: 'The document.', type: 'string' },
           'old-depth': {
             description: 'Deprecated: Use depth instead.\nThe former depth.',
@@ -184,6 +184,19 @@ describe('the listing', () => {
       },
       name: 'read',
     });
+  });
+
+  it('lists numeric defaults in their declared shape and omits a whole default if one word fails', async () => {
+    const draw = Object(toolNamed(await toolsOf('numericDefaults'), 'draw'));
+    const { properties } = draw.inputSchema;
+    expect(properties.scale).toEqual({ default: 0.125, type: 'number' });
+    expect(properties.limit.default).toBe(3);
+    expect(properties.point.default).toEqual([
+      [7, -2],
+      [0, 4],
+    ]);
+    expect(properties.steps).not.toHaveProperty('default');
+    expect(properties.timeout).not.toHaveProperty('default');
   });
 
   it('the properties keep declaration order: arguments, local options, then globals', async () => {
