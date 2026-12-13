@@ -127,7 +127,7 @@ The owner settled the shape on 2026-11-16 (LM-388): the handle gains `skip`, `wa
 
   No export is added, and none is removed.
 
-The contract is in [Live region](../core/output.md#live-region), [Progress events](../core/output.md#progress-events), the [prompts reference](../libs/prompts.md#progress), the [MCP plugin](../plugins/mcp.md), the [testing reference](../../typescript/docs/reference/testing.md#building-the-values-a-hook-reads), the authoring skill's [middleware and actions reference](../../typescript/packages/loom/skills/loom/references/middleware-and-actions.md), and the [glossary](../glossary.md#output).
+The contract is in [Live region](../core/output.md#live-region), [Progress events](../core/output.md#progress-events), the [prompts reference](../libs/prompts.md#progress), the [MCP plugin](../plugins/mcp.md), the [testing reference](../../typescript/docs/reference/testing.md#building-the-values-a-hook-reads), the authoring skill's [middleware and actions reference](../../typescript/packages/loom/skills/loom-typescript/references/middleware-and-actions.md), and the [glossary](../glossary.md#output).
 
 ## Considered options
 

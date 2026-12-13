@@ -1,6 +1,6 @@
 ---
-name: loom
-description: Use when writing, changing, testing, building, or shipping a command-line application built with Loom (@loomcli/core). Teaches how a Loom application fits together, which the code and its doc comments do not show, and links the reference for each rule.
+name: loom-typescript
+description: Use when writing, changing, testing, building, or shipping a TypeScript command-line application built with Loom (@loomcli/core). Teaches how a Loom application fits together, which the code and its doc comments do not show, and links the reference for each rule.
 metadata:
   version: "0.20.0"
 ---

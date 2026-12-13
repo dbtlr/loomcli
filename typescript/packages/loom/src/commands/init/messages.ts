@@ -168,6 +168,70 @@ function staleSkillFile(path: string): string {
   return `warning: ${escaped(path)} differs from what loom init wrote, and the running loom no longer ships it. Run loom init --force to remove it, or delete its header to keep it.`;
 }
 
+// Commands: init's skill root and the skills it manages, under ADR-0228.
+
+const skillRootQuestion = 'Where should loom init write the agent skills?';
+
+const repositoryRootChoice =
+  'The repository root, where agents working anywhere in it find the skills.';
+
+const workspaceRootChoice =
+  'The workspace root, where agents working anywhere in it find the skills.';
+
+const packageDirectoryChoice =
+  'The package directory, where agents find the skills only when they work in the package.';
+
+function addedSkillRoot(file: string): string {
+  return `Added paths.skillRoot to ${escaped(file)}.`;
+}
+
+function configWithoutObject(file: string): string {
+  return `Cannot add paths.skillRoot to ${escaped(file)}, because it no longer holds a JSON object. Correct the file, then run loom init again.`;
+}
+
+function skillRootHint(value: string, kind: 'repository' | 'workspace'): string {
+  if (kind === 'workspace') {
+    return `The agent skills are in the package directory. To write them at ${escaped(value)} instead, where agents working from the workspace root find them, set paths.skillRoot to "${escaped(value)}" in loom.config.json.`;
+  }
+  return `The agent skills are in the package directory. To write them at ${escaped(value)} instead, where agents working from the repository root find them, set paths.skillRoot to "${escaped(value)}" in loom.config.json.`;
+}
+
+function skillRootKeyIsHome(file: string, value: string): string {
+  return `paths.skillRoot in ${escaped(file)} names ${escaped(value)}, which is your home directory or a folder above it, where .agents/skills and .claude/skills are the global skill folders of every agent on this machine. Set paths.skillRoot to a folder below your home directory, such as the repository root, then run loom init again.`;
+}
+
+function skillRootIsHome(value: string): string {
+  return `The agent skills would go in ${escaped(value)}, the package directory, which is your home directory or a folder above it, where .agents/skills and .claude/skills are the global skill folders of every agent on this machine. Run loom init in a package below your home directory, or set paths.skillRoot in loom.config.json to a folder below it.`;
+}
+
+function linkedSkill(link: string, target: string): string {
+  return `Linked ${escaped(link)} to ${escaped(target)}.`;
+}
+
+function foreignSkillLink(link: string, current: string, target: string): string {
+  return `warning: ${escaped(link)} links to ${escaped(current)}, not to ${escaped(target)}, so it was left as it is. Run loom init --force to replace the link, which leaves what it links to in place.`;
+}
+
+function skillLinkInTheWay(link: string, target: string): string {
+  return `warning: ${escaped(link)} is in the way of the link to ${escaped(target)}, so it was left as it is. Remove or rename it, then run loom init again.`;
+}
+
+function linkedClaudeFolder(claude: string, agents: string): string {
+  return `warning: ${escaped(claude)} is reached through a symbolic link that does not lead to ${escaped(agents)}, so the Claude Code links were not made there. Make ${escaped(claude)} a real folder, or a link to ${escaped(agents)}, then run loom init again.`;
+}
+
+function newerSkillFolder(folder: string, written: string, running: string): string {
+  return `warning: ${escaped(folder)} was written by loom ${escaped(written)}, newer than this loom ${escaped(running)}, so it was left as it is. Upgrade loom to ${escaped(written)} or later, then run loom init again.`;
+}
+
+function movedSkillCopy(path: string, moved: string): string {
+  return `warning: ${escaped(path)} differs from what loom init wrote, and loom init now writes this skill at ${escaped(moved)}. Run loom init --force to remove the package's copy, or delete its header to keep it.`;
+}
+
+function earlierSkillFolder(folder: string, replacement: string): string {
+  return `warning: ${escaped(folder)} holds the authoring skill an earlier loom wrote, which is now ${escaped(replacement)}, and loom init removed nothing there, because a file in it was edited or is not init's, or a symbolic link reaches it. Remove ${escaped(folder)} by hand, or, when no symbolic link reaches it, run loom init --force to remove init's files there.`;
+}
+
 function installerWithoutRepository(path: string): string {
   return `warning: ${escaped(path)} was not written because package.json names no GitHub repository. Set repository to a GitHub address such as owner/name, then run loom init again.`;
 }
@@ -197,6 +261,7 @@ function unexportedApplication(path: string, application: string, noun: string):
 export {
   addedCargoKey,
   addedKey,
+  addedSkillRoot,
   cannotRead,
   cannotRemove,
   cannotWrite,
@@ -204,23 +269,37 @@ export {
   cargoInstallerWithoutRepository,
   cargoMissing,
   cargoPackageUnnamed,
+  configWithoutObject,
   coreUnresolved,
   coreWithoutApplication,
   createCargoManifestQuestion,
   createPackageQuestion,
   driftedManagedFile,
+  earlierSkillFolder,
   fileInTheWay,
+  foreignSkillLink,
   installerWithoutRepository,
   invalidCrateName,
   invalidDirectoryName,
   languageDisagrees,
+  linkedClaudeFolder,
+  linkedSkill,
   linterQuestion,
   manyApplicationExports,
+  movedSkillCopy,
+  newerSkillFolder,
   noApplicationExport,
   notEmptyWithoutCargoManifest,
   notEmptyWithoutPackage,
+  packageDirectoryChoice,
   plainTypescript,
   removedFile,
+  repositoryRootChoice,
+  skillLinkInTheWay,
+  skillRootHint,
+  skillRootIsHome,
+  skillRootKeyIsHome,
+  skillRootQuestion,
   staleSkillFile,
   testRunnerQuestion,
   typescriptOption,
@@ -228,5 +307,6 @@ export {
   unexportedApplication,
   unloadedApplication,
   unreadReason,
+  workspaceRootChoice,
   wroteFile,
 };

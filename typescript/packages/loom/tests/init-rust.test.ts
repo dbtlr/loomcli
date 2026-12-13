@@ -23,8 +23,10 @@
  *   `src/main.rs`.
  * - The managed files. `clippy.toml` carries init's header and names each process call core owns
  *   with the host member to use instead; an edited one draws the drift warning, and `--force`
- *   re-renders it. The piece `skill` writes the changelog skill alone. `install.sh` reads the
- *   release name from the binary target and the repository from `Cargo.toml`.
+ *   re-renders it. The piece `skill` writes the changelog skill alone, the one text both adapters
+ *   render, with its link under `.claude/skills/`, and never the TypeScript authoring skill.
+ *   `install.sh` reads the release name from the binary target and the repository from
+ *   `Cargo.toml`.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -46,6 +48,7 @@ import {
   rustLibraryRoot,
 } from '../src/content/rust-scaffold.js';
 import { conventionalFiles } from '../src/helpers/changelog.js';
+import { loomVersion } from '../src/helpers/loom-version.js';
 import { renderManaged } from '../src/helpers/managed.js';
 import { put, removeRoots, temporaryRoot } from './fixture.js';
 import { snapshot } from './package.js';
@@ -146,6 +149,7 @@ function rustPackage(files: Record<string, string> = {}, tables = allCrates) {
 
 const guidePath = '.changes/README.md';
 const skillPath = '.agents/skills/loom-changelog/SKILL.md';
+const skillLink = 'Linked .claude/skills/loom-changelog to ../../.agents/skills/loom-changelog.';
 const testPath = 'tests/application.rs';
 
 /** The warning a package that names no GitHub repository draws for the installer script. */
@@ -173,6 +177,7 @@ test('in an empty directory --language rust scaffolds a new Rust application and
       'Wrote clippy.toml.',
       `Wrote ${guidePath}.`,
       `Wrote ${skillPath}.`,
+      skillLink,
       '',
     ].join('\n'),
   });
@@ -183,26 +188,25 @@ test('in an empty directory --language rust scaffolds a new Rust application and
   expect(read(directory, testPath)).toBe(rustAssemblyTest('notes'));
   expect(read(directory, 'clippy.toml')).toBe(renderManaged(clippyConfig, 'toml'));
   expect(read(directory, guidePath)).toBe(renderManaged(fragmentGuide(conventionalFiles, 'rust')));
-  expect(read(directory, skillPath)).toBe(renderManaged(changelogSkill(conventionalFiles, 'rust')));
-  for (const absent of ['package.json', 'loom.config.json', '.agents/skills/loom', 'install.sh']) {
-    expect(existsSync(join(directory, absent))).toBe(false);
+  expect(read(directory, skillPath)).toBe(renderManaged(changelogSkill, 'markdown', loomVersion));
+  const absent = [
+    'package.json',
+    'loom.config.json',
+    '.agents/skills/loom',
+    '.agents/skills/loom-typescript',
+    'install.sh',
+  ];
+  for (const path of absent) {
+    expect(existsSync(join(directory, path))).toBe(false);
   }
 });
 
-test('the changelog skill and fragment guide name cargo and Cargo.toml in a Rust package, not the TypeScript tools', async () => {
+test('the fragment guide names cargo and Cargo.toml in a Rust package, not the TypeScript tools', async () => {
   const directory = emptyDirectory();
   await runLoom(directory, ['init', '--language', 'rust']);
-  const skill = read(directory, skillPath);
   const guide = read(directory, guidePath);
-  expect(skill).toContain('Run `loom` from the package directory, such as `loom changelog check`');
-  expect(skill).toContain('Run `cargo check`, because the cut refreshes no `Cargo.lock`.');
-  expect(skill).toContain(
-    "Commit `CHANGELOG.md`, `Cargo.toml`, or the workspace root's `Cargo.toml`",
-  );
   expect(guide).toContain('sets the version in `Cargo.toml`');
-  for (const text of [skill, guide]) {
-    expect(text).not.toMatch(/package\.json|pnpm|npx|tsc/u);
-  }
+  expect(guide).not.toMatch(/package\.json|pnpm|npx|tsc/u);
 });
 
 test('the new Cargo.toml names the directory at version 0.0.0 on the 2024 edition', () => {
@@ -576,8 +580,9 @@ test('a clippy.toml without init’s header is the author’s, and init never wr
 test('the piece skill writes the changelog skill alone in a Rust package', async () => {
   const directory = rustPackage();
   const result = await runLoom(directory, ['init', '--only', 'skill']);
-  expect(result).toMatchObject({ status: 0, stdout: `Wrote ${skillPath}.\n` });
+  expect(result).toMatchObject({ status: 0, stdout: `Wrote ${skillPath}.\n${skillLink}\n` });
   expect(existsSync(join(directory, '.agents/skills/loom'))).toBe(false);
+  expect(existsSync(join(directory, '.agents/skills/loom-typescript'))).toBe(false);
 });
 
 test('install.sh reads the release name from the binary target and the repository from Cargo.toml', async () => {

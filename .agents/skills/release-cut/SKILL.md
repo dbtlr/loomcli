@@ -49,7 +49,7 @@ The compiled `### Breaking Changes` section lists entries in commit order, and t
 
 ### Review the authoring skill
 
-The release guard fails a cut whose authoring skill, `typescript/packages/loom/skills/loom/SKILL.md`, names a `metadata.version` other than the release version, and it rejects any change to the skill in the cut itself. Review the skill before the cut, in an ordinary PR:
+The release guard fails a cut whose authoring skill, `typescript/packages/loom/skills/loom-typescript/SKILL.md`, names a `metadata.version` other than the release version, and it rejects any change to the skill in the cut itself. Review the skill before the cut, in an ordinary PR:
 
 1. Learn the target version. In the `typescript/` workspace directory of a checkout of the cut base, install with the frozen lockfile and run `pnpm run build`, because `pnpm loom` runs the built `dist`. Then run `pnpm loom release cut --dry-run --date YYYY-MM-DD`, with the same `--target VERSION` when one is specified, and read the version it prints.
 2. Read every pending feature and breaking fragment, and the cycle diff where a fragment is unclear, against what `SKILL.md` and each file in `references/` teach. Update each passage a change makes wrong or incomplete.

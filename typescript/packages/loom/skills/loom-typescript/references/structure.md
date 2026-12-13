@@ -77,9 +77,9 @@ A skill the application installs for agents can carry a generated reference for 
 
 ## The toolchain configuration file
 
-A package that keeps the conventions needs no `loom.config.json`. Add one beside `package.json` only to move a path, under [The configuration file](../../../../../../docs/toolchain/build.md#the-configuration-file).
+A package that keeps the conventions needs no `loom.config.json`. Add one beside `package.json` only to move a path, under [The configuration file](../../../../../../docs/toolchain/build.md#the-configuration-file). `loom init` writes one itself only to hold a confirmed `paths.skillRoot`.
 
 - `paths.application` and `paths.entry` follow `paths.source` unless they are set themselves, and every path resolves against the package directory.
 - The application module and the entry need different base names. A `node` or `bun` bundle names each output file for its module alone, so an entry at `src/cli/application.ts` beside an application module at `src/application.ts` fails the build.
 - `loom init` reads the configured paths when it writes the scaffold files, but it writes each scaffold file once and never updates it. When you move `paths.source` later, update `tsconfig.json`'s `include`, the linter's file globs, and the `check` script's lint target yourself.
-- The agent skills stay at `.agents/skills/`, and `package.json`, `tsconfig.json`, and the linter's file stay at the package root, whatever the file holds.
+- `package.json`, `tsconfig.json`, and the linter's file stay at the package root, whatever the file holds. The agent skills go under [the skill root](../../../../../../docs/toolchain/init.md#the-skill-root), which `paths.skillRoot` names: `loom init` finds the repository root, asks at a terminal, and writes the answer as `paths.skillRoot` in `loom.config.json`.

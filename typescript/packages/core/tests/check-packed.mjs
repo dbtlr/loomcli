@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, readlink, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
@@ -169,25 +169,34 @@ const scaffolds = [
 ];
 
 /** The files of the authoring skill in this repository, as paths below its folder. */
-const references = await readdir(join(root, 'packages/loom/skills/loom/references'));
+const references = await readdir(join(root, 'packages/loom/skills/loom-typescript/references'));
 const authoringSkillFiles = ['SKILL.md', ...references.map((name) => `references/${name}`)];
+
+/** Where `loom init` writes the authoring skill, in a package that is its own skill root. */
+const authoringSkillFolder = '.agents/skills/loom-typescript';
+
+/** The header of a skill file the packed `loom` writes, which names the packed version. */
+const skillHeader = new RegExp(
+  `<!-- Managed by loom init ${version.replaceAll('.', String.raw`\.`)}\\. sha256:[\\da-f]{64} -->`,
+  'u',
+);
 
 /**
  * Requires the packed `loom init` to have written the authoring skill, which proves the tarball
- * carries the `skills` folder: `SKILL.md` and each reference, with init's header and documentation
- * links at the packed version's tag.
+ * carries the `skills` folder: `SKILL.md` and each reference, with init's header naming the packed
+ * version, documentation links at the packed version's tag, and the Claude Code link to the folder.
  */
 async function checkAuthoringSkill(directory, label) {
   assert.ok(authoringSkillFiles.length > 1, `${label}: the repository holds no authoring skill`);
   for (const file of authoringSkillFiles) {
-    const path = join(directory, '.agents/skills/loom', file);
+    const path = join(directory, authoringSkillFolder, file);
     const text = await readFile(path, 'utf8').catch(() => undefined);
-    assert.notEqual(text, undefined, `${label}: init wrote no .agents/skills/loom/${file}`);
-    assert.match(text, /<!-- Managed by loom init\. sha256:[\da-f]{64} -->/u, `${label}: ${file}`);
+    assert.notEqual(text, undefined, `${label}: init wrote no ${authoringSkillFolder}/${file}`);
+    assert.match(text, skillHeader, `${label}: ${file}`);
   }
   const written = await Promise.all(
     authoringSkillFiles.map((file) =>
-      readFile(join(directory, '.agents/skills/loom', file), 'utf8'),
+      readFile(join(directory, authoringSkillFolder, file), 'utf8'),
     ),
   );
   const links = `https://github.com/dbtlr/loomcli/blob/typescript/v${version}/`;
@@ -199,6 +208,59 @@ async function checkAuthoringSkill(directory, label) {
     written.every((text) => !/\]\((?:\.\.\/)+docs\//u.test(text)),
     `${label}: a link still reaches into the repository by a relative path`,
   );
+  assert.equal(
+    await readlink(join(directory, '.claude/skills/loom-typescript')),
+    '../../.agents/skills/loom-typescript',
+    `${label}: init made no Claude Code link to the authoring skill`,
+  );
+}
+
+/** The files under a folder, by path below it, with their bytes, following no link. */
+async function filesUnder(folder, prefix = '') {
+  const files = new Map();
+  for (const entry of await readdir(join(folder, prefix), { withFileTypes: true })) {
+    const path = join(prefix, entry.name);
+    if (entry.isDirectory()) {
+      for (const [below, bytes] of await filesUnder(folder, path)) {
+        files.set(below, bytes);
+      }
+    } else if (entry.isFile()) {
+      const bytes = await readFile(join(folder, path));
+      files.set(path, bytes.toString('base64'));
+    } else {
+      files.set(path, `link to ${await readlink(join(folder, path))}`);
+    }
+  }
+  return files;
+}
+
+/**
+ * ADR-0228's test 11: the skill files the packed `loom init` writes, run over by the last released
+ * `@loomcli/loom`, the registry's `latest`, are left byte for byte. A `loom` released before the
+ * record reads the versioned header as no managed header, so it treats each file as the author's;
+ * it may add its own earlier `loom` folder beside them, which a later run of this `loom` removes.
+ */
+async function checkReleasedLoom(temporary) {
+  const directory = join(temporary, 'released', 'notes');
+  await mkdir(directory, { recursive: true });
+  const bin = join(temporary, 'node_modules/.bin/loom');
+  const initialized = run(bin, ['init', '--only', 'skill'], directory);
+  assert.equal(initialized.status, 0, initialized.output);
+  const ours = new Map(
+    [...(await filesUnder(directory))].filter(([path]) => !path.startsWith(`.agents/skills/loom/`)),
+  );
+  assert.ok(ours.has('.agents/skills/loom-changelog/SKILL.md'), initialized.output);
+  const latest = pnpmOutput(['view', '@loomcli/loom', 'version'], temporary).trim();
+  pnpm(['dlx', `@loomcli/loom@${latest}`, 'init', '--only', 'skill'], directory);
+  const after = await filesUnder(directory);
+  for (const [path, bytes] of ours) {
+    assert.equal(
+      after.get(path),
+      bytes,
+      `loom ${latest} changed ${path}, which loom ${version} wrote`,
+    );
+  }
+  return latest;
 }
 
 /**
@@ -311,7 +373,8 @@ function mcpSession(command, args, cwd, requests) {
   });
 }
 
-function pnpm(args, cwd) {
+/** Runs pnpm, the package manager that runs this check, and returns what it printed. */
+function pnpmOutput(args, cwd) {
   let command = packageManager;
   let commandArgs = args;
   if (/\.[cm]?js$/.test(packageManager)) {
@@ -320,6 +383,11 @@ function pnpm(args, cwd) {
   }
   const result = run(command, commandArgs, cwd);
   assert.equal(result.status, 0, result.output);
+  return result.stdout;
+}
+
+function pnpm(args, cwd) {
+  pnpmOutput(args, cwd);
 }
 
 const source = fileURLToPath(new URL('runtime-consumer', import.meta.url));
@@ -1042,8 +1110,9 @@ try {
   for (const scaffold of scaffolds) {
     await checkScaffold(temporary, scaffold);
   }
+  const released = await checkReleasedLoom(temporary);
   process.stdout.write(
-    `Packed @loomcli/core, @loomcli/plugins, @loomcli/validators, @loomcli/prompts, @loomcli/testing, @loomcli/eslint-plugin, and @loomcli/loom ${version}: ${selected.join(' and ')} linted the seven tarballs with publint and the declarations of the six libraries with attw, ran the installed tarballs, and printed ${invocations.length} expected outputs, the action line, the overridden help page in both variants, the overridden version line, the collected manifest values, the manifest document, the validated and rejected options, a supplied linked prompt, declared option groups with structured failures, dotenv values in argv and named runs, the configured word from the named TOML file and the home YAML file, the three completion scripts, an MCP session from a pack that lists no protocol dependency, a suggestion, a run on a mock process, a color choice, a background choice, a verbosity, a console line the patch-console plugin routed, a log record appended under the state directory, a self-update refusal, a service refusal, a skills refusal, the generated man pages, the installation, log, and cache directories applicationDirectory resolves, the loom bin checking a package's fragments, ${scaffolds.length} scaffolds the loom bin wrote that passed their own check script and, with oxlint and with ESLint, failed on an undescribed option, Markdown Details imported as text and rendered from a packed loom bundle, a fixture the loom bin bundled that reads distributed while its source reads source, and a fixture Bun and Rolldown bundled with no define that measures text and reads source.\n`,
+    `Packed @loomcli/core, @loomcli/plugins, @loomcli/validators, @loomcli/prompts, @loomcli/testing, @loomcli/eslint-plugin, and @loomcli/loom ${version}: ${selected.join(' and ')} linted the seven tarballs with publint and the declarations of the six libraries with attw, ran the installed tarballs, and printed ${invocations.length} expected outputs, the action line, the overridden help page in both variants, the overridden version line, the collected manifest values, the manifest document, the validated and rejected options, a supplied linked prompt, declared option groups with structured failures, dotenv values in argv and named runs, the configured word from the named TOML file and the home YAML file, the three completion scripts, an MCP session from a pack that lists no protocol dependency, a suggestion, a run on a mock process, a color choice, a background choice, a verbosity, a console line the patch-console plugin routed, a log record appended under the state directory, a self-update refusal, a service refusal, a skills refusal, the generated man pages, the installation, log, and cache directories applicationDirectory resolves, the loom bin checking a package's fragments, ${scaffolds.length} scaffolds the loom bin wrote that passed their own check script and, with oxlint and with ESLint, failed on an undescribed option, skill files the released loom ${released} left byte for byte, Markdown Details imported as text and rendered from a packed loom bundle, a fixture the loom bin bundled that reads distributed while its source reads source, and a fixture Bun and Rolldown bundled with no define that measures text and reads source.\n`,
   );
 } finally {
   await rm(temporary, { force: true, recursive: true });

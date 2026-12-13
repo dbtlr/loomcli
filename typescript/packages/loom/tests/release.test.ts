@@ -280,7 +280,7 @@ test('an explicit feature-only cut passes admission and plans and records its se
   put(root, 'packages/loom/package.json', '{"name":"@sample/loom","private":true}\n');
   put(
     root,
-    'packages/loom/skills/loom/SKILL.md',
+    'packages/loom/skills/loom-typescript/SKILL.md',
     "---\nname: loom\ndescription: The authoring skill.\nmetadata:\n  version: '0.21.0'\n---\n\n# Author\n",
   );
   const base = commit(root);

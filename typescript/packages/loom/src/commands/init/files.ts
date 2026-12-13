@@ -15,9 +15,6 @@ import { cannotRead, cannotWrite, fileInTheWay, wroteFile } from './messages.js'
 /** The pieces that read the application's name from the package's manifest. */
 const namedPieces: readonly Piece[] = ['package', 'application', 'entry', 'test', 'install'];
 
-/** The changelog skill, where coding agents look for skills, whatever the configuration holds. */
-const skillPath = '.agents/skills/loom-changelog/SKILL.md';
-
 /** The mode init writes the installer script with, so an operator can run it directly. */
 const executableMode = 0o755;
 
@@ -118,17 +115,18 @@ function writeOnce(run: FileRun, path: string, text: string) {
 /**
  * Keeps a managed file current: writes it when it is missing, re-renders it while its checksum
  * matches, and warns about a drifted one, re-rendering it under `--force`. A file without a header
- * is the author's, so init never writes it. A mode, when given, applies on every write, and the
- * syntax names the comment a file without a `#!` line carries its header in.
+ * is the author's, so init never writes it. A mode, when given, applies on every write, the
+ * syntax names the comment a file without a `#!` line carries its header in, and a version, which a
+ * skill file's header carries, names the `loom` that wrote it.
  */
 function writeManaged(
   run: FileRun,
   path: string,
   content: string,
-  { mode, syntax }: { mode?: number; syntax?: ManagedSyntax } = {},
+  { mode, syntax, version }: { mode?: number; syntax?: ManagedSyntax; version?: string } = {},
 ) {
   const absolute = join(run.directory, path);
-  const rendered = renderManaged(content, syntax);
+  const rendered = renderManaged(content, syntax, version);
   if (!existsSync(absolute)) {
     write(run, path, rendered, mode);
     return;
@@ -147,10 +145,11 @@ function writeManaged(
 
 export {
   executableMode,
+  statOf,
+  writeFailure,
   isSelected,
   namedPieces,
   readFile,
-  skillPath,
   write,
   writeFile,
   writeManaged,

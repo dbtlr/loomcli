@@ -47,7 +47,7 @@ async function compile(cwd, keep = false) {
 }
 
 const exampleFolders = [
-  'typescript/packages/loom/skills/loom',
+  'typescript/packages/loom/skills/loom-typescript',
   'docs/core',
   'docs/plugins',
   'docs/libs',

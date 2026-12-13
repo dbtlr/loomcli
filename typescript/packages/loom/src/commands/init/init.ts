@@ -1,12 +1,10 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, rmSync } from 'node:fs';
-import { basename, join, posix, resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
 
 import { UsageError } from '@loomcli/core';
 import type { ActionHandler } from '@loomcli/core';
 import { confirm, select } from '@loomcli/prompts';
 
-import { authoringSkill, shippedSkillFiles } from '../../content/authoring-skill.js';
-import { changelogSkill } from '../../content/changelog-skill.js';
 import { fragmentGuide } from '../../content/fragment-guide.js';
 import { installerScript } from '../../content/installer-script.js';
 import {
@@ -31,7 +29,6 @@ import { cargoManifestFile } from '../../helpers/cargo-manifest.js';
 import { packagePaths } from '../../helpers/loom-config.js';
 import type { LoomConfig, PackageLanguage, PostInstall } from '../../helpers/loom-config.js';
 import { loomVersion, typescriptRange } from '../../helpers/loom-version.js';
-import { hasDrifted, readManaged } from '../../helpers/managed.js';
 import { parseManifest } from '../../helpers/manifest.js';
 import { nearestPackageDirectory, packageLanguage } from '../../helpers/package-directory.js';
 import { report } from '../../helpers/report.js';
@@ -65,8 +62,6 @@ import {
   executableMode,
   isSelected,
   namedPieces,
-  readFile,
-  skillPath,
   write,
   writeFile,
   writeManaged,
@@ -74,7 +69,6 @@ import {
 import type { FileRun } from './files.js';
 import {
   addedKey,
-  cannotRemove,
   createCargoManifestQuestion,
   createPackageQuestion,
   installerWithoutRepository,
@@ -85,8 +79,6 @@ import {
   notEmptyWithoutCargoManifest,
   notEmptyWithoutPackage,
   plainTypescript,
-  removedFile,
-  staleSkillFile,
   testRunnerQuestion,
   typescriptOption,
   typescriptPiece,
@@ -95,12 +87,12 @@ import {
   unreadReason,
 } from './messages.js';
 import { initRust } from './rust.js';
+import { planSkillRoot, readConfigFile } from './skill-root.js';
+import type { PlanContext, SkillRootPlan } from './skill-root.js';
+import { typescriptSkills, writeSkills } from './skills.js';
 
 /** The compiler configuration the `check` script's `tsc --noEmit` runs against. */
 const typescriptConfigPath = 'tsconfig.json';
-
-/** The folder of the authoring skill, where coding agents look for skills, whatever the configuration holds. */
-const authoringSkillFolder = '.agents/skills/loom';
 
 /**
  * Where one init run in a TypeScript package acts, and how it reports, under `FileRun`. `layout`
@@ -293,93 +285,6 @@ function checkManifest(target: Where, only: readonly Piece[]) {
   if (namedPieces.some((piece) => isSelected(only, piece))) {
     scaffoldName(manifest);
   }
-}
-
-/**
- * Whether each folder from the package directory down to `folder` is a real directory, not a
- * symbolic link, so the sweep never reaches files outside the package through a link.
- */
-function ownFolder(run: Run, folder: string): boolean {
-  const parts = folder.split('/');
-  return parts.every((_part, index) => {
-    const stats = lstatSync(join(run.directory, ...parts.slice(0, index + 1)), {
-      throwIfNoEntry: false,
-    });
-    return stats?.isDirectory() === true;
-  });
-}
-
-/**
- * The Markdown files under the authoring skill's folder, as paths from the package directory, in
- * walk order, with symbolic links left out. A package that has no such folder, or reaches it through a
- * symbolic link, yields none.
- */
-function authoringSkillFiles(run: Run, folder = authoringSkillFolder): string[] {
-  if (!ownFolder(run, folder)) {
-    return [];
-  }
-  return readdirSync(join(run.directory, folder), { withFileTypes: true })
-    .toSorted((left, right) => left.name.localeCompare(right.name))
-    .flatMap((entry) => {
-      const path = posix.join(folder, entry.name);
-      if (entry.isDirectory()) {
-        return authoringSkillFiles(run, path);
-      }
-      return entry.isFile() && entry.name.endsWith('.md') ? [path] : [];
-    });
-}
-
-/** Removes a file init managed, and each directory the removal leaves empty below the skill folder. */
-function removeManaged(run: Run, path: string) {
-  try {
-    rmSync(join(run.directory, path));
-    for (
-      let folder = posix.dirname(path);
-      folder !== authoringSkillFolder && folder.startsWith(`${authoringSkillFolder}/`);
-      folder = posix.dirname(folder)
-    ) {
-      if (readdirSync(join(run.directory, folder)).length > 0) {
-        break;
-      }
-      rmdirSync(join(run.directory, folder));
-    }
-  } catch (error) {
-    throw new Error(cannotRemove(path, systemErrorCode(error)), { cause: error });
-  }
-  run.line(removedFile(path));
-}
-
-/**
- * Removes the Markdown files of the authoring skill's folder that init wrote and the running loom
- * no longer renders. An unedited one goes, an edited one goes under `--force` and otherwise stays
- * with a warning, and a file without init's header is the author's and is never touched.
- */
-function sweepStaleSkillFiles(run: Run, rendered: ReadonlySet<string>) {
-  for (const path of authoringSkillFiles(run)) {
-    const file = rendered.has(path) ? undefined : readManaged(readFile(run, path));
-    if (file === undefined) {
-      // Rendered by this run, or a file of the author's, which init never touches.
-    } else if (hasDrifted(file) && !run.force) {
-      run.warn(staleSkillFile(path));
-    } else {
-      removeManaged(run, path);
-    }
-  }
-}
-
-/**
- * Keeps the authoring skill current, one managed file for each file the running loom ships under
- * `.agents/skills/loom/`, then sweeps the files it no longer renders.
- */
-async function writeAuthoringSkill(run: Run) {
-  const files = authoringSkill(loomVersion, await shippedSkillFiles()).map(({ content, path }) => ({
-    content,
-    path: posix.join(authoringSkillFolder, path),
-  }));
-  for (const { content, path } of files) {
-    writeManaged(run, path, content);
-  }
-  sweepStaleSkillFiles(run, new Set(files.map(({ path }) => path)));
 }
 
 /**
@@ -643,7 +548,11 @@ function neededQuestions(
 
 /** One init run over the pieces it is limited to, all of them by default. */
 async function runInit(
-  run: Omit<Run, 'directory' | 'layout'> & { only: readonly Piece[]; target: Target },
+  run: Omit<Run, 'directory' | 'layout'> & {
+    only: readonly Piece[];
+    skills: SkillRootPlan | undefined;
+    target: Target;
+  },
 ) {
   const { directory, fresh, layout } = run.target;
   const context: Run = {
@@ -688,13 +597,36 @@ async function runInit(
   if (selected('changes')) {
     writeManaged(context, layout.guide, fragmentGuide(layout));
   }
-  if (selected('skill')) {
-    writeManaged(context, skillPath, changelogSkill(layout));
-    await writeAuthoringSkill(context);
+  if (run.skills !== undefined) {
+    writeSkills(context, run.skills, await typescriptSkills());
   }
   if (selected('install')) {
     writeInstaller(context, run.target);
   }
+}
+
+/** What init's action context gives the skill root's plan. */
+type InitContext = Parameters<ActionHandler<typeof init>>[0];
+
+/**
+ * What the skill root's plan reads from the run: the configuration the run reads, the file it read
+ * it from, the host, and whether the operator can be asked. A new application reads no file.
+ */
+function skillRootContext(context: InitContext, place: Where, config: LoomConfig): PlanContext {
+  const noConfig = context.supplied.options['no-config'] === true;
+  return {
+    config,
+    configFile: readConfigFile(context.host, place.directory, {
+      config: context.supplied.options.config,
+      fresh: place.fresh,
+      noConfig,
+    }),
+    directory: place.directory,
+    host: context.host,
+    interactive: context.interactive,
+    noConfig,
+    question: context,
+  };
 }
 
 /**
@@ -727,10 +659,14 @@ export const initPackage: ActionHandler<typeof init> = async (context) => {
       postInstall: config.postInstall,
       tagPrefix: config.tagPrefix,
     };
+    const planSkills = async () =>
+      isSelected(options.only, 'skill')
+        ? planSkillRoot(skillRootContext(context, place, config))
+        : undefined;
     if (place.language === 'rust') {
       const { directory } = place;
       const run = { directory, force: options.force, host, line, onShutdown, signal, warn };
-      await initRust(run, target, options.only);
+      await initRust(run, { ...target, planSkills }, options.only);
       return '';
     }
     checkManifest(place, options.only);
@@ -759,6 +695,7 @@ export const initPackage: ActionHandler<typeof init> = async (context) => {
         skipIfSupplied: true,
       });
     }
+    const skills = await planSkills();
     await runInit({
       force: options.force,
       host,
@@ -766,6 +703,7 @@ export const initPackage: ActionHandler<typeof init> = async (context) => {
       onShutdown,
       only: options.only,
       signal,
+      skills,
       target,
       tooling: { linter, runner },
       warn,
