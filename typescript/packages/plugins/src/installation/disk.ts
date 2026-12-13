@@ -53,13 +53,13 @@ function digestOf(content: string | Uint8Array): string {
 /**
  * What `lstat` finds at `path` without following a link, or `undefined` when nothing is there. A
  * file where one of its folders is needed, or a link to a folder that does not exist, fails the
- * read, naming the path, because the path may still hold what the record says once the folder is
+ * read, naming the recorded path, because it may still hold what the record says once the folder is
  * back.
  */
-function lstatIfPresent(path: string): Stats | undefined {
-  const stats = reading(path, () => lstatSync(path, { throwIfNoEntry: false }));
+function lstatIfPresent(path: string, named = path): Stats | undefined {
+  const stats = reading(named, () => lstatSync(path, { throwIfNoEntry: false }));
   if (stats === undefined && hasDanglingLink(dirname(path))) {
-    throw dangling(path);
+    throw dangling(named);
   }
   return stats;
 }

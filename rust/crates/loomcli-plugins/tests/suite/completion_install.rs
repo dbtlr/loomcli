@@ -911,6 +911,89 @@ async fn nushell_uninstall_removes_the_script_and_record_and_preserves_config() 
     }
 }
 
+#[tokio::test]
+async fn keeps_the_recorded_startup_line_until_a_broken_directory_link_is_repaired() {
+    for pending in [false, true] {
+        let b = Sandbox::new();
+        let startup = b.home.join(".zshrc");
+        let release = b.home.join("dotfiles/release");
+        let moved = b.home.join("unavailable");
+        fs::create_dir_all(&release).unwrap();
+        fs::write(release.join("zshrc"), "setopt autocd\n").unwrap();
+        symlink("release", b.home.join("dotfiles/current")).unwrap();
+        if pending {
+            // The parent of the linked folder is dotfiles, even though the link sits in home.
+            fs::create_dir(b.home.join("dotfiles/sub")).unwrap();
+            symlink("dotfiles/sub", b.home.join("alias")).unwrap();
+            symlink(b.home.join("profile"), &startup).unwrap();
+            symlink("alias/../current/zshrc", b.home.join("profile")).unwrap();
+        } else {
+            symlink("dotfiles/current/zshrc", &startup).unwrap();
+        }
+        let install = completion_run(&b, &["install", "zsh"]).await;
+        assert_eq!(install.status, 0, "{}", install.stderr);
+        let held = b.recorded("zsh");
+        let line = zsh_line(&b.script("zsh"));
+        assert_eq!(held["lines"], json!([{"line": line, "path": startup}]));
+        if pending {
+            // The first install stopped just before it committed the record.
+            b.edit_record("zsh", |file| {
+                file["state"] = json!("pending");
+                file["files"] = json!([{"intended": held["files"][0]["digest"], "path": b.script("zsh"), "prior": null}]);
+                file["lines"] = json!([{"intended": line, "path": startup, "prior": null}]);
+            });
+        }
+        fs::rename(&release, &moved).unwrap();
+        let before = tree(&b.root);
+        for args in [&["uninstall", "zsh"][..], &["update"], &["install", "zsh"]] {
+            let result = completion_run(&b, args).await;
+            assert_eq!(result.status, 1, "{args:?}: {}", result.stderr);
+            assert_eq!(result.stdout, "");
+            assert_eq!(
+                result.stderr,
+                format!(
+                    "Cannot reach {} because one of its folders is a link to a folder that does not exist. Create that folder or remove the link, then run the command again.\n",
+                    startup.display()
+                )
+            );
+            assert!(tree(&b.root) == before, "{args:?} changed the installation");
+        }
+        fs::rename(moved, release).unwrap();
+        let result = completion_run(&b, &["uninstall", "zsh"]).await;
+        assert_eq!(result.status, 0, "{}", result.stderr);
+        assert_eq!(fs::read_to_string(startup).unwrap(), "setopt autocd\n");
+        assert!(!b.record_path("zsh").exists());
+    }
+}
+
+#[tokio::test]
+async fn removes_the_script_when_a_linked_startup_file_has_a_missing_final_target() {
+    let b = Sandbox::new();
+    let startup = b.home.join(".zshrc");
+    let target = b.home.join("profile");
+    fs::write(&target, "").unwrap();
+    symlink("profile", &startup).unwrap();
+    let install = completion_run(&b, &["install", "zsh"]).await;
+    assert_eq!(install.status, 0, "{}", install.stderr);
+    fs::remove_file(target).unwrap();
+    let result = completion_run(&b, &["uninstall", "zsh"]).await;
+    assert_eq!(result.status, 0, "{}", result.stderr);
+    assert_eq!(result.stdout, "");
+    assert_eq!(
+        result.stderr,
+        format!(
+            "ℹ Removed {}.\nℹ {} no longer holds the line jsonkit completion install added, so it was left as it is.\n",
+            b.script("zsh").display(),
+            startup.display()
+        )
+    );
+    assert_eq!(
+        fs::read_link(startup).unwrap(),
+        std::path::Path::new("profile")
+    );
+    assert!(!b.record_path("zsh").exists());
+}
+
 const UNWRITABLE_TAIL: &str = "because you do not have permission to write or search there. Make the location writable and searchable, then run the command again.\n";
 
 #[tokio::test]

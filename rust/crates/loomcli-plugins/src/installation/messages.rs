@@ -74,12 +74,6 @@ mod sentences {
         }
     }
 
-    #[cfg(any(
-        feature = "service",
-        feature = "completion",
-        feature = "skills",
-        feature = "manpage"
-    ))]
     pub(super) fn path_dangling(path: &std::path::Path) -> String {
         format!(
             "Cannot reach {} because one of its folders is a link to a folder that does not exist. Create that folder or remove the link, then run the command again.",

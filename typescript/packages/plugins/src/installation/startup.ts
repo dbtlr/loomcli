@@ -3,10 +3,17 @@
  * so the module reads it as text in its own encoding, appends a line in place, and replaces or
  * removes only lines equal to a recorded one, keeping every other byte.
  */
-import { appendFileSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import {
+  appendFileSync,
+  lstatSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+} from 'node:fs';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 
-import { createNew, errorCode, permissionBits, replaceFile } from './disk.js';
+import { createNew, errorCode, lstatIfPresent, permissionBits, replaceFile } from './disk.js';
 import { reading } from './reach.js';
 
 /** The encodings the module reads: UTF-8 with or without its byte order mark. */
@@ -67,12 +74,25 @@ function encode(text: string, encoding: StartupEncoding): Buffer {
 }
 
 /**
+ * A failed stat follows every link at once. Retrace only the links naming the startup file
+ * to tell a missing file from one hidden behind a broken directory link.
+ */
+function checkStartupTarget(path: string): void {
+  let link = path;
+  do {
+    const target = readlinkSync(link);
+    // Leave .. for the filesystem to resolve after any directory links.
+    link = isAbsolute(target) ? target : `${dirname(link)}/${target}`;
+  } while (lstatIfPresent(link, path)?.isSymbolicLink());
+}
+
+/**
  * What `path` is, followed through a symbolic link, without reading its content. A file where one
  * of the path's folders is needed, or a folder on the way the run's user may not search, fails the
  * read, naming the path.
  */
 function startupKind(path: string): StartupRead | 'file' {
-  const own = reading(path, () => lstatSync(path, { throwIfNoEntry: false }));
+  const own = lstatIfPresent(path);
   if (own === undefined) {
     return { kind: 'absent' };
   }
@@ -80,6 +100,7 @@ function startupKind(path: string): StartupRead | 'file' {
     ? reading(path, () => statSync(path, { throwIfNoEntry: false }))
     : own;
   if (stats === undefined) {
+    reading(path, () => checkStartupTarget(path));
     return { kind: 'not-file', reason: 'link' };
   }
   if (stats.isDirectory()) {
@@ -194,20 +215,20 @@ function edited(text: string, edit: LineEdit): string {
 }
 
 /**
- * The real path of `path` through every symbolic link, or `path` itself when nothing is there. Bun's
- * `realpathSync` opens the file on macOS, which a file the process may not read refuses, so a file
- * that is not a link resolves through its folder instead.
+ * The native resolver follows directory links before `..`. A missing file keeps its path.
+ * On macOS Bun can open the file to resolve it, so resolve an unreadable non-link through
+ * its folder instead.
  */
 function realPathOf(path: string): string {
   try {
-    return realpathSync(path);
+    return realpathSync.native(path);
   } catch (error) {
     const code = errorCode(error);
     if (code === 'ENOENT') {
       return path;
     }
     if (code === 'EACCES' && !lstatSync(path).isSymbolicLink()) {
-      return join(realpathSync(dirname(path)), basename(path));
+      return join(realpathSync.native(dirname(path)), basename(path));
     }
     throw error;
   }

@@ -1,7 +1,6 @@
 //! Read-only checks for paths an install or uninstall will write or remove.
 
-use std::fs::{self, Metadata};
-use std::io::{self, ErrorKind};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use rustix::fs::{Access, access};
@@ -9,43 +8,14 @@ use rustix::io::Errno;
 
 use super::disk::{self, Observed};
 use super::folders::folder_leftovers;
-use super::messages;
-use super::reach::{changed_meanwhile, read_failure, with_sentence, write_failure};
+use super::reach::{
+    changed_meanwhile, dangling, has_dangling_link, lstat_if_present, write_failure,
+};
 use super::record::Pending;
 use super::startup::real_path_of;
 
-/// Called after a path is found missing to check whether a dangling link explains its absence.
-pub(super) fn has_dangling_link(path: &Path) -> io::Result<bool> {
-    for ancestor in path.ancestors() {
-        if let Some(metadata) = disk::lstat(ancestor)? {
-            return if metadata.is_symlink() {
-                match fs::metadata(ancestor) {
-                    Ok(_) => Ok(false),
-                    Err(error) if error.kind() == ErrorKind::NotFound => Ok(true),
-                    Err(error) => Err(read_failure(ancestor, error)),
-                }
-            } else {
-                Ok(false)
-            };
-        }
-    }
-    Ok(false)
-}
-
-fn dangling(path: &Path) -> io::Error {
-    with_sentence(ErrorKind::NotFound.into(), messages::path_dangling(path))
-}
-
-fn lstat(path: &Path) -> io::Result<Option<Metadata>> {
-    let metadata = disk::lstat(path)?;
-    if metadata.is_none() && has_dangling_link(&disk::parent_of(path))? {
-        return Err(dangling(path));
-    }
-    Ok(metadata)
-}
-
 pub(super) fn exists(path: &Path) -> io::Result<bool> {
-    Ok(lstat(path)?.is_some())
+    Ok(lstat_if_present(path, path)?.is_some())
 }
 
 pub(super) fn observe(path: &Path) -> io::Result<Observed> {
@@ -134,7 +104,7 @@ fn check_walk(directory: &Path) -> io::Result<()> {
 }
 
 pub(super) fn check_emptiable(path: &Path) -> io::Result<()> {
-    if lstat(path)?.is_some_and(|metadata| metadata.is_dir()) {
+    if lstat_if_present(path, path)?.is_some_and(|metadata| metadata.is_dir()) {
         check_walk(path)?;
     }
     Ok(())
