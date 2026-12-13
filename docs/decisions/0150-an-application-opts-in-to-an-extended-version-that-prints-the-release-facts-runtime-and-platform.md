@@ -5,7 +5,7 @@ description: version({ extended }) makes -V and --version print the version line
 status: accepted
 binds: mixed
 created: 2026-11-14
-modified: 2026-12-05
+modified: 2026-12-13
 ---
 
 # ADR-0150 - An application opts in to an extended version that prints the release facts, runtime, and platform
@@ -85,3 +85,4 @@ Accepted in 0.19.0.
 - 2026-11-15: Revised in review (LM-391). The rule that routing reads a group's own options, its two alternatives, its consequences for an application without the formatter, and what it supersedes in ADR-0004, ADR-0026, and ADR-0055 move to [ADR-0152](0152-routing-reads-a-groups-own-options-as-it-reads-a-parents-own-options.md), which this record builds on. The consequences state as one rule how every form of `--format` at a group is judged, and the collision of the hidden `--format` with a group's own option as a break.
 - 2026-11-26: Under ADR-0217, the Rust implementation fills the `runtime` row and JSON key with the binary's Cargo target triple, such as `x86_64-unknown-linux-gnu`, when the process handle reports it. An absent runtime prints an empty value in text and `null` in JSON.
 - 2026-12-05: **Binding scope.** Shared `--version` extended 6-row table/JSON/JSONL output and `host.runtime` fact bind every implementation. Reading `{ name: 'bun' | 'node', version }` from `process.versions` (and `mockProcess` defaulting to `node 24.0.0`) binds TypeScript alone.
+- 2026-12-13: [ADR-0226](0226-a-result-may-name-a-piped-view-that-renders-when-stdout-is-not-a-terminal.md), proposed, has `mediaType` read the piped view's media type when stdout is not a terminal and nothing selected another view. So a bare `--version` off a terminal prints the JSON form on a Command whose piped view declares `application/json` or `application/jsonl`, as it does today on a Command whose default view declares one. It binds when that record is accepted.

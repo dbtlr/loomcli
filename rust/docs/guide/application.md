@@ -545,7 +545,7 @@ fn list_command() -> Command<NoInputs, RowsResult<Note>> {
 }
 ```
 
-The first view is the default unless `default_view(name)` names another. A Command that declares a result and returns without emitting it fails with `ResultError`.
+The first view is the default unless `default_view(name)` names another. `piped_view(name)` names the [piped view](../../../docs/core/results.md#the-piped-view), which renders in the default's place when stdout is not a terminal and nothing selects another view: a pipe, a file, an `invoke()` call, or an MCP tool call. The name may be a view a plugin adds later, such as the formatter's `json`, so `RowViews::new().view("records", records(RecordsConfig::new("id"))).piped_view("json")` prints records at a terminal and JSON to a pipe, and the formatter's `--format` row reads `Select the output format, records on a terminal and json otherwise.` A failure keeps the default's media type. A name no view answers fails where the result renders, off a terminal, as a bad `default_view` does. A Command that declares a result and returns without emitting it fails with `ResultError`.
 
 ### Rendering views
 

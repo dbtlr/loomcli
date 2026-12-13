@@ -38,6 +38,7 @@ The reference's documents under `docs/core`, `docs/plugins`, `docs/libs`, and `d
 | `run()` | `run(RunOptions)`; `main()` builds a runtime and returns `std::process::ExitCode`; `main_async()` runs inside a runtime the program owns. |
 | `invoke()` | `Application::invoke(path, values, options, process)` and `context.invoke(path, values, options)`. Values are JSON. |
 | `result({ views })`, `rows({ views })` | `.result(ResultViews::new().view(…))` and `.rows(RowViews::new().view(…))`. The value or row type is `Serialize`. |
+| `views(replacements, { default, piped })` | `.views(RowViews::new().view(…).default_view(…).piped_view(…))`, the same record type the declaration takes. |
 | `view(identity, def)`, `override(key, view)` | `view(identity, View::new(…))` and `override_view(key, view)`. |
 | The application's `views` option | `Application::overrides([...])`. |
 | A failure class and its prototype chain | A struct with `#[derive(Failure)]` holding its parent class in a `#[failure(base)]` field. `failure.is::<F>()` and `downcast_ref::<F>()` walk the chain as `instanceof` does. |

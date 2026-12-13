@@ -5,7 +5,7 @@ description: Every view shape takes an optional mediaType string, and ResultNode
 status: accepted
 binds: all
 created: 2026-10-05
-modified: 2026-11-14
+modified: 2026-12-13
 ---
 
 # ADR-0061 - A view declares its media type, and a result publishes it by view name
@@ -43,3 +43,4 @@ Accepted in 0.9.0.
 - 2026-10-05: Proposed with the contract.
 - 2026-10-06: [ADR-0064](0064-a-failure-class-declares-a-failure-code-and-a-plugin-encodes-the-failure-form-by-media-type.md), proposed, gives the media type one run-time reader. A failed `run()` reads its selected view's media type, through the failure view context, to find a failure encoder, comparing exact strings. Selection stays by name, and core still holds no grammar or registry of media types and never checks the string. It binds with this record and ADR-0064.
 - 2026-11-14: [ADR-0150](0150-an-application-opts-in-to-an-extended-version-that-prints-the-release-facts-runtime-and-platform.md), proposed, gives the media type a second run-time reader. A middleware reads the run's media type through its context's `mediaType`: the selected view's on a Command that declares a result, and a middleware's assignment on a Command that declares none. Selection stays by name: an assignment on a Command that declares a result is the view-selection defect, and no view renders through an assigned media type. Core still never checks the string. It binds when that record is accepted.
+- 2026-12-13: [ADR-0226](0226-a-result-may-name-a-piped-view-that-renders-when-stdout-is-not-a-terminal.md), proposed, adds `piped` to `ResultNode` after `default`: the view core renders when nothing selects another and stdout is not a terminal, equal to `default` when the declaration names none. The manifest copies it, in that place. It binds when that record is accepted.

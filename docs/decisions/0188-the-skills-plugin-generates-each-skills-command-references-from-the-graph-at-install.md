@@ -5,7 +5,7 @@ description: A skill selects Commands by their paths from the root, and the skil
 status: accepted
 binds: mixed
 created: 2026-11-18
-modified: 2026-12-05
+modified: 2026-12-13
 ---
 
 # ADR-0188 - The skills plugin generates each skill's command references from the graph at install
@@ -81,3 +81,4 @@ Accepted in 0.20.0.
 - 2026-11-19: [ADR-0191](0191-an-application-keeps-its-built-graph-for-each-build-and-reuses-it-within-one-process.md), proposed, narrows the consequence that the hook makes the graph frozen on every run: it makes every graph build render the frozen graph, and an Application keeps its built graph for each build within one process, so the first successful graph build of each build is kept. `check()` builds separately, and a faulting build keeps nothing, so the next call builds again. It binds when that record is accepted.
 - 2026-11-22: The entry the hook records gains `reportsLoaders: true`, and its reader takes an optional third parameter, `report`, which it calls with `{ skill, loader: 'started' }` before each skill's loader and `{ skill, loader: 'finished' }` once that loader's files are judged. Each loader's answer is now judged before the next loader is called. Both additions read unchanged in an earlier copy, so the entry stays format 1. This narrows the rule that a change to the entry's shape raises its format to a change an earlier copy could not read. The `loom` bin reads the map itself to pass `report`, and `skillFolders` passes none.
 - 2026-12-05: **Binding scope.** Shared generated skill command references, CommonMark format/escaping, owned paths, and build faults bind every implementation. The `globalThis` `Symbol.for('@loomcli/plugins/skills/graphs')` + `WeakMap` cross-package-copy registry and subpath export bind TypeScript alone.
+- 2026-12-13: [ADR-0226](0226-a-result-may-name-a-piped-view-that-renders-when-stdout-is-not-a-terminal.md), proposed, narrows "the default marked" for a result that names a piped view other than its default: the command reference's `## Result` block marks the default ` (default on a terminal)` and the piped view ` (default otherwise)`, and keeps ` (default)` when they are one view. It binds when that record is accepted.
