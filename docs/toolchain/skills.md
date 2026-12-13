@@ -23,3 +23,5 @@ In a Rust package, the application's source skills folder is the folder `Skills:
 No declared skills, no recorded skills plugin (including an older plugin without the graph record), or a name not declared each fails with exit 1 and a correction. A module that cannot load fails with the application reader's report. File-system failures name the path and the cause in Loom's words. Invalid or missing command options and invalid configuration fail with exit 2.
 
 [`assertSkillsMatch`](../../typescript/docs/reference/testing.md#assertskillsmatch) checks the committed copy in the application's test suite. [`skills install`](../plugins/skills.md) remains the operator's installation command.
+
+The export writes the application's own skills, which teach an operator's agent to use the application. The skills `loom init` manages, the changelog skill and the authoring skill, teach the author's agent to build the application instead, and init writes them under the [skill root](init.md#the-skill-root), with a Claude Code link for each, never through `loom skills export`.

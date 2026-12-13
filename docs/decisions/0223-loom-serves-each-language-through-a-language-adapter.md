@@ -5,7 +5,7 @@ description: One loom toolchain serves every implementation's applications. The 
 status: proposed
 binds: all
 created: 2026-12-07
-modified: 2026-12-07
+modified: 2026-12-13
 ---
 
 # ADR-0223 - The loom toolchain serves each language through a language adapter
@@ -56,3 +56,7 @@ This record binds every [implementation](../glossary.md#implementations) and the
 ## Status
 
 Proposed. It moves to accepted in the release of `@loomcli/loom` that ships the Rust adapter and the compiled `loom` binary.
+
+## Changelog
+
+- 2026-12-13: [ADR-0228](0228-init-writes-managed-skills-at-a-confirmed-skill-root-and-links-each-for-claude-code.md), proposed, narrows **The Rust scaffold**: the changelog skill is one text for both languages and sits under the skill root that a TypeScript and a Rust package may share, and the Rust authoring skill, once it ships, is written as `loom-rust`. Each adapter writes and sweeps only the changelog skill and its own language's authoring skill. It binds when that record is accepted.

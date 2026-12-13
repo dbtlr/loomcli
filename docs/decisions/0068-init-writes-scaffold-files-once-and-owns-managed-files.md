@@ -5,7 +5,7 @@ description: loom init acts on one package directory. Scaffold files and package
 status: accepted
 binds: mixed
 created: 2026-10-07
-modified: 2026-12-05
+modified: 2026-12-13
 ---
 
 # ADR-0068 - init writes scaffold files once and owns managed files
@@ -51,3 +51,4 @@ Accepted in 0.10.0.
 - 2026-10-31: [ADR-0130](0130-the-loom-toolchain-reads-loom-config-json-from-the-package-directory-and-every-path-it-owns-is-a-key.md), proposed, supersedes the fixed paths of the scaffold files `src/application.ts` and `src/main.ts`, the `bin` key's `dist/main.js`, and the fragment guide's `.changes/README.md`: they follow the `paths` keys of `loom.config.json`, whose defaults are these paths. A new application, in an empty directory or one where init creates `package.json`, uses only the defaults. The changelog skill keeps its fixed path. It binds when that record is accepted.
 - 2026-11-14: [ADR-0149](../../typescript/docs/decisions/0149-init-manages-a-hand-written-authoring-skill-whose-version-a-release-cut-carries.md), proposed, adds the authoring skill as managed files at `.agents/skills/loom/` under the piece `skill`, and init removes a managed file in that folder that carries its header, matches its checksum, and is no longer rendered, and `--force` removes a drifted file there that init no longer renders, rather than re-rendering it. It binds when that record is accepted.
 - 2026-12-05: **Binding scope.** Shared scaffold-once vs checksum-managed file model and drift warnings in `loom init` bind every implementation. The TypeScript scaffold file list (`src/application.ts`, `tsconfig.json`, `package.json` keys, `tsc --noEmit`) binds TypeScript alone.
+- 2026-12-13: [ADR-0228](0228-init-writes-managed-skills-at-a-confirmed-skill-root-and-links-each-for-claude-code.md), proposed, moves the changelog skill from the package directory to `.agents/skills/loom-changelog/` under the skill root, with a relative link at `.claude/skills/loom-changelog`, and adds to a skill file's header the version of the `loom` that wrote it, and the sweep of files the running loom no longer renders reaches the changelog skill's folder. The authoring skill moves to `.agents/skills/loom-typescript/`, and init removes its earlier `.agents/skills/loom/` copy under the sweep's rules. An older `loom` leaves a skill folder whose header names a newer version, `--force` included. The Consequences sentence that an agent at the root does not find the skill no longer holds once a skill root is confirmed. It binds when that record is accepted.
