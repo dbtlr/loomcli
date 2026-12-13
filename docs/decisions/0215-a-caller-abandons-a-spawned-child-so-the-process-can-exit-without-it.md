@@ -5,7 +5,7 @@ description: The spawn contract's Child gains abandon(), which tells core the ca
 status: accepted
 binds: mixed
 created: 2026-11-20
-modified: 2026-12-05
+modified: 2026-12-13
 ---
 
 # ADR-0215 - A caller abandons a spawned child so the process can exit without it
@@ -73,3 +73,4 @@ Accepted in 0.20.0.
 - 2026-11-20: Revised after the contract review (LM-588). Release follows each connection: output pipes are unpiped and drained while the host runs, the stdin pipe is unpiped and closed, with Bun's queued input named as its limit, and directly inherited descriptors stay the child's. A child that has exited while a descendant holds its pipes settles as `exited` with its code. Signalling after `abandon()` follows the child's own exit, not the settling of `exited`, and an abort sends `SIGTERM`. The Consequences state that output pipes close when the host exits, and the migration names every break.
 - 2026-11-20: Revised after the delta review (LM-588). A child settles as `exited` only when the runtime has reported its exit by the call. An output pipe is every pipe the real handle creates, `inherit` on a handle's own supplied streams included. Bun's limit is input the runtime has queued, with no fixed size. Draining frees the child from backpressure only while the host services the pipe, and a closed pipe ends a child whose `SIGPIPE` has its default disposition. The documents list names the output and prompts references' examples, and an abort, like `kill`, still signals the child.
 - 2026-12-05: **Binding scope.** Shared `Child.abandon()` pipe/process release semantics, `ChildExit` `abandoned` kind, post-abandon signalling, and mock behavior bind every implementation. Bun `node:child_process` queued-stdin-input limits and Node `Writable` unref details bind TypeScript alone.
+- 2026-12-13: [ADR-0227](0227-an-attached-child-program-can-lead-a-process-group-name-its-ending-signal-and-take-piped-stdin.md), proposed, narrows the Consequences sentence that an abandoned child stays in the host's process group, so a terminal Ctrl-C still reaches it, to a child started without `processGroup`: an abandoned group child stays in its own group, and no terminal key reaches it. `abandon()` also closes a `stdin: 'pipe'` pipe, as it closes any stdin pipe, and later writes do nothing. An `exited` answer that `abandon()` settles carries the new `signal`. In the mock, an abandoned or signalled script's exit now holds what its captured streams collected before settlement, which replaces this record's "empty output, because a script delivers its output only with its answer", since a script can now write before it answers. Every other clause stands. It binds when that record is accepted.

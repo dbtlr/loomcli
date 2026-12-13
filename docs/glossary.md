@@ -372,8 +372,12 @@ A program on `PATH` named for the Application and a word, such as `notes-sync`, 
 _Avoid_: Extension (a typed declaration fact), plugin (for the program), custom subcommand, external subcommand
 
 **Child program**:
-A program a run starts through `host.spawn`, with no shell unless the call names one as the program, as help's pager and an editor question name `/bin/sh` for the operator's own command line, in the run's working directory and environment unless the call names others. The real process's handle starts it for real, and a mock answers it from the script the test gives for its command.
+A program a run starts through `host.spawn`, with no shell unless the call names one as the program, as help's pager and an editor question name `/bin/sh` for the operator's own command line, in the run's working directory and environment unless the call names others. An attached one reads `input`, the run's stdin, or a piped stdin the caller writes while it runs, and its exit names its code and, when a signal ended it, that signal. The real process's handle starts it for real, and a mock answers it from the script the test gives for its command.
 _Avoid_: Child process (for what a run starts), subprocess
+
+**Process group**:
+The POSIX group of processes one signal reaches at once. A child program started with `processGroup: true`, or detached, leads a group of its own in a session of its own, with no controlling terminal, and the processes it starts join it unless they leave. `kill()` and an abort of the spawn's signal reach the whole group of a child started with `processGroup: true`, and a detached child's `kill()` reaches the child alone, and the terminal's Ctrl-C, Ctrl-Z, and hangup reach none of it. Any other child program stays in the application's own group.
+_Avoid_: Job (the shell's name for its own group), process tree, session (for the group)
 
 **Host**:
 The facts of the process an invocation runs in, copied from the run's process handle: argument tokens, working directory, home folder, temporary folder, the ceiling when the handle names one, environment, platform, architecture, C library, JavaScript runtime, user ID, the standard streams, terminal facts, the time zone, the locale, and the release facts, with `spawn`, the run's one way to start a child program. Core copies the facts once per run, except that it reads terminal width and height live and settles the terminal's background rather than copying it, and retains the streams; installed environment hooks may then add variables before inputs are read. An invocation by name may set its time zone for itself and its nested invocations, while keeping its process handle unchanged. A working directory that cannot be read fails the run with a `WorkingDirectoryError`.
