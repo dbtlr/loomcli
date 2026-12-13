@@ -27,10 +27,14 @@ export interface ServiceState {
   readonly installed: boolean;
   /** Whether the manager reports a running process. */
   readonly running: boolean;
-  /** The manager's state word, not installed, not loaded, or unknown. */
+  /** The manager's state word, activating, restarting, not installed, not loaded, or unknown. */
   readonly state: string;
   /** The running process, when the manager reports one. */
   readonly pid?: number;
+  /** How often the manager started the process again, when it reports a count. */
+  readonly restarts?: number;
+  /** The code the last process exited with, when the manager reports one. */
+  readonly lastExitCode?: number;
   /** Sentences about the user's session and an unreadable state. */
   readonly notes: readonly string[];
 }

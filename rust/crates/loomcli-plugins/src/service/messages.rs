@@ -197,6 +197,82 @@ mod sentences {
         format!("Started {}.", shown(label))
     }
 
+    pub(super) fn started_with_pid(label: &str, pid: u64) -> String {
+        format!("Started {} (pid {pid}).", shown(label))
+    }
+
+    pub(super) fn restarted_with_pid(label: &str, pid: u64) -> String {
+        format!("Restarted {} (pid {pid}).", shown(label))
+    }
+
+    pub(super) fn replaced_during_check(label: &str, report: &str, exit: Option<u64>) -> String {
+        let previous = match exit {
+            Some(code) => format!("exited with {code} and "),
+            None => String::new(),
+        };
+        format!(
+            "{} {previous}restarted during the check. Run {} to see why.",
+            shown(label),
+            shown(report)
+        )
+    }
+
+    pub(super) fn start_keeps_restarting(
+        name: &str,
+        label: &str,
+        manager: &str,
+        report: &str,
+        exit: Option<u64>,
+    ) -> String {
+        let code = match exit {
+            Some(code) => format!(" with {code}"),
+            None => String::new(),
+        };
+        format!(
+            "{} started, then exited{code}, and {} keeps restarting it. Run {} to see why, or {} service stop to stop it.",
+            shown(label),
+            shown(manager),
+            shown(report),
+            shown(name)
+        )
+    }
+
+    pub(super) fn start_not_running(
+        label: &str,
+        state: &str,
+        report: &str,
+        exit: Option<u64>,
+    ) -> String {
+        let previous = match exit {
+            Some(code) => format!("exited with {code} and is now"),
+            None => "is".to_owned(),
+        };
+        format!(
+            "{} {previous} {}. Run {} to see why.",
+            shown(label),
+            shown(state),
+            shown(report)
+        )
+    }
+
+    pub(super) fn check_service_stopped(name: &str, label: &str, state: &str) -> String {
+        format!(
+            "{} is {}. Run {} service start to start it.",
+            shown(label),
+            shown(state),
+            shown(name)
+        )
+    }
+
+    pub(super) fn check_service_state(label: &str, state: &str, report: &str) -> String {
+        format!(
+            "The state of {} is {}. Run {} to see why.",
+            shown(label),
+            shown(state),
+            shown(report)
+        )
+    }
+
     /// The line `stop` prints.
     pub(super) fn stopped(label: &str) -> String {
         format!("Stopped {}.", shown(label))
@@ -232,6 +308,22 @@ mod sentences {
             "{} did not report {} within {seconds} seconds, so status ended the call. Run {} to see why.",
             shown(manager),
             shown(target),
+            shown(report)
+        )
+    }
+
+    pub(super) fn start_read_timed_out(
+        manager: &str,
+        target: &str,
+        report: &str,
+        seconds: u64,
+        verb: &str,
+    ) -> String {
+        format!(
+            "{} did not report {} within {seconds} seconds, so {} ended the call. Run {} to see why.",
+            shown(manager),
+            shown(target),
+            shown(verb),
             shown(report)
         )
     }

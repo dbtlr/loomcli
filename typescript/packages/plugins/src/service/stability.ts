@@ -1,0 +1,163 @@
+import { FatalError } from '@loomcli/core';
+import type { Phrase } from '@loomcli/core';
+
+import { readUnit } from './backend.js';
+import type { ManagedUnit, Reading, StartMethod } from './backend.js';
+import { callText, pause, readLimitSeconds } from './manager.js';
+import { servicePhrase } from './phrases.js';
+
+type StartVerb = 'install' | 'start' | 'restart';
+
+/** The interval begins when the first state read returns. */
+const startWindow = 3000;
+const noRestarts = 0;
+
+function changed(before: number | undefined, after: number | undefined): boolean {
+  return before !== undefined && after !== undefined && before !== after;
+}
+
+/** Waits after a running reading or a launchd agent awaiting its first process after bootstrap. */
+async function compare(unit: ManagedUnit, installed: boolean, first: Reading) {
+  await pause(startWindow, unit.service.manager.signal);
+  const last = await readUnit(unit, installed);
+  const replaced =
+    last.running &&
+    (first.running
+      ? changed(first.pid, last.pid) || changed(first.restarts, last.restarts)
+      : (last.restarts ?? noRestarts) > noRestarts || last.lastExitCode !== undefined);
+  return { last, replaced };
+}
+
+/** The note from a state read the manager could not supply. */
+function unreadableNote(name: string, reading: Extract<Reading, { kind: 'unreadable' }>): Phrase {
+  const { answer, call } = reading;
+  if (answer.kind === 'missing') {
+    return servicePhrase('managerMissing', name, call.program);
+  }
+  return answer.kind === 'timedOut'
+    ? servicePhrase('timedOutNote', call, readLimitSeconds)
+    : servicePhrase('callUnreadableNote', call, answer.code);
+}
+
+/** The state read failed after the manager accepted a start. */
+function unreadableStart(
+  name: string,
+  reading: Extract<Reading, { kind: 'unreadable' }>,
+  verb: StartVerb,
+): FatalError {
+  const { answer, call } = reading;
+  if (answer.kind === 'missing') {
+    return new FatalError(
+      unreadableNote(name, reading),
+      answer.error === undefined ? undefined : { cause: answer.error },
+    );
+  }
+  return new FatalError(
+    answer.kind === 'timedOut'
+      ? servicePhrase('startReadTimedOut', call, readLimitSeconds, verb)
+      : servicePhrase('managerExited', callText(call), answer.code, call.report),
+  );
+}
+
+function startFailure(
+  { backend, service }: ManagedUnit,
+  reading: Reading,
+  verb: StartVerb,
+): FatalError {
+  if (reading.kind === 'unreadable') {
+    return unreadableStart(service.name, reading, verb);
+  }
+  const { label, name } = service;
+  const { report } = backend.stateCall(service);
+  const exit = reading.lastExitCode;
+  return new FatalError(
+    reading.state === 'restarting'
+      ? servicePhrase('startKeepsRestarting', { exit, label, manager: backend.name, name, report })
+      : servicePhrase('startNotRunning', { exit, label, report, state: reading.state }),
+  );
+}
+
+function replacementFailure({ backend, service }: ManagedUnit, last: Reading): FatalError {
+  return new FatalError(
+    servicePhrase(
+      'replacedDuringCheck',
+      service.label,
+      backend.stateCall(service).report,
+      last.lastExitCode,
+    ),
+  );
+}
+
+function startLine(label: string, verb: StartVerb, pid: number | undefined): Phrase {
+  if (verb === 'restart') {
+    return pid === undefined
+      ? servicePhrase('restartedService', label)
+      : servicePhrase('restartedServiceWithPid', label, pid);
+  }
+  return pid === undefined
+    ? servicePhrase('startedService', label)
+    : servicePhrase('startedServiceWithPid', label, pid);
+}
+
+/** Confirms an accepted start without reading the session or probing the application. */
+async function confirmStart(
+  unit: ManagedUnit,
+  verb: StartVerb,
+  method: StartMethod,
+): Promise<Phrase> {
+  const first = await readUnit(unit, true);
+  const firstLaunch =
+    method === 'bootstrap' && first.kind === 'state' && first.firstLaunchPending === true;
+  if (!first.running && !firstLaunch) {
+    throw startFailure(unit, first, verb);
+  }
+  const { last, replaced } = await compare(unit, true, first);
+  if (!last.running) {
+    throw startFailure(unit, last, verb);
+  }
+  if (replaced) {
+    throw replacementFailure(unit, last);
+  }
+  return startLine(unit.service.label, verb, last.pid);
+}
+
+/** A failed status check explains the final reading after the ordinary status report. */
+function checkFailure(unit: ManagedUnit, reading: Reading, wasReplaced: boolean): FatalError {
+  const { label, name } = unit.service;
+  if (wasReplaced) {
+    return replacementFailure(unit, reading);
+  }
+  if (reading.state === 'not installed') {
+    return new FatalError(servicePhrase('serviceNotInstalled', name, label));
+  }
+  if (reading.state === 'not loaded' || reading.state === 'inactive') {
+    return new FatalError(servicePhrase('checkServiceStopped', name, label, reading.state));
+  }
+  if (reading.kind === 'unreadable' && reading.answer.kind === 'missing') {
+    return new FatalError(unreadableNote(name, reading));
+  }
+  return new FatalError(
+    servicePhrase(
+      'checkServiceState',
+      label,
+      reading.state,
+      unit.backend.stateCall(unit.service).report,
+    ),
+  );
+}
+
+/** Reads the unit and any session note, comparing two states only for a running status check. */
+async function readForStatus(unit: ManagedUnit, installed: boolean, check: boolean) {
+  const { backend, service } = unit;
+  const first = await readUnit(unit, installed);
+  const { last, replaced } =
+    check && first.running
+      ? await compare(unit, installed, first)
+      : { last: first, replaced: false };
+  const session = installed ? await backend.sessionNotes(service) : [];
+  const notes =
+    last.kind === 'unreadable' ? [unreadableNote(service.name, last), ...session] : session;
+  return { last, notes, replaced };
+}
+
+export { checkFailure, confirmStart, readForStatus };

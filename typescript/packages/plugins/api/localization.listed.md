@@ -5,12 +5,27 @@
 ```ts
 type Clause = 'missing' | 'unreadable' | 'invalid-json' | 'not-json-object' | 'invalid-toml' | 'invalid-yaml' | 'not-yaml-mapping';
 
+interface NotRunning extends StartReport {
+    readonly state: string;
+}
+
 interface Position {
     readonly line: number;
     readonly column: number;
 }
 
 type ReaderFormat = 'TOML' | 'YAML';
+
+interface RestartDetails extends StartReport {
+    readonly name: string;
+    readonly manager: string;
+}
+
+interface StartReport {
+    readonly label: string;
+    readonly report: string;
+    readonly exit: number | undefined;
+}
 
 interface Unread {
     readonly kind: 'unread';
@@ -579,6 +594,10 @@ interface UnreadableCall {
 
 declare function callUnreadableNote({ manager, report, target }: UnreadableCall, code: number): string;
 
+declare function checkServiceState(label: string, state: string, report: string): string;
+
+declare function checkServiceStopped(name: string, label: string, state: string): string;
+
 declare function fileGone(path: string): string;
 
 declare function fileKept(name: string, path: string): string;
@@ -617,13 +636,25 @@ declare function recordUnreadable(name: string, record: string, child: Child): s
 
 declare function removedFile(path: string): string;
 
+declare function replacedDuringCheck(label: string, report: string, exit: number | undefined): string;
+
 declare function restartedService(label: string): string;
+
+declare function restartedServiceWithPid(label: string, pid: number): string;
 
 declare function serviceFromBuild(name: string, build: string): string;
 
 declare function serviceNotInstalled(name: string, label: string): string;
 
+declare function startKeepsRestarting({ name, label, manager, report, exit }: RestartDetails): string;
+
+declare function startNotRunning({ label, state, report, exit }: NotRunning): string;
+
+declare function startReadTimedOut({ manager, report, target }: UnreadableCall, seconds: number, verb: string): string;
+
 declare function startedService(label: string): string;
+
+declare function startedServiceWithPid(label: string, pid: number): string;
 
 declare function stoppedService(label: string): string;
 

@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 
 import { Application, Command, escapeControlCharacters, phrasebook } from '@loomcli/core';
 import type { ProcessTerminal, ReleaseFacts } from '@loomcli/core';
@@ -133,58 +133,41 @@ function serviceApplication(scenario: Scenario) {
     );
 }
 
-async function run(args: string[], scenario: Scenario) {
-  const controller = new AbortController();
-  const marker = scenario.abortMarker;
-  const timer =
-    marker === undefined
-      ? undefined
-      : setInterval(() => {
-          if (existsSync(marker)) {
-            controller.abort();
-          }
-        }, 10);
-  timer?.unref();
-  try {
-    const streams: ('stdout' | 'stderr')[] = [];
-    if (scenario.terminal?.stdout.isTTY) {
-      streams.push('stdout');
-    }
-    if (scenario.terminal?.stderr.isTTY) {
-      streams.push('stderr');
-    }
-    return await runOnMock(
-      serviceApplication(scenario),
-      {
-        argv: args,
-        cwd: scenario.cwd,
-        env: scenario.env,
-        home: scenario.env.HOME ?? '',
-        platform: scenario.platform,
-        program: scenario.program,
-        release: scenario.release,
-        uid: scenario.uid,
-        ...(scenario.programs === undefined ? {} : { programs: scenario.programs }),
-        ...(scenario.terminal === undefined
-          ? {}
-          : {
-              terminal: {
-                columns: scenario.terminal.stdout.columns ?? scenario.terminal.stderr.columns ?? 80,
-                rows: 24,
-                streams,
-                ...(scenario.terminal.background === undefined
-                  ? {}
-                  : { background: scenario.terminal.background }),
-              },
-            }),
-      },
-      { signal: controller.signal },
-    );
-  } finally {
-    if (timer !== undefined) {
-      clearInterval(timer);
-    }
+async function run(args: string[], scenario: Scenario, signal: AbortSignal) {
+  const streams: ('stdout' | 'stderr')[] = [];
+  if (scenario.terminal?.stdout.isTTY) {
+    streams.push('stdout');
   }
+  if (scenario.terminal?.stderr.isTTY) {
+    streams.push('stderr');
+  }
+  return await runOnMock(
+    serviceApplication(scenario),
+    {
+      argv: args,
+      cwd: scenario.cwd,
+      env: scenario.env,
+      home: scenario.env.HOME ?? '',
+      platform: scenario.platform,
+      program: scenario.program,
+      release: scenario.release,
+      uid: scenario.uid,
+      ...(scenario.programs === undefined ? {} : { programs: scenario.programs }),
+      ...(scenario.terminal === undefined
+        ? {}
+        : {
+            terminal: {
+              columns: scenario.terminal.stdout.columns ?? scenario.terminal.stderr.columns ?? 80,
+              rows: 24,
+              streams,
+              ...(scenario.terminal.background === undefined
+                ? {}
+                : { background: scenario.terminal.background }),
+            },
+          }),
+    },
+    { signal },
+  );
 }
 
 export { run, serviceApplication };

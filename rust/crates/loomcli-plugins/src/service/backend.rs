@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 
 use loomcli_core::{Env, Error, MessageText};
 
-use super::manager::Manager;
+use super::manager::{Answer, Call, Manager, READ_LIMIT, Read, SUCCEEDED};
 use super::unit::UnitValues;
 use super::{launchd, systemd};
 
@@ -26,20 +26,44 @@ pub(super) struct Reading {
     pub(super) state: String,
     pub(super) running: bool,
     pub(super) pid: Option<u64>,
-    pub(super) notes: Vec<MessageText>,
+    pub(super) restarts: Option<u64>,
+    pub(super) last_exit_code: Option<u64>,
+    pub(super) first_launch_pending: bool,
+    pub(super) unreadable: Option<Unreadable>,
 }
 
 impl Reading {
-    /// The reading of a state the manager could not report: unknown and not running, its note
-    /// first.
-    pub(super) fn unknown(note: impl Into<MessageText>, session: Vec<MessageText>) -> Self {
+    pub(super) fn stopped(state: &str) -> Self {
         Self {
-            state: "unknown".to_owned(),
+            state: state.to_owned(),
             running: false,
             pid: None,
-            notes: std::iter::once(note.into()).chain(session).collect(),
+            restarts: None,
+            last_exit_code: None,
+            first_launch_pending: false,
+            unreadable: None,
         }
     }
+}
+
+/// A state read the manager could not report, with the facts its failure or note names.
+pub(super) struct Unreadable {
+    pub(super) call: StateCall,
+    pub(super) answer: Read,
+}
+
+/// A bounded state read, with the manager and target as its failure names them.
+pub(super) struct StateCall {
+    pub(super) command: Call,
+    pub(super) manager: &'static str,
+    pub(super) target: String,
+}
+
+/// Whether the accepted start call was a launchd bootstrap.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum StartMethod {
+    Bootstrap,
+    Start,
 }
 
 /// The two managers a platform selects between.
@@ -76,9 +100,15 @@ impl Backend {
     }
 
     /// Loads and starts the unit once its file is in place, `written` when the file changed.
-    pub(super) async fn install(self, unit: &Unit<'_>, written: bool) -> Result<(), Error> {
+    pub(super) async fn install(
+        self,
+        unit: &Unit<'_>,
+        written: bool,
+    ) -> Result<StartMethod, Error> {
         match self {
-            Backend::Systemd => systemd::install(unit, written).await,
+            Backend::Systemd => systemd::install(unit, written)
+                .await
+                .map(|()| StartMethod::Start),
             Backend::Launchd => launchd::install(unit).await,
         }
     }
@@ -99,9 +129,11 @@ impl Backend {
         }
     }
 
-    pub(super) async fn start(self, unit: &Unit<'_>) -> Result<(), Error> {
+    pub(super) async fn start(self, unit: &Unit<'_>) -> Result<StartMethod, Error> {
         match self {
-            Backend::Systemd => systemd::unit_call(unit, "start").await,
+            Backend::Systemd => systemd::unit_call(unit, "start")
+                .await
+                .map(|()| StartMethod::Start),
             Backend::Launchd => launchd::start(unit).await,
         }
     }
@@ -113,20 +145,71 @@ impl Backend {
         }
     }
 
-    pub(super) async fn restart(self, unit: &Unit<'_>) -> Result<(), Error> {
+    pub(super) async fn restart(self, unit: &Unit<'_>) -> Result<StartMethod, Error> {
         match self {
-            Backend::Systemd => systemd::unit_call(unit, "restart").await,
+            Backend::Systemd => systemd::unit_call(unit, "restart")
+                .await
+                .map(|()| StartMethod::Start),
             Backend::Launchd => launchd::restart(unit).await,
         }
     }
 
-    /// The manager's state of the unit, and the session note for an installed one.
-    pub(super) async fn read(self, unit: &Unit<'_>, installed: bool) -> Result<Reading, Error> {
+    pub(super) fn name(self) -> &'static str {
         match self {
-            Backend::Systemd => systemd::read(unit, installed).await,
-            Backend::Launchd => launchd::read(unit, installed).await,
+            Backend::Systemd => "systemd",
+            Backend::Launchd => "launchd",
         }
     }
+
+    pub(super) fn state_call(self, unit: &Unit<'_>) -> StateCall {
+        match self {
+            Backend::Systemd => systemd::state_call(unit),
+            Backend::Launchd => launchd::state_call(unit),
+        }
+    }
+
+    /// Reads just the unit. The status action reads the session after choosing its final reading.
+    pub(super) async fn read(self, unit: &Unit<'_>, installed: bool) -> Result<Reading, Error> {
+        let call = self.state_call(unit);
+        let answer = unit.manager.read(&call.command, READ_LIMIT).await?;
+        Ok(match answer {
+            Read::Answered(Answer::Exited {
+                code: SUCCEEDED,
+                stdout,
+            }) => match self {
+                Backend::Systemd => systemd::read_shown(&stdout, installed),
+                Backend::Launchd => launchd::read_printed(&stdout),
+            },
+            Read::Answered(Answer::Exited {
+                code: launchd::NOT_LOADED,
+                ..
+            }) if self == Backend::Launchd => Reading::stopped(if installed {
+                "not loaded"
+            } else {
+                "not installed"
+            }),
+            _ => Reading {
+                unreadable: Some(Unreadable { call, answer }),
+                ..Reading::stopped("unknown")
+            },
+        })
+    }
+
+    pub(super) async fn session_notes(self, unit: &Unit<'_>) -> Result<Vec<MessageText>, Error> {
+        match self {
+            Backend::Systemd => systemd::linger_notes(unit).await,
+            Backend::Launchd => launchd::session_notes(unit).await,
+        }
+    }
+}
+
+/// Reads the manager's unsigned decimal values, which can be absent.
+pub(super) fn decimal(value: &str) -> Option<u64> {
+    value
+        .bytes()
+        .all(|byte| byte.is_ascii_digit())
+        .then(|| value.parse().ok())
+        .flatten()
 }
 
 /// A path with `.` parts folded away and each `..` removed with the part before it, as a path join

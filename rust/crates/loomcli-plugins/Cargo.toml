@@ -126,7 +126,7 @@ regex = { workspace = true }
 loomcli-testing = { path = "../loomcli-testing" }
 # The MCP progress tests report through progress lines.
 loomcli-prompts = { path = "../loomcli-prompts" }
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
 tokio-util = { workspace = true }
 # The authorize example compares token digests in constant time, as the shared documentation's
 # example does with timingSafeEqual; subtle is already in Cargo.lock through rustls.

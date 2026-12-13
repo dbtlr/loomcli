@@ -5,9 +5,9 @@
  * sets `HOME`, `XDG_CONFIG_HOME`, and `XDG_STATE_HOME` to temporary directories and runs an
  * application that installs `service()` on a mock process whose `systemctl`, `loginctl`, and
  * `launchctl` programs answer from the scenario and record each call (`fixtures/service-programs.ts`),
- * with the platform the case names, so both backends run on either CI platform. The hang, deaf, and
- * umask cases need a real process: they run through `processHandle` with the same answers served by
- * fake manager programs first on `PATH` (`fixtures/service-manager.mjs`):
+ * with the platform the case names, so both backends run on either CI platform. The state races and
+ * deadlines use a controlled clock. The process-signal and umask cases run through `processHandle`
+ * with the same answers served by fake managers first on `PATH` (`fixtures/service-manager.mjs`).
  *
  * - Installing. A distributed run on `linux` writes the pinned unit, records it in `service.json`,
  *   and calls `daemon-reload`, `enable`, and `restart` in that order; a second install calls no
@@ -52,6 +52,10 @@
  *   the call and the limit, and exit 0; a session read that never exits adds no note. A probe's rows print under
  *   `unit`, and the probe receives the state and an `invoke` that runs the application's own
  *   Command; a probe that throws exits 1.
+ * - Stability. Both managers distinguish activation from a pending restart and expose the last
+ *   exit and restart count. A start or `status --check` compares after the fixed window. A change
+ *   of pid or restart count fails, and status gives one final report before the failure. Bootstrap
+ *   can wait for launchd's first process. Each bounded read has its own limit.
  * - Waiting. A run aborted while launchd's unload is polled, one aborted during a manager call, and
  *   one aborted during a status read exit 130 and leave the record as the module left it.
  * - Settings and the graph. Each settings fault throws its pinned diagnostic at the call. `run`
@@ -82,7 +86,7 @@ import { DeclarationError } from '@loomcli/core';
 import type { ProcessTerminal, ReleaseFacts } from '@loomcli/core';
 import { service } from '@loomcli/plugins/service';
 import type { ServiceSettings } from '@loomcli/plugins/service';
-import { afterEach, describe, expect, it } from 'vite-plus/test';
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { invoke } from '../../../scripts/test-process.js';
 import { ruleParts } from '../../../scripts/test-rules.js';
@@ -97,12 +101,14 @@ import { servicePrograms } from './fixtures/service-programs.js';
 import { run as fixtureRun } from './fixtures/service-run-app.js';
 
 const fixture = new URL('fixtures/service-run.mjs', import.meta.url);
-const manager = fileURLToPath(new URL('fixtures/service-manager.mjs', import.meta.url));
+const managerFixture = fileURLToPath(new URL('fixtures/service-manager.mjs', import.meta.url));
 
 /** The user id the plugin reads from the process, which the fixture shares with the test. */
 const uid = process.getuid?.() ?? 0;
 const domain = `gui/${uid}`;
 const agent = `${domain}/com.acme.notes`;
+const systemdShow = showCall('com.acme.notes');
+const launchdPrint = `launchctl print ${agent}`;
 
 /** How long one read that status makes may run, in milliseconds (docs/plugins/service.md#status). */
 const readLimit = 5000;
@@ -149,7 +155,7 @@ function fakeManager(box: Box, name: string): void {
   const scenario = join(box.root, 'scenario.json');
   writeFileSync(
     path,
-    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(manager)} ${JSON.stringify(scenario)} ${name} "$@"\n`,
+    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(managerFixture)} ${JSON.stringify(scenario)} ${name} "$@"\n`,
   );
   chmodSync(path, 0o755);
 }
@@ -161,6 +167,7 @@ interface Answer {
   readonly abort?: boolean;
   readonly hang?: boolean;
   readonly deaf?: boolean;
+  readonly delay?: number;
 }
 type Answers = Record<string, Answer | readonly Answer[]>;
 
@@ -182,11 +189,27 @@ interface Scenario {
   readonly umask?: number;
   readonly terminal?: ProcessTerminal;
   readonly german?: boolean;
+  readonly signal?: AbortSignal;
+}
+
+function showCall(label: string): string {
+  const name = `${label}.service`;
+  return `systemctl --user show ${name} --property=ActiveState,SubState,MainPID,NRestarts,Result,ExecMainCode,ExecMainStatus`;
 }
 
 /** Runs `notes service ...argv` in the sandbox against its fake managers. */
 async function run(box: Box, argv: string[], scenario: Scenario = {}) {
-  const answers = Object.entries(scenario.answers ?? {}).map(([call, results]) => ({
+  const [verb] = argv;
+  const starting = verb === 'install' || verb === 'start' || verb === 'restart';
+  const defaults =
+    starting && scenario.platform !== 'darwin'
+      ? {
+          [showCall(scenario.label ?? 'com.acme.notes')]: {
+            stdout: 'ActiveState=active\nMainPID=4120\n',
+          },
+        }
+      : {};
+  const answers = Object.entries({ ...defaults, ...scenario.answers }).map(([call, results]) => ({
     call,
     results: Array.isArray(results) ? results : [results],
   }));
@@ -221,25 +244,59 @@ async function run(box: Box, argv: string[], scenario: Scenario = {}) {
     umask: scenario.umask,
     german: scenario.german,
   };
+  rmSync(`${box.calls}.counts`, { force: true });
   writeFileSync(join(box.root, 'scenario.json'), JSON.stringify(facts));
   const given = Object.values(scenario.answers ?? {}).flat();
-  // A real process owns the umask and the manager termination signals.
-  if (scenario.umask !== undefined || given.some((answer) => answer.hang)) {
+  // A real process owns the umask and, when requested by a case, the manager termination signals.
+  if (scenario.umask !== undefined || given.some((answer) => answer.deaf !== undefined)) {
     // A call that hangs and no abort ends runs until status's read limit ends it.
     const waits = given.some((answer) => answer.hang && answer.abort !== true);
     return invoke(fixture, [join(box.root, 'scenario.json'), 'service', ...argv], {
       wait: waits ? readLimit : 0,
     });
   }
-  return await fixtureRun(['service', ...argv], {
-    ...facts,
-    programs: servicePrograms({ bin: box.bin, calls: box.calls, abortMarker: box.marker, answers }),
-  });
+  const controller = new AbortController();
+  const signal =
+    scenario.signal === undefined
+      ? controller.signal
+      : AbortSignal.any([controller.signal, scenario.signal]);
+  const ownsClock = !vi.isFakeTimers();
+  if (ownsClock) {
+    vi.useFakeTimers({ fakeNodeBuiltins: true, toFake: ['setTimeout', 'clearTimeout'] });
+    // Keep advancing even when the first run schedules its timer after an asynchronous load.
+    vi.setTimerTickMode('nextTimerAsync');
+  }
+  try {
+    return await fixtureRun(
+      ['service', ...argv],
+      {
+        ...facts,
+        programs: servicePrograms({
+          bin: box.bin,
+          calls: box.calls,
+          abort: () => controller.abort(),
+          answers,
+        }),
+      },
+      signal,
+    );
+  } finally {
+    if (ownsClock) {
+      vi.useRealTimers();
+    }
+  }
 }
 
 /** Every call the fake managers received, as their words. */
 function calls(box: Box): string[] {
   return records(box).map((call) => call.words);
+}
+
+/** Let the application reach the first state read without advancing the clock under test. */
+async function waitForStateRead(box: Box, status: string, priorReads = 0) {
+  await vi.waitUntil(() => calls(box).filter((call) => call === status).length > priorReads, {
+    interval: 0,
+  });
 }
 
 function records(box: Box): { words: string; runtime: string | null }[] {
@@ -337,11 +394,17 @@ function committedRecord(directories: readonly string[], path: string, text: str
   return `${JSON.stringify({ format: 1, state: 'committed', directories, files })}\n`;
 }
 
-/** The answers that leave a launchd agent not loaded until it is bootstrapped. */
+/** The answers that report a launchd agent is not loaded. */
 const notLoaded: Answers = { [`launchctl print ${agent}`]: { exit: 113 } };
 
 /** The answers that report a loaded launchd agent. */
-const loaded: Answers = { [`launchctl print ${agent}`]: { exit: 0 } };
+const runningAgent: Answer = { stdout: '\tstate = running\n' };
+const loaded: Answers = { [`launchctl print ${agent}`]: runningAgent };
+
+/** After an optional wait to unload, the fake agent runs once bootstrap is accepted. */
+function bootstrapping(before: readonly Answer[] = [], target = agent): Answers {
+  return { [`launchctl print ${target}`]: [...before, { exit: 113 }, runningAgent] };
+}
 
 describe('installing', () => {
   it.each([
@@ -406,7 +469,7 @@ describe('installing', () => {
     const box = sandbox();
     const output = join(box.home, 'logs', 'notes & < > " \' %$.log');
     const first = await run(box, ['install'], {
-      answers: notLoaded,
+      answers: bootstrapping(),
       environment: { ZED: `${String.raw`space "quote" & < > % $HOME \tail`}\nnext`, EMPTY: '' },
       output,
       platform: 'darwin',
@@ -442,7 +505,7 @@ describe('installing', () => {
     expect(result.status).toBe(0);
     expect(result.stdout).toBe('');
     const unit = systemdPath(box);
-    expect(lines(result.stderr)).toEqual([`Wrote ${unit}.`, 'Started com.acme.notes.']);
+    expect(lines(result.stderr)).toEqual([`Wrote ${unit}.`, 'Started com.acme.notes (pid 4120).']);
     expect(readFileSync(unit, 'utf8')).toBe(pinnedUnit(box));
     expect(readFileSync(linuxRecord(box), 'utf8')).toBe(
       committedRecord(
@@ -455,22 +518,29 @@ describe('installing', () => {
       'systemctl --user daemon-reload',
       'systemctl --user enable com.acme.notes.service',
       'systemctl --user restart com.acme.notes.service',
+      systemdShow,
+      systemdShow,
     ]);
     clearCalls(box);
     const second = await run(box, ['install']);
     expect(second.status).toBe(0);
     expect(second.stdout).toBe('');
-    expect(lines(second.stderr)).toEqual([`${unit} is unchanged.`, 'Started com.acme.notes.']);
+    expect(lines(second.stderr)).toEqual([
+      `${unit} is unchanged.`,
+      'Started com.acme.notes (pid 4120).',
+    ]);
     expect(calls(box)).toEqual([
       'systemctl --user enable com.acme.notes.service',
       'systemctl --user restart com.acme.notes.service',
+      systemdShow,
+      systemdShow,
     ]);
   });
 
   it('a distributed install on darwin writes the pinned plist, enables, and bootstraps; a second install unloads a loaded agent, waits, and bootstraps, changed or not', async () => {
     const box = sandbox();
     const plist = launchdPath(box);
-    const result = await run(box, ['install'], { answers: notLoaded, platform: 'darwin' });
+    const result = await run(box, ['install'], { answers: bootstrapping(), platform: 'darwin' });
     expect(result.status).toBe(0);
     expect(result.stdout).toBe('');
     expect(lines(result.stderr)).toEqual([`Wrote ${plist}.`, 'Started com.acme.notes.']);
@@ -483,11 +553,13 @@ describe('installing', () => {
       `launchctl bootout ${agent}`,
       `launchctl print ${agent}`,
       `launchctl bootstrap ${domain} ${plist}`,
+      launchdPrint,
+      launchdPrint,
     ]);
 
     clearCalls(box);
     const again = await run(box, ['install'], {
-      answers: { [`launchctl print ${agent}`]: [{ exit: 0 }, { exit: 113 }] },
+      answers: bootstrapping([{ delay: 6000, exit: 0 }]),
       platform: 'darwin',
     });
     expect(again.status).toBe(0);
@@ -498,11 +570,13 @@ describe('installing', () => {
       `launchctl print ${agent}`,
       `launchctl print ${agent}`,
       `launchctl bootstrap ${domain} ${plist}`,
+      launchdPrint,
+      launchdPrint,
     ]);
 
     clearCalls(box);
     const changed = await run(box, ['install'], {
-      answers: { [`launchctl print ${agent}`]: [{ exit: 0 }, { exit: 0 }, { exit: 113 }] },
+      answers: bootstrapping([{ exit: 0 }, { exit: 0 }]),
       platform: 'darwin',
       run: ['serve'],
     });
@@ -515,6 +589,8 @@ describe('installing', () => {
       `launchctl print ${agent}`,
       `launchctl print ${agent}`,
       `launchctl bootstrap ${domain} ${plist}`,
+      launchdPrint,
+      launchdPrint,
     ]);
     expect(readFileSync(plist, 'utf8')).toContain(
       '<string>/opt/notes/bin/notes</string>\n    <string>serve</string>\n  </array>',
@@ -547,7 +623,7 @@ WantedBy=default.target
     const darwin = sandbox();
     const fixtureResult2 = await run(darwin, ['install'], {
       ...scenario,
-      answers: notLoaded,
+      answers: bootstrapping(),
       platform: 'darwin',
     });
     expect(fixtureResult2.status).toBe(0);
@@ -572,7 +648,7 @@ WantedBy=default.target
     expect(lines(result.stderr)).toEqual([
       `Wrote ${systemdPath(box)}.`,
       `Removed ${old}.`,
-      'Started com.acme.notes.',
+      'Started com.acme.notes (pid 4120).',
     ]);
     expect(existsSync(old)).toBe(false);
     expect(calls(box)).toEqual([
@@ -581,6 +657,8 @@ WantedBy=default.target
       'systemctl --user daemon-reload',
       'systemctl --user enable com.acme.notes.service',
       'systemctl --user restart com.acme.notes.service',
+      systemdShow,
+      systemdShow,
     ]);
     expect(JSON.parse(readFileSync(linuxRecord(box), 'utf8')).files).toEqual([
       { digest: digestOf(pinnedUnit(box)), path: systemdPath(box) },
@@ -590,7 +668,10 @@ WantedBy=default.target
   it('an install after an earlier one failed between its write and bootstrap prints the unchanged line and loads the plist on disk', async () => {
     const box = sandbox();
     const plist = launchdPath(box);
-    const fixtureResult4 = await run(box, ['install'], { answers: notLoaded, platform: 'darwin' });
+    const fixtureResult4 = await run(box, ['install'], {
+      answers: bootstrapping(),
+      platform: 'darwin',
+    });
     expect(fixtureResult4.status).toBe(0);
     clearCalls(box);
     const failed = await run(box, ['install'], {
@@ -603,7 +684,7 @@ WantedBy=default.target
     expect(calls(box)).toEqual([`launchctl enable ${agent}`]);
     clearCalls(box);
     const rerun = await run(box, ['install'], {
-      answers: { [`launchctl print ${agent}`]: [{ exit: 0 }, { exit: 113 }] },
+      answers: bootstrapping([{ exit: 0 }]),
       platform: 'darwin',
       run: ['serve'],
     });
@@ -615,6 +696,8 @@ WantedBy=default.target
       `launchctl print ${agent}`,
       `launchctl print ${agent}`,
       `launchctl bootstrap ${domain} ${plist}`,
+      launchdPrint,
+      launchdPrint,
     ]);
     expect(calls(box).some((words) => words.includes('kickstart'))).toBe(false);
   });
@@ -622,9 +705,9 @@ WantedBy=default.target
   it('an install on darwin after the label changed unloads the earlier agent and removes its plist', async () => {
     const box = sandbox();
     const old = `${domain}/com.acme.old`;
-    const answers = { ...notLoaded, [`launchctl print ${old}`]: { exit: 113 } };
+    const answers = { ...bootstrapping(), [`launchctl print ${old}`]: { exit: 113 } };
     const fixtureResult5 = await run(box, ['install'], {
-      answers,
+      answers: bootstrapping([], old),
       label: 'com.acme.old',
       platform: 'darwin',
     });
@@ -643,7 +726,7 @@ WantedBy=default.target
     expect(statSync(systemdPath(linux)).mode & 0o777).toBe(0o600);
     const darwin = sandbox();
     const fixtureResult7 = await run(darwin, ['install'], {
-      answers: notLoaded,
+      answers: bootstrapping(),
       platform: 'darwin',
       umask: 0o002,
     });
@@ -661,10 +744,16 @@ WantedBy=default.target
     expect(linuxAgain.stderr).toContain('is unchanged.');
     expect(statSync(systemdPath(linux)).mode & 0o777).toBe(0o600);
     const darwin = sandbox();
-    const darwinFirst = await run(darwin, ['install'], { answers: notLoaded, platform: 'darwin' });
+    const darwinFirst = await run(darwin, ['install'], {
+      answers: bootstrapping(),
+      platform: 'darwin',
+    });
     expect(darwinFirst.status).toBe(0);
     chmodSync(launchdPath(darwin), 0o644);
-    const darwinAgain = await run(darwin, ['install'], { answers: notLoaded, platform: 'darwin' });
+    const darwinAgain = await run(darwin, ['install'], {
+      answers: bootstrapping(),
+      platform: 'darwin',
+    });
     expect(darwinAgain.status).toBe(0);
     expect(darwinAgain.stderr).toContain('is unchanged.');
     expect(statSync(launchdPath(darwin)).mode & 0o777).toBe(0o600);
@@ -761,7 +850,7 @@ describe('refusing', () => {
         const path = pathOf(box);
         mkdirSync(join(path, '..'), { recursive: true });
         occupy(box, path);
-        const result = await run(box, ['install'], { answers: notLoaded, platform });
+        const result = await run(box, ['install'], { answers: bootstrapping(), platform });
         expect(result).toEqual({ status: 1, stderr: `${sentence(path)}\n`, stdout: '' });
         expect(calls(box)).toEqual([]);
         expect(existsSync(platform === 'linux' ? linuxRecord(box) : darwinRecord(box))).toBe(false);
@@ -770,12 +859,12 @@ describe('refusing', () => {
 
     it('a recorded file changed since exits 1, keeps the change, and calls nothing', async () => {
       const box = sandbox();
-      const fixtureResult10 = await run(box, ['install'], { answers: notLoaded, platform });
+      const fixtureResult10 = await run(box, ['install'], { answers: bootstrapping(), platform });
       expect(fixtureResult10.status).toBe(0);
       const path = pathOf(box);
       writeFileSync(path, 'changed by hand\n');
       clearCalls(box);
-      const result = await run(box, ['install'], { answers: notLoaded, platform });
+      const result = await run(box, ['install'], { answers: bootstrapping(), platform });
       expect(result).toEqual({
         status: 1,
         stderr: `${path} changed since notes service install wrote it, so install leaves it alone. Remove it, then run notes service install again.\n`,
@@ -790,7 +879,7 @@ describe('refusing', () => {
       const path = pathOf(box);
       mkdirSync(join(path, '..'), { recursive: true });
       writeFileSync(path, platform === 'linux' ? pinnedUnit(box) : pinnedPlist(box));
-      const result = await run(box, ['install'], { answers: notLoaded, platform });
+      const result = await run(box, ['install'], { answers: bootstrapping(), platform });
       expect(result.status).toBe(1);
       expect(result.stderr).toContain(`${path} was not written by notes service install`);
       expect(calls(box)).toEqual([]);
@@ -868,20 +957,25 @@ describe('children', () => {
       clearCalls(box);
       const result = await run(box, [child ?? '']);
       expect(result).toEqual({ status: 0, stderr: expect.any(String), stdout: '' });
-      expect(lines(result.stderr)).toEqual([`${line} com.acme.notes.`]);
-      expect(calls(box)).toEqual([`systemctl --user ${child} com.acme.notes.service`]);
+      const reads = child === 'stop' ? [] : [systemdShow, systemdShow];
+      const pid = child === 'stop' ? '' : ' (pid 4120)';
+      expect(lines(result.stderr)).toEqual([`${line} com.acme.notes${pid}.`]);
+      expect(calls(box)).toEqual([`systemctl --user ${child} com.acme.notes.service`, ...reads]);
     }
   });
 
   it('start, stop, and restart call the pinned launchd commands, and stop leaves the plist', async () => {
     const box = sandbox();
-    const fixtureResult12 = await run(box, ['install'], { answers: notLoaded, platform: 'darwin' });
+    const fixtureResult12 = await run(box, ['install'], {
+      answers: bootstrapping(),
+      platform: 'darwin',
+    });
     expect(fixtureResult12.status).toBe(0);
     const cases: [string, Answers, string[]][] = [
       ['start', loaded, [`launchctl print ${agent}`, `launchctl kickstart ${agent}`]],
       [
         'start',
-        notLoaded,
+        bootstrapping(),
         [`launchctl print ${agent}`, `launchctl bootstrap ${domain} ${launchdPath(box)}`],
       ],
       [
@@ -892,7 +986,7 @@ describe('children', () => {
       ['restart', loaded, [`launchctl print ${agent}`, `launchctl kickstart -k ${agent}`]],
       [
         'restart',
-        notLoaded,
+        bootstrapping(),
         [`launchctl print ${agent}`, `launchctl bootstrap ${domain} ${launchdPath(box)}`],
       ],
     ];
@@ -901,7 +995,9 @@ describe('children', () => {
       const result = await run(box, [child], { answers, platform: 'darwin' });
       expect(result.status).toBe(0);
       expect(result.stdout).toBe('');
-      expect(calls(box)).toEqual(expected);
+      expect(calls(box)).toEqual(
+        child === 'stop' ? expected : [...expected, launchdPrint, launchdPrint],
+      );
     }
     expect(readFileSync(launchdPath(box), 'utf8')).toBe(pinnedPlist(box));
   });
@@ -941,7 +1037,10 @@ describe('children', () => {
 
   it('uninstall on launchd unloads the agent and removes the plist', async () => {
     const box = sandbox();
-    const fixtureResult14 = await run(box, ['install'], { answers: notLoaded, platform: 'darwin' });
+    const fixtureResult14 = await run(box, ['install'], {
+      answers: bootstrapping(),
+      platform: 'darwin',
+    });
     expect(fixtureResult14.status).toBe(0);
     clearCalls(box);
     const result = await run(box, ['uninstall'], { answers: notLoaded, platform: 'darwin' });
@@ -1007,7 +1106,7 @@ describe('children', () => {
 
     const darwin = sandbox();
     const fixtureResult17 = await run(darwin, ['install'], {
-      answers: notLoaded,
+      answers: bootstrapping(),
       platform: 'darwin',
     });
     expect(fixtureResult17.status).toBe(0);
@@ -1087,7 +1186,10 @@ describe('managers', () => {
 
   it.each([3, 36, 113])('a launchd bootout that exits %i is no failure', async (code) => {
     const box = sandbox();
-    const fixtureResult21 = await run(box, ['install'], { answers: notLoaded, platform: 'darwin' });
+    const fixtureResult21 = await run(box, ['install'], {
+      answers: bootstrapping(),
+      platform: 'darwin',
+    });
     expect(fixtureResult21.status).toBe(0);
     const result = await run(box, ['stop'], {
       answers: { ...notLoaded, [`launchctl bootout ${agent}`]: { exit: code } },
@@ -1111,6 +1213,8 @@ describe('managers', () => {
     expect(fixtureResult24.status).toBe(0);
     expect(records(box)).toEqual([
       { runtime: '/run/user/given', words: 'systemctl --user restart com.acme.notes.service' },
+      { runtime: '/run/user/given', words: systemdShow },
+      { runtime: '/run/user/given', words: systemdShow },
     ]);
   });
 });
@@ -1120,17 +1224,25 @@ interface StatusMembers {
   readonly pid?: number;
   readonly running: boolean;
   readonly state: string;
+  readonly restarts?: number;
+  readonly lastExitCode?: number;
 }
 
 /** The status JSON of an installed unit, its members in the type's order. */
-function statusJson(unit: string, { pid, running, state }: StatusMembers): string {
+function statusJson(
+  unit: string,
+  { pid, running, state, restarts, lastExitCode }: StatusMembers,
+  installed = true,
+): string {
   const document = {
     label: 'com.acme.notes',
     unit,
-    installed: true,
+    installed,
     running,
     state,
     ...(pid === undefined ? {} : { pid }),
+    ...(restarts === undefined ? {} : { restarts }),
+    ...(lastExitCode === undefined ? {} : { lastExitCode }),
     notes: [],
     details: [],
   };
@@ -1140,7 +1252,7 @@ function statusJson(unit: string, { pid, running, state }: StatusMembers): strin
 /** The answers of one systemd show and a lingering user. */
 function shown(active: string, pid: number): Answers {
   return {
-    'systemctl --user show com.acme.notes.service --property=ActiveState,MainPID': {
+    [systemdShow]: {
       stdout: `ActiveState=${active}\nMainPID=${pid}\n`,
     },
     [`loginctl show-user ${uid} --property=Linger`]: { stdout: 'Linger=yes\n' },
@@ -1205,7 +1317,7 @@ describe('status', () => {
     const first = join(box.root, 'first.jsonl');
     const second = join(box.root, 'second.jsonl');
     writeFileSync(first, 'a record\n');
-    const installed = await run(box, ['install'], { platform, answers: notLoaded });
+    const installed = await run(box, ['install'], { platform, answers: bootstrapping() });
     expect(installed.status).toBe(0);
     const scenario = {
       platform,
@@ -1230,7 +1342,7 @@ describe('status', () => {
 
   it.each(['linux', 'darwin'])('names console capture on %s', async (platform) => {
     const box = sandbox();
-    const installed = await run(box, ['install'], { platform, answers: notLoaded });
+    const installed = await run(box, ['install'], { platform, answers: bootstrapping() });
     expect(installed.status).toBe(0);
     const scenario = {
       platform,
@@ -1377,7 +1489,7 @@ describe('status', () => {
     async (_name, answer, summary, members) => {
       const box = sandbox();
       const fixtureResult27 = await run(box, ['install'], {
-        answers: notLoaded,
+        answers: bootstrapping(),
         platform: 'darwin',
       });
       expect(fixtureResult27.status).toBe(0);
@@ -1430,7 +1542,7 @@ describe('status', () => {
     const result = await run(box, ['status'], {
       answers: {
         ...shown('active', 1),
-        'systemctl --user show com.acme.notes.service --property=ActiveState,MainPID': { exit: 1 },
+        [systemdShow]: { exit: 1 },
       },
     });
     expect(result).toEqual({
@@ -1469,7 +1581,7 @@ describe('status', () => {
     );
     const darwin = sandbox();
     const fixtureResult30 = await run(darwin, ['install'], {
-      answers: notLoaded,
+      answers: bootstrapping(),
       platform: 'darwin',
     });
     expect(fixtureResult30.status).toBe(0);
@@ -1554,10 +1666,432 @@ describe('status', () => {
   });
 });
 
+function observedService(box: Box, platform: string) {
+  const linux = platform === 'linux';
+  const status = linux ? systemdShow : launchdPrint;
+  const session = linux
+    ? `loginctl show-user ${uid} --property=Linger`
+    : `launchctl print ${domain}`;
+  return {
+    linux,
+    path: linux ? systemdPath(box) : launchdPath(box),
+    record: linux ? linuxRecord(box) : darwinRecord(box),
+    report: linux ? 'systemctl --user status com.acme.notes.service' : launchdPrint,
+    session,
+    status,
+    running: (pid: number, restarts: number): Answer => ({
+      stdout: linux
+        ? `ActiveState=active\nMainPID=${pid}\nNRestarts=${restarts}\nResult=exit-code\nExecMainCode=exited\nExecMainStatus=78\n`
+        : `\tstate = running\n\tpid = ${pid}\n\truns = ${restarts + 1}\n\tlast exit code = 78: EX_CONFIG\n`,
+    }),
+  };
+}
+
+describe('service stability', () => {
+  it.each(['linux', 'darwin'])(
+    'an accepted install on %s fails when the manager is already waiting to restart the service',
+    async (platform) => {
+      const box = sandbox();
+      const linux = platform === 'linux';
+      const result = await run(box, ['install'], {
+        answers: {
+          [systemdShow]: {
+            stdout:
+              'ActiveState=activating\nSubState=auto-restart\nNRestarts=0\nExecMainCode=1\nExecMainStatus=78\n',
+          },
+          [launchdPrint]: [
+            { exit: 113 },
+            { stdout: '\tstate = spawn scheduled\n\truns = 1\n\tlast exit code = 78: EX_CONFIG\n' },
+          ],
+        },
+        platform,
+      });
+      const path = linux ? systemdPath(box) : launchdPath(box);
+      const manager = linux ? 'systemd' : 'launchd';
+      const report = linux ? 'systemctl --user status com.acme.notes.service' : launchdPrint;
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe('');
+      expect(lines(result.stderr)).toEqual([
+        `Wrote ${path}.`,
+        `com.acme.notes started, then exited with 78, and ${manager} keeps restarting it. Run ${report} to see why, or notes service stop to stop it.`,
+      ]);
+      expect(existsSync(path)).toBe(true);
+      expect(existsSync(linux ? linuxRecord(box) : darwinRecord(box))).toBe(true);
+    },
+  );
+
+  it.each(['linux', 'darwin'])(
+    'ordinary status on %s reports pending restarts and exits 0',
+    async (platform) => {
+      const box = sandbox();
+      const systemdAnswer = {
+        stdout:
+          'ActiveState=activating\nSubState=auto-restart\nNRestarts=3\nResult=success\nExecMainCode=1\nExecMainStatus=0\n',
+      };
+      const answers = {
+        [systemdShow]: systemdAnswer,
+        [launchdPrint]: { stdout: '\tstate = spawn scheduled\n\truns = 4\n\tlast exit code = 0\n' },
+      };
+      const result = await run(box, ['status'], { answers, platform });
+      const path = platform === 'linux' ? systemdPath(box) : launchdPath(box);
+      expect(result).toEqual({
+        status: 0,
+        stderr: '',
+        stdout: `com.acme.notes: restarting (exit 0, restarts 3)\n  unit  ${path}\n`,
+      });
+      const json = await run(box, ['status', '--format', 'json'], { answers, platform });
+      expect(json).toEqual({
+        status: 0,
+        stderr: '',
+        stdout: statusJson(
+          path,
+          { lastExitCode: 0, restarts: 3, running: false, state: 'restarting' },
+          false,
+        ),
+      });
+    },
+  );
+
+  it.each(['linux', 'darwin'])(
+    'checks the same running process on %s three seconds after the first read, even with a previous exit',
+    async (platform) => {
+      const box = sandbox();
+      const { path, running, session, status } = observedService(box, platform);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, '');
+      vi.useFakeTimers({ fakeNodeBuiltins: true, toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const pending = run(box, ['status', '--check'], {
+          answers: { [status]: [{ ...running(4120, 3), delay: 1250 }, running(4120, 3)] },
+          platform,
+          probe: 'rows',
+        });
+        await waitForStateRead(box, status);
+        await vi.advanceTimersByTimeAsync(4249);
+        expect(calls(box)).toEqual([status]);
+        expect(existsSync(box.probeLog)).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        await expect(pending).resolves.toEqual({
+          status: 0,
+          stderr: '',
+          stdout: `com.acme.notes: running (pid 4120)\n  unit    ${path}\n  health  ok, v1.5.0\n`,
+        });
+        expect(calls(box)).toEqual([status, status, session]);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each([
+    ['linux', 4121, 3],
+    ['linux', 4120, 4],
+    ['darwin', 4121, 3],
+    ['darwin', 4120, 4],
+  ])(
+    'reports one final JSON status on %s before failing for a replacement',
+    async (platform, pid, restarts) => {
+      const box = sandbox();
+      const { linux, path, report, running, session, status } = observedService(box, platform);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, '');
+      const readings = [running(4120, 3), running(pid, restarts)];
+      const answers = { [status]: readings };
+      const failure = `com.acme.notes exited with 78 and restarted during the check. Run ${report} to see why.`;
+      const result = await run(box, ['status', '--check', '--format', 'json'], {
+        answers,
+        platform,
+      });
+      expect(result).toEqual({
+        status: 1,
+        stderr: `${JSON.stringify({ error: { code: 'fatal', exitCode: 1, message: failure, hints: [] } })}\n`,
+        stdout: statusJson(path, {
+          lastExitCode: 78,
+          pid,
+          restarts,
+          running: true,
+          state: linux ? 'active' : 'running',
+        }),
+      });
+      expect(calls(box)).toEqual([status, status, session]);
+
+      clearCalls(box);
+      const restarted = await run(box, ['restart'], {
+        answers: linux ? answers : { [status]: [running(4120, 3), ...readings] },
+        platform,
+        probe: 'throw',
+      });
+      expect(restarted).toEqual({ status: 1, stderr: `${failure}\n`, stdout: '' });
+      expect(calls(box)).not.toContain(session);
+      expect(existsSync(box.probeLog)).toBe(false);
+    },
+  );
+
+  it.each(['linux', 'darwin'])(
+    'status --check on %s reports a missing or stopped service without waiting for a second state',
+    async (platform) => {
+      const box = sandbox();
+      const { linux, path, session, status } = observedService(box, platform);
+      const stopped = linux ? 'inactive' : 'not loaded';
+      const answers = {
+        [status]: linux ? { stdout: 'ActiveState=inactive\nNRestarts=3\n' } : { exit: 113 },
+      };
+      const missing = await run(box, ['status', '--check'], { answers, platform });
+      expect(missing).toEqual({
+        status: 1,
+        stderr: 'com.acme.notes is not installed. Run notes service install first.\n',
+        stdout: `com.acme.notes: not installed\n  unit  ${path}\n`,
+      });
+      expect(calls(box)).toEqual([status]);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, '');
+      clearCalls(box);
+      const result = await run(box, ['status', '--check'], { answers, platform });
+      expect(result).toEqual({
+        status: 1,
+        stderr: `com.acme.notes is ${stopped}. Run notes service start to start it.\n`,
+        stdout: `com.acme.notes: ${stopped}\n  unit  ${path}\n`,
+      });
+      expect(calls(box)).toEqual([status, session]);
+    },
+  );
+
+  it('allows the first launch only after bootstrap and rejects a restart during that wait', async () => {
+    const box = sandbox();
+    const pendingFirst = { stdout: '\tstate = spawn scheduled\n\truns = 0\n\tpid = 17\n' };
+    const runningFirst = { stdout: '\tstate = running\n\tpid = 4120\n\truns = 1\n' };
+    const report = await run(box, ['status'], {
+      answers: { [launchdPrint]: pendingFirst },
+      platform: 'darwin',
+    });
+    expect(report).toEqual({
+      status: 0,
+      stderr: '',
+      stdout: `com.acme.notes: activating\n  unit  ${launchdPath(box)}\n`,
+    });
+    const started = await run(box, ['install'], {
+      answers: { [launchdPrint]: [{ exit: 113 }, pendingFirst, runningFirst] },
+      platform: 'darwin',
+    });
+    expect(started.status).toBe(0);
+    expect(lines(started.stderr).at(-1)).toBe('Started com.acme.notes (pid 4120).');
+
+    const refused = await run(box, ['start'], {
+      answers: { [launchdPrint]: [runningFirst, pendingFirst, runningFirst] },
+      platform: 'darwin',
+    });
+    expect(refused).toEqual({
+      status: 1,
+      stderr: `com.acme.notes is activating. Run ${launchdPrint} to see why.\n`,
+      stdout: '',
+    });
+
+    const restarted = await run(box, ['restart'], {
+      answers: {
+        [launchdPrint]: [
+          { exit: 113 },
+          pendingFirst,
+          { stdout: '\tstate = running\n\tpid = 4120\n\truns = 2\n' },
+        ],
+      },
+      platform: 'darwin',
+    });
+    expect(restarted).toEqual({
+      status: 1,
+      stderr: `com.acme.notes restarted during the check. Run ${launchdPrint} to see why.\n`,
+      stdout: '',
+    });
+  });
+
+  it.each([
+    {
+      platform: 'linux',
+      answer:
+        'ActiveState=activating\nSubState=start\nMainPID=17\nNRestarts=0\nResult=exit-code\nExecMainCode=0\nExecMainStatus=78\n',
+      members: { pid: 17, restarts: 0, running: false, state: 'activating' },
+      summary: 'activating',
+    },
+    {
+      platform: 'linux',
+      answer:
+        'ActiveState=activating\nSubState=auto-restart-queued\nResult=signal\nExecMainCode=dumped\nExecMainStatus=9\n',
+      members: { lastExitCode: 137, running: false, state: 'restarting' },
+      summary: 'restarting (exit 137)',
+    },
+    {
+      platform: 'linux',
+      answer:
+        'ActiveState=activating\nSubState=auto-restart\nNRestarts=2\nResult=exit-code\nExecMainStatus=1\n',
+      members: { restarts: 2, running: false, state: 'restarting' },
+      summary: 'restarting (restarts 2)',
+    },
+    {
+      platform: 'darwin',
+      answer:
+        '\tstate = spawn scheduled\n\tpid = 17\n\tlast terminating signal = Killed: 9\n\t\truns = 12\n',
+      members: { lastExitCode: 137, pid: 17, running: false, state: 'restarting' },
+      summary: 'restarting (exit 137)',
+    },
+  ])(
+    'reports $summary on $platform and fails a check of that state without comparing',
+    async ({ platform, answer, members, summary }) => {
+      const box = sandbox();
+      const { path, report, status } = observedService(box, platform);
+      const answers = { [status]: { stdout: answer } };
+      const result = await run(box, ['status', '--check'], { answers, platform });
+      expect(result).toEqual({
+        status: 1,
+        stderr: `The state of com.acme.notes is ${members.state}. Run ${report} to see why.\n`,
+        stdout: `com.acme.notes: ${summary}\n  unit  ${path}\n`,
+      });
+      expect(calls(box)).toEqual([status]);
+      const json = await run(box, ['status', '--format', 'json'], { answers, platform });
+      expect(json).toEqual({ status: 0, stderr: '', stdout: statusJson(path, members, false) });
+    },
+  );
+
+  it.each(['linux', 'darwin'])(
+    'names the missing manager on %s after reporting an unknown state',
+    async (platform) => {
+      const box = sandbox();
+      const { linux, path } = observedService(box, platform);
+      const [missingProgram, managerName] = linux
+        ? ['systemctl', 'systemd']
+        : ['launchctl', 'launchd'];
+      rmSync(join(box.bin, missingProgram));
+      const failure = `notes cannot find ${missingProgram}. Install ${managerName}, or run the command where it is available.`;
+      await expect(run(box, ['status', '--check'], { platform })).resolves.toEqual({
+        status: 1,
+        stderr: `${failure}\n`,
+        stdout: `com.acme.notes: unknown\n  unit  ${path}\n  note  ${failure}\n`,
+      });
+    },
+  );
+
+  it.each(['linux', 'darwin'])(
+    'bounds each start-window read on %s from the moment it starts',
+    async (platform) => {
+      const box = sandbox();
+      const { linux, path, record, report, running, status } = observedService(box, platform);
+      const started = [{ ...running(4120, 3), delay: 4500 }, { hang: true }];
+      const answers = { [status]: linux ? started : [{ exit: 113 }, ...started] };
+      const target = linux ? 'com.acme.notes.service' : agent;
+      const command = linux ? 'systemctl --user' : 'launchctl';
+      vi.useFakeTimers({ fakeNodeBuiltins: true, toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const pending = run(box, ['install'], { answers, platform });
+        const preStartReads = linux ? [] : [status];
+        await waitForStateRead(box, status, preStartReads.length);
+        await vi.advanceTimersByTimeAsync(7499);
+        expect(calls(box).filter((call) => call === status)).toEqual([...preStartReads, status]);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(calls(box).filter((call) => call === status)).toEqual([
+          ...preStartReads,
+          status,
+          status,
+        ]);
+        await vi.advanceTimersByTimeAsync(5000);
+        const result = await pending;
+        expect(result.status).toBe(1);
+        expect(result.stdout).toBe('');
+        expect(lines(result.stderr)).toEqual([
+          `Wrote ${path}.`,
+          `${command} did not report ${target} within 5 seconds, so install ended the call. Run ${report} to see why.`,
+        ]);
+        expect(existsSync(path)).toBe(true);
+        expect(existsSync(record)).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each([
+    ['linux', false],
+    ['linux', true],
+    ['darwin', false],
+    ['darwin', true],
+  ])(
+    'cancels a start on %s during the window or its second read (second read: %s)',
+    async (platform, inSecondRead) => {
+      const box = sandbox();
+      const { linux, path, record, running, status } = observedService(box, platform);
+      const readings = [running(4120, 3), { hang: true }];
+      const answers = { [status]: linux ? readings : [{ exit: 113 }, ...readings] };
+      const controller = new AbortController();
+      vi.useFakeTimers({ fakeNodeBuiltins: true, toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const pending = run(box, ['install'], { answers, platform, signal: controller.signal });
+        await waitForStateRead(box, status, linux ? 0 : 1);
+        await vi.advanceTimersByTimeAsync(inSecondRead ? 3100 : 100);
+        expect(calls(box).filter((call) => call === status)).toHaveLength(
+          (linux ? 1 : 2) + Number(inSecondRead),
+        );
+        controller.abort();
+        await vi.advanceTimersByTimeAsync(0);
+        const result = await pending;
+        expect(result.status).toBe(130);
+        expect(result.stdout).toBe('');
+        expect(lines(result.stderr)).toEqual([`Wrote ${path}.`]);
+        expect(existsSync(record)).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each(['linux', 'darwin'])(
+    'still waits for an unbounded manager call on %s before reading the start',
+    async (platform) => {
+      const box = sandbox();
+      const { linux, path, running, status } = observedService(box, platform);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, '');
+      const change = linux
+        ? 'systemctl --user start com.acme.notes.service'
+        : `launchctl kickstart ${agent}`;
+      const answer = running(4120, 3);
+      const answers = linux
+        ? { [change]: { delay: 6000 }, [status]: answer }
+        : { [status]: [{ ...answer, delay: 6000 }, answer] };
+      const result = await run(box, ['start'], { answers, platform });
+      expect(result.status).toBe(0);
+      expect(lines(result.stderr)).toEqual(['Started com.acme.notes (pid 4120).']);
+      expect(calls(box)).toEqual(
+        linux ? [change, status, status] : [status, change, status, status],
+      );
+    },
+  );
+
+  it.each(['linux', 'darwin'])(
+    'reports an unknown final state when the second check read on %s times out',
+    async (platform) => {
+      const box = sandbox();
+      const { linux, path, report, running, session, status } = observedService(box, platform);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, '');
+      const target = linux ? 'com.acme.notes.service' : agent;
+      const manager = linux ? 'systemctl --user' : 'launchctl';
+      const note = `${manager} did not report ${target} within 5 seconds, so status ended the call. Run ${report} to see why.`;
+      const answers = { [status]: [running(4120, 3), { hang: true }] };
+      const result = await run(box, ['status', '--check'], { answers, platform });
+      expect(result).toEqual({
+        status: 1,
+        stderr: `The state of com.acme.notes is unknown. Run ${report} to see why.\n`,
+        stdout: `com.acme.notes: unknown\n  unit  ${path}\n  note  ${note}\n`,
+      });
+      expect(calls(box)).toEqual([status, status, session]);
+    },
+  );
+});
+
 describe('waiting', () => {
   it('a run aborted while the launchd unload is polled exits 130 and leaves the record', async () => {
     const box = sandbox();
-    const fixtureResult33 = await run(box, ['install'], { answers: notLoaded, platform: 'darwin' });
+    const fixtureResult33 = await run(box, ['install'], {
+      answers: bootstrapping(),
+      platform: 'darwin',
+    });
     expect(fixtureResult33.status).toBe(0);
     const before = readFileSync(darwinRecord(box), 'utf8');
     const result = await run(box, ['stop'], {
@@ -1574,7 +2108,9 @@ describe('waiting', () => {
   it('a run aborted during a manager call ends the call and exits 130 with the record the module left', async () => {
     const box = sandbox();
     const result = await run(box, ['install'], {
-      answers: { 'systemctl --user restart com.acme.notes.service': { abort: true, hang: true } },
+      answers: {
+        'systemctl --user restart com.acme.notes.service': { abort: true, deaf: false, hang: true },
+      },
     });
     expect(result.status).toBe(130);
     expect(result.stdout).toBe('');
@@ -1588,7 +2124,7 @@ describe('waiting', () => {
   });
 
   describe('a read that runs out', () => {
-    const stateRead = 'systemctl --user show com.acme.notes.service --property=ActiveState,MainPID';
+    const stateRead = systemdShow;
     const stateNote =
       'systemctl --user did not report com.acme.notes.service within 5 seconds, so status ended the call. Run systemctl --user status com.acme.notes.service to see why.';
 
@@ -1597,7 +2133,7 @@ describe('waiting', () => {
       const fixtureResult34 = await run(box, ['install']);
       expect(fixtureResult34.status).toBe(0);
       const result = await run(box, ['status'], {
-        answers: { ...shown('active', 1), [stateRead]: { deaf: false, hang: true } },
+        answers: { ...shown('active', 1), [stateRead]: { deaf: true, hang: true } },
       });
       expect(result).toEqual({
         status: 0,
@@ -1611,7 +2147,7 @@ describe('waiting', () => {
       const fixtureResult38 = await run(box, ['install']);
       expect(fixtureResult38.status).toBe(0);
       const result = await run(box, ['status'], {
-        answers: { ...shown('active', 1), [stateRead]: { abort: true, hang: true } },
+        answers: { ...shown('active', 1), [stateRead]: { abort: true, deaf: false, hang: true } },
       });
       expect(result.status).toBe(130);
       expect(result.stdout).toBe('');

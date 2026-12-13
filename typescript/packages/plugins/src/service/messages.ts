@@ -103,6 +103,55 @@ function startedService(label: string): string {
   return `Started ${shown(label)}.`;
 }
 
+function startedServiceWithPid(label: string, pid: number): string {
+  return `Started ${shown(label)} (pid ${String(pid)}).`;
+}
+
+function restartedServiceWithPid(label: string, pid: number): string {
+  return `Restarted ${shown(label)} (pid ${String(pid)}).`;
+}
+
+function replacedDuringCheck(label: string, report: string, exit: number | undefined): string {
+  return `${shown(label)} ${exit === undefined ? '' : `exited with ${shown(String(exit))} and `}restarted during the check. Run ${shown(report)} to see why.`;
+}
+
+interface StartReport {
+  /** The service's label. */
+  readonly label: string;
+  /** The command that reports the unit's state. */
+  readonly report: string;
+  /** The last process's exit code when reported by the manager. */
+  readonly exit: number | undefined;
+}
+
+interface RestartDetails extends StartReport {
+  /** The application that installed the service. */
+  readonly name: string;
+  /** The manager restarting the service. */
+  readonly manager: string;
+}
+
+function startKeepsRestarting({ name, label, manager, report, exit }: RestartDetails): string {
+  return `${shown(label)} started, then exited${exit === undefined ? '' : ` with ${shown(String(exit))}`}, and ${shown(manager)} keeps restarting it. Run ${shown(report)} to see why, or ${shown(name)} service stop to stop it.`;
+}
+
+interface NotRunning extends StartReport {
+  /** The manager's state word. */
+  readonly state: string;
+}
+
+function startNotRunning({ label, state, report, exit }: NotRunning): string {
+  return `${shown(label)} ${exit === undefined ? 'is' : `exited with ${shown(String(exit))} and is now`} ${shown(state)}. Run ${shown(report)} to see why.`;
+}
+
+function checkServiceStopped(name: string, label: string, state: string): string {
+  return `${shown(label)} is ${shown(state)}. Run ${shown(name)} service start to start it.`;
+}
+
+function checkServiceState(label: string, state: string, report: string): string {
+  return `The state of ${shown(label)} is ${shown(state)}. Run ${shown(report)} to see why.`;
+}
+
 function stoppedService(label: string): string {
   return `Stopped ${shown(label)}.`;
 }
@@ -137,6 +186,14 @@ function noSessionNote(label: string): string {
 
 function timedOutNote({ manager, report, target }: UnreadableCall, seconds: number): string {
   return `${shown(manager)} did not report ${shown(target)} within ${String(seconds)} seconds, so status ended the call. Run ${shown(report)} to see why.`;
+}
+
+function startReadTimedOut(
+  { manager, report, target }: UnreadableCall,
+  seconds: number,
+  verb: string,
+): string {
+  return `${shown(manager)} did not report ${shown(target)} within ${String(seconds)} seconds, so ${shown(verb)} ended the call. Run ${shown(report)} to see why.`;
 }
 
 function callUnreadableNote({ manager, report, target }: UnreadableCall, code: number): string {
@@ -174,6 +231,8 @@ const noteLabel = 'note';
 
 export type { Child, UnreadableCall };
 export {
+  checkServiceState,
+  checkServiceStopped,
   fileGone,
   outputFileRow,
   outputFolderBlocked,
@@ -192,10 +251,16 @@ export {
   ranManagerCall,
   recordUnreadable,
   removedFile,
+  replacedDuringCheck,
   restartedService,
+  restartedServiceWithPid,
   serviceFromBuild,
   serviceNotInstalled,
   startedService,
+  startedServiceWithPid,
+  startKeepsRestarting,
+  startNotRunning,
+  startReadTimedOut,
   stoppedService,
   timedOutNote,
   unitChanged,

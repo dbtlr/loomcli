@@ -3,10 +3,10 @@ import { basename, isAbsolute, join } from 'node:path';
 import type { Phrase } from '@loomcli/core';
 
 import { observe } from '../installation/disk.js';
-import { unknownReading } from './backend.js';
-import type { Backend, Reading, Service } from './backend.js';
-import { expectChange, readCall, readLimitSeconds, succeeded } from './manager.js';
-import type { Call, Read } from './manager.js';
+import { decimal, processId, signalExitCode } from './backend.js';
+import type { Backend, Service, StartMethod, StateCall } from './backend.js';
+import { expectChange, readCall, succeeded } from './manager.js';
+import type { Call } from './manager.js';
 import { servicePhrase } from './phrases.js';
 import { systemdUnit } from './unit.js';
 
@@ -39,6 +39,11 @@ async function unitCall(service: Service, verb: string): Promise<void> {
   await expectChange(service.manager, systemctl(name, verb, name));
 }
 
+async function startUnit(service: Service, verb: 'start' | 'restart'): Promise<StartMethod> {
+  await unitCall(service, verb);
+  return 'start';
+}
+
 /** The unit's path: `<config>/systemd/user/<label>.service`. */
 function unitPath(label: string, home: string, env: Readonly<Record<string, string | undefined>>) {
   const configured = env.XDG_CONFIG_HOME;
@@ -59,21 +64,53 @@ function shownProperties(stdout: string): ReadonlyMap<string, string> {
   return properties;
 }
 
-/**
- * The state one `show --property=ActiveState,MainPID` output reads: the `ActiveState` value, running
- * when it is `active` with a `MainPID` above 0, and that pid. A unit with no file that is inactive
- * reads not installed.
- */
-function readShown(stdout: string, installed: boolean): Omit<Reading, 'notes'> {
+/** Converts the main process's exit or signal to an exit code. Result can report success for a restart. */
+function lastExitOf(properties: ReadonlyMap<string, string>): number | undefined {
+  const status = decimal(properties.get('ExecMainStatus'));
+  if (status === undefined) {
+    return undefined;
+  }
+  switch (properties.get('ExecMainCode')) {
+    case '1':
+    case 'exited': {
+      return status;
+    }
+    case '2':
+    case '3':
+    case 'killed':
+    case 'dumped': {
+      return signalExitCode(status);
+    }
+    default: {
+      return undefined;
+    }
+  }
+}
+
+/** Reads the active state, a pending automatic restart, and the main process's facts. */
+function readShown(stdout: string, installed: boolean): ReturnType<Backend['readState']> {
   const properties = shownProperties(stdout);
   const active = properties.get('ActiveState') ?? 'unknown';
-  const mainPid = properties.get('MainPID') ?? '';
-  const pid = /^[1-9]\d*$/u.test(mainPid) ? Number(mainPid) : undefined;
-  if (!installed && active === 'inactive') {
-    return { running: false, state: 'not installed' };
+  if (active === 'unknown' || (!installed && active === 'inactive')) {
+    return {
+      kind: 'state',
+      running: false,
+      state: active === 'inactive' ? 'not installed' : active,
+    };
   }
-  const running = active === 'active' && pid !== undefined;
-  return pid === undefined ? { running, state: active } : { pid, running, state: active };
+  const pid = processId(properties.get('MainPID'));
+  const restarts = decimal(properties.get('NRestarts'));
+  const lastExitCode = lastExitOf(properties);
+  const restarting =
+    active === 'activating' && properties.get('SubState')?.startsWith('auto-restart');
+  return {
+    kind: 'state',
+    running: active === 'active' && pid !== undefined,
+    state: restarting ? 'restarting' : active,
+    ...(pid === undefined ? {} : { pid }),
+    ...(restarts === undefined ? {} : { restarts }),
+    ...(lastExitCode === undefined ? {} : { lastExitCode }),
+  };
 }
 
 /** The note `Linger=no` adds, or none for any other answer. */
@@ -89,26 +126,18 @@ async function lingerNotes(service: Service): Promise<readonly Phrase[]> {
     : [];
 }
 
-/** The note of a `show` call that could not report the unit. */
-function unreadableNote(service: Service, name: string, answer: Read): Phrase {
-  if (answer.kind === 'missing') {
-    return servicePhrase('managerMissing', service.manager.name, 'systemctl');
-  }
-  const call = { manager: 'systemctl --user', report: statusCommand(name), target: name };
-  return answer.kind === 'timedOut'
-    ? servicePhrase('timedOutNote', call, readLimitSeconds)
-    : servicePhrase('callUnreadableNote', call, answer.code);
-}
-
-/** The manager's state of the label's unit, and the session note for an installed one. */
-async function read(service: Service, installed: boolean): Promise<Reading> {
+function stateCall(service: Service): StateCall {
   const name = unitName(service.label);
-  const call = systemctl(name, 'show', name, '--property=ActiveState,MainPID');
-  const answer = await readCall(service.manager, call);
-  const session = installed ? await lingerNotes(service) : [];
-  return answer.kind === 'exited' && answer.code === succeeded
-    ? { ...readShown(answer.stdout, installed), notes: session }
-    : unknownReading(unreadableNote(service, name, answer), session);
+  return {
+    ...systemctl(
+      name,
+      'show',
+      name,
+      '--property=ActiveState,SubState,MainPID,NRestarts,Result,ExecMainCode,ExecMainStatus',
+    ),
+    manager: 'systemctl --user',
+    target: name,
+  };
 }
 
 /** The systemd backend: `systemctl --user` for the unit, and `loginctl` for lingering. */
@@ -119,11 +148,12 @@ const systemd: Backend = {
       await reload(service);
     }
     await unitCall(service, 'enable');
-    await unitCall(service, 'restart');
+    return startUnit(service, 'restart');
   },
-  read,
+  name: 'systemd',
+  readState: readShown,
   render: systemdUnit,
-  restart: (service) => unitCall(service, 'restart'),
+  restart: (service) => startUnit(service, 'restart'),
   retire: async (service, path) => {
     const name = basename(path);
     await expectChange(service.manager, systemctl(name, 'stop', name), [succeeded, notLoaded]);
@@ -131,7 +161,9 @@ const systemd: Backend = {
       await expectChange(service.manager, systemctl(name, 'disable', name));
     }
   },
-  start: (service) => unitCall(service, 'start'),
+  sessionNotes: lingerNotes,
+  start: (service) => startUnit(service, 'start'),
+  stateCall,
   stop: (service) => unitCall(service, 'stop'),
   unitPath,
 };

@@ -1,11 +1,12 @@
 /*
  * The service managers' programs, run as child programs through the run's `host.spawn`, with no
- * shell. A call runs until it exits, and the run signal ends it with SIGTERM; only a read that
- * status makes has a time limit. Each call's output is captured and never printed. Each call that
+ * shell. A call runs until it exits, and the run signal ends it with SIGTERM. The state reads after
+ * a start and the reads that status makes have a time limit. Each call's output is captured and
+ * never printed. Each call that
  * started is named at -v once it ends, and each call that changes a unit and exits with an accepted
  * code records `Program run.`, under ADR-0165.
  */
-import { setTimeout as sleep } from 'node:timers/promises';
+import timers from 'node:timers/promises';
 
 import { FatalError } from '@loomcli/core';
 import type { ChildExit, Host, Log, OnShutdown } from '@loomcli/core';
@@ -49,7 +50,7 @@ const succeeded = 0;
 /** The failure status for a call that stopped being waited on without reporting a code. */
 const failed = 1;
 
-/** How many seconds one read that status makes may run before the plugin ends it. */
+/** How many seconds a bounded read may run before the plugin ends it. */
 const readLimitSeconds = 5;
 
 const millisecondsPerSecond = 1000;
@@ -172,7 +173,7 @@ async function expectChange(
 /** Waits `milliseconds`, or until the run signal aborts, whose reason it then throws. */
 async function pause(milliseconds: number, signal: AbortSignal): Promise<void> {
   try {
-    await sleep(milliseconds, undefined, { signal });
+    await timers.setTimeout(milliseconds, undefined, { signal });
   } catch (error) {
     if (signal.aborted) {
       throw signal.reason;

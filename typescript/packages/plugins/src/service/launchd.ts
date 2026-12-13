@@ -2,17 +2,10 @@ import { basename, join } from 'node:path';
 
 import type { Phrase } from '@loomcli/core';
 
-import { unknownReading } from './backend.js';
-import type { Backend, Reading, Service } from './backend.js';
-import {
-  expectChange,
-  expectRead,
-  pause,
-  readCall,
-  readLimitSeconds,
-  succeeded,
-} from './manager.js';
-import type { Call, Read } from './manager.js';
+import { decimal, processId, signalExitCode } from './backend.js';
+import type { Backend, Service, StartMethod, StateCall } from './backend.js';
+import { expectChange, expectRead, pause, readCall, succeeded } from './manager.js';
+import type { Call } from './manager.js';
 import { servicePhrase } from './phrases.js';
 import { launchdPlist } from './unit.js';
 
@@ -69,13 +62,14 @@ async function unload(service: Service, label: string): Promise<void> {
 }
 
 /** Loads the plist at the unit's path into the user's domain. */
-async function bootstrap(service: Service): Promise<void> {
+async function bootstrap(service: Service): Promise<StartMethod> {
   const call = launchctl(service, service.label, 'bootstrap', domain(service), service.unit);
   await expectChange(service.manager, call);
+  return 'bootstrap';
 }
 
 /** Runs `kickstart` on the label's agent, with `-k` to kill a running process first. */
-async function kickstart(service: Service, ...flags: string[]): Promise<void> {
+async function kickstart(service: Service, ...flags: string[]): Promise<StartMethod> {
   const call = launchctl(
     service,
     service.label,
@@ -84,13 +78,14 @@ async function kickstart(service: Service, ...flags: string[]): Promise<void> {
     target(service, service.label),
   );
   await expectChange(service.manager, call);
+  return 'start';
 }
 
 /** Kickstarts a loaded agent with `flags`, or bootstraps one that is not loaded. */
-async function kickstartOrBootstrap(service: Service, ...flags: string[]): Promise<void> {
-  await ((await isLoaded(service, service.label))
+async function kickstartOrBootstrap(service: Service, ...flags: string[]): Promise<StartMethod> {
+  return (await isLoaded(service, service.label))
     ? kickstart(service, ...flags)
-    : bootstrap(service));
+    : bootstrap(service);
 }
 
 /** The members of `print`'s top level, one tab in, by name. */
@@ -105,17 +100,61 @@ function topLevel(stdout: string): ReadonlyMap<string, string> {
   return members;
 }
 
-/**
- * The state of a loaded agent from `print`'s top level: its `state` line, running when that state
- * is `running` or a `pid` line of digits is there, and that pid.
- */
-function readPrinted(stdout: string): Omit<Reading, 'notes'> {
+/** Reads the prior process's exit code or terminating signal. */
+function lastExitOf(members: ReadonlyMap<string, string>): number | undefined {
+  const [exit] = /^\d+/u.exec(members.get('last exit code') ?? '') ?? [];
+  const [signal] = /\d+$/u.exec(members.get('last terminating signal') ?? '') ?? [];
+  return decimal(exit) ?? signalExitCode(decimal(signal));
+}
+
+const noRuns = 0;
+const firstRun = 1;
+
+/** A scheduled spawn following a run or an exit is a restart. */
+function reportedState(state: string, hasHistory: boolean): string {
+  if (state === 'spawn scheduled') {
+    return hasHistory ? 'restarting' : 'activating';
+  }
+  return state;
+}
+
+/** The process and its history in a loaded agent with a reported state. */
+function printedProcess(
+  state: string,
+  members: ReadonlyMap<string, string>,
+): ReturnType<Backend['readState']> {
+  const pid = processId(members.get('pid'));
+  const runs = decimal(members.get('runs'));
+  const lastExitCode = lastExitOf(members);
+  const reported = reportedState(state, (runs ?? noRuns) > noRuns || lastExitCode !== undefined);
+  const running =
+    reported !== 'restarting' &&
+    reported !== 'activating' &&
+    (reported === 'running' || pid !== undefined);
+  return {
+    kind: 'state',
+    running,
+    state: reported,
+    ...(pid === undefined ? {} : { pid }),
+    ...(runs === undefined ? {} : { restarts: Math.max(noRuns, runs - firstRun) }),
+    ...(lastExitCode === undefined ? {} : { lastExitCode }),
+    ...(!running &&
+    reported !== 'restarting' &&
+    reported !== 'failed' &&
+    runs === noRuns &&
+    lastExitCode === undefined
+      ? { firstLaunchPending: true }
+      : {}),
+  };
+}
+
+/** Reads a loaded agent's state from the top level of `print`. */
+function readPrinted(stdout: string): ReturnType<Backend['readState']> {
   const members = topLevel(stdout);
   const state = members.get('state') ?? 'unknown';
-  const digits = members.get('pid');
-  const pid = digits !== undefined && /^\d+$/u.test(digits) ? Number(digits) : undefined;
-  const running = state === 'running' || pid !== undefined;
-  return pid === undefined ? { running, state } : { pid, running, state };
+  return state === 'unknown'
+    ? { kind: 'state', running: false, state }
+    : printedProcess(state, members);
 }
 
 /** The note a domain with no login session adds, or none for any other answer. */
@@ -130,28 +169,13 @@ async function sessionNotes(service: Service): Promise<readonly Phrase[]> {
     : [];
 }
 
-/** The note of a `print` call that could not report the agent. */
-function unreadableNote(service: Service, name: string, answer: Read): Phrase {
-  if (answer.kind === 'missing') {
-    return servicePhrase('managerMissing', service.manager.name, 'launchctl');
-  }
-  const call = { manager: 'launchctl', report: `launchctl print ${name}`, target: name };
-  return answer.kind === 'timedOut'
-    ? servicePhrase('timedOutNote', call, readLimitSeconds)
-    : servicePhrase('callUnreadableNote', call, answer.code);
-}
-
-/** The state `print` reports for the label's agent, and the session note for an installed one. */
-async function read(service: Service, installed: boolean): Promise<Reading> {
+function stateCall(service: Service): StateCall {
   const name = target(service, service.label);
-  const answer = await readCall(service.manager, launchctl(service, service.label, 'print', name));
-  const session = installed ? await sessionNotes(service) : [];
-  if (answer.kind === 'exited' && answer.code === notLoaded) {
-    return { notes: session, running: false, state: installed ? 'not loaded' : 'not installed' };
-  }
-  return answer.kind === 'exited' && answer.code === succeeded
-    ? { ...readPrinted(answer.stdout), notes: session }
-    : unknownReading(unreadableNote(service, name, answer), session);
+  return {
+    ...launchctl(service, service.label, 'print', name),
+    manager: 'launchctl',
+    target: name,
+  };
 }
 
 /** The launchd backend: `launchctl` in the user's `gui/<uid>` domain. */
@@ -163,13 +187,17 @@ const launchd: Backend = {
     const call = launchctl(service, service.label, 'enable', target(service, service.label));
     await expectChange(service.manager, call);
     await unload(service, service.label);
-    await bootstrap(service);
+    return bootstrap(service);
   },
-  read,
+  name: 'launchd',
+  notLoadedCode: notLoaded,
+  readState: readPrinted,
   render: launchdPlist,
   restart: (service) => kickstartOrBootstrap(service, '-k'),
   retire: (service, path) => unload(service, basename(path, extension)),
+  sessionNotes,
   start: (service) => kickstartOrBootstrap(service),
+  stateCall,
   stop: (service) => unload(service, service.label),
   unitPath: (label, home) => join(home, 'Library', 'LaunchAgents', `${label}${extension}`),
 };

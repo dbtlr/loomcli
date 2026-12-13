@@ -13,6 +13,7 @@ import {
 import type { ChildRun } from './children.js';
 import { judgeRun } from './route.js';
 import { identity, judgeSettings } from './settings.js';
+import { checkFailure, readForStatus } from './stability.js';
 import { logsOf, outputOf, stateOf, statusOf, statusText } from './status.js';
 import type { ServiceDetail, ServiceSettings, ServiceState, ServiceStatus } from './types.js';
 
@@ -61,10 +62,14 @@ async function detailsOf(
 
 /**
  * `status`: the checks, then the manager's state, the probe's rows for an installed unit, and one
- * result. It exits 0 whenever it produced a report.
+ * result. With `--check`, the report precedes any failure of the stability check.
  */
 function statusCommand(settings: ServiceSettings) {
   return new Command('status', { description: 'Report whether the service is running.' })
+    .option('check', {
+      description: 'Exit with 1 unless the service stays running for three seconds.',
+      type: 'boolean',
+    })
     .result<ServiceStatus>({
       views: {
         text: { render: statusText },
@@ -72,16 +77,24 @@ function statusCommand(settings: ServiceSettings) {
     })
     .views({ json: json<ServiceStatus>() })
     .action(async (context) => {
-      const { backend, home, service: unit } = prepare(childRun(settings.label, context));
+      const prepared = prepare(childRun(settings.label, context));
+      const { home, service: unit } = prepared;
       // Read the log files before any manager call, so status's own records never decide whether a file exists.
       const output = outputOf(outputPath(home, settings.output));
       const logs = logsOf(context.graph, context.host, output !== undefined);
       const installed = isPresent(unit.unit);
-      const reading = await backend.read(unit, installed);
-      const state = stateOf({ installed, label: settings.label, unit: unit.unit }, reading);
+      const { last, notes, replaced } = await readForStatus(
+        prepared,
+        installed,
+        context.options.check,
+      );
+      const state = stateOf({ installed, label: settings.label, unit: unit.unit }, last, notes);
       await context.out.results(
         statusOf(state, await detailsOf(settings, state, context), { logs, output }),
       );
+      if (context.options.check && (!last.running || replaced)) {
+        throw checkFailure(prepared, last, replaced);
+      }
     });
 }
 

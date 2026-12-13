@@ -26,7 +26,11 @@ interface Subject {
 }
 
 /** The state status reports, its members in the order the type lists them. */
-function stateOf({ label, unit, installed }: Subject, reading: Reading): ServiceState {
+function stateOf(
+  { label, unit, installed }: Subject,
+  reading: Reading,
+  notes: readonly Phrase[],
+): ServiceState {
   return {
     label,
     unit,
@@ -34,7 +38,9 @@ function stateOf({ label, unit, installed }: Subject, reading: Reading): Service
     running: reading.running,
     state: reading.state,
     ...(reading.pid === undefined ? {} : { pid: reading.pid }),
-    notes: phrasedNotes(reading.notes),
+    ...(reading.restarts === undefined ? {} : { restarts: reading.restarts }),
+    ...(reading.lastExitCode === undefined ? {} : { lastExitCode: reading.lastExitCode }),
+    notes: phrasedNotes(notes),
   };
 }
 
@@ -97,6 +103,13 @@ function logsOf(graph: CommandGraph, host: Host, hasOutput: boolean): ServiceSta
 
 /** The summary after the label: running with its pid, running, or the state word. */
 function summaryOf(status: ServiceStatus): string {
+  if (status.state === 'restarting') {
+    const facts = [
+      ...(status.lastExitCode === undefined ? [] : [`exit ${status.lastExitCode}`]),
+      ...(status.restarts === undefined ? [] : [`restarts ${status.restarts}`]),
+    ].join(', ');
+    return facts === '' ? status.state : `${status.state} (${facts})`;
+  }
   if (!status.running) {
     return status.state;
   }

@@ -6,12 +6,12 @@ use std::time::Duration;
 
 use loomcli_core::Error;
 
-use super::backend::{Reading, Unit, normalized};
-use super::manager::{Answer, Call, READ_LIMIT, READ_LIMIT_SECONDS, Read, SUCCEEDED};
-use super::{UnreadableCall, messages};
+use super::backend::{Reading, StartMethod, StateCall, Unit, decimal, normalized};
+use super::manager::{Answer, Call, READ_LIMIT, Read, SUCCEEDED};
+use super::messages;
 
 /// `launchctl`'s code for a service or domain that is not loaded.
-const NOT_LOADED: i32 = 113;
+pub(super) const NOT_LOADED: i32 = 113;
 
 /// `bootout`'s code for a service with no such process, which is not loaded.
 const NO_SUCH_PROCESS: i32 = 3;
@@ -69,15 +69,15 @@ async fn unload(unit: &Unit<'_>, label: &str) -> Result<(), Error> {
 }
 
 /// Loads the plist at the unit's path into the user's domain.
-async fn bootstrap(unit: &Unit<'_>) -> Result<(), Error> {
+async fn bootstrap(unit: &Unit<'_>) -> Result<StartMethod, Error> {
     let path = unit.path.to_string_lossy();
     let call = launchctl(unit, unit.label, &["bootstrap", &domain(unit), &path]);
     unit.manager.expect_change(&call, &[SUCCEEDED]).await?;
-    Ok(())
+    Ok(StartMethod::Bootstrap)
 }
 
 /// Runs `kickstart` on the label's agent, with `-k` to kill a running process first.
-async fn kickstart(unit: &Unit<'_>, kill: bool) -> Result<(), Error> {
+async fn kickstart(unit: &Unit<'_>, kill: bool) -> Result<StartMethod, Error> {
     let target = target(unit, unit.label);
     let args: Vec<&str> = ["kickstart"]
         .into_iter()
@@ -87,11 +87,11 @@ async fn kickstart(unit: &Unit<'_>, kill: bool) -> Result<(), Error> {
     unit.manager
         .expect_change(&launchctl(unit, unit.label, &args), &[SUCCEEDED])
         .await?;
-    Ok(())
+    Ok(StartMethod::Start)
 }
 
 /// Kickstarts a loaded agent, or bootstraps one that is not loaded.
-async fn kickstart_or_bootstrap(unit: &Unit<'_>, kill: bool) -> Result<(), Error> {
+async fn kickstart_or_bootstrap(unit: &Unit<'_>, kill: bool) -> Result<StartMethod, Error> {
     if is_loaded(unit, unit.label).await? {
         kickstart(unit, kill).await
     } else {
@@ -112,7 +112,7 @@ pub(super) fn unit_path(label: &str, home: &Path) -> PathBuf {
 /// Enables the agent, unloads it, and loads it again, changed or not, so launchd always runs the
 /// plist on disk. An earlier install that stopped between its write and its bootstrap is finished
 /// this way.
-pub(super) async fn install(unit: &Unit<'_>) -> Result<(), Error> {
+pub(super) async fn install(unit: &Unit<'_>) -> Result<StartMethod, Error> {
     let call = launchctl(unit, unit.label, &["enable", &target(unit, unit.label)]);
     unit.manager.expect_change(&call, &[SUCCEEDED]).await?;
     unload(unit, unit.label).await?;
@@ -129,7 +129,7 @@ pub(super) async fn retire(unit: &Unit<'_>, path: &Path) -> Result<(), Error> {
     unload(unit, label).await
 }
 
-pub(super) async fn start(unit: &Unit<'_>) -> Result<(), Error> {
+pub(super) async fn start(unit: &Unit<'_>) -> Result<StartMethod, Error> {
     kickstart_or_bootstrap(unit, false).await
 }
 
@@ -137,7 +137,7 @@ pub(super) async fn stop(unit: &Unit<'_>) -> Result<(), Error> {
     unload(unit, unit.label).await
 }
 
-pub(super) async fn restart(unit: &Unit<'_>) -> Result<(), Error> {
+pub(super) async fn restart(unit: &Unit<'_>) -> Result<StartMethod, Error> {
     kickstart_or_bootstrap(unit, true).await
 }
 
@@ -167,21 +167,61 @@ fn top_level(stdout: &str) -> HashMap<String, String> {
     members
 }
 
-/// The state of a loaded agent from `print`'s top level: its `state` line, running when that state
-/// is `running` or a `pid` line of digits is there, and that pid.
-pub(super) fn read_printed(stdout: &str) -> (String, bool, Option<u64>) {
+/// Reads a loaded agent's state, process and run history from the top level of `print`.
+pub(super) fn read_printed(stdout: &str) -> Reading {
     let members = top_level(stdout);
     let state = members.get("state").map_or("unknown", String::as_str);
+    if state == "unknown" {
+        return Reading::stopped(state);
+    }
     let pid = members
         .get("pid")
-        .filter(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
-        .and_then(|digits| digits.parse::<u64>().ok());
-    let running = state == "running" || pid.is_some();
-    (state.to_owned(), running, pid)
+        .and_then(|value| decimal(value))
+        .filter(|&pid| pid > 0);
+    let runs = members.get("runs").and_then(|value| decimal(value));
+    let exit = members.get("last exit code").and_then(|value| {
+        decimal(
+            value
+                .split(|character: char| !character.is_ascii_digit())
+                .next()?,
+        )
+    });
+    let signal = members.get("last terminating signal").and_then(|value| {
+        decimal(
+            value
+                .rsplit(|character: char| !character.is_ascii_digit())
+                .next()?,
+        )
+    });
+    let last_exit_code = exit.or_else(|| signal?.checked_add(128));
+    let scheduled = state == "spawn scheduled";
+    let restarting = scheduled && (runs.unwrap_or(0) > 0 || last_exit_code.is_some());
+    let reported_state = if restarting {
+        "restarting"
+    } else if scheduled {
+        "activating"
+    } else {
+        state
+    };
+    let running = !matches!(reported_state, "activating" | "restarting")
+        && (reported_state == "running" || pid.is_some());
+    Reading {
+        running,
+        pid,
+        restarts: runs.map(|count| count.saturating_sub(1)),
+        last_exit_code,
+        first_launch_pending: !running
+            && !matches!(reported_state, "restarting" | "failed")
+            && runs == Some(0)
+            && last_exit_code.is_none(),
+        ..Reading::stopped(reported_state)
+    }
 }
 
 /// The note a domain with no login session adds, or none for any other answer.
-async fn session_notes(unit: &Unit<'_>) -> Result<Vec<loomcli_core::MessageText>, Error> {
+pub(super) async fn session_notes(
+    unit: &Unit<'_>,
+) -> Result<Vec<loomcli_core::MessageText>, Error> {
     let call = Call {
         program: "launchctl",
         args: vec!["print".to_owned(), domain(unit)],
@@ -196,60 +236,11 @@ async fn session_notes(unit: &Unit<'_>) -> Result<Vec<loomcli_core::MessageText>
     })
 }
 
-/// The note of a `print` call that could not report the agent.
-fn unreadable_note(unit: &Unit<'_>, name: &str, answer: &Read) -> loomcli_core::Phrase {
-    let report = format!("launchctl print {name}");
-    let call = UnreadableCall {
+pub(super) fn state_call(unit: &Unit<'_>) -> StateCall {
+    let name = target(unit, unit.label);
+    StateCall {
+        command: launchctl(unit, unit.label, &["print", &name]),
         manager: "launchctl",
         target: name,
-        report: &report,
-    };
-    match answer {
-        Read::Answered(Answer::Missing(_)) => {
-            messages::missing_sentence(unit.manager.name, "launchctl")
-        }
-        Read::TimedOut => {
-            messages::timed_out(call.manager, call.target, call.report, READ_LIMIT_SECONDS)
-        }
-        Read::Answered(Answer::Exited { code, .. }) => {
-            messages::unreadable(call.manager, call.target, call.report, *code)
-        }
     }
-}
-
-/// The state `print` reports for the label's agent, and the session note for an installed one.
-pub(super) async fn read(unit: &Unit<'_>, installed: bool) -> Result<Reading, Error> {
-    let name = target(unit, unit.label);
-    let answer = unit
-        .manager
-        .read(&launchctl(unit, unit.label, &["print", &name]), READ_LIMIT)
-        .await?;
-    let session = if installed {
-        session_notes(unit).await?
-    } else {
-        Vec::new()
-    };
-    Ok(match &answer {
-        Read::Answered(Answer::Exited { code, .. }) if *code == NOT_LOADED => Reading {
-            state: if installed {
-                "not loaded"
-            } else {
-                "not installed"
-            }
-            .to_owned(),
-            running: false,
-            pid: None,
-            notes: session,
-        },
-        Read::Answered(Answer::Exited { code, stdout }) if *code == SUCCEEDED => {
-            let (state, running, pid) = read_printed(stdout);
-            Reading {
-                state,
-                running,
-                pid,
-                notes: session,
-            }
-        }
-        _ => Reading::unknown(unreadable_note(unit, &name, &answer), session),
-    })
 }

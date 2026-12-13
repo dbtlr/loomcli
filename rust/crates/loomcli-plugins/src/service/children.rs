@@ -12,6 +12,7 @@ use loomcli_core::{Build, Env, Error, FatalError, Host, Log, Out, RunSignal};
 use super::Service;
 use super::backend::{Backend, Unit, normalized};
 use super::manager::{Manager, OnShutdown};
+use super::stability::{StartVerb, confirm_start};
 use super::unit::UnitValues;
 use super::{Child, messages};
 use crate::installation::{
@@ -350,8 +351,9 @@ pub(super) async fn install_child(
         write_unit(&prepared, out, &files, &record, &request).await?;
     }
     give_unit_mode(unit)?;
-    prepared.backend.install(unit, !unchanged).await?;
-    out.success(&messages::started(run.label)).await
+    let method = prepared.backend.install(unit, !unchanged).await?;
+    let line = confirm_start(prepared.backend, unit, StartVerb::Install, method).await?;
+    out.success(&line).await
 }
 
 /// Stops every recorded unit, removes the recorded files, and states each one. The module's reads
@@ -427,16 +429,16 @@ pub(super) async fn control(run: &ChildRun<'_>, out: &Out, verb: Control) -> Res
     let (unit, backend) = (&prepared.unit, prepared.backend);
     let line = match verb {
         Control::Start => {
-            backend.start(unit).await?;
-            messages::started(run.label)
+            let method = backend.start(unit).await?;
+            confirm_start(backend, unit, StartVerb::Start, method).await?
         }
         Control::Stop => {
             backend.stop(unit).await?;
             messages::stopped(run.label)
         }
         Control::Restart => {
-            backend.restart(unit).await?;
-            messages::restarted(run.label)
+            let method = backend.restart(unit).await?;
+            confirm_start(backend, unit, StartVerb::Restart, method).await?
         }
     };
     out.success(&line).await
