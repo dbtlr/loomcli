@@ -7,7 +7,7 @@
 
 use crate::completion_support;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 
 use crate::completion_support::install::{
     Sandbox, Scenario, assert_subset, bash_line, completion_run, digest, inode_of, lines, mode_of,
@@ -909,4 +909,188 @@ async fn nushell_uninstall_removes_the_script_and_record_and_preserves_config() 
         assert!(!b.record_path("nu").exists());
         assert_eq!(fs::read_to_string(config).unwrap(), config_text);
     }
+}
+
+const UNWRITABLE_TAIL: &str = "because you do not have permission to write or search there. Make the location writable and searchable, then run the command again.\n";
+
+#[tokio::test]
+async fn uninstall_with_no_shell_removes_none_when_a_pending_shells_leftover_staging_file_cannot_be_removed()
+ {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let b = Sandbox::new();
+    let zdotdir = b.home.join("zdot");
+    fs::create_dir(&zdotdir).unwrap();
+    let zsh = || Scenario::new().env("ZDOTDIR", zdotdir.to_str().unwrap());
+    // Zsh comes first and records the folders both scripts share, so Bash hands none over.
+    let installed = run(&b, &["completion", "install", "zsh"], zsh()).await;
+    assert_eq!(installed.status, 0, "{}", installed.stderr);
+    assert_eq!(completion_run(&b, &["install", "bash"]).await.status, 0);
+    // A Zsh reinstall stopped before it renamed its staging file over .zshrc.
+    let held = b.recorded("zsh");
+    b.edit_record("zsh", |file| {
+        file["state"] = json!("pending");
+        file["files"] = json!(
+            held["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| json!({
+                    "intended": entry["digest"],
+                    "path": entry["path"],
+                    "prior": entry["digest"],
+                }))
+                .collect::<Vec<_>>()
+        );
+        file["lines"] = json!(
+            held["lines"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| json!({
+                    "intended": format!("{} # moved", entry["line"].as_str().unwrap()),
+                    "path": entry["path"],
+                    "prior": entry["line"],
+                }))
+                .collect::<Vec<_>>()
+        );
+    });
+    fs::write(zdotdir.join("..zshrc.0123456789abcdef.loom-staging"), "").unwrap();
+    let startup = fs::canonicalize(zdotdir.join(".zshrc")).unwrap();
+    fs::set_permissions(&zdotdir, fs::Permissions::from_mode(0o555)).unwrap();
+    let before = b.trees();
+    let result = run(&b, &["completion", "uninstall"], zsh()).await;
+    let after = b.trees();
+    fs::set_permissions(&zdotdir, fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(result.status, 1);
+    assert_eq!(result.stdout, "");
+    assert_eq!(
+        result.stderr,
+        format!("Cannot write {} {UNWRITABLE_TAIL}", startup.display())
+    );
+    assert!(
+        after == before,
+        "a shell or its installation record changed"
+    );
+}
+
+#[tokio::test]
+async fn uninstall_of_one_shell_checks_every_shell_that_receives_a_folder_before_it_writes_any_plugins_file()
+ {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let b = Sandbox::new();
+    let outer = b.data.join("jsonkit");
+    let inner = outer.join("completion");
+    assert_eq!(completion_run(&b, &["install", "bash"]).await.status, 0);
+    // Zsh's script sits under Bash's outer folder alone, and Fish's under its inner one.
+    for (shell, variable, location) in [
+        ("zsh", "XDG_DATA_HOME", &outer),
+        ("fish", "XDG_CONFIG_HOME", &inner),
+    ] {
+        let installed = run(
+            &b,
+            &["completion", "install", shell],
+            Scenario::new().env(variable, location.to_str().unwrap()),
+        )
+        .await;
+        assert_eq!(installed.status, 0, "{}", installed.stderr);
+    }
+    // A Fish reinstall stopped before it renamed its staging file into the configuration folder.
+    let moved = b.script("fish");
+    let folder = moved.parent().unwrap().to_owned();
+    let held = b.recorded("fish");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join(".jsonkit.fish.0123456789abcdef.loom-staging"),
+        "",
+    )
+    .unwrap();
+    b.edit_record("fish", |file| {
+        file["state"] = json!("pending");
+        let files = held["files"].as_array().unwrap();
+        let mut entries: Vec<_> = files
+            .iter()
+            .map(|entry| json!({ "intended": null, "path": entry["path"], "prior": entry["digest"] }))
+            .collect();
+        entries.extend(files.iter().map(
+            |entry| json!({ "intended": entry["digest"], "path": moved, "prior": null }),
+        ));
+        file["files"] = json!(entries);
+    });
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+    let before = (tree(&b.config), b.trees());
+    let result = completion_run(&b, &["uninstall", "bash"]).await;
+    let after = (tree(&b.config), b.trees());
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(result.status, 1);
+    assert_eq!(result.stdout, "");
+    assert_eq!(
+        result.stderr,
+        format!("Cannot write {} {UNWRITABLE_TAIL}", moved.display())
+    );
+    assert!(
+        after == before,
+        "a shell or its installation record changed"
+    );
+}
+
+#[tokio::test]
+async fn uninstall_with_no_shell_resolves_every_folder_a_later_shell_hands_over_before_it_removes_any_shell()
+ {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let b = Sandbox::new();
+    let older = b.root.join("older-data");
+    let newer = b.root.join("newer-data");
+    assert_eq!(completion_run(&b, &["install", "bash"]).await.status, 0);
+    for data in [&older, &newer] {
+        fs::create_dir(data).unwrap();
+        let installed = run(
+            &b,
+            &["completion", "install", "zsh"],
+            Scenario::new().env("XDG_DATA_HOME", data.to_str().unwrap()),
+        )
+        .await;
+        assert_eq!(installed.status, 0, "{}", installed.stderr);
+    }
+    assert_eq!(completion_run(&b, &["install", "fish"]).await.status, 0);
+    // The folder Zsh's first install created is now a link through a folder nobody may search.
+    let folder = older.join("jsonkit/completion/zsh");
+    assert!(
+        b.recorded("zsh")["directories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry.as_str() == folder.to_str()),
+        "the record lists {}",
+        folder.display()
+    );
+    let blocked = b.root.join("blocked");
+    fs::create_dir_all(blocked.join("completions")).unwrap();
+    fs::remove_dir_all(&folder).unwrap();
+    symlink(blocked.join("completions"), &folder).unwrap();
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o600)).unwrap();
+    let before = tree(&b.root);
+    let result = completion_run(&b, &["uninstall"]).await;
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(result.status, 1);
+    assert_eq!(result.stdout, "");
+    assert_eq!(
+        result.stderr,
+        format!(
+            "Cannot read {} because you do not have permission to reach or read it. Make it readable, then run the command again.\n",
+            folder.display()
+        )
+    );
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o600)).unwrap();
+    let after = tree(&b.root);
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(after == before, "the installation changed");
 }

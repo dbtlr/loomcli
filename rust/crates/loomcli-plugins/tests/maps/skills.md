@@ -21,3 +21,5 @@ Added beyond the reference: an asynchronous loader (`Skill::loaded_async`); the 
 The Rust test in `tests/suite/skills_loading.rs` also checks the order in [Loading the files](../../../../../docs/plugins/skills.md). When the first listed skill lacks `SKILL.md`, the run reports that fault without calling the next loader, creating either target or writing an installation record.
 
 The Linux case in `suite/skills_project.rs` checks that `-C` and `--directory` select the same native repository for install and status, leaving a sibling with a literal replacement character untouched.
+
+`skills_loading.rs` also ports the uninstall case `names a stopped install’s leftover it cannot take out of a skills folder and removes no target` as `uninstall_names_a_stopped_installs_leftover_it_cannot_take_out_of_a_skills_folder_and_removes_no_target`: both records pending, a retired copy beside each folder, and an Agents skills folder with mode `555`.
