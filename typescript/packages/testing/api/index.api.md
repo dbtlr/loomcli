@@ -157,11 +157,16 @@ export interface MockTerminal {
 export type Program = (call: ProgramCall) => ProgramAnswer | Promise<ProgramAnswer>;
 
 // @public
-export interface ProgramAnswer {
-    readonly code?: number;
-    readonly stderr?: string | Uint8Array;
+export type ProgramAnswer = {
     readonly stdout?: string | Uint8Array;
-}
+    readonly stderr?: string | Uint8Array;
+} & ({
+    readonly code?: number;
+    readonly signal?: undefined;
+} | {
+    readonly signal: 'SIGHUP' | 'SIGINT' | 'SIGKILL' | 'SIGQUIT' | 'SIGTERM';
+    readonly code?: undefined;
+});
 
 // @public @sealed
 export interface ProgramCall {
@@ -171,7 +176,11 @@ export interface ProgramCall {
     readonly detached: boolean;
     readonly env: Readonly<Record<string, string | undefined>>;
     readonly input: string;
+    readonly processGroup: boolean;
     readonly signal: AbortSignal;
+    readonly stderr: Writable;
+    readonly stdin: Readable;
+    readonly stdout: Writable;
 }
 
 // @public

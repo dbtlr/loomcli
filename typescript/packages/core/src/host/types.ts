@@ -107,10 +107,15 @@ export interface ProcessTerminal {
 /**
  * Where one child program runs and what it reads and writes. `cwd` and `env` default to the run's;
  * a relative `cwd` resolves against the run's, and a supplied `env` is the child's whole
- * environment. An attached child takes `input`, its whole stdin, or `stdin: 'inherit'`, the run's
- * own, never both; each of `stdout` and `stderr` is captured when omitted. A detached child starts
- * in a process group of its own with every stream ignored, and nothing in the run ends it.
+ * environment. An attached child takes at most one stdin choice: `input`, its whole stdin,
+ * `stdin: 'pipe'`, written through `child.stdin` while it runs, or `stdin: 'inherit'`, the run's
+ * own; each of `stdout` and `stderr` is captured when omitted. With `processGroup: true` an attached
+ * child leads a session and process group of its own: `kill()` and an abort of `signal` reach the
+ * whole group, and no terminal key reaches it, so pass the run's `signal` for a Ctrl-C to end it. It
+ * cannot inherit the run's stdin. A detached child starts in a process group of its own with every
+ * stream ignored, and nothing in the run ends it.
  *
+ * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/host.md#child-programs
  * @public
  */
 export type SpawnOptions = {
@@ -125,18 +130,37 @@ export type SpawnOptions = {
       readonly stdout?: 'capture' | 'ignore' | 'inherit' | Writable;
       /** `capture` when omitted. */
       readonly stderr?: 'capture' | 'ignore' | 'inherit' | Writable;
-      /** An abort ends the child with `SIGTERM`. */
+      /** An abort ends the child, or its whole group under `processGroup`, with `SIGTERM`. */
       readonly signal?: AbortSignal;
     } & (
       | {
           /** Written to the child's stdin, which then ends; an empty stdin when omitted. */
           readonly input?: string | Uint8Array;
           readonly stdin?: never;
+          /**
+           * Starts the child in a session and process group of its own. `kill()` and an abort of
+           * `signal` reach the whole group, and no terminal key does: pass the run's `signal` so a
+           * Ctrl-C still ends it.
+           */
+          readonly processGroup?: boolean;
+        }
+      | {
+          /** A pipe the caller writes through `child.stdin` while the child runs. */
+          readonly stdin: 'pipe';
+          readonly input?: never;
+          /**
+           * Starts the child in a session and process group of its own. `kill()` and an abort of
+           * `signal` reach the whole group, and no terminal key does: pass the run's `signal` so a
+           * Ctrl-C still ends it.
+           */
+          readonly processGroup?: boolean;
         }
       | {
           /** The run's own stdin. */
           readonly stdin: 'inherit';
           readonly input?: never;
+          /** A child that reads the run's stdin stays in the run's process group. */
+          readonly processGroup?: false;
         }
     ))
   | { readonly detached: true }
@@ -156,8 +180,11 @@ export interface ChildOutput {
 
 /**
  * The answer from a child's `exited` promise. `exited` carries the exit code (128 plus the
- * signal's number for a child a signal ended) and captured output. `unstarted` carries the
- * runtime's error. `abandoned` carries output captured before the caller stopped waiting.
+ * signal's number for a child a signal ended), the name of that signal as `signal`, or `undefined`
+ * for a child that exited on its own, and captured output. `signal` names any signal, one Loom sent
+ * or not, and is optional so a hand-built handle may leave it out; `processHandle` and
+ * `mockProcess` always set it. `unstarted` carries the runtime's error. `abandoned` carries output
+ * captured before the caller stopped waiting.
  *
  * @example
  * ```ts
@@ -178,6 +205,7 @@ export type ChildExit =
   | {
       readonly kind: 'exited';
       readonly code: number;
+      readonly signal?: string | undefined;
       readonly stdout: ChildOutput;
       readonly stderr: ChildOutput;
     }
@@ -187,6 +215,42 @@ export type ChildExit =
       readonly stdout: ChildOutput;
       readonly stderr: ChildOutput;
     };
+
+/**
+ * The stdin of a child started with `stdin: 'pipe'`, which the caller writes while the child runs.
+ * Neither method rejects, and neither sends a signal.
+ *
+ * @example
+ * ```ts
+ * import { Command } from '@loomcli/core';
+ *
+ * export const sort = new Command('sort').action(async ({ host, out }) => {
+ *   const child = host.spawn('sort', [], { stdin: 'pipe' });
+ *   await child.stdin?.write('pear\napple\n');
+ *   await child.stdin?.end();
+ *   const answer = await child.exited;
+ *   if (answer.kind === 'exited') {
+ *     await out.print(answer.stdout.text);
+ *   }
+ * });
+ * ```
+ *
+ * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/host.md#child-programs
+ * @public
+ */
+export interface ChildStdin {
+  /**
+   * Writes a string as UTF-8, or bytes as they are, and resolves once the runtime has accepted the
+   * chunk for the pipe, so chunks reach the child in call order. A write after the child has exited,
+   * after `abandon()`, or after `end()` does nothing, and a chunk the closed pipe refuses is dropped.
+   */
+  write(chunk: string | Uint8Array): Promise<void>;
+  /**
+   * Resolves once every accepted chunk is flushed and the pipe is closed, so the child reads the end
+   * of its stdin; at once on a child that has exited or been abandoned.
+   */
+  end(): Promise<void>;
+}
 
 /**
  * A child program a run started.
@@ -214,6 +278,11 @@ export interface Child {
    */
   readonly exited: Promise<ChildExit>;
   /**
+   * The child's stdin, present exactly when the spawn named `stdin: 'pipe'` on an attached child, a
+   * child that never started included. It is optional, so a hand-built handle's children may omit it.
+   */
+  readonly stdin?: ChildStdin | undefined;
+  /**
    * Stops waiting and releases the host's connections to the child without sending a signal.
    * Settles `exited` with the output captured so far and the exit code if the runtime already
    * reported one. Does nothing if `exited` has already settled.
@@ -240,7 +309,8 @@ export interface Child {
   abandon(): void;
   /**
    * Delivers a signal to the child, `SIGTERM` when omitted, or `SIGKILL`, which the child cannot
-   * handle; does nothing once it has exited.
+   * handle, and to its whole process group under `processGroup`; does nothing once the runtime has
+   * reported the child's exit.
    */
   kill(signal?: ProcessSignal | 'SIGKILL'): void;
 }

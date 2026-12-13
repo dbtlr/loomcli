@@ -71,11 +71,12 @@ pub use failures::{
     failure, is_failure_code, translate,
 };
 pub use host::{
-    Child, ChildExit, ChildOutput, ChildProcess, ChildStream, DetachedSpawnOptions, Env, Host,
-    HostTerminal, InputStream, InputTerminal, InterruptKeys, InterruptRaised, InterruptSignal,
-    KillSignal, Libc, OutputStream, OutputTerminal, ProcessFields, ProcessHandle, ProcessSignal,
-    ProcessTerminal, ReadSource, SignalEvent, SignalListener, SignalSource, SpawnOptions,
-    SpawnRequest, process_handle, raise_interrupt_keys, resolve_locale, resolve_time_zone,
+    Child, ChildExit, ChildOutput, ChildProcess, ChildStdin, ChildStream, DetachedSpawnOptions,
+    Env, Host, HostTerminal, InputStream, InputTerminal, InterruptKeys, InterruptRaised,
+    InterruptSignal, KillSignal, Libc, OutputStream, OutputTerminal, ProcessFields, ProcessHandle,
+    ProcessSignal, ProcessTerminal, ReadSource, SignalEvent, SignalListener, SignalSource,
+    SpawnOptions, SpawnRequest, process_handle, raise_interrupt_keys, resolve_locale,
+    resolve_time_zone,
 };
 pub use inputs::{
     Arg, ArgumentDecl, BooleanOpt, Content, ContentArg, ContentKind, ContentOpt, CountOpt,

@@ -5,9 +5,9 @@ use std::ffi::OsString;
 use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::pin::pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::task::Poll;
+use std::pin::{Pin, pin};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::task::{Context, Poll, Waker};
 use std::time::{Duration, SystemTime};
 
 use loomcli_core::{
@@ -16,6 +16,7 @@ use loomcli_core::{
     ProcessHandle, ProcessSignal, ProcessTerminal, ReleaseFacts, SignalEvent, SignalListener,
     SignalSource, SpawnRequest,
 };
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -52,6 +53,7 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// A child program call the mock process received, as the script for its command receives it.
+/// Its clones share one stdin and one pair of output writers.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct ProgramCall {
@@ -68,15 +70,276 @@ pub struct ProgramCall {
     pub input: String,
     /// Whether the child was started detached.
     pub detached: bool,
-    /// Cancelled when the child is ended, by the spawn's signal or a kill of an ending signal.
+    /// Whether the spawn named [`SpawnOptions::process_group`](loomcli_core::SpawnOptions::process_group).
+    /// The script stands for the whole group, so a group's kill and cancellation end it as they end
+    /// any scripted child.
+    pub process_group: bool,
+    /// The bytes the child reads: under a piped stdin, each chunk the run writes, as it is written,
+    /// then the end once the run ends it; under input or an inherited stdin, those bytes, then the
+    /// end; and an ended stream when the child reads nothing. Settling the child ends it.
+    pub stdin: ProgramStdin,
+    /// The child's stdout, which a script writes before it answers, each write delivered where the
+    /// spawn sent the stream as it is written; a captured stream's come ahead of the answer's own.
+    pub stdout: ProgramOutput,
+    /// The child's stderr, which a script writes before it answers, delivered as `stdout` is.
+    pub stderr: ProgramOutput,
+    /// Cancelled when the child is ended, by the spawn's signal or a kill of an ending signal;
+    /// [`ProgramCall::ended_by`] names the signal.
     pub signal: CancellationToken,
+    ended_by: Arc<OnceLock<KillSignal>>,
 }
 
-/// What a fake program answers: its exit code, 0 by default, and its output, empty by default.
+impl ProgramCall {
+    /// The signal that ended the child, set before [`ProgramCall::signal`] is cancelled:
+    /// `SIGTERM` for a cancellation of the spawn's signal, and the signal a kill sent otherwise.
+    #[must_use]
+    pub fn ended_by(&self) -> Option<KillSignal> {
+        self.ended_by.get().copied()
+    }
+}
+
+/// The stdin a script reads for its child, an [`AsyncRead`] that yields each chunk once and then
+/// the end. Its clones share one stream.
+#[derive(Clone)]
+pub struct ProgramStdin {
+    pipe: Arc<StdinPipe>,
+}
+
+impl std::fmt::Debug for ProgramStdin {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ProgramStdin")
+            .finish_non_exhaustive()
+    }
+}
+
+/// The bytes a scripted child has yet to read, whether its stdin has ended, and who waits to read.
+#[derive(Default)]
+struct StdinState {
+    bytes: VecDeque<u8>,
+    ended: bool,
+    readers: Vec<Waker>,
+}
+
+/// One scripted child's stdin, shared by the call's clones and the child that feeds it.
+#[derive(Default)]
+struct StdinPipe {
+    state: Mutex<StdinState>,
+}
+
+impl StdinPipe {
+    /// Adds bytes for the script to read, unless the stream has ended.
+    fn feed(&self, chunk: &[u8]) {
+        let mut state = locked(&self.state);
+        if state.ended || chunk.is_empty() {
+            return;
+        }
+        state.bytes.extend(chunk);
+        for reader in state.readers.drain(..) {
+            reader.wake();
+        }
+    }
+
+    /// Ends the stream, once; a reader reads what is left, then the end.
+    fn finish(&self) {
+        let mut state = locked(&self.state);
+        state.ended = true;
+        for reader in state.readers.drain(..) {
+            reader.wake();
+        }
+    }
+}
+
+impl AsyncRead for ProgramStdin {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let mut state = locked(&self.pipe.state);
+        if !state.bytes.is_empty() {
+            let count = buffer.remaining().min(state.bytes.len());
+            let taken: Vec<u8> = state.bytes.drain(..count).collect();
+            buffer.put_slice(&taken);
+            return Poll::Ready(Ok(()));
+        }
+        if state.ended {
+            return Poll::Ready(Ok(()));
+        }
+        if !state
+            .readers
+            .iter()
+            .any(|reader| reader.will_wake(context.waker()))
+        {
+            state.readers.push(context.waker().clone());
+        }
+        Poll::Pending
+    }
+}
+
+/// One output stream a script writes for its child, an [`AsyncWrite`] whose writes are delivered
+/// where the spawn sent the stream until the child settles, and reach no stream after. Its clones
+/// share one destination.
+pub struct ProgramOutput {
+    sink: Arc<OutputSink>,
+    /// The delivery in flight and the bytes it delivers, under a lock only so the writer is
+    /// `Sync`, as a call is; it is reached through `&mut self` alone.
+    writing: Mutex<Option<(BoxFuture<'static, ()>, Vec<u8>)>>,
+}
+
+impl Clone for ProgramOutput {
+    fn clone(&self) -> Self {
+        Self {
+            sink: Arc::clone(&self.sink),
+            writing: Mutex::new(None),
+        }
+    }
+}
+
+impl std::fmt::Debug for ProgramOutput {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ProgramOutput")
+            .finish_non_exhaustive()
+    }
+}
+
+impl ProgramOutput {
+    /// Polls the delivery in flight, if any, until it is done.
+    fn poll_delivery(&mut self, context: &mut Context<'_>) -> Poll<()> {
+        let writing = self
+            .writing
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some((delivery, _)) = writing.as_mut() else {
+            return Poll::Ready(());
+        };
+        match delivery.as_mut().poll(context) {
+            Poll::Ready(()) => {
+                *writing = None;
+                Poll::Ready(())
+            }
+            Poll::Pending => Poll::Pending,
+        }
+    }
+
+    /// Whether a delivery is in flight for bytes other than these, which a write its caller
+    /// dropped left behind.
+    fn delivers_other(&mut self, bytes: &[u8]) -> bool {
+        self.writing
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|(_, delivering)| delivering != bytes)
+    }
+}
+
+impl AsyncWrite for ProgramOutput {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        // A dropped write's delivery finishes first, so this write answers for its own bytes.
+        if this.delivers_other(bytes) && this.poll_delivery(context).is_pending() {
+            return Poll::Pending;
+        }
+        let writing = this
+            .writing
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        if writing.is_none() {
+            match this.sink.deliver(bytes.to_vec()) {
+                None => return Poll::Ready(Ok(bytes.len())),
+                Some(delivery) => *writing = Some((delivery, bytes.to_vec())),
+            }
+        }
+        this.poll_delivery(context).map(|()| Ok(bytes.len()))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.get_mut().poll_delivery(context).map(|_| Ok(()))
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.get_mut().poll_delivery(context).map(|_| Ok(()))
+    }
+}
+
+/// Where one output stream of a scripted child goes, and what a captured one collected before the
+/// child settled.
+struct OutputSink {
+    /// The spawn's choice, or `None` for a detached child, whose output is ignored.
+    choice: Option<ChildStream>,
+    own: Arc<Recorder>,
+    state: Mutex<SinkState>,
+}
+
+#[derive(Default)]
+struct SinkState {
+    collected: Vec<u8>,
+    closed: bool,
+}
+
+impl OutputSink {
+    fn new(choice: Option<ChildStream>, own: Arc<Recorder>) -> Self {
+        Self {
+            choice,
+            own,
+            state: Mutex::default(),
+        }
+    }
+
+    /// Delivers bytes where the spawn sent the stream: a captured stream collects them at once, and
+    /// an inherited stream or a stream answers the write to make. Nothing after the child settles.
+    fn deliver(&self, bytes: Vec<u8>) -> Option<BoxFuture<'static, ()>> {
+        let mut state = locked(&self.state);
+        if state.closed || bytes.is_empty() {
+            return None;
+        }
+        let target: Arc<dyn OutputStream> = match &self.choice {
+            Some(ChildStream::Capture) => {
+                state.collected.extend_from_slice(&bytes);
+                return None;
+            }
+            Some(ChildStream::Inherit) => Arc::clone(&self.own) as Arc<dyn OutputStream>,
+            Some(ChildStream::Stream(stream)) => Arc::clone(stream),
+            _ => return None,
+        };
+        Some(Box::pin(async move {
+            let _ = target.write(&bytes).await;
+        }))
+    }
+
+    /// Closes the stream to later writes and answers what a captured one collected.
+    fn close(&self) -> ChildOutput {
+        let mut state = locked(&self.state);
+        state.closed = true;
+        ChildOutput::new(std::mem::take(&mut state.collected))
+    }
+}
+
+/// The name of a signal a child's kill sends, as an exit names it.
+fn signal_name(signal: KillSignal) -> &'static str {
+    match signal {
+        KillSignal::Kill => "SIGKILL",
+        KillSignal::Signal(ProcessSignal::Hup) => "SIGHUP",
+        KillSignal::Signal(ProcessSignal::Int) => "SIGINT",
+        KillSignal::Signal(ProcessSignal::Quit) => "SIGQUIT",
+        KillSignal::Signal(ProcessSignal::Term) => "SIGTERM",
+        KillSignal::Signal(ProcessSignal::Tstp) => "SIGTSTP",
+        KillSignal::Signal(ProcessSignal::Cont) => "SIGCONT",
+    }
+}
+
+/// What a fake program answers: its exit code, 0 by default, or the signal that ended it, and its
+/// output, empty by default.
 #[derive(Clone, Debug, Default)]
 #[must_use]
 pub struct ProgramAnswer {
     pub(crate) code: i32,
+    pub(crate) signal: Option<KillSignal>,
     pub(crate) stdout: Vec<u8>,
     pub(crate) stderr: Vec<u8>,
 }
@@ -87,9 +350,26 @@ impl ProgramAnswer {
         Self::default()
     }
 
-    /// Sets the exit status.
+    /// Sets the exit status. Replaces [`ProgramAnswer::signal`].
     pub fn code(self, code: i32) -> Self {
-        Self { code, ..self }
+        Self {
+            code,
+            signal: None,
+            ..self
+        }
+    }
+
+    /// Names the signal that ended the child, one whose default action ends a process: the exit
+    /// carries its name and code 128 plus its number. Replaces [`ProgramAnswer::code`].
+    ///
+    /// A signal that ends no process, `SIGTSTP` or `SIGCONT`, is a test's mistake: the mock panics
+    /// with a sentence that names it when it settles the answer.
+    pub fn signal(self, signal: KillSignal) -> Self {
+        Self {
+            code: 0,
+            signal: Some(signal),
+            ..self
+        }
     }
 
     /// Sets its stdout, text or bytes.
@@ -112,7 +392,8 @@ impl ProgramAnswer {
 /// A fake program the mock process runs in place of a real child: an `Err` stands for a program
 /// that could not start. The mock wraps it in its own [`ChildProcess`]: the script runs after
 /// `spawn` returns, `exited` resolves after it answers, and an ending signal ends the child at once
-/// with code 128 plus that signal's number and no output, whatever the script answers later.
+/// with code 128 plus that signal's number, its name, and the output its captured streams
+/// collected, whatever the script answers later.
 pub type Program =
     Arc<dyn Fn(ProgramCall) -> BoxFuture<'static, io::Result<ProgramAnswer>> + Send + Sync>;
 
@@ -479,6 +760,7 @@ pub struct MockProcess {
     record: Arc<Mutex<Record>>,
     stdin: Arc<dyn InputStream>,
     stdin_text: String,
+    stdin_bytes: Vec<u8>,
     keyboard: Option<Arc<Keyboard>>,
     stdout: Arc<Recorder>,
     stderr: Arc<Recorder>,
@@ -600,6 +882,7 @@ pub fn mock_process(fields: MockFields) -> Arc<MockProcess> {
         record,
         stdin,
         stdin_text: String::from_utf8_lossy(&stdin_bytes).into_owned(),
+        stdin_bytes,
         keyboard,
         stdout,
         stderr,
@@ -786,7 +1069,8 @@ impl ProcessHandle for MockProcess {
                 request.command
             );
         };
-        let end = Arc::new(ChildEnd::new());
+        let own = (Arc::clone(&self.stdout), Arc::clone(&self.stderr));
+        let end = Arc::new(ChildEnd::new(request.attached.as_ref(), own));
         let input = match &request.attached {
             None => String::new(),
             Some(options) if options.inherits_stdin() => self.stdin_text.clone(),
@@ -794,6 +1078,20 @@ impl ProcessHandle for MockProcess {
                 String::from_utf8_lossy(options.stdin_input().unwrap_or_default()).into_owned()
             }
         };
+        let piped = request
+            .attached
+            .as_ref()
+            .is_some_and(loomcli_core::SpawnOptions::pipes_stdin);
+        if !piped {
+            if let Some(options) = &request.attached {
+                if options.inherits_stdin() {
+                    end.stdin.feed(&self.stdin_bytes);
+                } else if let Some(bytes) = options.stdin_input() {
+                    end.stdin.feed(bytes);
+                }
+            }
+            end.stdin.finish();
+        }
         let call = ProgramCall {
             command: request.command.clone(),
             args: request.args.clone(),
@@ -801,17 +1099,27 @@ impl ProcessHandle for MockProcess {
             env: request.env.clone(),
             input,
             detached: request.attached.is_none(),
+            process_group: request
+                .attached
+                .as_ref()
+                .is_some_and(loomcli_core::SpawnOptions::leads_process_group),
+            stdin: ProgramStdin {
+                pipe: Arc::clone(&end.stdin),
+            },
+            stdout: ProgramOutput {
+                sink: Arc::clone(&end.stdout),
+                writing: Mutex::new(None),
+            },
+            stderr: ProgramOutput {
+                sink: Arc::clone(&end.stderr),
+                writing: Mutex::new(None),
+            },
             signal: end.ending.clone(),
+            ended_by: Arc::clone(&end.ended_by),
         };
         locked(&self.calls).push(call.clone());
         let runtime = tokio::runtime::Handle::try_current().unwrap_or_else(|_| {
             panic!("mockProcess runs a program script inside a tokio runtime.")
-        });
-        let outputs = request.attached.as_ref().map(|options| {
-            (
-                options.stdout_stream().clone(),
-                options.stderr_stream().clone(),
-            )
         });
         let cancellation = request
             .attached
@@ -837,7 +1145,6 @@ impl ProcessHandle for MockProcess {
                 }
             });
         }
-        let own = (Arc::clone(&self.stdout), Arc::clone(&self.stderr));
         let script = Arc::clone(&end);
         runtime.spawn(async move {
             let ending = script.ending.clone();
@@ -883,25 +1190,12 @@ impl ProcessHandle for MockProcess {
                     }
                     let _ = script
                         .abandoned
-                        .run_until_cancelled(async {
-                            let (stdout, stderr) = match outputs {
-                                None => (ChildOutput::default(), ChildOutput::default()),
-                                Some((stdout, stderr)) => (
-                                    deliver(&stdout, answer.stdout, &own.0).await,
-                                    deliver(&stderr, answer.stderr, &own.1).await,
-                                ),
-                            };
-                            script.settle(ChildExit::Exited {
-                                code: answer.code,
-                                stdout,
-                                stderr,
-                            });
-                        })
+                        .run_until_cancelled(script.answer(answer))
                         .await;
                 }
             }
         });
-        Child::new(MockChild { end })
+        Child::new(MockChild { end, piped })
     }
 
     fn set_exit_code(&self, code: ExitCode) {
@@ -912,38 +1206,43 @@ impl ProcessHandle for MockProcess {
     }
 }
 
-/// Delivers one stream of a script's answer where the spawn sent it: held in the exit when
-/// captured, written to the mock's own stream when inherited, written to a stream, or dropped.
-async fn deliver(choice: &ChildStream, bytes: Vec<u8>, own: &Arc<Recorder>) -> ChildOutput {
-    match choice {
-        ChildStream::Capture => ChildOutput::new(bytes),
-        ChildStream::Inherit if !bytes.is_empty() => {
-            let _ = own.write(&bytes).await;
-            ChildOutput::default()
-        }
-        ChildStream::Stream(stream) if !bytes.is_empty() => {
-            let _ = stream.write(&bytes).await;
-            ChildOutput::default()
-        }
-        _ => ChildOutput::default(),
-    }
-}
-
-/// The exit a scripted child reports and the signals its still-running script can observe.
+/// The exit a scripted child reports, the signals its still-running script can observe, and its
+/// streams, which settling closes: the call's stdin ends, and the script's output reaches no
+/// stream.
 struct ChildEnd {
     ending: CancellationToken,
     finished: CancellationToken,
     abandoned: CancellationToken,
     exit: watch::Sender<Option<ChildExit>>,
+    ended_by: Arc<OnceLock<KillSignal>>,
+    /// The sentence an answer that names a signal ending no process panics `exited` with.
+    misanswered: OnceLock<String>,
+    stdin: Arc<StdinPipe>,
+    stdout: Arc<OutputSink>,
+    stderr: Arc<OutputSink>,
 }
 
 impl ChildEnd {
-    fn new() -> Self {
+    fn new(
+        attached: Option<&loomcli_core::SpawnOptions>,
+        own: (Arc<Recorder>, Arc<Recorder>),
+    ) -> Self {
         Self {
             ending: CancellationToken::new(),
             finished: CancellationToken::new(),
             abandoned: CancellationToken::new(),
             exit: watch::Sender::new(None),
+            ended_by: Arc::new(OnceLock::new()),
+            misanswered: OnceLock::new(),
+            stdin: Arc::default(),
+            stdout: Arc::new(OutputSink::new(
+                attached.map(|options| options.stdout_stream().clone()),
+                own.0,
+            )),
+            stderr: Arc::new(OutputSink::new(
+                attached.map(|options| options.stderr_stream().clone()),
+                own.1,
+            )),
         }
     }
 
@@ -955,33 +1254,84 @@ impl ChildEnd {
         matches!(&*self.exit.borrow(), Some(ChildExit::Abandoned { .. }))
     }
 
+    /// Ends the call's stdin and closes the output streams, answering what each captured.
+    fn close_streams(&self) -> (ChildOutput, ChildOutput) {
+        self.stdin.finish();
+        (self.stdout.close(), self.stderr.close())
+    }
+
     fn settle(&self, exit: ChildExit) {
         self.exit.send_if_modified(|held| {
             if held.is_some() {
                 return false;
             }
+            self.close_streams();
             *held = Some(exit);
             true
         });
     }
 
-    /// Ends the child for an ending signal; `SIGTSTP` and `SIGCONT` end nothing.
+    /// Settles a script's answer: each stream's answer delivered after what the script wrote before
+    /// it, and the code, or the name and code of the signal the answer names.
+    async fn answer(&self, answer: ProgramAnswer) {
+        if let Some(delivery) = self.stdout.deliver(answer.stdout) {
+            delivery.await;
+        }
+        if let Some(delivery) = self.stderr.deliver(answer.stderr) {
+            delivery.await;
+        }
+        let (code, signal) = match answer.signal {
+            None => (answer.code, None),
+            Some(signal) if signal.ends() => {
+                (signal.ended_code(), Some(signal_name(signal).to_owned()))
+            }
+            Some(signal) => {
+                let _ = self
+                    .misanswered
+                    .set(crate::messages::answer_signal_ends_nothing(signal_name(
+                        signal,
+                    )));
+                (signal.ended_code(), None)
+            }
+        };
+        self.exit.send_if_modified(|held| {
+            if held.is_some() {
+                return false;
+            }
+            let (stdout, stderr) = self.close_streams();
+            *held = Some(ChildExit::Exited {
+                code,
+                signal,
+                stdout,
+                stderr,
+            });
+            true
+        });
+    }
+
+    /// Ends the child for an ending signal; `SIGTSTP` and `SIGCONT` end nothing. The exit holds
+    /// what the captured streams collected, and the call learns the signal before its `signal` is
+    /// cancelled.
     fn end(&self, signal: KillSignal) {
         if !signal.ends() {
             return;
         }
         self.exit.send_if_modified(|exit| {
             if matches!(exit, Some(ChildExit::Abandoned { .. })) && !self.finished.is_cancelled() {
+                let _ = self.ended_by.set(signal);
                 self.ending.cancel();
             }
             if exit.is_some() {
                 return false;
             }
+            let (stdout, stderr) = self.close_streams();
+            let _ = self.ended_by.set(signal);
             self.ending.cancel();
             *exit = Some(ChildExit::Exited {
                 code: signal.ended_code(),
-                stdout: ChildOutput::default(),
-                stderr: ChildOutput::default(),
+                signal: Some(signal_name(signal).to_owned()),
+                stdout,
+                stderr,
             });
             true
         });
@@ -993,18 +1343,17 @@ impl ChildEnd {
                 return false;
             }
             self.abandoned.cancel();
-            *exit = Some(ChildExit::Abandoned {
-                stdout: ChildOutput::default(),
-                stderr: ChildOutput::default(),
-            });
+            let (stdout, stderr) = self.close_streams();
+            *exit = Some(ChildExit::Abandoned { stdout, stderr });
             true
         });
     }
 }
 
-/// The child a script stands for.
+/// The child a script stands for, with a piped stdin when the spawn named one.
 struct MockChild {
     end: Arc<ChildEnd>,
+    piped: bool,
 }
 
 impl ChildProcess for MockChild {
@@ -1015,6 +1364,9 @@ impl ChildProcess for MockChild {
                 Ok(settled) => settled.clone(),
                 Err(_) => None,
             };
+            if let Some(sentence) = self.end.misanswered.get() {
+                panic!("{sentence}");
+            }
             settled.unwrap_or_else(|| ChildExit::Unstarted {
                 error: Arc::new(io::Error::other(crate::messages::CHILD_WITHOUT_EXIT)),
             })
@@ -1027,6 +1379,22 @@ impl ChildProcess for MockChild {
 
     fn abandon(&self) {
         self.end.abandon();
+    }
+
+    fn has_stdin(&self) -> bool {
+        self.piped
+    }
+
+    /// Puts the chunk in the call's stdin, unless the child has settled or its stdin has ended.
+    fn write_stdin(&self, chunk: Vec<u8>) -> BoxFuture<'_, ()> {
+        self.end.stdin.feed(&chunk);
+        Box::pin(std::future::ready(()))
+    }
+
+    /// Ends the call's stdin.
+    fn end_stdin(&self) -> BoxFuture<'_, ()> {
+        self.end.stdin.finish();
+        Box::pin(std::future::ready(()))
     }
 }
 

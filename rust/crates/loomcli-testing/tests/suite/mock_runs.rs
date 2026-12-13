@@ -221,6 +221,7 @@ fn starting(command: &'static str, options: fn() -> SpawnOptions) -> App {
                 code,
                 stdout,
                 stderr,
+                ..
             } => format!("{code} [{}] [{}]", stdout.text, stderr.text),
             ChildExit::Unstarted { error } => format!("unstarted: {error}"),
             _ => "unknown".to_owned(),

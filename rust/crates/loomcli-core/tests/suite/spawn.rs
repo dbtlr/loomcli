@@ -44,6 +44,7 @@ async fn exit_of(child: &Child) -> (i32, ChildOutput, ChildOutput) {
             code,
             stdout,
             stderr,
+            ..
         } => (code, stdout, stderr),
         ChildExit::Unstarted { error } => panic!("the child did not start: {error}"),
         _ => panic!("an unknown exit"),
@@ -612,4 +613,336 @@ async fn abandoning_settles_every_waiter_without_ending_the_child() {
         assert!(matches!(exit, ChildExit::Abandoned { stdout, stderr }
             if stdout.bytes.is_empty() && stderr.bytes.is_empty()));
     }
+}
+
+// ADR-0227: a child under `process_group` leads a session and process group of its own and every
+// signal reaches the group, `exited` names the signal that ended the child, and a piped stdin
+// takes writes while the child runs. A case that starts a grandchild ends it itself.
+
+/// A marker file one case owns under the shared place, removed first.
+fn marker(name: &str) -> PathBuf {
+    let path = place().join(format!("{name}-{}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    path
+}
+
+/// Waits until `ready` holds, failing the case after ten seconds.
+async fn wait_until(mut ready: impl FnMut() -> bool) {
+    for _ in 0..1000 {
+        if ready() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the child never reached the state the case waits for");
+}
+
+/// The code and the signal's name of a child that exited.
+async fn ended(child: &Child) -> (i32, Option<String>) {
+    match child.exited().await {
+        ChildExit::Exited { code, signal, .. } => (code, signal),
+        ChildExit::Unstarted { error } => panic!("the child did not start: {error}"),
+        _ => panic!("an unknown exit"),
+    }
+}
+
+/// Whether a process still runs: it takes a signal, and where `/proc` holds its state, as on
+/// Linux, it is no zombie awaiting its reaper.
+fn running(pid: rustix::process::Pid) -> bool {
+    if rustix::process::test_kill_process(pid).is_err() {
+        return false;
+    }
+    let state = std::fs::read_to_string(format!("/proc/{}/stat", pid.as_raw_nonzero()))
+        .ok()
+        .and_then(|line| {
+            let (_, after) = line.rsplit_once(')')?;
+            after.trim_start().chars().next()
+        });
+    state != Some('Z')
+}
+
+/// Ends a process the case started, if it still runs.
+fn end_process(pid: Option<rustix::process::Pid>) {
+    if let Some(pid) = pid {
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+    }
+}
+
+/// A shell that starts a grandchild with none of its streams, prints the grandchild's id, and
+/// waits.
+const STARTS_GRANDCHILD: &str =
+    "/bin/sh -c 'while :; do :; done' </dev/null >/dev/null 2>&1 & echo \"$!\"; wait";
+
+/// Starts the grandchild script, writing its output to `lines`, and answers the grandchild's id.
+async fn grandchild_of(lines: &Sink) -> rustix::process::Pid {
+    wait_until(|| lines.text().ends_with('\n')).await;
+    rustix::process::Pid::from_raw(lines.text().trim().parse().unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn a_child_under_process_group_leads_a_session_and_process_group_of_its_own_and_its_output_arrives()
+ {
+    let pid_file = marker("group-pid");
+    let go = marker("group-continue");
+    let script = format!(
+        "printf '%s\\n' $$; printf %s $$ > '{}'; while [ ! -e '{}' ]; do :; done",
+        pid_file.display(),
+        go.display()
+    );
+    let child = start(&real(), &script, SpawnOptions::new().process_group());
+    wait_until(|| std::fs::read_to_string(&pid_file).is_ok_and(|pid| !pid.is_empty())).await;
+    let raw: i32 = std::fs::read_to_string(&pid_file).unwrap().parse().unwrap();
+    let pid = rustix::process::Pid::from_raw(raw).unwrap();
+    assert_eq!(rustix::process::getpgid(Some(pid)).unwrap(), pid);
+    assert_eq!(rustix::process::getsid(Some(pid)).unwrap(), pid);
+    assert_ne!(pid, rustix::process::getsid(None).unwrap());
+    std::fs::write(&go, "").unwrap();
+    let (code, stdout, _) = exit_of(&child).await;
+    assert_eq!((code, stdout.text), (0, format!("{raw}\n")));
+    let _ = std::fs::remove_file(&pid_file);
+    let _ = std::fs::remove_file(&go);
+}
+
+#[tokio::test]
+async fn kill_on_a_group_child_ends_its_grandchild_too_and_exited_names_sigterm() {
+    let lines = Arc::new(Sink::default());
+    let options = SpawnOptions::new()
+        .process_group()
+        .stdout(ChildStream::Stream(
+            Arc::clone(&lines) as Arc<dyn OutputStream>
+        ));
+    let child = start(&real(), STARTS_GRANDCHILD, options);
+    let grandchild = grandchild_of(&lines).await;
+    assert!(running(grandchild));
+    child.kill(KillSignal::Signal(ProcessSignal::Term));
+    let exit = ended(&child).await;
+    let gone = tokio::time::timeout(Duration::from_secs(10), wait_until(|| !running(grandchild)));
+    let gone = gone.await;
+    end_process(Some(grandchild));
+    assert_eq!(exit, (143, Some("SIGTERM".to_owned())));
+    assert!(gone.is_ok());
+}
+
+#[tokio::test]
+async fn a_cancellation_of_the_spawns_signal_on_a_group_child_ends_its_grandchild_too() {
+    let lines = Arc::new(Sink::default());
+    let signal = CancellationToken::new();
+    let options = SpawnOptions::new()
+        .process_group()
+        .signal(signal.clone())
+        .stdout(ChildStream::Stream(
+            Arc::clone(&lines) as Arc<dyn OutputStream>
+        ));
+    let child = start(&real(), STARTS_GRANDCHILD, options);
+    let grandchild = grandchild_of(&lines).await;
+    signal.cancel();
+    let exit = ended(&child).await;
+    let gone = tokio::time::timeout(Duration::from_secs(10), wait_until(|| !running(grandchild)));
+    let gone = gone.await;
+    end_process(Some(grandchild));
+    assert_eq!(exit, (143, Some("SIGTERM".to_owned())));
+    assert!(gone.is_ok());
+}
+
+#[tokio::test]
+async fn without_process_group_kill_ends_the_child_alone_and_leaves_its_grandchild_running() {
+    let lines = Arc::new(Sink::default());
+    let options = SpawnOptions::new().stdout(ChildStream::Stream(
+        Arc::clone(&lines) as Arc<dyn OutputStream>
+    ));
+    let child = start(&real(), STARTS_GRANDCHILD, options);
+    let grandchild = grandchild_of(&lines).await;
+    child.kill(KillSignal::Signal(ProcessSignal::Term));
+    let exit = ended(&child).await;
+    let survived = running(grandchild);
+    end_process(Some(grandchild));
+    assert_eq!(exit, (143, Some("SIGTERM".to_owned())));
+    assert!(survived);
+}
+
+#[tokio::test]
+async fn a_child_sigkill_ended_answers_137_and_sigkill_and_one_that_exits_130_answers_no_signal() {
+    let killed = start(&real(), FOREVER, SpawnOptions::new());
+    killed.kill(KillSignal::Kill);
+    assert_eq!(ended(&killed).await, (137, Some("SIGKILL".to_owned())));
+    let exited = start(&real(), "exit 130", SpawnOptions::new());
+    assert_eq!(ended(&exited).await, (130, None));
+}
+
+#[tokio::test]
+async fn a_child_that_sends_itself_sigterm_answers_sigterm_a_signal_the_run_did_not_send() {
+    let child = start(&real(), "kill -TERM $$", SpawnOptions::new());
+    assert_eq!(ended(&child).await, (143, Some("SIGTERM".to_owned())));
+}
+
+#[tokio::test]
+async fn a_piped_stdin_serves_a_per_line_exchange_each_line_answered_before_the_next_is_written() {
+    let lines = Arc::new(Sink::default());
+    let options = SpawnOptions::new().pipe_stdin().stdout(ChildStream::Stream(
+        Arc::clone(&lines) as Arc<dyn OutputStream>
+    ));
+    let child = start(
+        &real(),
+        "while IFS= read -r line; do printf 'got %s\\n' \"$line\"; done",
+        options,
+    );
+    let stdin = child.stdin().expect("a piped stdin");
+    stdin.write("one\n").await;
+    wait_until(|| lines.text() == "got one\n").await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    stdin.write(b"two\n").await;
+    wait_until(|| lines.text() == "got one\ngot two\n").await;
+    stdin.end().await;
+    assert_eq!(ended(&child).await, (0, None));
+}
+
+#[tokio::test]
+async fn write_and_end_after_the_child_exited_and_write_after_abandon_resolve_and_write_nothing() {
+    let exited = start(&real(), "exit 0", SpawnOptions::new().pipe_stdin());
+    exited.exited().await;
+    let stdin = exited.stdin().expect("a piped stdin");
+    stdin.write("late\n").await;
+    stdin.end().await;
+    stdin.end().await;
+
+    let read = marker("abandoned-read");
+    let script = format!(
+        "while IFS= read -r line; do printf '%s\\n' \"$line\"; done > '{}'",
+        read.display()
+    );
+    let abandoned = start(&real(), &script, SpawnOptions::new().pipe_stdin());
+    let stdin = abandoned.stdin().expect("a piped stdin");
+    stdin.write("before\n").await;
+    abandoned.abandon();
+    stdin.write("after\n").await;
+    stdin.end().await;
+    wait_until(|| std::fs::read_to_string(&read).is_ok_and(|text| text == "before\n")).await;
+    abandoned.kill(KillSignal::Kill);
+    let _ = std::fs::remove_file(&read);
+}
+
+#[tokio::test]
+async fn a_write_pending_on_a_full_pipe_resolves_when_the_caller_abandons_the_child() {
+    let child = start(&real(), FOREVER, SpawnOptions::new().pipe_stdin());
+    let stdin = child.stdin().expect("a piped stdin");
+    let chunk = vec![0_u8; 1024 * 1024];
+    let mut write = std::pin::pin!(stdin.write(&chunk));
+    let pending = tokio::time::timeout(Duration::from_millis(100), &mut write).await;
+    assert!(pending.is_err());
+    child.abandon();
+    let released = tokio::time::timeout(Duration::from_secs(5), &mut write).await;
+    child.kill(KillSignal::Kill);
+    assert!(released.is_ok());
+}
+
+/// A caller that stops awaiting `end()` before it reaches the pipe has not ended stdin: a later
+/// write still arrives, and a later `end()` closes the pipe.
+#[tokio::test]
+async fn an_end_dropped_behind_a_pending_write_ends_nothing_and_a_later_write_arrives() {
+    let gate = place().join("dropped-end-gate");
+    let _ = std::fs::remove_file(&gate);
+    let script = "while [ ! -e dropped-end-gate ]; do :; done; \
+        count=0; while IFS= read -r line; do count=$((count + 1)); last=$line; done; \
+        echo \"$count ${#last}\"";
+    let child = start(&real(), script, SpawnOptions::new().pipe_stdin());
+    let stdin = child.stdin().expect("a piped stdin");
+    let mut chunk = vec![b'x'; 256 * 1024];
+    chunk.push(b'\n');
+    let mut write = std::pin::pin!(stdin.write(&chunk));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut write)
+            .await
+            .is_err()
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), stdin.end())
+            .await
+            .is_err()
+    );
+    std::fs::write(&gate, "").unwrap();
+    write.await;
+    stdin.write("after\n").await;
+    stdin.end().await;
+    let (code, stdout, _) = exit_of(&child).await;
+    std::fs::remove_file(&gate).unwrap();
+    assert_eq!((code, stdout.text.as_str()), (0, "2 5\n"));
+}
+
+#[tokio::test]
+async fn write_and_end_on_a_child_that_never_started_resolve_at_once() {
+    let missing = real().spawn(SpawnRequest::attached(
+        "loom-test-no-such-program",
+        Vec::<String>::new(),
+        place(),
+        Env::new(),
+        SpawnOptions::new().pipe_stdin(),
+    ));
+    let stdin = missing
+        .stdin()
+        .expect("a piped stdin on a child that never started");
+    let calls = async {
+        stdin.write("lost").await;
+        stdin.end().await;
+    };
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), calls)
+            .await
+            .is_ok()
+    );
+    assert!(matches!(
+        missing.exited().await,
+        ChildExit::Unstarted { .. }
+    ));
+}
+
+/// Outside a tokio runtime no child starts, and a piped spawn still answers its stdin.
+#[test]
+fn a_piped_spawn_outside_a_runtime_never_starts_and_still_has_its_stdin() {
+    let spawn = |options: SpawnOptions| {
+        real().spawn(SpawnRequest::attached(
+            "/bin/sh",
+            Vec::<String>::new(),
+            place(),
+            Env::new(),
+            options,
+        ))
+    };
+    assert!(spawn(SpawnOptions::new().pipe_stdin()).stdin().is_some());
+    assert!(spawn(SpawnOptions::new()).stdin().is_none());
+}
+
+#[tokio::test]
+async fn a_child_that_exits_without_reading_its_stdin_an_awaited_write_resolves_and_exited_answers_its_code()
+ {
+    let child = start(&real(), "exit 3", SpawnOptions::new().pipe_stdin());
+    child
+        .stdin()
+        .expect("a piped stdin")
+        .write("unread\n")
+        .await;
+    assert_eq!(ended(&child).await, (3, None));
+    child.stdin().expect("a piped stdin").write("later\n").await;
+}
+
+#[tokio::test]
+async fn a_child_without_a_piped_stdin_has_none() {
+    let child = start(&real(), "exit 0", SpawnOptions::new().input("text"));
+    assert!(child.stdin().is_none());
+    child.exited().await;
+}
+
+#[test]
+fn the_stdin_choices_and_the_process_group_replace_each_other_the_last_call_winning() {
+    let grouped = SpawnOptions::new().inherit_stdin().process_group();
+    assert!(grouped.leads_process_group() && !grouped.inherits_stdin());
+    let inherited = SpawnOptions::new().process_group().inherit_stdin();
+    assert!(inherited.inherits_stdin() && !inherited.leads_process_group());
+    let piped = SpawnOptions::new().input("x").inherit_stdin().pipe_stdin();
+    assert!(piped.pipes_stdin() && !piped.inherits_stdin() && piped.stdin_input().is_none());
+    let input = SpawnOptions::new().pipe_stdin().input("x");
+    assert!(!input.pipes_stdin() && input.stdin_input() == Some(b"x".as_slice()));
+    let grouped_pipe = SpawnOptions::new().pipe_stdin().process_group();
+    assert!(grouped_pipe.pipes_stdin() && grouped_pipe.leads_process_group());
+    let inherited_pipe = SpawnOptions::new().pipe_stdin().inherit_stdin();
+    assert!(inherited_pipe.inherits_stdin() && !inherited_pipe.pipes_stdin());
 }

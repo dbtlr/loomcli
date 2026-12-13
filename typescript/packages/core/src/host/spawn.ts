@@ -7,7 +7,7 @@
 import { isAbsolute, resolve } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 
-import type { Child, ChildExit, Host, ProcessHandle, SpawnOptions } from './types.js';
+import type { Child, ChildExit, ChildStdin, Host, ProcessHandle, SpawnOptions } from './types.js';
 
 /** The handle's own streams a run's streams may be: an argv run's, and none for a call by name. */
 interface OwnStreams {
@@ -40,10 +40,29 @@ function outputFor(choice: OutputChoice, run: Writable, own: Writable | undefine
   return run === own ? 'inherit' : run;
 }
 
-/** A child that never started: the runtime refused it, or the run's cwd could not be read. */
-function unstartedChild(reason: Error): Child {
+/** The stdin of a child that never started: every write and the end resolve at once. */
+const unstartedStdin: ChildStdin = {
+  end: () => Promise.resolve(),
+  write: () => Promise.resolve(),
+};
+
+/**
+ * A child that never started: the runtime refused it, or the run's cwd could not be read. A child
+ * whose spawn named `stdin: 'pipe'` still has a stdin, which writes nothing.
+ */
+function unstartedChild(reason: Error, piped = false): Child {
   const exit: ChildExit = { error: reason, kind: 'unstarted' };
-  return { abandon: () => undefined, exited: Promise.resolve(exit), kill: () => undefined };
+  return {
+    abandon: () => undefined,
+    exited: Promise.resolve(exit),
+    kill: () => undefined,
+    ...(piped ? { stdin: unstartedStdin } : {}),
+  };
+}
+
+/** Whether the options name a piped stdin on an attached child. */
+function pipesStdin(options: SpawnOptions): boolean {
+  return options.detached !== true && options.stdin === 'pipe';
 }
 
 /** The working directory a child runs in: the run's, or the option resolved against it. */
@@ -62,30 +81,36 @@ type Attached = Exclude<SpawnOptions, { readonly detached: true }>;
 
 /**
  * Starts an attached child: each output's `inherit` mapped, and a stdin `inherit` passed on only
- * when the run's stdin is the handle's, else the child reads an ended stdin.
+ * when the run's stdin is the handle's, else the child reads an ended stdin. A piped stdin and a
+ * process group pass on unchanged, because they involve none of the run's streams.
  */
 function spawnAttached(
   scene: SpawnScene,
   call: { command: string; args: string[]; place: { cwd: string; env: Host['env'] } },
   options: Attached,
 ): Child {
-  const { input, signal, stderr = 'capture', stdin, stdout = 'capture' } = options;
+  const { signal, stderr = 'capture', stdout = 'capture' } = options;
   const attached = {
     ...call.place,
     stderr: outputFor(stderr, scene.stderr, scene.own.stderr),
     stdout: outputFor(stdout, scene.stdout, scene.own.stdout),
     ...(signal === undefined ? {} : { signal }),
   };
-  if (stdin === 'inherit') {
+  if (options.stdin === 'inherit') {
     return scene.stdin === scene.own.stdin
       ? scene.spawn(call.command, call.args, { ...attached, stdin: 'inherit' })
       : scene.spawn(call.command, call.args, attached);
   }
-  return scene.spawn(
-    call.command,
-    call.args,
-    input === undefined ? attached : { ...attached, input },
-  );
+  const grouped = options.processGroup === true ? { processGroup: true } : {};
+  if (options.stdin === 'pipe') {
+    return scene.spawn(call.command, call.args, { ...attached, ...grouped, stdin: 'pipe' });
+  }
+  const { input } = options;
+  return scene.spawn(call.command, call.args, {
+    ...attached,
+    ...grouped,
+    ...(input === undefined ? {} : { input }),
+  });
 }
 
 /**
@@ -96,7 +121,10 @@ function hostSpawn(scene: SpawnScene): Host['spawn'] {
   return (command, args, options = {}) => {
     const cwd = childDirectory(scene.cwd, options.cwd);
     if (cwd === undefined) {
-      return unstartedChild(new Error('The current working directory cannot be read.'));
+      return unstartedChild(
+        new Error('The current working directory cannot be read.'),
+        pipesStdin(options),
+      );
     }
     const place = { cwd, env: { ...(options.env ?? scene.env) } };
     if (options.detached === true) {
@@ -107,4 +135,4 @@ function hostSpawn(scene: SpawnScene): Host['spawn'] {
 }
 
 export type { OwnStreams };
-export { hostSpawn, unstartedChild };
+export { hostSpawn, pipesStdin, unstartedChild };

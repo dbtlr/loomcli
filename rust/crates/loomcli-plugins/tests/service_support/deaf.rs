@@ -55,6 +55,7 @@ impl ChildProcess for DeafChild {
         if signal == KillSignal::Kill {
             self.settle(ChildExit::Exited {
                 code: 137,
+                signal: Some("SIGKILL".to_owned()),
                 stdout: ChildOutput::default(),
                 stderr: ChildOutput::default(),
             });

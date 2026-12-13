@@ -259,6 +259,18 @@ fn an_unreadable_working_directory_is_captured_as_its_error() {
     assert!(handle.spawned.lock().unwrap().is_empty());
     let exit = futures_block_on(child.exited());
     assert!(matches!(exit, ChildExit::Unstarted { .. }));
+    assert!(child.stdin().is_none());
+    // A child whose spawn named a piped stdin has one, which writes nothing, though it never started.
+    let piped = host.spawn("git", ["status"], SpawnOptions::new().pipe_stdin());
+    let stdin = piped
+        .stdin()
+        .expect("a piped stdin on a child that never started");
+    futures_block_on(stdin.write("lost"));
+    futures_block_on(stdin.end());
+    assert!(matches!(
+        futures_block_on(piped.exited()),
+        ChildExit::Unstarted { .. }
+    ));
 }
 
 #[test]
@@ -435,6 +447,39 @@ fn a_run_on_capture_sinks_passes_them_in_place_of_inherit_and_no_stdin() {
 }
 
 #[test]
+fn a_piped_stdin_and_a_process_group_reach_the_handle_unchanged_under_every_door() {
+    let handle = Arc::new(HandBuilt::new());
+    let sink: Arc<dyn OutputStream> = Arc::new(Sink::default());
+    let argv = captured(&handle).host;
+    let named = capture_parts(
+        "notes",
+        Arc::clone(&handle) as Arc<dyn ProcessHandle>,
+        Vec::new(),
+        RunStreams {
+            stdin: Arc::new(Ended),
+            stdout: Arc::clone(&sink),
+            stderr: sink,
+        },
+        OwnStreams::default(),
+    )
+    .host;
+    for host in [&argv, &named] {
+        let _ = host.spawn(
+            "bc",
+            Vec::<String>::new(),
+            SpawnOptions::new().pipe_stdin().process_group(),
+        );
+    }
+    let spawned = handle.spawned.lock().unwrap();
+    for request in spawned.iter() {
+        let options = request.attached.as_ref().expect("attached");
+        assert!(options.pipes_stdin() && options.leads_process_group());
+        assert!(!options.inherits_stdin());
+    }
+    assert_eq!(spawned.len(), 2);
+}
+
+#[test]
 fn a_detached_spawn_reaches_the_handle_with_its_place_and_nothing_else() {
     let handle = Arc::new(HandBuilt::new());
     let host = captured(&handle).host;
@@ -493,10 +538,12 @@ async fn host_spawn_starts_a_real_child_through_the_real_handle_in_the_captured_
     match child.exited().await {
         ChildExit::Exited {
             code,
+            signal,
             stdout,
             stderr,
         } => {
             assert_eq!(code, 0);
+            assert_eq!(signal, None);
             assert_eq!(stdout.text, format!("{} given unset", cwd.display()));
             assert_eq!(stderr.bytes, b"");
         }

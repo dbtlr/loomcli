@@ -22,12 +22,13 @@ import { absentLane, isSharedLane, isSignalSource, SignalLane } from '../signals
 import type { SharedLane } from '../signals/signal-lane.js';
 import { readSmallFile } from '../support/files.js';
 import { isPlainObject } from '../support/plain.js';
-import { unstartedChild } from './spawn.js';
+import { pipesStdin, unstartedChild } from './spawn.js';
 import { resolveTimeZone } from './time-zone.js';
 import type {
   Child,
   ChildExit,
   ChildOutput,
+  ChildStdin,
   OutputTerminal,
   ProcessFields,
   ProcessHandle,
@@ -426,7 +427,15 @@ function inputStdio(options: HandleSpawnOptions, own: Readable): 'ignore' | 'inh
   if (options.stdin === 'inherit') {
     return own === process.stdin ? 'inherit' : 'pipe';
   }
+  if (options.stdin === 'pipe') {
+    return 'pipe';
+  }
   return options.input === undefined ? 'ignore' : 'pipe';
+}
+
+/** Whether the options start an attached child in a process group of its own. */
+function leadsGroup(options: HandleSpawnOptions): boolean {
+  return options.detached !== true && options.stdin !== 'inherit' && options.processGroup === true;
 }
 
 /** A child output pipe and its captured output, if any. */
@@ -487,37 +496,140 @@ function connectOutput(
   };
 }
 
-/** Feeds the child's piped stdin and returns how to disconnect and close it. */
+/** A piped stdin the caller writes, and how the host closes it, which resolves every pending call. */
+interface PipedStdin {
+  readonly stdin: ChildStdin;
+  readonly close: () => void;
+}
+
+/**
+ * The caller's side of a child's piped stdin. A write resolves once the runtime accepts the chunk,
+ * and `end()` once the pipe is flushed and closed. Each call resolves at once when the pipe is
+ * closed, and a call still pending resolves when the host closes the pipe, at the child's reported
+ * exit, its failed start, or `abandon()`, or when the pipe closes on its own because the child
+ * closed its stdin. Nothing rejects.
+ */
+function pipedStdin(pipe: Writable): PipedStdin {
+  let open = true;
+  let ending: Promise<void> | undefined = undefined;
+  const pending = new Set<() => void>();
+  const settleAll = () => {
+    open = false;
+    // Each call deletes its own entry, which a Set's iteration allows.
+    for (const done of pending) {
+      done();
+    }
+  };
+  const awaiting = (start: (done: () => void) => void): Promise<void> =>
+    new Promise<void>((resolve) => {
+      const done = () => {
+        pending.delete(done);
+        resolve();
+      };
+      pending.add(done);
+      try {
+        start(done);
+      } catch {
+        // A pipe the runtime has already torn down refuses the call, which drops the chunk.
+        done();
+      }
+    });
+  pipe.once('close', settleAll);
+  return {
+    close() {
+      if (open) {
+        // Destroy drops queued input on Node.js. Bun may still finish writes its runtime queued.
+        pipe.destroy();
+      }
+      settleAll();
+    },
+    stdin: {
+      end() {
+        if (ending === undefined) {
+          if (!open) {
+            return Promise.resolve();
+          }
+          ending = awaiting((done) => {
+            pipe.once('finish', done);
+            pipe.end();
+          });
+        }
+        return ending;
+      },
+      write(chunk) {
+        if (!open || ending !== undefined) {
+          return Promise.resolve();
+        }
+        return awaiting((done) => {
+          pipe.write(chunk, () => done());
+        });
+      },
+    },
+  };
+}
+
+/** The child's piped stdin as the host holds it: how to release it, and the caller's side if piped. */
+interface ChildInput {
+  readonly release: () => void;
+  readonly piped: PipedStdin | undefined;
+}
+
+/** Feeds the child's stdin the run's own stdin or its input, and answers how to disconnect it. */
+function feedInput(
+  child: ChildProcess,
+  stdin: Writable,
+  start: { readonly options: HandleSpawnOptions; readonly own: Readable },
+): ChildInput {
+  const { options, own } = start;
+  const inherits = options.detached !== true && options.stdin === 'inherit';
+  if (inherits) {
+    own.pipe(stdin);
+    child.once('close', () => own.unpipe(stdin));
+  } else {
+    stdin.end(options.detached === true ? undefined : options.input);
+  }
+  return {
+    piped: undefined,
+    release() {
+      if (inherits) {
+        own.unpipe(stdin);
+      }
+      // Destroy drops queued input on Node.js. Bun may still finish writes its runtime queued.
+      stdin.destroy();
+    },
+  };
+}
+
+/** Connects the child's piped stdin and returns how to disconnect and close it. */
 function connectInput(
   child: ChildProcess,
   options: HandleSpawnOptions,
   own: Readable,
-): (() => void) | undefined {
+): ChildInput | undefined {
   const { stdin } = child;
   if (stdin === null || options.detached === true) {
     return undefined;
   }
   // A child that exits before it reads its input closes the pipe, which is no failure of the run.
   stdin.on('error', () => undefined);
-  if (options.stdin === 'inherit') {
-    own.pipe(stdin);
-    child.once('close', () => own.unpipe(stdin));
-  } else {
-    stdin.end(options.input);
+  if (options.stdin === 'pipe') {
+    const piped = pipedStdin(stdin);
+    return { piped, release: piped.close };
   }
-  return () => {
-    if (options.stdin === 'inherit') {
-      own.unpipe(stdin);
-    }
-    // Destroy drops queued input on Node.js. Bun may still finish writes its runtime queued.
-    stdin.destroy();
-  };
+  return feedInput(child, stdin, { options, own });
 }
 
-/** Delivers a signal to a child the runtime still holds; a child that is already gone takes none. */
-function signalChild(child: ChildProcess, signal: NodeJS.Signals): void {
+/**
+ * Delivers a signal to a child the runtime still holds, or to the whole process group it leads,
+ * as `kill(-pid, signal)` does; a child or group that is already gone takes none.
+ */
+function signalChild(child: ChildProcess, signal: NodeJS.Signals, group: boolean): void {
   try {
-    child.kill(signal);
+    if (group && child.pid !== undefined) {
+      process.kill(-child.pid, signal);
+    } else {
+      child.kill(signal);
+    }
   } catch {
     // The child ended between the check and the delivery.
   }
@@ -525,38 +637,52 @@ function signalChild(child: ChildProcess, signal: NodeJS.Signals): void {
 
 /** The pipes a started child's host holds, if any. */
 interface ChildPipes {
-  readonly stdin: (() => void) | undefined;
+  readonly stdin: ChildInput | undefined;
   readonly stdout: OutputPipe | undefined;
   readonly stderr: OutputPipe | undefined;
 }
 
+/** How the runtime reported a child's exit: the code a shell reports, and the signal, if any. */
+interface ReportedExit {
+  readonly code: number;
+  readonly signal: string | undefined;
+}
+
+/** The exit a runtime's report stands for: the shell's code and the signal's name, if one ended it. */
+function reportedExit(code: number | null, sent: NodeJS.Signals | null): ReportedExit {
+  return { code: codeOf(code, sent), signal: sent ?? undefined };
+}
+
 /** The runtime events that end signalling, even if the child still holds pipes open. */
 interface ChildEnd {
-  readonly exited: (code: number) => void;
+  readonly exited: (exit: ReportedExit) => void;
   readonly unstarted: (error: Error) => void;
 }
 
-/** Delivers signals until the runtime reports the child exited or failed to start. */
+/**
+ * Delivers signals until the runtime reports the child exited or failed to start, to the child's
+ * whole process group when it leads one.
+ */
 function trackSignals(
   child: ChildProcess,
-  signal: AbortSignal | undefined,
+  watch: { readonly signal: AbortSignal | undefined; readonly group: boolean },
   end: ChildEnd,
 ): Child['kill'] {
   let ended = false;
   const kill = (sent: NodeJS.Signals = 'SIGTERM') => {
     if (!ended) {
-      signalChild(child, sent);
+      signalChild(child, sent, watch.group);
     }
   };
   const abort = () => kill('SIGTERM');
   const stop = () => {
     ended = true;
-    signal?.removeEventListener('abort', abort);
+    watch.signal?.removeEventListener('abort', abort);
   };
 
   child.once('exit', (code, sent) => {
     stop();
-    end.exited(codeOf(code, sent));
+    end.exited(reportedExit(code, sent));
   });
   child.on('error', (error) => {
     // An error after the runtime assigns a PID can come from failed signal delivery.
@@ -565,8 +691,8 @@ function trackSignals(
       end.unstarted(error);
     }
   });
-  signal?.addEventListener('abort', abort, { once: true });
-  if (signal?.aborted === true) {
+  watch.signal?.addEventListener('abort', abort, { once: true });
+  if (watch.signal?.aborted === true) {
     abort();
   }
   return kill;
@@ -576,10 +702,10 @@ function trackSignals(
 function trackedChild(
   child: ChildProcess,
   pipes: ChildPipes,
-  signal: AbortSignal | undefined,
+  watch: { readonly signal: AbortSignal | undefined; readonly group: boolean },
 ): Child {
   let resolveExit: ((exit: ChildExit) => void) | undefined = undefined;
-  let reportedCode: number | undefined = undefined;
+  let reported: ReportedExit | undefined = undefined;
   const exited = new Promise<ChildExit>((resolve) => {
     resolveExit = resolve;
   });
@@ -592,15 +718,21 @@ function trackedChild(
     stderr: pipes.stderr?.read() ?? noOutput(),
     stdout: pipes.stdout?.read() ?? noOutput(),
   });
-  const kill = trackSignals(child, signal, {
-    exited: (code) => {
-      reportedCode = code;
+  const piped = pipes.stdin?.piped;
+  const kill = trackSignals(child, watch, {
+    exited: (exit) => {
+      reported = exit;
+      // The host closes its end of a piped stdin once the child has exited.
+      piped?.close();
     },
-    unstarted: (error) => settle({ error, kind: 'unstarted' }),
+    unstarted: (error) => {
+      piped?.close();
+      settle({ error, kind: 'unstarted' });
+    },
   });
   child.once('close', (code, sent) => {
     if (resolveExit !== undefined) {
-      settle({ code: codeOf(code, sent), kind: 'exited', ...output() });
+      settle({ ...reportedExit(code, sent), kind: 'exited', ...output() });
     }
   });
 
@@ -610,17 +742,18 @@ function trackedChild(
         return;
       }
       settle(
-        reportedCode === undefined
+        reported === undefined
           ? { kind: 'abandoned', ...output() }
-          : { code: reportedCode, kind: 'exited', ...output() },
+          : { ...reported, kind: 'exited', ...output() },
       );
       child.unref();
       pipes.stdout?.release();
       pipes.stderr?.release();
-      pipes.stdin?.();
+      pipes.stdin?.release();
     },
     exited,
     kill,
+    ...(piped === undefined ? {} : { stdin: piped.stdin }),
   };
 }
 
@@ -638,7 +771,9 @@ function startProcessOf(
   try {
     return startProcess(command, [...args], {
       cwd: options.cwd,
-      detached: options.detached === true,
+      // A child that leads a process group starts in a session of its own, as a detached one does,
+      // And the handle keeps its reference, so the process waits for it as for any attached child.
+      detached: options.detached === true || leadsGroup(options),
       env: { ...options.env },
       shell: false,
       stdio,
@@ -650,15 +785,17 @@ function startProcessOf(
 
 /**
  * Starts one real child program, with no shell. A detached child runs in a process group of its own
- * with every stream ignored, and the process does not wait for it. It never throws: a child the
- * runtime refuses arrives through `exited` as `unstarted`.
+ * with every stream ignored, and the process does not wait for it. An attached child under
+ * `processGroup` leads a session and process group of its own with its streams connected, and the
+ * process waits for it. It never throws: a child the runtime refuses arrives through `exited` as
+ * `unstarted`.
  */
 function startChild(start: ChildStart): Child {
   const { options, own } = start;
   const choices = outputChoices(options);
   const child = startProcessOf(start, choices);
   if (child instanceof Error) {
-    return unstartedChild(child);
+    return unstartedChild(child, pipesStdin(options));
   }
   const pipes = {
     stderr: connectOutput(child.stderr, choices.stderr, own.stderr),
@@ -669,7 +806,10 @@ function startChild(start: ChildStart): Child {
     child.unref();
   }
   // Nothing in the run ends a detached child, so it takes no signal.
-  return trackedChild(child, pipes, 'signal' in options ? options.signal : undefined);
+  return trackedChild(child, pipes, {
+    group: leadsGroup(options),
+    signal: 'signal' in options ? options.signal : undefined,
+  });
 }
 
 /** The handles `processHandle` built that read their release facts from the build. */

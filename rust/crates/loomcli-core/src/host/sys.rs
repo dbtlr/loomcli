@@ -2,9 +2,10 @@
 //! holds the system facilities the operator contract needs that no workspace dependency reaches
 //! through safe functions alone, two of them:
 //!
-//! - [`lead_new_session`] makes a detached child lead a new session, as the reference's detached
-//!   spawn does: `setsid` must run in the child between fork and exec, and the only stable way to
-//!   run code there is `CommandExt::pre_exec`, which is `unsafe`.
+//! - [`lead_new_session`] makes a detached child, or an attached child under
+//!   `SpawnOptions::process_group`, lead a new session, as the reference's spawn with `detached`
+//!   does: `setsid` must run in the child between fork and exec, and the only stable way to run
+//!   code there is `CommandExt::pre_exec`, which is `unsafe`.
 //! - [`stop_by_sigtstp`] stops the process with `SIGTSTP`'s own default action, as the reference's
 //!   re-raise does: `signal-hook` keeps its handler registered and emulates a stop with `SIGSTOP`,
 //!   and giving a signal back its default disposition takes `sigaction`, which is `unsafe`.

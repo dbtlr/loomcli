@@ -178,6 +178,7 @@ impl<'a> ChildRun<'a> {
                 code,
                 stdout,
                 stderr,
+                ..
             } => Answer::Exited {
                 code,
                 stdout: stdout.text,

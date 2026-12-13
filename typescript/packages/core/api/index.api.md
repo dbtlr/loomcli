@@ -225,12 +225,14 @@ export interface Child {
     abandon(): void;
     readonly exited: Promise<ChildExit>;
     kill(signal?: ProcessSignal | 'SIGKILL'): void;
+    readonly stdin?: ChildStdin | undefined;
 }
 
 // @public
 export type ChildExit = {
     readonly kind: 'exited';
     readonly code: number;
+    readonly signal?: string | undefined;
     readonly stdout: ChildOutput;
     readonly stderr: ChildOutput;
 } | {
@@ -246,6 +248,12 @@ export type ChildExit = {
 export interface ChildOutput {
     readonly bytes: Uint8Array;
     readonly text: string;
+}
+
+// @public
+export interface ChildStdin {
+    end(): Promise<void>;
+    write(chunk: string | Uint8Array): Promise<void>;
 }
 
 // @public
@@ -1880,9 +1888,15 @@ export type SpawnOptions = {
 } & ({
     readonly input?: string | Uint8Array;
     readonly stdin?: never;
+    readonly processGroup?: boolean;
+} | {
+    readonly stdin: 'pipe';
+    readonly input?: never;
+    readonly processGroup?: boolean;
 } | {
     readonly stdin: 'inherit';
     readonly input?: never;
+    readonly processGroup?: false;
 })) | {
     readonly detached: true;
 });

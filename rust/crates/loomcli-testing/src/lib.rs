@@ -31,7 +31,7 @@ pub use hook_values::{
 };
 pub use mock::{
     KeyEntry, MockFields, MockProcess, MockTerminal, Program, ProgramAnswer, ProgramCall,
-    StreamName, Write, mock_process,
+    ProgramOutput, ProgramStdin, StreamName, Write, mock_process,
 };
 #[cfg(feature = "skills")]
 pub use skills::assert_skills_match;

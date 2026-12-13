@@ -185,6 +185,7 @@ export type {
   Child,
   ChildExit,
   ChildOutput,
+  ChildStdin,
   Host,
   HostTerminal,
   InputTerminal,
