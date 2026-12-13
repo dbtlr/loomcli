@@ -349,11 +349,12 @@ function settle({ committed, path, read }: Found, log: Log): void {
 }
 
 /**
- * Checks, changing nothing, that `settle` can make its changes: remove the plugin's file's leftover
- * staging files and, for a pending file, the leftovers of the run that stopped. An uninstall and a
- * handover make the check before they change anything, so a leftover they may not remove fails the
- * run with every target and every plugin's file as it was. An install does not, and meets such a
- * leftover in `settle`.
+ * Checks, changing nothing, that `settle` can remove what it removes: the plugin's file's leftover
+ * staging files and, for a pending file, the leftovers of the run that stopped. The caller checks
+ * that it may write the plugin's file, which `settle` rewrites when it is pending. An uninstall and
+ * a handover make the check before they change anything, so a leftover they may not remove fails
+ * the run with every target and every plugin's file as it was. An install does not, and meets such
+ * a leftover in `settle`.
  */
 function checkSettle({ path, read }: Found): void {
   checkStagingFiles(path);
@@ -826,10 +827,10 @@ function removeDirectories(directories: readonly string[]): void {
 
 /**
  * Uninstalls the plugin's files and folders. It reads the plugin's file, every recorded file and
- * folder, and every recorded startup line's file first, and checks that it may remove every file,
- * folder, and directory it would remove and the plugin's file and empty every folder it would
- * remove, so a path it cannot reach, read, or remove fails the run before it removes anything.
- * Then it removes the plugin's file's leftover
+ * folder, and every recorded startup line's file first, and checks that it may remove the leftover
+ * staging files and folders `settle` removes, every file, folder, and directory it would remove,
+ * and the plugin's file, and empty every folder it would remove, so a path it cannot reach, read,
+ * or remove fails the run before it removes anything. Then it removes the plugin's file's leftover
  * staging files, recovers a pending plugin's file, removes each recorded file whose digest is
  * unchanged, keeps each one someone changed, removes each unchanged recorded folder whole and keeps
  * each changed one, removes each recorded startup line from its startup file, removes each recorded
