@@ -82,6 +82,231 @@ async fn the_operator_level_is_applied_before_filtering_and_accepts_case_and_pad
     }
 }
 
+#[cfg(all(feature = "dotenv", feature = "verbose"))]
+#[tokio::test]
+async fn dotenv_log_variables_govern_the_whole_run() {
+    use loomcli_core::LogFields;
+    use loomcli_plugins::{dotenv::dotenv, verbose::verbose};
+
+    for process_overrides in [false, true] {
+        let sandbox = Sandbox::new();
+        let imported = sandbox.root.join("imported.jsonl");
+        let process_file = sandbox.root.join("process.jsonl");
+        fs::write(
+            sandbox.work.join(".env"),
+            format!(
+                "HEIMDALL_LOG_FILE={}\nHEIMDALL_LOG_LEVEL=trace\n",
+                imported.display()
+            ),
+        )
+        .unwrap();
+        fs::write(sandbox.work.join(".env.local"), "TOKEN=private-value\n").unwrap();
+        let startup = Plugin::new("fixture/startup").on_environment(|context| async move {
+            context
+                .log
+                .with(LogFields::new().field("token", "private-bound-value"))
+                .debug(
+                    "Startup {stage}.",
+                    LogFields::new().field("stage", "initial"),
+                );
+            Ok(Default::default())
+        });
+        let app = Application::new("heimdall")
+            .log_redact(&["token"])
+            .plugins((
+                startup,
+                dotenv(),
+                logging().level(LogLevel::Debug),
+                verbose(),
+            ))
+            .action(|ctx: Context| async move {
+                ctx.log.trace("Trace detail.", ());
+                ctx.log.debug("Debug detail.", ());
+                ctx.log.info("Ready.", ());
+                Ok(())
+            });
+        let overrides = [
+            ("HEIMDALL_LOG_FILE", process_file.to_str().unwrap()),
+            ("HEIMDALL_LOG_LEVEL", "debug"),
+        ];
+        let mock = sandbox_mock(
+            &sandbox,
+            &["-v"],
+            if process_overrides { &overrides } else { &[] },
+        );
+        let (file, unused, base_import) = if process_overrides {
+            (&process_file, &imported, "")
+        } else {
+            (
+                &imported,
+                &process_file,
+                "› Imported 2 variables from .env.\n",
+            )
+        };
+        assert_eq!(
+            app.run(RunOptions::new().process(mock.clone())).await.get(),
+            0
+        );
+        assert_eq!(mock.stdout_text(), "");
+        assert!(!sandbox.file.exists());
+        assert_eq!(
+            mock.stderr_text(),
+            format!(
+                "› Startup initial. token=[Redacted]\n› Logging to {}.\n› Imported 1 variable from .env.local.\n{base_import}› Debug detail.\n› Ready.\n",
+                file.display()
+            )
+        );
+        assert!(!unused.exists());
+        assert!(!fs::read_to_string(file).unwrap().contains("private-value"));
+        let records = records(file);
+        let first = &records[0];
+        assert_eq!(first["message"], "Startup {stage}.");
+        assert_eq!(
+            first["fields"],
+            json!({"stage": "initial", "token": "[Redacted]"})
+        );
+        assert_eq!(first["path"], json!([]));
+        assert_eq!(first["plugin"], "fixture/startup");
+        let messages: Vec<_> = records[1..]
+            .iter()
+            .map(|record| record["message"].as_str().unwrap())
+            .collect();
+        if process_overrides {
+            assert_eq!(
+                messages,
+                [
+                    "Imported {count} variable from {file}.",
+                    "Debug detail.",
+                    "Ready.",
+                ]
+            );
+        } else {
+            assert_eq!(
+                messages,
+                [
+                    "Imported {count} variable from {file}.",
+                    "Imported {count} variables from {file}.",
+                    "Trace detail.",
+                    "Debug detail.",
+                    "Ready.",
+                ]
+            );
+        }
+    }
+}
+
+#[cfg(all(feature = "dotenv", feature = "verbose"))]
+#[tokio::test]
+async fn environment_log_events_use_the_accepted_dotenv_file_on_failure_or_cancellation() {
+    use loomcli_plugins::{dotenv::dotenv, verbose::verbose};
+
+    for fails in [true, false] {
+        let sandbox = Sandbox::new();
+        let imported = sandbox.root.join("imported.jsonl");
+        fs::write(
+            sandbox.work.join(".env"),
+            format!("HEIMDALL_LOG_FILE={}\n", imported.display()),
+        )
+        .unwrap();
+        let signal = tokio_util::sync::CancellationToken::new();
+        let startup = Plugin::new("fixture/startup").on_environment(|context| async move {
+            context.log.info("Preparing.", ());
+            Ok(Default::default())
+        });
+        let stop = Plugin::new("fixture/stop").on_environment({
+            let signal = signal.clone();
+            let imported = imported.clone();
+            move |context| {
+                let signal = signal.clone();
+                let imported = imported.clone();
+                async move {
+                    context.log.info("Stopping.", ());
+                    context.warn("Preparation stopped.").await?;
+                    if fails {
+                        return Err(FatalError::new("Preparation failed.").into());
+                    }
+                    signal.cancel();
+                    // Let the run observe cancellation while the hook still holds its answer.
+                    tokio::task::yield_now().await;
+                    assert!(
+                        imported.exists(),
+                        "log delivery waited for the hook to return"
+                    );
+                    assert_eq!(records(&imported).len(), 2);
+                    Ok([("HEIMDALL_LOG_LEVEL".to_owned(), "error".to_owned())].into())
+                }
+            }
+        });
+        let app = Application::new("heimdall")
+            .plugins((startup, dotenv(), stop, logging(), verbose()))
+            .action(|ctx: Context| async move {
+                ctx.log.info("Action ran.", ());
+                Ok(())
+            });
+        let mock = sandbox_mock(&sandbox, &["-v"], &[]);
+        let code = app
+            .run(RunOptions::new().process(mock.clone()).signal(signal))
+            .await;
+        assert_eq!(mock.stdout_text(), "");
+        assert!(!sandbox.file.exists());
+        let records = records(&imported);
+        assert_eq!(records[0]["message"], "Preparing.");
+        assert_eq!(records[1]["message"], "Stopping.");
+        let stderr = mock.stderr_text();
+        let prefix = format!(
+            "⚠ Preparation stopped.\n› Preparing.\n› Logging to {}.\n› Imported 1 variable from .env.\n› Stopping.\n",
+            imported.display()
+        );
+        if fails {
+            assert_eq!(code.get(), 1);
+            assert_eq!(records.len(), 3);
+            assert_eq!(records[2]["message"], "Preparation failed.");
+            assert_eq!(records[2]["failure"]["code"], "fatal");
+            let run = records[2]["run"].as_str().unwrap();
+            assert_eq!(
+                stderr,
+                format!("{prefix}Preparation failed.\n{}\n", hint(&imported, run))
+            );
+        } else {
+            assert_eq!(code.get(), 130);
+            assert_eq!(records.len(), 2);
+            assert_eq!(stderr, prefix);
+        }
+    }
+}
+
+#[cfg(all(feature = "dotenv", feature = "verbose"))]
+#[tokio::test]
+async fn an_invalid_level_imported_by_dotenv_warns_once_on_the_import_event() {
+    use loomcli_plugins::{dotenv::dotenv, verbose::verbose};
+
+    let sandbox = Sandbox::new();
+    fs::write(sandbox.work.join(".env"), "HEIMDALL_LOG_LEVEL=verbose\n").unwrap();
+    let app = Application::new("heimdall")
+        .plugins((dotenv(), logging(), verbose()))
+        .action(|ctx: Context| async move {
+            ctx.log.info("Ready.", ());
+            ctx.log.info("Done.", ());
+            Ok(())
+        });
+    let mock = sandbox_mock(&sandbox, &["-v"], &[]);
+    assert_eq!(
+        app.run(RunOptions::new().process(mock.clone())).await.get(),
+        0
+    );
+    assert_eq!(
+        mock.stderr_text(),
+        format!(
+            "› Imported 1 variable from .env.\n⚠ Cannot use HEIMDALL_LOG_LEVEL=verbose as a log level. Use trace, debug, info, warn, or error; using the application's log levels for this run.\n› Ready.\n› Logging to {}.\n› Done.\n",
+            sandbox.file.display()
+        )
+    );
+    let records = records(&sandbox.file);
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0]["message"], "Ready.");
+    assert_eq!(records[1]["message"], "Done.");
+}
+
 #[tokio::test]
 async fn the_file_variable_redirects_only_the_first_file() {
     let sandbox = Sandbox::new();

@@ -1010,9 +1010,10 @@ async fn run_body(
 /// with the cancellation checked before each hook and after its answer. Each answer merges as it
 /// is: a variable the environment already defines, an empty one included, wins, and the first hook
 /// that fills a missing one wins; on an argv run (`publish`), each accepted variable passes to the
-/// handle's `publish_env` before the next hook runs, and later failures roll nothing back. Output and the log read the merged
-/// environment from each merge on. A hook's failure class keeps its class; any other error is a
-/// foreign throw from the hook's code, which no translator is offered.
+/// handle's `publish_env` before the next hook runs, and later failures roll nothing back. Warnings
+/// write during preparation. Hook log events are delivered at the end with the accepted additions.
+/// A hook's failure class keeps its class. Any other error is a foreign throw from the hook's code,
+/// which no translator is offered.
 async fn prepare_environment(
     application: &ApplicationDeclaration,
     host: &Arc<Host>,
@@ -1042,6 +1043,14 @@ async fn prepare_environment(
         place: place.clone(),
         calls: None,
     });
+    let deferred = log.defer();
+    // Shutdown can end the process before the current hook returns.
+    let pending = Arc::downgrade(&deferred);
+    signal.on_abort(move || {
+        if let Some(log) = pending.upgrade() {
+            log.flush();
+        }
+    });
     let mut env = host.env.clone();
     let mut outcome = Ok(());
     for (identity, hook) in hooks {
@@ -1051,7 +1060,7 @@ async fn prepare_environment(
         let context = EnvironmentContext {
             cwd: host.cwd.clone(),
             env: env.clone(),
-            log: state.log.bind(Some(Arc::from(identity))),
+            log: deferred.bind(identity),
             out: Out {
                 run: Arc::clone(&state),
                 channel: Arc::new(Channel::plain()),
@@ -1085,6 +1094,7 @@ async fn prepare_environment(
             }
         }
     }
+    deferred.flush();
     let mut prepared = Host::clone(host);
     prepared.env = env;
     let prepared = Arc::new(prepared);

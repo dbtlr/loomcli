@@ -391,7 +391,7 @@ async function execute(context: RunContext, door: RunDoor): Promise<RunEnd> {
       if (bound === undefined) {
         await prepareEnvironment({
           host,
-          log: (identity) => logs().bind(identity),
+          logs,
           out: {
             warn: (...call: MessageArguments) => invocationOutput.out.warn(...call),
           },

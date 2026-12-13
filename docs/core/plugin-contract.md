@@ -268,7 +268,7 @@ Host capture precedes preparation. Release facts, declared rendering policy over
 Output capability detection reads the current environment on each emission. Imported `NO_COLOR`, `FORCE_COLOR`, and `TERM`, and the depth hints `COLORTERM`, `TERM_PROGRAM`, and `TERM_PROGRAM_VERSION`, affect subsequent output.
 When the operator's [color choice](color.md) set the `color` field, an imported `NO_COLOR`, `FORCE_COLOR`, or `TERM` no longer turns color on or off, and `FORCE_COLOR` and `TERM` still affect automatic modifiers.
 The run's [background](background.md) settles before preparation from the captured environment, so an imported `COLORFGBG`, `TERM`, `STY`, or `INSIDE_EMACS` changes no background, and an imported `NO_COLOR` or `FORCE_COLOR` that turns color on or off leaves the background as settled.
-Warnings during a hook use the environment before that hook returns its additions.
+A hook's `out.warn` uses the environment at the time of the warning. Core captures [log events](logging.md) at the call, including the time and a copy of the fields. It delivers them in order when preparation ends, before input validation or a failure report. A later hook can therefore supply the log file and level for an earlier hook's events. If preparation fails or the run is cancelled, the log destination sees the additions already accepted. On cancellation, core delivers pending events immediately, even while it awaits the current hook. Later log calls deliver immediately. [ADR-0224](../decisions/0224-environment-hooks-deliver-log-events-after-preparation.md) records the timing.
 Importing `TZ` may change the process time zone while validators retain `host.timeZone`.
 The hook exposes no parsed options, routing, cleanup, or general lifecycle participation.
 

@@ -459,7 +459,7 @@ pub struct EnvironmentContext {
     pub cwd: std::path::PathBuf,
     /// The environment, with earlier hooks' additions.
     pub env: Env,
-    /// The log, tagged with the hook's plugin.
+    /// The log, tagged with the hook's plugin. Events reach observers when preparation ends or is cancelled.
     pub log: Log,
     pub(crate) out: Out,
 }

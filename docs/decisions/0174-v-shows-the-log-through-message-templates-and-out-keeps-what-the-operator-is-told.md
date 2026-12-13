@@ -5,7 +5,7 @@ description: One call per job. Out keeps print, info, success, warn, and error, 
 status: accepted
 binds: all
 created: 2026-11-17
-modified: 2026-11-21
+modified: 2026-12-13
 ---
 
 # ADR-0174 - -v shows the log through message templates, and out keeps what the operator is told
@@ -88,3 +88,4 @@ Accepted in 0.20.0.
 - 2026-11-18: [ADR-0176](0176-a-log-binds-fields-with-with-and-an-application-redacts-field-paths-from-every-log-event-at-the-copy.md), proposed, applies the redaction this record's context names: the Application declares `log: { redact }`, core writes `"[Redacted]"` for each listed path when it copies the fields, and the log line reads that copy, a placeholder included. A field `log.with` binds fills a placeholder and trails as a call's field does. It binds when that record is accepted.
 - 2026-11-18: [ADR-0178](0178-operators-control-log-files-and-levels-and-failures-name-the-runs-log.md), proposed, narrows the removal of the destination's `out`: it carries `out.warn`, the outermost run's warn lane, for a setting a hook passes over, while what a hook did still goes to `log`. It binds when that record is accepted.
 - 2026-11-19: [ADR-0200](0200-loom-says-its-own-sentences-in-the-operators-language-through-phrasebooks-the-localization-plugin-installs.md), proposed, narrows **The text** of a log line: a log call may take a phrase as its template, and the line fills the template a phrasebook of the run's language holds from the same fields, or the English template when none holds it. **The record keeps the template** stands, so the event's `message` is the English text. A phrase computes its English text on first read, so a log call that creates no event still reads nothing from it. It binds when ADR-0200 is accepted.
+- 2026-12-13: [ADR-0224](0224-environment-hooks-deliver-log-events-after-preparation.md), proposed, narrows **Before the hooks** and **The outermost run** for events an environment hook logs. Core captures them at the call and delivers them in order when preparation ends or the run is cancelled. A direct warning during preparation can appear before a log line from an earlier call. The change binds when ADR-0224 is accepted.
