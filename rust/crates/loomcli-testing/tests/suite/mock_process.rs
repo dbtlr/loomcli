@@ -49,6 +49,19 @@ fn code(number: u8) -> ExitCode {
     ExitCode::from(FailureExitCode::new(number))
 }
 
+/// The name an exit gives a signal that ends a process.
+fn signal_name(signal: KillSignal) -> &'static str {
+    match signal {
+        KillSignal::Kill => "SIGKILL",
+        KillSignal::Signal(ProcessSignal::Hup) => "SIGHUP",
+        KillSignal::Signal(ProcessSignal::Int) => "SIGINT",
+        KillSignal::Signal(ProcessSignal::Quit) => "SIGQUIT",
+        KillSignal::Signal(ProcessSignal::Term) => "SIGTERM",
+        KillSignal::Signal(ProcessSignal::Tstp) => "SIGTSTP",
+        KillSignal::Signal(ProcessSignal::Cont) => "SIGCONT",
+    }
+}
+
 mod the_sealed_defaults {
     use super::*;
 
@@ -257,6 +270,7 @@ mod child_programs {
                 code,
                 stdout,
                 stderr,
+                ..
             } => format!("{code} [{}] [{}]", stdout.text, stderr.text),
             ChildExit::Unstarted { error } => format!("unstarted: {error}"),
             _ => "unknown".to_owned(),
@@ -606,10 +620,12 @@ mod child_programs {
             match child.exited().await {
                 ChildExit::Exited {
                     code: ended,
+                    signal: name,
                     stdout,
                     stderr,
                 } => {
                     assert_eq!(ended, code);
+                    assert_eq!(name.as_deref(), Some(signal_name(signal)));
                     assert_eq!((stdout.bytes, stderr.bytes), (Vec::new(), Vec::new()));
                 }
                 _ => panic!("the child exited"),
@@ -1158,5 +1174,400 @@ mod the_keyboard {
         // The query goes to stderr, which is not on the terminal, so the keyboard hands over its entry.
         write(&mock.stderr(), b"\x1b]11;?").await;
         assert_eq!(read_once(&stdin).await.unwrap(), "typed");
+    }
+}
+
+/// ADR-0227's mock cases: a call's process group, its streamed stdin and output, the signal that
+/// ended it, and an answer that names a signal.
+mod process_groups_ending_signals_and_streams {
+    use super::*;
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    use tokio::sync::mpsc;
+
+    /// A spawn of `command` with the place filled, as core calls the handle.
+    fn spawned(
+        mock: &Arc<MockProcess>,
+        command: &str,
+        options: SpawnOptions,
+    ) -> loomcli_core::Child {
+        mock.spawn(SpawnRequest::attached(
+            command,
+            Vec::<String>::new(),
+            "/",
+            Env::new(),
+            options,
+        ))
+    }
+
+    /// A stream that sends each line written to it to the test, one line per message.
+    struct Lines {
+        sender: mpsc::UnboundedSender<String>,
+        rest: Mutex<String>,
+    }
+
+    impl OutputStream for Lines {
+        fn write<'a>(&'a self, bytes: &'a [u8]) -> BoxFuture<'a, io::Result<()>> {
+            let mut rest = self.rest.lock().unwrap();
+            rest.push_str(&String::from_utf8_lossy(bytes));
+            while let Some(end) = rest.find('\n') {
+                let line: String = rest.drain(..=end).collect();
+                let _ = self.sender.send(line.trim_end().to_owned());
+            }
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    fn lines() -> (Arc<Lines>, mpsc::UnboundedReceiver<String>) {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let lines = Arc::new(Lines {
+            sender,
+            rest: Mutex::new(String::new()),
+        });
+        (lines, receiver)
+    }
+
+    /// A stream that keeps what it is given.
+    #[derive(Default)]
+    struct Received(Mutex<Vec<u8>>);
+
+    impl OutputStream for Received {
+        fn write<'a>(&'a self, bytes: &'a [u8]) -> BoxFuture<'a, io::Result<()>> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    /// A script that hands its call to the test and never answers.
+    fn holding(
+        command: &str,
+        before: &'static [u8],
+    ) -> (Arc<MockProcess>, mpsc::UnboundedReceiver<ProgramCall>) {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let mock = mock_process(MockFields::new().script(command, move |mut call| {
+            let sender = sender.clone();
+            async move {
+                if !before.is_empty() {
+                    call.stdout.write_all(before).await.unwrap();
+                    call.stderr.write_all(before).await.unwrap();
+                }
+                let _ = sender.send(call);
+                std::future::pending::<io::Result<ProgramAnswer>>().await
+            }
+        }));
+        (mock, receiver)
+    }
+
+    #[tokio::test]
+    async fn the_call_reads_process_group_only_for_a_spawn_that_named_it() {
+        let mock =
+            mock_process(MockFields::new().script("git", |_| async { Ok(ProgramAnswer::new()) }));
+        for options in [
+            SpawnOptions::new().process_group(),
+            SpawnOptions::new().process_group().pipe_stdin(),
+            SpawnOptions::new().process_group().inherit_stdin(),
+            SpawnOptions::new(),
+        ] {
+            spawned(&mock, "git", options).exited().await;
+        }
+        mock.spawn(SpawnRequest::detached(
+            "git",
+            Vec::<String>::new(),
+            "/",
+            Env::new(),
+        ))
+        .exited()
+        .await;
+        let groups: Vec<bool> = mock.calls().iter().map(|call| call.process_group).collect();
+        assert_eq!(groups, [true, true, false, false, false]);
+    }
+
+    #[tokio::test]
+    async fn a_script_that_reads_stdin_a_line_at_a_time_serves_a_per_line_exchange() {
+        let mock = mock_process(MockFields::new().script("bc", |mut call| async move {
+            let mut reader = BufReader::new(call.stdin.clone()).lines();
+            while let Some(line) = reader.next_line().await? {
+                call.stdout
+                    .write_all(format!("got {line}\n").as_bytes())
+                    .await?;
+            }
+            Ok(ProgramAnswer::new())
+        }));
+        let (stream, mut answers) = lines();
+        let child = spawned(
+            &mock,
+            "bc",
+            SpawnOptions::new()
+                .pipe_stdin()
+                .stdout(ChildStream::Stream(stream)),
+        );
+        let stdin = child.stdin().expect("a piped stdin");
+        stdin.write("one\n").await;
+        assert_eq!(answers.recv().await.as_deref(), Some("got one"));
+        stdin.write(b"two\n").await;
+        assert_eq!(answers.recv().await.as_deref(), Some("got two"));
+        stdin.end().await;
+        match child.exited().await {
+            ChildExit::Exited { code, signal, .. } => assert_eq!((code, signal), (0, None)),
+            _ => panic!("the child exited"),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_call_stdin_carries_piped_writes_input_or_the_mocks_stdin_and_input_is_empty_under_a_pipe()
+     {
+        let seen = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+        let held = Arc::clone(&seen);
+        let mock = mock_process(
+            MockFields::new()
+                .stdin("piped")
+                .script("cat", move |mut call| {
+                    let held = Arc::clone(&held);
+                    async move {
+                        let mut read = String::new();
+                        call.stdin.read_to_string(&mut read).await?;
+                        held.lock().unwrap().push((call.input, read));
+                        Ok(ProgramAnswer::new())
+                    }
+                }),
+        );
+        let piped = spawned(&mock, "cat", SpawnOptions::new().pipe_stdin());
+        piped
+            .stdin()
+            .expect("a piped stdin")
+            .write("streamed")
+            .await;
+        piped.stdin().expect("a piped stdin").end().await;
+        piped.exited().await;
+        spawned(&mock, "cat", SpawnOptions::new().input("given"))
+            .exited()
+            .await;
+        spawned(&mock, "cat", SpawnOptions::new().inherit_stdin())
+            .exited()
+            .await;
+        spawned(&mock, "cat", SpawnOptions::new()).exited().await;
+        mock.spawn(SpawnRequest::detached(
+            "cat",
+            Vec::<String>::new(),
+            "/",
+            Env::new(),
+        ))
+        .exited()
+        .await;
+        let pair = |input: &str, read: &str| (input.to_owned(), read.to_owned());
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                pair("", "streamed"),
+                pair("given", "given"),
+                pair("piped", "piped"),
+                pair("", ""),
+                pair("", ""),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn child_stdin_is_present_only_under_a_pipe_and_write_and_end_after_settlement_resolve() {
+        let mock =
+            mock_process(MockFields::new().script("git", |_| async { Ok(ProgramAnswer::new()) }));
+        assert!(spawned(&mock, "git", SpawnOptions::new()).stdin().is_none());
+        assert!(
+            spawned(&mock, "git", SpawnOptions::new().input("x"))
+                .stdin()
+                .is_none()
+        );
+        let child = spawned(&mock, "git", SpawnOptions::new().pipe_stdin());
+        child.exited().await;
+        let stdin = child.stdin().expect("a piped stdin");
+        stdin.write("late").await;
+        stdin.end().await;
+        stdin.end().await;
+    }
+
+    #[tokio::test]
+    async fn a_kill_of_sigkill_settles_137_and_sigkill_and_the_call_learns_the_signal() {
+        let (mock, mut calls) = holding("sleep", b"");
+        let child = spawned(&mock, "sleep", SpawnOptions::new().process_group());
+        let call = calls.recv().await.unwrap();
+        child.kill(KillSignal::Kill);
+        match child.exited().await {
+            ChildExit::Exited { code, signal, .. } => {
+                assert_eq!((code, signal.as_deref()), (137, Some("SIGKILL")));
+            }
+            _ => panic!("the child exited"),
+        }
+        assert!(call.signal.is_cancelled());
+        assert_eq!(call.ended_by(), Some(KillSignal::Kill));
+    }
+
+    #[tokio::test]
+    async fn a_cancellation_of_the_spawns_signal_ends_the_child_with_sigterm() {
+        let (mock, mut calls) = holding("sleep", b"");
+        let cancel = CancellationToken::new();
+        let child = spawned(&mock, "sleep", SpawnOptions::new().signal(cancel.clone()));
+        let call = calls.recv().await.unwrap();
+        assert_eq!(call.ended_by(), None);
+        cancel.cancel();
+        match child.exited().await {
+            ChildExit::Exited { code, signal, .. } => {
+                assert_eq!((code, signal.as_deref()), (143, Some("SIGTERM")));
+            }
+            _ => panic!("the child exited"),
+        }
+        assert_eq!(
+            call.ended_by(),
+            Some(KillSignal::Signal(ProcessSignal::Term))
+        );
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_names_a_signal_settles_its_code_and_one_with_a_code_names_none() {
+        let mock = mock_process(
+            MockFields::new()
+                .script("ended", |_| async {
+                    Ok(ProgramAnswer::new()
+                        .code(1)
+                        .signal(KillSignal::Signal(ProcessSignal::Term)))
+                })
+                .script("exited", |_| async {
+                    Ok(ProgramAnswer::new()
+                        .signal(KillSignal::Signal(ProcessSignal::Term))
+                        .code(143))
+                }),
+        );
+        let exit = |child: ChildExit| match child {
+            ChildExit::Exited { code, signal, .. } => (code, signal),
+            _ => panic!("the child exited"),
+        };
+        assert_eq!(
+            exit(spawned(&mock, "ended", SpawnOptions::new()).exited().await),
+            (143, Some("SIGTERM".to_owned()))
+        );
+        assert_eq!(
+            exit(spawned(&mock, "exited", SpawnOptions::new()).exited().await),
+            (143, None)
+        );
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "ProgramAnswer::signal names SIGTSTP, which ends no process.")]
+    async fn an_answer_that_names_a_signal_ending_no_process_panics_naming_it() {
+        let mock = mock_process(MockFields::new().script("stop", |_| async {
+            Ok(ProgramAnswer::new().signal(KillSignal::Signal(ProcessSignal::Tstp)))
+        }));
+        spawned(&mock, "stop", SpawnOptions::new()).exited().await;
+    }
+
+    #[tokio::test]
+    async fn bytes_written_before_the_answer_come_ahead_of_the_answers_own_output() {
+        let mock = mock_process(MockFields::new().script("git", |mut call| async move {
+            call.stdout.write_all(b"streamed ").await?;
+            call.stderr.write_all(b"warned ").await?;
+            Ok(ProgramAnswer::new().stdout("answered").stderr("more"))
+        }));
+        match spawned(&mock, "git", SpawnOptions::new()).exited().await {
+            ChildExit::Exited { stdout, stderr, .. } => {
+                assert_eq!(
+                    (stdout.text.as_str(), stderr.text.as_str()),
+                    ("streamed answered", "warned more")
+                );
+            }
+            _ => panic!("the child exited"),
+        }
+    }
+
+    /// A stream whose every write takes a while.
+    #[derive(Default)]
+    struct Slow(Mutex<Vec<u8>>);
+
+    impl OutputStream for Slow {
+        fn write<'a>(&'a self, bytes: &'a [u8]) -> BoxFuture<'a, io::Result<()>> {
+            Box::pin(async move {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_write_a_script_dropped_finishes_before_the_next_one_which_answers_its_own_length() {
+        let (mock, mut calls) = holding("git", b"");
+        let slow = Arc::new(Slow::default());
+        let child = spawned(
+            &mock,
+            "git",
+            SpawnOptions::new().stdout(ChildStream::Stream(Arc::clone(&slow) as _)),
+        );
+        let mut call = calls.recv().await.unwrap();
+        let dropped = tokio::time::timeout(
+            Duration::from_millis(10),
+            call.stdout.write(b"first-long-buffer"),
+        );
+        assert!(dropped.await.is_err());
+        assert_eq!(call.stdout.write(b"two").await.unwrap(), 3);
+        assert_eq!(*slow.0.lock().unwrap(), b"first-long-buffertwo");
+        child.kill(KillSignal::Kill);
+    }
+
+    #[tokio::test]
+    async fn a_write_before_an_ending_kill_or_abandon_is_in_the_exit_and_a_later_one_reaches_no_stream()
+     {
+        for abandon in [false, true] {
+            let (mock, mut calls) = holding("git", b"before");
+            let received = Arc::new(Received::default());
+            let child = spawned(
+                &mock,
+                "git",
+                SpawnOptions::new().stderr(ChildStream::Stream(Arc::clone(&received) as _)),
+            );
+            let mut call = calls.recv().await.unwrap();
+            if abandon {
+                child.abandon();
+            } else {
+                child.kill(KillSignal::Signal(ProcessSignal::Term));
+            }
+            call.stdout.write_all(b"after").await.unwrap();
+            call.stderr.write_all(b"after").await.unwrap();
+            let stdout = match child.exited().await {
+                ChildExit::Exited { stdout, .. } | ChildExit::Abandoned { stdout, .. } => stdout,
+                ChildExit::Unstarted { .. } => panic!("the child started"),
+                _ => panic!("the child ended"),
+            };
+            assert_eq!(stdout.text, "before");
+            assert_eq!(*received.0.lock().unwrap(), b"before");
+            let mut rest = Vec::new();
+            call.stdin.read_to_end(&mut rest).await.unwrap();
+            assert!(rest.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn writes_to_an_inherited_stream_reach_the_mock_at_once_and_a_detached_child_writes_nowhere()
+     {
+        let (mock, mut calls) = holding("git", b"live");
+        let child = spawned(
+            &mock,
+            "git",
+            SpawnOptions::new().stdout(ChildStream::Inherit),
+        );
+        let _call = calls.recv().await.unwrap();
+        assert_eq!(mock.stdout_text(), "live");
+        child.kill(KillSignal::Kill);
+        child.exited().await;
+        let detached = mock_process(MockFields::new().script("notes", |mut call| async move {
+            call.stdout.write_all(b"lost").await?;
+            Ok(ProgramAnswer::new())
+        }));
+        detached
+            .spawn(SpawnRequest::detached(
+                "notes",
+                Vec::<String>::new(),
+                "/",
+                Env::new(),
+            ))
+            .exited()
+            .await;
+        assert_eq!(detached.transcript(), Vec::<Write>::new());
     }
 }

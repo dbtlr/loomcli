@@ -1040,12 +1040,15 @@ struct HandleStreams {
     stderr: Arc<dyn OutputStream>,
 }
 
-/// A started child's process: its id, whether it has ended, and its exit once it has.
+/// A started child's process: its id, whether it leads a process group, whether it has ended,
+/// its exit once it has, and its piped stdin, if any.
 struct RealChild {
     pid: Option<u32>,
+    group: bool,
     ended: Arc<AtomicBool>,
     exit: watch::Receiver<Option<ChildExit>>,
     io: Weak<ChildIo>,
+    stdin: Option<Arc<PipedStdin>>,
 }
 
 impl ChildProcess for RealChild {
@@ -1067,7 +1070,7 @@ impl ChildProcess for RealChild {
     fn kill(&self, signal: KillSignal) {
         if !self.ended.load(Ordering::SeqCst) {
             if let Some(pid) = self.pid {
-                send_signal(pid, signal);
+                send_signal(pid, signal, self.group);
             }
         }
     }
@@ -1077,12 +1080,111 @@ impl ChildProcess for RealChild {
             io.settle(true);
         }
     }
+
+    fn has_stdin(&self) -> bool {
+        self.stdin.is_some()
+    }
+
+    fn write_stdin(&self, chunk: Vec<u8>) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            if let Some(stdin) = &self.stdin {
+                stdin.write(&chunk).await;
+            }
+        })
+    }
+
+    fn end_stdin(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            if let Some(stdin) = &self.stdin {
+                stdin.end().await;
+            }
+        })
+    }
 }
+
+/// A child's piped stdin, which the caller writes while the child runs. A write resolves once the
+/// pipe takes its bytes, and `end` once the pipe is closed. The host closes it when the runtime
+/// reports the child's exit and on abandonment, and every call then pending resolves. Nothing
+/// fails: a chunk the closed pipe refuses is dropped.
+struct PipedStdin {
+    pipe: tokio::sync::Mutex<Option<tokio::process::ChildStdin>>,
+    /// Cancelled when the host closes the pipe.
+    closed: CancellationToken,
+    /// Set once the caller ends stdin, after which a write does nothing.
+    ending: AtomicBool,
+}
+
+impl PipedStdin {
+    fn new(pipe: Option<tokio::process::ChildStdin>) -> Self {
+        Self {
+            pipe: tokio::sync::Mutex::new(pipe),
+            closed: CancellationToken::new(),
+            ending: AtomicBool::new(false),
+        }
+    }
+
+    /// Writes `chunk` in call order, since the lock queues callers fairly, until the host closes the
+    /// pipe. A pipe that refuses the write, because the child closed its stdin, is dropped.
+    async fn write(&self, chunk: &[u8]) {
+        if self.closed.is_cancelled() || self.ending.load(Ordering::SeqCst) {
+            return;
+        }
+        self.closed
+            .run_until_cancelled(async {
+                let mut pipe = self.pipe.lock().await;
+                if let Some(writer) = pipe.as_mut() {
+                    if writer.write_all(chunk).await.is_err() {
+                        *pipe = None;
+                    }
+                }
+            })
+            .await;
+        self.drop_if_closed();
+    }
+
+    /// Ends stdin: once the writes queued before it are done, drops the pipe, which closes it. A
+    /// second call resolves once the first has closed it. Stdin is ending only once this call holds
+    /// the pipe, so a caller that drops the call while it still waits has ended nothing.
+    async fn end(&self) {
+        if self.closed.is_cancelled() {
+            return;
+        }
+        self.closed
+            .run_until_cancelled(async {
+                let mut pipe = self.pipe.lock().await;
+                self.ending.store(true, Ordering::SeqCst);
+                if let Some(mut writer) = pipe.take() {
+                    let _ = writer.shutdown().await;
+                }
+            })
+            .await;
+        self.drop_if_closed();
+    }
+
+    /// Closes the host's end of the pipe and resolves every pending call. A call that holds the
+    /// lock drops the pipe itself once its cancellation lets the lock go.
+    fn close(&self) {
+        self.closed.cancel();
+        self.drop_if_closed();
+    }
+
+    fn drop_if_closed(&self) {
+        if self.closed.is_cancelled() {
+            if let Ok(mut pipe) = self.pipe.try_lock() {
+                pipe.take();
+            }
+        }
+    }
+}
+
+/// How the runtime reported a child's exit: the code a shell reports, and the signal's name, if one
+/// ended it.
+type ReportedExit = (i32, Option<String>);
 
 /// Status and captured bytes under one lock so an abandoned answer has one snapshot.
 #[derive(Default)]
 struct ChildSnapshot {
-    status: Option<Result<i32, Arc<io::Error>>>,
+    status: Option<Result<ReportedExit, Arc<io::Error>>>,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
 }
@@ -1093,6 +1195,7 @@ struct ChildIo {
     snapshot: Mutex<ChildSnapshot>,
     abandoned: CancellationToken,
     feeding: Option<tokio::task::JoinHandle<()>>,
+    piped: Option<Arc<PipedStdin>>,
     exit: watch::Sender<Option<ChildExit>>,
 }
 
@@ -1100,6 +1203,9 @@ impl ChildIo {
     fn close_input(&self) {
         if let Some(feeding) = &self.feeding {
             feeding.abort();
+        }
+        if let Some(piped) = &self.piped {
+            piped.close();
         }
     }
 
@@ -1115,8 +1221,9 @@ impl ChildIo {
         let stdout = ChildOutput::new(std::mem::take(&mut snapshot.stdout));
         let stderr = ChildOutput::new(std::mem::take(&mut snapshot.stderr));
         let exit = match snapshot.status.take() {
-            Some(Ok(code)) => ChildExit::Exited {
+            Some(Ok((code, signal))) => ChildExit::Exited {
                 code,
+                signal,
                 stdout,
                 stderr,
             },
@@ -1127,11 +1234,12 @@ impl ChildIo {
     }
 }
 
-/// Delivers `signal` to the process `pid`; a process that is already gone takes none.
-fn send_signal(pid: u32, signal: KillSignal) {
+/// Delivers `signal` to the process `pid`, or to the whole process group it leads when `group` is
+/// set, as `kill(-pid, signal)` does; a process or group that is already gone takes none.
+fn send_signal(pid: u32, signal: KillSignal, group: bool) {
     #[cfg(unix)]
     {
-        use rustix::process::{Pid, Signal, kill_process};
+        use rustix::process::{Pid, Signal, kill_process, kill_process_group};
         let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
             return;
         };
@@ -1144,26 +1252,42 @@ fn send_signal(pid: u32, signal: KillSignal) {
             KillSignal::Signal(ProcessSignal::Tstp) => Signal::TSTP,
             KillSignal::Signal(ProcessSignal::Cont) => Signal::CONT,
         };
-        let _ = kill_process(pid, signal);
+        let _ = if group {
+            kill_process_group(pid, signal)
+        } else {
+            kill_process(pid, signal)
+        };
     }
     #[cfg(not(unix))]
-    let _ = (pid, signal);
+    let _ = (pid, signal, group);
 }
 
-/// The code a child reports: its exit code, or 128 plus the number of the signal that ended it.
-fn code_of(status: std::process::ExitStatus) -> i32 {
+/// The code a child reports, its exit code or 128 plus the number of the signal that ended it,
+/// and that signal's name, such as `SIGTERM`, read from its number.
+fn exit_of(status: std::process::ExitStatus) -> ReportedExit {
     if let Some(code) = status.code() {
-        return code;
+        return (code, None);
     }
     #[cfg(unix)]
     {
         use std::os::unix::process::ExitStatusExt;
-        128 + status.signal().unwrap_or(0)
+        let number = status.signal().unwrap_or(0);
+        (128 + number, Some(signal_name(number)))
     }
     #[cfg(not(unix))]
     {
-        128
+        (128, None)
     }
+}
+
+/// A signal's name from its number, such as `SIGTERM` for 15, or `SIG` and the number for a signal
+/// the platform does not name, such as a real-time one.
+#[cfg(unix)]
+fn signal_name(number: i32) -> String {
+    nix::sys::signal::Signal::try_from(number).map_or_else(
+        |_| format!("SIG{number}"),
+        |signal| signal.as_str().to_owned(),
+    )
 }
 
 /// The descriptor one output stream starts with: none for an ignored stream, the process's own for
@@ -1180,7 +1304,14 @@ fn output_stdio(choice: &ChildStream, process_own: bool) -> std::process::Stdio 
 /// `exited` as unstarted, so it never fails at the call.
 fn start_child(request: SpawnRequest, own: &HandleStreams) -> Child {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-        return Child::unstarted(io::Error::other(messages::NO_RUNTIME.text().to_owned()));
+        let piped = request
+            .attached
+            .as_ref()
+            .is_some_and(SpawnOptions::pipes_stdin);
+        return Child::unstarted_with(
+            io::Error::other(messages::NO_RUNTIME.text().to_owned()),
+            piped,
+        );
     };
     let mut command = tokio::process::Command::new(&request.command);
     command
@@ -1207,11 +1338,17 @@ fn start_child(request: SpawnRequest, own: &HandleStreams) -> Child {
                 } else {
                     std::process::Stdio::piped()
                 }
-            } else if options.input.is_some() {
+            } else if options.input.is_some() || options.pipe_stdin {
                 std::process::Stdio::piped()
             } else {
                 std::process::Stdio::null()
             };
+            // A child that leads a process group starts in a session of its own, as a detached
+            // one does, with its streams still connected.
+            #[cfg(unix)]
+            if options.process_group && !options.inherit_stdin {
+                super::sys::lead_new_session(&mut command);
+            }
             command
                 .stdin(stdin)
                 .stdout(output_stdio(
@@ -1224,19 +1361,25 @@ fn start_child(request: SpawnRequest, own: &HandleStreams) -> Child {
                 ));
         }
     }
+    let piped = options.as_ref().is_some_and(|options| options.pipe_stdin);
+    let group = options
+        .as_ref()
+        .is_some_and(|options| options.process_group && !options.inherit_stdin);
     let _entered = runtime.enter();
     let mut child = match command.spawn() {
         Ok(child) => child,
-        Err(error) => return Child::unstarted(error),
+        Err(error) => return Child::unstarted_with(error, piped),
     };
     let pid = child.id();
     let ended = Arc::new(AtomicBool::new(false));
     let (settle, exit) = watch::channel(None);
     let options = options.unwrap_or_default();
+    let stdin = piped.then(|| Arc::new(PipedStdin::new(child.stdin.take())));
     let io = Arc::new(ChildIo {
         snapshot: Mutex::default(),
         abandoned: CancellationToken::new(),
         feeding: feed_input(&runtime, child.stdin.take(), &options, &own.stdin),
+        piped: stdin.clone(),
         exit: settle,
     });
     let stdout = collect_output(
@@ -1261,7 +1404,7 @@ fn start_child(request: SpawnRequest, own: &HandleStreams) -> Child {
             signal.cancelled().await;
             if !ended.load(Ordering::SeqCst) {
                 if let Some(pid) = pid {
-                    send_signal(pid, KillSignal::Signal(ProcessSignal::Term));
+                    send_signal(pid, KillSignal::Signal(ProcessSignal::Term), group);
                 }
             }
         })
@@ -1273,7 +1416,7 @@ fn start_child(request: SpawnRequest, own: &HandleStreams) -> Child {
         {
             let mut snapshot = locked(&io.snapshot);
             ending.store(true, Ordering::SeqCst);
-            snapshot.status = Some(status.map(code_of).map_err(Arc::new));
+            snapshot.status = Some(status.map(exit_of).map_err(Arc::new));
         }
         if let Some(watching) = watching {
             watching.abort();
@@ -1285,9 +1428,11 @@ fn start_child(request: SpawnRequest, own: &HandleStreams) -> Child {
     });
     Child::new(RealChild {
         pid,
+        group,
         ended,
         exit,
         io: live_io,
+        stdin,
     })
 }
 

@@ -13,6 +13,13 @@
  *   An abort of `signal` ends the child with SIGTERM, `kill` delivers a signal, and the code of a
  *   child a signal ended is 128 plus its number. A command no program answers to is `unstarted`,
  *   and `spawn` never throws. A detached child runs in a process group of its own.
+ * - ADR-0227. A child under `processGroup` leads a session and process group of its own, and `kill`
+ *   and an abort reach its grandchild, which a child without it leaves running. `exited` names the
+ *   signal that ended the child, one it sent itself included, and none for a child that exited on
+ *   its own. A piped stdin serves a per-line exchange, and its `write` and `end` resolve, never
+ *   reject, after exit, after `abandon`, on a full pipe that `abandon` releases, on a child that
+ *   never started, and on a child that exits without reading. The type rules are in
+ *   `type-consumer/spawn.ts`, and the mock's cases in the testing package's `mock-process.test.ts`.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -208,6 +215,18 @@ test("an action's invoke passes Writables to its run's handle in place of inheri
   expect(options).toMatchObject({ cwd: '/work', env: { PATH: '/bin' } });
   expect(options && 'stdout' in options && options.stdout).toBeInstanceOf(Writable);
   expect(options).not.toHaveProperty('stdin');
+});
+
+test('a piped stdin and a process group reach the handle unchanged, under argv and under app.invoke', async () => {
+  const { calls, handle } = recordingHandle();
+  const app = starting({ processGroup: true, stdin: 'pipe' });
+  await app.run({ process: handle });
+  await app.invoke([], {}, { process: handle });
+  expect(calls).toHaveLength(2);
+  for (const call of calls) {
+    expect(call.options).toMatchObject({ processGroup: true, stdin: 'pipe' });
+    expect(call.options).not.toHaveProperty('input');
+  }
 });
 
 test('a detached spawn reaches the handle with its place and nothing else', async () => {
@@ -717,3 +736,293 @@ test.skipIf(process.versions.bun !== undefined)(
     }
   },
 );
+
+/**
+ * ADR-0227's real-handle cases: a child under `processGroup` leads a session and process group of
+ * its own, every signal reaches the group, `exited` names the signal that ended the child, and a
+ * piped stdin takes writes while the child runs. Each case runs `sh` as the child, and a case that
+ * starts a grandchild ends it itself, so no process outlives the test.
+ */
+
+/** A stream that hands each line the child writes to the next reader that asks for one. */
+function lineSink(): { stream: Writable; next: () => Promise<string> } {
+  const lines: string[] = [];
+  const readers: ((line: string) => void)[] = [];
+  let rest = '';
+  const stream = new Writable({
+    write(chunk: Buffer, _encoding, done) {
+      rest += chunk.toString('utf8');
+      for (let end = rest.indexOf('\n'); end !== -1; end = rest.indexOf('\n')) {
+        const line = rest.slice(0, end);
+        rest = rest.slice(end + 1);
+        const reader = readers.shift();
+        if (reader === undefined) {
+          lines.push(line);
+        } else {
+          reader(line);
+        }
+      }
+      done();
+    },
+  });
+  const next = () => {
+    const line = lines.shift();
+    return line === undefined
+      ? new Promise<string>((resolve) => readers.push(resolve))
+      : Promise.resolve(line);
+  };
+  return { next, stream };
+}
+
+/** Whether a process still runs: `ps` finds it, and it is no zombie awaiting its reaper. */
+function running(pid: number): boolean {
+  const found = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
+  return found.status === 0 && !found.stdout.trim().startsWith('Z');
+}
+
+/** Ends a process the test started, if it still runs. */
+function endProcess(pid: number | undefined): void {
+  if (pid === undefined) {
+    return;
+  }
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch (error) {
+    if (!(error instanceof Error) || Reflect.get(error, 'code') !== 'ESRCH') {
+      throw error;
+    }
+  }
+}
+
+/** A shell that starts a grandchild with no stream of the child's, prints its id, and waits. */
+const startsGrandchild = 'sleep 30 </dev/null >/dev/null 2>&1 & echo "$!"; wait';
+
+/** Starts `sh -c` with a shell script through the real handle, as core calls it. */
+function startShell(shell: string, options: Unplaced<SpawnOptions> = {}): Child {
+  const root = sandbox();
+  return processHandle().spawn('sh', ['-c', shell], {
+    cwd: root,
+    env: childEnvironment({ HOME: root }),
+    ...options,
+  });
+}
+
+/** The session a process leads or belongs to, read where `/proc` holds it, as on Linux. */
+function sessionOf(pid: number): number | undefined {
+  try {
+    const line = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const sessionField = 3;
+    return Number(line.slice(line.lastIndexOf(')') + 2).split(' ')[sessionField]);
+  } catch {
+    return undefined;
+  }
+}
+
+test('a child under processGroup leads a session and process group of its own, and its captured output arrives', async () => {
+  const root = sandbox();
+  const child = processHandle().spawn(
+    'sh',
+    ['-c', 'echo "$$"; echo "$$" > pid; while [ ! -e continue ]; do sleep 0.05; done'],
+    { cwd: root, env: childEnvironment({ HOME: root }), processGroup: true },
+  );
+  try {
+    const pid = await waitForFixture(() => {
+      const value = readFileSync(join(root, 'pid'), 'utf8').trim();
+      expect(value).toMatch(/^\d+$/u);
+      return Number(value);
+    });
+    const group = execFileSync('ps', ['-o', 'pgid=', '-p', String(pid)], { encoding: 'utf8' });
+    expect(Number(group.trim())).toBe(pid);
+    // Where no `/proc` holds the session, as on macOS, the group stands for it.
+    expect(sessionOf(pid) ?? pid).toBe(pid);
+    writeFileSync(join(root, 'continue'), '');
+    await expect(exitOf(child)).resolves.toMatchObject({
+      code: 0,
+      signal: undefined,
+      stdout: { text: `${pid}\n` },
+    });
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
+
+test('kill on a group child ends its grandchild too, and exited names SIGTERM', async () => {
+  const lines = lineSink();
+  const child = startShell(startsGrandchild, { processGroup: true, stdout: lines.stream });
+  let grandchild: number | undefined = undefined;
+  try {
+    grandchild = Number(await lines.next());
+    expect(running(grandchild)).toBe(true);
+    child.kill('SIGTERM');
+    await expect(exitOf(child)).resolves.toMatchObject({ code: 143, signal: 'SIGTERM' });
+    const pid = grandchild;
+    await waitForFixture(() => expect(running(pid)).toBe(false));
+  } finally {
+    endProcess(grandchild);
+    child.kill('SIGKILL');
+  }
+});
+
+test("an abort of the spawn's signal on a group child ends its grandchild too", async () => {
+  const lines = lineSink();
+  const controller = new AbortController();
+  const child = startShell(startsGrandchild, {
+    processGroup: true,
+    signal: controller.signal,
+    stdout: lines.stream,
+  });
+  let grandchild: number | undefined = undefined;
+  try {
+    grandchild = Number(await lines.next());
+    controller.abort();
+    await expect(exitOf(child)).resolves.toMatchObject({ code: 143, signal: 'SIGTERM' });
+    const pid = grandchild;
+    await waitForFixture(() => expect(running(pid)).toBe(false));
+  } finally {
+    endProcess(grandchild);
+    child.kill('SIGKILL');
+  }
+});
+
+test('without processGroup, kill ends the child alone and leaves its grandchild running', async () => {
+  const lines = lineSink();
+  const child = startShell(startsGrandchild, { stdout: lines.stream });
+  let grandchild: number | undefined = undefined;
+  try {
+    grandchild = Number(await lines.next());
+    child.kill('SIGTERM');
+    await expect(exitOf(child)).resolves.toMatchObject({ code: 143, signal: 'SIGTERM' });
+    expect(running(grandchild)).toBe(true);
+  } finally {
+    endProcess(grandchild);
+    child.kill('SIGKILL');
+  }
+});
+
+test('a child SIGKILL ended answers 137 and SIGKILL, and one that exits 130 answers no signal', async () => {
+  const killed = startReal(script('setTimeout(() => undefined, 30_000);'));
+  killed.kill('SIGKILL');
+  await expect(exitOf(killed)).resolves.toMatchObject({ code: 137, signal: 'SIGKILL' });
+  const exit = await exitOf(startShell('exit 130'));
+  expect(exit.code).toBe(130);
+  expect(exit.signal).toBeUndefined();
+  expect(Object.hasOwn(exit, 'signal')).toBe(true);
+});
+
+test('a child that sends itself SIGTERM answers SIGTERM, a signal Loom did not send', async () => {
+  await expect(exitOf(startShell('kill -TERM "$$"'))).resolves.toMatchObject({
+    code: 143,
+    signal: 'SIGTERM',
+  });
+});
+
+test('a piped stdin serves a per-line exchange: each line is answered before the next is written', async () => {
+  const lines = lineSink();
+  const child = startShell('while read -r line; do echo "got $line"; done', {
+    stdin: 'pipe',
+    stdout: lines.stream,
+  });
+  try {
+    const { stdin } = child;
+    expect(stdin).toBeDefined();
+    await stdin?.write('one\n');
+    await expect(lines.next()).resolves.toBe('got one');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await stdin?.write(new TextEncoder().encode('two\n'));
+    await expect(lines.next()).resolves.toBe('got two');
+    await stdin?.end();
+    await expect(exitOf(child)).resolves.toMatchObject({ code: 0, signal: undefined });
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
+
+/** Whether a promise is still pending after the runtime has had a moment to settle it. */
+async function pendingAfter(promise: Promise<unknown>, milliseconds: number): Promise<boolean> {
+  const pending = Symbol('pending');
+  const raced = await Promise.race([
+    promise,
+    new Promise((resolve) => setTimeout(() => resolve(pending), milliseconds)),
+  ]);
+  return raced === pending;
+}
+
+test('write and end after the child exited, and write after abandon, resolve and write nothing', async () => {
+  const exited = startShell('exit 0', { stdin: 'pipe' });
+  await exitOf(exited);
+  await expect(exited.stdin?.write('late\n')).resolves.toBeUndefined();
+  await expect(exited.stdin?.end()).resolves.toBeUndefined();
+  await expect(exited.stdin?.end()).resolves.toBeUndefined();
+
+  const root = sandbox();
+  const abandoned = processHandle().spawn('sh', ['-c', 'cat > read'], {
+    cwd: root,
+    env: childEnvironment({ HOME: root }),
+    stdin: 'pipe',
+  });
+  try {
+    await abandoned.stdin?.write('before\n');
+    abandoned.abandon();
+    await expect(abandoned.stdin?.write('after\n')).resolves.toBeUndefined();
+    await expect(abandoned.stdin?.end()).resolves.toBeUndefined();
+    await waitForFixture(() => expect(readFileSync(join(root, 'read'), 'utf8')).toBe('before\n'));
+  } finally {
+    abandoned.kill('SIGKILL');
+  }
+});
+
+test('a write pending on a full pipe resolves when the caller abandons the child', async () => {
+  const child = startShell('sleep 30', { stderr: 'ignore', stdin: 'pipe', stdout: 'ignore' });
+  try {
+    const chunk = new Uint8Array(1024 * 1024);
+    let write = child.stdin?.write(chunk);
+    // A runtime that queues writes of its own accepts the first ones; the pipe fills in time.
+    for (
+      let tries = 0;
+      tries < 64 && write !== undefined && !(await pendingAfter(write, 50));
+      tries++
+    ) {
+      write = child.stdin?.write(chunk);
+    }
+    expect(write !== undefined && (await pendingAfter(write, 50))).toBe(true);
+    child.abandon();
+    await expect(write).resolves.toBeUndefined();
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
+
+test('write and end on a child that never started resolve at once', async () => {
+  const handle = processHandle();
+  const missing = handle.spawn('loom-test-no-such-program', [], {
+    cwd: process.cwd(),
+    env: { PATH: '/nonexistent' },
+    stdin: 'pipe',
+  });
+  await expect(missing.exited).resolves.toMatchObject({ kind: 'unstarted' });
+  await expect(missing.stdin?.write('lost')).resolves.toBeUndefined();
+  await expect(missing.stdin?.end()).resolves.toBeUndefined();
+
+  // The runtime refuses a command that holds a NUL byte, before or after it tries to start it.
+  const refused = handle.spawn('loom\u0000test', [], {
+    cwd: process.cwd(),
+    env: { PATH: '/nonexistent' },
+    stdin: 'pipe',
+  });
+  expect(refused.stdin).toBeDefined();
+  await expect(refused.stdin?.write('lost')).resolves.toBeUndefined();
+  await expect(refused.stdin?.end()).resolves.toBeUndefined();
+  await expect(refused.exited).resolves.toMatchObject({ kind: 'unstarted' });
+});
+
+test('a child that exits without reading its stdin: an awaited write resolves, and exited answers its code', async () => {
+  const child = startShell('exit 3', { stdin: 'pipe' });
+  await expect(child.stdin?.write('unread\n')).resolves.toBeUndefined();
+  await expect(exitOf(child)).resolves.toMatchObject({ code: 3, signal: undefined });
+  await expect(child.stdin?.write('later\n')).resolves.toBeUndefined();
+});
+
+test('a child without stdin pipe has no stdin', () => {
+  const child = startReal(script(''), { input: 'text' });
+  expect(child.stdin).toBeUndefined();
+});

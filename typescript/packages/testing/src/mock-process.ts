@@ -4,7 +4,7 @@
  * signal source is its own.
  */
 import { isAbsolute } from 'node:path';
-import { Readable, Writable } from 'node:stream';
+import { PassThrough, Readable, Writable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import { setImmediate } from 'node:timers';
 
@@ -13,6 +13,7 @@ import type {
   Child,
   ChildExit,
   ChildOutput,
+  ChildStdin,
   ExitCode,
   OutputTerminal,
   ProcessFields,
@@ -58,28 +59,60 @@ interface ProgramCall {
   readonly env: Readonly<Record<string, string | undefined>>;
   /**
    * What the spawn wrote to the child's stdin, or the mock's stdin text under `stdin: 'inherit'`,
-   * decoded as UTF-8.
+   * decoded as UTF-8; the empty string under `stdin: 'pipe'`.
    */
   readonly input: string;
+  /**
+   * The bytes the child reads: under `stdin: 'pipe'`, each chunk the run writes to `child.stdin`, as
+   * it is written, then the end when the run ends it; under `input` or `stdin: 'inherit'`, those
+   * bytes, then the end; and an ended stream when the child reads nothing. Settling the child ends it.
+   */
+  readonly stdin: Readable;
+  /**
+   * The child's stdout, which a script writes before it answers. Each write is delivered where the
+   * spawn sent the stream as it is written, a captured stream's ahead of the answer's own output,
+   * and a write after the child has settled reaches no stream.
+   */
+  readonly stdout: Writable;
+  /** The child's stderr, which a script writes before it answers, delivered as `stdout` is. */
+  readonly stderr: Writable;
   /** Whether the spawn started the child detached from the run. */
   readonly detached: boolean;
-  /** Aborts when the child is ended, by the spawn's signal or a kill of an ending signal. */
+  /**
+   * Whether the spawn named `processGroup: true`. The script stands for the whole group, so a
+   * group's kill and abort end it as they end any scripted child.
+   */
+  readonly processGroup: boolean;
+  /**
+   * Aborts when the child is ended, by the spawn's signal or a kill of an ending signal, with the
+   * signal's name, such as `'SIGTERM'`, as its `reason`.
+   */
   readonly signal: AbortSignal;
 }
 
 /**
- * What a script answers for the child it stands for.
+ * What a script answers for the child it stands for: its output, and its exit code or the signal
+ * that ended it, never both. An answer that names neither exits 0 with no signal.
  *
  * @public
  */
-interface ProgramAnswer {
-  /** 0 when omitted. */
-  readonly code?: number;
+type ProgramAnswer = {
   /** Empty when omitted. */
   readonly stdout?: string | Uint8Array;
   /** Empty when omitted. */
   readonly stderr?: string | Uint8Array;
-}
+} & (
+  | {
+      /** 0 when omitted. */
+      readonly code?: number;
+      readonly signal?: undefined;
+    }
+  | {
+      /** The signal that ended the child; the exit's code is 128 plus its number. */
+      readonly signal: 'SIGHUP' | 'SIGINT' | 'SIGKILL' | 'SIGQUIT' | 'SIGTERM';
+      readonly code?: undefined;
+    }
+);
 
 /**
  * The script of one child program; a throw stands for a program that could not start.
@@ -554,20 +587,6 @@ function bytesOf(answer: string | Uint8Array | undefined): Uint8Array {
   return typeof answer === 'string' ? new TextEncoder().encode(answer) : new Uint8Array(answer);
 }
 
-/**
- * Delivers one stream of a script's answer where the spawn sent it: held in the exit when captured,
- * written to the mock's own stream when inherited, written to a `Writable`, or dropped.
- */
-function deliver(choice: OutputChoice, bytes: Uint8Array, own: Writable): ChildOutput {
-  if (choice === 'capture') {
-    return { bytes, text: new TextDecoder().decode(bytes) };
-  }
-  if (choice !== 'ignore' && bytes.length > noBytes) {
-    (choice === 'inherit' ? own : choice).write(Buffer.from(bytes));
-  }
-  return noOutput();
-}
-
 /** The text a piped input stands for, bytes decoded as UTF-8. */
 function textOf(input: string | Uint8Array): string {
   return typeof input === 'string' ? input : new TextDecoder().decode(input);
@@ -575,7 +594,7 @@ function textOf(input: string | Uint8Array): string {
 
 /** The text a spawn's input stands for, decoded as UTF-8. */
 function inputOf(options: SpawnCall, stdin: string): string {
-  if (options.detached === true) {
+  if (options.detached === true || options.stdin === 'pipe') {
     return '';
   }
   if (options.stdin === 'inherit') {
@@ -593,10 +612,19 @@ function outputChoices(options: SpawnCall): { stdout: OutputChoice; stderr: Outp
   return { stderr: options.stderr ?? 'capture', stdout: options.stdout ?? 'capture' };
 }
 
-/** What a scripted child reads beside its call: its script, the mock's stdin text, and its streams. */
+/** Whether the spawn named a process group of its own on an attached child. */
+function leadsGroup(options: SpawnCall): boolean {
+  return options.detached !== true && options.stdin !== 'inherit' && options.processGroup === true;
+}
+
+/**
+ * What a scripted child reads beside its call: its script, the mock's stdin as text and as bytes,
+ * and the mock's output streams.
+ */
 interface Scripted {
   readonly program: Program;
-  readonly stdin: string;
+  readonly stdinText: string;
+  readonly stdinBytes: Uint8Array;
   readonly stdout: Writable;
   readonly stderr: Writable;
 }
@@ -609,8 +637,56 @@ interface SpawnRequest {
 }
 
 /**
+ * One output stream of a scripted child: each write delivered where the spawn sent the stream, a
+ * captured stream's collected for the exit, until the child settles.
+ */
+class ChildOutputStream {
+  readonly #chunks: Buffer[] = [];
+  readonly #choice: OutputChoice;
+  readonly #own: Writable;
+  readonly #open: () => boolean;
+  /** The `Writable` a script writes to before it answers. */
+  readonly writable: Writable;
+
+  constructor(choice: OutputChoice, own: Writable, open: () => boolean) {
+    this.#choice = choice;
+    this.#own = own;
+    this.#open = open;
+    this.writable = new Writable({
+      write: (chunk: Buffer, _encoding, done) => {
+        if (this.#open()) {
+          this.deliver(chunk);
+        }
+        done();
+      },
+    });
+  }
+
+  /** Delivers bytes where the spawn sent the stream: collected, written to a stream, or dropped. */
+  deliver(bytes: Uint8Array): void {
+    if (this.#choice === 'ignore' || bytes.length === noBytes) {
+      return;
+    }
+    if (this.#choice === 'capture') {
+      this.#chunks.push(Buffer.from(bytes));
+      return;
+    }
+    (this.#choice === 'inherit' ? this.#own : this.#choice).write(Buffer.from(bytes));
+  }
+
+  /** What the stream collected so far, for a captured stream, and nothing for any other. */
+  collected(): ChildOutput {
+    if (this.#choice !== 'capture') {
+      return noOutput();
+    }
+    const bytes = new Uint8Array(Buffer.concat(this.#chunks));
+    return { bytes, text: new TextDecoder().decode(bytes) };
+  }
+}
+
+/**
  * One scripted child's answer. Abandoning settles the answer while the script can still run
- * and receive an ending signal.
+ * and receive an ending signal. Settling ends the call's stdin and closes its output streams.
  */
 class ChildEnd {
   readonly exited: Promise<ChildExit>;
@@ -618,16 +694,28 @@ class ChildEnd {
   #settled = false;
   #answered = false;
   #resolve: (exit: ChildExit) => void = () => undefined;
+  readonly #stdin = new PassThrough();
+  #stdinEnded = false;
+  readonly stdout: ChildOutputStream;
+  readonly stderr: ChildOutputStream;
 
-  constructor() {
+  constructor(choices: { stdout: OutputChoice; stderr: OutputChoice }, scripted: Scripted) {
     this.exited = new Promise<ChildExit>((resolve) => {
       this.#resolve = resolve;
     });
+    const open = () => !this.#settled;
+    this.stdout = new ChildOutputStream(choices.stdout, scripted.stdout, open);
+    this.stderr = new ChildOutputStream(choices.stderr, scripted.stderr, open);
   }
 
   /** The signal a script's call receives, which aborts when the child is ended. */
   get signal(): AbortSignal {
     return this.#ending.signal;
+  }
+
+  /** The stream the script reads as the child's stdin. */
+  get stdin(): Readable {
+    return this.#stdin;
   }
 
   get settled(): boolean {
@@ -638,15 +726,35 @@ class ChildEnd {
     this.#answered = true;
   }
 
+  /** Pushes bytes into the call's stdin, unless the child has settled or its stdin has ended. */
+  feed(bytes: Uint8Array): void {
+    if (!this.#settled && !this.#stdinEnded && bytes.length > noBytes) {
+      this.#stdin.write(Buffer.from(bytes));
+    }
+  }
+
+  /** Ends the call's stdin, once. */
+  endStdin(): void {
+    if (!this.#stdinEnded) {
+      this.#stdinEnded = true;
+      this.#stdin.end();
+    }
+  }
+
   abandon(): void {
     if (!this.#settled && !this.#answered) {
-      this.settle({ kind: 'abandoned', stderr: noOutput(), stdout: noOutput() });
+      this.settle({
+        kind: 'abandoned',
+        stderr: this.stderr.collected(),
+        stdout: this.stdout.collected(),
+      });
     }
   }
 
   settle(exit: ChildExit): void {
     if (!this.#settled) {
       this.#settled = true;
+      this.endStdin();
       this.#resolve(exit);
     }
   }
@@ -657,13 +765,64 @@ class ChildEnd {
     if (this.#answered || code === undefined) {
       return;
     }
-    this.settle({ code, kind: 'exited', stderr: noOutput(), stdout: noOutput() });
-    this.#ending.abort();
+    this.settle({
+      code,
+      kind: 'exited',
+      signal,
+      stderr: this.stderr.collected(),
+      stdout: this.stdout.collected(),
+    });
+    this.#ending.abort(signal);
   }
 }
 
+/**
+ * The scripted child's stdin under `stdin: 'pipe'`: a write pushes its chunk into the call's stdin
+ * and resolves, and `end()` ends that stream and resolves. After settlement or `end()` each call
+ * does nothing and resolves.
+ */
+function scriptedStdin(end: ChildEnd): ChildStdin {
+  return {
+    end() {
+      end.endStdin();
+      return Promise.resolve();
+    },
+    write(chunk) {
+      end.feed(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk);
+      return Promise.resolve();
+    },
+  };
+}
+
+/** The bytes a scripted child reads before its stdin ends, or none for a piped or empty stdin. */
+function stdinBytesOf(options: SpawnCall, scripted: Scripted): Uint8Array | undefined {
+  if (options.detached === true) {
+    return undefined;
+  }
+  if (options.stdin === 'inherit') {
+    return scripted.stdinBytes;
+  }
+  return options.input === undefined ? undefined : bytesOf(options.input);
+}
+
+/**
+ * Fills the call's stdin with the bytes the child reads and ends it, unless the spawn named a piped
+ * stdin, which the caller writes and ends; answers whether it did.
+ */
+function openStdin(end: ChildEnd, options: SpawnCall, scripted: Scripted): boolean {
+  if (options.detached !== true && options.stdin === 'pipe') {
+    return true;
+  }
+  const bytes = stdinBytesOf(options, scripted);
+  if (bytes !== undefined) {
+    end.feed(bytes);
+  }
+  end.endStdin();
+  return false;
+}
+
 /** The call a script receives for one spawn. */
-function callOf(request: SpawnRequest, stdin: string, signal: AbortSignal): ProgramCall {
+function callOf(request: SpawnRequest, scripted: Scripted, end: ChildEnd): ProgramCall {
   const { args, command, options } = request;
   return {
     args: [...args],
@@ -671,8 +830,12 @@ function callOf(request: SpawnRequest, stdin: string, signal: AbortSignal): Prog
     cwd: options.cwd,
     detached: options.detached === true,
     env: options.env,
-    input: inputOf(options, stdin),
-    signal,
+    input: inputOf(options, scripted.stdinText),
+    processGroup: leadsGroup(options),
+    signal: end.signal,
+    stderr: end.stderr.writable,
+    stdin: end.stdin,
+    stdout: end.stdout.writable,
   };
 }
 
@@ -685,14 +848,20 @@ async function answerOf(program: Program, call: ProgramCall): Promise<ProgramAns
   }
 }
 
-/** The exit a script's answer stands for, each stream delivered where the spawn sent it. */
-function exitFrom(answer: ProgramAnswer, options: SpawnCall, scripted: Scripted): ChildExit {
-  const choices = outputChoices(options);
+/**
+ * The exit a script's answer stands for: its code, or 128 plus the number of the signal it names,
+ * and each stream's answer delivered after what the script wrote before it answered.
+ */
+function exitFrom(answer: ProgramAnswer, end: ChildEnd): ChildExit {
+  end.stdout.deliver(bytesOf(answer.stdout));
+  end.stderr.deliver(bytesOf(answer.stderr));
+  const { signal } = answer;
   return {
-    code: answer.code ?? succeeded,
+    code: signal === undefined ? (answer.code ?? succeeded) : (endedCodes[signal] ?? succeeded),
     kind: 'exited',
-    stderr: deliver(choices.stderr, bytesOf(answer.stderr), scripted.stderr),
-    stdout: deliver(choices.stdout, bytesOf(answer.stdout), scripted.stdout),
+    signal,
+    stderr: end.stderr.collected(),
+    stdout: end.stdout.collected(),
   };
 }
 
@@ -703,25 +872,26 @@ async function runScript(request: SpawnRequest, scripted: Scripted, end: ChildEn
   if (options.detached !== true && options.signal?.aborted === true) {
     end.end('SIGTERM');
   }
-  const answer = await answerOf(scripted.program, callOf(request, scripted.stdin, end.signal));
+  const answer = await answerOf(scripted.program, callOf(request, scripted, end));
   end.answered();
   if (!end.settled) {
     end.settle(
-      answer instanceof Error
-        ? { error: answer, kind: 'unstarted' }
-        : exitFrom(answer, options, scripted),
+      answer instanceof Error ? { error: answer, kind: 'unstarted' } : exitFrom(answer, end),
     );
   }
 }
 
 /**
  * The child a script stands for. Its script runs after `spawn` returns. An abort of the spawn's
- * signal or a kill of an ending signal ends it at once with 128 plus the signal's number and no
- * output, whatever the script answers later; a script that throws is a child that never started.
+ * signal or a kill of an ending signal ends it at once with 128 plus the signal's number, the
+ * signal's name, and the output its captured streams collected, whatever the script answers later;
+ * a script that throws is a child that never started. Under `stdin: 'pipe'` it has a stdin whose
+ * writes reach the call's `stdin`.
  */
 function scriptedChild(request: SpawnRequest, scripted: Scripted): Child {
-  const end = new ChildEnd();
   const { options } = request;
+  const end = new ChildEnd(outputChoices(options), scripted);
+  const piped = openStdin(end, options, scripted);
   const signal = options.detached === true ? undefined : options.signal;
   const abort = () => end.end('SIGTERM');
   signal?.addEventListener('abort', abort, { once: true });
@@ -730,6 +900,7 @@ function scriptedChild(request: SpawnRequest, scripted: Scripted): Child {
     abandon: () => end.abandon(),
     exited: end.exited,
     kill: (sent = 'SIGTERM') => end.end(sent),
+    ...(piped ? { stdin: scriptedStdin(end) } : {}),
   };
 }
 
@@ -839,7 +1010,7 @@ function mockProcess(fields: MockFields = {}): MockProcess {
       const { stderr, stdout } = streams;
       return scriptedChild(
         { args, command, options },
-        { program, stderr, stdin: stdinText, stdout },
+        { program, stderr, stdinBytes: bytesOf(fields.stdin), stdinText, stdout },
       );
     },
     stderr: streams.stderr,

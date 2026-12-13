@@ -229,7 +229,10 @@ pub enum ChildStream {
     Stream(Arc<dyn OutputStream>),
 }
 
-/// How to start a child program that stays attached to the run.
+/// How to start a child program that stays attached to the run. Its stdin takes at most one
+/// choice, [`SpawnOptions::input`], [`SpawnOptions::pipe_stdin`], or [`SpawnOptions::inherit_stdin`],
+/// the last call winning, and [`SpawnOptions::process_group`] and an inherited stdin replace each
+/// other the same way.
 #[derive(Clone)]
 #[must_use]
 pub struct SpawnOptions {
@@ -240,6 +243,8 @@ pub struct SpawnOptions {
     pub(crate) signal: Option<CancellationToken>,
     pub(crate) input: Option<Vec<u8>>,
     pub(crate) inherit_stdin: bool,
+    pub(crate) pipe_stdin: bool,
+    pub(crate) process_group: bool,
 }
 
 impl SpawnOptions {
@@ -253,6 +258,8 @@ impl SpawnOptions {
             signal: None,
             input: None,
             inherit_stdin: false,
+            pipe_stdin: false,
+            process_group: false,
         }
     }
 
@@ -288,7 +295,8 @@ impl SpawnOptions {
         }
     }
 
-    /// Ends the child with `SIGTERM` when `signal` is cancelled, at once when it already is.
+    /// Ends the child with `SIGTERM` when `signal` is cancelled, at once when it already is; under
+    /// [`SpawnOptions::process_group`] it ends the child's whole group.
     pub fn signal(self, signal: CancellationToken) -> Self {
         Self {
             signal: Some(signal),
@@ -296,20 +304,67 @@ impl SpawnOptions {
         }
     }
 
-    /// Writes `input` to the child's stdin and closes it. Replaces [`SpawnOptions::inherit_stdin`].
+    /// Writes `input` to the child's stdin and closes it. Replaces [`SpawnOptions::inherit_stdin`]
+    /// and [`SpawnOptions::pipe_stdin`].
     pub fn input(self, input: impl Into<Vec<u8>>) -> Self {
         Self {
             input: Some(input.into()),
             inherit_stdin: false,
+            pipe_stdin: false,
             ..self
         }
     }
 
-    /// Shares the run's stdin with the child. Replaces [`SpawnOptions::input`].
+    /// Shares the run's stdin with the child. Replaces [`SpawnOptions::input`] and
+    /// [`SpawnOptions::pipe_stdin`], and [`SpawnOptions::process_group`], because a child in a
+    /// session of its own would read the terminal while no terminal key reaches it.
     pub fn inherit_stdin(self) -> Self {
         Self {
             input: None,
             inherit_stdin: true,
+            pipe_stdin: false,
+            process_group: false,
+            ..self
+        }
+    }
+
+    /// Gives the child a pipe for stdin, which the caller writes through [`Child::stdin`] while the
+    /// child runs and then ends. Replaces [`SpawnOptions::input`] and
+    /// [`SpawnOptions::inherit_stdin`].
+    ///
+    /// ```
+    /// use loomcli_core::SpawnOptions;
+    ///
+    /// let options = SpawnOptions::new().input("ignored").pipe_stdin();
+    /// assert!(options.pipes_stdin());
+    /// assert_eq!(options.stdin_input(), None);
+    /// ```
+    pub fn pipe_stdin(self) -> Self {
+        Self {
+            input: None,
+            inherit_stdin: false,
+            pipe_stdin: true,
+            ..self
+        }
+    }
+
+    /// Starts the child in a session and process group of its own, as `setsid` makes it, with no
+    /// controlling terminal and its streams still connected. [`Child::kill`] and a cancellation of
+    /// [`SpawnOptions::signal`] then signal the whole group, until the runtime reports the child's
+    /// own exit, and no terminal key reaches it: pass the run's signal so a Ctrl-C still ends it.
+    /// Replaces [`SpawnOptions::inherit_stdin`].
+    ///
+    /// ```
+    /// use loomcli_core::SpawnOptions;
+    ///
+    /// let options = SpawnOptions::new().inherit_stdin().process_group();
+    /// assert!(options.leads_process_group());
+    /// assert!(!options.inherits_stdin());
+    /// ```
+    pub fn process_group(self) -> Self {
+        Self {
+            inherit_stdin: false,
+            process_group: true,
             ..self
         }
     }
@@ -350,6 +405,18 @@ impl SpawnOptions {
     #[must_use]
     pub fn inherits_stdin(&self) -> bool {
         self.inherit_stdin
+    }
+
+    /// Whether the child reads a pipe the caller writes through [`Child::stdin`].
+    #[must_use]
+    pub fn pipes_stdin(&self) -> bool {
+        self.pipe_stdin
+    }
+
+    /// Whether the child leads a session and process group of its own.
+    #[must_use]
+    pub fn leads_process_group(&self) -> bool {
+        self.process_group
     }
 }
 
@@ -472,10 +539,16 @@ impl ChildOutput {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum ChildExit {
-    /// It started and exited with a status.
+    /// It started and exited with a status, or a signal ended it.
     Exited {
-        /// The exit status.
+        /// The exit status, or 128 plus the number of the signal that ended the child, as a shell
+        /// reports it.
         code: i32,
+        /// The name of the signal that ended the child, such as `"SIGTERM"`, or `None` for a child
+        /// that exited on its own. It names any signal, one the run sent or not, so a child that
+        /// `SIGTERM` ended answers code 143 and `Some("SIGTERM")`, and one that exited with status
+        /// 143 answers code 143 and `None`.
+        signal: Option<String>,
         /// Its stdout, when captured.
         stdout: ChildOutput,
         /// Its stderr, when captured.
@@ -506,7 +579,8 @@ pub enum KillSignal {
 
 /// A child program as a process handle runs it: the real handle's wraps a `tokio::process::Child`,
 /// and a mock's runs a script. A handle implements it and returns it from
-/// [`ProcessHandle::spawn`] inside a [`Child`].
+/// [`ProcessHandle::spawn`] inside a [`Child`]. The piped-stdin methods have defaults, so a
+/// hand-built child has no stdin.
 pub trait ChildProcess: Send + Sync + 'static {
     /// Resolves when the child and its streams finish, the start fails, or the caller abandons it.
     /// Every current and later waiter receives the same answer. The first settlement wins.
@@ -518,25 +592,104 @@ pub trait ChildProcess: Send + Sync + 'static {
     /// Releases the child's streams and settles every waiter without waiting for the child.
     /// Preserves a settled answer or a reported status and sends no signal.
     fn abandon(&self);
+
+    /// Whether the child has a piped stdin, which [`Child::stdin`] then answers: `true` exactly
+    /// when the spawn named [`SpawnOptions::pipe_stdin`] on an attached child. `false` by default.
+    fn has_stdin(&self) -> bool {
+        false
+    }
+
+    /// Writes one chunk to the child's piped stdin, resolving once the chunk is accepted for the
+    /// pipe, or at once when the pipe is closed. It never fails. Does nothing by default.
+    fn write_stdin(&self, chunk: Vec<u8>) -> BoxFuture<'_, ()> {
+        let _ = chunk;
+        Box::pin(std::future::ready(()))
+    }
+
+    /// Ends the child's piped stdin, resolving once it is flushed and closed. It never fails.
+    /// Does nothing by default.
+    fn end_stdin(&self) -> BoxFuture<'_, ()> {
+        Box::pin(std::future::ready(()))
+    }
+}
+
+/// The stdin of a child started with [`SpawnOptions::pipe_stdin`], which the caller writes while
+/// the child runs. Neither method fails, and neither sends a signal.
+///
+/// - [`ChildStdin::write`] resolves once the chunk is accepted for the pipe, so a caller that
+///   awaits each write never queues more than one chunk, and chunks reach the child in call order.
+///   A write after the child has exited, after [`Child::abandon`], or after [`ChildStdin::end`]
+///   does nothing, and a chunk the pipe refuses because the child closed its stdin is dropped.
+/// - [`ChildStdin::end`] resolves once every accepted chunk is flushed and the pipe is closed, so
+///   the child reads the end of its stdin; at once on a child that has exited or been abandoned.
+/// - A call still pending when the child exits, fails to start, or is abandoned resolves then.
+///
+/// ```no_run
+/// # async fn sort(host: &loomcli_core::Host) {
+/// use loomcli_core::{ChildExit, SpawnOptions};
+///
+/// let child = host.spawn("sort", Vec::<String>::new(), SpawnOptions::new().pipe_stdin());
+/// if let Some(stdin) = child.stdin() {
+///     stdin.write("pear\napple\n").await;
+///     stdin.end().await;
+/// }
+/// if let ChildExit::Exited { stdout, .. } = child.exited().await {
+///     print!("{}", stdout.text);
+/// }
+/// # }
+/// ```
+pub struct ChildStdin {
+    process: Arc<dyn ChildProcess>,
+}
+
+impl ChildStdin {
+    /// Writes `chunk`, text or bytes, to the child's stdin; see [`ChildStdin`] for when it resolves.
+    pub async fn write(&self, chunk: impl AsRef<[u8]>) {
+        self.process.write_stdin(chunk.as_ref().to_vec()).await;
+    }
+
+    /// Ends the child's stdin; see [`ChildStdin`] for when it resolves.
+    pub async fn end(&self) {
+        self.process.end_stdin().await;
+    }
 }
 
 /// A child program a run started.
 pub struct Child {
-    pub(crate) process: Box<dyn ChildProcess>,
+    pub(crate) process: Arc<dyn ChildProcess>,
+    stdin: Option<ChildStdin>,
 }
 
 impl Child {
     /// A child backed by a handle's own [`ChildProcess`].
     pub fn new(process: impl ChildProcess) -> Self {
-        Self {
-            process: Box::new(process),
-        }
+        let process: Arc<dyn ChildProcess> = Arc::new(process);
+        let stdin = process.has_stdin().then(|| ChildStdin {
+            process: Arc::clone(&process),
+        });
+        Self { process, stdin }
     }
 
     /// A child that never started, for `error`: `exited` answers [`ChildExit::Unstarted`] at once.
     #[must_use]
     pub fn unstarted(error: io::Error) -> Self {
-        Self::new(Unstarted(Arc::new(error)))
+        Self::unstarted_with(error, false)
+    }
+
+    /// A child that never started, with a piped stdin that writes nothing when `piped` is set, so a
+    /// spawn that named [`SpawnOptions::pipe_stdin`] has a stdin whether or not the child started.
+    pub(crate) fn unstarted_with(error: io::Error, piped: bool) -> Self {
+        Self::new(Unstarted {
+            error: Arc::new(error),
+            piped,
+        })
+    }
+
+    /// The child's piped stdin: `Some` exactly when an attached spawn named
+    /// [`SpawnOptions::pipe_stdin`], a child that never started included.
+    #[must_use]
+    pub fn stdin(&self) -> Option<&ChildStdin> {
+        self.stdin.as_ref()
     }
 
     /// Waits for the child and its streams to finish, or returns the previously settled answer.
@@ -546,7 +699,8 @@ impl Child {
     }
 
     /// Sends `signal` to the child, such as one the run forwards, or [`KillSignal::Kill`], which no
-    /// child can handle. It does nothing once the child has exited.
+    /// child can handle, and to its whole group under [`SpawnOptions::process_group`]. It does
+    /// nothing once the runtime has reported the child's exit.
     pub fn kill(&self, signal: KillSignal) {
         self.process.kill(signal);
     }
@@ -560,18 +714,25 @@ impl Child {
     }
 }
 
-/// The child process of a child that never started.
-struct Unstarted(Arc<io::Error>);
+/// The child process of a child that never started, whose piped stdin, if any, writes nothing.
+struct Unstarted {
+    error: Arc<io::Error>,
+    piped: bool,
+}
 
 impl ChildProcess for Unstarted {
     fn exited(&self) -> BoxFuture<'_, ChildExit> {
-        let error = Arc::clone(&self.0);
+        let error = Arc::clone(&self.error);
         Box::pin(async move { ChildExit::Unstarted { error } })
     }
 
     fn kill(&self, _signal: KillSignal) {}
 
     fn abandon(&self) {}
+
+    fn has_stdin(&self) -> bool {
+        self.piped
+    }
 }
 
 impl ProcessSignal {
@@ -1088,7 +1249,9 @@ impl Host {
     /// and with its `env` unless the options name others; a relative `cwd` resolves against the
     /// run's. An inherited stream reaches the handle as inherited only when the run's stream is the
     /// handle's own, so under `invoke` the child writes to the capture sink, and a child that would
-    /// inherit a stdin the run does not share reads an ended one. It returns the child at once.
+    /// inherit a stdin the run does not share reads an ended one. A piped stdin and a process group
+    /// reach the handle unchanged, because they involve none of the run's streams. It returns the
+    /// child at once.
     pub fn spawn(
         &self,
         command: &str,
@@ -1096,7 +1259,7 @@ impl Host {
         options: SpawnOptions,
     ) -> Child {
         let Some(cwd) = self.child_directory(options.cwd.as_deref()) else {
-            return Child::unstarted(unreadable_directory());
+            return Child::unstarted_with(unreadable_directory(), options.pipe_stdin);
         };
         let env = options.env.clone().unwrap_or_else(|| self.env.clone());
         let stdout = self.mapped(

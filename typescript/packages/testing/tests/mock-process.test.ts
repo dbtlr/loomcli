@@ -426,6 +426,7 @@ describe('child programs', () => {
       await expect(child.exited).resolves.toEqual({
         code,
         kind: 'exited',
+        signal,
         stderr: { bytes: new Uint8Array(), text: '' },
         stdout: { bytes: new Uint8Array(), text: '' },
       });
@@ -473,6 +474,262 @@ describe('child programs', () => {
     await expect(child.exited).resolves.toMatchObject({ code: 0, stdout: { text: '' } });
     expect(calls[0]).toMatchObject({ args: ['refresh'], cwd: '/cache', detached: true, input: '' });
     expect(mock.transcript).toEqual([]);
+  });
+});
+
+/** A stream that keeps each line written to it and hands it to the next reader that asks. */
+function lineSink(): { stream: Writable; next: () => Promise<string> } {
+  const lines: string[] = [];
+  const readers: ((line: string) => void)[] = [];
+  let rest = '';
+  const stream = new Writable({
+    write(chunk: Buffer, _encoding, done) {
+      rest += chunk.toString('utf8');
+      for (let end = rest.indexOf('\n'); end !== -1; end = rest.indexOf('\n')) {
+        const line = rest.slice(0, end);
+        rest = rest.slice(end + 1);
+        const reader = readers.shift();
+        if (reader === undefined) {
+          lines.push(line);
+        } else {
+          reader(line);
+        }
+      }
+      done();
+    },
+  });
+  const next = () => {
+    const line = lines.shift();
+    return line === undefined
+      ? new Promise<string>((resolve) => readers.push(resolve))
+      : Promise.resolve(line);
+  };
+  return { next, stream };
+}
+
+/** A script that answers each line of its stdin with one line, then exits 0 at its end. */
+async function answering(call: ProgramCall): Promise<ProgramAnswer> {
+  let rest = '';
+  for await (const chunk of call.stdin) {
+    rest += String(chunk);
+    for (let end = rest.indexOf('\n'); end !== -1; end = rest.indexOf('\n')) {
+      call.stdout.write(`got ${rest.slice(0, end)}\n`);
+      rest = rest.slice(end + 1);
+    }
+  }
+  return { code: 0 };
+}
+
+describe('process groups, ending signals, and streamed stdin and output', () => {
+  it('the call reads processGroup true only for a spawn that named processGroup: true', async () => {
+    const calls: ProgramCall[] = [];
+    const mock = mockProcess({
+      programs: {
+        git: (call) => {
+          calls.push(call);
+          return {};
+        },
+      },
+    });
+    const place = { cwd: '/', env: {} };
+    await mock.spawn('git', [], { ...place, processGroup: true }).exited;
+    await mock.spawn('git', [], { ...place, processGroup: true, stdin: 'pipe' }).exited;
+    await mock.spawn('git', [], { ...place, processGroup: false }).exited;
+    await mock.spawn('git', [], place).exited;
+    await mock.spawn('git', [], { ...place, detached: true }).exited;
+    expect(calls.map((call) => call.processGroup)).toEqual([true, true, false, false, false]);
+  });
+
+  it('a script that reads stdin a line at a time serves a per-line exchange with no real program', async () => {
+    const lines = lineSink();
+    const mock = mockProcess({ programs: { bc: answering } });
+    const child = mock.spawn('bc', [], { cwd: '/', env: {}, stdin: 'pipe', stdout: lines.stream });
+    await child.stdin?.write('one\n');
+    await expect(lines.next()).resolves.toBe('got one');
+    await child.stdin?.write(new TextEncoder().encode('two\n'));
+    await expect(lines.next()).resolves.toBe('got two');
+    await child.stdin?.end();
+    await expect(child.exited).resolves.toMatchObject({
+      code: 0,
+      kind: 'exited',
+      signal: undefined,
+    });
+  });
+
+  it("the call's input is empty under stdin: 'pipe', and its stdin carries input or the mock's stdin bytes", async () => {
+    const seen: { input: string; read: string }[] = [];
+    const mock = mockProcess({
+      programs: {
+        cat: async (call) => {
+          seen.push({ input: call.input, read: await drained(call.stdin) });
+          return {};
+        },
+      },
+      stdin: 'piped',
+    });
+    const place = { cwd: '/', env: {} };
+    const piped = mock.spawn('cat', [], { ...place, stdin: 'pipe' });
+    await piped.stdin?.write('streamed');
+    await piped.stdin?.end();
+    await piped.exited;
+    await mock.spawn('cat', [], { ...place, input: 'given' }).exited;
+    await mock.spawn('cat', [], { ...place, stdin: 'inherit' }).exited;
+    await mock.spawn('cat', [], place).exited;
+    await mock.spawn('cat', [], { ...place, detached: true }).exited;
+    expect(seen).toEqual([
+      { input: '', read: 'streamed' },
+      { input: 'given', read: 'given' },
+      { input: 'piped', read: 'piped' },
+      { input: '', read: '' },
+      { input: '', read: '' },
+    ]);
+  });
+
+  it("child.stdin is present only under stdin: 'pipe', and write and end after settlement resolve", async () => {
+    const mock = mockProcess({ programs: { git: () => ({}) } });
+    const place = { cwd: '/', env: {} };
+    expect(mock.spawn('git', [], place).stdin).toBeUndefined();
+    expect(mock.spawn('git', [], { ...place, input: 'x' }).stdin).toBeUndefined();
+    const child = mock.spawn('git', [], { ...place, stdin: 'pipe' });
+    await child.exited;
+    await expect(child.stdin?.write('late')).resolves.toBeUndefined();
+    await expect(child.stdin?.end()).resolves.toBeUndefined();
+  });
+
+  it("kill('SIGKILL') settles 137 and SIGKILL and aborts the call's signal with SIGKILL", async () => {
+    const started = Promise.withResolvers<ProgramCall>();
+    const mock = mockProcess({
+      programs: {
+        sleep: (call) => {
+          started.resolve(call);
+          return new Promise(() => undefined);
+        },
+      },
+    });
+    const child = mock.spawn('sleep', [], { cwd: '/', env: {}, processGroup: true });
+    const call = await started.promise;
+    child.kill('SIGKILL');
+    await expect(child.exited).resolves.toMatchObject({
+      code: 137,
+      kind: 'exited',
+      signal: 'SIGKILL',
+    });
+    expect(call.signal.reason).toBe('SIGKILL');
+  });
+
+  it("an abort of the spawn's signal aborts the call's signal with SIGTERM", async () => {
+    const started = Promise.withResolvers<ProgramCall>();
+    const controller = new AbortController();
+    const mock = mockProcess({
+      programs: {
+        sleep: (call) => {
+          started.resolve(call);
+          return new Promise(() => undefined);
+        },
+      },
+    });
+    const child = mock.spawn('sleep', [], { cwd: '/', env: {}, signal: controller.signal });
+    const call = await started.promise;
+    controller.abort();
+    await expect(child.exited).resolves.toMatchObject({ code: 143, signal: 'SIGTERM' });
+    expect(call.signal.reason).toBe('SIGTERM');
+  });
+
+  it('an answer that names a signal settles 128 plus its number, and one with a code names none', async () => {
+    const mock = mockProcess({
+      programs: { ended: () => ({ signal: 'SIGTERM' }), exited: () => ({ code: 143 }) },
+    });
+    const place = { cwd: '/', env: {} };
+    await expect(mock.spawn('ended', [], place).exited).resolves.toMatchObject({
+      code: 143,
+      kind: 'exited',
+      signal: 'SIGTERM',
+    });
+    const exit = await mock.spawn('exited', [], place).exited;
+    expect(exit).toMatchObject({ code: 143, kind: 'exited' });
+    expect(exit.kind === 'exited' && exit.signal).toBeUndefined();
+  });
+
+  it("bytes written to call.stdout before the answer come ahead of the answer's own stdout", async () => {
+    const mock = mockProcess({
+      programs: {
+        git: (call) => {
+          call.stdout.write('streamed ');
+          call.stderr.write(new TextEncoder().encode('warned '));
+          return { stderr: 'more', stdout: 'answered' };
+        },
+      },
+    });
+    const exit = await mock.spawn('git', [], { cwd: '/', env: {} }).exited;
+    expect(exit).toMatchObject({
+      stderr: { text: 'warned more' },
+      stdout: { text: 'streamed answered' },
+    });
+  });
+
+  it('a write before an ending kill or abandon is in the settled exit, and a later write reaches no stream', async () => {
+    for (const ending of ['kill', 'abandon'] as const) {
+      const started = Promise.withResolvers<ProgramCall>();
+      const received: string[] = [];
+      const writable = new Writable({
+        write(chunk, _encoding, done) {
+          received.push(String(chunk));
+          done();
+        },
+      });
+      const mock = mockProcess({
+        programs: {
+          git: (call) => {
+            call.stdout.write('before');
+            call.stderr.write('before');
+            started.resolve(call);
+            return new Promise(() => undefined);
+          },
+        },
+      });
+      const child = mock.spawn('git', [], { cwd: '/', env: {}, stderr: writable });
+      const call = await started.promise;
+      if (ending === 'kill') {
+        child.kill('SIGTERM');
+      } else {
+        child.abandon();
+      }
+      call.stdout.write('after');
+      call.stderr.write('after');
+      await expect(child.exited).resolves.toMatchObject({ stdout: { text: 'before' } });
+      expect(received).toEqual(['before']);
+      expect(call.stdin.readableEnded || (await drained(call.stdin)) === '').toBe(true);
+    }
+  });
+
+  it('writes to an inherited stream reach the mock at once, and a detached child writes nowhere', async () => {
+    const started = Promise.withResolvers<ProgramCall>();
+    const answer = Promise.withResolvers<ProgramAnswer>();
+    const mock = mockProcess({
+      programs: {
+        git: (call) => {
+          call.stdout.write('live');
+          started.resolve(call);
+          return answer.promise;
+        },
+      },
+    });
+    const child = mock.spawn('git', [], { cwd: '/', env: {}, stdout: 'inherit' });
+    await started.promise;
+    expect(mock.stdout.text).toBe('live');
+    answer.resolve({ stdout: ' done' });
+    await child.exited;
+    expect(mock.stdout.text).toBe('live done');
+    const detached = mockProcess({
+      programs: {
+        notes: (call) => {
+          call.stdout.write('lost');
+          return {};
+        },
+      },
+    });
+    await detached.spawn('notes', [], { cwd: '/', detached: true, env: {} }).exited;
+    expect(detached.transcript).toEqual([]);
   });
 });
 
