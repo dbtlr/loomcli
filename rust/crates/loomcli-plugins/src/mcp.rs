@@ -193,8 +193,8 @@ mod plugin {
     /// `@loomcli/plugins/mcp`. Its settings, set on the [`Mcp`] it returns, shape the HTTP server
     /// alone.
     ///
-    /// A root that declares arguments cannot hold children, so such an application cannot install
-    /// the plugin.
+    /// A root with an action may declare arguments beside the plugin's Commands: an exact Command
+    /// name routes to the plugin's Command, and the root handles other plain words itself.
     pub fn mcp() -> Mcp {
         Mcp {
             settings: McpSettings::default(),

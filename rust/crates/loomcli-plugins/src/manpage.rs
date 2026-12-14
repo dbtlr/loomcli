@@ -14,9 +14,10 @@
 //! the help plugin nor the configuration plugin need be installed: a page reads the values a node
 //! carries and is shorter without them.
 //!
-//! Install it once. A root that declares arguments cannot hold children, so such an application
-//! cannot install the plugin. Pass [`refresh_manpages`] to the self-update plugin so a replaced
-//! binary rewrites the installed pages.
+//! Install it once. A root with an action may declare arguments beside the plugin's Commands: an
+//! exact Command name routes to the plugin's Command, and the root handles other plain words
+//! itself. Pass [`refresh_manpages`] to the self-update plugin so a replaced binary rewrites the
+//! installed pages.
 //!
 //! ```
 //! use loomcli_core::Application;

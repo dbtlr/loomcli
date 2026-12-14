@@ -23,7 +23,7 @@ pub(crate) const NO_SKILLS: &str =
 pub(crate) fn skill_diff(path: &str) -> String {
     let path = escape_control_characters(path);
     format!(
-        "Committed skill differs at \"{path}\". Copy the files from a fresh skills install into this directory and commit the updated copy."
+        "Committed skill differs at \"{path}\". Run loom skills export for this directory and commit the updated copy."
     )
 }
 

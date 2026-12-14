@@ -21,8 +21,9 @@
 //! `run` words route to a Command that has an action; words that do not fail the build with
 //! `@loomcli/plugins/service/run-unrouted`.
 //!
-//! Install it once. A root that declares arguments cannot hold children, so such an application
-//! cannot install the plugin.
+//! Install it once. A root with an action may declare arguments beside the plugin's Commands: an
+//! exact Command name routes to the plugin's Command, and the root handles other plain words
+//! itself.
 //!
 //! ```
 //! use loomcli_core::{Application, Command, Context};

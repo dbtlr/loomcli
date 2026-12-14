@@ -69,8 +69,8 @@
 //! self_update().after_replace(|context| async move { refresh_skills(context.refresh()).await })
 //! ```
 //!
-//! A root that declares arguments cannot hold children, so such an application cannot install the
-//! plugin.
+//! A root with an action may declare arguments beside the plugin's Commands: an exact Command name
+//! routes to the plugin's Command, and the root handles other plain words itself.
 
 #[cfg(feature = "self-update-attestation")]
 pub(crate) mod attestation;

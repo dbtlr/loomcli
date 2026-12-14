@@ -57,7 +57,10 @@ A finding is a defect only when it passes both tests, which apply principles 1 a
    plugins, validators, or toolchain, or a file one of them writes) or from operator input that
    reaches core through one of them. A value the author's own code creates belongs to the author.
    When the author's code is wrong, the run fails through the ordinary failure path, and a finding
-   that asks Loom for a guard, a limit, a timer, or a special rule fails this test.
+   that asks Loom for a guard, a limit, a timer, or a special rule fails this test. A file in the
+   operator's working directory, such as `.env` or a project configuration file, is the operator's
+   own input, so a finding that assumes a hostile project file also fails this test. A value Loom
+   reads from such a file but honors only in part is still Loom's.
 2. **It plausibly happens.** The input fits how a command-line application is used. A construction
    built only to break the code, such as a default of a million shared paths, is a probe result.
 
