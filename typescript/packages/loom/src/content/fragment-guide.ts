@@ -3,7 +3,7 @@ import type { PackageLanguage } from '../helpers/loom-config.js';
 
 /** Where a cut sets the version, by the package's language. */
 const versionFile = {
-  rust: 'the version in `Cargo.toml`',
+  rust: 'the version in `Cargo.toml` and the requirement of each path dependency on a package it versions',
   typescript: '`version` in `package.json`',
 } as const;
 

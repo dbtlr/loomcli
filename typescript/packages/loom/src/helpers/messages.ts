@@ -248,7 +248,15 @@ function noCargoVersion(path: string): string {
 }
 
 function noWorkspaceRoot(path: string, field: string): string {
-  return `${escaped(path)} inherits ${escaped(field)} from its workspace, but no Cargo.toml with [workspace] is at or above it. Set ${escaped(field)} in [package], or add the workspace root, then run loom again.`;
+  return `${escaped(path)} inherits ${escaped(field)} from its workspace, but no Cargo.toml at or above it holds a [workspace] table that takes it in. Set ${escaped(field)} in [package], add the workspace root, or take the package out of a root's exclude, then run loom again.`;
+}
+
+function workspaceKeyNamesNoRoot(manifest: string, root: string): string {
+  return `${escaped(manifest)} sets workspace to a directory whose ${escaped(root)} is missing or holds no [workspace] table. Point workspace at the workspace root's directory, then run loom again.`;
+}
+
+function cargoRequirementUnwritable(path: string, name: string): string {
+  return `${escaped(path)} writes the version requirement of ${escaped(name)} in a form loom cannot set. Write it as a plain string, such as version = "0.1.0", then cut again.`;
 }
 
 function noWorkspaceVersion(root: string, member: string): string {
@@ -333,6 +341,7 @@ export {
   bothManifestsDependOnCore,
   cannotRun,
   cargoManifestNotToml,
+  cargoRequirementUnwritable,
   cargoVersionUnwritable,
   cannotUseFile,
   codeNote,
@@ -358,6 +367,7 @@ export {
   noVersionField,
   noWorkspaceRoot,
   noWorkspaceVersion,
+  workspaceKeyNamesNoRoot,
   notAString,
   notAWordList,
   notPortableName,
