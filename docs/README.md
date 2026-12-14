@@ -18,9 +18,9 @@ This root `docs/` tree holds the shared principles, glossary, decision records, 
 - [Glossary](glossary.md) defines the domain terms every page uses.
 - [Decision records](decisions/README.md) record why the contract is what it is. An accepted record constrains later work.
 
-These pages are references, not tutorials. Tutorials and learning paths for people belong on a website, which Loom does not have yet. An [example](../typescript/examples/jsonkit/README.md) is a small application that shows one technique. Teaching aimed at agents that build with Loom belongs in the repository as a skill for those agents, which Loom does not ship yet. Such a skill states the invariants an agent cannot infer from the code and the types.
+These pages are references, not tutorials. Tutorials and learning paths for people belong on a website, which Loom does not have yet. A lesson, in [TypeScript](../typescript/examples/README.md) or [Rust](../rust/examples/README.md), is a small application that teaches one technique. Teaching aimed at agents that build with Loom belongs in the repository as a skill for those agents, which Loom does not ship yet. Such a skill states the invariants an agent cannot infer from the code and the types.
 
-New to Loom? Read the [jsonkit example](../typescript/examples/jsonkit/README.md), then [Application declarations](core/application.md), [Commands and global options](core/commands.md), [Invocation](core/invocation.md), and [Output](core/output.md), and scaffold your own application with [loom init](toolchain/init.md).
+New to Loom? Start with the Hello world lesson in the [TypeScript lessons](../typescript/examples/README.md) or the [Rust lessons](../rust/examples/README.md), then read [Application declarations](core/application.md), [Commands and global options](core/commands.md), [Invocation](core/invocation.md), and [Output](core/output.md), and scaffold your own application with [loom init](toolchain/init.md).
 
 ## Building an application
 

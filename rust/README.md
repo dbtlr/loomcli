@@ -6,6 +6,8 @@ description: What Loom CLI for Rust is, a complete small application, what an op
 
 Loom CLI for Rust is a framework for command-line applications that serve people, agents, and automation from one declaration. An author declares an Application and its Commands once, with typed inputs and declared results, and installs plugins that project that one command graph as help pages, a machine-readable manifest, structured output, MCP tools, and shell completion. It is the Rust implementation of [Loom CLI](../README.md), beside the TypeScript reference implementation in [typescript](../typescript): what an operator or an agent reads matches the TypeScript reference byte for byte, except at a limit of the programming language ([ADR-0217](../docs/decisions/0217-parity-between-looms-implementations-is-the-operators-experience.md)), and [docs/deviations.md](docs/deviations.md) lists every difference the port chooses. The shared conformance cases Rust has yet to match are listed apart, in [conformance/behind.json](conformance/behind.json) ([ADR-0006](docs/decisions/0006-rust-tracks-the-shared-conformance-cases-it-is-behind-on-in-a-list-apart-from-deviations.md)).
 
+New to Loom? The [lessons](examples/README.md) start from a greeting and teach one technique each.
+
 ## A small application
 
 `wordlen` measures words. Its one Command, `count`, declares a variadic argument and a validated option through `#[derive(Inputs)]`, declares a rows result with a table view, and opts in to MCP. The application installs six plugins:

@@ -14,5 +14,8 @@ build
 
 dist
 
+# The record of what `tsc -b` last checked, which it writes beside each lesson's tsconfig.json.
+*.tsbuildinfo
+
 # Scratch output that tools and agents write inside the checkout.
 .scratch/
