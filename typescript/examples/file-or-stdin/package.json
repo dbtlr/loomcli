@@ -1,0 +1,9 @@
+{
+  "name": "@loom/file-or-stdin",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@loomcli/core": "workspace:*"
+  }
+}
