@@ -890,16 +890,13 @@ dependencies = [
 name = "jsonkit"
 version = "0.0.0"
 dependencies = [
- "conformance-harness",
  "doctor",
  "explain",
  "loomcli-core",
  "loomcli-plugins",
- "loomcli-testing",
  "loomcli-validators",
  "serde",
  "serde_json",
- "tokio",
 ]
 
 [[package]]
@@ -1918,15 +1915,12 @@ dependencies = [
 name = "textstat"
 version = "0.0.0"
 dependencies = [
- "conformance-harness",
  "explain",
  "loomcli-core",
  "loomcli-plugins",
- "loomcli-testing",
  "loomcli-validators",
  "serde",
  "serde_json",
- "tokio",
 ]
 
 [[package]]

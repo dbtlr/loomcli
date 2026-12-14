@@ -209,6 +209,29 @@ async fn an_earlier_installed_middleware_that_takes_over_wins_over_the_manifest(
     );
 }
 
+// These features bring the validator catalog into the plugin crate.
+#[cfg(any(feature = "mcp", feature = "self-update", feature = "skills"))]
+#[tokio::test]
+async fn the_manifest_keeps_the_dialect_first_in_catalog_input_schemas() {
+    use loomcli_validators::{integer, text};
+
+    let app = Application::new("app")
+        .plugins([manifest()])
+        .option("tag", Opt::string().multiple().validate(text()))
+        .option("limit", Opt::string().validate(integer().min(0)))
+        .action(dispatched);
+    let document = document_of(&app, &["--manifest"]).await;
+    let options = &document["command"]["options"];
+    assert_eq!(
+        options[0]["schema"].to_string(),
+        r#"{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string","minLength":1}"#
+    );
+    assert_eq!(
+        options[1]["schema"].to_string(),
+        r#"{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"integer","minimum":0}"#
+    );
+}
+
 #[tokio::test]
 async fn schema_numbers_are_written_as_json_stringify_writes_them() {
     let application: App = Application::new("app")
