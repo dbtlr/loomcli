@@ -147,7 +147,7 @@ async fn main() {
 }
 ```
 
-The mock process reports the platform `linux` on every host, so the test reads the same bytes everywhere. A root that declares arguments cannot hold children, so an application whose root takes arguments cannot install a plugin that attaches Commands.
+The mock process reports the platform `linux` on every host, so the test reads the same bytes everywhere. A root with an action may declare arguments beside a plugin's Commands: an exact child name or alias routes to the child, and the root handles other plain words itself.
 
 ## Hooks
 

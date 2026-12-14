@@ -1,4 +1,4 @@
-//! Compiles the Rust examples of the documentation.
+//! Compiles the Rust examples of the documentation and of the Rust authoring skill.
 //!
 //! Each Markdown page below is included as the documentation of an item that exists only under
 //! `cfg(doctest)`, so `cargo test --doc` compiles and runs every Rust block the page holds. The
@@ -40,3 +40,38 @@ pub struct GuideShipping;
 #[cfg(doctest)]
 #[doc = include_str!("../../guide/from-typescript.md")]
 pub struct GuideFromTypescript;
+
+/// skills/loom-rust/SKILL.md.
+#[cfg(doctest)]
+#[doc = include_str!("../../../skills/loom-rust/SKILL.md")]
+pub struct SkillRust;
+
+/// skills/loom-rust/references/structure.md.
+#[cfg(doctest)]
+#[doc = include_str!("../../../skills/loom-rust/references/structure.md")]
+pub struct SkillRustStructure;
+
+/// skills/loom-rust/references/middleware-and-actions.md.
+#[cfg(doctest)]
+#[doc = include_str!("../../../skills/loom-rust/references/middleware-and-actions.md")]
+pub struct SkillRustMiddlewareAndActions;
+
+/// skills/loom-rust/references/results-and-failures.md.
+#[cfg(doctest)]
+#[doc = include_str!("../../../skills/loom-rust/references/results-and-failures.md")]
+pub struct SkillRustResultsAndFailures;
+
+/// skills/loom-rust/references/testing.md.
+#[cfg(doctest)]
+#[doc = include_str!("../../../skills/loom-rust/references/testing.md")]
+pub struct SkillRustTesting;
+
+/// skills/loom-rust/references/toolchain.md.
+#[cfg(doctest)]
+#[doc = include_str!("../../../skills/loom-rust/references/toolchain.md")]
+pub struct SkillRustToolchain;
+
+/// skills/loom-rust/references/shipping.md.
+#[cfg(doctest)]
+#[doc = include_str!("../../../skills/loom-rust/references/shipping.md")]
+pub struct SkillRustShipping;
