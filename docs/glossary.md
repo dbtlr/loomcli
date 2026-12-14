@@ -396,7 +396,7 @@ The part of a process handle that delivers process signals and the process's own
 _Avoid_: Process lane (for the source), signal bus
 
 **Release facts**:
-The facts the host holds as `release` to describe how the running application was built, released, and installed. They carry the build, which is `source`, `development`, or `distributed`, an optional release group with the version, release channel, repository, and, when available, the asset and npm package name, and an optional installation group from a matching record or the application path.
+The facts the host holds as `release` to describe how the running application was built, released, and installed. They carry the build, which is `source`, `development`, or `distributed`, an optional release group with the version, release channel, repository, and, when available, the asset, npm package name, and tag prefix, and an optional installation group from a matching record or the application path.
 _Avoid_: Packet, build info, environment, mode, `NODE_ENV`
 
 **Release channel**:
@@ -1164,7 +1164,7 @@ A statement, signed through Sigstore, that a run of a GitHub Actions workflow bu
 _Avoid_: Signature (for the whole bundle), provenance (for the attestation), checksum
 
 **Release asset**:
-One platform's binary on an application's GitHub Release of the tag `v<version>`, or `<tag prefix>v<version>`, named `<name>-<os>-<arch>`, where `<name>` is the release name, with `-musl` for a musl Linux build, and listed with its digest in the release's `SHA256SUMS`. The installer script reads this shape, and self-update reads it only at `v<version>`; each repository's own release workflow publishes it.
+One platform's binary on an application's GitHub Release of the tag `v<version>`, or `<tag prefix>v<version>`, named `<name>-<os>-<arch>`, where `<name>` is the release name, with `-musl` for a musl Linux build, and listed with its digest in the release's `SHA256SUMS`. The installer script and self-update read this shape; each repository's own release workflow publishes it.
 _Avoid_: Artifact, download
 
 **Release name**:
@@ -1172,7 +1172,7 @@ The application's name in its release assets, `<name>-<os>-<arch>`, and in a rel
 _Avoid_: Binary name, asset prefix
 
 **Tag prefix**:
-The text before `v<version>` in the tag of each of a package's releases, set by the `tagPrefix` key of `loom.config.json` for a repository that releases several packages or languages under their own tags, such as `typescript/` in `typescript/v0.21.0`. The installer script and the Homebrew formula read it for a release a version names; with none, the tag is `v<version>`. Self-update does not read it.
+The text before `v<version>` in the tag of each of a package's releases, set by the `tagPrefix` key of `loom.config.json` for a repository that releases several packages or languages under their own tags, such as `typescript/` in `typescript/v0.21.0`. The installer script and the Homebrew formula read it for a release a version names, and a release build bakes it into the release facts, where self-update reads it for every release it looks up, downloads, or names; with none, the tag is `v<version>`.
 _Avoid_: Tag namespace, release prefix
 
 **Homebrew formula**:

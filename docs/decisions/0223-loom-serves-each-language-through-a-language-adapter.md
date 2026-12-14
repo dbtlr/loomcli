@@ -5,7 +5,7 @@ description: One loom toolchain serves every implementation's applications. The 
 status: proposed
 binds: all
 created: 2026-12-07
-modified: 2026-12-13
+modified: 2026-12-14
 ---
 
 # ADR-0223 - The loom toolchain serves each language through a language adapter
@@ -60,3 +60,4 @@ Proposed. It moves to accepted in the release of `@loomcli/loom` that ships the 
 ## Changelog
 
 - 2026-12-13: [ADR-0228](0228-init-writes-managed-skills-at-a-confirmed-skill-root-and-links-each-for-claude-code.md), proposed, narrows **The Rust scaffold**: the changelog skill is one text for both languages and sits under the skill root that a TypeScript and a Rust package may share, and the Rust authoring skill, once it ships, is written as `loom-rust`. Each adapter writes and sweeps only the changelog skill and its own language's authoring skill. It binds when that record is accepted.
+- 2026-12-14: [ADR-0229](0229-release-facts-carry-the-tag-prefix-and-self-update-reads-its-releases-under-it.md), proposed, supersedes the last sentence of **The route that installs `loom`**: `loom build --release` bakes `tagPrefix` into the release facts, and the self-update plugin reads the application's releases under it. It adds the member to the release group that **Release facts reach a Rust build through `LOOM_RELEASE`** names. It binds when that record is accepted.

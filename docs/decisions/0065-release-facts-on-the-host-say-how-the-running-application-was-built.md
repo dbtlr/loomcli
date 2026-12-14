@@ -5,7 +5,7 @@ description: Core fills host.release for every run from one define, __LOOM_RELEA
 status: accepted
 binds: mixed
 created: 2026-10-07
-modified: 2026-12-05
+modified: 2026-12-14
 ---
 
 # ADR-0065 - Release facts on the host say how the running application was built
@@ -61,3 +61,4 @@ Accepted in 0.10.0.
 - 2026-10-24: [ADR-0107](0107-a-run-reads-the-process-through-one-process-handle.md), proposed, replaces `run({ host: { release } })` and `app.invoke`'s `host` override with a `release` given to `processHandle` or `mockProcess`, which replaces the whole field as the override did; a mock reads `{ build: 'source' }` unless a test gives it facts. The real process's handle reads the facts from the build as this record states, and core still freezes them into `host.release` once per run. It binds when that record is accepted.
 - 2026-11-19: [ADR-0211](0211-update-notices-name-the-package-managers-upgrade-command.md), proposed, adds the optional baked release field `npmPackage` and lets core derive the installation from the running application's resolved path when no record matches. A derived installation carries no digest. It binds when that record is accepted.
 - 2026-12-05: **Binding scope.** Shared `host.release` facts (`source`, `development`, `distributed`, release channel, installation group) and dev-vs-distributed reporting bind every implementation. The `__LOOM_RELEASE__` bundler `define` and `typeof` guard bind TypeScript alone (other implementations inject release facts through their own build mechanism, such as Rust's `LOOM_RELEASE` environment variable).
+- 2026-12-14: [ADR-0229](0229-release-facts-carry-the-tag-prefix-and-self-update-reads-its-releases-under-it.md), proposed, adds the optional baked release member `tagPrefix`, the `tagPrefix` key of `loom.config.json`, present only when the file sets it and malformed outside the key's rule. It binds when that record is accepted.

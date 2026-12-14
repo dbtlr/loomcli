@@ -5,7 +5,7 @@ description: An author who passes selfUpdate({ attestation: attestation({ workfl
 status: accepted
 binds: mixed
 created: 2026-11-19
-modified: 2026-12-05
+modified: 2026-12-14
 ---
 
 # ADR-0212 - Self-update verifies a GitHub artifact attestation when the author opts in
@@ -120,3 +120,4 @@ Accepted in 0.20.0.
 - 2026-11-19: Revised after the second contract review (LM-359), before it merged. The check of a hand-written setting is named an exception to ADR-0093, which carries a dated entry. A `TypeError` cause of a trust-root fault is always the unreachable host, under Bun too. The request `forceInit` adds once Sigstore's trust root has changed since the seed is stated, with the option of seeding the root alone. A verified timestamp from a log entry needs a signed entry timestamp. An attestation with no readable bundle and no HTTPS `bundle_url` fails the first check. A tag made again is named among what remains open.
 - 2026-11-19: Clarified after the milestone review (LM-359). The baseline an application without `attestation` keeps is ADR-0073 with ADR-0211's amendment applied.
 - 2026-12-05: **Binding scope.** Shared GitHub artifact attestation verification protocol, Snappy decoding, TUF cache seeding, identity/tag/SLSA checks, fail-closed policy, and sentences bind every implementation. `@loomcli/plugins/self-update/attestation` optional-peer `@sigstore/*` packaging, `unique symbol` check, `sigstore-js`/`tuf-js` quirks and ADR-0093/0107/0165 exceptions, and Node engine bounds bind TypeScript alone.
+- 2026-12-14: [ADR-0229](0229-release-facts-carry-the-tag-prefix-and-self-update-reads-its-releases-under-it.md), proposed, narrows the release check: the Source Repository Ref is exactly `refs/tags/<tagPrefix>v<version>` for an application whose release facts hold a tag prefix, and `refs/tags/v<version>` otherwise, and the attestation sentences name the release by that tag. It binds when that record is accepted.

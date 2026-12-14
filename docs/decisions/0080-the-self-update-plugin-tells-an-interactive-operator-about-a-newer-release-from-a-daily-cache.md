@@ -5,7 +5,7 @@ description: The self-update plugin gains update notices. After the action of a 
 status: accepted
 binds: all
 created: 2026-10-14
-modified: 2026-11-19
+modified: 2026-12-14
 ---
 
 # ADR-0080 - The self-update plugin tells an interactive operator about a newer release from a daily cache
@@ -59,3 +59,4 @@ Accepted in 0.12.0.
 - 2026-10-24: [ADR-0107](0107-a-run-reads-the-process-through-one-process-handle.md), proposed, resolves the cache directory's home from `host.home` through `applicationDirectory`, with `XDG_CACHE_HOME` still read from `env`, and starts the refresh as a detached child through `host.spawn`, so a mock's run starts no refresh unless the test scripts one. A refresh that cannot start, at the call or through `exited`, is passed over as before, so a mock with no script for the refresh's program starts no refresh and the run does not fail. It binds when that record is accepted.
 - 2026-11-16: [ADR-0165](0165-first-party-plugins-say-what-they-did-at-v-and-record-each-change-they-make-as-a-log-event.md), proposed, supersedes the first half of this record's clause under Silent on its own faults, "None is reported, and none changes the run's exit code.": at `-vv` the middleware names the first condition that stops it, as `Skipped the update check: NO_UPDATE_NOTIFIER is set.`, and a cache it cannot read as an update cache, as `Ignored <cache>: it is not an update cache this version reads.`, and at `-v` it writes `Read the update check from <cache>.` and `Started a refresh of the update check.` A `checked` time that cannot be written and a child that cannot start still start nothing with no line of their own, and no fault of the notice part changes the run's exit code. Writing `checked` records `File written.` It binds when that record is accepted.
 - 2026-11-19: [ADR-0211](0211-update-notices-name-the-package-managers-upgrade-command.md), proposed, supersedes the script-only notice gate and its single command. Notices and their refresh also serve Homebrew, npm, pnpm, Bun, and Yarn installs through the existing GitHub lookup, and the notice names the installer's command. It binds when that record is accepted.
+- 2026-12-14: [ADR-0229](0229-release-facts-carry-the-tag-prefix-and-self-update-reads-its-releases-under-it.md), proposed, adds a member to **A cache file**: an application with a tag prefix writes `tagPrefix` last in `update.json`, and a cache whose `tagPrefix` differs from the running application's is stale, an absent member reading as no prefix. The refresh resolves the release under that record's rules. It binds when that record is accepted.
