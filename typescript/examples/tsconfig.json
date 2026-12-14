@@ -3,5 +3,5 @@
   // two lessons may augment `Register` differently. A new lesson adds its folder here, and
   // scripts/check-lessons.mjs fails on one left out.
   "files": [],
-  "references": [{ "path": "hello-world" }]
+  "references": [{ "path": "hello-world" }, { "path": "arguments-and-options" }]
 }
