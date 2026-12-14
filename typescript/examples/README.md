@@ -1,0 +1,37 @@
+# Lessons
+
+Each lesson is a small application that teaches one technique. Read its source, run it, and change it. The lessons do not build on each other, so start with the question you have.
+
+## Set up once
+
+Run this from `typescript/`. The build needs [Node.js](https://nodejs.org), [Bun](https://bun.sh), and [pnpm](https://pnpm.io):
+
+```sh
+pnpm install
+pnpm build
+```
+
+Each lesson then runs from its own folder with the command its README gives. A lesson that has no link yet is planned.
+
+## Basics
+
+- [How do I write the smallest Loom application?](hello-world/README.md) Hello world.
+- How do I accept arguments and options? Arguments and options in a greeting.
+- How do I reject a bad value before my action runs? Validate a repeat count.
+- How do I give an application several commands? Route hello and goodbye as subcommands.
+
+## Capabilities
+
+- How do I read the same input from a file or from stdin? Read a file or stdin.
+- How do I print one result in several formats? Render a structured result.
+- How do I let an agent call my command? Expose a command through the manifest and MCP.
+- How do I test a command? Test a command in process.
+
+## Extending Loom
+
+- How do I add a command from a plugin? Add a command through a plugin.
+- How do I run code around an action when an option is set? Activate middleware with an option.
+
+## Other folders
+
+`jsonkit`, `textstat`, `doctor`, and `explain` are not lessons. They are inputs to the [shared conformance cases](../../conformance/README.md) until those cases have replacements.

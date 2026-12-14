@@ -10,14 +10,15 @@ import plugin from '../src/index.js';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 
-/** The source directories of the packages and examples Loom ships, which the rules must pass. */
+/**
+ * The source directories of the packages Loom ships and of the conformance inputs, which the rules
+ * must pass. Lessons stay out, so a change made to teach cannot fail this package's tests.
+ */
 const sourceDirectories = [
   'packages/plugins/src',
   'packages/prompts/src',
   'packages/loom/src',
-  ...readdirSync(join(root, 'examples'), { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => `examples/${entry.name}/src`),
+  ...['doctor', 'explain', 'jsonkit', 'textstat'].map((name) => `examples/${name}/src`),
 ];
 
 /** The TypeScript files under a source directory, relative to the repository root. */

@@ -1,0 +1,7 @@
+{
+  // Every lesson, checked by `tsc -b examples` in `check:types`. Each lesson is its own program, so
+  // two lessons may augment `Register` differently. A new lesson adds its folder here, and
+  // scripts/check-lessons.mjs fails on one left out.
+  "files": [],
+  "references": [{ "path": "hello-world" }]
+}

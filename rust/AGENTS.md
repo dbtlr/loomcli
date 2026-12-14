@@ -48,7 +48,7 @@ CI also checks each feature of `loomcli-plugins` and `loomcli-testing` in isolat
 warnings as errors. To check one feature locally, run
 `RUSTFLAGS='-D warnings' cargo check -p <crate> --lib --no-default-features --features <feature> -j 4`.
 
-For runnable lessons, follow [Lessons and acceptance evidence](../AGENTS.md#lessons-and-acceptance-evidence). Run lesson tests only when they demonstrate how to test. Guide doctests still run under `docs/check`.
+For runnable lessons, follow [Lessons and acceptance evidence](../AGENTS.md#lessons-and-acceptance-evidence). Run lesson tests only when they demonstrate how to test. Guide doctests still run under `docs/check`. A lesson is a `publish = false` crate under `examples/`, so the workspace checks above format, lint, and compile it, and it gets a link in [examples/README.md](examples/README.md).
 
 For changes to Loom's operator surface or a conformance input (including `jsonkit`, `textstat`, `doctor`, and `explain` during migration), also run the [conformance harness](../conformance/README.md#running-the-harness).
 

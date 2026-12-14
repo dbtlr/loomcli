@@ -374,10 +374,15 @@ test('a detached child runs in a process group of its own, with every stream ign
     ),
     { cwd: root, detached: true, env: { PATH: process.env.PATH } },
   );
-  const pid = await vi.waitFor(() => readFileSync(marker, 'utf8'), {
-    interval: 50,
-    timeout: 10_000,
-  });
+  // The child creates the marker before it writes the pid, so an empty read waits for the write.
+  const pid = await vi.waitFor(
+    () => {
+      const written = readFileSync(marker, 'utf8');
+      expect(written).not.toBe('');
+      return written;
+    },
+    { interval: 50, timeout: 10_000 },
+  );
   const group = execFileSync('ps', ['-o', 'pgid=', '-p', pid], { encoding: 'utf8' }).trim();
   expect(group).toBe(pid);
   child.kill('SIGTERM');
