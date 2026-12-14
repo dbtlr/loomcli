@@ -1,0 +1,11 @@
+// The Rust release's configuration. loom cuts a package, not a workspace, and the workspace root is a
+// virtual manifest with no [package], so the release cuts from loomcli-core. Every published crate
+// inherits its version from the root's [workspace.package], and the root holds each internal
+// requirement, so this one cut versions all eight crates. rust/docs/maintaining/release.md is the procedure.
+{
+  "tagPrefix": "rust/",
+  "paths": {
+    "changes": "../../.changes",
+    "changelog": "../../CHANGELOG.md"
+  }
+}

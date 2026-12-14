@@ -26,6 +26,7 @@ A difference from the reference contract that the port chooses is a **deviation*
 - [docs/design/core-api.md](docs/design/core-api.md): the authoring contract, concept by concept, and where each rule is enforced.
 - [docs/decisions/README.md](docs/decisions/README.md): the decisions that shape the port, held to the same rules as the repository's records.
 - `../conformance/` holds the invocations both languages share with the stdout, stderr, exit code, and files the TypeScript reference produces. The Rust binaries reproduce them except where [conformance/accepted.json](conformance/accepted.json) or [conformance/behind.json](conformance/behind.json) lists a difference. Rust work only shrinks the second list.
+- [docs/maintaining/release.md](docs/maintaining/release.md): how a maintainer cuts and publishes the eight library crates, tags `rust/v<version>`, and recovers from a release that stops partway. Every member that is not one of those crates sets `publish = false`, and an internal requirement between them is declared once, in the root's `[workspace.dependencies]`.
 - The toolchain is not in this tree: the reference's `loom`, under `../typescript/packages/loom`, serves a Rust package through its Rust language adapter, and [Shipping](docs/guide/shipping.md#the-loom-toolchain) shows what it does for one.
 
 ## Checks
@@ -79,6 +80,7 @@ cargo run -p conformance-harness -j 4
   While iterating, check the affected crates with commands such as `cargo test -p <crate> -j 4`.
   Run the full workspace gate on the candidate revision. See [Checks](#checks) for when to run
   the conformance harness.
+- **Change fragments.** A change to what a published crate does for an author or an operator adds a fragment under [.changes/](.changes/README.md), which holds the grammar, in the same pull request. The next release's section in [CHANGELOG.md](CHANGELOG.md) is cut from those fragments, so a change without one is missing from the release notes.
 - **Commits** use `type(scope): summary`, such as `feat(core): route an invocation on global options`. When others are working in the same checkout, commit with an explicit pathspec: `git add <paths> && git commit -m "<message>" -- <paths>`.
 
 ## Judging review findings here

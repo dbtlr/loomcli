@@ -2,11 +2,19 @@
 resolver = "3"
 members = ["crates/*", "examples/*", "conformance/harness", "docs/check", "tools/voice"]
 
+# The fields the published crates share. A cut sets `version` here and in each internal requirement
+# below; rust/docs/maintaining/release.md is the release procedure.
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.86"
+rust-version = "1.95"
 license = "MIT"
+repository = "https://github.com/dbtlr/loomcli"
+homepage = "https://github.com/dbtlr/loomcli/tree/main/rust"
+categories = ["command-line-interface"]
+# What a published crate holds: its sources, its build script, its license texts, and its readme.
+# Tests stay out, because their dev-dependencies are workspace paths that packaging strips.
+include = ["/src/", "/build.rs", "/licenses/", "/LICENSE", "/README.md"]
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -18,14 +26,28 @@ unwrap_used = "warn"
 expect_used = "warn"
 must_use_candidate = "warn"
 undocumented_unsafe_blocks = "deny"
+# rust-version 1.95 brings these two lints into force, and the code was written under 1.86, where
+# they stayed off. They stay allowed until a change collapses the nested ifs and the remainder
+# checks they report.
+collapsible_if = "allow"
+manual_is_multiple_of = "allow"
 
 # One version of each dependency for the whole workspace. A crate names a dependency with
 # `workspace = true`; a new dependency is added here first, with the reason in the commit message.
 [workspace.dependencies]
+# The published crates. A crate that one of them depends on carries a path for the workspace and a
+# version for crates.io, and a cut sets each version. A dev-dependency on one of them names the path
+# alone, so packaging strips it and no published manifest depends on an unpublished version.
+loomcli-core = { path = "crates/loomcli-core", version = "0.0.0" }
+loomcli-derive = { path = "crates/loomcli-derive", version = "0.0.0" }
+loomcli-mcp = { path = "crates/loomcli-mcp", version = "0.0.0" }
+loomcli-plugins = { path = "crates/loomcli-plugins", version = "0.0.0" }
+loomcli-style = { path = "crates/loomcli-style", version = "0.0.0" }
+loomcli-validators = { path = "crates/loomcli-validators", version = "0.0.0" }
+# Workspace tools, never published.
 loomcli-voice = { path = "tools/voice" }
 opentelemetry = { version = "0.33.1", default-features = false, features = ["logs"] }
 conformance-harness = { path = "conformance/harness" }
-loomcli-plugins = { path = "crates/loomcli-plugins" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", default-features = false }

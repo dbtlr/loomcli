@@ -1,7 +1,7 @@
 [package]
 name = "doctor"
 description = "A private example plugin crate: attaches one ordinary Command, doctor, to the root of the application that installs it."
-version.workspace = true
+version = "0.0.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

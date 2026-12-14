@@ -34,7 +34,7 @@ cargo test
 
 The pieces, each of which `--only <piece>` writes alone, are `application` (`src/application.rs` and `src/lib.rs`), `entry` (`src/main.rs`), `test`, `lint` (`clippy.toml`), `package` (the `cargo add` calls), `changes`, `skill`, and `install`.
 
-While Loom's crates are unpublished, `cargo add` cannot find them on the registry. Declare them by path before init runs, and init leaves them where they are:
+While Loom's crates are unpublished, `cargo add` finds only the empty `0.0.0` placeholders that hold their names on the registry. Declare them by path before init runs, and init leaves them where they are:
 
 ```sh
 cargo add --path ../loomcli/rust/crates/loomcli-core

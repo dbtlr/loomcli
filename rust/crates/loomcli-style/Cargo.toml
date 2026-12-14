@@ -6,6 +6,13 @@ edition.workspace = true
 rust-version.workspace = true
 # The width tables derive from the Unicode Character Database; see licenses/.
 license = "MIT AND Unicode-3.0"
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/loomcli-style"
+readme = "README.md"
+keywords = ["cli", "terminal", "color", "unicode-width", "loomcli"]
+categories.workspace = true
+include.workspace = true
 
 [lints]
 workspace = true
