@@ -265,7 +265,7 @@ async fn main() {
 
 `Skills::folder(path)` reads a source folder of skills where it stands during development, so an edit to a `SKILL.md` installs without a rebuild, and `Skills::embedded_folder(list)` gives the same skills as data for a distributed build. An application that installs the self-update plugin passes `refresh_skills` to it, so a new binary brings its skills along ([shipping](shipping.md#self-update)).
 
-These are the application's skills, for the operator's agent. The skills that teach your own agent to build the application, the changelog skill and, once it ships, the Rust authoring skill `loom-rust`, come from `loom init`, which writes them under `.agents/skills/` at the [skill root](../../../docs/toolchain/init.md#the-skill-root) with a link for each at `.claude/skills/`. In a monorepo the skill root is the repository root once you confirm it, so an agent working from the root finds them ([shipping](shipping.md#loom-init)).
+These are the application's skills, for the operator's agent. The skills that teach your own agent to build the application, the changelog skill and the Rust authoring skill, `loom-rust`, come from `loom init`, which writes them under `.agents/skills/` at the [skill root](../../../docs/toolchain/init.md#the-skill-root) with a link for each at `.claude/skills/`. In a monorepo the skill root is the repository root once you confirm it, so an agent working from the root finds them ([shipping](shipping.md#loom-init)).
 
 ## Completion
 

@@ -219,7 +219,7 @@ The toolchain is not in this tree: the reference's `loom` serves a Rust package 
 
 ## Checks
 
-See [the Rust workspace checks](AGENTS.md#checks) for the commands and scratch directory setup. The commands cover doctests for this README and the guides, and the conformance harness compares stdout, stderr, exit codes, and written files byte for byte. The [shared conformance cases](../conformance/README.md) document both runners and how to refresh the expectations.
+See [the Rust workspace checks](AGENTS.md#checks) for the commands and scratch directory setup. The commands cover doctests for this README, the guides, and the [authoring skill](skills/loom-rust/SKILL.md), and the conformance harness compares stdout, stderr, exit codes, and written files byte for byte. The [shared conformance cases](../conformance/README.md) document both runners and how to refresh the expectations.
 
 ## Guides
 
