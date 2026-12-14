@@ -24,6 +24,55 @@ fn in_the_way(verb: &str, shell: &str) -> String {
 
 // installing Bash and Zsh
 
+/// A blocked script folder reaches the application's fatal view. Both sentences must print the
+/// script path with controls escaped and no frame delimiters.
+#[cfg(feature = "localization")]
+#[tokio::test]
+async fn a_fatal_view_gets_the_localized_installation_failure_and_the_english_original() {
+    use crate::completion_support::install::fields;
+    use loomcli_core::{
+        Application, FailureFacts, FailureView, FatalError, Phrasebook, escape,
+        escape_control_characters, failure, nowrap, override_view,
+    };
+    use loomcli_plugins::{completion::completion, localization::localization, phrasebooks};
+
+    struct German;
+    impl phrasebooks::Installation for German {
+        fn path_blocked(&self, path: &std::path::Path) -> Option<String> {
+            let path = escape_control_characters(&path.to_string_lossy());
+            Some(format!("Pfad gesperrt: {}.", nowrap(&escape(&path))))
+        }
+    }
+
+    let b = Sandbox::new();
+    let data = b.root.join("my data\u{7}");
+    fs::write(&data, "").unwrap();
+    let german = Phrasebook::new().module(phrasebooks::installation(German));
+    let app = Application::new("notes")
+        .plugins((completion(), localization().language("de", german)))
+        .overrides([override_view(
+            failure::<FatalError>(),
+            FailureView::new(|failure: &FatalError, context| {
+                format!("{}\n{}\n", context.message, failure.message())
+            }),
+        )]);
+    let scenario = Scenario::new()
+        .env("LANG", "de")
+        .env("XDG_DATA_HOME", &data.to_string_lossy());
+    let argv = ["completion", "install", "bash"];
+    let result = completion_support::run_on(&app, &argv, fields(&b, &[], &scenario)).await;
+    let script = b.root.join(r"my data\u0007/notes/completion/notes.bash");
+    let script = script.display();
+    assert_eq!(result.status, 1);
+    assert_eq!(result.stdout, "");
+    assert_eq!(
+        result.stderr,
+        format!(
+            "Pfad gesperrt: {script}.\nCannot reach {script} because a file sits where one of its folders is needed. Remove or rename that file, then run the command again.\n"
+        )
+    );
+}
+
 #[tokio::test]
 async fn keeps_a_startup_file_whose_path_holds_spaces_on_one_line_at_a_narrow_width() {
     let b = Sandbox::new();

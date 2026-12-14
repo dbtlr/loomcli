@@ -18,7 +18,3 @@ loomcli-plugins = { path = "../../crates/loomcli-plugins", features = [
     "list",
     "rule",
 ] }
-
-[dev-dependencies]
-loomcli-testing = { path = "../../crates/loomcli-testing" }
-tokio = { workspace = true, features = ["macros", "rt"] }

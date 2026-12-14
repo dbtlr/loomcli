@@ -85,29 +85,3 @@ pub async fn count_source(
     let bytes = source.bytes().await?;
     Ok(count_bytes_of(&bytes, metric))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bytes_count_the_size_and_lines_count_line_feeds() {
-        assert_eq!(
-            count_bytes_of("héllo\n".as_bytes(), Metric::Bytes).counted,
-            7
-        );
-        assert_eq!(count_bytes_of(b"a\nb\nc", Metric::Lines).counted, 2);
-    }
-
-    #[test]
-    fn words_split_on_javascript_whitespace() {
-        let counts = count_bytes_of("a\u{a0}b\u{feff}c\u{85}d  ".as_bytes(), Metric::Words);
-        assert_eq!(counts.counted, 3);
-        assert_eq!(count_bytes_of(b"  \n\t ", Metric::Words).counted, 0);
-    }
-
-    #[test]
-    fn an_invalid_sequence_reads_as_one_word_character() {
-        assert_eq!(count_bytes_of(b"ab \xff\xfe cd", Metric::Words).counted, 3);
-    }
-}

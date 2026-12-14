@@ -2,9 +2,9 @@
 
 textstat is an example application that counts the bytes, words, or lines of files and piped text and prints one row per source, with an optional total. It shows Loom's validation, input sources, result views, and formatter on a small, familiar command.
 
-## What it covers
+## How it works
 
-[`src/application.ts`](src/application.ts) is the declaration to read first. [`tests/textstat.test.ts`](tests/textstat.test.ts) holds one case for each capability below, which shows how the declaration assembles Loom's parts. The packages prove each rule, so the example tests the assembly, not its own functionality.
+Start with the [Application declaration](src/application.ts), then [run it](#run-it).
 
 ### Arguments and content inputs
 
@@ -44,13 +44,13 @@ textstat is an example application that counts the bytes, words, or lines of fil
 
 ## Run it
 
-Run these commands from the repository root. Bundling needs [Bun](https://bun.sh), because each example is bundled with [`loom build --target node`](../../../docs/toolchain/build.md#loom-build), which runs `bun build` and bakes the [release facts](../../../docs/core/release-facts.md) of a distributed build into the bundle through the `__LOOM_RELEASE__` define. Install dependencies, build the packages, and bundle the examples:
+Run these commands from the `typescript/` workspace. Bundling needs [Bun](https://bun.sh), because each example is bundled with [`loom build --target node`](../../../docs/toolchain/build.md#loom-build), which runs `bun build` and bakes the [release facts](../../../docs/core/release-facts.md) of a distributed build into the bundle through the `__LOOM_RELEASE__` define. Install dependencies, build the packages, and bundle the examples:
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm build
 pnpm run build:examples
-node examples/textstat/dist/main.js README.md
+node examples/textstat/dist/main.js ../README.md
 ```
 
 The output is one table: a `COUNT` and `SOURCE` header, then one line per source with a right-aligned count and the supplied file path. The example reads files in argument order. Bytes are the default metric.
@@ -58,8 +58,8 @@ The output is one table: a `COUNT` and `SOURCE` header, then one line per source
 To count words and add a combined total:
 
 ```sh
-node examples/textstat/dist/main.js --metric words --total README.md docs/glossary.md
-node examples/textstat/dist/main.js -tm words README.md docs/glossary.md
+node examples/textstat/dist/main.js --metric words --total ../README.md ../docs/glossary.md
+node examples/textstat/dist/main.js -tm words ../README.md ../docs/glossary.md
 ```
 
 `--metric` accepts `bytes`, `words`, or `lines`. Bytes count file bytes. Words are runs of non-whitespace characters after UTF-8 decoding, using JavaScript whitespace rules. Lines count LF characters; an unterminated final line adds no LF. Empty files count as zero for every metric.
@@ -69,7 +69,7 @@ node examples/textstat/dist/main.js -tm words README.md docs/glossary.md
 To keep only files with at least 100 bytes:
 
 ```sh
-node examples/textstat/dist/main.js --min-bytes 100 --total README.md docs/glossary.md
+node examples/textstat/dist/main.js --min-bytes 100 --total ../README.md ../docs/glossary.md
 ```
 
 `--min-bytes` uses a schema to transform decimal digits into a non-negative safe integer. Its declared default is `'0'`, which becomes numeric `0`. Filtered files do not contribute to the total. Invalid inputs report all schema issues before the action reads any files.
@@ -81,11 +81,11 @@ The words after the first bare `--` are file paths too, so `textstat -- -notes.t
 The same built application runs with Bun:
 
 ```sh
-bun examples/textstat/dist/main.js README.md
+bun examples/textstat/dist/main.js ../README.md
 ```
 
 The bundle is a distributed build, so a defect prints `textstat: Something went wrong.`. The source is a development build, because nothing baked release facts into it, so they read `{ build: 'source' }`, and a defect prints its Developer Diagnostic when the source runs under Bun:
 
 ```sh
-bun examples/textstat/src/main.ts README.md
+bun examples/textstat/src/main.ts ../README.md
 ```

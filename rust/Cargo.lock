@@ -316,8 +316,6 @@ version = "0.0.0"
 dependencies = [
  "loomcli-core",
  "loomcli-plugins",
- "loomcli-testing",
- "tokio",
 ]
 
 [[package]]
@@ -347,10 +345,7 @@ name = "explain"
 version = "0.0.0"
 dependencies = [
  "loomcli-core",
- "loomcli-testing",
  "serde",
- "serde_json",
- "tokio",
 ]
 
 [[package]]

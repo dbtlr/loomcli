@@ -2,9 +2,9 @@
 
 jsonkit is an example application that reads and reshapes one JSON document. It reports the document's shape, reads a value at a dot-separated path, lists keys and paths, and keeps named fields. Every Loom first-party projection runs over it: help, manifest, MCP, completion, and man pages.
 
-## What it covers
+## How it works
 
-[`src/application.ts`](src/application.ts) is the declaration to read first. [`tests/jsonkit.test.ts`](tests/jsonkit.test.ts) holds one case for each capability below, which shows how the declaration assembles Loom's parts. The packages prove each rule, so the example tests the assembly, not its own functionality.
+Start with the [Application declaration](src/application.ts), then [run it](#run-it).
 
 ### Commands and routing
 
@@ -57,7 +57,7 @@ jsonkit is an example application that reads and reshapes one JSON document. It 
 
 ## Run it
 
-Run these commands from the repository root. Bundling needs [Bun](https://bun.sh), because each example is bundled with [`loom build --target node`](../../../docs/toolchain/build.md#loom-build). Install dependencies, build the packages, and bundle the examples:
+Run these commands from the `typescript/` workspace. Bundling needs [Bun](https://bun.sh), because each example is bundled with [`loom build --target node`](../../../docs/toolchain/build.md#loom-build). Install dependencies, build the packages, and bundle the examples:
 
 ```sh
 pnpm install --frozen-lockfile

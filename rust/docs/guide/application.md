@@ -762,4 +762,4 @@ async fn main() {
 }
 ```
 
-The examples' own tests show more: [examples/textstat/tests](../../examples/textstat/tests) runs textstat in a folder of files with variables and piped stdin, and [examples/explain/tests](../../examples/explain/tests) tests a plugin on an application of its own.
+The [content tests](../../crates/loomcli-core/tests/suite/content.rs) show how to supply files and piped stdin together. The [help Command tests](../../crates/loomcli-plugins/tests/suite/help_command.rs) show how to run a plugin on a small application.

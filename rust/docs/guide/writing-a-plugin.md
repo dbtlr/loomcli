@@ -485,4 +485,6 @@ Points the case shows:
 
 ## Testing a plugin
 
-Test a plugin on a small application of its own, through `run` on a mock process, as the blocks above do. `loomcli_testing::assert_assembles` catches a declaration fault the plugin's hooks raise, and `middleware_context`, `failure_hook_context`, and `provider_context` build the context for one function when a unit test is clearer. [examples/explain/tests/explain.rs](../../examples/explain/tests/explain.rs) and [examples/doctor/tests/doctor.rs](../../examples/doctor/tests/doctor.rs) are the examples' own tests.
+Test a plugin on a small application of its own, through `run` on a mock process, as the blocks above do. `loomcli_testing::assert_assembles` catches a declaration fault the plugin's hooks raise, and `middleware_context`, `failure_hook_context`, and `provider_context` build the context for one function when a unit test is clearer.
+
+The [help Command tests](../../crates/loomcli-plugins/tests/suite/help_command.rs) check where a plugin attaches a Command and what it prints. The [localization tests](../../crates/loomcli-plugins/tests/suite/localization.rs) show how to set the operator's language on a mock process and check both output streams.

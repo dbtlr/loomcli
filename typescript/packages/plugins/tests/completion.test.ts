@@ -80,6 +80,9 @@
  *     `fpath`, never asking a question; under umask `002`, a `compinit` after the line never asks
  *     either. Applications named `files` and `describe` complete their Commands, and Zsh's own file
  *     completion still works after them.
+ *   - If a file blocks Bash's script folder, a `FatalError` override receives the translated
+ *     sentence and the English original. Both print the path with controls escaped and no frame
+ *     delimiters, on stderr alone with exit 1.
  *   - An unrecorded file at a script's path, and a recorded script changed since, each fail
  *     `install` and `update` with exit 1, print the refused line, and change no byte of the script
  *     or the startup file. With Bash and Zsh installed and the Zsh script edited, `update` fails
