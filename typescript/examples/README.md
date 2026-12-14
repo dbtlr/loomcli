@@ -29,7 +29,7 @@ Each lesson then runs from its own folder with the command its README gives. A l
 
 ## Extending Loom
 
-- How do I add a command from a plugin? Add a command through a plugin.
+- [How do I add a command from a plugin?](plugin-command/README.md) Add a command through a plugin.
 - How do I run code around an action when an option is set? Activate middleware with an option.
 
 ## Other folders

@@ -10,6 +10,7 @@
     { "path": "subcommands" },
     { "path": "file-or-stdin" },
     { "path": "structured-result" },
-    { "path": "test-a-command" }
+    { "path": "test-a-command" },
+    { "path": "plugin-command" }
   ]
 }

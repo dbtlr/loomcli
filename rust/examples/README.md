@@ -24,7 +24,7 @@ Each lesson runs from `rust/` with the command its README gives. A lesson that h
 
 ## Extending Loom
 
-- How do I add a command from a plugin? Add a command through a plugin.
+- [How do I add a command from a plugin?](plugin-command/README.md) Add a command through a plugin.
 - How do I run code around an action when an option is set? Activate middleware with an option.
 
 ## Other folders
