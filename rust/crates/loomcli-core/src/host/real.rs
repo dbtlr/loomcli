@@ -772,11 +772,11 @@ impl InputStream for RealStdin {
                     tcsetattr(descriptor, OptionalActions::Drain, &raw)?;
                     *held = Some(found);
                 }
-            } else if let Some(found) = held.take() {
-                if let Err(error) = tcsetattr(descriptor, OptionalActions::Drain, &found) {
-                    *held = Some(found);
-                    return Err(error.into());
-                }
+            } else if let Some(found) = held.take()
+                && let Err(error) = tcsetattr(descriptor, OptionalActions::Drain, &found)
+            {
+                *held = Some(found);
+                return Err(error.into());
             }
             Ok(())
         }
@@ -950,10 +950,10 @@ impl RealSignals {
         if state.registered.contains(&number) {
             return;
         }
-        if let Ok(waker) = Self::listen(signal) {
-            if signal_hook::low_level::pipe::register(number, waker).is_ok() {
-                state.registered.insert(number);
-            }
+        if let Ok(waker) = Self::listen(signal)
+            && signal_hook::low_level::pipe::register(number, waker).is_ok()
+        {
+            state.registered.insert(number);
         }
     }
 
@@ -1068,10 +1068,10 @@ impl ChildProcess for RealChild {
     }
 
     fn kill(&self, signal: KillSignal) {
-        if !self.ended.load(Ordering::SeqCst) {
-            if let Some(pid) = self.pid {
-                send_signal(pid, signal, self.group);
-            }
+        if !self.ended.load(Ordering::SeqCst)
+            && let Some(pid) = self.pid
+        {
+            send_signal(pid, signal, self.group);
         }
     }
 
@@ -1132,10 +1132,10 @@ impl PipedStdin {
         self.closed
             .run_until_cancelled(async {
                 let mut pipe = self.pipe.lock().await;
-                if let Some(writer) = pipe.as_mut() {
-                    if writer.write_all(chunk).await.is_err() {
-                        *pipe = None;
-                    }
+                if let Some(writer) = pipe.as_mut()
+                    && writer.write_all(chunk).await.is_err()
+                {
+                    *pipe = None;
                 }
             })
             .await;
@@ -1169,10 +1169,10 @@ impl PipedStdin {
     }
 
     fn drop_if_closed(&self) {
-        if self.closed.is_cancelled() {
-            if let Ok(mut pipe) = self.pipe.try_lock() {
-                pipe.take();
-            }
+        if self.closed.is_cancelled()
+            && let Ok(mut pipe) = self.pipe.try_lock()
+        {
+            pipe.take();
         }
     }
 }
@@ -1402,10 +1402,10 @@ fn start_child(request: SpawnRequest, own: &HandleStreams) -> Child {
         let ended = Arc::clone(&ended);
         runtime.spawn(async move {
             signal.cancelled().await;
-            if !ended.load(Ordering::SeqCst) {
-                if let Some(pid) = pid {
-                    send_signal(pid, KillSignal::Signal(ProcessSignal::Term), group);
-                }
+            if !ended.load(Ordering::SeqCst)
+                && let Some(pid) = pid
+            {
+                send_signal(pid, KillSignal::Signal(ProcessSignal::Term), group);
             }
         })
     });

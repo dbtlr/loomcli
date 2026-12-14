@@ -101,12 +101,12 @@ pub(crate) fn runs_of(text: &Breakable<'_>, line: Line) -> Vec<Run> {
         if break_space(text, index) {
             open.get_or_insert_with(Vec::new).push(index);
         } else if !text.commands.get(index).copied().unwrap_or(false) {
-            if let Some(spaces) = open.take() {
-                if seen {
-                    let start = spaces.first().copied().unwrap_or(index);
-                    let end = spaces.last().copied().unwrap_or(index) + 1;
-                    runs.push(Run { start, end, spaces });
-                }
+            if let Some(spaces) = open.take()
+                && seen
+            {
+                let start = spaces.first().copied().unwrap_or(index);
+                let end = spaces.last().copied().unwrap_or(index) + 1;
+                runs.push(Run { start, end, spaces });
             }
             seen = true;
         }

@@ -53,10 +53,10 @@ enum Argument<'a> {
 
 impl<'a> Argument<'a> {
     fn from(expr: &'a Expr) -> Self {
-        if let Expr::Assign(assign) = expr {
-            if let Some(name) = variable(&assign.left) {
-                return Self::Named(name, &assign.right);
-            }
+        if let Expr::Assign(assign) = expr
+            && let Some(name) = variable(&assign.left)
+        {
+            return Self::Named(name, &assign.right);
         }
         Self::Positional(expr)
     }

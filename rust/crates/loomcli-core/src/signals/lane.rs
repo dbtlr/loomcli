@@ -172,12 +172,12 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> crate::MessageText {
 
 /// Calls one handler, catching a panic so the rest still run, and hands its message to `failed`.
 fn call_caught(call: impl FnOnce(), failed: Option<&Failed>) {
-    if let Err(payload) = catch_unwind(AssertUnwindSafe(call)) {
-        if let Some(failed) = failed {
-            let message = panic_message(payload.as_ref());
-            // The process may be ending, so a failure to report the panic has nowhere to go.
-            let _ = catch_unwind(AssertUnwindSafe(|| failed(message)));
-        }
+    if let Err(payload) = catch_unwind(AssertUnwindSafe(call))
+        && let Some(failed) = failed
+    {
+        let message = panic_message(payload.as_ref());
+        // The process may be ending, so a failure to report the panic has nowhere to go.
+        let _ = catch_unwind(AssertUnwindSafe(|| failed(message)));
     }
 }
 

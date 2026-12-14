@@ -122,10 +122,8 @@ fn pad_items(content: Vec<Item>, padding: Padding, attributes: &Rc<Attributes>) 
                 attributes: Rc::clone(attributes),
             });
         }
-        if ending {
-            if let Some(item) = content.get(end) {
-                padded.push(item.clone());
-            }
+        if ending && let Some(item) = content.get(end) {
+            padded.push(item.clone());
         }
     }
     padded
@@ -464,10 +462,10 @@ mod tests {
                         found.push(format!("resolve {text:?} under {caps:?}"));
                     }
                 }
-                if let Some(columns) = width(text, &palette, &caps) {
-                    if columns != marked_width(&input, &palette, &caps) {
-                        found.push(format!("width {text:?} under {caps:?}"));
-                    }
+                if let Some(columns) = width(text, &palette, &caps)
+                    && columns != marked_width(&input, &palette, &caps)
+                {
+                    found.push(format!("width {text:?} under {caps:?}"));
                 }
             }
         }

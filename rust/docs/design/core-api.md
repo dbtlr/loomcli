@@ -1657,7 +1657,7 @@ A task's work after its opener returns has no `await`, so an abort lands either 
 13. In `failures/tests.rs`, a shared error reads through (`failure`, `downcast_failure`, `foreign`, `is_destination_write`). `translated` shares a foreign error once, the handle a translator keeps as its cause reads the original through `downcast_ref::<E>()`, and a translator that drops the handle leaves its failure with no cause.
 14. A run waiting on a build its dropped outermost run aborted resolves cancelled. An action spawns two nested runs onto tasks; an embedder's timeout drops the outermost run at 5 seconds, while they wait on a 30-second build. Both resolve cancelled with exit code 130 at 5 seconds, and the child action never runs.
 
-The reference has no test of a shared failure. Its two tests on this path are already ported: two first uses at once build once, and a failed build is built again. The `providers.test.ts` row in the crate's test map lists tests 1 through 12 and 14 as Rust-only tests.
+The reference has no test of a shared failure. Its two tests on this path are already ported: two first uses at once build once, and a failed build is built again. Tests 1 through 12 and 14 are Rust-only tests.
 
 ### Held unknown commands
 

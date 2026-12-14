@@ -12,7 +12,7 @@ The reference is the TypeScript workspace at [`../typescript`](../typescript) an
 
 - [docs/principles.md](docs/principles.md) applies the shared [principles](../docs/principles.md) to Rust (`std` and `tokio` underneath; types, then `#[must_use]` and `clippy`, then diagnostics).
 - `../docs/core`, `../docs/plugins`, `../docs/libs`, and `../docs/toolchain` state behavior. Open the page for the area under change, and the decision records it cites, before writing code.
-- `../typescript/packages/*/tests` are the behavioral oracle. Port a behavior's test cases with the behavior, and give each reference test file a row in its crate's test map (`crates/<crate>/tests/README.md`, or a page under [`crates/loomcli-plugins/tests/maps/`](crates/loomcli-plugins/tests/maps/)): ported, partly ported with what remains, or not applicable with why.
+- `../typescript/packages/*/tests` are the behavioral oracle. Port a behavior's test cases with the behavior, into the owning crate's tests.
 
 Parity is the experience [ADR-0217](../docs/decisions/0217-parity-between-looms-implementations-is-the-operators-experience.md) names, not a copy of the reference's code: the same operator contract, the same benefits for an agent, and the same batteries-included features for an author, so an author never builds what the reference gives them. The contract covers messages, help pages, tables, manifest and MCP JSON, completion output, and exit codes, and the shared conformance cases hold those byte for byte, except at a limit of the programming language. The authoring API is Rust-native and follows the port's own [decision records](docs/decisions/README.md) and [core API design](docs/design/core-api.md).
 

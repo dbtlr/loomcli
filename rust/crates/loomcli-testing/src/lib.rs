@@ -125,10 +125,10 @@ fn command_undescribed(command: &CommandNode, application: &str, found: &mut Vec
             found.push(format!("Argument \"{}\" of {owner}", argument.name));
         }
     }
-    if let Some(stdin) = &command.stdin {
-        if stdin.description.is_none() {
-            found.push(format!("Stdin of {owner}"));
-        }
+    if let Some(stdin) = &command.stdin
+        && stdin.description.is_none()
+    {
+        found.push(format!("Stdin of {owner}"));
     }
     for child in &command.children {
         command_undescribed(child, application, found);

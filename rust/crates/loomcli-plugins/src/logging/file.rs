@@ -126,14 +126,14 @@ fn append(path: &Path, record: &str) -> Option<LoggingError> {
             failure,
         ));
     }
-    if let Some(directory) = path.parent() {
-        if let Err(cause) = std::fs::create_dir_all(directory) {
-            return Some(LoggingError::failed(
-                LoggingErrorKind::CreateDirectory,
-                directory.to_path_buf(),
-                cause,
-            ));
-        }
+    if let Some(directory) = path.parent()
+        && let Err(cause) = std::fs::create_dir_all(directory)
+    {
+        return Some(LoggingError::failed(
+            LoggingErrorKind::CreateDirectory,
+            directory.to_path_buf(),
+            cause,
+        ));
     }
     append_once(path, record)
         .err()

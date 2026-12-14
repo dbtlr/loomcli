@@ -70,31 +70,32 @@ impl Reader<'_, '_> {
             return;
         };
         let format = Format::read(mac, &args);
-        if self.file.is_wording() && !self.skip_escaping {
-            if let Some(format) = &format {
-                for (placeholder, value) in format::fields(&format.template.value(), format.args) {
-                    if !self.safe_value(value) {
-                        let text = match value {
-                            Some(format::Value::Expr(expr)) => {
-                                format!("{placeholder} => {}", self.file.text(expr.span()))
-                            }
-                            _ => placeholder.to_owned(),
-                        };
-                        self.sites.push(self.file.site(
-                            Check::Escaping,
-                            format.template.span(),
-                            text,
-                        ));
-                    }
+        if self.file.is_wording()
+            && !self.skip_escaping
+            && let Some(format) = &format
+        {
+            for (placeholder, value) in format::fields(&format.template.value(), format.args) {
+                if !self.safe_value(value) {
+                    let text = match value {
+                        Some(format::Value::Expr(expr)) => {
+                            format!("{placeholder} => {}", self.file.text(expr.span()))
+                        }
+                        _ => placeholder.to_owned(),
+                    };
+                    self.sites.push(
+                        self.file
+                            .site(Check::Escaping, format.template.span(), text),
+                    );
                 }
             }
         }
         for arg in &args {
-            if let Expr::Assign(assign) = arg {
-                if format.is_some() && format::variable(&assign.left).is_some() {
-                    self.visit_expr(&assign.right);
-                    continue;
-                }
+            if let Expr::Assign(assign) = arg
+                && format.is_some()
+                && format::variable(&assign.left).is_some()
+            {
+                self.visit_expr(&assign.right);
+                continue;
             }
             self.visit_expr(arg);
         }

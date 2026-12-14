@@ -175,13 +175,13 @@ fn is_unchanged(entry: &Wanted) -> Result<bool, Error> {
 
 /// The refusal an install returns, as the failure the child reports.
 fn failure_of(run: &ChildRun<'_>, verb: WritingVerb, refused: &[Refusal]) -> Error {
-    if let Some(first) = refused.first() {
-        if matches!(
+    if let Some(first) = refused.first()
+        && matches!(
             first.reason,
             RefusalReason::Damaged | RefusalReason::UnknownFormat
-        ) {
-            return FatalError::new(messages::record(run.name, &first.path, "install")).into();
-        }
+        )
+    {
+        return FatalError::new(messages::record(run.name, &first.path, "install")).into();
     }
     FatalError::new(messages::in_the_way(run.name, verb.word())).into()
 }

@@ -114,10 +114,10 @@ pub(super) fn bind(
 impl Reader<'_, '_> {
     pub(super) fn escape_path(&self, expr: &Expr) -> bool {
         let Expr::Path(path) = expr else { return false };
-        if let Some(ident) = path.path.get_ident() {
-            if let Some(binding) = self.bound(&ident.unraw().to_string()) {
-                return binding == Binding::Escape;
-            }
+        if let Some(ident) = path.path.get_ident()
+            && let Some(binding) = self.bound(&ident.unraw().to_string())
+        {
+            return binding == Binding::Escape;
         }
         self.resolve(&path.path).iter().any(|path| {
             let Some(last) = path.last().map(String::as_str) else {
