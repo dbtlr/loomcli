@@ -100,7 +100,7 @@ use loomcli_core::{
 use loomcli_validators::create_validator;
 
 use self::request::{Client, RequestError, Stop};
-use self::version::{is_channel_name, version_of_argument};
+use self::version::{is_channel_name, tag_of, version_of_argument};
 use crate::PACKAGE_NAME;
 pub use crate::installation::RefreshContext;
 
@@ -274,10 +274,10 @@ impl SelfUpdate {
     /// verifies against it in full: a certificate that chains to Sigstore's Fulcio authority at the
     /// signing time with its certificate-transparency timestamp, a Rekor entry whose inclusion and
     /// signed entry timestamp verify, and the DSSE signature. Its certificate must name GitHub
-    /// Actions, `workflow` in the application's repository, and a run on the release's own tag
-    /// `v<version>`, and its statement must be SLSA provenance that names the asset with the digest
-    /// `SHA256SUMS` lists. Nothing falls back to the digest alone. `--check` makes no attestation
-    /// request.
+    /// Actions, `workflow` in the application's repository, and a run on the release's own tag,
+    /// `<tagPrefix>v<version>`, which is `v<version>` for an application with no tag prefix. Its
+    /// statement must be SLSA provenance that names the asset with the digest `SHA256SUMS` lists.
+    /// Nothing falls back to the digest alone. `--check` makes no attestation request.
     ///
     /// ```
     /// use loomcli_plugins::self_update::self_update;
@@ -485,12 +485,20 @@ async fn run(context: Context<SelfUpdateInputs>, settings: Settings) -> Result<(
             context.signal.throw_if_cancelled()
         }
         Err(Stop::Request(failure)) => {
-            let named = named.as_ref().map(|version| version.text.as_str());
+            // A 404 for a named version names that release by its tag, under the binary's prefix.
+            let tag_prefix = context
+                .host
+                .release
+                .release
+                .as_ref()
+                .and_then(|release| release.tag_prefix.as_deref())
+                .unwrap_or("");
+            let tag = named.as_ref().map(|version| tag_of(tag_prefix, version));
             let sentence = messages::request_failed(
                 &name,
                 failure.url(),
                 failure.status(),
-                named,
+                tag.as_deref(),
                 matches!(failure, RequestError::Insecure { .. }),
                 matches!(failure, RequestError::TooMany { .. }),
             );

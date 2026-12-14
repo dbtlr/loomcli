@@ -45,9 +45,19 @@ const noIdentifiers = 0;
 /** The comparison result of a left side that has precedence over the right. */
 const higher = 1;
 
-/** The version a tag names, `v` and a semantic version, or `undefined` for any other tag. */
-function versionOfTag(tag: string): Version | undefined {
-  return tag.startsWith(versionPrefix) ? parseVersion(tag.slice(versionPrefix.length)) : undefined;
+/**
+ * The version a tag names when it is exactly `tagPrefix`, `v`, and a semantic version, or
+ * `undefined` for any other tag, so a tag under another prefix, or under none where the
+ * application has one, names no release of the application.
+ */
+function versionOfTag(tag: string, tagPrefix = ''): Version | undefined {
+  const start = `${tagPrefix}${versionPrefix}`;
+  return tag.startsWith(start) ? parseVersion(tag.slice(start.length)) : undefined;
+}
+
+/** The tag of the release of `version` under `tagPrefix`: `<tagPrefix>v<version>`. */
+function tagOf(tagPrefix: string, version: Version): string {
+  return `${tagPrefix}${versionPrefix}${version.text}`;
 }
 
 /** A version the operator typed, with or without a leading `v`. */
@@ -124,6 +134,7 @@ export {
   equalPrecedence,
   isChannelName,
   parseVersion,
+  tagOf,
   versionOfArgument,
   versionOfTag,
 };

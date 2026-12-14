@@ -61,7 +61,7 @@ function answered(status: number | undefined): string {
 function downloadCorrection(missingRelease: string | undefined): string {
   return missingRelease === undefined
     ? 'Run self-update again later.'
-    : `Check that release v${shown(missingRelease)} exists, then run self-update again.`;
+    : `Check that release ${shown(missingRelease)} exists, then run self-update again.`;
 }
 
 function requestFailed(
@@ -151,8 +151,8 @@ function canUpdate({ channel, found, name, running }: FoundRelease): string {
   return `${shown(name)} can update from ${shown(running)} to ${shown(found)} on the ${shown(channel)} channel.`;
 }
 
-function downloading(asset: string, version: string, repository: string): string {
-  return `Downloading ${shown(asset)} from v${shown(version)} of ${shown(repository)}.`;
+function downloading(asset: string, tag: string, repository: string): string {
+  return `Downloading ${shown(asset)} from ${shown(tag)} of ${shown(repository)}.`;
 }
 
 function updated(name: string, running: string, version: string): string {
@@ -228,8 +228,11 @@ const refreshStarted = 'Started a refresh of the update check.';
 /** The `trace` log template before each request the Command sends. */
 const requestedUrl = 'Requested {url}.';
 
-/** The `debug` log template once a run without a version found a newer release on its channel. */
-const resolvedVersion = 'Resolved v{version} on the {channel} channel.';
+/**
+ * The `debug` log template once a run without a version found a newer release on its channel,
+ * named by its tag.
+ */
+const resolvedVersion = 'Resolved {tag} on the {channel} channel.';
 
 /** The `debug` log template once the downloaded asset matches its listed digest. */
 const verifiedAssetDigest = 'Verified {asset} against SHA256SUMS.';
@@ -239,19 +242,19 @@ const verifiedAssetDigest = 'Verified {asset} against SHA256SUMS.';
  * and the Command's refusal before any request say them.
  */
 
-/** What every attestation sentence names: the asset, the version being installed, and the repository. */
+/** What every attestation sentence names: the asset, the release's tag, and the repository. */
 interface AttestedRelease {
   /** The release asset the attestation covers. */
   readonly asset: string;
-  /** The release's version, without its `v`. */
-  readonly version: string;
+  /** The release's tag, `<tagPrefix>v<version>`, such as `v1.5.1` or `sync/v1.5.1`. */
+  readonly tag: string;
   /** The repository whose release it is, as `owner/name`. */
   readonly repository: string;
 }
 
-/** The release an attestation sentence names, as `<asset> from v<version> of <repository>`. */
-function attestedRelease({ asset, repository, version }: AttestedRelease): string {
-  return `${shown(asset)} from v${shown(version)} of ${shown(repository)}`;
+/** The release an attestation sentence names, as `<asset> from <tag> of <repository>`. */
+function attestedRelease({ asset, repository, tag }: AttestedRelease): string {
+  return `${shown(asset)} from ${shown(tag)} of ${shown(repository)}`;
 }
 
 function attestationCacheNotAbsolute(name: string, variable: string): string {
@@ -280,8 +283,8 @@ function attestationsUnreadable(release: AttestedRelease, name: string, running:
   return `GitHub's list of the attestations of ${attestedRelease(release)} is not in a form ${shown(name)} ${shown(running)} reads. Install the newest release with install.sh.`;
 }
 
-function noAttestation({ asset, repository, version }: AttestedRelease): string {
-  return `Release v${shown(version)} of ${shown(repository)} has no attestation for ${shown(asset)}. Install a release that has one by naming its version, or ask its maintainers to attest their release assets.`;
+function noAttestation({ asset, repository, tag }: AttestedRelease): string {
+  return `Release ${shown(tag)} of ${shown(repository)} has no attestation for ${shown(asset)}. Install a release that has one by naming its version, or ask its maintainers to attest their release assets.`;
 }
 
 function trustRootUnreachable(name: string, status: number | undefined): string {
@@ -313,7 +316,7 @@ function attestationOtherSigner(release: AttestedRelease, workflow: string): str
 }
 
 function attestationOtherRef(release: AttestedRelease): string {
-  return `The attestation of ${attestedRelease(release)} comes from a run that was not on tag v${shown(release.version)}. Tell its maintainers to attest from the tag, and name another version to install a release that verifies.`;
+  return `The attestation of ${attestedRelease(release)} comes from a run that was not on tag ${shown(release.tag)}. Tell its maintainers to attest from the tag, and name another version to install a release that verifies.`;
 }
 
 function attestationOtherSubject(release: AttestedRelease): string {

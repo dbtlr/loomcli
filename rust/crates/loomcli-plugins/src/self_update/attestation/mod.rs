@@ -13,7 +13,7 @@
 //!    and the DSSE signature;
 //! 3. the certificate names GitHub Actions' issuer, the pinned workflow in the application's
 //!    repository, and that repository as its Source Repository URI;
-//! 4. its Source Repository Ref is `refs/tags/v<version>`;
+//! 4. its Source Repository Ref is `refs/tags/<tag>`, the release's tag, `<tagPrefix>v<version>`;
 //! 5. its in-toto statement is SLSA provenance v1 with a subject that has the asset's name and
 //!    the digest `SHA256SUMS` lists.
 //!
@@ -117,8 +117,8 @@ pub(crate) struct Check<'a> {
     pub(crate) asset: &'a str,
     /// The repository the Command resolved, after any redirect.
     pub(crate) repository: &'a str,
-    /// The version being installed, without its `v`.
-    pub(crate) version: &'a str,
+    /// The tag of the release being installed, `<tagPrefix>v<version>`.
+    pub(crate) tag: &'a str,
     /// The asset's SHA-256 digest that `SHA256SUMS` lists, in lowercase hexadecimal.
     pub(crate) digest: &'a str,
     /// The application's cache directory, which holds Sigstore's trust root.
@@ -137,10 +137,10 @@ impl Check<'_> {
     }
 }
 
-/// A sentence about the release, which every attestation sentence names as its asset, version,
-/// and repository.
+/// A sentence about the release, which every attestation sentence names as its asset, tag, and
+/// repository.
 fn released(check: &Check<'_>, sentence: impl FnOnce(&str, &str, &str) -> Phrase) -> Phrase {
-    sentence(check.asset, check.version, check.repository)
+    sentence(check.asset, check.tag, check.repository)
 }
 
 /// The cancellation's echo, once the run has been cancelled.
@@ -203,8 +203,8 @@ impl Context<'_> {
     fn unreadable(&self) -> Fault {
         Fault::at(
             Step::Reads,
-            released(self.check, |asset, version, repository| {
-                messages::unreadable(asset, version, repository, self.check.name)
+            released(self.check, |asset, tag, repository| {
+                messages::unreadable(asset, tag, repository, self.check.name)
             }),
         )
     }
@@ -375,8 +375,8 @@ fn verified(bundle: &Bundle, context: &Context<'_>) -> Result<VerificationResult
     let not_verified = || {
         Fault::at(
             Step::Verifies,
-            released(context.check, |asset, version, repository| {
-                messages::not_verified(asset, version, repository)
+            released(context.check, |asset, tag, repository| {
+                messages::not_verified(asset, tag, repository)
             }),
         )
     };
@@ -417,7 +417,7 @@ fn expected_of(context: &Context<'_>) -> Expected {
     Expected {
         repositories,
         workflow: context.workflow.to_owned(),
-        version: check.version.to_owned(),
+        tag: check.tag.to_owned(),
     }
 }
 
@@ -434,24 +434,24 @@ fn release_fault(
     if !is_pinned_signer(&identity, &expected) {
         return Some(Fault::at(
             Step::SignedByWorkflow,
-            released(check, |asset, version, repository| {
-                messages::other_signer(asset, version, repository, context.workflow)
+            released(check, |asset, tag, repository| {
+                messages::other_signer(asset, tag, repository, context.workflow)
             }),
         ));
     }
     if !is_release_run(&identity, &expected) {
         return Some(Fault::at(
             Step::OnTag,
-            released(check, |asset, version, repository| {
-                messages::other_ref(asset, version, repository)
+            released(check, |asset, tag, repository| {
+                messages::other_ref(asset, tag, repository)
             }),
         ));
     }
     let SignatureContent::DsseEnvelope(envelope) = &bundle.content else {
         return Some(Fault::at(
             Step::NamesAsset,
-            released(check, |asset, version, repository| {
-                messages::other_subject(asset, version, repository)
+            released(check, |asset, tag, repository| {
+                messages::other_subject(asset, tag, repository)
             }),
         ));
     };
@@ -465,8 +465,8 @@ fn release_fault(
     } else {
         Some(Fault::at(
             Step::NamesAsset,
-            released(check, |asset, version, repository| {
-                messages::other_subject(asset, version, repository)
+            released(check, |asset, tag, repository| {
+                messages::other_subject(asset, tag, repository)
             }),
         ))
     }

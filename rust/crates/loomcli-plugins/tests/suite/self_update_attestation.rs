@@ -1117,3 +1117,41 @@ fn flip_last_bit(text: &str) -> String {
     }
     out
 }
+
+#[tokio::test]
+async fn an_application_with_a_tag_prefix_fails_the_release_step_for_an_attestation_of_the_bare_tag()
+ {
+    let release = cargo_dist();
+    let scenario = Scenario {
+        tag_prefix: Some("sync/".to_owned()),
+        ..Scenario::attested(release.clone())
+    };
+    let (ran, outcome) = refuse(&scenario).await;
+    let named = format!(
+        "{} from sync/v{} of {}",
+        release.asset, release.version, release.repository
+    );
+    assert_eq!(
+        outcome,
+        refused(&format!(
+            "The attestation of {named} comes from a run that was not on tag sync/v{}. Tell its maintainers to attest from the tag, and {ANOTHER_VERSION}",
+            release.version
+        ))
+    );
+    // The release under the prefix supplied the digest the attestation was listed for.
+    let github = format!("https://github.com/{}", release.repository);
+    assert_eq!(
+        ran.requests[..3],
+        [
+            format!("{github}/releases/latest"),
+            format!(
+                "{github}/releases/download/sync/v{}/SHA256SUMS",
+                release.version
+            ),
+            format!(
+                "https://release-assets.example/sync/v{}/SHA256SUMS",
+                release.version
+            ),
+        ]
+    );
+}

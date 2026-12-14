@@ -105,7 +105,7 @@ pub(crate) struct Client {
 }
 
 /// Where a request ended: a response, or a redirect the caller asked to stop at, which was not
-/// requested. A response's `github` is the last github.com URL the request reached or a redirect
+/// requested. Each one's `github` is the last github.com URL the request reached or a redirect
 /// named.
 pub(crate) enum Followed {
     Response {
@@ -114,6 +114,7 @@ pub(crate) enum Followed {
     },
     Stopped {
         stopped: Url,
+        github: Url,
     },
 }
 
@@ -235,7 +236,10 @@ impl Client {
                 github = next.clone();
             }
             if stop(&next) {
-                return Ok(Followed::Stopped { stopped: next });
+                return Ok(Followed::Stopped {
+                    stopped: next,
+                    github,
+                });
             }
             redirects += 1;
             url = next;

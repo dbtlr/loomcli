@@ -35,8 +35,8 @@ pub(crate) struct Expected {
     pub(crate) repositories: Vec<String>,
     /// The pinned workflow's path.
     pub(crate) workflow: String,
-    /// The version being installed, without its `v`.
-    pub(crate) version: String,
+    /// The tag of the release being installed, `<tagPrefix>v<version>`.
+    pub(crate) tag: String,
 }
 
 /// What follows `repository` in `text`, when `text` is the GitHub prefix and then that repository,
@@ -79,9 +79,9 @@ pub(crate) fn is_pinned_signer(identity: &SignerIdentity, expected: &Expected) -
             .is_some_and(|uri| is_repository(uri, expected))
 }
 
-/// Whether the run that signed was on the release's own tag.
+/// Whether the run that signed was on the release's own tag, its prefix included.
 pub(crate) fn is_release_run(identity: &SignerIdentity, expected: &Expected) -> bool {
-    identity.source_repository_ref.as_deref() == Some(&format!("refs/tags/v{}", expected.version))
+    identity.source_repository_ref.as_deref() == Some(&format!("refs/tags/{}", expected.tag))
 }
 
 /// Whether one subject of the statement has both the asset's name and its SHA-256 digest, the
@@ -145,7 +145,7 @@ mod tests {
     fn expected() -> Expected {
         Expected {
             repositories: vec!["acme/notes".to_owned(), "acme/notes2".to_owned()],
-            version: "1.5.1".to_owned(),
+            tag: "v1.5.1".to_owned(),
             workflow: ".github/workflows/release.yml".to_owned(),
         }
     }
@@ -291,6 +291,25 @@ mod tests {
             ..signer()
         };
         assert!(!is_release_run(&none, &expected()));
+    }
+
+    #[test]
+    fn a_release_run_of_a_prefixed_tag_is_on_that_tag_and_prefix_alone() {
+        let prefixed = Expected {
+            repositories: vec!["acme/tools".to_owned()],
+            tag: "sync/v1.5.1".to_owned(),
+            workflow: ".github/workflows/release.yml".to_owned(),
+        };
+        assert!(is_release_run(
+            &with_ref("refs/tags/sync/v1.5.1"),
+            &prefixed
+        ));
+        for reference in ["refs/tags/v1.5.1", "refs/tags/notes/v1.5.1"] {
+            assert!(
+                !is_release_run(&with_ref(reference), &prefixed),
+                "{reference}"
+            );
+        }
     }
 
     const DIGEST: &str = "abababababababababababababababababababababababababababababababab";

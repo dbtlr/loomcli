@@ -155,12 +155,12 @@ function identityOf(signer: Signer): SignerIdentity {
   };
 }
 
-/** What the identity and release checks compare against: both repositories, the workflow, the version. */
+/** What the identity and release checks compare against: both repositories, the workflow, the tag. */
 function expectedOf({ check, workflow }: Context): Expected {
   const baked = check.host.release.release?.repository;
   return {
     repositories: baked === undefined ? [check.repository] : [baked, check.repository],
-    version: check.version,
+    tag: check.tag,
     workflow,
   };
 }

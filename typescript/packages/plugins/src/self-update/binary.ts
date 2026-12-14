@@ -4,10 +4,14 @@ import type { Host } from '@loomcli/core';
 import { parseVersion } from './version.js';
 import type { Version } from './version.js';
 
-/** A release binary: the asset it was built as, where its releases are, and its version. */
+/**
+ * A release binary: the asset it was built as, where its releases are, the tag prefix they carry,
+ * empty for none, and its version.
+ */
 interface ReleaseBinary {
   readonly asset: string;
   readonly repository: string;
+  readonly tagPrefix: string;
   readonly channel: string;
   readonly running: Version;
 }
@@ -22,8 +26,8 @@ function releaseBinary(host: Host): ReleaseBinary | undefined {
   if (release?.asset === undefined || running === undefined) {
     return undefined;
   }
-  const { asset, channel, repository } = release;
-  return { asset, channel, repository, running };
+  const { asset, channel, repository, tagPrefix = '' } = release;
+  return { asset, channel, repository, running, tagPrefix };
 }
 
 export type { ReleaseBinary };

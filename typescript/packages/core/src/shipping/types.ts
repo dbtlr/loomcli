@@ -20,6 +20,11 @@ export interface ReleaseFacts {
     readonly asset?: string;
     /** The full package name from the release manifest, including its scope. */
     readonly npmPackage?: string;
+    /**
+     * The text before `v<version>` in the tag of each of the package's releases, such as `sync/`,
+     * present only when the build's configuration file sets it.
+     */
+    readonly tagPrefix?: string;
   };
   /**
    * How the release was installed, from a matching installation record or the running

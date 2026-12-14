@@ -94,9 +94,18 @@ pub(crate) fn parse_version(text: &str) -> Option<Version> {
     })
 }
 
-/// The version a tag names, `v` and a semantic version, or `None` for any other tag.
-pub(crate) fn version_of_tag(tag: &str) -> Option<Version> {
-    tag.strip_prefix(VERSION_PREFIX).and_then(parse_version)
+/// The version a tag names when it is exactly `tag_prefix`, `v`, and a semantic version, or `None`
+/// for any other tag, so a tag under another prefix, or under none where the application has one,
+/// names no release of the application.
+pub(crate) fn version_of_tag(tag: &str, tag_prefix: &str) -> Option<Version> {
+    tag.strip_prefix(tag_prefix)
+        .and_then(|rest| rest.strip_prefix(VERSION_PREFIX))
+        .and_then(parse_version)
+}
+
+/// The tag of the release of `version` under `tag_prefix`: `<tagPrefix>v<version>`.
+pub(crate) fn tag_of(tag_prefix: &str, version: &Version) -> String {
+    format!("{tag_prefix}{VERSION_PREFIX}{}", version.text)
 }
 
 /// A version the operator typed, with or without a leading `v`.
@@ -204,8 +213,8 @@ mod tests {
         for text in ["01.0.0", "1.0.0-01", "1.0", "v1.0.0"] {
             assert_eq!(parse_version(text), None, "{text}");
         }
-        assert_eq!(version_of_tag("V1.0.0"), None);
-        let next = version_of_tag("v1.6.0-next.2").unwrap();
+        assert_eq!(version_of_tag("V1.0.0", ""), None);
+        let next = version_of_tag("v1.6.0-next.2", "").unwrap();
         assert_eq!(channel_of(&next), "next");
     }
 

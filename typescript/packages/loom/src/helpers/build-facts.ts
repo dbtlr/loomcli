@@ -139,9 +139,11 @@ function releaseGroup(
   const version = releaseVersion(manifest);
   const repository = releaseRepository(manifest, release.repository);
   const { name } = manifest;
+  const { tagPrefix } = release;
   const group = {
     ...(typeof name === 'string' && name !== '' ? { npmPackage: name } : {}),
     repository,
+    ...(tagPrefix === undefined ? {} : { tagPrefix }),
     version,
   };
   if (target.kind === 'bundle') {
@@ -166,6 +168,8 @@ export interface BuildFacts {
     readonly asset?: string;
     readonly npmPackage?: string;
     readonly repository: string;
+    /** The configuration file's `tagPrefix`, present only when the file sets it. */
+    readonly tagPrefix?: string;
     readonly version: string;
   };
 }
@@ -183,7 +187,13 @@ export interface FactsRequest {
   readonly build: Build;
   readonly manifest: Manifest;
   readonly name: string | undefined;
-  readonly release: { readonly repository: string | undefined } | undefined;
+  /**
+   * The release options: `--repository`, and the configuration file's `tagPrefix`, which no option
+   * sets.
+   */
+  readonly release:
+    | { readonly repository: string | undefined; readonly tagPrefix: string | undefined }
+    | undefined;
   readonly target: BuildTarget;
 }
 

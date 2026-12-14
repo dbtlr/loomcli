@@ -22,6 +22,8 @@ interface GitHub {
   releases: Record<string, { assets: Record<string, string>; sums: string | null }>;
 }
 interface UpdateScenario {
+  /** The application's name, `notes` when it is not named. */
+  name?: string | undefined;
   github: GitHub;
   requests: string;
   release?: ReleaseFacts | undefined;
@@ -37,6 +39,18 @@ interface UpdateScenario {
   /** The workflow `attestation()` pins, which sets `attestation` when it is named. */
   attestation?: string | undefined;
 }
+/** A feed link's tag with each percent-encoded character decoded, or the text as it is. */
+function decodedTag(text: string) {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+/** The entries one page of the release feed lists, as GitHub's does. */
+const feedPageSize = 10;
+
 function redirect(status: number, location: string) {
   return new Response(null, { headers: { location }, status });
 }
@@ -93,8 +107,21 @@ function selfUpdateApplication(
     return undefined;
   }
 
-  /** The Atom feed GitHub serves: one entry per tag, newest first, each linking its tag page. */
-  function feed(repository: string) {
+  /**
+   * The feed's entries on one page, ten a page, newest first: after the tag `after` names, the ten
+   * after that tag's entry, and the first ten for no `after` or for a tag the feed does not hold,
+   * as GitHub answers.
+   */
+  function feedPage(after: string | null) {
+    const at = after === null ? -1 : github.feed.findIndex((tag) => decodedTag(tag) === after);
+    return github.feed.slice(at + 1, at + 1 + feedPageSize);
+  }
+
+  /**
+   * The Atom feed GitHub serves: one entry per tag on the page, newest first, each linking its tag
+   * page as the scenario writes the tag, so a `/` in it is written `%2F` as GitHub writes it.
+   */
+  function feed(repository: string, after: string | null) {
     // An entry for another repository's tag, which a feed never holds for this one, must be passed over.
     const foreign = (github.foreign ?? [])
       .map(
@@ -102,7 +129,7 @@ function selfUpdateApplication(
           `<entry><link rel="alternate" type="text/html" href="https://github.com/${owner}/releases/tag/${tag}"/></entry>`,
       )
       .join('');
-    const entries = github.feed
+    const entries = feedPage(after)
       .map(
         (tag) =>
           `<entry><id>tag:github.com,2008:Repository/1/${tag}</id><link rel="alternate" type="text/html" href="https://github.com/${repository}/releases/tag/${tag}"/><title>${tag}</title><content type="html">&lt;a href=&quot;https://github.com/${repository}/releases/tag/v99.0.0&quot;&gt;notes&lt;/a&gt;</content></entry>`,
@@ -131,23 +158,25 @@ function selfUpdateApplication(
       return new Response('<html></html>', { status: 200 });
     }
     if (path === 'releases.atom') {
-      return new Response(feed(found.repository), { status: 200 });
+      return new Response(feed(found.repository, url.searchParams.get('after')), { status: 200 });
     }
-    const download = /^releases\/download\/(?<tag>[^/]+)\/(?<file>[^/]+)$/u.exec(path)?.groups;
+    // A tag may hold a `/`, written as it is or percent-encoded, and the file is the last segment.
+    const download = /^releases\/download\/(?<tag>.+)\/(?<file>[^/]+)$/u.exec(path)?.groups;
+    const tag = decodedTag(download?.tag ?? '');
     const file =
-      download === undefined
-        ? undefined
-        : assetOf(github.releases[download.tag ?? ''], download.file ?? '');
+      download === undefined ? undefined : assetOf(github.releases[tag], download.file ?? '');
     if (download === undefined || file === undefined || file === null) {
       return new Response('Not Found', { status: 404 });
     }
-    return redirect(302, `${assetHost}/${download.tag}/${download.file}`);
+    return redirect(302, `${assetHost}/${tag}/${download.file}`);
   }
 
-  /** What the asset host answers: the file's bytes. */
+  /** What the asset host answers: the file's bytes, the tag every segment before the file's. */
   function answerAssets(url: URL) {
-    const [tag, file] = url.pathname.slice(1).split('/');
-    const release = github.releases[tag ?? ''];
+    const segments = url.pathname.slice(1).split('/');
+    const file = segments.pop();
+    const tag = segments.join('/');
+    const release = github.releases[tag];
     const body = file === 'SHA256SUMS' ? release?.sums : release?.assets[file ?? ''];
     return new Response(body, { status: 200 });
   }
@@ -324,7 +353,7 @@ function selfUpdateApplication(
     return scenario.help === 'after' ? [update, help(), ...extras()] : [update, ...extras()];
   }
 
-  const app = new Application('notes', {
+  const app = new Application(scenario.name ?? 'notes', {
     description: 'A fixture application.',
     plugins: plugins(),
     version: scenario.release?.release?.version ?? '0.0.0',

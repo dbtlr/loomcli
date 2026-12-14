@@ -25,6 +25,9 @@ pub(crate) struct BakedRelease {
     pub(crate) repository: String,
     /// A compiled binary's release asset name, nonempty.
     pub(crate) asset: Option<String>,
+    /// The text before `v<version>` in the tag of each release: one or more portable names, each
+    /// followed by `/`.
+    pub(crate) tag_prefix: Option<String>,
 }
 
 /// Reads one baked value. The error is the sentence that names the member at fault, such as
@@ -73,10 +76,33 @@ fn read_release(group: &Value) -> Result<BakedRelease, String> {
         Some(Value::String(asset)) if !asset.is_empty() => Some(asset.clone()),
         other => return Err(held_member("asset", other)),
     };
+    let tag_prefix = match members.get("tagPrefix") {
+        None => None,
+        Some(Value::String(prefix)) if is_tag_prefix(prefix) => Some(prefix.clone()),
+        other => return Err(held_member("tagPrefix", other)),
+    };
     Ok(BakedRelease {
         version,
         repository,
         asset,
+        tag_prefix,
+    })
+}
+
+/// Whether `text` is a tag prefix, as the `tagPrefix` key of `loom.config.json` states it: one or
+/// more portable names, each followed by `/`, where a portable name holds letters, digits, `.`,
+/// `_`, and `-`, and starts with neither `-` nor `.`.
+fn is_tag_prefix(text: &str) -> bool {
+    let Some(names) = text.strip_suffix('/') else {
+        return false;
+    };
+    names.split('/').all(|name| {
+        name.bytes()
+            .next()
+            .is_some_and(|first| first.is_ascii_alphanumeric() || first == b'_')
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
     })
 }
 
@@ -194,6 +220,26 @@ mod tests {
                 r#"{"build":"distributed","release":{"version":"1.0.0","repository":"acme/probe","asset":""}}"#,
                 r#"hold release asset """#,
             ),
+            (
+                r#"{"build":"distributed","release":{"version":"1.0.0","repository":"acme/tools","tagPrefix":"sync"}}"#,
+                r#"hold release tagPrefix "sync""#,
+            ),
+            (
+                r#"{"build":"distributed","release":{"version":"1.0.0","repository":"acme/tools","tagPrefix":""}}"#,
+                r#"hold release tagPrefix """#,
+            ),
+            (
+                r#"{"build":"distributed","release":{"version":"1.0.0","repository":"acme/tools","tagPrefix":"-sync/"}}"#,
+                r#"hold release tagPrefix "-sync/""#,
+            ),
+            (
+                r#"{"build":"distributed","release":{"version":"1.0.0","repository":"acme/tools","tagPrefix":"tools//"}}"#,
+                r#"hold release tagPrefix "tools//""#,
+            ),
+            (
+                r#"{"build":"distributed","release":{"version":"1.0.0","repository":"acme/tools","tagPrefix":3}}"#,
+                "hold release tagPrefix 3",
+            ),
             ("not json", "are not JSON"),
         ];
         for (value, found) in cases {
@@ -228,9 +274,21 @@ mod tests {
                     version: "1.0.0".to_owned(),
                     repository: "acme/probe".to_owned(),
                     asset: None,
+                    tag_prefix: None,
                 }),
             })
         );
+    }
+
+    #[test]
+    fn a_baked_tag_prefix_reads_in_the_release_group() {
+        for prefix in ["sync/", "tools/sync/", "_a.b-c/"] {
+            let read = read_facts(&format!(
+                r#"{{"build":"distributed","release":{{"repository":"acme/tools","tagPrefix":"{prefix}","version":"1.5.0"}}}}"#
+            ))
+            .map(|facts| facts.release.and_then(|release| release.tag_prefix));
+            assert_eq!(read, Ok(Some(prefix.to_owned())), "{prefix}");
+        }
     }
 
     #[test]

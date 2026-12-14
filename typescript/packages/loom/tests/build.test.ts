@@ -678,6 +678,26 @@ test('a Bun compile target with its variants names its asset with them', async (
   });
 });
 
+test('a release bakes the tagPrefix key of loom.config.json in its release group, and --facts and --define print it', async () => {
+  const manifest = { bin: { probe: 'dist/main.js' }, repository: 'acme/tools' };
+  const prefixed = probePackage(manifest, { 'loom.config.json': '{ "tagPrefix": "sync/" }' });
+  const group =
+    '{"build":"distributed","release":{"npmPackage":"@acme/probe","repository":"acme/tools","tagPrefix":"sync/","version":"1.0.0"}}';
+  await expect(printed(prefixed, ['--target', 'node', '--release', '--facts'])).resolves.toBe(
+    `${group}\n`,
+  );
+  await expect(printed(prefixed, ['--target', 'node', '--release', '--define'])).resolves.toBe(
+    `__LOOM_RELEASE__=${group}\n`,
+  );
+  await expect(printed(prefixed, ['--target', 'node', '--facts'])).resolves.toBe(
+    '{"build":"distributed"}\n',
+  );
+  const bare = probePackage(manifest);
+  await expect(printed(bare, ['--target', 'node', '--release', '--facts'])).resolves.toBe(
+    '{"build":"distributed","release":{"npmPackage":"@acme/probe","repository":"acme/tools","version":"1.0.0"}}\n',
+  );
+});
+
 test('--build development writes an artifact that reads development and shows its author a defect', async () => {
   const root = probePackage();
   const runResult = await loom(root, ['build', '--target', 'node', '--build', 'development']);

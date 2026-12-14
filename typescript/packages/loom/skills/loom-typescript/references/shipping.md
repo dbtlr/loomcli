@@ -17,7 +17,7 @@ This reference covers how to build, release, install, and update a Loom applicat
 
 ## Bake the release facts
 
-- **Build releases with `--release`.** The build bakes `version` from `package.json`, `repository` as `owner/name` from the `repository` field or `--repository`, and `npmPackage` from the manifest's `name` when present, scope included, which `--target npm` also bakes into each platform binary. A compile target also bakes `asset` as `<name>-<platform>`, such as `notes-linux-x64-musl`. Update notices need a release build. Replacement through self-update also needs a release asset and a matching script installation record.
+- **Build releases with `--release`.** The build bakes `version` from `package.json`, `repository` as `owner/name` from the `repository` field or `--repository`, and `npmPackage` from the manifest's `name` when present, scope included, which `--target npm` also bakes into each platform binary. A compile target also bakes `asset` as `<name>-<platform>`, such as `notes-linux-x64-musl`. When `loom.config.json` sets `tagPrefix`, such as `notes/` in a repository that releases several packages, the build bakes it too, and self-update then reads and names only the releases tagged `notes/v<version>`. Update notices need a release build. Replacement through self-update also needs a release asset and a matching script installation record.
 - **The release channel comes from the version.** Core reads the channel as the first prerelease identifier, so `1.5.0-next.2` is on `next`, and a version without one is on `stable`. Choose prerelease identifiers as the channel names operators follow with `self-update --channel <channel>`.
 - **Tell operators a downgrade is not supported.** An application that installs skills keeps a record in a format a newer Loom may raise, and an older application cannot read a newer one, so its `skills install`, `skills update`, and `skills status` fail. An operator who moves from `next` back to `stable` removes the skill folders the record lists, then the record, then runs `skills install` again, under [No downgrade across a format change](../../../../../../docs/plugins/skills.md#global-installs).
 - **Read the facts from the host.** An action reads `host.release`, and a test supplies facts through its process handle, under [release facts](../../../../../../docs/core/release-facts.md). Never import or pass them yourself.
@@ -38,7 +38,7 @@ When the Application's name differs from the `bin` key, a binary that `install.s
 ## Cut the version from fragments
 
 - Add a change fragment for each consumer-visible change, and run `loom changelog check` in CI.
-- Cut with `loom changelog write` before you build a release, because `--release` bakes the `package.json` version, and the release tag is `v<version>`.
+- Cut with `loom changelog write` before you build a release, because `--release` bakes the `package.json` version, and the release tag is `<tagPrefix>v<version>`, which is `v<version>` for a package that sets no `tagPrefix`.
 - Print the release page's body with `loom changelog notes <version>`.
 - A prerelease cut, `loom changelog write --target 1.5.0-next.1`, sets the version and keeps the fragments pending until the stable cut.
 - One cut can set several binaries' versions through `sharedVersion`, so they ship from one tag.

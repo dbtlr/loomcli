@@ -132,6 +132,8 @@ mod piped_views;
 mod self_update_attestation;
 #[cfg(feature = "self-update")]
 mod self_update_command;
+#[cfg(all(feature = "self-update", feature = "verbose"))]
+mod self_update_tag_prefix;
 #[cfg(feature = "service")]
 mod service_install;
 #[cfg(feature = "service")]

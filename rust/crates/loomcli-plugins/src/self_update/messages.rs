@@ -102,7 +102,8 @@ mod sentences {
         )
     }
 
-    /// The sentence for a request that failed, with the correction a named version's `404` reads.
+    /// The sentence for a request that failed, with the correction a named version's `404` reads,
+    /// which names the release by its tag, `named`.
     pub(super) fn request_failed(
         name: &str,
         url: &str,
@@ -125,7 +126,7 @@ mod sentences {
         }
         let correction = match (named, status) {
             (Some(named), Some(NOT_FOUND)) => format!(
-                "Check that release v{} exists, then run self-update again.",
+                "Check that release {} exists, then run self-update again.",
                 shown(named)
             ),
             _ => "Run self-update again later.".to_owned(),
@@ -254,12 +255,12 @@ mod sentences {
         )
     }
 
-    /// The line before the download starts.
-    pub(super) fn downloading_line(asset: &str, version: &str, repository: &str) -> String {
+    /// The line before the download starts, naming the release by its tag.
+    pub(super) fn downloading_line(asset: &str, tag: &str, repository: &str) -> String {
         format!(
-            "Downloading {} from v{} of {}.",
+            "Downloading {} from {} of {}.",
             shown(asset),
-            shown(version),
+            shown(tag),
             shown(repository)
         )
     }
@@ -311,7 +312,7 @@ mod sentences {
 
     pub(super) const REQUESTED: &str = "Requested {url}.";
 
-    pub(super) const RESOLVED: &str = "Resolved v{version} on the {channel} channel.";
+    pub(super) const RESOLVED: &str = "Resolved {tag} on the {channel} channel.";
 
     pub(super) const VERIFIED: &str = "Verified {asset} against SHA256SUMS.";
 

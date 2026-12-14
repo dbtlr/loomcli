@@ -164,7 +164,13 @@ function releaseCommand(
   if (command === undefined || running === undefined) {
     return { skipped: { kind: 'no-command', method: installation.method, name } };
   }
-  return { channel: release.channel, command, repository: release.repository, running };
+  return {
+    channel: release.channel,
+    command,
+    repository: release.repository,
+    running,
+    tagPrefix: release.tagPrefix ?? '',
+  };
 }
 
 /** Qualifies a run in the contract's order before reading the cache. */
@@ -266,8 +272,14 @@ async function notify(run: Qualified, { log, out }: { log: Log; out: Out }): Pro
     await say(out.info(noticeLine(run, newer)));
   }
   if (!reading.fresh) {
-    const { channel, repository } = run;
-    const entry = { channel, checked: new Date(now), latest: reading.latest, repository };
+    const { channel, repository, tagPrefix } = run;
+    const entry = {
+      channel,
+      checked: new Date(now),
+      latest: reading.latest,
+      repository,
+      tagPrefix,
+    };
     if (refresh(run, entry, log)) {
       log.debug(selfUpdatePhrase('refreshStarted'));
     }

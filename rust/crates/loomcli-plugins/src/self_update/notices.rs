@@ -113,6 +113,7 @@ struct Qualified {
     name: String,
     repository: String,
     channel: String,
+    tag_prefix: String,
     running: Version,
     command: UpgradeCommand,
     directory: PathBuf,
@@ -123,6 +124,7 @@ impl Qualified {
         Lookup {
             repository: &self.repository,
             channel: &self.channel,
+            tag_prefix: &self.tag_prefix,
         }
     }
 }
@@ -163,6 +165,7 @@ fn qualified<'a>(
         name: name.to_owned(),
         repository: release.repository.clone(),
         channel: release.channel.clone(),
+        tag_prefix: release.tag_prefix.clone().unwrap_or_default(),
         running,
         command,
         directory,

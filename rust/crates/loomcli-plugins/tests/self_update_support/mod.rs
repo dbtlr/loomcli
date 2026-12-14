@@ -153,6 +153,34 @@ pub struct FakeGitHub {
     pub locked: Option<PathBuf>,
 }
 
+/// The entries one page of the release feed lists, as GitHub's does.
+const FEED_PAGE_SIZE: usize = 10;
+
+/// A feed link's tag with each percent-encoded character decoded, or the text as it is.
+pub fn decoded_tag(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut decoded = Vec::new();
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        let escaped = (byte == b'%')
+            .then(|| text.get(at + 1..at + 3))
+            .flatten()
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match escaped {
+            Some(value) => {
+                decoded.push(value);
+                at += 3;
+            }
+            None if byte == b'%' => return text.to_owned(),
+            None => {
+                decoded.push(byte);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8(decoded).unwrap_or_else(|_| text.to_owned())
+}
+
 fn redirect(status: u16, location: &str) -> TransportResponse {
     TransportResponse::redirect(status, location)
 }
@@ -180,8 +208,21 @@ impl FakeGitHub {
         None
     }
 
-    /// The Atom feed GitHub serves: one entry per tag, newest first, each linking its tag page.
-    fn feed(&self, repository: &str) -> String {
+    /// The feed's entries on one page, ten a page, newest first: after the tag `after` names, the
+    /// ten after that tag's entry, and the first ten for no `after` or for a tag the feed does not
+    /// hold, as GitHub answers.
+    fn feed_page(&self, after: Option<&str>) -> &[String] {
+        let feed = &self.github.feed;
+        let start = after
+            .and_then(|after| feed.iter().position(|tag| decoded_tag(tag) == after))
+            .map_or(0, |at| at + 1);
+        let end = (start + FEED_PAGE_SIZE).min(feed.len());
+        feed.get(start..end).unwrap_or_default()
+    }
+
+    /// The Atom feed GitHub serves: one entry per tag on the page, newest first, each linking its
+    /// tag page as the scenario writes the tag, so a `/` in it is written `%2F` as GitHub writes it.
+    fn feed(&self, repository: &str, after: Option<&str>) -> String {
         let foreign: String = self
             .github
             .foreign
@@ -193,8 +234,7 @@ impl FakeGitHub {
             })
             .collect();
         let entries: String = self
-            .github
-            .feed
+            .feed_page(after)
             .iter()
             .map(|tag| {
                 format!(
@@ -234,16 +274,23 @@ impl FakeGitHub {
             return text(200, "<html></html>");
         }
         if rest == "releases.atom" {
-            return text(200, &self.feed(&repository));
+            let after = url
+                .query_pairs()
+                .find(|(key, _)| key == "after")
+                .map(|(_, value)| value.into_owned());
+            return text(200, &self.feed(&repository, after.as_deref()));
         }
-        let download: Vec<&str> = rest.split('/').collect();
-        if let ["releases", "download", tag, file] = download.as_slice()
-            && let Some(release) = self.github.releases.get(*tag)
+        // A tag may hold a `/`, written as it is or percent-encoded, and the file is the last segment.
+        if let Some((tag, file)) = rest
+            .strip_prefix("releases/download/")
+            .and_then(|download| download.rsplit_once('/'))
+            && let tag = decoded_tag(tag)
+            && let Some(release) = self.github.releases.get(&tag)
         {
-            let found = if *file == "SHA256SUMS" {
+            let found = if file == "SHA256SUMS" {
                 release.sums.clone()
             } else {
-                release.assets.get(*file).cloned()
+                release.assets.get(file).cloned()
             };
             if found.is_some() {
                 return redirect(302, &format!("{ASSET_HOST}/{tag}/{file}"));
@@ -252,10 +299,10 @@ impl FakeGitHub {
         text(404, "Not Found")
     }
 
-    /// What the asset host answers: the file's bytes.
+    /// What the asset host answers: the file's bytes, the tag every segment before the file's.
     fn answer_assets(&self, url: &Url) -> TransportResponse {
         let path = url.path().strip_prefix('/').unwrap_or(url.path());
-        let (tag, file) = path.split_once('/').unwrap_or((path, ""));
+        let (tag, file) = path.rsplit_once('/').unwrap_or((path, ""));
         let release = self.github.releases.get(tag);
         let body = if file == "SHA256SUMS" {
             release.and_then(|release| release.sums.clone())
@@ -420,6 +467,12 @@ pub fn record_line(path: &Path, bytes: &str) -> String {
 
 /// A sandbox whose binary holds `bytes`, mode 755, and whose record names it.
 pub fn sandbox_with(bytes: &str) -> Sandbox {
+    sandbox_named("notes", bytes)
+}
+
+/// A sandbox of the application `name`, whose binary holds `bytes`, mode 755, and whose record
+/// names it.
+pub fn sandbox_named(name: &str, bytes: &str) -> Sandbox {
     let root = temporary_root("loom-self-update");
     let home = root.join("home");
     let state = root.join("state");
@@ -430,19 +483,16 @@ pub fn sandbox_with(bytes: &str) -> Sandbox {
         &state,
         &cache_home,
         &bin,
-        &state.join("notes").join("installation"),
+        &state.join(name).join("installation"),
     ] {
         fs::create_dir_all(directory).unwrap();
     }
-    let binary = bin.join("notes");
+    let binary = bin.join(name);
     fs::write(&binary, bytes).unwrap();
     fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
-    let record = state
-        .join("notes")
-        .join("installation")
-        .join("install.json");
+    let record = state.join(name).join("installation").join("install.json");
     fs::write(&record, record_line(&binary, bytes)).unwrap();
-    let cache = cache_home.join("notes");
+    let cache = cache_home.join(name);
     Sandbox {
         file: cache.join("update.json"),
         cache,

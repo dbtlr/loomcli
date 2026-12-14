@@ -43,6 +43,7 @@ import { join } from 'node:path';
 
 import { expect, test } from 'vite-plus/test';
 
+import { isReleaseRun } from '../src/self-update/attestation/checks.js';
 import { decodeSnappyBlock } from '../src/self-update/attestation/snappy.js';
 import {
   cargoDist,
@@ -810,5 +811,53 @@ test('without the setting, a run makes the requests it made before', async () =>
   expect(lines(ran.stderr)).toEqual([
     `Downloading ${named(cargoDist)}.`,
     'Updated notes from 0.0.1 to 0.34.0.',
+  ]);
+});
+
+/** A DER `UTF8String` of ASCII text shorter than 128 bytes, as a certificate extension holds it. */
+function derText(text: string): Uint8Array {
+  return new Uint8Array([0x0c, text.length, ...new TextEncoder().encode(text)]);
+}
+
+/** A signer whose Source Repository Ref extension holds `ref`. */
+function signerOn(ref: string) {
+  return {
+    extensions: [{ oid: { id: [1, 3, 6, 1, 4, 1, 57_264, 1, 14] }, value: derText(ref) }],
+    issuer: 'https://token.actions.githubusercontent.com',
+    subjectAlternativeName: undefined,
+  };
+}
+
+test('the release check passes only a run on the release tag with its prefix', () => {
+  const expected = {
+    repositories: ['acme/tools'],
+    tag: 'sync/v1.5.1',
+    workflow: '.github/workflows/release.yml',
+  };
+  expect(isReleaseRun(signerOn('refs/tags/sync/v1.5.1'), expected)).toBe(true);
+  expect(isReleaseRun(signerOn('refs/tags/v1.5.1'), expected)).toBe(false);
+  expect(isReleaseRun(signerOn('refs/tags/notes/v1.5.1'), expected)).toBe(false);
+  expect(isReleaseRun(signerOn('refs/tags/v1.5.1'), { ...expected, tag: 'v1.5.1' })).toBe(true);
+});
+
+test('an application with a tag prefix fails the release step for an attestation of the bare tag, and names its own tag', async () => {
+  const box = sandbox();
+  const ran = await run(box, ['self-update'], {
+    release: cargoDist,
+    tagPrefix: 'sync/',
+    workflow: cargoDist.workflow,
+  });
+  const release = `${cargoDist.asset} from sync/v${cargoDist.version} of ${cargoDist.repository}`;
+  expect(lines(ran.stderr)).toEqual([
+    `The attestation of ${release} comes from a run that was not on tag sync/v${cargoDist.version}. Tell its maintainers to attest from the tag, and ${anotherVersion}`,
+  ]);
+  expect(ran.status).toBe(1);
+  untouched(box);
+  expect(downloadedAsset(ran, cargoDist.asset)).toBe(false);
+  // The release under the prefix supplied the digest the attestation was listed for.
+  expect(ran.requests.slice(0, 3)).toEqual([
+    `https://github.com/${cargoDist.repository}/releases/latest`,
+    `https://github.com/${cargoDist.repository}/releases/download/sync/v${cargoDist.version}/SHA256SUMS`,
+    `https://release-assets.example/sync/v${cargoDist.version}/SHA256SUMS`,
   ]);
 });

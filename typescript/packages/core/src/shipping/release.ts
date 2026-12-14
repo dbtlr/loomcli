@@ -1,3 +1,4 @@
+import { isPortableName } from '../commands/declaration.js';
 import { invalidReleaseFacts } from '../diagnostics/rules.js';
 import { InternalError } from '../failures/errors.js';
 import { quoted } from '../failures/wording.js';
@@ -28,6 +29,18 @@ const semanticVersion =
 /** A repository as `owner/name`. */
 const ownerName = /^[\w.-]+\/[\w.-]+$/u;
 
+/**
+ * Whether a value is a tag prefix, as the `tagPrefix` key of `loom.config.json` states it: one or
+ * more portable names, each followed by `/`.
+ */
+function isTagPrefix(value: unknown): value is string {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  const names = value.split('/');
+  return names.length > 1 && names.pop() === '' && names.every(isPortableName);
+}
+
 /** The defect a malformed baked value is, its sentence naming what is wrong after the subject. */
 function malformed(found: string): { failure: InternalError } {
   return {
@@ -46,12 +59,26 @@ function heldMember(name: string, value: unknown): string {
     : `hold release ${name} ${quoted(value)}`;
 }
 
-/** The repository, asset, and npm package name, or the defect the first malformed one is. */
-function releaseSource(
-  repository: unknown,
-  asset: unknown,
-  npmPackage: unknown,
-): { source: Omit<ReleaseGroup, 'channel' | 'version'> } | { failure: InternalError } {
+/** The members of a baked release group that say where the release is and what it holds. */
+interface BakedSource {
+  readonly repository: unknown;
+  readonly asset: unknown;
+  readonly npmPackage: unknown;
+  readonly tagPrefix: unknown;
+}
+
+/**
+ * The repository, asset, npm package name, and tag prefix, or the defect the first malformed one
+ * is.
+ */
+function releaseSource({
+  asset,
+  npmPackage,
+  repository,
+  tagPrefix,
+}: BakedSource):
+  | { source: Omit<ReleaseGroup, 'channel' | 'version'> }
+  | { failure: InternalError } {
   if (typeof repository !== 'string' || !ownerName.test(repository)) {
     return malformed(heldMember('repository', repository));
   }
@@ -61,11 +88,15 @@ function releaseSource(
   if (npmPackage !== undefined && (typeof npmPackage !== 'string' || npmPackage === '')) {
     return malformed(heldMember('npmPackage', npmPackage));
   }
+  if (tagPrefix !== undefined && !isTagPrefix(tagPrefix)) {
+    return malformed(heldMember('tagPrefix', tagPrefix));
+  }
   return {
     source: {
       ...(asset === undefined ? {} : { asset }),
       ...(npmPackage === undefined ? {} : { npmPackage }),
       repository,
+      ...(tagPrefix === undefined ? {} : { tagPrefix }),
     },
   };
 }
@@ -84,12 +115,12 @@ function releaseGroup(value: unknown): { group: ReleaseGroup } | { failure: Inte
   if (!isPlainObject(value)) {
     return malformed('hold a release that is not an object');
   }
-  const { asset, npmPackage, repository, version } = value;
+  const { asset, npmPackage, repository, tagPrefix, version } = value;
   const channel = channelOf(version);
   if (typeof version !== 'string' || channel === undefined) {
     return malformed(heldMember('version', version));
   }
-  const read = releaseSource(repository, asset, npmPackage);
+  const read = releaseSource({ asset, npmPackage, repository, tagPrefix });
   return 'failure' in read ? read : { group: Object.freeze({ ...read.source, channel, version }) };
 }
 
