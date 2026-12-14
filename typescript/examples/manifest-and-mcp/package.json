@@ -1,0 +1,11 @@
+{
+  "name": "@loom/manifest-and-mcp",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@loomcli/core": "workspace:*",
+    "@loomcli/plugins": "workspace:*",
+    "@loomcli/validators": "workspace:*"
+  }
+}

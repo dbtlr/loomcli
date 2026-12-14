@@ -1,0 +1,16 @@
+[package]
+name = "manifest-and-mcp"
+description = "The Expose a command through the manifest and MCP lesson: one validated option, a manifest, and an MCP tool."
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+loomcli-core = { path = "../../crates/loomcli-core" }
+loomcli-plugins = { path = "../../crates/loomcli-plugins", features = ["manifest", "mcp"] }
+loomcli-validators = { path = "../../crates/loomcli-validators" }
