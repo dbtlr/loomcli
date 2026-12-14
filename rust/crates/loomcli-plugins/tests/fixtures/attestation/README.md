@@ -2,9 +2,8 @@
 
 These files are a byte copy of `typescript/packages/plugins/tests/fixtures/attestation/` at revision
 f78d1000. The Rust tests read this copy, never the reference's. The rest of this page is the
-reference's. The Rust tests that read the files are `tests/self_update_attestation.rs` and the unit
-tests under `src/self_update/attestation/`, and `tests/maps/self-update.md` maps them to the
-reference's. In Rust, the shipped seed root and `trusted_root.json` live in
+reference's. The Rust tests that read the files are `tests/suite/self_update_attestation.rs` and the
+unit tests under `src/self_update/attestation/`. In Rust, the shipped seed root and `trusted_root.json` live in
 `src/self_update/attestation/seed/`, and the tests stand the run host's clock at the recording's
 time through `MockFields::now`.
 

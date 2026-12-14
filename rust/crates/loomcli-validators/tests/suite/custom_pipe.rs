@@ -1,6 +1,7 @@
 //! Ports `create.test.ts`, `issue-code.test.ts`, and `pipe.test.ts`: `create_validator`,
 //! `issue_code`, and `pipe`. The Standard Schema protocol cases (promises, `~standard`, targets,
-//! realms, types) have no counterpart; see the test map.
+//! realms, types) have no counterpart, because a Rust validator answers synchronously and
+//! publishes no Standard Schema.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
