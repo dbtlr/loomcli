@@ -303,6 +303,16 @@ importers:
         specifier: workspace:*
         version: link:../../packages/core
 
+  examples/test-a-command:
+    dependencies:
+      '@loomcli/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+    devDependencies:
+      '@loomcli/testing':
+        specifier: workspace:*
+        version: link:../../packages/testing
+
   examples/textstat:
     dependencies:
       '@loom/explain':

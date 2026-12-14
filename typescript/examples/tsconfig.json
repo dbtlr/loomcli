@@ -9,6 +9,7 @@
     { "path": "validate-a-value" },
     { "path": "subcommands" },
     { "path": "file-or-stdin" },
-    { "path": "structured-result" }
+    { "path": "structured-result" },
+    { "path": "test-a-command" }
   ]
 }
