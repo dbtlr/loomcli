@@ -1,5 +1,5 @@
-//! The Rust authoring skill's Markdown files each compile as doctests, and none holds a code block
-//! rustdoc would compile by accident or skip.
+//! The Rust authoring skill's Markdown files each compile as doctests, and none holds an unlabelled
+//! code block, which rustdoc would compile as Rust, or one fenced `rs`, which it would skip.
 #![allow(clippy::unwrap_used)]
 
 use std::fs;

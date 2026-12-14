@@ -19,7 +19,7 @@ Keep these invariants:
 - Emit the result once, through `context.out.results(...)`, before the action returns. A return without the call, or a second call, fails the run with `ResultError`, exit 1. The type follows the declaration: `Context<I, ValueResult<V>>` takes a `V`, and `Context<I, RowsResult<Row>>` takes rows.
 - On a Command that declares a result, stdout carries the result and nothing else. The action's `out.print` and `out.render` write to stderr.
 - Under `rows()`, pass a `Vec`, any iterator, an iterator of `Result` rows through `RowSource::try_iter`, or a `Stream` through `RowSource::stream`, where an `Err` stops the sequence. A row view writes each row as it arrives; a whole view, `json` included, waits for every row. So `--format jsonl` leaves the earlier rows on stdout when a run fails partway. A Command whose JSON Lines must be all or nothing declares its own whole view, `.view("jsonl", jsonl::<[Row]>())` from `format::views`, which also opts that view out of `--fields`.
-- Write through `context.out`, never `println!`, `print!`, or `std::io::stdout()`, which the managed `clippy.toml` refuses. Under `invoke` and an MCP tool call the run's streams are capture sinks, so a direct write misses the capture, and in the MCP server over stdio it corrupts the protocol stream.
+- Write through `context.out`, never `println!`, `print!`, or `std::io::stdout()`. The managed `clippy.toml` refuses `std::io::stdout()` and `std::io::stderr()` alone, so `cargo clippy` passes a `println!`: search for the macros yourself. Under `invoke` and an MCP tool call the run's streams are capture sinks, so a direct write misses the capture, and in the MCP server over stdio it corrupts the protocol stream.
 
 ## Fail by returning a failure class
 

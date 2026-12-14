@@ -2,7 +2,7 @@
 
 This reference covers how to test a Rust Loom application: the assembly check, a committed copy of its skills, a whole run in the test's own process, one function with a built context, and the few cases that need the built binary.
 
-`loomcli-testing` is a development dependency, which `loom init` adds. Every run is `async`, so a test that runs the application is a `#[tokio::test]` function, and the package's development dependencies include `tokio` with the `macros` and `rt` features. The examples below sit in `main` so they compile as doctests: in a test file, each body sits in a `#[tokio::test]` function.
+`loomcli-testing` is a development dependency, which `loom init` adds. Every run is `async`, so a test that runs the application is a `#[tokio::test]` function. `loom init` does not add `tokio`, so add it to the development dependencies with the `macros` and `rt` features, such as `cargo add --dev tokio --features macros,rt`. The examples below sit in `main` so they compile as doctests: in a test file, each body sits in a `#[tokio::test]` function.
 
 ## Keep the assembly check
 

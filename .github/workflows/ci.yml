@@ -24,7 +24,7 @@ jobs:
   #   root is code. A file under docs/ or a Markdown file at the root or at the root of typescript/
   #   is docs, and a pull request whose TypeScript paths are all docs runs the docs tests in place of
   #   the Linux test jobs. A pull request with no TypeScript path at all, such as one that changes
-  #   only rust/, is none and skips the Linux TypeScript test and docs jobs.
+  #   only rust/ outside rust/skills/, is none and skips the Linux TypeScript test and docs jobs.
   # - conformance is true for TypeScript code or when a path is under conformance/.
   # - rust is true when a path is under rust/ or conformance/.
   # - A path under .github/, and any other path outside the four directories above except a Markdown

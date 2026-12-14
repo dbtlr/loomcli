@@ -26,7 +26,7 @@ const repositoryUrl = 'https://github.com/dbtlr/loomcli';
 /** A target that opens with a URL scheme (`https:`, `mailto:`), is protocol-relative, or is absolute. */
 const notRelative = /^(?:[a-z][a-z0-9+.-]*:|\/)/iu;
 
-/** One file of the authoring skill as the package ships it: its path below the folder and its text. */
+/** One file of an authoring skill as `loom` ships it: its path below the skill's folder and its text. */
 interface SkillSource {
   readonly path: string;
   readonly text: string;

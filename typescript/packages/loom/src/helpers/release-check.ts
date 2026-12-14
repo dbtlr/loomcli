@@ -35,7 +35,7 @@ import {
 import type { Checkout, Placement } from './repository.js';
 import { skillVersion } from './skill-version.js';
 
-/** The authoring skill `loom init` ships, whose version a release carries. */
+/** The TypeScript authoring skill `loom init` ships, whose version a release carries. */
 const authoringSkillPath = `${authoringSkillSource}/SKILL.md`;
 
 /**
