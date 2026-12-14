@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { cpSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -18,6 +19,16 @@ import { writeNotices } from './bundle-notices.mjs';
 
 const repositoryRoot = fileURLToPath(new URL('../', import.meta.url));
 const directory = join(repositoryRoot, 'packages/loom');
+
+/*
+ * The Rust authoring skill's source is under the Rust root, so the package's `skills` folder gets a
+ * copy of it, which `files` publishes and the compiled binary carries (ADR-0232). The copy is not
+ * committed, and an earlier one goes first so a file the source dropped does not stay.
+ */
+const rustSkillSource = join(repositoryRoot, '../rust/skills/loom-rust');
+const rustSkillCopy = join(directory, 'skills/loom-rust');
+rmSync(rustSkillCopy, { force: true, recursive: true });
+cpSync(rustSkillSource, rustSkillCopy, { recursive: true });
 
 /** Runs Bun in the toolchain's package directory and stops the build when Bun fails. */
 function bun(args) {

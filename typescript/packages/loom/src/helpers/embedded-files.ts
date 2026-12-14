@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { skillFolderFiles } from '../content/authoring-skill.js';
+import { rustSkillFolderFiles, skillFolderFiles } from '../content/authoring-skill.js';
 import type { SkillSource } from '../content/authoring-skill.js';
 
 /*
@@ -29,10 +29,15 @@ function readerScripts(): Record<Reader, string> {
   return { 'read-application': script('read-application'), 'read-skills': script('read-skills') };
 }
 
-/** The authoring skill's files, as the package's `skills` folder holds them. */
+/** The TypeScript authoring skill's files, as the package's `skills` folder holds them. */
 function skillFiles(): SkillSource[] {
   return skillFolderFiles();
 }
 
-export { skillFiles, readerScripts };
+/** The Rust authoring skill's files, as the repository's `rust/skills/loom-rust/` holds them. */
+function rustSkillFiles(): SkillSource[] {
+  return rustSkillFolderFiles();
+}
+
+export { rustSkillFiles, skillFiles, readerScripts };
 export type { Reader };

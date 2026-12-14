@@ -462,6 +462,103 @@ test('a release check derives the material baseline at the base without a tag', 
   });
 });
 
+/** A path in the workspace of a layered repository, from the top of its work tree. */
+const inside = (path: string) => `typescript/${path}`;
+
+/**
+ * A repository that holds its workspace in `typescript/` below the top, as this one does, beside a
+ * Rust root with its authoring skill and another file. Its authoring skill is at the next patch.
+ */
+function layeredRepository() {
+  return fixtureRepository({
+    files: {
+      [inside('.changes/README.md')]: '# Guide\n',
+      [inside('CHANGELOG.md')]: '# Changelog\n\n',
+      [inside('package.json')]: '{"name":"fixture","private":true}',
+      [inside('packages/core/index.js')]: 'export const value = 1;\n',
+      [inside('packages/core/package.json')]: JSON.stringify({
+        name: '@sample/core',
+        version: '0.4.7',
+      }),
+      [inside('packages/loom/package.json')]: JSON.stringify({
+        name: '@sample/loom',
+        private: true,
+      }),
+      [inside('packages/loom/skills/loom-typescript/SKILL.md')]: skillFile("'0.4.8'"),
+      [inside('pnpm-workspace.yaml')]: 'packages:\n  - packages/*\n',
+      'rust/skills/loom-rust/SKILL.md': skillFile("'0.21.0'"),
+      'rust/skills/loom-rust/references/shipping.md': '# Shipping\n',
+      'rust/src/lib.rs': '// A library.\n',
+    },
+    prefix: 'loom-pr-layered-',
+    tag: 'typescript/v0.4.7',
+  });
+}
+
+/** The check, run from the workspace below the top of a layered repository. */
+async function checkLayered(root: string, base: string, ...args: string[]) {
+  return await run(['pr', 'check', '--base', base, '--title', 'Fix output', ...args], {
+    cwd: join(root, 'typescript'),
+  });
+}
+
+test('a PR that changes a file under rust/skills/ requires a fragment or skip-changelog', async () => {
+  const { base, root } = layeredRepository();
+  put(root, 'rust/skills/loom-rust/references/shipping.md', '# Shipping, revised\n');
+  commit(root);
+  await expect(checkLayered(root, base)).resolves.toMatchObject({
+    status: 1,
+    stderr: expect.stringContaining('fragment or skip-changelog'),
+  });
+  await expect(checkLayered(root, base, '--label', 'skip-changelog')).resolves.toEqual({
+    status: 0,
+    stderr: '',
+    stdout: 'PR checks passed.\n',
+  });
+  put(root, 'typescript/.changes/skill.md', '- Revise the Rust authoring skill.\n');
+  commit(root);
+  await expect(checkLayered(root, base)).resolves.toEqual({
+    status: 0,
+    stderr: '',
+    stdout: 'PR checks passed.\n',
+  });
+});
+
+test('a PR that changes only another path under rust/ needs no fragment', async () => {
+  const { base, root } = layeredRepository();
+  put(root, 'rust/src/lib.rs', '// A changed library.\n');
+  commit(root);
+  await expect(checkLayered(root, base)).resolves.toEqual({
+    status: 0,
+    stderr: '',
+    stdout: 'PR checks passed.\n',
+  });
+});
+
+test('a TypeScript release PR passes whatever version rust/skills/loom-rust/SKILL.md holds', async () => {
+  const { root } = layeredRepository();
+  put(root, 'typescript/.changes/fix.md', '- Fix output.\n');
+  const base = commit(root);
+  const cut = await run(['release', 'cut', '--date', '2026-09-07'], {
+    cwd: join(root, 'typescript'),
+  });
+  expect(cut.status).toBe(0);
+  commit(root);
+  await expect(
+    run(
+      [
+        'pr',
+        'check',
+        '--base',
+        base,
+        '--title',
+        'chore(release): Release typescript/v0.4.8 - Improve output',
+      ],
+      { cwd: join(root, 'typescript') },
+    ),
+  ).resolves.toEqual({ status: 0, stderr: '', stdout: 'PR checks passed.\n' });
+});
+
 test('build-affecting PRs require a changed fragment or skip label', async () => {
   const { base, root } = repository();
   put(root, 'packages/core/index.js', 'export const value = 2;\n');

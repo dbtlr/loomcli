@@ -414,6 +414,12 @@ export function occupiedSkillOutput(path: string): string {
   return `Cannot replace ${escaped(path)}: it is not a skill folder, which holds a SKILL.md. Move or remove it, or name another directory.`;
 }
 
+// A skill `loom` ships whose `metadata.version` init cannot read, which is a fault in `loom`'s own
+// package. `reason` is the sentence tail that `skillVersion` gives.
+export function skillSourceVersionUnusable(path: string, reason: string): string {
+  return `${escaped(path)} ${escaped(reason)}, so loom init cannot name the release its links point to. Set metadata.version in that file to a quoted version, such as "0.21.0".`;
+}
+
 // The Rust adapter's read of an application through its reader crate, under ADR-0223.
 // `command` is the command that reads, loom docs or loom skills export.
 

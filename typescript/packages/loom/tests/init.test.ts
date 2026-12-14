@@ -1145,6 +1145,15 @@ test('--only skill writes the changelog skill and the authoring skill', async ()
   expect(read(root, skillPath)).toBe(managedSkill(skill));
 });
 
+test('a TypeScript package gets no loom-rust, from any piece', async () => {
+  const root = ownPackage();
+  const result = await loom(root, ['init']);
+  expect(result.status).toBe(0);
+  expect(existsSync(join(root, '.agents/skills/loom-rust'))).toBe(false);
+  expect(existsSync(join(root, '.claude/skills/loom-rust'))).toBe(false);
+  expect(result.stdout).not.toContain('loom-rust');
+});
+
 test('re-running init re-renders an unedited authoring file and warns about an edited one', async () => {
   const [first, second] = authoringFiles;
   const stale = renderManaged('\n# An older reference\n');

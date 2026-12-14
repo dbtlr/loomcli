@@ -6,6 +6,7 @@ await Promise.all(
     'packages/eslint-plugin/dist',
     'packages/json/dist',
     'packages/loom/dist',
+    'packages/loom/skills/loom-rust',
     'packages/mcp/dist',
     'packages/plugins/dist',
     'packages/prompts/dist',

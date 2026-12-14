@@ -17,5 +17,8 @@ dist
 # The record of what `tsc -b` last checked, which it writes beside each lesson's tsconfig.json.
 *.tsbuildinfo
 
+# The build of @loomcli/loom copies the Rust authoring skill here from rust/skills/loom-rust/.
+typescript/packages/loom/skills/loom-rust/
+
 # Scratch output that tools and agents write inside the checkout.
 .scratch/

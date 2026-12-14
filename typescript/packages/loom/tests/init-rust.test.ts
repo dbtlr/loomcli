@@ -23,12 +23,15 @@
  *   `src/main.rs`.
  * - The managed files. `clippy.toml` carries init's header and names each process call core owns
  *   with the host member to use instead; an edited one draws the drift warning, and `--force`
- *   re-renders it. The piece `skill` writes the changelog skill alone, the one text both adapters
- *   render, with its link under `.claude/skills/`, and never the TypeScript authoring skill.
+ *   re-renders it. The piece `skill` writes the changelog skill, the one text both adapters
+ *   render, and `loom-rust`, the Rust authoring skill, each with its link under `.claude/skills/`,
+ *   and never the TypeScript authoring skill (ADR-0232). An unedited managed file under
+ *   `loom-rust` that the running `loom` does not render is removed, and a drifted one stays with
+ *   the warning.
  *   `install.sh` reads the release name from the binary target and the repository from
  *   `Cargo.toml`.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { mockProcess } from '@loomcli/testing';
@@ -36,6 +39,7 @@ import type { Program, ProgramCall } from '@loomcli/testing';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 
 import { loom } from '../src/application.js';
+import { rustAuthoringSkill, rustSkillFolderFiles } from '../src/content/authoring-skill.js';
 import { changelogSkill } from '../src/content/changelog-skill.js';
 import { fragmentGuide } from '../src/content/fragment-guide.js';
 import { installerScript } from '../src/content/installer-script.js';
@@ -150,6 +154,14 @@ function rustPackage(files: Record<string, string> = {}, tables = allCrates) {
 const guidePath = '.changes/README.md';
 const skillPath = '.agents/skills/loom-changelog/SKILL.md';
 const skillLink = 'Linked .claude/skills/loom-changelog to ../../.agents/skills/loom-changelog.';
+const rustFolder = '.agents/skills/loom-rust';
+const rustLink = 'Linked .claude/skills/loom-rust to ../../.agents/skills/loom-rust.';
+
+/** The Rust authoring skill's files as the running `loom` renders them, read from the source folder. */
+const rustFiles = rustAuthoringSkill();
+
+/** The lines init prints when it writes the whole Rust authoring skill and links it. */
+const rustSkillLines = [...rustFiles.map(({ path }) => `Wrote ${rustFolder}/${path}.`), rustLink];
 const testPath = 'tests/application.rs';
 
 /** The warning a package that names no GitHub repository draws for the installer script. */
@@ -178,6 +190,7 @@ test('in an empty directory --language rust scaffolds a new Rust application and
       `Wrote ${guidePath}.`,
       `Wrote ${skillPath}.`,
       skillLink,
+      ...rustSkillLines,
       '',
     ].join('\n'),
   });
@@ -577,12 +590,56 @@ test('a clippy.toml without init’s header is the author’s, and init never wr
   expect(read(directory, 'clippy.toml')).toBe(own);
 });
 
-test('the piece skill writes the changelog skill alone in a Rust package', async () => {
+/** The managed header init writes into a skill file, which names the running `loom`. */
+const rustHeader = new RegExp(
+  String.raw`<!-- Managed by loom init ${loomVersion.replaceAll('.', String.raw`\.`)}\. sha256:[\da-f]{64} -->`,
+  'u',
+);
+
+test('the piece skill writes the changelog skill and loom-rust in a Rust package', async () => {
   const directory = rustPackage();
   const result = await runLoom(directory, ['init', '--only', 'skill']);
-  expect(result).toMatchObject({ status: 0, stdout: `Wrote ${skillPath}.\n${skillLink}\n` });
+  expect(result).toEqual({
+    calls: [],
+    status: 0,
+    stderr: '',
+    stdout: [`Wrote ${skillPath}.`, skillLink, ...rustSkillLines, ''].join('\n'),
+  });
+  // The files are every one the source folder holds, which the renderer read from the same place.
+  expect(rustFiles.map(({ path }) => path)).toEqual(rustSkillFolderFiles().map(({ path }) => path));
+  expect(rustFiles.length).toBeGreaterThan(1);
+  for (const { content, path } of rustFiles) {
+    expect(read(directory, `${rustFolder}/${path}`)).toBe(
+      renderManaged(content, 'markdown', loomVersion),
+    );
+    expect(read(directory, `${rustFolder}/${path}`)).toMatch(rustHeader);
+  }
+  expect(read(directory, `${rustFolder}/SKILL.md`)).toMatch(
+    /^---\n(?:[^\n]*\n)*?name: loom-rust\n/u,
+  );
+  expect(readlinkSync(join(directory, '.claude/skills/loom-rust'))).toBe(
+    '../../.agents/skills/loom-rust',
+  );
   expect(existsSync(join(directory, '.agents/skills/loom'))).toBe(false);
   expect(existsSync(join(directory, '.agents/skills/loom-typescript'))).toBe(false);
+});
+
+const retiredRust = `${rustFolder}/references/retired.md`;
+const retiredRustUnedited = renderManaged('\n# Retired\n', 'markdown');
+
+test('an unedited loom-rust file the running loom does not render is removed, and a drifted one stays with a warning', async () => {
+  const directory = rustPackage({
+    [retiredRust]: retiredRustUnedited,
+    [`${rustFolder}/references/edited.md`]: `${retiredRustUnedited}An edit.\n`,
+  });
+  const result = await runLoom(directory, ['init', '--only', 'skill']);
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain(`Removed ${retiredRust}.`);
+  expect(result.stderr).toBe(
+    `warning: ${rustFolder}/references/edited.md differs from what loom init wrote, and the running loom no longer ships it. Run loom init --force to remove it, or delete its header to keep it.\n`,
+  );
+  expect(existsSync(join(directory, retiredRust))).toBe(false);
+  expect(existsSync(join(directory, rustFolder, 'references/edited.md'))).toBe(true);
 });
 
 test('install.sh reads the release name from the binary target and the repository from Cargo.toml', async () => {

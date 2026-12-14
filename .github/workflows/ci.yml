@@ -29,6 +29,7 @@ jobs:
   # - rust is true when a path is under rust/ or conformance/.
   # - A path under .github/, and any other path outside the four directories above except a Markdown
   #   file at the root, is TypeScript code and sets rust too, because it may change how either is checked.
+  # - A path under rust/skills/ is TypeScript code and sets rust too, because the @loomcli/loom build copies it.
   # Nothing under rust/ reads docs/ at build or test time, so docs/ runs only the TypeScript docs
   # tests. A push to main, or a pull request too large to list, runs everything.
   changes:
@@ -72,6 +73,7 @@ jobs:
             case "$path" in
               '') ;;
               conformance/*) conformance=true; rust=true ;;
+              rust/skills/*) typescript_code=true; rust=true ;;
               rust/*) rust=true ;;
               docs/*) typescript_docs=true ;;
               typescript/docs/*) typescript_docs=true ;;

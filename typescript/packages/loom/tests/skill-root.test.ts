@@ -32,14 +32,22 @@
  * 20. A skill root at the home directory fails before anything is written.
  * 21. A linked `.claude` or `.claude/skills` gets no link and one warning.
  */
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, symlinkSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  symlinkSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { mockProcess } from '@loomcli/testing';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 
 import { loom } from '../src/application.js';
-import { authoringSkill } from '../src/content/authoring-skill.js';
+import { authoringSkill, rustAuthoringSkill } from '../src/content/authoring-skill.js';
 import { changelogSkill } from '../src/content/changelog-skill.js';
 import { loomVersion as version } from '../src/helpers/loom-version.js';
 import { renderManaged } from '../src/helpers/managed.js';
@@ -64,10 +72,12 @@ const managed = (content: string, writer: string | undefined = version) =>
 
 const changelogFolder = '.agents/skills/loom-changelog';
 const typescriptFolder = '.agents/skills/loom-typescript';
+const rustFolder = '.agents/skills/loom-rust';
 const earlierFolder = '.agents/skills/loom';
 
 /** The authoring skill's files, by their path below its folder. */
 const authoringFiles = authoringSkill(version);
+const rustFiles = rustAuthoringSkill();
 
 /** The version a newer `loom` would carry: the running release's next patch. */
 const newer = (() => {
@@ -651,29 +661,48 @@ test('13. nothing is removed when the package’s skill folder is a link to the 
   expectSkillsAt(root, '.');
 });
 
-test('14. a TypeScript and a Rust package share one root and one changelog skill, and neither touches the other’s authoring skill', async () => {
-  const key = '{ "paths": { "skillRoot": "../.." } }\n';
-  const rustSkill = {
-    '.agents/skills/loom-rust/SKILL.md': managed('\n# Rust\n'),
-    '.agents/skills/loom-rust/references/retired.md': retiredUnedited,
-  };
-  const root = monorepo({
-    'apps/notes/loom.config.json': key,
-    'crates/tool/Cargo.toml': rustManifest,
-    'crates/tool/loom.config.json': key,
-    ...rustSkill,
-  });
-  const typescript = await run(root, 'apps/notes', ['init', '--only', 'skill']);
-  expect(typescript.stdout).toBe([...skillLines('../..'), ''].join('\n'));
-  expect(read(root, '.agents/skills/loom-rust/references/retired.md')).toBe(retiredUnedited);
-  put(root, `${typescriptFolder}/references/retired.md`, retiredUnedited);
-  put(root, `${earlierFolder}/SKILL.md`, retiredUnedited);
-  const before = snapshot(join(root, '.agents'));
-  const rust = await run(root, 'crates/tool', ['init', '--only', 'skill']);
-  expect(rust).toEqual({ status: 0, stderr: '', stdout: '' });
-  expect(snapshot(join(root, '.agents'))).toEqual(before);
-  expect(existsSync(join(root, 'crates/tool/.agents'))).toBe(false);
-});
+test.each([
+  {
+    first: 'apps/notes',
+    folder: typescriptFolder,
+    order: 'TypeScript then Rust',
+    second: 'crates/tool',
+  },
+  { first: 'crates/tool', folder: rustFolder, order: 'Rust then TypeScript', second: 'apps/notes' },
+])(
+  '14. a TypeScript and a Rust package share one root, $order, and neither touches the other’s authoring skill',
+  async ({ first, folder, second }) => {
+    const key = '{ "paths": { "skillRoot": "../.." } }\n';
+    const root = monorepo({
+      'apps/notes/loom.config.json': key,
+      'crates/tool/Cargo.toml': rustManifest,
+      'crates/tool/loom.config.json': key,
+    });
+    const firstRun = await run(root, first, ['init', '--only', 'skill']);
+    expect(firstRun.status).toBe(0);
+    // A file the first run's authoring skill does not render, which only its own loom run may sweep.
+    put(root, `${folder}/references/retired.md`, retiredUnedited);
+    const before = snapshot(join(root, folder));
+    const result = await run(root, second, ['init', '--only', 'skill']);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(result.stdout).not.toContain('Removed');
+    expect(snapshot(join(root, folder))).toEqual(before);
+    expectSkillsAt(root, '.');
+    for (const { content, path } of rustFiles) {
+      expect(read(root, join(rustFolder, path))).toBe(managed(content));
+    }
+    expect(linkAt(root, '.claude/skills/loom-rust')).toBe('../../.agents/skills/loom-rust');
+    expect(readdirSync(join(root, '.agents/skills')).toSorted()).toEqual([
+      'loom-changelog',
+      'loom-rust',
+      'loom-typescript',
+    ]);
+    expect(readdirSync(join(root, changelogFolder))).toEqual(['SKILL.md']);
+    expect(existsSync(join(root, 'crates/tool/.agents'))).toBe(false);
+    expect(existsSync(join(root, 'apps/notes/.agents'))).toBe(false);
+  },
+);
 
 test('14. a second package on an older loom leaves the shared changelog skill and warns', async () => {
   const key = '{ "paths": { "skillRoot": "../.." } }\n';

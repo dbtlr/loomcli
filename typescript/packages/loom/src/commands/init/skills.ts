@@ -12,7 +12,12 @@ import {
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 
-import { authoringSkill, shippedSkillFiles } from '../../content/authoring-skill.js';
+import {
+  authoringSkill,
+  rustAuthoringSkill,
+  shippedRustSkillFiles,
+  shippedSkillFiles,
+} from '../../content/authoring-skill.js';
 import { changelogSkill } from '../../content/changelog-skill.js';
 import { packageRelative } from '../../helpers/loom-config.js';
 import { loomVersion } from '../../helpers/loom-version.js';
@@ -83,8 +88,11 @@ const changelog: Skill = {
   name: 'loom-changelog',
 };
 
-/** The skills of the Rust adapter: the changelog skill alone until the Rust authoring skill ships. */
-const rustSkills: SkillSet = { earlierFolder: false, skills: [changelog] };
+/** The skills of the Rust adapter: the changelog skill and `loom-rust`. */
+async function rustSkills(): Promise<SkillSet> {
+  const files = rustAuthoringSkill(await shippedRustSkillFiles());
+  return { earlierFolder: false, skills: [changelog, { files, name: 'loom-rust' }] };
+}
 
 /** The skills of the TypeScript adapter: the changelog skill and `loom-typescript`. */
 async function typescriptSkills(): Promise<SkillSet> {
