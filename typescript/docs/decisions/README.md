@@ -7,6 +7,8 @@ binds: typescript
 
 Each record here captures a hard-to-reverse decision that binds the TypeScript implementation alone. The repository's shared records under [docs/decisions](../../../docs/decisions/README.md) bind every implementation and rank above these. Records moved here from `docs/decisions/` keep their original ADR numbers so historical links and references stay unambiguous.
 
+[ADR-0231](../../../docs/decisions/0231-lessons-teach-one-technique-and-packages-prove-loom-behavior.md) separates runnable lessons from package tests and shared conformance cases. [ADR-0197](0197-reference-typescript-examples-compile-against-the-packed-libraries.md) covers TypeScript code blocks in the reference.
+
 ## How a status binds the work
 
 | Status | Binding |

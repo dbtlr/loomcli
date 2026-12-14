@@ -10,7 +10,11 @@ This workspace is the TypeScript implementation of Loom CLI, the reference imple
 
 Every `pnpm` command runs from `typescript/`. Run a package's tool with `pnpm exec <tool>`. `devEngines` in `package.json` pins pnpm, so `npx <tool>` fails with `EBADDEVENGINES`. A script that rebuilds before it measures, such as a mutation run, keeps the rebuild's exit status, because a failed rebuild leaves stale `dist` that every later step reads as current.
 
-Tests read built `dist`. `pnpm test` and `pnpm verify` build first, but a single file run with `pnpm exec vp test` after a source change needs `pnpm run build` before it, and an example's launch tests need `pnpm run build:examples` as well. A change to an example or to the operator surface also passes `pnpm run check:conformance` on Linux after `pnpm run build:examples`, because `jsonkit doctor` prints the platform. A change that alters that output on purpose refreshes the shared expectations and Rust's list of cases it is behind on, as [Shared conformance cases](../conformance/README.md#check-the-typescript-examples) describes. A `tsc` run that fails on `rootDir` still emits `.js` and `.d.ts` files into `src`; delete them before lint.
+Tests read built `dist`. `pnpm test` and `pnpm verify` build first, but a single file run with `pnpm exec vp test` after a source change needs `pnpm run build` before it. A `tsc` run that fails on `rootDir` still emits `.js` and `.d.ts` files into `src`. Delete them before lint.
+
+For runnable lessons, follow [Lessons and acceptance evidence](../AGENTS.md#lessons-and-acceptance-evidence). Run lesson tests only when they demonstrate how to test.
+
+For changes to Loom's operator surface or a conformance input (including `jsonkit`, `textstat`, `doctor`, and `explain` during migration), run `pnpm run build:examples` and then `pnpm run check:conformance` after the workspace build. Run them on Linux because `jsonkit doctor` prints the platform. A change that alters expected output on purpose refreshes the shared expectations and Rust's list of cases it is behind on, as [Shared conformance cases](../conformance/README.md#check-the-typescript-examples) describes.
 
 `pnpm check:fix`, which the pre-commit hook also runs, rewrites source in three ways a diff can hide:
 

@@ -25,7 +25,7 @@ A difference from the reference contract that the port chooses is a **deviation*
 - [README.md](README.md): the crate map, the checks, and the conformance harness; the guides under [docs/guide](docs/guide/application.md) document the framework for authors and agents. Every Rust example in them compiles as a doctest of `docs/check`, so a change that breaks one fails `cargo test --workspace --all-features --doc`.
 - [docs/design/core-api.md](docs/design/core-api.md): the authoring contract, concept by concept, and where each rule is enforced.
 - [docs/decisions/README.md](docs/decisions/README.md): the decisions that shape the port, held to the same rules as the repository's records.
-- `../conformance/`: the conformance cases both languages share, invocations of the examples with the stdout, stderr, exit code, and files the TypeScript reference produces. The Rust examples reproduce them, except the cases [conformance/accepted.json](conformance/accepted.json) and [conformance/behind.json](conformance/behind.json), under `rust/`, list; Rust work only shrinks the second.
+- `../conformance/` holds the invocations both languages share with the stdout, stderr, exit code, and files the TypeScript reference produces. The Rust binaries reproduce them except where [conformance/accepted.json](conformance/accepted.json) or [conformance/behind.json](conformance/behind.json) lists a difference. Rust work only shrinks the second list.
 - The toolchain is not in this tree: the reference's `loom`, under `../typescript/packages/loom`, serves a Rust package through its Rust language adapter, and [Shipping](docs/guide/shipping.md#the-loom-toolchain) shows what it does for one.
 
 ## Checks
@@ -47,11 +47,13 @@ CI also checks each feature of `loomcli-plugins` and `loomcli-testing` in isolat
 warnings as errors. To check one feature locally, run
 `RUSTFLAGS='-D warnings' cargo check -p <crate> --lib --no-default-features --features <feature> -j 4`.
 
-A change to an example or to the operator surface also passes the conformance harness, which [../conformance/README.md](../conformance/README.md#running-the-harness) describes:
+For runnable lessons, follow [Lessons and acceptance evidence](../AGENTS.md#lessons-and-acceptance-evidence). Run lesson tests only when they demonstrate how to test. Guide doctests still run under `docs/check`.
+
+For changes to Loom's operator surface or a conformance input (including `jsonkit`, `textstat`, `doctor`, and `explain` during migration), also run the [conformance harness](../conformance/README.md#running-the-harness).
 
 ```sh
 cargo build -p jsonkit -p textstat -j 4
-cargo run -p conformance-harness
+cargo run -p conformance-harness -j 4
 ```
 
 ## Conventions
@@ -75,8 +77,8 @@ cargo run -p conformance-harness
   such as `$(pwd -P)/.scratch/tmp` from the worktree root, because `/tmp` is small and shared.
   Pass a job cap, such as `-j 4`, to every Cargo command that compiles.
   While iterating, check the affected crates with commands such as `cargo test -p <crate> -j 4`.
-  Run the full workspace gate on the candidate revision. For changes to an example or the
-  operator surface, also run the conformance harness.
+  Run the full workspace gate on the candidate revision. See [Checks](#checks) for when to run
+  the conformance harness.
 - **Commits** use `type(scope): summary`, such as `feat(core): route an invocation on global options`. When others are working in the same checkout, commit with an explicit pathspec: `git add <paths> && git commit -m "<message>" -- <paths>`.
 
 ## Judging review findings here

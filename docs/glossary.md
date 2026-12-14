@@ -23,6 +23,9 @@ _Avoid_: Attack surface, threat model, exposure
 
 ## Authoring
 
+**Lesson**:
+A runnable example that teaches an author one technique through code they can read, run, and change. [ADR-0231](decisions/0231-lessons-teach-one-technique-and-packages-prove-loom-behavior.md) distinguishes lessons from package fixtures and shared conformance cases.
+
 **Application**:
 The root of one command application: an unnamed root Command plus the application's name, its global options, and its view overrides. One Application value exists per application, and it alone can run or be inspected.
 _Avoid_: Program, CLI object, app root

@@ -7,6 +7,8 @@ binds: rust
 
 Each record captures one hard-to-reverse decision of the Rust port, the reasoning behind it, and the alternatives it rejected. The repository's own records, under [docs/decisions](../../../docs/decisions/README.md), bind every implementation and rank above these. [ADR-0217](../../../docs/decisions/0217-parity-between-looms-implementations-is-the-operators-experience.md) states what parity between the implementations covers. The TypeScript reference's records state why the behavioral contract is what it is, and they bind this port wherever a record here does not say otherwise.
 
+[ADR-0231](../../../docs/decisions/0231-lessons-teach-one-technique-and-packages-prove-loom-behavior.md) separates runnable lessons from package tests and shared conformance cases. [ADR-0006](0006-rust-tracks-the-shared-conformance-cases-it-is-behind-on-in-a-list-apart-from-deviations.md) covers the cases Rust has yet to match.
+
 ## How a status binds the work
 
 | Status       | Binding                                                                                                                     |

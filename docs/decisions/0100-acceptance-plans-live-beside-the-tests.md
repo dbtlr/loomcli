@@ -5,7 +5,7 @@ description: Acceptance plans move out of the core reference into the test suite
 status: accepted
 binds: mixed
 created: 2026-10-20
-modified: 2026-12-05
+modified: 2026-12-14
 ---
 
 # ADR-0100 - Acceptance plans live beside the tests
@@ -57,3 +57,4 @@ Accepted in 0.15.0.
 - 2026-10-24: [ADR-0107](0107-a-run-reads-the-process-through-one-process-handle.md), proposed, makes the home the plugins read `host.home` in place of `HOME`, on every platform. It binds when that record is accepted.
 - 2026-11-01: An example's tests prove how its declaration assembles Loom's parts, one case for each capability its README lists, beside `assertAssembles`. They do not test the example's own functionality, such as its counting or its document walk, because an example is not a real application. A Loom behavior that only an example test proved moves to the suite of the package that owns it, with its acceptance plan. The decision is unchanged.
 - 2026-12-05: **Binding scope.** Per the owner's 2026-12-05 ruling, acceptance plans beside tests, example README coverage, and "unverified support is not shipped" (including no `win32` branches until CI runs Windows) bind every implementation. The `node:path` clauses and `loom build` removing `bun-windows-*` targets bind TypeScript alone.
+- 2026-12-14: [ADR-0231](0231-lessons-teach-one-technique-and-packages-prove-loom-behavior.md) supersedes **Each example states its coverage** and the assembly check and one test per README capability in the 2026-11-01 entry. A lesson teaches one technique. The owning package keeps the acceptance plan and any unique evidence of Loom behavior. The support rules stand.
