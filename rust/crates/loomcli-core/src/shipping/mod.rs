@@ -32,7 +32,8 @@ pub enum Build {
 }
 
 /// The release a distributed build was cut from. Its JSON form holds the members in the order the
-/// reference's frozen facts hold them: `asset` when present, `repository`, `channel`, `version`.
+/// reference's frozen facts hold them: `asset` when present, `repository`, `tagPrefix` when
+/// present, `channel`, `version`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct Release {
@@ -41,6 +42,10 @@ pub struct Release {
     pub asset: Option<String>,
     /// The repository, as `owner/name`.
     pub repository: String,
+    /// The text before `v<version>` in the tag of each of the package's releases, such as `sync/`,
+    /// present only when the build's `loom.config.json` sets `tagPrefix`.
+    #[serde(rename = "tagPrefix", skip_serializing_if = "Option::is_none")]
+    pub tag_prefix: Option<String>,
     /// The channel core derives from the version, such as `stable` or `next`.
     pub channel: String,
     /// The semantic version.
@@ -59,6 +64,17 @@ impl Release {
             channel,
             repository: repository.into(),
             asset: None,
+            tag_prefix: None,
+        }
+    }
+
+    /// Sets the tag prefix, the text before `v<version>` in the tag of each release, such as
+    /// `sync/`.
+    #[must_use]
+    pub fn tag_prefix(self, tag_prefix: impl Into<String>) -> Self {
+        Self {
+            tag_prefix: Some(tag_prefix.into()),
+            ..self
         }
     }
 
@@ -189,9 +205,13 @@ impl ReleaseFacts {
         let version = env!("LOOM_RELEASE_VERSION");
         let release = (!version.is_empty()).then(|| {
             let release = Release::new(version, env!("LOOM_RELEASE_REPOSITORY"));
-            match decoded_asset(env!("LOOM_RELEASE_ASSET")) {
+            let release = match decoded_asset(env!("LOOM_RELEASE_ASSET")) {
                 Some(asset) => release.asset(asset),
                 None => release,
+            };
+            match env!("LOOM_RELEASE_TAG_PREFIX") {
+                "" => release,
+                prefix => release.tag_prefix(prefix),
             }
         });
         Self {
@@ -561,6 +581,22 @@ mod tests {
                 path.strip_prefix("/")
                     .expect("the scratch path is absolute"),
             )
+    }
+
+    #[test]
+    fn a_release_writes_its_tag_prefix_after_its_repository_as_the_reference_orders_it() {
+        let release = Release::new("1.5.0", "acme/tools")
+            .asset("sync-linux-x64")
+            .tag_prefix("sync/");
+        assert_eq!(release.tag_prefix.as_deref(), Some("sync/"));
+        assert_eq!(
+            serde_json::to_string(&release).expect("JSON"),
+            r#"{"asset":"sync-linux-x64","repository":"acme/tools","tagPrefix":"sync/","channel":"stable","version":"1.5.0"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Release::new("1.5.0", "acme/notes")).expect("JSON"),
+            r#"{"repository":"acme/notes","channel":"stable","version":"1.5.0"}"#
+        );
     }
 
     #[test]

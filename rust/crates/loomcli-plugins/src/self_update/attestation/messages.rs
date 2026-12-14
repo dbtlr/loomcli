@@ -20,7 +20,7 @@ mod sentences {
     /// whole minutes until it resets when the response gave a time.
     pub(super) fn rate_limited(
         asset: &str,
-        version: &str,
+        tag: &str,
         repository: &str,
         minutes: Option<u64>,
     ) -> String {
@@ -31,39 +31,39 @@ mod sentences {
         };
         format!(
             "GitHub refused to list the attestations of {}, because this address reached its hourly limit of requests. {step}",
-            attested_release(asset, version, repository)
+            attested_release(asset, tag, repository)
         )
     }
 
     /// GitHub answered the attestations list with another status.
-    pub(super) fn not_listed(asset: &str, version: &str, repository: &str, status: u16) -> String {
+    pub(super) fn not_listed(asset: &str, tag: &str, repository: &str, status: u16) -> String {
         format!(
             "GitHub could not list the attestations of {} ({status}). Run self-update again later. If it fails again, install the newest release with install.sh.",
-            attested_release(asset, version, repository)
+            attested_release(asset, tag, repository)
         )
     }
 
     /// GitHub's attestations list is not in the form this version reads.
     pub(super) fn list_unreadable(
         asset: &str,
-        version: &str,
+        tag: &str,
         repository: &str,
         name: &str,
         running: &str,
     ) -> String {
         format!(
             "GitHub's list of the attestations of {} is not in a form {} {} reads. Install the newest release with install.sh.",
-            attested_release(asset, version, repository),
+            attested_release(asset, tag, repository),
             shown(name),
             shown(running)
         )
     }
 
     /// GitHub lists no attestation of the asset's digest.
-    pub(super) fn no_attestation(asset: &str, version: &str, repository: &str) -> String {
+    pub(super) fn no_attestation(asset: &str, tag: &str, repository: &str) -> String {
         format!(
-            "Release v{} of {} has no attestation for {}. Install a release that has one by naming its version, or ask its maintainers to attest their release assets.",
-            shown(version),
+            "Release {} of {} has no attestation for {}. Install a release that has one by naming its version, or ask its maintainers to attest their release assets.",
+            shown(tag),
             shown(repository),
             shown(asset)
         )
@@ -98,51 +98,46 @@ mod sentences {
     }
 
     /// An attestation whose bundle does not read.
-    pub(super) fn unreadable(asset: &str, version: &str, repository: &str, name: &str) -> String {
+    pub(super) fn unreadable(asset: &str, tag: &str, repository: &str, name: &str) -> String {
         format!(
             "{} cannot read the attestation of {}. Run self-update again later. If it fails again, install the newest release with install.sh.",
             shown(name),
-            attested_release(asset, version, repository)
+            attested_release(asset, tag, repository)
         )
     }
 
     /// An attestation that fails Sigstore's checks.
-    pub(super) fn not_verified(asset: &str, version: &str, repository: &str) -> String {
+    pub(super) fn not_verified(asset: &str, tag: &str, repository: &str) -> String {
         format!(
             "The attestation of {} does not verify against Sigstore's trust root. Tell its maintainers, and name another version to install a release that verifies.",
-            attested_release(asset, version, repository)
+            attested_release(asset, tag, repository)
         )
     }
 
     /// An attestation another workflow or repository signed.
-    pub(super) fn other_signer(
-        asset: &str,
-        version: &str,
-        repository: &str,
-        workflow: &str,
-    ) -> String {
+    pub(super) fn other_signer(asset: &str, tag: &str, repository: &str, workflow: &str) -> String {
         format!(
             "The attestation of {} was not made by {} in {}. Tell its maintainers, and name another version to install a release that verifies.",
-            attested_release(asset, version, repository),
+            attested_release(asset, tag, repository),
             shown(workflow),
             shown(repository)
         )
     }
 
     /// An attestation from a run that was not on the release's tag.
-    pub(super) fn other_ref(asset: &str, version: &str, repository: &str) -> String {
+    pub(super) fn other_ref(asset: &str, tag: &str, repository: &str) -> String {
         format!(
-            "The attestation of {} comes from a run that was not on tag v{}. Tell its maintainers to attest from the tag, and name another version to install a release that verifies.",
-            attested_release(asset, version, repository),
-            shown(version)
+            "The attestation of {} comes from a run that was not on tag {}. Tell its maintainers to attest from the tag, and name another version to install a release that verifies.",
+            attested_release(asset, tag, repository),
+            shown(tag)
         )
     }
 
     /// An attestation whose statement does not name the asset with its listed digest.
-    pub(super) fn other_subject(asset: &str, version: &str, repository: &str) -> String {
+    pub(super) fn other_subject(asset: &str, tag: &str, repository: &str) -> String {
         format!(
             "The attestation of {} does not name {} with the digest its SHA256SUMS lists. Tell its maintainers, and name another version to install a release that verifies.",
-            attested_release(asset, version, repository),
+            attested_release(asset, tag, repository),
             shown(asset)
         )
     }

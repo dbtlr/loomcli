@@ -14,10 +14,10 @@ use loomcli_core::{
 
 use super::messages;
 use super::request::{Client, Stop};
-use super::resolve::{Release, download_url, fetch_sums, latest_release};
+use super::resolve::{Release, Source, download_url, fetch_sums, latest_release};
 use super::sums::{Listing, listing_of};
 use super::upgrade::{SCRIPT, UpgradeCommand, effective_installation};
-use super::version::{Version, compare_versions, parse_version};
+use super::version::{Version, compare_versions, parse_version, tag_of};
 use super::wording::{manager_name, upgrade_command_line};
 use super::{AfterReplace, AfterReplaceContext};
 use crate::change_events::{binary_replaced, file_written};
@@ -33,13 +33,24 @@ const RECORD_FILE: &str = "install.json";
 const RECORD_MODE: u32 = 0o600;
 
 /// The running binary as its release facts describe it: the asset it was built as, where its
-/// releases are, its channel, and its version.
+/// releases are, the tag prefix they carry, empty for none, its channel, and its version.
 #[derive(Clone, Debug)]
 pub(crate) struct ReleaseBinary {
     pub(crate) asset: String,
     pub(crate) repository: String,
+    pub(crate) tag_prefix: String,
     pub(crate) channel: String,
     pub(crate) running: Version,
+}
+
+impl ReleaseBinary {
+    /// Where the binary's lookups read: its repository and tag prefix.
+    pub(crate) fn lookup(&self) -> Source<'_> {
+        Source {
+            repository: &self.repository,
+            tag_prefix: &self.tag_prefix,
+        }
+    }
 }
 
 /// The running binary, when its release group names an asset and a version that parses, or `None`
@@ -51,6 +62,7 @@ pub(crate) fn release_binary(host: &Host) -> Option<ReleaseBinary> {
     Some(ReleaseBinary {
         asset,
         repository: release.repository.clone(),
+        tag_prefix: release.tag_prefix.clone().unwrap_or_default(),
         channel: release.channel.clone(),
         running,
     })
@@ -242,16 +254,18 @@ struct Resolved {
 /// The release a run installs: the named version, or the newest on the channel.
 async fn target(request: &Request, checked: &Checked) -> Result<Release, Stop> {
     if let Some(named) = &request.named {
+        let tag = tag_of(&checked.binary.tag_prefix, named);
         let (repository, sums) =
-            fetch_sums(&request.client, &checked.binary.repository, named).await?;
+            fetch_sums(&request.client, &checked.binary.repository, &tag).await?;
         return Ok(Release {
             repository,
             version: named.clone(),
+            tag,
             sums: Some(sums),
         });
     }
     let channel = request.channel_for(checked);
-    latest_release(&request.client, &checked.binary.repository, channel)
+    latest_release(&request.client, checked.binary.lookup(), channel)
         .await?
         .ok_or_else(|| {
             Stop::from(FatalError::new(messages::no_release(
@@ -267,7 +281,7 @@ async fn with_sums(client: &Client, release: Release) -> Result<(Release, String
     if let Some(sums) = release.sums.clone() {
         return Ok((release, sums));
     }
-    let (repository, sums) = fetch_sums(client, &release.repository, &release.version).await?;
+    let (repository, sums) = fetch_sums(client, &release.repository, &release.tag).await?;
     Ok((
         Release {
             repository,
@@ -280,14 +294,14 @@ async fn with_sums(client: &Client, release: Release) -> Result<(Release, String
 
 /// The asset's digest from the release's `SHA256SUMS`, or the failure its listing is.
 fn listed_digest(asset: &str, release: &Release, sums: &str) -> Result<String, Error> {
-    let tag = format!("v{}", release.version.text);
+    let tag = &release.tag;
     match listing_of(sums, asset) {
         Listing::Digest(digest) => Ok(digest),
         Listing::Missing => {
-            Err(FatalError::new(messages::not_listed(asset, &tag, &release.repository)).into())
+            Err(FatalError::new(messages::not_listed(asset, tag, &release.repository)).into())
         }
         Listing::Conflict => {
-            Err(FatalError::new(messages::conflict(asset, &tag, &release.repository)).into())
+            Err(FatalError::new(messages::conflict(asset, tag, &release.repository)).into())
         }
     }
 }
@@ -320,7 +334,7 @@ async fn resolve(request: &Request, checked: &Checked) -> Result<Option<Resolved
             messages::RESOLVED,
             LogFields::new()
                 .field("channel", request.channel_for(checked))
-                .field("version", &found.version.text),
+                .field("tag", &found.tag),
         );
     }
     let (release, sums) = with_sums(&request.client, found).await?;
@@ -351,12 +365,12 @@ async fn download(
     resolved: &Resolved,
 ) -> Result<Vec<u8>, Stop> {
     let release = &resolved.release;
-    let url = download_url(&release.repository, &release.version, &checked.binary.asset)?;
+    let url = download_url(&release.repository, &release.tag, &checked.binary.asset)?;
     let bytes = request.client.fetch_bytes(&url).await?;
     if digest_of(&bytes) != format!("sha256:{}", resolved.digest) {
         return Err(FatalError::new(messages::mismatch(
             &checked.binary.asset,
-            format!("v{}", release.version.text),
+            &release.tag,
             &release.repository,
         ))
         .into());
@@ -442,7 +456,7 @@ async fn install(request: &Request, checked: &Checked, resolved: &Resolved) -> R
         .out
         .info(&messages::downloading_line(
             &checked.binary.asset,
-            &release.version.text,
+            &release.tag,
             &release.repository,
         ))
         .await?;
@@ -515,7 +529,7 @@ async fn attest(
         host: &request.host,
         asset: &checked.binary.asset,
         repository: &resolved.release.repository,
-        version: &resolved.release.version.text,
+        tag: &resolved.release.tag,
         digest: &resolved.digest,
         cache,
         client: &request.client,

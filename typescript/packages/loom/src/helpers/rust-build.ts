@@ -83,15 +83,21 @@ interface CargoFactsRequest {
   readonly manifest: CargoManifest;
   /** The release name, read only for a release, whose asset carries it. */
   readonly name: () => string;
+  /** The release options: the platform, `--repository`, and the configuration file's `tagPrefix`. */
   readonly release:
-    | { readonly platform: string; readonly repository: string | undefined }
+    | {
+        readonly platform: string;
+        readonly repository: string | undefined;
+        readonly tagPrefix: string | undefined;
+      }
     | undefined;
 }
 
 /**
  * The release facts a Rust build bakes, in the shape and order the TypeScript adapter bakes them:
  * the build, `compiled`, always `true` for a binary cargo builds, and under a release the asset,
- * the repository, and the version from `Cargo.toml`.
+ * the repository, the tag prefix when the configuration file sets one, and the version from
+ * `Cargo.toml`.
  */
 function cargoFacts({ build, manifest, name, release }: CargoFactsRequest): BuildFacts {
   if (release === undefined) {
@@ -103,6 +109,7 @@ function cargoFacts({ build, manifest, name, release }: CargoFactsRequest): Buil
     release: {
       asset: releaseAssetName(name(), release.platform),
       repository: releaseRepository(manifest, release.repository),
+      ...(release.tagPrefix === undefined ? {} : { tagPrefix: release.tagPrefix }),
       version: cargoVersion(manifest).text,
     },
   };

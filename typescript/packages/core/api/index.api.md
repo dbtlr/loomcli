@@ -1712,6 +1712,7 @@ export interface ReleaseFacts {
         readonly repository: string;
         readonly asset?: string;
         readonly npmPackage?: string;
+        readonly tagPrefix?: string;
     };
 }
 

@@ -19,11 +19,13 @@ const KNOWN_FORMAT: i64 = 1;
 /// How long a lookup stays fresh: 24 hours, in milliseconds.
 const FRESH_FOR: i64 = 86_400_000;
 
-/// The repository and channel a cache answers for, as the running binary's release facts hold them.
+/// The repository, channel, and tag prefix a cache answers for, as the running binary's release
+/// facts hold them, the prefix empty for none.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Lookup<'a> {
     pub(crate) repository: &'a str,
     pub(crate) channel: &'a str,
+    pub(crate) tag_prefix: &'a str,
 }
 
 /// What the cache says for the running binary's repository and channel: whether it is fresh, and,
@@ -35,7 +37,7 @@ pub(crate) struct CacheReading {
     pub(crate) latest: Option<Option<String>>,
 }
 
-/// The reading of a cache that is missing, damaged, or for another repository or channel.
+/// The reading of a cache that is missing, damaged, or for another repository, channel, or prefix.
 pub(super) const STALE: CacheReading = CacheReading {
     fresh: false,
     latest: None,
@@ -90,8 +92,14 @@ fn judge_members(
     lookup: Lookup<'_>,
     now: i64,
 ) -> CacheReading {
+    // An absent tagPrefix reads as no prefix, which is how a cache written before the member reads.
+    let tag_prefix = match members.get("tagPrefix") {
+        None => Some(""),
+        Some(prefix) => prefix.as_str(),
+    };
     if members.get("repository").and_then(Value::as_str) != Some(lookup.repository)
         || members.get("channel").and_then(Value::as_str) != Some(lookup.channel)
+        || tag_prefix != Some(lookup.tag_prefix)
     {
         return STALE;
     }
@@ -145,16 +153,21 @@ fn json_string(text: &str) -> String {
     Value::String(text.to_owned()).to_string()
 }
 
-/// The cache line, its members in the contract's order, with `null` for no version.
+/// The cache line, its members in the contract's order, with `null` for no version, and the tag
+/// prefix last when the application has one.
 pub(crate) fn cache_line(entry: &CacheEntry<'_>) -> String {
     let version = entry
         .latest
         .as_deref()
         .map_or_else(|| "null".to_owned(), json_string);
+    let prefix = match entry.lookup.tag_prefix {
+        "" => String::new(),
+        prefix => format!(",\"tagPrefix\":{}", json_string(prefix)),
+    };
     // A time outside the representable range is not one a clock answers.
     let checked = iso_time(entry.checked).unwrap_or_default();
     format!(
-        "{{\"format\":{KNOWN_FORMAT},\"checked\":\"{checked}\",\"repository\":{},\"channel\":{},\"latest\":{version}}}\n",
+        "{{\"format\":{KNOWN_FORMAT},\"checked\":\"{checked}\",\"repository\":{},\"channel\":{},\"latest\":{version}{prefix}}}\n",
         json_string(entry.lookup.repository),
         json_string(entry.lookup.channel),
     )
@@ -187,6 +200,7 @@ mod tests {
     const LOOKUP: Lookup<'static> = Lookup {
         repository: "acme/notes",
         channel: "stable",
+        tag_prefix: "",
     };
 
     fn millis(text: &str) -> i64 {
@@ -270,5 +284,32 @@ mod tests {
             cache_line(&entry),
             "{\"format\":1,\"checked\":\"2026-10-14T12:00:00.000Z\",\"repository\":\"acme/notes\",\"channel\":\"stable\",\"latest\":null}\n"
         );
+    }
+
+    #[test]
+    fn a_prefixed_line_writes_the_prefix_last_and_a_cache_for_another_prefix_is_stale() {
+        let prefixed = Lookup {
+            tag_prefix: "sync/",
+            ..LOOKUP
+        };
+        let entry = CacheEntry {
+            lookup: prefixed,
+            checked: millis("2026-10-14T12:00:00.000Z"),
+            latest: Some("1.5.1".to_owned()),
+        };
+        let written = cache_line(&entry);
+        assert_eq!(
+            written,
+            "{\"format\":1,\"checked\":\"2026-10-14T12:00:00.000Z\",\"repository\":\"acme/notes\",\"channel\":\"stable\",\"latest\":\"1.5.1\",\"tagPrefix\":\"sync/\"}\n"
+        );
+        let now = millis("2026-10-14T13:00:00.000Z");
+        assert_eq!(judge_cache(&written, prefixed, now), fresh(true));
+        assert_eq!(judge_cache(&written, LOOKUP, now), STALE);
+        let bare = line("2026-10-14T12:00:00.000Z", "\"1.5.1\"");
+        assert_eq!(judge_cache(&bare, prefixed, now), STALE);
+        let other = written.replace("sync/", "notes/");
+        assert_eq!(judge_cache(&other, prefixed, now), STALE);
+        let numbered = written.replace("\"sync/\"", "1");
+        assert_eq!(judge_cache(&numbered, prefixed, now), STALE);
     }
 }

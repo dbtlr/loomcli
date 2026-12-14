@@ -341,7 +341,7 @@ async function buildNpmPackages({ config, cwd, directory, options, run }: NpmReq
         build: 'distributed',
         manifest,
         name: options.name ?? config.name,
-        release: { repository: options.repository },
+        release: { repository: options.repository, tagPrefix: config.tagPrefix },
         target: platformTarget(platform),
       }),
       platform,
@@ -455,7 +455,9 @@ export const buildApplication: ActionHandler<typeof buildCommand> = async (conte
       build: options.build ?? (options.watch ? 'development' : 'distributed'),
       manifest,
       name: releaseName,
-      release: options.release ? { repository: options.repository } : undefined,
+      release: options.release
+        ? { repository: options.repository, tagPrefix: provided.config.tagPrefix }
+        : undefined,
       target,
     });
     if (options.facts) {

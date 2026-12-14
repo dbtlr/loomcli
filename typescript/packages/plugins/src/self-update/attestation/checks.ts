@@ -51,8 +51,8 @@ interface Expected {
   readonly repositories: readonly string[];
   /** The pinned workflow's path. */
   readonly workflow: string;
-  /** The version being installed, without its `v`. */
-  readonly version: string;
+  /** The tag of the release being installed, `<tagPrefix>v<version>`. */
+  readonly tag: string;
 }
 
 /**
@@ -135,9 +135,9 @@ function isPinnedSigner(identity: SignerIdentity, expected: Expected): boolean {
   );
 }
 
-/** Whether the run that signed was on the release's own tag. */
-function isReleaseRun(identity: SignerIdentity, { version }: Expected): boolean {
-  return extensionText(identity, sourceRepositoryRef) === `refs/tags/v${version}`;
+/** Whether the run that signed was on the release's own tag, its prefix included. */
+function isReleaseRun(identity: SignerIdentity, { tag }: Expected): boolean {
+  return extensionText(identity, sourceRepositoryRef) === `refs/tags/${tag}`;
 }
 
 /** A member of a parsed JSON value, or `undefined` when the value is not an object. */

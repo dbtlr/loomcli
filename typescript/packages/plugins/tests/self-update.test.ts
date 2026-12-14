@@ -52,6 +52,16 @@
  * - The hook. An `afterReplace` that throws exits 1 through the ordinary failure path after the
  *   update line, with the new binary and record in place, and the hook reads the run's host and
  *   signal.
+ * - Tag prefixes (ADR-0229). In `acme/tools`, whose latest release is `notes/v1.5.1`, `notes` built
+ *   with the prefix `notes/` resolves it through `releases/latest` alone, and `sync`, built with
+ *   `sync/`, reads the feed, passes over `notes%2F` links and a bare `v9.0.0`, and installs from
+ *   `releases/download/sync/v1.5.1/`, every sentence and `-v` line naming `sync/v1.5.1`. A first page
+ *   of ten `notes/` links leads to `releases.atom?after=notes%2Fv1.1.0`, the `SHA256SUMS` requests
+ *   coming before the `Resolved` line at `-vv`. Eleven pages with no `sync/` tag end after ten feed
+ *   requests, and a page with no link ends the lookup. `--channel next` takes the highest `sync/`
+ *   tag on the first page that holds one. A named version, with or without its `v`, installs from
+ *   its prefixed tag, and a `404` names that tag. An application with no prefix passes over a
+ *   prefixed latest release and requests no feed.
  * - Packaging. `pnpm check:packed` resolves `@loomcli/plugins/self-update` from the packed tarball
  *   under Node and Bun.
  */
@@ -162,19 +172,20 @@ function chmodTree(root: string): void {
   }
 }
 
-function sandbox(): Sandbox {
+/** A sandbox for the application `name`, whose binary and record carry that name. */
+function sandbox(name = 'notes'): Sandbox {
   const root = mkdtempSync(join(tmpdir(), 'loom-self-update-'));
   roots.push(root);
   const home = join(root, 'home');
   const state = join(root, 'state');
   const bin = join(root, 'bin');
-  for (const directory of [home, state, bin, join(state, 'notes', 'installation')]) {
+  for (const directory of [home, state, bin, join(state, name, 'installation')]) {
     mkdirSync(directory, { recursive: true });
   }
-  const binary = join(bin, 'notes');
+  const binary = join(bin, name);
   writeFileSync(binary, oldBytes, { mode: 0o755 });
   chmodSync(binary, 0o755);
-  const record = join(state, 'notes', 'installation', 'install.json');
+  const record = join(state, name, 'installation', 'install.json');
   writeFileSync(record, recordLine(binary, oldBytes));
   return {
     bin,
@@ -195,6 +206,10 @@ function recordLine(path: string, bytes: string): string {
 }
 
 interface Scenario {
+  /** The application's name, `notes` when it is not named. */
+  readonly name?: string;
+  /** Installs the verbose plugin, so `-v` and `-vv` show the run's lines. */
+  readonly verbose?: boolean;
   readonly version?: string;
   readonly release?: ReleaseFacts['release'] | undefined;
   readonly installation?: ReleaseFacts['installation'] | undefined;
@@ -240,9 +255,11 @@ async function run(box: Sandbox, argv: string[], scenario: Scenario = {}) {
     github: { ...defaultGitHub, ...scenario.github },
     hook: scenario.hook ?? 'record',
     hookLog: box.hookLog,
+    name: scenario.name,
     release,
     requests: box.requests,
     rules: scenario.rules,
+    verbose: scenario.verbose,
   };
   if (scenario.umask !== undefined) {
     const file = join(box.root, 'scenario.json');
@@ -1118,3 +1135,335 @@ test('versions compare by SemVer precedence, and a version reads its channel', (
   const next = versionOfTag('v1.6.0-next.2');
   expect(next === undefined ? undefined : channelOf(next)).toBe('next');
 });
+
+/*
+ * Tag prefixes, under ADR-0229. One repository, `acme/tools`, releases two applications: `notes`,
+ * tagged `notes/v<version>`, whose releases GitHub marks latest, and `sync`, tagged
+ * `sync/v<version>`. The feed writes each tag's `/` as `%2F`, as GitHub's does.
+ */
+
+/** A release of the application `name` under `tag`, such as `sync/v1.5.1`, listing its asset. */
+function taggedRelease(name: string, tag: string): [string, FakeRelease] {
+  const bytes = `${name} ${tag} binary\n`;
+  const file = `${name}-linux-x64`;
+  return [tag, { assets: { [file]: bytes }, sums: `${digestOf(bytes)}  ${file}\n` }];
+}
+
+/** The repository's releases, including a bare `v9.0.0` and a bare `v1.4.0` that list sync's asset. */
+const toolsReleases = Object.fromEntries([
+  taggedRelease('notes', 'notes/v1.5.1'),
+  taggedRelease('notes', 'notes/v1.4.0'),
+  taggedRelease('sync', 'sync/v1.6.0-next.2'),
+  taggedRelease('sync', 'sync/v1.5.1'),
+  taggedRelease('sync', 'sync/v1.5.0'),
+  taggedRelease('sync', 'sync/v1.4.0'),
+  taggedRelease('sync', 'v9.0.0'),
+  taggedRelease('sync', 'v1.4.0'),
+]);
+
+const toolsGitHub: Partial<GitHub> = {
+  feed: ['notes%2Fv1.5.1', 'v9.0.0', 'sync%2Fv1.5.1', 'sync%2Fv1.5.0', 'notes%2Fv1.5.0'],
+  latest: 'notes/v1.5.1',
+  releases: toolsReleases,
+  repository: 'acme/tools',
+};
+
+/**
+ * The scenario of the application `name` at `version`, built from `repository` with `tagPrefix`
+ * when it has one.
+ */
+function tools(
+  name: string,
+  version: string,
+  tagPrefix?: string,
+  repository = 'acme/tools',
+): Scenario {
+  const channel = version.includes('-') ? 'next' : 'stable';
+  return {
+    name,
+    release: {
+      asset: `${name}-linux-x64`,
+      channel,
+      repository,
+      ...(tagPrefix === undefined ? {} : { tagPrefix }),
+      version,
+    },
+    version,
+  };
+}
+
+/** `count` tags of notes, newest first, each written as the feed writes it, ending at `last`. */
+function notesTags(count: number, last = 1): string[] {
+  return Array.from({ length: count }, (_tag, index) => `notes%2Fv1.${count - index + last - 1}.0`);
+}
+
+const github = 'https://github.com/acme/tools';
+const assets = 'https://release-assets.example';
+
+test('the owner of the latest release resolves it from releases/latest, requests no feed, and downloads under its prefix', async () => {
+  const box = sandbox();
+  const result = await run(box, [], { ...tools('notes', '1.5.0', 'notes/'), github: toolsGitHub });
+  expect(lines(result.stderr)).toEqual([
+    'Downloading notes-linux-x64 from notes/v1.5.1 of acme/tools.',
+    'Updated notes from 1.5.0 to 1.5.1.',
+  ]);
+  expect(result.status).toBe(0);
+  expect(readFileSync(box.binary, 'utf8')).toBe('notes notes/v1.5.1 binary\n');
+  expect(requests(box)).toEqual([
+    `${github}/releases/latest`,
+    `${github}/releases/download/notes/v1.5.1/SHA256SUMS`,
+    `${assets}/notes/v1.5.1/SHA256SUMS`,
+    `${github}/releases/download/notes/v1.5.1/notes-linux-x64`,
+    `${assets}/notes/v1.5.1/notes-linux-x64`,
+  ]);
+});
+
+test('the other application reads the feed, passes over another prefix and a bare tag, and names its own tag', async () => {
+  const box = sandbox('sync');
+  const result = await run(box, ['-v'], {
+    ...tools('sync', '1.5.0', 'sync/'),
+    github: toolsGitHub,
+    verbose: true,
+  });
+  expect(lines(result.stderr)).toEqual([
+    'Resolved sync/v1.5.1 on the stable channel.',
+    'Downloading sync-linux-x64 from sync/v1.5.1 of acme/tools.',
+    'Verified sync-linux-x64 against SHA256SUMS.',
+    `Binary replaced. from=1.5.0 path=${box.binary} to=1.5.1`,
+    `File written. path=${box.record}`,
+    'Updated sync from 1.5.0 to 1.5.1.',
+    'The hook ran for sync.',
+  ]);
+  expect(result.status).toBe(0);
+  expect(readFileSync(box.binary, 'utf8')).toBe('sync sync/v1.5.1 binary\n');
+  expect(requests(box)).toEqual([
+    `${github}/releases/latest`,
+    `${github}/releases.atom`,
+    `${github}/releases/download/sync/v1.5.1/SHA256SUMS`,
+    `${assets}/sync/v1.5.1/SHA256SUMS`,
+    `${github}/releases/download/sync/v1.5.1/sync-linux-x64`,
+    `${assets}/sync/v1.5.1/sync-linux-x64`,
+  ]);
+});
+
+test("the sentences about a prefixed release's SHA256SUMS name its tag", async () => {
+  const [, release] = taggedRelease('sync', 'sync/v1.5.1');
+  const cases: [FakeRelease, string][] = [
+    [
+      { ...release, sums: `${digestOf('other')}  other-linux-x64\n` },
+      'Release sync/v1.5.1 of acme/tools has no sync-linux-x64 in its SHA256SUMS. Install a release that lists it, or ask its maintainers to publish one.',
+    ],
+    [
+      { ...release, sums: `${digestOf('a')}  sync-linux-x64\n${digestOf('b')}  sync-linux-x64\n` },
+      'Release sync/v1.5.1 of acme/tools lists sync-linux-x64 twice in its SHA256SUMS with different digests. Run self-update again once the release is fixed.',
+    ],
+    [
+      { ...release, sums: `${digestOf('other')}  sync-linux-x64\n` },
+      'sync-linux-x64 from sync/v1.5.1 of acme/tools does not match its SHA256SUMS digest. Run self-update again later.',
+    ],
+  ];
+  for (const [served, sentence] of cases) {
+    const box = sandbox('sync');
+    const result = await run(box, [], {
+      ...tools('sync', '1.5.0', 'sync/'),
+      github: { ...toolsGitHub, releases: { ...toolsReleases, 'sync/v1.5.1': served } },
+    });
+    expect(result.status).toBe(1);
+    expect(lines(result.stderr).at(-1)).toBe(sentence);
+    untouched(box);
+  }
+});
+
+test('a later page of the feed gives the release, its request names the last tag encoded once, and -vv puts each SHA256SUMS before the Resolved line', async () => {
+  const box = sandbox('sync');
+  const firstPage = notesTags(10);
+  expect(firstPage.at(-1)).toBe('notes%2Fv1.1.0');
+  const result = await run(box, ['-vv'], {
+    ...tools('sync', '1.5.0', 'sync/'),
+    github: { ...toolsGitHub, feed: [...firstPage, 'sync%2Fv1.5.1'] },
+    verbose: true,
+  });
+  expect(result.status).toBe(0);
+  expect(requests(box)).toEqual([
+    `${github}/releases/latest`,
+    `${github}/releases.atom`,
+    `${github}/releases.atom?after=notes%2Fv1.1.0`,
+    `${github}/releases/download/sync/v1.5.1/SHA256SUMS`,
+    `${assets}/sync/v1.5.1/SHA256SUMS`,
+    `${github}/releases/download/sync/v1.5.1/sync-linux-x64`,
+    `${assets}/sync/v1.5.1/sync-linux-x64`,
+  ]);
+  // The query is left out of the line, which shows the URL's scheme, host, and path alone. A trace
+  // Line after another trace line continues it under the gutter.
+  expect(lines(result.stderr)).toEqual([
+    `Requested ${github}/releases/latest.`,
+    `  ┆ Requested ${github}/releases.atom.`,
+    `  ┆ Requested ${github}/releases.atom.`,
+    `  ┆ Requested ${github}/releases/download/sync/v1.5.1/SHA256SUMS.`,
+    `  ┆ Requested ${assets}/sync/v1.5.1/SHA256SUMS.`,
+    'Resolved sync/v1.5.1 on the stable channel.',
+    'Downloading sync-linux-x64 from sync/v1.5.1 of acme/tools.',
+    `  ┆ Requested ${github}/releases/download/sync/v1.5.1/sync-linux-x64.`,
+    `  ┆ Requested ${assets}/sync/v1.5.1/sync-linux-x64.`,
+    'Verified sync-linux-x64 against SHA256SUMS.',
+    `Binary replaced. from=1.5.0 path=${box.binary} to=1.5.1`,
+    `File written. path=${box.record}`,
+    'Updated sync from 1.5.0 to 1.5.1.',
+    'The hook ran for sync.',
+    '  ┆ Skipped the update check: stdout is not a terminal.',
+  ]);
+});
+
+test('the feed is read for at most ten pages, and a page with no tag link ends the lookup', async () => {
+  const noRelease =
+    'sync found no release on the stable channel of acme/tools. Name a version to install, such as sync self-update 1.4.0.\n';
+  const box = sandbox('sync');
+  const feed = notesTags(110);
+  const result = await run(box, [], {
+    ...tools('sync', '1.5.0', 'sync/'),
+    github: { ...toolsGitHub, feed },
+  });
+  expect(result.stderr).toBe(noRelease);
+  expect(result.status).toBe(1);
+  const pages = Array.from({ length: 9 }, (_page, index) => feed[index * 10 + 9] ?? '');
+  expect(requests(box)).toEqual([
+    `${github}/releases/latest`,
+    `${github}/releases.atom`,
+    ...pages.map((tag) => `${github}/releases.atom?after=${tag}`),
+  ]);
+  untouched(box);
+
+  const short = sandbox('sync');
+  const ended = await run(short, [], {
+    ...tools('sync', '1.5.0', 'sync/'),
+    github: { ...toolsGitHub, feed: notesTags(3) },
+  });
+  expect(ended.stderr).toBe(noRelease);
+  expect(requests(short)).toEqual([
+    `${github}/releases/latest`,
+    `${github}/releases.atom`,
+    `${github}/releases.atom?after=notes%2Fv1.1.0`,
+  ]);
+});
+
+test('a prerelease channel takes the highest of its own and stable tags on the first page that holds one, and never another prefix', async () => {
+  const box = sandbox('sync');
+  const result = await run(box, ['--channel', 'next'], {
+    ...tools('sync', '1.5.0', 'sync/'),
+    github: {
+      ...toolsGitHub,
+      feed: [
+        'notes%2Fv1.7.0-next.1',
+        ...notesTags(9),
+        'sync%2Fv1.5.1',
+        'notes%2Fv1.8.0-next.1',
+        'sync%2Fv1.6.0-next.2',
+        ...notesTags(7, 20),
+        'sync%2Fv1.9.0-next.1',
+      ],
+      releases: {
+        ...toolsReleases,
+        ...Object.fromEntries([
+          taggedRelease('notes', 'notes/v1.8.0-next.1'),
+          taggedRelease('sync', 'sync/v1.9.0-next.1'),
+        ]),
+      },
+    },
+  });
+  expect(lines(result.stderr)).toEqual([
+    'Downloading sync-linux-x64 from sync/v1.6.0-next.2 of acme/tools.',
+    'Updated sync from 1.5.0 to 1.6.0-next.2.',
+  ]);
+  expect(result.status).toBe(0);
+  expect(requests(box)).toEqual([
+    `${github}/releases.atom`,
+    `${github}/releases.atom?after=notes%2Fv1.1.0`,
+    `${github}/releases/download/sync/v1.6.0-next.2/SHA256SUMS`,
+    `${assets}/sync/v1.6.0-next.2/SHA256SUMS`,
+    `${github}/releases/download/sync/v1.6.0-next.2/sync-linux-x64`,
+    `${assets}/sync/v1.6.0-next.2/sync-linux-x64`,
+  ]);
+});
+
+test('a named version installs from its tag under the prefix, with or without its v, and a 404 names that tag', async () => {
+  for (const named of ['1.4.0', 'v1.4.0']) {
+    const box = sandbox('sync');
+    const result = await run(box, [named], {
+      ...tools('sync', '1.5.0', 'sync/'),
+      github: toolsGitHub,
+    });
+    expect(lines(result.stderr)).toEqual([
+      'Downloading sync-linux-x64 from sync/v1.4.0 of acme/tools.',
+      'Updated sync from 1.5.0 to 1.4.0.',
+    ]);
+    expect(result.status).toBe(0);
+    expect(readFileSync(box.binary, 'utf8')).toBe('sync sync/v1.4.0 binary\n');
+    expect(requests(box)).toEqual([
+      `${github}/releases/download/sync/v1.4.0/SHA256SUMS`,
+      `${assets}/sync/v1.4.0/SHA256SUMS`,
+      `${github}/releases/download/sync/v1.4.0/sync-linux-x64`,
+      `${assets}/sync/v1.4.0/sync-linux-x64`,
+    ]);
+  }
+  const withoutIt = Object.fromEntries(
+    Object.entries(toolsReleases).filter(([tag]) => tag !== 'sync/v1.4.0'),
+  );
+  const box = sandbox('sync');
+  const missing = await run(box, ['1.4.0'], {
+    ...tools('sync', '1.5.0', 'sync/'),
+    github: { ...toolsGitHub, releases: withoutIt },
+  });
+  expect(missing.stderr).toBe(
+    'sync could not download https://github.com/acme/tools/releases/download/sync/v1.4.0/SHA256SUMS (404). Check that release sync/v1.4.0 exists, then run self-update again.\n',
+  );
+  expect(missing.status).toBe(1);
+  untouched(box);
+});
+
+test('an application with no prefix passes over a prefixed latest release and requests no feed', async () => {
+  const box = sandbox('sync');
+  const result = await run(box, [], { ...tools('sync', '1.5.0'), github: toolsGitHub });
+  expect(result.stderr).toBe(
+    'sync found no release on the stable channel of acme/tools. Name a version to install, such as sync self-update 1.4.0.\n',
+  );
+  expect(result.status).toBe(1);
+  expect(requests(box)).toEqual([`${github}/releases/latest`]);
+  // A named version reads the bare tag, as before.
+  const named = await run(box, ['1.4.0', '--check'], {
+    ...tools('sync', '1.5.0'),
+    github: toolsGitHub,
+  });
+  expect(lines(named.stderr)).toEqual(['sync can install 1.4.0 in place of 1.5.0.']);
+  expect(requests(box).slice(1)).toEqual([
+    `${github}/releases/download/v1.4.0/SHA256SUMS`,
+    `${assets}/v1.4.0/SHA256SUMS`,
+  ]);
+});
+
+test.each([
+  ['a tag page that names another release', 'notes/v1.5.1', [`${github}/releases/latest`]],
+  ['a 200 at the end of the redirects', null, [`${github}/releases/latest`, `${github}/releases`]],
+])(
+  'after a rename, a prefixed application whose latest lookup ends with %s starts the feed from the repository it reached',
+  async (_label, latest, followed) => {
+    const box = sandbox('sync');
+    const result = await run(box, [], {
+      ...tools('sync', '1.5.0', 'sync/', 'acme/old-tools'),
+      github: { ...toolsGitHub, latest, renamedFrom: 'acme/old-tools' },
+    });
+    expect(lines(result.stderr)).toEqual([
+      'Downloading sync-linux-x64 from sync/v1.5.1 of acme/tools.',
+      'Updated sync from 1.5.0 to 1.5.1.',
+    ]);
+    expect(result.status).toBe(0);
+    expect(requests(box)).toEqual([
+      'https://github.com/acme/old-tools/releases/latest',
+      ...followed,
+      `${github}/releases.atom`,
+      `${github}/releases/download/sync/v1.5.1/SHA256SUMS`,
+      `${assets}/sync/v1.5.1/SHA256SUMS`,
+      `${github}/releases/download/sync/v1.5.1/sync-linux-x64`,
+      `${assets}/sync/v1.5.1/sync-linux-x64`,
+    ]);
+  },
+);

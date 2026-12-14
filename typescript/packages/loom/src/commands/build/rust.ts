@@ -68,7 +68,10 @@ export async function buildRustPackage(context: BuildContext, directory: string)
       build: options.build ?? 'distributed',
       manifest,
       name,
-      release: platform === undefined ? undefined : { platform, repository: options.repository },
+      release:
+        platform === undefined
+          ? undefined
+          : { platform, repository: options.repository, tagPrefix: provided.config.tagPrefix },
     });
     if (options.facts) {
       return `${JSON.stringify(facts)}\n`;

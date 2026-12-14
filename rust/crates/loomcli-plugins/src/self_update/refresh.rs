@@ -8,7 +8,7 @@ use loomcli_core::{
 use super::cache::{CacheEntry, Lookup, now, write_cache};
 use super::messages;
 use super::request::{Client, Stop};
-use super::resolve::latest_release;
+use super::resolve::{Source, latest_release};
 use crate::change_events::file_written;
 
 /// Resolves the newest release on `host.release.channel`, fetching only what resolving the channel
@@ -33,11 +33,17 @@ pub(crate) async fn refresh_notice(name: &str, host: &Host, client: &Client) -> 
         // A lookup core adds later names no directory the cache can be written in.
         _ => return Err(FatalError::new(messages::cache_unresolved(name, "HOME")).into()),
     };
-    let found = latest_release(client, &release.repository, &release.channel).await?;
+    let tag_prefix = release.tag_prefix.as_deref().unwrap_or("");
+    let source = Source {
+        repository: &release.repository,
+        tag_prefix,
+    };
+    let found = latest_release(client, source, &release.channel).await?;
     let entry = CacheEntry {
         lookup: Lookup {
             repository: &release.repository,
             channel: &release.channel,
+            tag_prefix,
         },
         checked: now(),
         latest: found.map(|release| release.version.text),

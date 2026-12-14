@@ -210,6 +210,22 @@ test.each([
   },
 );
 
+test('a bundle that bakes a tag prefix reads it in the release group', () => {
+  for (const tagPrefix of ['sync/', 'tools/sync/']) {
+    const facts = JSON.stringify({
+      build: 'distributed',
+      release: { repository: 'acme/tools', tagPrefix, version: '1.5.0' },
+    });
+    expect(printed(fromBundle(facts, 'node', 'facts'))).toEqual({
+      facts: {
+        build: 'distributed',
+        release: { channel: 'stable', repository: 'acme/tools', tagPrefix, version: '1.5.0' },
+      },
+      frozen: true,
+    });
+  }
+});
+
 test('a baked member core does not know reads as the known members alone', () => {
   const facts = JSON.stringify({
     build: 'distributed',
@@ -319,6 +335,26 @@ test.each([
     'hold release asset null',
   ],
   ['{"build":"distributed","release":null}', 'hold a release that is not an object'],
+  [
+    '{"build":"distributed","release":{"version":"1.0.0","repository":"acme/tools","tagPrefix":"sync"}}',
+    'hold release tagPrefix "sync"',
+  ],
+  [
+    '{"build":"distributed","release":{"version":"1.0.0","repository":"acme/tools","tagPrefix":""}}',
+    'hold release tagPrefix ""',
+  ],
+  [
+    '{"build":"distributed","release":{"version":"1.0.0","repository":"acme/tools","tagPrefix":"-sync/"}}',
+    'hold release tagPrefix "-sync/"',
+  ],
+  [
+    '{"build":"distributed","release":{"version":"1.0.0","repository":"acme/tools","tagPrefix":"tools//"}}',
+    'hold release tagPrefix "tools//"',
+  ],
+  [
+    '{"build":"distributed","release":{"version":"1.0.0","repository":"acme/tools","tagPrefix":3}}',
+    'hold release tagPrefix 3',
+  ],
 ])('a bundle that bakes %s names the member at fault', (facts, found) => {
   const failed = fromBundle(facts, 'node', 'facts');
   expect(failed.status).toBe(1);

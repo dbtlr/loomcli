@@ -162,6 +162,8 @@ interface Scenario {
   readonly env?: Record<string, string>;
   readonly home?: string;
   readonly tmpdir?: string;
+  /** The tag prefix the release facts hold, under which the release is tagged. */
+  readonly tagPrefix?: string;
 }
 
 /** What a run did: its outcome, the requests in order, the API request's headers, and its log. */
@@ -214,6 +216,8 @@ async function run(box: Sandbox, argv: string[], scenario: Scenario): Promise<Ra
   const { release } = scenario;
   const asset = scenario.asset ?? { bytes: cargoDistAsset, name: release.asset };
   const sums = `${scenario.asset === undefined ? release.digest : digestOf(asset.bytes)}  ${asset.name}\n`;
+  const { tagPrefix } = scenario;
+  const tag = `${tagPrefix ?? ''}v${release.version}`;
   const facts: ReleaseFacts = {
     build: 'distributed',
     installation: { digest: `sha256:${digestOf(oldBytes)}`, method: 'script', path: box.binary },
@@ -221,6 +225,7 @@ async function run(box: Sandbox, argv: string[], scenario: Scenario): Promise<Ra
       asset: asset.name,
       channel: 'stable',
       repository: scenario.baked ?? release.repository,
+      ...(tagPrefix === undefined ? {} : { tagPrefix }),
       version: '0.0.1',
     },
   };
@@ -236,11 +241,9 @@ async function run(box: Sandbox, argv: string[], scenario: Scenario): Promise<Ra
     {
       attestation: scenario.workflow,
       github: {
-        feed: [`v${release.version}`],
-        latest: `v${release.version}`,
-        releases: {
-          [`v${release.version}`]: { assets: { [asset.name]: asset.bytes }, sums },
-        },
+        feed: [encodeURIComponent(tag)],
+        latest: tag,
+        releases: { [tag]: { assets: { [asset.name]: asset.bytes }, sums } },
         repository: release.repository,
         ...(scenario.baked === undefined ? {} : { renamedFrom: scenario.baked }),
       },

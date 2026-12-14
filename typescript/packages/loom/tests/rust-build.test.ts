@@ -301,6 +301,27 @@ test('--facts prints the facts and builds nothing', async () => {
   expect(existsSync(join(root, 'dist'))).toBe(false);
 });
 
+test('a release bakes the tagPrefix key of loom.config.json into LOOM_RELEASE, and --facts prints it', async () => {
+  const root = rustPackage({ 'loom.config.json': '{ "tagPrefix": "sync/" }' });
+  const facts =
+    '{"build":"distributed","compiled":true,"release":{"asset":"notes-linux-x64","repository":"acme/notes","tagPrefix":"sync/","version":"1.2.0"}}';
+  await expect(
+    loomIn(root, ['build', '--release', '--facts'], {
+      rustc: fakeRustc('x86_64-unknown-linux-gnu'),
+    }),
+  ).resolves.toEqual({ status: 0, stderr: '', stdout: `${facts}\n` });
+  const calls: ProgramCall[] = [];
+  const built = await loomIn(root, ['build', '--release'], {
+    cargo: fakeCargo(calls),
+    rustc: fakeRustc('x86_64-unknown-linux-gnu'),
+  });
+  expect(built.status).toBe(0);
+  expect(calls[0]?.env.LOOM_RELEASE).toBe(facts);
+  await expect(loomIn(root, ['build', '--facts'], {})).resolves.toMatchObject({
+    stdout: '{"build":"distributed","compiled":true}\n',
+  });
+});
+
 test('the name key of loom.config.json names the binary', async () => {
   const root = rustPackage({ 'loom.config.json': '{ "name": "jot" }' });
   const result = await loomIn(root, ['build'], { cargo: fakeCargo([]) });

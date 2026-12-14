@@ -56,6 +56,12 @@
  *   stale cache.
  * - Silent faults. A cache directory that cannot be written, and a `program` naming a missing file,
  *   each exit 0 with the Command's line alone on stderr and nothing on stdout.
+ * - Tag prefixes (ADR-0229). An application built with the prefix `notes/` writes
+ *   `"tagPrefix":"notes/"` last in the run's write and the refresh's, finds a cache with no member
+ *   or with `sync/` stale, prints no notice from it, and writes `null` before it refreshes. A cache
+ *   with the member is stale for an application with no prefix. With the refresh failing, a second
+ *   run within the day starts no child. Its refresh reads the feed when the latest release is
+ *   another package's.
  * - Settings. `notices: { env: '1X' }` throws its pinned diagnostic at the call.
  * - Packaging. `pnpm check:packed` compiles a consumer that passes `NoticeSettings` against the
  *   emitted declarations.
@@ -218,6 +224,8 @@ interface CacheFacts {
   readonly repository?: string;
   readonly channel?: string;
   readonly latest?: string | null;
+  /** The tag prefix, written last when it is given, as an application with one writes it. */
+  readonly tagPrefix?: string;
 }
 
 const hour = 3_600_000;
@@ -234,9 +242,11 @@ function cacheLine(written: CacheFacts = {}): string {
     repository = 'acme/notes',
     channel = 'stable',
     latest = '1.5.1',
+    tagPrefix,
   } = written;
+  const prefix = tagPrefix === undefined ? '' : `,"tagPrefix":${JSON.stringify(tagPrefix)}`;
   // The members keep the cache's order, which an object literal would not survive formatting in.
-  return `{"format":1,"checked":${JSON.stringify(checked)},"repository":${JSON.stringify(repository)},"channel":${JSON.stringify(channel)},"latest":${JSON.stringify(latest)}}\n`;
+  return `{"format":1,"checked":${JSON.stringify(checked)},"repository":${JSON.stringify(repository)},"channel":${JSON.stringify(channel)},"latest":${JSON.stringify(latest)}${prefix}}\n`;
 }
 
 /** Writes `update.json` with these bytes, creating the cache directory. */
@@ -536,7 +546,12 @@ function lines(stderr: string): string[] {
 }
 
 /** The pinned line a refresh writes, matched with any `checked` between two times. */
-function expectRefreshed(content: string | null | undefined, from: number, latest: string | null) {
+function expectRefreshed(
+  content: string | null | undefined,
+  from: number,
+  latest: string | null,
+  tagPrefix?: string,
+) {
   const parsed: unknown = JSON.parse(content ?? 'null');
   expect(parsed).toEqual({
     channel: 'stable',
@@ -544,9 +559,11 @@ function expectRefreshed(content: string | null | undefined, from: number, lates
     format: 1,
     latest,
     repository: 'acme/notes',
+    ...(tagPrefix === undefined ? {} : { tagPrefix }),
   });
   const checked = Date.parse(JSON.parse(content ?? '{}').checked);
-  expect(content).toBe(cacheLine({ checked: new Date(checked).toISOString(), latest }));
+  const written = { checked: new Date(checked).toISOString(), latest };
+  expect(content).toBe(cacheLine(tagPrefix === undefined ? written : { ...written, tagPrefix }));
   expect(checked).toBeGreaterThanOrEqual(from);
   expect(checked).toBeLessThanOrEqual(Date.now());
 }
@@ -1205,7 +1222,7 @@ test('a program naming a missing file exits 0 with the Command line alone', asyn
 
 test('the cache is fresh from its checked time until 24 hours later, and stale outside that span', async () => {
   const now = Date.parse('2026-10-14T12:00:00.000Z');
-  const lookup = { channel: 'stable', repository: 'acme/notes' };
+  const lookup = { channel: 'stable', repository: 'acme/notes', tagPrefix: '' };
   const at = (checked: string) => judgeCache(cacheLine({ checked }), lookup, now);
   expect(at('2026-10-14T12:00:00.000Z')).toMatchObject({ fresh: true, latest: '1.5.1' });
   expect(at('2026-10-13T12:00:00.001Z')).toMatchObject({ fresh: true, latest: '1.5.1' });
@@ -1217,4 +1234,110 @@ test('the cache is fresh from its checked time until 24 hours later, and stale o
     fresh: false,
     latest: undefined,
   });
+});
+
+/*
+ * Tag prefixes, under ADR-0229. `notes` is built with the tag prefix `notes/`, in a repository whose
+ * feed also holds `sync/` releases; a cache records the prefix it was written for.
+ */
+
+const prefixedGitHub: Partial<GitHub> = {
+  feed: ['sync%2Fv1.6.0', 'notes%2Fv1.5.1'],
+  latest: 'notes/v1.5.1',
+  releases: { 'notes/v1.5.1': githubRelease('1.5.1')[1] },
+};
+
+/** The script release facts of notes 1.5.0 on stable, built with the tag prefix `notes/`. */
+function prefixedFacts(box: Sandbox): ReleaseFacts {
+  const facts = scriptFacts(box, '1.5.0', 'stable');
+  return {
+    ...facts,
+    release: {
+      asset,
+      channel: 'stable',
+      repository: 'acme/notes',
+      tagPrefix: 'notes/',
+      version: '1.5.0',
+    },
+  };
+}
+
+test.each([
+  ['no tagPrefix', cacheLine()],
+  ['another tagPrefix', cacheLine({ tagPrefix: 'sync/' })],
+])(
+  'a fresh cache with %s is stale for an application with a prefix: no notice, null before the refresh, and the member last in each write',
+  async (_label, line) => {
+    const box = sandbox();
+    writeCache(box, line);
+    const from = Date.now();
+    const result = await run(box, ['add'], {
+      github: prefixedGitHub,
+      releaseFacts: prefixedFacts(box),
+    });
+    expect(result).toEqual({ status: 0, stderr: '✔ Added note 12.\n', stdout: '' });
+    const children = await childrenDone(box);
+    expect(children.at(-1)).toMatchObject({ code: 0, event: 'exit' });
+    const runExit = events(box).find(({ event, role }) => event === 'exit' && role === 'run');
+    expectRefreshed(runExit?.cache, from, null, 'notes/');
+    expectRefreshed(readFileSync(box.file, 'utf8'), from, '1.5.1', 'notes/');
+  },
+);
+
+test('a fresh cache with the application’s own prefix names its notice, and the same cache is stale for an application with none', async () => {
+  const prefixed = sandbox();
+  writeCache(prefixed, cacheLine({ tagPrefix: 'notes/' }));
+  const noticed = await run(prefixed, ['add'], {
+    github: prefixedGitHub,
+    releaseFacts: prefixedFacts(prefixed),
+  });
+  expect(lines(noticed.stderr)).toEqual(['Added note 12.', ...noticeLines]);
+  await sleep(quiet);
+  expect(childEvents(prefixed)).toEqual([]);
+
+  const bare = sandbox();
+  writeCache(bare, cacheLine({ tagPrefix: 'notes/' }));
+  const from = Date.now();
+  const result = await run(bare, ['add']);
+  expect(lines(result.stderr)).toEqual(['Added note 12.']);
+  await childrenDone(bare);
+  const runExit = events(bare).find(({ event, role }) => event === 'exit' && role === 'run');
+  expectRefreshed(runExit?.cache, from, null);
+  expectRefreshed(readFileSync(bare.file, 'utf8'), from, '1.5.1');
+});
+
+test('with the refresh failing, a second run of a prefixed application within the day finds the first run’s cache fresh and starts no child', async () => {
+  const box = sandbox();
+  const from = Date.now();
+  const scenario = { github: prefixedGitHub, releaseFacts: prefixedFacts(box) };
+  const first = await run(box, ['add'], { ...scenario, rules: { 'releases/latest': 503 } });
+  expect(first).toEqual({ status: 0, stderr: '✔ Added note 12.\n', stdout: '' });
+  const children = await childrenDone(box);
+  expect(children.at(-1)).toMatchObject({ code: 1, event: 'exit' });
+  expectRefreshed(readFileSync(box.file, 'utf8'), from, null, 'notes/');
+
+  rmSync(box.events);
+  const second = await run(box, ['add'], scenario);
+  expect(lines(second.stderr)).toEqual(['Added note 12.']);
+  await sleep(quiet);
+  expect(childEvents(box)).toEqual([]);
+});
+
+test('self-update --refresh-notice of a prefixed application reads the feed past the latest release of another package', async () => {
+  const box = sandbox();
+  const from = Date.now();
+  const facts = prefixedFacts(box);
+  const result = await run(box, ['self-update', '--refresh-notice'], {
+    github: { ...prefixedGitHub, latest: 'sync/v1.6.0' },
+    releaseFacts: facts,
+    tty: { stderr: false, stdout: false },
+  });
+  expect(result).toEqual({ status: 0, stderr: '', stdout: '' });
+  expect(readFileSync(box.requests, 'utf8').trim().split('\n')).toEqual([
+    'https://github.com/acme/notes/releases/latest',
+    'https://github.com/acme/notes/releases.atom',
+    'https://github.com/acme/notes/releases/download/notes/v1.5.1/SHA256SUMS',
+    'https://release-assets.example/notes/v1.5.1/SHA256SUMS',
+  ]);
+  expectRefreshed(readFileSync(box.file, 'utf8'), from, '1.5.1', 'notes/');
 });

@@ -18,10 +18,14 @@ const knownFormat = 1;
 /** How long a lookup stays fresh: 24 hours, in milliseconds. */
 const freshFor = 86_400_000;
 
-/** The repository and channel a cache answers for, as the running binary's release facts hold them. */
+/**
+ * The repository, channel, and tag prefix a cache answers for, as the running binary's release
+ * facts hold them, the prefix empty for none.
+ */
 interface Lookup {
   readonly repository: string;
   readonly channel: string;
+  readonly tagPrefix: string;
 }
 
 /**
@@ -34,7 +38,7 @@ interface CacheReading {
   readonly latest?: string | null;
 }
 
-/** The reading of a cache that is missing, damaged, or for another repository or channel. */
+/** The reading of a cache that is missing, damaged, or for another repository, channel, or prefix. */
 const stale: CacheReading = { fresh: false };
 
 /** Whether a value is a time in the `toISOString()` form, the form the cache writes. */
@@ -69,17 +73,26 @@ function parsed(content: string): unknown {
   }
 }
 
+/** Whether a cache's members name the lookup's repository, channel, and tag prefix. */
+function answersFor(value: Record<string, unknown>, lookup: Lookup): boolean {
+  // An absent tagPrefix reads as no prefix, which is how a cache written before the member reads.
+  const { channel, repository, tagPrefix = '' } = value;
+  return (
+    repository === lookup.repository && channel === lookup.channel && tagPrefix === lookup.tagPrefix
+  );
+}
+
 /**
- * Judges a cache's text for a repository and channel at `now`. Every member other than the five it
- * reads is passed over, in any order.
+ * Judges a cache's text for a repository, channel, and tag prefix at `now`. Every member other than
+ * the six it reads is passed over, in any order.
  */
 function judgeCache(content: string, lookup: Lookup, now: number): CacheReading {
   const value = parsed(content);
   if (!isRecord(value)) {
     return stale;
   }
-  const { channel, checked, format, latest, repository } = value;
-  if (format !== knownFormat || repository !== lookup.repository || channel !== lookup.channel) {
+  const { checked, format, latest } = value;
+  if (format !== knownFormat || !answersFor(value, lookup)) {
     return stale;
   }
   return isLatest(latest) ? { fresh: isFresh(checked, now), latest } : stale;
@@ -111,8 +124,8 @@ function cacheText(path: string): { readonly text: string } | CacheFound {
 /**
  * Finds and judges the cache in `directory`. Something at the path that cannot be read, is not a
  * regular file, does not hold the cache's object, or holds another `format` is ignored; a `format`
- * 1 object is read, and stale when it is for another repository or channel, or its `latest` is not
- * a version.
+ * 1 object is read, and stale when it is for another repository, channel, or tag prefix, or its
+ * `latest` is not a version.
  */
 function findCache(directory: string, lookup: Lookup, now: number): CacheFound {
   const found = cacheText(cachePath(directory));
@@ -132,11 +145,15 @@ interface CacheEntry extends Lookup {
   readonly latest: string | null | undefined;
 }
 
-/** The cache line, its members in the contract's order, with `null` for no version. */
-function cacheLine({ channel, checked, latest, repository }: CacheEntry): string {
+/**
+ * The cache line, its members in the contract's order, with `null` for no version, and the tag
+ * prefix last when the application has one.
+ */
+function cacheLine({ channel, checked, latest, repository, tagPrefix }: CacheEntry): string {
   const version = typeof latest === 'string' ? JSON.stringify(latest) : 'null';
+  const prefix = tagPrefix === '' ? '' : `,"tagPrefix":${JSON.stringify(tagPrefix)}`;
   // The members keep the cache's order, which an object literal would not survive formatting in.
-  return `{"format":${knownFormat},"checked":"${checked.toISOString()}","repository":${JSON.stringify(repository)},"channel":${JSON.stringify(channel)},"latest":${version}}\n`;
+  return `{"format":${knownFormat},"checked":"${checked.toISOString()}","repository":${JSON.stringify(repository)},"channel":${JSON.stringify(channel)},"latest":${version}${prefix}}\n`;
 }
 
 /**

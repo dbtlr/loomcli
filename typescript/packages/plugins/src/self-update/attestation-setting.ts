@@ -35,8 +35,8 @@ interface AttestationCheck {
   readonly asset: string;
   /** The repository the Command resolved, after any redirect. */
   readonly repository: string;
-  /** The version being installed, without its `v`. */
-  readonly version: string;
+  /** The tag of the release being installed, `<tagPrefix>v<version>`. */
+  readonly tag: string;
   /** The asset's SHA-256 digest that `SHA256SUMS` lists, in lowercase hexadecimal. */
   readonly digest: string;
   /** The application's cache directory, which holds Sigstore's trust root. */

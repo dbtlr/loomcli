@@ -224,6 +224,8 @@ pub struct Scenario {
     pub tmpdir: Option<PathBuf>,
     /// The run host's clock, when it stands somewhere other than the TUF recording's time.
     pub now: Option<SystemTime>,
+    /// The tag prefix the release facts hold, under which the release is tagged.
+    pub tag_prefix: Option<String>,
 }
 
 impl Scenario {
@@ -241,6 +243,7 @@ impl Scenario {
             home: None,
             tmpdir: None,
             now: None,
+            tag_prefix: None,
         }
     }
 
@@ -376,13 +379,14 @@ pub async fn run(sandbox: &Sandbox, argv: &[&str], scenario: &Scenario) -> Ran {
     } else {
         digest_of(&asset_bytes)
     };
-    let tag = format!("v{}", release.version);
+    let tag_prefix = scenario.tag_prefix.clone().unwrap_or_default();
+    let tag = format!("{tag_prefix}v{}", release.version);
     let github = GitHub {
         repository: release.repository.clone(),
         foreign: Vec::new(),
         renamed_from: scenario.baked.clone(),
         latest: Some(tag.clone()),
-        feed: vec![tag.clone()],
+        feed: vec![tag.replace('/', "%2F")],
         releases: BTreeMap::from([(
             tag,
             FakeRelease {
@@ -463,17 +467,20 @@ pub async fn run(sandbox: &Sandbox, argv: &[&str], scenario: &Scenario) -> Ran {
         env.retain(|(known, _)| known != name);
         env.push((name.clone(), value.clone()));
     }
+    let baked = Release::new(
+        "0.0.1",
+        scenario
+            .baked
+            .clone()
+            .unwrap_or_else(|| release.repository.clone()),
+    )
+    .asset(asset_name);
+    let baked = match tag_prefix.as_str() {
+        "" => baked,
+        prefix => baked.tag_prefix(prefix),
+    };
     let facts = ReleaseFacts::new(Build::Distributed)
-        .release(
-            Release::new(
-                "0.0.1",
-                scenario
-                    .baked
-                    .clone()
-                    .unwrap_or_else(|| release.repository.clone()),
-            )
-            .asset(asset_name),
-        )
+        .release(baked)
         .installation(Installation::new(
             "script",
             sandbox.binary.to_string_lossy(),

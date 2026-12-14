@@ -32,7 +32,7 @@ interface Listed {
 
 /** The release the attestation sentences name. */
 function releaseOf(check: AttestationCheck): AttestedRelease {
-  return { asset: check.asset, repository: check.repository, version: check.version };
+  return { asset: check.asset, repository: check.repository, tag: check.tag };
 }
 
 /** The URL of the one page of provenance attestations the Command reads for the digest. */

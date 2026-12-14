@@ -55,10 +55,15 @@ async function refreshNotice({ name, host, log, requesting }: RefreshRun): Promi
   if ('variable' in directory) {
     throw fatal(selfUpdatePhrase('cacheNotAbsolute', name, directory.variable));
   }
-  const { channel, repository } = release;
-  const found = await latestRelease(repository, channel, requesting);
-  const entry = { channel, checked: new Date(), latest: found?.version.text, repository };
-  writeOrFail({ log, name }, directory.path, entry);
+  const { channel, repository, tagPrefix = '' } = release;
+  const found = await latestRelease({ repository, tagPrefix }, channel, requesting);
+  writeOrFail({ log, name }, directory.path, {
+    channel,
+    checked: new Date(),
+    latest: found?.version.text,
+    repository,
+    tagPrefix,
+  });
 }
 
 export { refreshNotice };

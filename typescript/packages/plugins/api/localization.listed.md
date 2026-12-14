@@ -437,7 +437,7 @@ declare function unlistedArgument(tool: string, key: string): string;
 
 interface AttestedRelease {
     readonly asset: string;
-    readonly version: string;
+    readonly tag: string;
     readonly repository: string;
 }
 
@@ -506,7 +506,7 @@ declare function digestMismatch(asset: string, tag: string, repository: string):
 
 declare function directoryUnwritable(name: string, directory: string): string;
 
-declare function downloading(asset: string, version: string, repository: string): string;
+declare function downloading(asset: string, tag: string, repository: string): string;
 
 declare const ignoredUpdateCacheAt = "Ignored {path}: it is not an update cache this version reads.";
 
@@ -514,7 +514,7 @@ declare function newerThanNewest({ channel, found, name, running }: FoundRelease
 
 declare function newestRelease(name: string, running: string, channel: string): string;
 
-declare function noAttestation({ asset, repository, version }: AttestedRelease): string;
+declare function noAttestation({ asset, repository, tag }: AttestedRelease): string;
 
 declare function noRelease(name: string, channel: string, repository: string): string;
 
@@ -546,7 +546,7 @@ declare function requestFailed(name: string, { kind, status, url }: FailedReques
 
 declare const requestedUrl = "Requested {url}.";
 
-declare const resolvedVersion = "Resolved v{version} on the {channel} channel.";
+declare const resolvedVersion = "Resolved {tag} on the {channel} channel.";
 
 declare const skippedCi = "Skipped the update check: CI is set.";
 

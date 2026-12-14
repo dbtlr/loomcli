@@ -41,7 +41,13 @@ import {
   isRegistryInstallationMethod,
   upgradeCommand,
 } from './upgrade.js';
-import { compareVersions, equalPrecedence, isChannelName, versionOfArgument } from './version.js';
+import {
+  compareVersions,
+  equalPrecedence,
+  isChannelName,
+  tagOf,
+  versionOfArgument,
+} from './version.js';
 import type { Version } from './version.js';
 import { managerName, upgradeCommandLine } from './wording.js';
 
@@ -253,11 +259,13 @@ interface Lookup {
 
 /** The release a run installs: the named version, or the newest on the channel. */
 async function target({ name, checked, named, channel, requesting }: Lookup): Promise<Release> {
+  const { repository: baked, tagPrefix } = checked;
   if (named !== undefined) {
-    const { repository, sums } = await fetchSums(checked.repository, named, requesting);
-    return { repository, sums, version: named };
+    const tag = tagOf(tagPrefix, named);
+    const { repository, sums } = await fetchSums(baked, tag, requesting);
+    return { repository, sums, tag, version: named };
   }
-  const found = await latestRelease(checked.repository, channel, requesting);
+  const found = await latestRelease({ repository: baked, tagPrefix }, channel, requesting);
   if (found === undefined) {
     throw fatal(selfUpdatePhrase('noRelease', name, channel, checked.repository));
   }
@@ -272,14 +280,14 @@ async function sumsOf(
   if (release.sums !== undefined) {
     return { ...release, sums: release.sums };
   }
-  const fetched = await fetchSums(release.repository, release.version, requesting);
-  return { ...fetched, version: release.version };
+  const fetched = await fetchSums(release.repository, release.tag, requesting);
+  return { ...fetched, tag: release.tag, version: release.version };
 }
 
 /** The asset's digest from the release's `SHA256SUMS`, or the failure its listing is. */
 function listedDigest(asset: string, release: Release & { sums: string }): string {
   const listing = listingOf(release.sums, asset);
-  const tag = `v${release.version.text}`;
+  const { tag } = release;
   if ('missing' in listing) {
     throw fatal(selfUpdatePhrase('assetNotListed', asset, tag, release.repository));
   }
@@ -338,18 +346,11 @@ async function download({
   log,
 }: Download): Promise<Uint8Array> {
   const bytes = await fetchBytes(
-    downloadUrl(release.repository, release.version, checked.asset),
+    downloadUrl(release.repository, release.tag, checked.asset),
     requesting,
   );
   if (digestOf(bytes) !== `sha256:${digest}`) {
-    throw fatal(
-      selfUpdatePhrase(
-        'digestMismatch',
-        checked.asset,
-        `v${release.version.text}`,
-        release.repository,
-      ),
-    );
+    throw fatal(selfUpdatePhrase('digestMismatch', checked.asset, release.tag, release.repository));
   }
   log.debug(selfUpdatePhrase('verifiedAssetDigest'), { asset: checked.asset });
   return bytes;
@@ -495,18 +496,19 @@ async function resolve(request: Request, checked: Checked): Promise<Resolved | u
   if (await reportNotNewer(request, checked, found.version)) {
     return undefined;
   }
-  sayResolved(request, found.version, channel);
+  sayResolved(request, found.tag, channel);
   const release = await sumsOf(found, requesting);
   return { digest: listedDigest(checked.asset, release), release };
 }
 
 /**
- * Logs at `debug` the release a run without a version resolved, once it goes on to replace. A
- * named version is the operator's own and a `--check` line names the release, so neither logs it.
+ * Logs at `debug` the tag of the release a run without a version resolved, once it goes on to
+ * replace. A named version is the operator's own and a `--check` line names the release, so
+ * neither logs it.
  */
-function sayResolved(request: Request, found: Version, channel: string): void {
+function sayResolved(request: Request, tag: string, channel: string): void {
   if (request.named === undefined && !request.checkOnly) {
-    request.log.debug(selfUpdatePhrase('resolvedVersion'), { channel, version: found.text });
+    request.log.debug(selfUpdatePhrase('resolvedVersion'), { channel, tag });
   }
 }
 
@@ -558,7 +560,7 @@ function attestationCheck(
     repository: release.repository,
     requesting,
     running: checked.running.text,
-    version: release.version.text,
+    tag: release.tag,
   };
 }
 
@@ -566,9 +568,7 @@ function attestationCheck(
 async function install(request: Request, checked: Checked, resolved: Resolved): Promise<void> {
   const { log, name, out, requesting, signal } = request;
   const { digest, release } = resolved;
-  await out.info(
-    selfUpdatePhrase('downloading', checked.asset, release.version.text, release.repository),
-  );
+  await out.info(selfUpdatePhrase('downloading', checked.asset, release.tag, release.repository));
   const bytes = await download({ checked, digest, log, release, requesting });
   place({ bytes, checked, log, name, signal, version: release.version });
   await out.success(selfUpdatePhrase('updated', name, checked.running.text, release.version.text));
@@ -651,7 +651,7 @@ interface Given {
 /**
  * The failure of a request, with the runtime's error kept as its cause for a download that got no
  * response or a status it does not accept. A 404 for a version the operator named asks them to
- * check that release.
+ * check that release, named by its tag.
  */
 function requestFailure(name: string, error: RequestError, named: string | undefined): FatalError {
   const { kind, status, url } = error;
@@ -664,6 +664,27 @@ function requestFailure(name: string, error: RequestError, named: string | undef
   return kind === 'insecure' || kind === 'too-many'
     ? fatal(sentence)
     : fatal(sentence, error.cause);
+}
+
+/**
+ * What a failure the action caught becomes: a request that failed, while the run was not
+ * cancelled, is the request's failure sentence, naming the tag of the version the operator named;
+ * anything else propagates as it is.
+ */
+function caught(error: unknown, { host, name, named, signal }: CaughtRun): unknown {
+  if (!(error instanceof RequestError) || signal.aborted) {
+    return error;
+  }
+  const tagPrefix = host.release.release?.tagPrefix ?? '';
+  return requestFailure(name, error, named === undefined ? undefined : tagOf(tagPrefix, named));
+}
+
+/** What reading a failure the action caught needs. */
+interface CaughtRun {
+  readonly host: Host;
+  readonly name: string;
+  readonly named: Version | undefined;
+  readonly signal: AbortSignal;
 }
 
 /** The usage error for an option given beside an input it cannot be given with. */
@@ -727,6 +748,7 @@ function selfUpdateCommand(settings: SelfUpdateSettings | undefined, attest: Att
     })
     .action(async ({ args, graph, host, log, options, out, signal }) => {
       const refreshing = options['refresh-notice'];
+      const named = args.version === undefined ? undefined : versionOfArgument(args.version);
       refuseConflicts({
         channel: options.channel,
         checkOnly: options.check,
@@ -750,7 +772,7 @@ function selfUpdateCommand(settings: SelfUpdateSettings | undefined, attest: Att
             host,
             log,
             name: graph.name,
-            named: args.version === undefined ? undefined : versionOfArgument(args.version),
+            named,
             out,
             requesting: requestingOf(log, signal),
             signal,
@@ -759,14 +781,7 @@ function selfUpdateCommand(settings: SelfUpdateSettings | undefined, attest: Att
           attest,
         );
       } catch (error) {
-        if (error instanceof RequestError && !signal.aborted) {
-          throw requestFailure(
-            graph.name,
-            error,
-            args.version === undefined ? undefined : versionOfArgument(args.version)?.text,
-          );
-        }
-        throw error;
+        throw caught(error, { host, name: graph.name, named, signal });
       }
     });
 }

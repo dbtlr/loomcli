@@ -2,12 +2,12 @@
 
 use crate::wording::shown;
 
-/// The release an attestation sentence names, as `<asset> from v<version> of <repository>`.
-pub(super) fn attested_release(asset: &str, version: &str, repository: &str) -> String {
+/// The release an attestation sentence names, as `<asset> from <tag> of <repository>`.
+pub(super) fn attested_release(asset: &str, tag: &str, repository: &str) -> String {
     format!(
-        "{} from v{} of {}",
+        "{} from {} of {}",
         shown(asset),
-        shown(version),
+        shown(tag),
         shown(repository)
     )
 }
