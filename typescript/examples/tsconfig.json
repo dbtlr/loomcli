@@ -8,6 +8,7 @@
     { "path": "arguments-and-options" },
     { "path": "validate-a-value" },
     { "path": "subcommands" },
-    { "path": "file-or-stdin" }
+    { "path": "file-or-stdin" },
+    { "path": "structured-result" }
   ]
 }
