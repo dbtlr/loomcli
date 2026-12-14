@@ -96,4 +96,7 @@ LM-737 implements this record and passes these tests. Tests 1 to 16, 18, and 19 
 ## Status
 
 Proposed. The release PR that ships the behavior moves this record to accepted.
+
+## Changelog
+
 - 2026-12-14: [ADR-0232](0232-the-rust-authoring-skill-lives-under-the-rust-root-and-its-links-name-the-rust-release-that-reviewed-it.md), proposed, narrows **Each language writes its own authoring skill**: the Rust authoring skill ships, so the Rust adapter writes the changelog skill and `loom-rust`, and acceptance test 14 holds with `loom-rust` written. That record states the skill's source, its links, and its review. It binds when that record is accepted.

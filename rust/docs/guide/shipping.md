@@ -20,7 +20,7 @@ One `loom` serves TypeScript and Rust packages. It serves a Rust package through
 
 ```sh
 mkdir notes && cd notes
-npx @loomcli/loom init --language rust   # Cargo.toml, src/, its test, clippy.toml, .changes/README.md, and the changelog skill
+npx @loomcli/loom init --language rust   # Cargo.toml, src/, its test, clippy.toml, .changes/README.md, and the two skills
 cargo test
 ```
 
