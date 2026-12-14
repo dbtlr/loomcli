@@ -1,0 +1,16 @@
+[package]
+name = "structured-result"
+description = "The Structured result lesson: render one result as a table, JSON, or JSON Lines."
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+loomcli-core = { path = "../../crates/loomcli-core" }
+loomcli-plugins = { path = "../../crates/loomcli-plugins", features = ["format", "table"] }
+serde = { workspace = true }
