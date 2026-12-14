@@ -173,8 +173,12 @@ const sharedFileWithoutVersion = 'has no version string';
 
 const sharedCargoWithoutVersion = 'sets no version in [package] or [workspace.package]';
 
-function sharedCargoInherits(entry: string): string {
-  return `sharedVersion lists ${escaped(entry)}, which inherits its version, so list its workspace root's Cargo.toml in its place and cut again.`;
+function sharedCargoWithoutRoot(entry: string): string {
+  return `sharedVersion lists ${escaped(entry)}, which inherits its version, but no Cargo.toml at or above it holds a [workspace] table that takes it in, so correct the entry, add its workspace root, or take it out of a root's exclude, and cut again.`;
+}
+
+function sharedCargoRootNotVersioned(entry: string, root: string): string {
+  return `sharedVersion lists ${escaped(entry)}, which inherits its version from ${escaped(root)}, a root this cut does not version, so list ${escaped(root)} in sharedVersion beside it and cut again.`;
 }
 
 function sharedFileOtherVersion(version: string, current: string): string {
@@ -227,7 +231,8 @@ export {
   restoreFailed,
   sectionExists,
   shallowHistory,
-  sharedCargoInherits,
+  sharedCargoRootNotVersioned,
+  sharedCargoWithoutRoot,
   sharedCargoWithoutVersion,
   sharedFileDenied,
   sharedFileIrregular,

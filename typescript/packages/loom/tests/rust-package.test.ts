@@ -343,9 +343,9 @@ test('a member that inherits, listing its own workspace root and itself, sets th
 
 test.each([
   [
-    'a member that inherits its version',
+    'a member that inherits its version with no workspace root above it',
     '../inheriting/Cargo.toml',
-    "sharedVersion lists ../inheriting/Cargo.toml, which inherits its version, so list its workspace root's Cargo.toml in its place and cut again.",
+    "sharedVersion lists ../inheriting/Cargo.toml, which inherits its version, but no Cargo.toml at or above it holds a [workspace] table that takes it in, so correct the entry, add its workspace root, or take it out of a root's exclude, and cut again.",
   ],
   [
     'a file at another version',

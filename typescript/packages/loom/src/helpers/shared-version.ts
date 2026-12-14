@@ -1,10 +1,11 @@
 import { lstatSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 
 import { array, minLength, pipe, safeParse, string } from 'valibot';
 
 import {
-  sharedCargoInherits,
+  sharedCargoRootNotVersioned,
+  sharedCargoWithoutRoot,
   sharedCargoWithoutVersion,
   sharedFileDenied,
   sharedFileIrregular,
@@ -16,8 +17,17 @@ import {
   sharedVersionNotList,
   sharedVersionRefused,
 } from '../commands/changelog/messages.js';
-import { cargoManifestFile, parseCargoManifest, valueAt } from './cargo-manifest.js';
-import type { CargoVersion } from './cargo-manifest.js';
+import {
+  cargoManifestFile,
+  packageVersionKeys,
+  parseCargoManifest,
+  siteKey,
+  tableOf,
+  valueAt,
+  workspaceRoot,
+  workspaceVersionKeys,
+} from './cargo-manifest.js';
+import type { CargoManifest, CargoVersion } from './cargo-manifest.js';
 import { parseManifest } from './manifest.js';
 import { systemErrorCode } from './system-error.js';
 
@@ -88,48 +98,68 @@ function sharedVersion(entry: string, source: string, path: string) {
   return typeof version === 'string' ? version : refuse(entry, sharedFileWithoutVersion);
 }
 
-/** The keys of a workspace root's version. */
-const workspaceVersion = ['workspace', 'package', 'version'];
-
-/** The keys of a package's own version. */
-const packageVersion = ['package', 'version'];
-
-/** One key per place a version lives: the file and the keys that lead to it there. */
-function siteKey(path: string, keys: readonly string[]) {
-  return [path, ...keys].join('\0');
-}
+/** Where a listed `Cargo.toml` holds the version a cut sets, or that it inherits its version. */
+type CargoSite =
+  | { readonly inherits: true; readonly manifest: CargoManifest }
+  | { readonly inherits: false; readonly keys: readonly string[]; readonly text: string };
 
 /**
- * Where a listed `Cargo.toml` holds the version a cut sets, under ADR-0223: its own
+ * Where a listed `Cargo.toml` holds the version a cut sets, under ADR-0230: its own
  * `[package] version` when it sets one, else, as a workspace root, its `[workspace.package]
  * version`. A root that sets both has its `[package] version` set alone. A member that inherits its
- * version is refused, because its workspace root is the file that carries it.
+ * version sets none and is judged against the roots the cut versions.
  */
-function cargoSite(entry: string, source: string, path: string) {
-  let table: Readonly<Record<string, unknown>> = {};
+function cargoSite(entry: string, source: string, path: string): CargoSite {
+  let manifest: CargoManifest | undefined = undefined;
   try {
-    ({ table } = parseCargoManifest(source, path));
+    manifest = parseCargoManifest(source, path);
   } catch (error) {
     return refuse(entry, sharedFileUnparsed(describe(error)));
   }
-  const own = valueAt(table, packageVersion);
+  const own = valueAt(manifest.table, packageVersionKeys);
   if (typeof own === 'string') {
-    return { keys: packageVersion, text: own };
+    return { inherits: false, keys: packageVersionKeys, text: own };
   }
-  const root = valueAt(table, workspaceVersion);
+  const root = valueAt(manifest.table, workspaceVersionKeys);
   if (typeof root === 'string') {
-    return { keys: workspaceVersion, text: root };
+    return { inherits: false, keys: workspaceVersionKeys, text: root };
   }
-  if (valueAt(own, ['workspace']) === true) {
-    throw new Error(sharedCargoInherits(entry));
+  if (tableOf(own)?.workspace === true) {
+    return { inherits: true, manifest };
   }
   return refuse(entry, sharedCargoWithoutVersion);
 }
 
-/** A `package.json` that carries the package's version: its absolute path and its source. */
+/** A listed `Cargo.toml` that inherits its version. */
+interface InheritingMember {
+  readonly entry: string;
+  /** The `Cargo.toml` of the workspace root whose version it inherits. */
+  readonly root: string;
+}
+
+/** The root a listed member inherits its version from, or the failure when none is above it. */
+function inheritedSite(entry: string, manifest: CargoManifest): InheritingMember {
+  const root = workspaceRoot(manifest);
+  if (root === undefined) {
+    throw new Error(sharedCargoWithoutRoot(entry));
+  }
+  return { entry, root: root.path };
+}
+
+/** A listed manifest, a `package.json` or a `Cargo.toml`: its absolute path and its source. */
 export interface SharedManifest {
   readonly path: string;
   readonly source: string;
+}
+
+/** The `Cargo.toml` files `sharedVersion` lists in a Rust package, read by a cut. */
+export interface SharedCargo {
+  /** Each listed member that inherits its version, with the root it inherits it from. */
+  readonly inheriting: InheritingMember[];
+  /** Each listed file as its path and source, whether or not the cut sets a version in it. */
+  readonly manifests: SharedManifest[];
+  /** Each place a listed file holds a version the cut sets. */
+  readonly sites: CargoVersion[];
 }
 
 /**
@@ -181,30 +211,53 @@ export function sharedManifests(
  * Reads each `Cargo.toml` `sharedVersion` lists in a Rust package, resolved against the package
  * directory, and where it holds the version. The package's own `Cargo.toml`, the site of its own
  * version, and a repeated site count once, so a member listing the workspace root it inherits from
- * sets the root once. A file is refused as a `package.json` is, and a member that inherits its
- * version is refused too, before anything changes.
+ * sets the root once. A file is refused as a `package.json` is. A member that inherits its version
+ * sets none, and `checkInheritedRoots` judges the root it inherits from.
  */
 export function sharedCargoSites(
   directory: string,
   value: unknown,
   own: CargoVersion,
-): CargoVersion[] {
+): SharedCargo {
   const seen = new Set([siteKey(own.path, own.keys)]);
-  const sites: CargoVersion[] = [];
+  const shared: SharedCargo = { inheriting: [], manifests: [], sites: [] };
   const listed = sharedEntries(value).filter(
     (entry) => resolve(directory, entry) !== join(directory, cargoManifestFile),
   );
   for (const entry of listed) {
     const path = resolve(directory, entry);
     const source = sharedSource(entry, path);
-    const { keys, text } = cargoSite(entry, source, path);
-    if (text !== own.text) {
-      refuse(entry, sharedFileOtherVersion(text, own.text));
+    const site = cargoSite(entry, source, path);
+    if (!shared.manifests.some((listedFile) => listedFile.path === path)) {
+      shared.manifests.push({ path, source });
     }
-    if (!seen.has(siteKey(path, keys))) {
-      seen.add(siteKey(path, keys));
-      sites.push({ keys, path, source, text });
+    if (site.inherits) {
+      shared.inheriting.push(inheritedSite(entry, site.manifest));
+    } else {
+      if (site.text !== own.text) {
+        refuse(entry, sharedFileOtherVersion(site.text, own.text));
+      }
+      if (!seen.has(siteKey(path, site.keys))) {
+        seen.add(siteKey(path, site.keys));
+        shared.sites.push({ keys: site.keys, path, source, text: site.text });
+      }
     }
   }
-  return sites;
+  return shared;
+}
+
+/**
+ * Refuses a listed member whose inherited version the cut does not set: `sites` holds each place
+ * the cut sets a version, and the failure names the entry and the root to list beside it.
+ */
+export function checkInheritedRoots(
+  directory: string,
+  inheriting: readonly InheritingMember[],
+  sites: ReadonlySet<string>,
+) {
+  for (const { entry, root } of inheriting) {
+    if (!sites.has(siteKey(root, workspaceVersionKeys))) {
+      throw new Error(sharedCargoRootNotVersioned(entry, relative(directory, root)));
+    }
+  }
 }

@@ -20,8 +20,17 @@ import {
   restoreFailed,
   shallowHistory,
 } from '../commands/changelog/messages.js';
-import { cargoVersion, readCargoManifest, withCargoVersion } from './cargo-manifest.js';
+import {
+  cargoVersion,
+  parseCargoManifest,
+  readCargoManifest,
+  siteKey,
+  withCargoVersion,
+  workspaceRoot,
+} from './cargo-manifest.js';
 import type { CargoVersion } from './cargo-manifest.js';
+import { cargoRequirements, withCargoRequirement } from './cargo-requirements.js';
+import type { CargoRequirement } from './cargo-requirements.js';
 import {
   highestKind,
   insertSection,
@@ -41,7 +50,7 @@ import { parseManifest, withVersion } from './manifest.js';
 import { expectedVersionString } from './messages.js';
 import { isRepository, isShallow, readWorkingFile } from './repository.js';
 import type { Checkout } from './repository.js';
-import { sharedCargoSites, sharedManifests } from './shared-version.js';
+import { checkInheritedRoots, sharedCargoSites, sharedManifests } from './shared-version.js';
 import { parseSemVer } from './version.js';
 import type { SemVer } from './version.js';
 
@@ -103,27 +112,64 @@ function npmVersionFiles(directory: string, sharedVersion: unknown): VersionFile
   };
 }
 
+/** One edit of a `Cargo.toml` a cut makes: the version at the keys, or a requirement. */
+interface CargoEdit {
+  readonly keys: readonly string[];
+  readonly requirement?: CargoRequirement;
+}
+
+/** A `Cargo.toml` a cut reads: its source, and the edits the cut makes in it. */
+interface CargoFile {
+  readonly edits: CargoEdit[];
+  readonly source: string;
+}
+
 /**
- * A Rust package's version files: the `Cargo.toml` that holds its version, its own or the workspace
- * root's, and each listed `Cargo.toml`. Two sites in one file, such as a root's `[package]` and
- * `[workspace.package]` versions, are set in one replacement of that file.
+ * A Rust package's version files, under ADR-0230. The cut reads the package's `Cargo.toml`, its
+ * workspace root's, and each listed `Cargo.toml`. It sets the version at each site that holds one,
+ * the package's own or its root's and each listed file's, and the requirement of each path
+ * dependency on a package it versions in any of them. Every edit to one file is made in one
+ * replacement of that file.
  */
 function cargoVersionFiles(directory: string, sharedVersion: unknown): VersionFiles {
-  const own = cargoVersion(readCargoManifest(directory));
+  const manifest = readCargoManifest(directory);
+  const own = cargoVersion(manifest);
   const current = cargoPackageVersion(own);
-  const files = new Map<string, { keys: (readonly string[])[]; source: string }>();
-  for (const site of [own, ...sharedCargoSites(directory, sharedVersion, own)]) {
-    const file = files.get(site.path) ?? { keys: [], source: site.source };
-    file.keys.push(site.keys);
+  const root = workspaceRoot(manifest);
+  const shared = sharedCargoSites(directory, sharedVersion, own);
+  const sites = [own, ...shared.sites];
+  const siteKeys = new Set(sites.map(({ keys, path }) => siteKey(path, keys)));
+  checkInheritedRoots(directory, shared.inheriting, siteKeys);
+  const files = new Map<string, CargoFile>();
+  for (const site of sites) {
+    const file = files.get(site.path) ?? { edits: [], source: site.source };
+    file.edits.push({ keys: site.keys });
     files.set(site.path, file);
+  }
+  const read = [manifest, ...(root === undefined ? [] : [root])];
+  for (const { path, source } of [...read, ...shared.manifests]) {
+    const file = files.get(path) ?? { edits: [], source };
+    const parsed = read.find((each) => each.path === path) ?? parseCargoManifest(source, path);
+    for (const requirement of cargoRequirements(parsed, siteKeys)) {
+      file.edits.push({ keys: requirement.keys, requirement });
+    }
+    files.set(path, file);
   }
   return {
     current,
     replace: (version) =>
-      [...files].map(([path, { keys, source }]) => ({
-        contents: keys.reduce((text, at) => withCargoVersion(text, path, at, version), source),
-        path,
-      })),
+      [...files]
+        .filter(([, { edits }]) => edits.length > 0)
+        .map(([path, { edits, source }]) => ({
+          contents: edits.reduce(
+            (text, { keys, requirement }) =>
+              requirement === undefined
+                ? withCargoVersion(text, path, keys, version)
+                : withCargoRequirement(text, path, requirement, version),
+            source,
+          ),
+          path,
+        })),
   };
 }
 

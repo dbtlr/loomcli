@@ -1,5 +1,5 @@
 import { existsSync, readdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import { positionAt } from '@loom/json';
@@ -12,6 +12,7 @@ import {
   noBinaryTarget,
   noCargoVersion,
   noWorkspaceRoot,
+  workspaceKeyNamesNoRoot,
   noWorkspaceVersion,
   severalBinaryTargets,
 } from './messages.js';
@@ -105,24 +106,85 @@ function readCargoManifest(directory: string): CargoManifest {
   );
 }
 
+/** Whether the directory is the ancestor or lies below it. */
+function isAtOrBelow(directory: string, ancestor: string) {
+  const path = relative(ancestor, directory);
+  return path === '' || !(path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path));
+}
+
+/** The strings of a TOML array, or none for any other value. */
+function stringsOf(value: unknown) {
+  return Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === 'string')
+    : [];
+}
+
 /**
- * The workspace root a package in the directory belongs to: the nearest `Cargo.toml` at or above
- * it that holds `[workspace]`, as cargo finds it, or `undefined` when none does.
+ * Whether a manifest with a `[workspace]` table leaves the package out, as cargo does: a path in
+ * its `exclude`, resolved against its directory, is the package directory or one above it, and no
+ * `members` entry, read as a literal path with no pattern expansion, is the package directory or
+ * one above it.
+ */
+function leavesOut(manifest: CargoManifest, packageDirectory: string) {
+  const directory = dirname(manifest.path);
+  const workspace = tableOf(manifest.table.workspace);
+  return (
+    stringsOf(workspace?.exclude).some((entry) =>
+      isAtOrBelow(packageDirectory, resolve(directory, entry)),
+    ) &&
+    !stringsOf(workspace?.members).some((entry) =>
+      isAtOrBelow(packageDirectory, resolve(directory, entry)),
+    )
+  );
+}
+
+/**
+ * The root a manifest's `[package] workspace` key names, `undefined` when it sets no key. A key
+ * that names a directory with no `Cargo.toml`, or one with no `[workspace]` table, fails.
+ */
+function rootNamedByKey(manifest: CargoManifest): CargoManifest | undefined {
+  const key = tableOf(manifest.table.package)?.workspace;
+  if (typeof key !== 'string') {
+    return undefined;
+  }
+  const directory = resolve(dirname(manifest.path), key);
+  const root = existsSync(join(directory, cargoManifestFile))
+    ? readCargoManifest(directory)
+    : undefined;
+  if (root === undefined || tableOf(root.table.workspace) === undefined) {
+    throw new Error(workspaceKeyNamesNoRoot(manifest.path, join(directory, cargoManifestFile)));
+  }
+  return root;
+}
+
+/** The root a manifest on the walk names for the package, or `undefined` when it names none. */
+function rootOf(manifest: CargoManifest, packageDirectory: string) {
+  const named = rootNamedByKey(manifest);
+  if (named !== undefined) {
+    return named;
+  }
+  return tableOf(manifest.table.workspace) !== undefined && !leavesOut(manifest, packageDirectory)
+    ? manifest
+    : undefined;
+}
+
+/**
+ * The workspace root of the package whose manifest this is, the one cargo finds under ADR-0230: the
+ * walk reads the package's manifest and then the `Cargo.toml` in each directory above it, nearest
+ * first, and stops at the first that names a root, through a `[package] workspace` key or a
+ * `[workspace]` table that does not leave the package out. It is `undefined` when none does.
  */
 function workspaceRoot(manifest: CargoManifest): CargoManifest | undefined {
-  let candidate: CargoManifest | undefined = manifest;
-  let directory = dirname(manifest.path);
-  while (candidate === undefined || tableOf(candidate.table.workspace) === undefined) {
-    const parent = dirname(directory);
-    if (parent === directory) {
-      return undefined;
-    }
-    directory = parent;
-    candidate = existsSync(join(directory, cargoManifestFile))
-      ? readCargoManifest(directory)
+  const packageDirectory = dirname(manifest.path);
+  let directory = packageDirectory;
+  let root = rootOf(manifest, packageDirectory);
+  while (root === undefined && dirname(directory) !== directory) {
+    directory = dirname(directory);
+    root = existsSync(join(directory, cargoManifestFile))
+      ? rootOf(readCargoManifest(directory), packageDirectory)
       : undefined;
   }
-  return candidate;
+  return root;
 }
 
 /**
@@ -363,29 +425,51 @@ function changesOnly(
 }
 
 /**
- * The manifest with the version at the keys set and every other byte kept, a cut's one edit of a
- * `Cargo.toml`. It replaces the string that holds the version as written, in either quote, and
- * proves the edit by parsing the result: the one string whose replacement changes that value and
- * no other is the edit, so a comment, a dependency at the same version, or a multi-line string that
- * repeats it never changes. A version written in another form, such as with an escape, fails.
+ * The manifest with the string at the keys set to the value and every other byte kept, or
+ * `undefined` when no replacement of one string does that. It replaces the string that holds the
+ * current value as written, in either quote, and proves the edit by parsing the result: the one
+ * string whose replacement changes that value and no other is the edit, so a comment, another entry
+ * at the same text, or a multi-line string that repeats it never changes. A string written in
+ * another form, such as with an escape, has no edit.
  */
+function withCargoString(source: string, keys: readonly string[], value: string) {
+  const original = parse(source);
+  const current = valueAt(original, keys);
+  const text = typeof current === 'string' ? current : '';
+  for (const offset of stringOffsets(source, text)) {
+    const quote = source.charAt(offset);
+    const candidate = `${source.slice(0, offset)}${quote}${value}${quote}${source.slice(offset + text.length + 2)}`;
+    if (changesOnly(candidate, original, keys, value)) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
+/** The manifest with the version at the keys set, a cut's edit of a version; see `withCargoString`. */
 function withCargoVersion(
   source: string,
   path: string,
   keys: readonly string[],
   version: string,
 ): string {
-  const original = parse(source);
-  const current = valueAt(original, keys);
-  const text = typeof current === 'string' ? current : '';
-  for (const offset of stringOffsets(source, text)) {
-    const quote = source.charAt(offset);
-    const candidate = `${source.slice(0, offset)}${quote}${version}${quote}${source.slice(offset + text.length + 2)}`;
-    if (changesOnly(candidate, original, keys, version)) {
-      return candidate;
-    }
+  const edited = withCargoString(source, keys, version);
+  if (edited === undefined) {
+    const current = valueAt(parse(source), keys);
+    throw new Error(cargoVersionUnwritable(path, typeof current === 'string' ? current : ''));
   }
-  throw new Error(cargoVersionUnwritable(path, text));
+  return edited;
+}
+
+/** The keys of a package's own version. */
+const packageVersionKeys = ['package', 'version'];
+
+/** The keys of a workspace root's version. */
+const workspaceVersionKeys = ['workspace', 'package', 'version'];
+
+/** One key per place a version lives: the file and the keys that lead to it there. */
+function siteKey(path: string, keys: readonly string[]) {
+  return [path, ...keys].join('\0');
 }
 
 export {
@@ -398,10 +482,15 @@ export {
   cargoVersion,
   declaresCrate,
   dependsOnLoomCore,
+  packageVersionKeys,
   parseCargoManifest,
   readCargoManifest,
+  siteKey,
   tableOf,
   valueAt,
+  withCargoString,
   withCargoVersion,
+  workspaceRoot,
+  workspaceVersionKeys,
 };
 export type { CargoBinary, CargoManifest, CargoRepository, CargoSite, CargoVersion };
