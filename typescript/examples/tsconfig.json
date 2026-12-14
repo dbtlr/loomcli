@@ -6,6 +6,7 @@
   "references": [
     { "path": "hello-world" },
     { "path": "arguments-and-options" },
-    { "path": "validate-a-value" }
+    { "path": "validate-a-value" },
+    { "path": "subcommands" }
   ]
 }
