@@ -52,18 +52,27 @@ cd rust
 
 A shell that holds a published `loom` with ADR-0230 on its `PATH` skips the function.
 
+## Review the authoring skill
+
+The Rust authoring skill, [`skills/loom-rust/`](../../skills/loom-rust/SKILL.md), teaches an agent to author an application on these crates, and `loom init` writes it into a Rust package. This release owns its review, under [ADR-0232](../../../docs/decisions/0232-the-rust-authoring-skill-lives-under-the-rust-root-and-its-links-name-the-rust-release-that-reviewed-it.md), and nothing checks that it happened.
+
+Before the cut, read every pending feature and breaking fragment in [`.changes/`](../../.changes/README.md) against what `SKILL.md` and each file in `references/` teach, and read the cycle's diff where a fragment is unclear. Update each passage a change makes wrong or incomplete in an ordinary pull request, and merge it before step 1. `loom` ships the skill, so that pull request takes a fragment under [`typescript/.changes/`](../../../typescript/.changes/README.md) that describes what the skill now teaches.
+
+Step 1 sets the skill's `metadata.version` to the release version, even when the review changed nothing. The skill's links name `rust/v<metadata.version>`, so they name this release's tag from then on.
+
 ## 1. Cut the version
 
-On a branch from `main`, cut from `loomcli-core`, pin the crate READMEs' repository links to the release tag, refresh `Cargo.lock`, and commit:
+On a branch from `main`, cut from `loomcli-core`, pin the crate READMEs' repository links to the release tag, set the authoring skill's version, refresh `Cargo.lock`, and commit:
 
 ```sh
 git fetch origin && git switch -c release/rust-v$version origin/main
 (cd crates/loomcli-core && loom changelog check && loom changelog write --target $version --dry-run)
 (cd crates/loomcli-core && loom changelog write --target $version)
 perl -pi -e "s{(github\.com/dbtlr/loomcli/(?:blob|tree))/(?:main|rust/v[0-9][^/]*)/}{\$1/rust/v$version/}g" crates/*/README.md
+perl -pi -e "s{^(  version: )\"[^\"]*\"\$}{\$1\"$version\"}" skills/loom-rust/SKILL.md
 cargo metadata --format-version 1 > /dev/null   # refreshes Cargo.lock, which the cut leaves alone
 description="the first release"                  # a few words that name the release
-git add -A .changes CHANGELOG.md Cargo.toml Cargo.lock crates/*/README.md
+git add -A .changes CHANGELOG.md Cargo.toml Cargo.lock crates/*/README.md skills/loom-rust/SKILL.md
 git commit -m "chore(rust): Release rust/v$version - $description"
 ```
 
@@ -71,9 +80,11 @@ The dry run prints the changelog section and the next version and writes nothing
 
 crates.io shows the README a version was published with, so each crate's README links to the repository at its own release's tag, under [ADR-0221](../../../docs/decisions/0221-per-language-versions-and-tags.md). The `perl` line rewrites every `blob/` and `tree/` link into `dbtlr/loomcli`, whether it names `main` or an earlier `rust/v<version>`, to `rust/v$version`, so the READMEs on `main` name the last release between releases. A link is live once step 4 pushes the tag.
 
+The second `perl` line sets `metadata.version` in the authoring skill's frontmatter, which `loom init` reads to render the skill's links at `rust/v$version`. Check that `git show HEAD -- skills/loom-rust/SKILL.md` shows that one line changed. It shows nothing when the skill already names the release version, as it does at the first release, 0.21.0.
+
 The commit is the pull request's title, `chore(rust): Release rust/v<version> - <description>`. It does not begin with `chore(release)`, because that prefix is the TypeScript release's, which the [PR guard](../../../docs/maintaining/pr-guards.md) holds to its own form. `--target` names the version, because the version table would cut `0.1.0` from `0.0.0`. A patch release whose fragments are all fixes may leave `--target` out. Without `--narrative`, the section holds the fragments alone; pass `--narrative <file>` to put a paragraph above them.
 
-Push the branch and open a pull request. Review its diff: the version line, the six requirement lines, the changelog section, the deleted fragments, the pinned links in the eight READMEs, and the versions of the members that inherit it in `Cargo.lock`. Merge the pull request once the Rust checks pass.
+Push the branch and open a pull request. When the commit changes `skills/loom-rust/SKILL.md`, give the pull request the `skip-changelog` label, and state in its description that the change records the skill's release review. The [PR guard](../../../docs/maintaining/pr-guards.md#ordinary-prs) asks for the label because `rust/skills/` is an input of the `@loomcli/loom` build, and a version alone changes nothing the skill teaches. Review the diff: the version line, the six requirement lines, the changelog section, the deleted fragments, the pinned links in the eight READMEs, the skill's `metadata.version`, and the versions of the members that inherit it in `Cargo.lock`. Merge the pull request once the checks pass.
 
 The release commit is the pull request's merge commit, not `main`'s tip, which may already hold a change the changelog does not list. Check it out, detached, and run every later step there:
 

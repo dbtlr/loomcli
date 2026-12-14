@@ -170,8 +170,9 @@ export async function materialBaseline(
  * Root Markdown and docs do not enter the current library build. A path is judged from the root it
  * sits under: a path in the checkout's root from that root, and one outside it, which climbs to the
  * top of the work tree, from the top, so `../README.md` is top-level Markdown as `README.md` is.
- * Beside a workspace below the top, only `.github/` and a top-level file that is not Markdown can
- * affect the build, so a sibling directory such as `rust/` is no build input. That holds when the
+ * Beside a workspace below the top, only `.github/`, `rust/skills/`, which the `loom` build copies into
+ * its package (ADR-0232), and a top-level file that is not Markdown can affect the build, so any other
+ * sibling directory, such as the rest of `rust/`, is no build input. That holds when the
  * judged revision itself holds its workspace below the top, `below`, as `workspaceAt` reports: a
  * revision from before the workspace moved holds it at the top, so a path outside the checkout's
  * root is a path of the workspace there.
@@ -187,7 +188,13 @@ export function isBuildAffectingPath(path: string, placement: Placement, below: 
   if (judged.startsWith('docs/')) {
     return false;
   }
-  return !outside || !below || topLevel || judged.startsWith('.github/');
+  return (
+    !outside ||
+    !below ||
+    topLevel ||
+    judged.startsWith('.github/') ||
+    judged.startsWith('rust/skills/')
+  );
 }
 
 export async function unchangedLibraries(

@@ -20,7 +20,7 @@ One `loom` serves TypeScript and Rust packages. It serves a Rust package through
 
 ```sh
 mkdir notes && cd notes
-npx @loomcli/loom init --language rust   # Cargo.toml, src/, its test, clippy.toml, .changes/README.md, and the changelog skill
+npx @loomcli/loom init --language rust   # Cargo.toml, src/, its test, clippy.toml, .changes/README.md, and the two skills
 cargo test
 ```
 
@@ -30,7 +30,8 @@ cargo test
 - **The dependencies.** Init runs `cargo add` for `loomcli-core` and the development dependency `loomcli-testing`, each one the package does not already declare, so cargo picks the newest published version. A declared dependency is left where it is.
 - **The managed files.** `clippy.toml` disallows the methods that bypass the host, such as `std::env::var`, `std::process::exit`, and `std::io::stdout`, each naming the member of the run's host to use instead. The fragment guide, `.changes/README.md`, and the changelog skill, `.agents/skills/loom-changelog/SKILL.md` under the [skill root](../../../docs/toolchain/init.md#the-skill-root) with a link at `.claude/skills/loom-changelog`, are the same files a TypeScript package gets, and `install.sh` is written once `Cargo.toml` names a GitHub `repository`. Each carries a header with the checksum of its content, so init re-renders an unedited one and warns about an edited one as drift; `--force` re-renders it anyway.
 - **The skill root.** In a repository where the package is not at the root, init asks at a terminal whether to write the skills at the repository root, where agents working from it find them, and keeps the answer as `paths.skillRoot` in `loom.config.json`. Off a terminal, the skills stay in the package directory, and init prints the key to set. A TypeScript package and a Rust package that share the root share one changelog skill.
-- **What init leaves out.** Init writes no `loom.config.json` for a convention. The TypeScript authoring skill, `loom-typescript`, teaches TypeScript, so the piece `skill` writes the changelog skill alone until the Rust authoring skill, `loom-rust`, ships.
+- **The authoring skill.** The piece `skill` also writes the Rust authoring skill, `.agents/skills/loom-rust/` under the skill root with a link at `.claude/skills/loom-rust`: a `SKILL.md` and one reference per topic, which teach a coding agent how a Rust Loom application fits together. Its links name these guides at the tag of the Rust release it was last reviewed against.
+- **What init leaves out.** Init writes no `loom.config.json` for a convention, and never writes the TypeScript authoring skill, `loom-typescript`, in a Rust package.
 
 The pieces, each of which `--only <piece>` writes alone, are `application` (`src/application.rs` and `src/lib.rs`), `entry` (`src/main.rs`), `test`, `lint` (`clippy.toml`), `package` (the `cargo add` calls), `changes`, `skill`, and `install`.
 

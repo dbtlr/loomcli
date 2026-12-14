@@ -215,7 +215,7 @@ export async function initRust(run: RustRun, target: RustTarget, only: readonly 
     writeManaged(run, target.layout.guide, fragmentGuide(target.layout, 'rust'));
   }
   if (skills !== undefined) {
-    writeSkills(run, skills, rustSkills);
+    writeSkills(run, skills, await rustSkills());
   }
   if (selected('install')) {
     writeInstaller(run, target);

@@ -5,7 +5,7 @@ description: The loom bin installs the configuration plugin with the file loom.c
 status: accepted
 binds: mixed
 created: 2026-10-31
-modified: 2026-12-13
+modified: 2026-12-14
 ---
 
 # ADR-0130 - The loom toolchain reads loom.config.json from the package directory, and every path it owns is a key
@@ -79,3 +79,4 @@ Accepted in 0.17.0.
 - 2026-12-07: [ADR-0223](0223-loom-serves-each-language-through-a-language-adapter.md), proposed, extends the file to a Rust package: the package directory is the nearest directory holding a `package.json` or a `Cargo.toml`, a Rust package's root marker is `Cargo.toml`, `paths.source`, `paths.application`, and `paths.entry` do not apply in a Rust package, whose target and module paths `Cargo.toml` and Rust dictate, and the top-level `language` key, `typescript` or `rust`, is read only when the package's manifests cannot decide its language. It binds when that record is accepted.
 - 2026-12-09: [ADR-0223](0223-loom-serves-each-language-through-a-language-adapter.md), proposed, adds the top-level `tagPrefix` key, the text before `v<version>` in the tag of each of the package's releases, which `loom init` renders into the installer script and `loom release formula` reads.
 - 2026-12-13: [ADR-0228](0228-init-writes-managed-skills-at-a-confirmed-skill-root-and-links-each-for-claude-code.md), proposed, adds `paths.skillRoot`, the directory under which `init` writes the skills it manages, and supersedes the rejection of **A key for the changelog skill's folder**. It supersedes the part of the rejected **One repository file with a section per package** that rules out finding a repository root: without the key, `init` finds the nearest `.git`, or else workspace file, at or above the package, confirms it at a terminal, and writes the answer as the key, so it also supersedes **`init` writes no file** for that key. It supersedes **Fixed paths** for the two skills, which sit under the skill root, and narrows **Content follows the keys too** for the changelog skill, whose text names no package's paths. **One package still** stands. It binds when that record is accepted.
+- 2026-12-14: [ADR-0232](0232-the-rust-authoring-skill-lives-under-the-rust-root-and-its-links-name-the-rust-release-that-reviewed-it.md), proposed, narrows **Content follows the keys too** for the Rust authoring skill, `loom-rust`: its text is the same in every package and names each path by its convention, as the TypeScript authoring skill's does under ADR-0149. It binds when that record is accepted.

@@ -1,4 +1,8 @@
-import { skillFiles, readerScripts } from './embedded-files.js' with { type: 'macro' };
+import {
+  rustSkillFiles,
+  skillFiles,
+  readerScripts,
+} from './embedded-files.js' with { type: 'macro' };
 
 /*
  * The files a compiled `loom` binary carries, which Bun writes into the bundle when it bundles this
@@ -6,7 +10,7 @@ import { skillFiles, readerScripts } from './embedded-files.js' with { type: 'ma
  * or the source reads the files beside it instead.
  */
 
-/** The built reader scripts and the authoring skill's files. */
-const carried = { readers: readerScripts(), skill: skillFiles() };
+/** The built reader scripts and the authoring skills' files. */
+const carried = { readers: readerScripts(), rustSkill: rustSkillFiles(), skill: skillFiles() };
 
 export { carried };

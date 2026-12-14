@@ -1,6 +1,6 @@
 [package]
 name = "docs-check"
-description = "Compiles every Rust example in README.md and the guides under docs/guide, as doctests and as the README's example application."
+description = "Compiles every Rust example in README.md, the guides under docs/guide, and the authoring skill under skills/loom-rust, as doctests and as the README's example application."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,7 +10,7 @@ publish = false
 [lints]
 workspace = true
 
-# The guides' examples use these crates, so the doctests and the example application depend on them.
+# The guides' and the skill's examples use these crates, so the doctests and the example application depend on them.
 [dev-dependencies]
 doctor = { path = "../../examples/doctor" }
 explain = { path = "../../examples/explain" }

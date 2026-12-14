@@ -215,6 +215,65 @@ async function checkAuthoringSkill(directory, label) {
   );
 }
 
+/** The files of the Rust authoring skill in this repository, as paths below its folder. */
+const rustSkillSource = join(root, '../rust/skills/loom-rust');
+const rustReferences = await readdir(join(rustSkillSource, 'references'));
+const rustSkillFiles = ['SKILL.md', ...rustReferences.map((name) => `references/${name}`)];
+
+/** The Rust release the source reviewed, which its links name under ADR-0232. */
+const rustSkillFrontmatter =
+  /^---\n(?<yaml>[\s\S]*?)\n---\n/u.exec(await readFile(join(rustSkillSource, 'SKILL.md'), 'utf8'))
+    ?.groups?.yaml ?? '';
+const rustSkillVersion = /^ {2}version:\s*["']?(?<version>[^"'\s]+)["']?\s*$/mu.exec(
+  rustSkillFrontmatter,
+)?.groups?.version;
+
+/**
+ * Requires the packed `loom init --only skill` to write the Rust authoring skill in a Rust package,
+ * which proves the tarball carries `skills/loom-rust`: each file of the source with init's header
+ * naming the packed version, links that name the Rust release the source's `SKILL.md` carries, none
+ * left as a relative path into the repository, and the Claude Code link to the folder. `command` is
+ * the program and the arguments before `init`, and `label` names the run and its directory.
+ */
+async function checkRustAuthoringSkill(temporary, command, label) {
+  assert.ok(rustSkillVersion, `${label}: the Rust skill's SKILL.md carries no metadata.version`);
+  const directory = join(temporary, 'rust-skill', label, 'notes');
+  await mkdir(directory, { recursive: true });
+  await writeFile(
+    join(directory, 'Cargo.toml'),
+    '[package]\nname = "notes"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\nloomcli-core = "0.1"\n\n[dev-dependencies]\nloomcli-testing = "0.1"\n',
+  );
+  const [program, ...prefix] = command;
+  const initialized = run(program, [...prefix, 'init', '--only', 'skill'], directory);
+  assert.equal(initialized.status, 0, `${label}: ${initialized.output}`);
+  const folder = '.agents/skills/loom-rust';
+  const written = [];
+  for (const file of rustSkillFiles) {
+    const text = await readFile(join(directory, folder, file), 'utf8').catch(() => undefined);
+    assert.notEqual(text, undefined, `${label}: init wrote no ${folder}/${file}`);
+    assert.match(text, skillHeader, `${label}: ${file}`);
+    written.push(text);
+  }
+  const links = `https://github.com/dbtlr/loomcli/blob/rust/v${rustSkillVersion}/`;
+  assert.ok(
+    written.some((text) => text.includes(links)),
+    `${label}: no link names ${links}`,
+  );
+  assert.ok(
+    written.every((text) => !/\]\((?:\.\.\/)+(?:docs|rust)\//u.test(text)),
+    `${label}: a link still reaches into the repository by a relative path`,
+  );
+  assert.ok(
+    written.every((text) => !text.includes(`/v${version}/`)),
+    `${label}: a link names the running loom's version ${version}`,
+  );
+  assert.equal(
+    await readlink(join(directory, '.claude/skills/loom-rust')),
+    '../../.agents/skills/loom-rust',
+    `${label}: init made no Claude Code link to the Rust authoring skill`,
+  );
+}
+
 /** The files under a folder, by path below it, with their bytes, following no link. */
 async function filesUnder(folder, prefix = '') {
   const files = new Map();
@@ -1096,6 +1155,11 @@ try {
     assert.equal(checked.status, 0, checked.output);
     assert.equal(checked.stdout, 'Checked 2 fragments.\n', `${name}: the packed loom bin checked`);
   }
+  // The packed loom bin writes the Rust authoring skill, through the linked shim and under each runtime.
+  await checkRustAuthoringSkill(temporary, [join(temporary, 'node_modules/.bin/loom')], 'linked');
+  for (const name of selected) {
+    await checkRustAuthoringSkill(temporary, [runtimes.get(name), bin], name);
+  }
   // The probe's source, and its compile that no bundler baked, read source.
   for (const [runtime, file] of [
     ['bun', 'release.ts'],
@@ -1112,7 +1176,7 @@ try {
   }
   const released = await checkReleasedLoom(temporary);
   process.stdout.write(
-    `Packed @loomcli/core, @loomcli/plugins, @loomcli/validators, @loomcli/prompts, @loomcli/testing, @loomcli/eslint-plugin, and @loomcli/loom ${version}: ${selected.join(' and ')} linted the seven tarballs with publint and the declarations of the six libraries with attw, ran the installed tarballs, and printed ${invocations.length} expected outputs, the action line, the overridden help page in both variants, the overridden version line, the collected manifest values, the manifest document, the validated and rejected options, a supplied linked prompt, declared option groups with structured failures, dotenv values in argv and named runs, the configured word from the named TOML file and the home YAML file, the three completion scripts, an MCP session from a pack that lists no protocol dependency, a suggestion, a run on a mock process, a color choice, a background choice, a verbosity, a console line the patch-console plugin routed, a log record appended under the state directory, a self-update refusal, a service refusal, a skills refusal, the generated man pages, the installation, log, and cache directories applicationDirectory resolves, the loom bin checking a package's fragments, ${scaffolds.length} scaffolds the loom bin wrote that passed their own check script and, with oxlint and with ESLint, failed on an undescribed option, skill files the released loom ${released} left byte for byte, Markdown Details imported as text and rendered from a packed loom bundle, a fixture the loom bin bundled that reads distributed while its source reads source, and a fixture Bun and Rolldown bundled with no define that measures text and reads source.\n`,
+    `Packed @loomcli/core, @loomcli/plugins, @loomcli/validators, @loomcli/prompts, @loomcli/testing, @loomcli/eslint-plugin, and @loomcli/loom ${version}: ${selected.join(' and ')} linted the seven tarballs with publint and the declarations of the six libraries with attw, ran the installed tarballs, and printed ${invocations.length} expected outputs, the action line, the overridden help page in both variants, the overridden version line, the collected manifest values, the manifest document, the validated and rejected options, a supplied linked prompt, declared option groups with structured failures, dotenv values in argv and named runs, the configured word from the named TOML file and the home YAML file, the three completion scripts, an MCP session from a pack that lists no protocol dependency, a suggestion, a run on a mock process, a color choice, a background choice, a verbosity, a console line the patch-console plugin routed, a log record appended under the state directory, a self-update refusal, a service refusal, a skills refusal, the generated man pages, the installation, log, and cache directories applicationDirectory resolves, the loom bin checking a package's fragments, ${scaffolds.length} scaffolds the loom bin wrote that passed their own check script and, with oxlint and with ESLint, failed on an undescribed option, the Rust authoring skill the packed loom init wrote in a Rust package, skill files the released loom ${released} left byte for byte, Markdown Details imported as text and rendered from a packed loom bundle, a fixture the loom bin bundled that reads distributed while its source reads source, and a fixture Bun and Rolldown bundled with no define that measures text and reads source.\n`,
   );
 } finally {
   await rm(temporary, { force: true, recursive: true });

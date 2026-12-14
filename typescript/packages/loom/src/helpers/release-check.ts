@@ -1,7 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
 
-import { parse } from 'yaml';
-
 import {
   changelogRewritten,
   fileModeChanged,
@@ -13,19 +11,14 @@ import {
   onlyVersionField,
   outsideCut,
   sectionNotCompiled,
-  skillInvalidYaml,
   skillMissing,
   skillVersionMismatch,
-  skillVersionNotString,
   skillVersionUnset,
-  skillWithoutFrontmatter,
-  skillWithoutVersion,
 } from '../commands/pr/messages.js';
 import { tagExists } from '../commands/release/messages.js';
 import { authoringSkillSource } from '../content/authoring-skill.js';
 import { placedSection, releaseDate, releaseInsertion } from './changelog.js';
 import { requireSafeCharacters } from './fragments.js';
-import { frontmatter } from './managed.js';
 import { checkDecisions } from './release-decisions.js';
 import { prepareLockfile } from './release-files.js';
 import { releaseTag } from './release-tag.js';
@@ -40,33 +33,10 @@ import {
   workspaceAt,
 } from './repository.js';
 import type { Checkout, Placement } from './repository.js';
+import { skillVersion } from './skill-version.js';
 
-/** The authoring skill `loom init` ships, whose version a release carries. */
+/** The TypeScript authoring skill `loom init` ships, whose version a release carries. */
 const authoringSkillPath = `${authoringSkillSource}/SKILL.md`;
-
-/** The string `metadata.version` of a skill's frontmatter, or the reason there is none. */
-function skillVersion(text: string): { reason: string } | { version: string } {
-  const source = frontmatter.exec(text)?.groups?.yaml;
-  if (source === undefined) {
-    return { reason: skillWithoutFrontmatter };
-  }
-  let data: unknown = undefined;
-  try {
-    data = parse(source);
-  } catch (error) {
-    return { reason: skillInvalidYaml(String(error)) };
-  }
-  const metadata =
-    typeof data === 'object' && data !== null && 'metadata' in data ? data.metadata : undefined;
-  const version =
-    typeof metadata === 'object' && metadata !== null && 'version' in metadata
-      ? metadata.version
-      : undefined;
-  if (version === undefined || version === null) {
-    return { reason: skillWithoutVersion };
-  }
-  return typeof version === 'string' ? { version } : { reason: skillVersionNotString };
-}
 
 /**
  * Checks that the authoring skill at the head names the title version as its `metadata.version`.

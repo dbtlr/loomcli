@@ -1256,7 +1256,7 @@ The directory under which `loom init` writes the skills it manages: each skill's
 _Avoid_: Skills root, repository root (for the setting), skills folder, agent target
 
 **Authoring skill**:
-The skill `loom init` writes as managed files under the skill root, which teaches a coding agent to author a Loom application: how the parts fit, which the code and its doc comments do not show. It is written by hand, never generated, and its `metadata.version` names the release it was last reviewed against. Each language has its own, named for the language: the TypeScript one is `loom-typescript`, at `.agents/skills/loom-typescript/`, and the Rust one, once it ships, is `loom-rust`. Init removes the TypeScript one's earlier `loom` folder.
+The skill `loom init` writes as managed files under the skill root, which teaches a coding agent to author a Loom application: how the parts fit, which the code and its doc comments do not show. It is written by hand, never generated, and its `metadata.version` names the release of its own language it was last reviewed against. Each language has its own, named for the language: the TypeScript one is `loom-typescript`, at `.agents/skills/loom-typescript/`, and the Rust one is `loom-rust`, at `.agents/skills/loom-rust/`. Init removes the TypeScript one's earlier `loom` folder.
 _Avoid_: Loom skill, author guide
 
 **Changelog skill**:
