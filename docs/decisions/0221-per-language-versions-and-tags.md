@@ -5,7 +5,7 @@ description: The minor version names Loom's shared feature set and the patch bel
 status: accepted
 binds: all
 created: 2026-12-05
-modified: 2026-12-05
+modified: 2026-12-14
 ---
 
 # ADR-0221 - Per-language versions, tags, and change fragments with minors naming the shared feature set
@@ -48,3 +48,4 @@ Accepted on merge. It governs how this repository versions and tags its implemen
 ## Changelog
 
 - 2026-12-05: Accepted. Supersedes the single-tag-per-repository release model of [ADR-0012](0012-synchronized-versions-from-manifests-and-owned-fragments.md) and [ADR-0016](0016-a-release-merge-publishes-through-one-idempotent-workflow.md).
+- 2026-12-14: [ADR-0223](0223-loom-serves-each-language-through-a-language-adapter.md), proposed, gives `loom.config.json` the `tagPrefix` key, so a consumer application built with Loom may tag its releases `<tagPrefix>v<version>`, and [ADR-0229](0229-release-facts-carry-the-tag-prefix-and-self-update-reads-its-releases-under-it.md), proposed, has the self-update plugin read the application's releases under that prefix. The clause of **Uniform per-language tags** that consumer applications keep `v<version>` holds only for an application that sets no prefix. Both bind when those records are accepted.
