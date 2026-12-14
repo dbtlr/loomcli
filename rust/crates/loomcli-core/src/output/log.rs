@@ -659,8 +659,9 @@ impl RunLog {
         self.deliver(delivery, None);
     }
 
-    /// The first `Err` a hook returned, once: the run reports it after every other report, and a
-    /// later `Err`, such as one on the event that report logs, is not reported.
+    /// The first `Err` a hook returned, once: the run reports it after every other report except a
+    /// live-region hook's first failure and a broken destination's report, and a later `Err`, such
+    /// as one on the event that report logs, is not reported.
     pub(crate) fn take_thrown(&self) -> Option<Error> {
         let mut thrown = locked(&self.thrown);
         match std::mem::replace(&mut *thrown, Thrown::Reported) {

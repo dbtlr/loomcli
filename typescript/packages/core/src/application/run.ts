@@ -576,9 +576,10 @@ async function execute(context: RunContext, door: RunDoor): Promise<RunEnd> {
       await reportFault(toFailure(lineFault.cause));
     }
     /**
-     * The first throw of an `onLog` hook is reported once, after every other report, through the
-     * ordinary failure path, and the run returns 1 whatever code it would have returned. Its later
-     * throws, such as one on the event that report logs, are not reported.
+     * The first throw of an `onLog` hook is reported once through the ordinary failure path, after
+     * every other report except an `onLiveRegions` hook's first throw and a broken destination's
+     * report, and the run returns 1 whatever code it would have returned. Its later throws, such as
+     * one on the event that report logs, are not reported.
      */
     const hookThrow = logged.current?.thrown;
     if (hookThrow !== undefined) {

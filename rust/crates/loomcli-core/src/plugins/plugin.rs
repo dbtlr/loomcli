@@ -621,7 +621,8 @@ impl<O: Inputs> Plugin<O> {
 
     /// Registers the hook that observes each log event of a run. It returns `()` or a
     /// `Result<(), E>`; a failing hook stays installed, and core reports the run's first such
-    /// failure once, after every other report, as a `foreign-throw` defect.
+    /// failure once, as a `foreign-throw` defect, after every other report except an
+    /// `on_live_regions` hook's first failure and a broken destination's report.
     #[track_caller]
     pub fn on_log<T: IntoOutcome>(
         self,
