@@ -304,6 +304,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/loom
 
+  examples/validate-a-value:
+    dependencies:
+      '@loomcli/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@loomcli/validators':
+        specifier: workspace:*
+        version: link:../../packages/validators
+
   packages/core:
     dependencies:
       '@standard-schema/spec':
