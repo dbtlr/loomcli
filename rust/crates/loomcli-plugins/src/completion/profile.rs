@@ -66,7 +66,7 @@ fn has_answer_shape(answer: &str) -> bool {
 /// Padding may stand only at the end, as Node's decoder reads it; a block that ends in padding
 /// leaves the bits past it as they are.
 fn decoded_bytes(encoded: &str) -> Option<Vec<u8>> {
-    if encoded.len() % 4 != 0 {
+    if !encoded.len().is_multiple_of(4) {
         return None;
     }
     let digits = encoded.trim_end_matches('=');

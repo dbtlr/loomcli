@@ -212,14 +212,14 @@ async fn wait_within(child: &Child, limit: Duration) -> (ChildExit, bool) {
         if let Poll::Ready(exit) = exited.as_mut().poll(context) {
             return Poll::Ready(exit);
         }
-        if let Some(sleep) = timer.as_mut() {
-            if sleep.as_mut().poll(context).is_ready() {
-                ran_out = true;
-                timer = None;
-                child.kill(KillSignal::Kill);
-                // The exit follows the kill; poll for it again at once.
-                context.waker().wake_by_ref();
-            }
+        if let Some(sleep) = timer.as_mut()
+            && sleep.as_mut().poll(context).is_ready()
+        {
+            ran_out = true;
+            timer = None;
+            child.kill(KillSignal::Kill);
+            // The exit follows the kill; poll for it again at once.
+            context.waker().wake_by_ref();
         }
         Poll::Pending
     })

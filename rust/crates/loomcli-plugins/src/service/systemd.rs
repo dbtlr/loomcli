@@ -93,10 +93,10 @@ pub(super) async fn retire(unit: &Unit<'_>, path: &Path) -> Result<(), Error> {
 fn shown_properties(stdout: &str) -> HashMap<String, String> {
     let mut properties = HashMap::new();
     for line in stdout.split('\n') {
-        if let Some((key, value)) = line.split_once('=') {
-            if !key.is_empty() {
-                properties.insert(key.to_owned(), value.trim().to_owned());
-            }
+        if let Some((key, value)) = line.split_once('=')
+            && !key.is_empty()
+        {
+            properties.insert(key.to_owned(), value.trim().to_owned());
         }
     }
     properties

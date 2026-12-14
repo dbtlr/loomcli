@@ -75,7 +75,7 @@ fn number_of(group: Option<&str>) -> u32 {
 
 /// Whether `year` is a leap year of the proleptic Gregorian calendar.
 fn is_leap(year: u32) -> bool {
-    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
 }
 
 /// Whether the parts name a real day of the proleptic Gregorian calendar.

@@ -1460,10 +1460,10 @@ impl OutputStream for Recorder {
                 pending.extend_from_slice(bytes);
                 decode_complete(&mut pending)
             };
-            if self.keep(&text) {
-                if let Some(keyboard) = &self.hearing {
-                    keyboard.hear(&text);
-                }
+            if self.keep(&text)
+                && let Some(keyboard) = &self.hearing
+            {
+                keyboard.hear(&text);
             }
             Ok(())
         })

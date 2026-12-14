@@ -49,10 +49,10 @@ fn claude_config_of(host: &Host) -> Option<PathBuf> {
 
 /// The skills directory of a target under the operator's home, or none when no home names it.
 pub(super) fn skills_directory(target: Target, host: &Host) -> Option<PathBuf> {
-    if target == Target::Claude {
-        if let Some(configured) = claude_config_of(host) {
-            return Some(configured.join("skills"));
-        }
+    if target == Target::Claude
+        && let Some(configured) = claude_config_of(host)
+    {
+        return Some(configured.join("skills"));
     }
     home_of(&host.home).map(|home| home.join(format!(".{}", target.name())).join("skills"))
 }

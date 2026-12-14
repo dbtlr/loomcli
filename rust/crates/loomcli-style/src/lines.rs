@@ -65,14 +65,12 @@ fn apply_marks(state: &mut State, marks: &[FrameMark], from: usize, through: usi
                 sgr: Vec::new(),
             }),
             FrameMark::Close { .. } => {
-                if state.levels.len() > 1 {
-                    if let Some(ended) = state.levels.pop() {
-                        if !ended.scoped {
-                            if let Some(outer) = state.levels.last_mut() {
-                                outer.sgr.extend(ended.sgr);
-                            }
-                        }
-                    }
+                if state.levels.len() > 1
+                    && let Some(ended) = state.levels.pop()
+                    && !ended.scoped
+                    && let Some(outer) = state.levels.last_mut()
+                {
+                    outer.sgr.extend(ended.sgr);
                 }
             }
         }

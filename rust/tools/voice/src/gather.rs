@@ -204,11 +204,11 @@ pub(crate) fn sentences(
             }
         }
         Expr::Call(call) if hint => {
-            if let Expr::Path(path) = &*call.func {
-                if matches!(path_name(&path.path).as_str(), "Ok" | "Some" | "Hints") {
-                    for arg in &call.args {
-                        sentences(arg, consts, out, hint);
-                    }
+            if let Expr::Path(path) = &*call.func
+                && matches!(path_name(&path.path).as_str(), "Ok" | "Some" | "Hints")
+            {
+                for arg in &call.args {
+                    sentences(arg, consts, out, hint);
                 }
             }
         }
@@ -235,12 +235,11 @@ pub(crate) fn sentences(
             }
         }
         Expr::Path(path) => {
-            if let Some(ident) = path.path.get_ident() {
-                if let Some(value) = consts(&ident.to_string()) {
-                    if value.value().contains(' ') {
-                        out.push(value);
-                    }
-                }
+            if let Some(ident) = path.path.get_ident()
+                && let Some(value) = consts(&ident.to_string())
+                && value.value().contains(' ')
+            {
+                out.push(value);
             }
         }
         _ => {}

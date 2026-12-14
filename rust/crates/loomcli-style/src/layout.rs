@@ -70,10 +70,10 @@ fn join(children: Vec<Rc<Rope>>) -> Rc<Rope> {
     if children.is_empty() {
         return empty();
     }
-    if children.len() == 1 {
-        if let Some(only) = children.pop() {
-            return only;
-        }
+    if children.len() == 1
+        && let Some(only) = children.pop()
+    {
+        return only;
     }
     let tabs = children.iter().any(|child| child.tabs);
     let advance = if tabs {
@@ -321,12 +321,12 @@ impl Drop for TextRope {
 }
 
 fn text_rope(mut parts: Vec<Part>) -> Rc<TextRope> {
-    if parts.len() == 1 {
-        if let Some(Part::Rope(rope)) = parts.first() {
-            let rope = Rc::clone(rope);
-            parts.clear();
-            return rope;
-        }
+    if parts.len() == 1
+        && let Some(Part::Rope(rope)) = parts.first()
+    {
+        let rope = Rc::clone(rope);
+        parts.clear();
+        return rope;
     }
     let tabs = parts.iter().any(|part| match part {
         Part::Rope(rope) => rope.tabs,
@@ -393,20 +393,20 @@ pub(crate) fn layout(units: Vec<Unit>) -> Rc<Block> {
             }
             Unit::Boundary(Boundary::Close) => {
                 let mut rope = text_rope(std::mem::take(&mut current.parts));
-                if let Some((padding, attributes)) = &current.padding {
-                    if padding.width > 0 || rope.tabs {
-                        let original = analyze(&rope);
-                        if let Some(padded) = pad_block(&original, *padding, attributes) {
-                            let parts = rendered_units(&padded)
-                                .into_iter()
-                                .map(Part::Unit)
-                                .collect();
-                            rope = Rc::new(TextRope {
-                                parts,
-                                tabs: false,
-                                analysis: RefCell::new(Some(Rc::new(padded))),
-                            });
-                        }
+                if let Some((padding, attributes)) = &current.padding
+                    && (padding.width > 0 || rope.tabs)
+                {
+                    let original = analyze(&rope);
+                    if let Some(padded) = pad_block(&original, *padding, attributes) {
+                        let parts = rendered_units(&padded)
+                            .into_iter()
+                            .map(Part::Unit)
+                            .collect();
+                        rope = Rc::new(TextRope {
+                            parts,
+                            tabs: false,
+                            analysis: RefCell::new(Some(Rc::new(padded))),
+                        });
                     }
                 }
                 current = stack.pop().unwrap_or(Pending {

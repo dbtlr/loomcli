@@ -145,33 +145,29 @@ impl Wording {
         self.texts
             .extend(names.consts.into_keys().map(|name| appended(module, name)));
         for item in items {
-            if let Item::Mod(nested) = item {
-                if let Some((_, contents)) = &nested.content {
-                    self.add(
-                        &appended(module, nested.ident.unraw().to_string()),
-                        contents,
-                    );
-                    // The attribute exports only visible sentences at the containing module path.
-                    if sentence_attribute(nested).is_some() {
-                        for item in contents {
-                            match item {
-                                Item::Fn(item)
-                                    if !matches!(item.vis, syn::Visibility::Inherited) =>
-                                {
-                                    self.functions.insert(appended(
-                                        module,
-                                        item.sig.ident.unraw().to_string(),
-                                    ));
-                                }
-                                Item::Const(item)
-                                    if !matches!(item.vis, syn::Visibility::Inherited)
-                                        && crate::format::string(&item.expr).is_some() =>
-                                {
-                                    self.texts
-                                        .insert(appended(module, item.ident.unraw().to_string()));
-                                }
-                                _ => {}
+            if let Item::Mod(nested) = item
+                && let Some((_, contents)) = &nested.content
+            {
+                self.add(
+                    &appended(module, nested.ident.unraw().to_string()),
+                    contents,
+                );
+                // The attribute exports only visible sentences at the containing module path.
+                if sentence_attribute(nested).is_some() {
+                    for item in contents {
+                        match item {
+                            Item::Fn(item) if !matches!(item.vis, syn::Visibility::Inherited) => {
+                                self.functions
+                                    .insert(appended(module, item.sig.ident.unraw().to_string()));
                             }
+                            Item::Const(item)
+                                if !matches!(item.vis, syn::Visibility::Inherited)
+                                    && crate::format::string(&item.expr).is_some() =>
+                            {
+                                self.texts
+                                    .insert(appended(module, item.ident.unraw().to_string()));
+                            }
+                            _ => {}
                         }
                     }
                 }

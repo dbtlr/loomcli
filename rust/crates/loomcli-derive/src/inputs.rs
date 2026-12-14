@@ -348,17 +348,16 @@ fn doc_description(field: &Field) -> Option<LitStr> {
         if !attribute.path().is_ident("doc") {
             continue;
         }
-        if let syn::Meta::NameValue(pair) = &attribute.meta {
-            if let Expr::Lit(syn::ExprLit {
+        if let syn::Meta::NameValue(pair) = &attribute.meta
+            && let Expr::Lit(syn::ExprLit {
                 lit: syn::Lit::Str(text),
                 ..
             }) = &pair.value
-            {
-                for line in text.value().lines() {
-                    let line = line.trim();
-                    if !line.is_empty() {
-                        lines.push(line.to_owned());
-                    }
+        {
+            for line in text.value().lines() {
+                let line = line.trim();
+                if !line.is_empty() {
+                    lines.push(line.to_owned());
                 }
             }
         }
@@ -653,18 +652,17 @@ fn reject_declared_names(name: &LitStr, facts: &FieldAttributes) -> syn::Result<
 /// The rules on the spellings one option declares: a short spelling is one ASCII letter, and a
 /// short-only option keeps it.
 fn reject_spellings(facts: &FieldAttributes) -> syn::Result<()> {
-    if let Some(short) = &facts.short {
-        if let Expr::Lit(syn::ExprLit {
+    if let Some(short) = &facts.short
+        && let Expr::Lit(syn::ExprLit {
             lit: syn::Lit::Char(letter),
             ..
         }) = &short.value
-        {
-            reject(
-                !letter.value().is_ascii_alphabetic(),
-                letter.span(),
-                "a short spelling is one ASCII letter, such as 'f'",
-            )?;
-        }
+    {
+        reject(
+            !letter.value().is_ascii_alphabetic(),
+            letter.span(),
+            "a short spelling is one ASCII letter, such as 'f'",
+        )?;
     }
     if let Some(short_only) = facts.short_only {
         reject(
@@ -768,13 +766,13 @@ fn reject_fact_pairs(kind: Kind, wrapper: Wrapper<'_>, facts: &FieldAttributes) 
             }
         }
     }
-    if let (Some(polarity), Some(short_only)) = (&facts.polarity, facts.short_only) {
-        if polarity.value.value() == "both" {
-            return Err(syn::Error::new(
-                short_only,
-                "polarity \"both\" needs the long spelling its negation forms; drop `short_only`",
-            ));
-        }
+    if let (Some(polarity), Some(short_only)) = (&facts.polarity, facts.short_only)
+        && polarity.value.value() == "both"
+    {
+        return Err(syn::Error::new(
+            short_only,
+            "polarity \"both\" needs the long spelling its negation forms; drop `short_only`",
+        ));
     }
     if facts.color.is_some() {
         if let Some(short) = &facts.short {
@@ -818,22 +816,23 @@ fn reject_fact_pairs(kind: Kind, wrapper: Wrapper<'_>, facts: &FieldAttributes) 
             ));
         }
     }
-    if facts.verbose.is_some() || facts.quiet.is_some() {
-        if let Some(env) = &facts.env {
-            return Err(syn::Error::new(
-                env.key,
-                "a verbose or quiet option takes no environment binding",
-            ));
-        }
+    if (facts.verbose.is_some() || facts.quiet.is_some())
+        && let Some(env) = &facts.env
+    {
+        return Err(syn::Error::new(
+            env.key,
+            "a verbose or quiet option takes no environment binding",
+        ));
     }
     let list = matches!(wrapper, Wrapper::List(_));
-    if list && matches!(kind, Kind::StringOption | Kind::ContentOption) {
-        if let (Some(env), None) = (&facts.env, &facts.env_delimiter) {
-            return Err(syn::Error::new(
-                env.key,
-                "a multiple option's environment binding needs `env_delimiter` to split the variable's value",
-            ));
-        }
+    if list
+        && matches!(kind, Kind::StringOption | Kind::ContentOption)
+        && let (Some(env), None) = (&facts.env, &facts.env_delimiter)
+    {
+        return Err(syn::Error::new(
+            env.key,
+            "a multiple option's environment binding needs `env_delimiter` to split the variable's value",
+        ));
     }
     if let Some(omitted) = facts.validate_omitted {
         reject(

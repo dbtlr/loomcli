@@ -258,7 +258,7 @@ pub(crate) fn format_bytes(bytes: u64) -> String {
     let mut best = format!("{bytes}B");
     let mut digits = bytes.to_string().len();
     for (name, length) in PRINTED_SIZES {
-        if bytes % length == 0 {
+        if bytes.is_multiple_of(length) {
             let count = (bytes / length).to_string();
             if count.len() < digits {
                 digits = count.len();

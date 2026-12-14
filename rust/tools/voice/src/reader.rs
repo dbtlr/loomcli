@@ -205,12 +205,12 @@ impl Reader<'_, '_> {
         let Some(first) = parts.first() else {
             return Vec::new();
         };
-        if first == "Self" {
-            if let Some(ty) = &self.impl_type {
-                let mut target = ty.clone();
-                target.extend_from_slice(&parts[1..]);
-                return vec![target];
-            }
+        if first == "Self"
+            && let Some(ty) = &self.impl_type
+        {
+            let mut target = ty.clone();
+            target.extend_from_slice(&parts[1..]);
+            return vec![target];
         }
         for (module, scope) in self.names.iter().rev() {
             if let Some(import) = scope.imports.get(first) {
@@ -534,10 +534,9 @@ impl<'ast> Visit<'ast> for Reader<'_, '_> {
             if let Some(log) = resolved
                 .iter()
                 .find_map(|path| gather::associated_lane(path))
+                && let Some(text) = call.args.iter().nth(1)
             {
-                if let Some(text) = call.args.iter().nth(1) {
-                    self.gather(text, log, false);
-                }
+                self.gather(text, log, false);
             }
             let compiler_diagnostic = resolved.iter().any(|path| {
                 path.first().is_some_and(|part| part == "syn")
