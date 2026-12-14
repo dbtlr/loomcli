@@ -28,6 +28,22 @@ The [decision records](docs/decisions/README.md) are constraints on the work, no
 
 A record that rejected an approach, such as ADR-0066's rejection of a configuration file, which ADR-0099 carried forward and the proposed ADR-0130 supersedes, still leaves that approach open. When it is the best design, present it on its merits and name the record a new one would supersede, rather than steering to a weaker design the record allows.
 
+## Lessons and acceptance evidence
+
+Choose by what the change needs to show, under [ADR-0231](docs/decisions/0231-lessons-teach-one-technique-and-packages-prove-loom-behavior.md).
+
+| Goal | Where it belongs | Example |
+| --- | --- | --- |
+| Teach an author one technique | A runnable lesson in the language's `examples/` | Show how to install the help plugin. |
+| Prove behavior Loom ships | A public-API fixture in the owning package's tests | Check how [the help plugin prints a required argument](typescript/packages/plugins/tests/help-page.test.ts) in the usage line. |
+| Check parity between implementations | A [shared conformance case](conformance/README.md) | Compare the help page, stderr, and exit code for [`jsonkit get --help`](conformance/cases/jsonkit-help.json) in both languages. |
+
+Check formatting, lint, typecheck, and compile each lesson. Skip assembly checks, tests per README
+capability, unit tests, output snapshots, runtime matrices, and conformance. The sole exception is
+a lesson about testing, which also runs the tests it teaches. Keep package fixtures and conformance
+inputs independent of lessons. During migration, `jsonkit`, `textstat`, and their plugins `doctor`
+and `explain` remain conformance inputs in both workspaces.
+
 ## Pull requests
 
 Before opening or updating a PR, read [typescript/.changes/README.md](typescript/.changes/README.md). It defines when to add a fragment, when to apply `skip-changelog`, and how to document breaking changes or correct an earlier unreleased entry. Apply those rules to the final diff and state the fragment path or skip reason in the PR description.
