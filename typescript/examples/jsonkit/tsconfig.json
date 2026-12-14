@@ -9,6 +9,6 @@
     "allowImportingTsExtensions": false,
     "skipLibCheck": false
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts", "package.json"],
+  "include": ["src/**/*.ts", "package.json"],
   "exclude": ["dist"]
 }

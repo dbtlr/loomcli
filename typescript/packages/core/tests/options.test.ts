@@ -9,7 +9,7 @@ import { invoke as invokeFixture } from './run-fixture.ts';
  * - Mixed groups. A fixture reads `-tm words` and `-tcsm words` as the Boolean `total`, the
  *   negative `color`, `silent`, and the value option `metric` together, and parse.test.ts reads a
  *   short group that mixes a global letter with a letter of the routed Command. Help renders for
- *   `-ht` (packages/plugins/tests/help-invocation.test.ts), and `-c` reads as the configuration
+ *   `-hv` (shared case `jsonkit-form-short-group-help`), and `-c` reads as the configuration
  *   plugin's `--config` (packages/plugins/tests/config.test.ts).
  * - Attached values. A fixture reads `-mwords`, `-m=words`, and `-tmwords` as setting `metric` to
  *   `words`, and `-m=` hands its validator the empty string.

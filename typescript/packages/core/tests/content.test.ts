@@ -1,7 +1,11 @@
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { text } from 'node:stream/consumers';
 
+import { Application } from '@loomcli/core';
+import { mockProcess } from '@loomcli/testing';
 import { expect, test } from 'vite-plus/test';
 
 import { invoke } from '../../../scripts/test-process.js';
@@ -211,6 +215,27 @@ test('a stdin-only declaration hands the action a lazy stdin handle', async () =
     stderr: '',
     stdout: 'events\n',
   });
+});
+
+// The handle borrows stdin, so an error on the first read belongs to the action.
+test('a read through the stdin handle gives the action the original stream error', async () => {
+  const reason = new Error('Connection closed.');
+  const source = new Readable({
+    read() {
+      this.destroy(reason);
+    },
+  });
+  let received: unknown = undefined;
+  const app = new Application('reader').stdin({ required: true }).action(async ({ stdin }) => {
+    try {
+      await text(stdin.stream());
+    } catch (error) {
+      received = error;
+    }
+  });
+  const status = await app.run({ process: { ...mockProcess(), stdin: source } });
+  expect(status).toBe(0);
+  expect(received).toBe(reason);
 });
 
 test('missing stdin joins other missing inputs in one failure', async () => {

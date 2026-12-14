@@ -8,16 +8,15 @@
  * under Node and Bun. The cases:
  *
  * - Pages. A root with an action and children, a group, and a child with an action and children
- *   each print their usage forms, options, and hints. A missing required argument does not stop help
- *   from printing the page (help-invocation.test.ts).
+ *   each print their usage forms, options, and hints. In the usage fixture below, `run --help`
+ *   prints the page even though the required `source` argument is missing.
  * - Deprecated and hidden members. A deprecated Command prints its message on a second masthead
  *   line, and a hidden Command routed to directly prints its own page.
  * - Groups. A group prints a page with the children form alone and a `<group> <command>` row on its
  *   parent's page.
  * - Version. `--version` prints the application name and its declared version, an Application that
  *   omits `version` prints the unversioned sentinel (packages/plugins/tests/version.test.ts), and
- *   `--help --version` prints help and never imports the version middleware module
- *   (packages/plugins/tests/help-invocation.test.ts).
+ *   `--help --version` prints help (shared conformance case `jsonkit-control-help-then-version`).
  */
 
 import { Application, Command } from '@loomcli/core';

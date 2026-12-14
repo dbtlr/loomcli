@@ -18,6 +18,17 @@ import {
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 
+import {
+  Application,
+  escapeControlCharacters,
+  FatalError,
+  nowrap,
+  override,
+  phrasebook,
+  style,
+} from '@loomcli/core';
+import { completion } from '@loomcli/plugins/completion';
+import { localization } from '@loomcli/plugins/localization';
 import type { Program } from '@loomcli/testing';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 
@@ -26,6 +37,7 @@ import { startupLine } from '../src/completion/shells.js';
 import { deniesWrite, ownedByAnother } from '../src/completion/startup.js';
 import { zshInstalledScript } from '../src/completion/zsh.js';
 import { run as fixtureRun } from './fixtures/completion-install-app.js';
+import { runOnMock } from './fixtures/in-process.ts';
 
 const fixture = new URL('fixtures/completion-install.mjs', import.meta.url);
 
@@ -215,6 +227,38 @@ function systemError(code: string): Error {
 }
 
 describe('installing Bash and Zsh', () => {
+  it('gives a FatalError view the localized installation failure and keeps the English original', async () => {
+    const box = sandbox();
+    const data = join(box.root, 'my data\u0007');
+    writeFileSync(data, '');
+    const german = phrasebook('@loomcli/plugins', {
+      installation: {
+        pathBlocked: (path) =>
+          `Pfad gesperrt: ${nowrap(style.escape(escapeControlCharacters(path)))}.`,
+      },
+    });
+    const app = new Application('notes', {
+      plugins: [completion(), localization({ locales: { de: [german] } })],
+      views: [
+        override(FatalError, {
+          render: (failure, { message }) => `${message}\n${failure.message}\n`,
+        }),
+      ],
+    });
+    const script = join(box.root, String.raw`my data\u0007`, 'notes/completion/notes.bash');
+    await expect(
+      runOnMock(app, {
+        argv: ['completion', 'install', 'bash'],
+        cwd: box.work,
+        env: { HOME: box.home, LANG: 'de', XDG_DATA_HOME: data, XDG_STATE_HOME: box.state },
+      }),
+    ).resolves.toEqual({
+      status: 1,
+      stderr: `Pfad gesperrt: ${script}.\nCannot reach ${script} because a file sits where one of its folders is needed. Remove or rename that file, then run the command again.\n`,
+      stdout: '',
+    });
+  });
+
   it('keeps a startup file whose path holds spaces on one line at a narrow width', async () => {
     const box = sandbox();
     const home = join(box.root, 'Application Support', 'home');
