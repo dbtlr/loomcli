@@ -1136,7 +1136,7 @@ A package cut to a version with a SemVer prerelease part, such as `0.11.0-rc.1`.
 _Avoid_: Release candidate cut (for every prerelease), preview cut
 
 **Shared version**:
-A package's version carried by other `package.json` files that its `loom.config.json` lists under `sharedVersion`, which one cut sets together, so several binaries ship from one tag.
+A package's version carried by other `package.json` files, or other `Cargo.toml` files in a Rust package, that its `loom.config.json` lists under `sharedVersion`, which one cut sets together, so several binaries ship from one tag. In a Rust package the cut also sets, in the listed files, the version requirement of each path dependency on a package it versions.
 _Avoid_: Synchronized version (this repository's release set), workspace version
 
 **Release cut**:

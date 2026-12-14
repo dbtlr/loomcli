@@ -52,7 +52,7 @@ loom changelog write   # cuts the next version into CHANGELOG.md and Cargo.toml
 cargo check            # refreshes Cargo.lock, which the cut leaves alone
 ```
 
-[The package changelog](../../../docs/toolchain/changelog.md) states the fragment grammar and every rule of a cut. In a Rust package, `loom changelog write` sets `[package] version` in `Cargo.toml`, or `[workspace.package] version` in the workspace root's manifest when the package inherits it, and changes nothing else there. It writes no `Cargo.lock`, so run cargo after the cut. `sharedVersion` lists other `Cargo.toml` files whose version the cut sets too.
+[The package changelog](../../../docs/toolchain/changelog.md) states the fragment grammar and every rule of a cut. In a Rust package, `loom changelog write` sets `[package] version` in `Cargo.toml`, or `[workspace.package] version` in the workspace root's manifest when the package inherits it. `loom` finds that root as cargo does, through a `[package] workspace` key before any `[workspace]` table above. The cut also sets the version requirement of each path dependency on a package it versions, such as `app-lib = { path = "crates/lib", version = "0.1.0" }` in the root's `[workspace.dependencies]`, so the workspace still resolves, and it leaves a range or a wildcard as written. It writes no `Cargo.lock`, so run cargo after the cut. `sharedVersion` lists other `Cargo.toml` files whose version the cut sets too, and a member that holds its own internal requirements.
 
 ## loom build and release facts
 
