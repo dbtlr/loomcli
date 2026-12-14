@@ -1949,6 +1949,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "test-a-command"
+version = "0.0.0"
+dependencies = [
+ "loomcli-core",
+ "loomcli-testing",
+ "tokio",
+]
+
+[[package]]
 name = "textstat"
 version = "0.0.0"
 dependencies = [
