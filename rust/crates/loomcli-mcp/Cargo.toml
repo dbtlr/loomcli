@@ -5,6 +5,13 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/loomcli-mcp"
+readme = "README.md"
+keywords = ["mcp", "protocol", "json-rpc", "agent", "server"]
+categories = ["command-line-interface", "network-programming"]
+include.workspace = true
 
 [lints]
 workspace = true
