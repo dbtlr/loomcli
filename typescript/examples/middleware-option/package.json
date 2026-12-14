@@ -1,0 +1,9 @@
+{
+  "name": "@loom/middleware-option",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@loomcli/core": "workspace:*"
+  }
+}
