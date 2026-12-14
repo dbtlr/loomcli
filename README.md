@@ -24,19 +24,21 @@ Use a [table](docs/plugins/pack-views.md#table) to compare rows and [records](do
 
 <img src="brand/table.png" width="388" alt="textstat counts words in seven Markdown files. The counts line up on the right and the total of 21,600 is highlighted in copper."> <img src="brand/records.png" width="388" alt="jsonkit shows two records. The name key holds a string and plugins holds an array with two items. The keys are highlighted and the labels are dimmed.">
 
-Try `textstat -tm words *.md` in [the toolchain docs](docs/toolchain/README.md), or run `jsonkit -f app.json` with the following input.
-
-```json
-{"name":"Loom","plugins":["help","mcp"]}
-```
+The screenshots use short names for the example apps. `textstat` counts words in [the toolchain docs](docs/toolchain/README.md). `jsonkit` describes the two keys in the JSON document below.
 
 ### The same records as JSON Lines
 
 The [jsonkit action](typescript/examples/jsonkit/src/actions/summarize.ts) hands the rows to Loom once with `await out.results(members)`. The formatter lets an agent ask for just the keys, one per line.
 
-```console
-$ jsonkit -f app.json --quiet \
-    --format jsonl --fields key
+[Build the examples](#explore-the-examples), then run this from `typescript/` in the checkout.
+
+```sh
+echo '{"name":"Loom","plugins":["help","mcp"]}' |
+  node examples/jsonkit/dist/main.js \
+    --quiet --format jsonl --fields key
+```
+
+```jsonl
 {"key":"name"}
 {"key":"plugins"}
 ```
@@ -65,20 +67,21 @@ In [this demo](https://dbtlr.com/projects/loomcli/), Mimir renders the overview 
 
 ## From a CLI flag to an MCP tool
 
-An agent can inspect `jsonkit get --manifest` before it opens the document. It learns that `path` is required and that `--compact` and `--indent` can’t be used together.
+An agent can inspect `jsonkit get --manifest` before it opens the document. It learns that `path` is required and that `--compact` and `--indent` can’t be used together. From `typescript/`, try the [sample document](conformance/fixtures/doc.json).
 
 ```console
-$ jsonkit get user.name -f doc.json
+$ node examples/jsonkit/dist/main.js get user.name \
+    -f ../conformance/fixtures/doc.json
 "Ada"
 ```
 
-Over MCP, calling `get` with `{"path":"user.name","file":"doc.json"}` runs the same [action](typescript/examples/jsonkit/src/actions/get-value.ts) and returns `"Ada"`.
+With the MCP server running in `conformance/fixtures/`, calling `get` with `{"path":"user.name","file":"doc.json"}` runs the same [action](typescript/examples/jsonkit/src/actions/get-value.ts) and returns `"Ada"`.
 
 The [validator for `--indent`](typescript/examples/jsonkit/src/json-layout.ts) accepts integers from 0 to 8. Change that range once. The CLI enforces it, the manifest publishes it, and the MCP tool advertises it in its input schema. They all read one **typed command graph**. You can also [invoke commands in your own process](docs/core/invocation.md) or extend Loom through the same [plugin API](docs/core/plugin-contract.md) its built-in plugins use.
 
 ## Start a TypeScript app
 
-With [Bun](https://bun.sh), [pnpm](https://pnpm.io), and [Node.js](https://nodejs.org) installed, start in a new directory. Accept the defaults when prompted.
+Install [Bun](https://bun.sh) 1.4.4 or later, [Node.js](https://nodejs.org) 22.23.2 or later, and [pnpm](https://pnpm.io). Start in a new directory and accept the defaults when prompted.
 
 ```sh
 mkdir notes && cd notes
@@ -115,19 +118,23 @@ This README follows `main`. The [0.20.0 npm release](https://github.com/dbtlr/lo
 
 ## Explore the examples
 
-In a terminal at the repository root, build both examples and try the renderers.
+In a terminal at the repository root, build both examples.
 
 ```sh
 cd typescript
 pnpm install --frozen-lockfile
 pnpm build
 pnpm build:examples
+```
+
+Stay in `typescript/` to try the renderers and inspect a command.
+
+```sh
 (cd ../docs/toolchain && node ../../typescript/examples/textstat/dist/main.js -tm words *.md)
 echo '{"name":"Loom","plugins":["help","mcp"]}' | node examples/jsonkit/dist/main.js
 echo '{"user":{"name":"Ada"}}' | node examples/jsonkit/dist/main.js paths -o table
 node examples/jsonkit/dist/main.js get --help
 node examples/jsonkit/dist/main.js get --manifest
-node examples/jsonkit/dist/main.js get user.name -f ../conformance/fixtures/doc.json
 ```
 
 See [textstat](typescript/examples/textstat/README.md) for piped input and tables, [jsonkit](typescript/examples/jsonkit/README.md) for MCP and failures, and [the Rust guide](rust/docs/guide/agents.md) for calling commands from another program.
