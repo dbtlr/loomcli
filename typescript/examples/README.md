@@ -4,7 +4,7 @@ Each lesson is a small application that teaches one technique. Read its source, 
 
 ## Set up once
 
-Run this from `typescript/`. The build needs [Bun](https://bun.sh) and [pnpm](https://pnpm.io):
+Run this from `typescript/`. The build needs [Node.js](https://nodejs.org), [Bun](https://bun.sh), and [pnpm](https://pnpm.io):
 
 ```sh
 pnpm install
