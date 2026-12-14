@@ -12,6 +12,7 @@
     { "path": "structured-result" },
     { "path": "test-a-command" },
     { "path": "plugin-command" },
-    { "path": "middleware-option" }
+    { "path": "middleware-option" },
+    { "path": "manifest-and-mcp" }
   ]
 }
