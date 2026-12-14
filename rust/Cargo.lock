@@ -12,6 +12,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "arguments-and-options"
+version = "0.0.0"
+dependencies = [
+ "loomcli-core",
+]
+
+[[package]]
 name = "arraydeque"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

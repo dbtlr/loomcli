@@ -16,7 +16,7 @@ Each lesson then runs from its own folder with the command its README gives. A l
 ## Basics
 
 - [How do I write the smallest Loom application?](hello-world/README.md) Hello world.
-- How do I accept arguments and options? Arguments and options in a greeting.
+- [How do I accept arguments and options?](arguments-and-options/README.md) Arguments and options in a greeting.
 - How do I reject a bad value before my action runs? Validate a repeat count.
 - How do I give an application several commands? Route hello and goodbye as subcommands.
 
