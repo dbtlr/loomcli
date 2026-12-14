@@ -17,7 +17,7 @@ Each lesson runs from `rust/` with the command its README gives. A lesson that h
 
 ## Capabilities
 
-- How do I read the same input from a file or from stdin? Read a file or stdin.
+- [How do I read the same input from a file or from stdin?](file-or-stdin/README.md) Read a file or stdin.
 - How do I print one result in several formats? Render a structured result.
 - How do I let an agent call my command? Expose a command through the manifest and MCP.
 - How do I test a command? Test a command in process.
