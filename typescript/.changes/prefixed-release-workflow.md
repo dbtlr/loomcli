@@ -1,0 +1,1 @@
+- Show how to publish and attest a release under a tag prefix in the `loom-typescript` authoring skill, including how to install a specific version when another package owns the repository's latest release.
