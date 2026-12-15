@@ -28,7 +28,7 @@ use super::tools::{
     Property, ToolEntry, excluded_names, listed_tool, properties_of, single_line, tool_entries,
 };
 
-/// The media type whose view a call selects and whose output it sends as structured content.
+/// The media type whose view's output a call sends as structured content.
 const JSON_MEDIA_TYPE: &str = "application/json";
 
 const TIME_ZONE_KEY: &str = "io.github.dbtlr.loomcli/timeZone";

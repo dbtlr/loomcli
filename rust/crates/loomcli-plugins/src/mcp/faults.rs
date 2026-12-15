@@ -40,7 +40,7 @@ const TOOL_NEEDS_TERMINAL: DiagnosticRule = diagnostic_rule(
 const TOOL_VIEW_NOT_DECLARED: DiagnosticRule = diagnostic_rule(
     "@loomcli/plugins/mcp/tool-view-not-declared",
     "MCP tool view not declared",
-    "An MCP tool call renders the view the mcpCommand value names, so a name the Command's result does not declare, or a view on a Command that declares no result, leaves every call without a view to render.",
+    "An MCP tool call renders the view that its Command's mcpCommand value names, so a name the Command's result does not declare, or a name on a Command that declares no result, leaves every call with no view to render. The plugin reads the built graph after every plugin has added its views, so a view such as the formatter's json counts.",
 );
 
 /// An argument and an option one MCP tool would list under one name.
@@ -305,7 +305,8 @@ fn name_fault(
 
 /// Judges the opted-in Commands of every build, a run that never serves a tool included: each has
 /// an action, no two give one tool name, no tool lists an argument and an option under one name,
-/// and no tool excludes a required local option or what a group needs from every call.
+/// no tool excludes a required local option or what a group needs from every call, and a view a
+/// tool names is one its result declares.
 ///
 /// # Errors
 ///

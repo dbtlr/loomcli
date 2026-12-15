@@ -375,7 +375,7 @@ describe('a completed call', () => {
     });
   });
 
-  it('mcpCommand view json on a text-default Command answers structured content', async () => {
+  it('mcpCommand view json on a Command whose piped view is text answers structured content', async () => {
     await expect(resultOf('piped', 'named')).resolves.toEqual({
       content: [{ text: '{\n  "key": "a"\n}\n', type: 'text' }],
       isError: false,

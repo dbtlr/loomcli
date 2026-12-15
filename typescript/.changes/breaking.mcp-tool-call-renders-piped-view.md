@@ -10,22 +10,29 @@
 
 **Before and after.**
 
-Before, the tool answered the formatter's `json` view although the Command printed records when piped:
+Before, the tool answered the `json` view the formatter appends, although the Command printed records when piped:
 
 ```ts
-new Command('overview', { extensions: [mcpCommand({})] }).views({ records }, { piped: 'records' });
+new Command('overview', { extensions: [mcpCommand({})] })
+  .rows<Row>({ views: { records: records({ identifier: 'id' }) } })
+  .action(async ({ out }) => out.results(rows));
 ```
 
 After, either name a JSON piped view, which also changes what a pipe receives:
 
 ```ts
-new Command('overview', { extensions: [mcpCommand({})] }).views({ records }, { piped: 'json' });
+new Command('overview', { extensions: [mcpCommand({})] })
+  .rows<Row>({ views: { records: records({ identifier: 'id' }) } })
+  .views({}, { piped: 'json' })
+  .action(async ({ out }) => out.results(rows));
 ```
 
 or name the view for the tool alone:
 
 ```ts
-new Command('overview', { extensions: [mcpCommand({ view: 'json' })] }).views({ records }, { piped: 'records' });
+new Command('overview', { extensions: [mcpCommand({ view: 'json' })] })
+  .rows<Row>({ views: { records: records({ identifier: 'id' }) } })
+  .action(async ({ out }) => out.results(rows));
 ```
 
 **Steps.**
