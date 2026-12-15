@@ -5,7 +5,7 @@ description: '@loomcli/plugins/mcp installs a plugin Command, app mcp, whose act
 status: accepted
 binds: mixed
 created: 2026-10-05
-modified: 2026-12-13
+modified: 2026-12-15
 ---
 
 # ADR-0063 - The MCP plugin serves opted-in Commands as tools
@@ -71,3 +71,4 @@ Accepted in 0.9.0.
 - 2026-11-19: [ADR-0193](0193-invoke-takes-a-per-call-time-zone-and-mcp-reads-it-from-request-metadata.md), proposed, extends **A call is an invocation by name** with a time zone from `params._meta["io.github.dbtlr.loomcli/timeZone"]` on every transport and revision. Invalid metadata is a tool error before invocation, with one text item and no structured content. Absent metadata keeps the server zone. Every other clause stands. It binds when that record is accepted.
 - 2026-12-05: **Binding scope.** Shared `app mcp` stdio MCP server, tool naming, annotations, and `invoke` execution bind every implementation. The private `@loom/mcp` workspace package bundled into `@loomcli/plugins/mcp` binds TypeScript alone.
 - 2026-12-13: [ADR-0226](0226-a-result-may-name-a-piped-view-that-renders-when-stdout-is-not-a-terminal.md), proposed, leaves the call's `view` as written: the first view in record order that declares `application/json`. A tool call is a captured run, so a Command with no such view renders its piped view, which is its default when it names none. It binds when that record is accepted.
+- 2026-12-15: [ADR-0233](0233-an-mcp-tool-call-renders-what-its-command-prints-and-a-command-may-name-another-view-for-mcp.md), proposed, withdraws the clause that a call "selects the first view whose media type is `application/json`". A call passes no view unless the Command's `mcpCommand` value names one, so it renders the Command's piped view, and it carries `structuredContent` only when the call's view declares `application/json`. `mcpCommand` gains an optional `view`, and a name the Command's result does not declare is a build fault, `@loomcli/plugins/mcp/tool-view-not-declared`. Every other rule here stands. It binds when that record is accepted.
