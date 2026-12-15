@@ -15,11 +15,11 @@ A plugin crate depends on `loomcli-core` and `serde`, and on `loomcli-plugins` o
 
 ```toml
 [dependencies]
-loomcli-core = { path = "../loomcli/rust/crates/loomcli-core" }
+loomcli-core = "0.21"
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
-loomcli-testing = { path = "../loomcli/rust/crates/loomcli-testing" }
+loomcli-testing = "0.21"
 tokio = { version = "1", features = ["macros", "rt"] }
 ```
 

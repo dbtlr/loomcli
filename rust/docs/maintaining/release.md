@@ -177,10 +177,6 @@ fi
 
 `loom changelog notes` prints the body of the version's section in `rust/CHANGELOG.md`. `--verify-tag` refuses to create a tag the previous step did not push.
 
-## After the first release
-
-The first release, `0.21.0`, also updates the pages that say the crates are unpublished, in a pull request after the release: the dependency example and the sentence after it in [README.md](../../README.md#a-small-application), and the path declarations under [loom init](../guide/shipping.md#loom-init) in the shipping guide, which a scaffold no longer needs once `cargo add` finds the crates.
-
 ## When a step fails
 
 - **The cut fails.** It changes no file. Correct what it names, such as a fragment or the target, and cut again. A cut that is wrong after it ran is undone with `git reset --hard origin/main` on the release branch, before the pull request merges.
