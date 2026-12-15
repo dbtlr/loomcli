@@ -66,14 +66,18 @@ function selectFields(context: MiddlewareContext): void {
  * Then it sets the result transform `--fields` asks for, once the view is selected.
  */
 const middleware: Middleware<typeof format> = async (context) => {
-  // A hook-declared option, so its value is unknown to the types; it stands under a held fault.
-  const selected = context.ownOptions.format;
+  // An unknown command has no request. Read only the formatter's own setting, leaving the tail intact.
+  const selected =
+    context.unknownCommand === null ||
+    (context.command.hasAction && context.command.result === null)
+      ? context.ownOptions.format
+      : await context.routingOption('format');
   if (typeof selected === 'string') {
     const encoding = encodings.get(selected);
     if (context.view !== null) {
       context.view = selected;
     } else if (encoding !== undefined) {
-      // Only a group holds the option where no view is, so this states the group's media type.
+      // A group or an unknown command has no selected view.
       context.mediaType = encoding;
     }
   }

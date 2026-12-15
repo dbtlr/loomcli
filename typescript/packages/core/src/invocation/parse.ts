@@ -826,7 +826,7 @@ function readsOwnOptions(command: BuiltCommand): boolean {
 interface Routing {
   graph: BuiltGraph;
   /** Hears the index of the word that names no child, just before the unknown command is thrown. */
-  stopped: ((index: number) => void) | undefined;
+  stopped: ((index: number, state: ReadState) => void) | undefined;
   walked: ((path: readonly string[]) => void) | undefined;
   words: readonly string[];
 }
@@ -863,7 +863,7 @@ function descend(routing: Routing, state: ReadState, index: number): number {
   const word = routing.words[index] ?? '';
   const child = command.routes.get(word);
   if (!child) {
-    return endAtWord(routing, command, index);
+    return endAtWord(routing, state, index);
   }
   // An alias routes like the canonical name, and the path it walks reports that name alone.
   state.escapable =
@@ -879,11 +879,12 @@ function descend(routing: Routing, state: ReadState, index: number): number {
  * declares no argument for the word to fill: that is the unknown-command error, whose word's index
  * routing's listener hears first.
  */
-function endAtWord(routing: Routing, command: BuiltCommand, index: number): number {
+function endAtWord(routing: Routing, state: ReadState, index: number): number {
+  const { command } = state;
   if (command.children.size === 0 || command.arguments.length > 0) {
     return 0;
   }
-  routing.stopped?.(index);
+  routing.stopped?.(index, state);
   throw new UnknownCommandError(routing.words[index] ?? '', candidatesOf(command));
 }
 
@@ -1104,7 +1105,7 @@ interface WordsRead {
  */
 interface ReadOptions {
   partial?: boolean;
-  stopped?: (index: number) => void;
+  stopped?: (index: number, state: ReadState) => void;
   walked?: (path: readonly string[]) => void;
 }
 
@@ -1409,10 +1410,12 @@ function awaitedFailure(awaiting: AwaitingValue): MissingValueError {
 
 /**
  * An invocation routing stopped at a word that names no child: the unknown command core holds, the
- * partial path routing walked, and the word with the words after it, unread, which a middleware
+ * partial path routing walked, and the word with the words after it, unchanged, which a middleware
  * reads under `unknownCommand`.
  */
 interface UnknownRouting {
+  /** Only an argv run has option occurrences. A named path fails before lowering. */
+  readonly supplied?: ParsedInvocation;
   readonly fault: UnknownCommandError;
   readonly path: readonly string[];
   readonly unknown: UnknownCommand;
@@ -1431,6 +1434,46 @@ function unknownCommand(word: string, rest: readonly string[]): UnknownCommand {
   return Object.freeze({ rest: Object.freeze([...rest]), word });
 }
 
+/** Preserve the original tail for takeover. Read only declared options against the last table. */
+function routingOptions(
+  state: ReadState,
+  words: readonly string[],
+  start: number,
+): ParsedInvocation {
+  state.hooks = undefined;
+  state.routed = true;
+  bindPending(state);
+  readRoutingTail(state, words, start);
+  return {
+    args: new Map(),
+    command: state.command,
+    escapable: undefined,
+    excluded: new Set(),
+    fault: undefined,
+    faulted: state.faulted,
+    globalFault: state.globalFault,
+    passthrough: [],
+    path: state.path,
+    unlowered: new Map(),
+    values: state.values,
+  };
+}
+
+function readRoutingTail(state: ReadState, words: readonly string[], start: number): void {
+  for (let index = start; index < words.length; index += 1) {
+    const word = words[index] ?? '';
+    if (word === '--') {
+      break;
+    }
+    if (isOptionWord(word)) {
+      index += readLocalOption(state, word, { start: index + 1, words });
+    }
+  }
+  if (state.awaiting) {
+    state.faulted.add(state.awaiting.name);
+  }
+}
+
 /**
  * Parses a complete invocation, where a string option still waiting for its value at the end of
  * the words is a missing value. A word that names no child stops it: the unknown command is held,
@@ -1442,11 +1485,11 @@ function parseInvocation(
   walked: (path: readonly string[]) => void,
 ): Routed {
   let path: readonly string[] = [];
-  let stoppedAt: number | undefined = undefined;
+  const routeEnd: { stopped?: { index: number; state: ReadState } } = {};
   try {
     return parseRouted(graph, argv, {
-      stopped: (index) => {
-        stoppedAt = index;
+      stopped: (index, state) => {
+        routeEnd.stopped = { index, state };
       },
       walked: (routed) => {
         path = routed;
@@ -1454,13 +1497,15 @@ function parseInvocation(
       },
     });
   } catch (error) {
-    if (stoppedAt === undefined || !(error instanceof UnknownCommandError)) {
+    const { stopped } = routeEnd;
+    if (stopped === undefined || !(error instanceof UnknownCommandError)) {
       throw error;
     }
     return {
       fault: error,
       path,
-      unknown: unknownCommand(argv[stoppedAt] ?? '', argv.slice(stoppedAt + 1)),
+      supplied: routingOptions(stopped.state, argv, stopped.index + 1),
+      unknown: unknownCommand(argv[stopped.index] ?? '', argv.slice(stopped.index + 1)),
     };
   }
 }

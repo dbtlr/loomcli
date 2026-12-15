@@ -28,7 +28,7 @@ interface StdinContext {
 
 /**
  * The unknown command a run holds: the word no child holds, as the operator typed it, and every
- * word after it, unread and in order. In an invocation by name, the path element no child holds and
+ * word after it, unchanged and in order. In an invocation by name, the path element no child holds and
  * the path elements after it.
  *
  * @public
@@ -37,7 +37,7 @@ interface StdinContext {
 export interface UnknownCommand {
   /** The word no child holds, as typed. */
   readonly word: string;
-  /** Every word after it, unread, in order. */
+  /** Every word after it, unchanged, in order. */
   readonly rest: readonly string[];
 }
 

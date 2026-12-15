@@ -1237,6 +1237,7 @@ export interface MiddlewareContext<Options extends PluginOptions = PluginOptions
     readonly out: Out;
     readonly ownOptions: Partial<PluginOptionValues<Options>> & Readonly<Record<string, unknown>>;
     readonly request: Request_2 | null;
+    routingOption<Name extends string>(name: Name): Promise<MiddlewareContext<Options>['ownOptions'][Name] | undefined>;
     readonly signal: AbortSignal;
     readonly spellings: PluginOptionSpellings<Options>;
     get transform(): ResultTransform | undefined;

@@ -40,7 +40,7 @@ import { handled } from '../support/thenable.js';
 import { isUnknown } from './parse.js';
 import type { Routed, UnknownRouting } from './parse.js';
 import type { Prepared } from './prepare.js';
-import { prepareDispatch } from './prepare.js';
+import { prepareDispatch, routingReader } from './prepare.js';
 import type { ActionChannel, Request, UnknownCommand } from './types.js';
 
 /**
@@ -115,6 +115,13 @@ interface MiddlewareContext<Options extends PluginOptions = PluginOptions> {
    * a run whose routing reached a Command.
    */
   readonly unknownCommand: UnknownCommand | null;
+  /**
+   * On an unknown command in argv, validate a supplied global or this plugin's attached option
+   * on first read. Absent, faulted and rejected options give undefined. Reads share the outcome.
+   */
+  routingOption<Name extends string>(
+    name: Name,
+  ): Promise<MiddlewareContext<Options>['ownOptions'][Name] | undefined>;
   /** How the run received its inputs: `'argv'` for `run()`, `'name'` for an invocation by name. */
   readonly invokedBy: InvokedBy;
   /** The name of the view the result renders through, or `null` on a Command that declares none. */
@@ -692,6 +699,8 @@ async function runChain(
       out: invocation.out,
       ownOptions: prepared.own(entry.identity, entry.inputs),
       request: prepared.request,
+      routingOption: (name) =>
+        prepared.routingOption?.(entry.identity, name) ?? Promise.resolve(undefined),
       signal: invocation.signal,
       spellings: entry.spellings,
       get transform(): ResultTransform | undefined {
@@ -730,13 +739,12 @@ async function runChain(
 /** The empty frozen record a middleware reads for its options when no option was read. */
 const noValues: Readonly<Record<string, unknown>> = Object.freeze({});
 
-/**
- * The preparation of a run that holds an unknown command: nothing after its word was read, so no
- * option was supplied, which leaves only the `'always'` middleware activated, no global option was
- * validated, no request exists, and no Command's result is reached.
- */
-function heldUnknown(routed: UnknownRouting): Prepared {
+/** Only always-active middleware runs. Reads of supplied options never activate a plugin. */
+function heldUnknown(routed: UnknownRouting, invocation: Invocation): Prepared {
   return {
+    ...(routed.supplied && {
+      routingOption: routingReader(invocation.graph, invocation, routed.supplied),
+    }),
     fault: routed.fault,
     globals: emptyValues(),
     kind: 'held',
@@ -752,8 +760,8 @@ function heldUnknown(routed: UnknownRouting): Prepared {
  * Command's words read against its table, the dispatch this invocation prepares, and the
  * middleware chain it then runs. Parsing and validation run ahead of the chain so that a
  * middleware reads the request, and every fault they find is held until the dispatch boundary. An
- * unknown Command is held too, with nothing after its word read, so only the `'always'` middleware
- * run. A middleware that returns without calling `next()` has taken over, so the held fault is
+ * unknown Command is held too, and only the `'always'` middleware run. A middleware returning
+ * without calling `next()` has taken over, so the held fault is
  * never raised and nothing later in the chain runs. Answers the code a middleware stated for a run
  * whose action never dispatched, or `undefined`.
  */
@@ -761,7 +769,7 @@ async function runInvocation(invocation: Invocation): Promise<ExitCode | undefin
   const routed = invocation.read(invocation.graph, invocation.route);
   const unknown = isUnknown(routed);
   const prepared = unknown
-    ? heldUnknown(routed)
+    ? heldUnknown(routed, invocation)
     : await prepareDispatch(invocation.graph, routed, invocation);
   try {
     return await runChain(

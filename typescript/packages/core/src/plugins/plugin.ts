@@ -258,7 +258,8 @@ type SourceResolver<Contributor extends Plugin | ((...args: never[]) => Plugin)>
 /**
  * Everything a plugin declares. `plugin()` checks every rule the definition carries on its own, and
  * creating and installing the value runs none of its code: `onCommandAttach` runs at graph build,
- * `onGraphBuilt` runs once the graph is built and frozen, `onFailure` runs when a run from `run()`
+ * `onGraphBuilt` runs once the graph is built and frozen, `onUnknownOption` runs during local
+ * parsing of an unmatched long spelling, `onFailure` runs when a run from `run()`
  * or `invoke()` renders a failure, `onLog` runs when a run logs an event, `onLiveRegions` runs when
  * a run's first live region draws a frame and when the last frame leaves the stack,
  * `onEnvironment` prepares additions before input validation, the middleware runs inside an
@@ -349,7 +350,8 @@ interface PluginDefinition<
 
 /**
  * One plugin: an identity and the contributions it carries. Creating and installing the value runs
- * none of its code: `onCommandAttach` and `onGraphBuilt` run at graph build, `onFailure` runs when
+ * none of its code: `onCommandAttach` and `onGraphBuilt` run at graph build, `onUnknownOption` runs
+ * during local parsing of an unmatched long spelling, `onFailure` runs when
  * a run from `run()` or `invoke()` renders a failure, `onLog` runs when a run logs an event,
  * `onLiveRegions` runs when a run's first live region draws a frame and when the last frame leaves
  * the stack, `onEnvironment` prepares additions before input validation, and the middleware runs
