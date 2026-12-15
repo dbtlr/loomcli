@@ -330,6 +330,7 @@ Each row here changes what an operator gets, and a Rust author would not be surp
 
 | Area | What differs | Fix |
 | --- | --- | --- |
+| MCP | When a declared integer or number default on a multiple option, a variadic argument, or an option with an arity cannot be converted, `tools/list` drops the validator's own published `default` from the property's `items` as well as the property's default. A custom validator whose input schema is `{"type":"integer","minimum":0,"default":1024}` on `.multiple().default(["1k"])` lists `{"type":"array","items":{"type":"integer","minimum":0}}`, where the reference lists `{"type":"array","items":{"type":"integer","minimum":0,"default":1024}}`. | LM-798: remove only the property's top-level `default` when the conversion fails. |
 
 ## Toolchain (`loom` in a Rust package)
 
