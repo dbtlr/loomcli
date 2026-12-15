@@ -46,7 +46,7 @@ When the Application's name differs from the `bin` key, a binary that `install.s
 
 ## Publish the release shape
 
-`install.sh` and self-update read one [release shape](../../../../../../docs/toolchain/install.md#the-release-shape), which your release workflow publishes. A workflow for version 1.4.0 of `notes`, run after the cut is committed, looks like this:
+`install.sh` and self-update read one [release shape](../../../../../../docs/toolchain/install.md#the-release-shape), which your release workflow publishes. For `notes` 1.4.0 without a tag prefix, run these steps after committing the cut.
 
 ```sh
 for platform in darwin-arm64 linux-x64 linux-arm64 linux-x64-musl linux-arm64-musl; do
@@ -61,6 +61,35 @@ gh release create v1.4.0 dist/notes-* dist/SHA256SUMS --notes "$(npx loom change
 - **Mark what is not the latest stable.** Publish a prerelease version as a GitHub prerelease, and an older line's release with `--latest=false`, so `releases/latest` stays the highest stable version.
 - **Publish the platforms you support.** An operator on a platform the release lacks, such as a musl Linux without a `-musl` asset, cannot install.
 
+### Publish under a tag prefix
+
+Suppose `loom.config.json` sets `"tagPrefix": "notes/"` and another package owns the repository's latest release. After setting the prefix, run `loom init --only install` and commit the updated installer. In the [attestation workflow](../../../../../../docs/plugins/self-update.md#attestation), trigger on the package's tags and protect the same pattern with a tag ruleset.
+
+```yaml
+on:
+  push:
+    tags: ["notes/v*"]
+```
+
+Set `fetch-depth: 0` on the `actions/checkout` step so `loom changelog notes` has the full Git history it needs to order pending fragments for a prerelease.
+
+If `notes` lives in `packages/notes`, set `working-directory: packages/notes` on the build, checksum, and publish steps so Loom reads that package's manifest and changelog. The attestation action resolves paths from the repository root, so set `subject-path: 'packages/notes/dist/notes-*'` under its `with` key.
+
+Push `notes/v1.4.0` on the cut commit. In that run, build the binaries and checksums as above, then attest the binaries. For version `1.4.0`, self-update accepts attestations only from a run on `refs/tags/notes/v1.4.0`.
+
+In the publish step, pass the version alone to `loom changelog notes` and the full tag to `gh release create`. Set `--latest=false` on every release of `notes` so the other package keeps the latest release.
+
+```sh
+version=${GITHUB_REF_NAME#notes/v}
+notes=$(npx loom changelog notes "$version") || exit 1
+set -- --latest=false
+case "$version" in
+  *-*) set -- "$@" --prerelease ;;
+esac
+gh release create "$GITHUB_REF_NAME" dist/notes-* dist/SHA256SUMS \
+  --verify-tag "$@" --notes "$notes"
+```
+
 ## Publish a Homebrew formula
 
 `loom release formula --checksums dist/SHA256SUMS --output <tap>/Formula/<name>.rb` writes a Homebrew formula for a published release, under [Publish a Homebrew formula](../../../../../../docs/toolchain/install.md#publish-a-homebrew-formula). Run it at the release's tag after the GitHub Release is published, then commit the formula to your tap repository.
@@ -73,7 +102,8 @@ gh release create v1.4.0 dist/notes-* dist/SHA256SUMS --notes "$(npx loom change
 
 - **It needs a GitHub repository.** `loom init` renders the [installer script](../../../../../../docs/toolchain/install.md) only when the `package.json` `repository` names GitHub. Otherwise it warns and writes none. Set `repository`, then run `loom init --only install`.
 - **Commit it and serve it.** Give operators its raw URL to pipe into `sh`. A monorepo places it with `paths.installer`, such as at the repository root.
-- **What it installs.** With no version argument, it installs the latest stable release into `$HOME/.local/bin`, never a prerelease. It verifies the asset against `SHA256SUMS` and then writes `install.json` with the method `script`, which is what lets self-update replace the binary later.
+- **Choose the release.** With no version, `install.sh` looks for the binary in the repository's latest release, which may belong to another package. For `notes/v1.4.0`, give operators the version alone. Both `sh install.sh 1.4.0` and `notes self-update 1.4.0` supply the prefix themselves.
+- **What it installs.** The script verifies the asset against `SHA256SUMS`, installs it into `$HOME/.local/bin` by default, and writes `install.json` with the method `script`, which is what lets self-update replace the binary later.
 - **It is a managed file.** Do not edit it. A re-run of init re-renders it for the installed toolchain.
 - **A side copy.** `install.sh --unmanaged --dir <directory>`, with a directory other than the live install's, installs a verified binary and writes no `install.json`, prints no PATH advice, and runs no post-install command, so it leaves a live install's record and self-update as they were. Run `loom init` to render it, under [A side copy](../../../../../../docs/toolchain/install.md#a-side-copy).
 
