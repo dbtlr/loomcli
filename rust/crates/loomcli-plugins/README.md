@@ -8,11 +8,11 @@ Every first-party plugin of [Loom CLI](https://github.com/dbtlr/loomcli) for Rus
 cargo add loomcli-plugins --features help,version,format,manifest,completion
 ```
 
-[The first-party plugins](https://github.com/dbtlr/loomcli/blob/main/rust/docs/guide/plugins.md) guide names what each plugin adds for an operator and for an agent, and the feature that compiles it. `loom docs` and `loom skills export` read an application's command graph through the `loomcli-plugins` it resolves.
+[The first-party plugins](https://github.com/dbtlr/loomcli/blob/rust/v0.21.0/rust/docs/guide/plugins.md) guide names what each plugin adds for an operator and for an agent, and the feature that compiles it. `loom docs` and `loom skills export` read an application's command graph through the `loomcli-plugins` it resolves.
 
 ## Documentation
 
-The [Rust README](https://github.com/dbtlr/loomcli/blob/main/rust/README.md) shows a complete application and maps the crates, and the [author guides](https://github.com/dbtlr/loomcli/blob/main/rust/docs/guide/application.md) document the framework. The rustdoc on [docs.rs](https://docs.rs/loomcli-plugins) holds every signature.
+The [Rust README](https://github.com/dbtlr/loomcli/blob/rust/v0.21.0/rust/README.md) shows a complete application and maps the crates, and the [author guides](https://github.com/dbtlr/loomcli/blob/rust/v0.21.0/rust/docs/guide/application.md) document the framework. The rustdoc on [docs.rs](https://docs.rs/loomcli-plugins) holds every signature.
 
 ## License
 

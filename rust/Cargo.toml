@@ -5,7 +5,7 @@ members = ["crates/*", "examples/*", "conformance/harness", "docs/check", "tools
 # The fields the published crates share. A cut sets `version` here and in each internal requirement
 # below; rust/docs/maintaining/release.md is the release procedure.
 [workspace.package]
-version = "0.0.0"
+version = "0.21.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -33,12 +33,12 @@ undocumented_unsafe_blocks = "deny"
 # The published crates. A crate that one of them depends on carries a path for the workspace and a
 # version for crates.io, and a cut sets each version. A dev-dependency on one of them names the path
 # alone, so packaging strips it and no published manifest depends on an unpublished version.
-loomcli-core = { path = "crates/loomcli-core", version = "0.0.0" }
-loomcli-derive = { path = "crates/loomcli-derive", version = "0.0.0" }
-loomcli-mcp = { path = "crates/loomcli-mcp", version = "0.0.0" }
-loomcli-plugins = { path = "crates/loomcli-plugins", version = "0.0.0" }
-loomcli-style = { path = "crates/loomcli-style", version = "0.0.0" }
-loomcli-validators = { path = "crates/loomcli-validators", version = "0.0.0" }
+loomcli-core = { path = "crates/loomcli-core", version = "0.21.0" }
+loomcli-derive = { path = "crates/loomcli-derive", version = "0.21.0" }
+loomcli-mcp = { path = "crates/loomcli-mcp", version = "0.21.0" }
+loomcli-plugins = { path = "crates/loomcli-plugins", version = "0.21.0" }
+loomcli-style = { path = "crates/loomcli-style", version = "0.21.0" }
+loomcli-validators = { path = "crates/loomcli-validators", version = "0.21.0" }
 # Workspace tools, never published.
 loomcli-voice = { path = "tools/voice" }
 opentelemetry = { version = "0.33.1", default-features = false, features = ["logs"] }
