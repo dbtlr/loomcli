@@ -23,7 +23,8 @@ use crate::failures::{
 use crate::inputs::table::{Form, Table};
 use crate::inputs::{SuppliedValue, display_word};
 use crate::inspection::{CommandNode, TypedInputs};
-use crate::plugins::UnknownCommand;
+use crate::plugins::plugin::UnknownOptionHook;
+use crate::plugins::{UnknownCommand, UnknownOption};
 
 /// One entry of a spelling table: the option a spelling binds, whether that option is global, and
 /// how the spelling reads its value.
@@ -166,6 +167,8 @@ impl GrammarCommand {
 /// The grammar of one built graph: the global options' own table, and the root.
 pub(crate) struct Grammar {
     pub(crate) globals: SpellingTable,
+    pub(crate) unknown_options: Vec<UnknownOptionHook>,
+    pub(crate) settled: Vec<String>,
     pub(crate) root: Arc<GrammarCommand>,
 }
 
@@ -584,15 +587,22 @@ fn separate_value<'g>(
     }
 }
 
-/// A word that starts with `--`, split at its first `=` into the spelling and the value it carries.
+/// Split at the first `=` without converting the spelling or the value to display text.
+fn long_parts(word: &OsStr) -> (&OsStr, Option<&OsStr>) {
+    let mut parts = word.as_bytes().splitn(2, |byte| *byte == b'=');
+    (
+        OsStr::from_bytes(parts.next().unwrap_or_default()),
+        parts.next().map(OsStr::from_bytes),
+    )
+}
+
+/// One long spelling and its value, attached or separate.
 fn read_long<'g>(
     context: &WordContext<'_, 'g>,
     word: &OsStr,
     following: &[OsString],
 ) -> WordReading<'g> {
-    let mut parts = word.as_bytes().splitn(2, |byte| *byte == b'=');
-    let name = OsStr::from_bytes(parts.next().unwrap_or_default());
-    let inline = parts.next().map(OsStr::from_bytes);
+    let (name, inline) = long_parts(word);
     let Some((spelling, option)) = name
         .to_str()
         .and_then(|spelling| lookup(context.table, spelling).map(|option| (spelling, option)))
@@ -860,6 +870,18 @@ pub(crate) struct AwaitingValue {
     pub(crate) spelling: String,
     pub(crate) arity: Option<usize>,
     pub(crate) words: Vec<OsString>,
+}
+
+impl AwaitingValue {
+    /// A complete reading ran out of words before this option received all of its values.
+    fn error(&self) -> Error {
+        self.arity
+            .map_or_else(
+                || MissingValueError::new(&self.spelling, MissingValueForm::Separate),
+                |arity| MissingValueError::for_arity(&self.spelling, arity, self.words.len(), None),
+            )
+            .into()
+    }
 }
 
 /// The state one reading carries from word to word, through routing and the routed Command's words
@@ -1153,13 +1175,118 @@ impl<'g> ReadState<'g> {
         }
     }
 
+    /// Only the local parse offers an unmatched long spelling. Never convert a native value
+    /// (or a non-text spelling) through its display form.
+    fn claim_option(
+        &mut self,
+        grammar: &Grammar,
+        word: &OsStr,
+        following: &[OsString],
+    ) -> Option<usize> {
+        let (name, inline) = long_parts(word);
+        let spelling = name.to_str()?;
+        if !crate::is_declared_name(spelling.strip_prefix("--")?)
+            || !declarers(self.command, &self.path, spelling).is_empty()
+        {
+            return None;
+        }
+        let value = inline.or_else(|| {
+            following
+                .first()
+                .filter(|next| !refuses_value(next))
+                .map(OsString::as_os_str)
+        });
+        let option = UnknownOption {
+            path: &self.path,
+            spelling,
+            attached: inline.is_some(),
+            value,
+        };
+        let answer = grammar
+            .unknown_options
+            .iter()
+            .find_map(|hook| hook(option).transpose())?;
+        self.stamp();
+        let claim = match answer {
+            Ok(claim) => claim,
+            Err(error) => {
+                self.hold(error, false);
+                return Some(0);
+            }
+        };
+        if claim.takes_value && value.is_none() {
+            let form = if following.is_empty() {
+                MissingValueForm::Separate
+            } else {
+                MissingValueForm::Attached
+            };
+            self.hold(MissingValueError::new(spelling, form).into(), false);
+            return Some(0);
+        }
+        if !claim.takes_value
+            && let Some(text) = inline
+        {
+            self.hold(
+                UnexpectedValueError::new(
+                    spelling,
+                    display_word(text),
+                    AttachedValueRefusal::Boolean,
+                )
+                .into(),
+                false,
+            );
+            return Some(0);
+        }
+        for replacement in claim.replacements {
+            self.apply_replacement(grammar, spelling, &replacement);
+        }
+        Some(usize::from(claim.takes_value && inline.is_none()))
+    }
+
+    /// Each replacement is self-contained. It cannot borrow a word, invoke another hook or
+    /// change the color, plain mode, background or verbosity the run has already applied.
+    fn apply_replacement(&mut self, grammar: &Grammar, spelling: &str, word: &OsStr) {
+        let reading = read_option_word(&self.command.table, &self.values, word, &[]);
+        let settled = reading
+            .occurrences
+            .iter()
+            .filter_map(Occurrence::option)
+            .any(|option| option.global && grammar.settled.contains(&option.name));
+        if settled || !is_option_word(word) {
+            self.hold(self.unplaced(spelling), false);
+            return;
+        }
+        self.apply(reading);
+        if let Some(awaiting) = self.awaiting.take() {
+            self.hold(awaiting.error(), awaiting.global);
+            if !self.faulted.contains(&awaiting.name) {
+                self.faulted.push(awaiting.name);
+            }
+        }
+    }
+
     /// One word of the routed Command, read against its table. Answers how many later words it took.
-    fn read_command_word(&mut self, word: &OsStr, following: &[OsString]) -> usize {
+    fn read_command_word(
+        &mut self,
+        word: &OsStr,
+        following: &[OsString],
+        grammar: Option<&Grammar>,
+    ) -> usize {
         if !is_option_word(word) {
             self.positional(word);
             return 0;
         }
         let reading = read_option_word(&self.command.table, &self.values, word, following);
+        if let Some(grammar) = grammar
+            && !grammar.unknown_options.is_empty()
+            && matches!(
+                reading.occurrences.first(),
+                Some(Occurrence::Unknown { .. })
+            )
+            && let Some(takes) = self.claim_option(grammar, word, following)
+        {
+            return takes;
+        }
         let takes = reading.takes;
         self.apply(reading);
         takes
@@ -1397,7 +1524,8 @@ pub(crate) fn read_words<'g>(
             }
             break;
         }
-        index += state.read_command_word(word, &words[index + 1..]) + 1;
+        index +=
+            state.read_command_word(word, &words[index + 1..], (!partial).then_some(grammar)) + 1;
     }
     Ok(WordsRead {
         pending: state.pending,
@@ -1544,22 +1672,7 @@ pub(crate) fn parse_invocation<'g>(
     let read = read_words(grammar, argv, false)?;
     let missing = read.awaiting.as_ref().map(|awaiting| HeldFault {
         at: read.read,
-        kind: FaultKind::Failure(
-            awaiting
-                .arity
-                .map_or_else(
-                    || MissingValueError::new(&awaiting.spelling, MissingValueForm::Separate),
-                    |arity| {
-                        MissingValueError::for_arity(
-                            &awaiting.spelling,
-                            arity,
-                            awaiting.words.len(),
-                            None,
-                        )
-                    },
-                )
-                .into(),
-        ),
+        kind: FaultKind::Failure(awaiting.error()),
     });
     let fault = read.fault.or(missing).map(|fault| match fault.kind {
         FaultKind::Failure(error) => error,

@@ -88,6 +88,14 @@ const SETTLED_BEFORE_CONFIGURATION: [(&str, DiagnosticRule, &str, &str); 5] = [
     ),
 ];
 
+/// The global option names whose run-wide effects are already in place at local parsing.
+pub(crate) fn settled_names(application: &ApplicationDeclaration) -> Vec<String> {
+    SETTLED_BEFORE_CONFIGURATION
+        .iter()
+        .filter_map(|(fact, ..)| marked(application, fact).map(str::to_owned))
+        .collect()
+}
+
 /// A global option that carries a mark the run settles before configuration carries no value of
 /// the installed configuration source's binding: `binding` is that binding's identity when one is
 /// installed. A binding of a source the Application does not install is inert.

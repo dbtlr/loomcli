@@ -126,6 +126,12 @@ fn build(application: &Arc<ApplicationDeclaration>) -> Result<Arc<CommandGraph>,
             application: Arc::clone(application),
             grammar: Grammar {
                 globals: globals_entries,
+                unknown_options: application
+                    .plugins
+                    .iter()
+                    .filter_map(|plugin| plugin.on_unknown_option.clone())
+                    .collect(),
+                settled: crate::marks::settled_names(application),
                 root: grammar,
             },
             graph: graph.clone(),

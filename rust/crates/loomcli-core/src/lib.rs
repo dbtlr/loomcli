@@ -115,9 +115,9 @@ pub use plugins::{
     AttachedViews, ChainOutcome, Collect, Collecting, CommandTarget, ConfigurationSource,
     EnvironmentAdditions, EnvironmentContext, Ephemeral, Extension, ExtensionCarrier,
     ExtensionTarget, ExtensionValue, FailureHookContext, Hints, IntoHints, Lifetime,
-    MiddlewareContext, Next, NoOptions, OptionTarget, OwnOptions, Persistent, PersistentProvider,
-    Plugin, Provider, ProviderContext, Request, Single, SourceAnswer, SourceContext, SourceValue,
-    Spellings, UnknownCommand, read_extension,
+    MiddlewareContext, Next, NoOptions, OptionClaim, OptionTarget, OwnOptions, Persistent,
+    PersistentProvider, Plugin, Provider, ProviderContext, Request, Single, SourceAnswer,
+    SourceContext, SourceValue, Spellings, UnknownCommand, UnknownOption, read_extension,
 };
 pub use shipping::{
     ApplicationDirectory, Build, CargoPackage, DirectoryFacts, DirectoryLookup, Installation,

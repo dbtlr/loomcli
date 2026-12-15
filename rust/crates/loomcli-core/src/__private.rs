@@ -238,6 +238,7 @@ pub struct PluginState {
     pub(crate) middleware: Option<crate::plugins::plugin::StoredMiddleware>,
     pub(crate) on_command_attach: Option<crate::plugins::plugin::AttachHook>,
     pub(crate) on_graph_built: Option<crate::plugins::plugin::GraphHook>,
+    pub(crate) on_unknown_option: Option<crate::plugins::plugin::UnknownOptionHook>,
     pub(crate) on_failure: Option<crate::plugins::plugin::FailureHook>,
     pub(crate) on_log: Option<crate::output::LogHook>,
     pub(crate) on_live_regions: Option<crate::output::LiveRegionsHook>,

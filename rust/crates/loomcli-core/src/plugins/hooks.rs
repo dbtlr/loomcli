@@ -1,7 +1,7 @@
-//! What lifecycle hooks receive: the attached Command, the failure hook's context, and the
-//! environment hook's context.
+//! What lifecycle hooks receive at graph build, environment preparation, parsing and failure.
 
 use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
 use std::sync::Arc;
 
 use crate::commands::declaration::{
@@ -23,6 +23,52 @@ use crate::support::is_declared_name;
 
 use super::extension::{ExtensionSite, ExtensionSubject, validate_layer, values_literal};
 use super::{CommandTarget, ExtensionValue};
+
+/// One otherwise unknown long spelling during the routed Command's local parse.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct UnknownOption<'a> {
+    /// The routed Command's canonical path, empty at the root.
+    pub path: &'a [String],
+    /// The exact spelling including `--`, without an attached value.
+    pub spelling: &'a str,
+    /// Whether the spelling was followed by `=`, even when the value is empty.
+    pub attached: bool,
+    /// The native text after the first `=`, or the next word if a string option could take it.
+    pub value: Option<&'a OsStr>,
+}
+
+/// A plugin's claim on an otherwise unknown spelling. Core checks the value before remapping.
+#[must_use]
+pub struct OptionClaim {
+    pub(crate) takes_value: bool,
+    pub(crate) replacements: Vec<OsString>,
+}
+
+impl OptionClaim {
+    /// Handle a flag. An attached value is an error and a following word stays untouched.
+    pub fn flag() -> Self {
+        Self {
+            takes_value: false,
+            replacements: Vec::new(),
+        }
+    }
+
+    /// Handle a string option. Core requires one attached or separate value.
+    pub fn string() -> Self {
+        Self {
+            takes_value: true,
+            replacements: Vec::new(),
+        }
+    }
+
+    /// Supply complete option words in place of this occurrence, with values attached.
+    /// Each replacement is read against the Command's table without calling the hook again.
+    pub fn remap(mut self, words: impl IntoIterator<Item = impl Into<OsString>>) -> Self {
+        self.replacements.extend(words.into_iter().map(Into::into));
+        self
+    }
+}
 
 /// A Command as an `on_command_attach` hook receives it: its facts to read, and the seven dynamic
 /// builder calls the reference publishes, `argument`, `option`, `exclusive`, `one_required`,
