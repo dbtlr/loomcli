@@ -527,7 +527,7 @@ ADR-0007, ADR-0008, and ADR-0020 remain accepted except for the specific clauses
 
 [ADR-0233](0233-an-mcp-tool-call-renders-what-its-command-prints-and-a-command-may-name-another-view-for-mcp.md) narrows ADR-0063's **A call is an invocation by name**, which selected the first view that declares `application/json`, adds `view` to its `mcpCommand` and a build fault to its list, and withdraws ADR-0226's **MCP keeps its choice**. Both carry dated entries. ADR-0233 binds when accepted.
 
-[ADR-0234](0234-a-plugin-can-handle-an-unknown-long-option.md) extends ADR-0028 with a hook at local parsing and narrows the unknown-option rule of ADR-0055. Both carry dated entries.
+[ADR-0234](0234-a-plugin-can-handle-an-unknown-long-option.md) narrows the hook composition rule of ADR-0013 and ADR-0028 to first claim for unknown long options, and narrows the unknown-option rule of ADR-0055. All three carry dated entries.
 
 [ADR-0235](0235-middleware-can-read-supplied-options-on-an-unknown-command.md) partly supersedes ADR-0192 on reading options and narrows ADR-0064 on the media type of an unknown command. Both carry dated entries.
 
