@@ -60,7 +60,7 @@ use crate::{MessageText, localization::Localizer};
 use super::chain::{ChainRun, run_chain};
 use super::lower::{NamedCall, lower_invocation};
 use super::parse::parse_invocation;
-use super::prepare::{Prepared, Run, prepare_dispatch};
+use super::prepare::{Prepared, RoutingOptions, Run, prepare_dispatch};
 use super::{InvocationOutcome, InvocationValues, InvokeFailure, InvokeOptions, InvokedBy};
 use crate::plugins::middleware::{FailureSelection, ViewSelection, locked};
 
@@ -189,6 +189,8 @@ impl GraphSource {
 /// What an action's call reuses of its run: the graph and declared values the run built and
 /// validated, the run's host, lane, signal, log destination, and persistent values.
 pub(crate) struct CallScope {
+    /// Shared by the middleware of this invocation alone, never inherited by nested calls.
+    routing: Option<Box<RoutingOptions>>,
     application: Arc<ApplicationDeclaration>,
     graph: Arc<CommandGraph>,
     declared: Arc<DeclaredValues>,
@@ -202,6 +204,29 @@ pub(crate) struct CallScope {
     /// boundary opened them.
     pub(crate) persistent: Mutex<Option<Arc<PersistentValues>>>,
     substitutes: Arc<[AnyProvider]>,
+}
+
+impl CallScope {
+    pub(crate) fn routing_option(
+        &self,
+        state: &Arc<RunState>,
+        plugin: &str,
+        name: &str,
+    ) -> Option<&crate::__private::RawValue> {
+        self.routing.as_ref()?.read(
+            plugin,
+            name,
+            &Run {
+                application: &self.application,
+                graph: &self.graph,
+                host: &self.host,
+                state,
+                declared: &self.declared,
+                invoked_by: InvokedBy::Argv,
+                cancelled: &|| self.signal.is_cancelled(),
+            },
+        )
+    }
 }
 
 /// Runs one argv invocation of `application` and resolves its exit code, which it also hands to
@@ -921,8 +946,8 @@ async fn run_body(
     if signal.is_cancelled() {
         return Ok(ExitCode::SUCCESS);
     }
-    // Steps 9 and 10: routing holds an unknown command before parsing or lowering inputs.
-    let parsed = match &call {
+    // Steps 9 and 10: an unknown command keeps explicitly supplied options only on argv.
+    let mut parsed = match &call {
         None => parse_invocation(&link.grammar, &host.argv),
         Some(call) => lower_invocation(&link.grammar, call),
     };
@@ -942,6 +967,11 @@ async fn run_body(
     )));
     reached.selection = Some(Arc::clone(&selection));
     let calls = Arc::new(CallScope {
+        routing: parsed.as_mut().err().and_then(|held| {
+            held.supplied
+                .take()
+                .map(|inputs| Box::new(RoutingOptions::new(*inputs, &path)))
+        }),
         application: Arc::clone(application),
         graph: Arc::clone(&graph),
         declared: Arc::clone(&declared),

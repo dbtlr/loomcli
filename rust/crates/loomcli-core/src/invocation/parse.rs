@@ -7,7 +7,8 @@
 //! children, against that Command's whole table, whose own options bind once routing ends. The
 //! routed Command then reads its own words against the one table it holds, its own options beside
 //! the global ones. Parsing continues past a fault, so every global option is found wherever it
-//! sits, and only the first fault in word order is held. An unknown Command stops the walk.
+//! sits, and only the first fault in word order is held. An unknown Command stops routing,
+//! preserving the original words for takeover and the supplied options for middleware.
 //! `locate` reads the earlier words of an unfinished invocation through the same walk.
 
 use std::ffi::{OsStr, OsString};
@@ -1162,6 +1163,30 @@ impl<'g> ReadState<'g> {
         }
     }
 
+    /// On an unknown command only declared options can interest middleware. A plain word
+    /// binds no argument, the unknown-option hook stays idle and the original tail is unchanged.
+    fn routing_inputs(mut self, tail: &[OsString]) -> RoutingInputs {
+        self.routed = true;
+        self.bind_pending();
+        let mut index = 0;
+        while let Some(word) = tail.get(index) {
+            if word == "--" {
+                break;
+            }
+            index += 1;
+            if is_option_word(word) {
+                index += self.read_command_word(word, &tail[index..], None);
+            }
+        }
+        if let Some(awaiting) = self.awaiting {
+            self.faulted.push(awaiting.name);
+        }
+        RoutingInputs {
+            options: OptionValues::merged(&self.values.globals, &self.values.locals),
+            faulted: self.faulted,
+        }
+    }
+
     /// One plain word after routing: the routed Command's next positional.
     fn positional(&mut self, word: &OsStr) {
         self.stamp();
@@ -1336,11 +1361,18 @@ pub(crate) fn argument_slot(slots: &[Slot], position: usize) -> Option<(usize, &
     slots.get(position).map(|slot| (position, slot))
 }
 
+/// Options read on either side of an unmatched command word, without consuming its tail.
+pub(crate) struct RoutingInputs {
+    pub(crate) options: OptionValues,
+    pub(crate) faulted: Vec<String>,
+}
+
 /// The held unknown command and the node and path routing reached before it.
 pub(crate) struct RoutingFailure<'g> {
     pub(crate) command: &'g GrammarCommand,
     pub(crate) path: Vec<String>,
     pub(crate) unknown: Arc<UnknownCommand>,
+    pub(crate) supplied: Option<Box<RoutingInputs>>,
 }
 
 impl<'g> RoutingFailure<'g> {
@@ -1353,6 +1385,7 @@ impl<'g> RoutingFailure<'g> {
         Self {
             command,
             path,
+            supplied: None,
             unknown: Arc::new(UnknownCommand {
                 word: word.as_ref().to_owned(),
                 rest: rest.iter().map(|word| word.as_ref().to_owned()).collect(),
@@ -1485,7 +1518,15 @@ pub(crate) fn read_words<'g>(
         supplied: Vec::new(),
         values: ScopeValues::default(),
     };
-    let start = route(grammar, &mut state, words)?;
+    let start = match route(grammar, &mut state, words) {
+        Ok(start) => start,
+        Err(mut held) => {
+            if !partial {
+                held.supplied = Some(Box::new(state.routing_inputs(&held.unknown.rest)));
+            }
+            return Err(held);
+        }
+    };
     let ended = start < words.len()
         || !partial
         || state.command.children.is_empty()

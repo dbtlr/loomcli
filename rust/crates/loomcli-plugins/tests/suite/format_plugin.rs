@@ -861,3 +861,89 @@ async fn a_rejected_format_with_help_after_it_still_prints_the_page() {
         page
     );
 }
+
+#[tokio::test]
+async fn unknown_commands_and_alias_failures_use_one_requested_error_line() {
+    let aliases = Plugin::new("aliases").middleware(Activation::Always, |ctx, next| async move {
+        let word = ctx
+            .unknown_command
+            .as_ref()
+            .and_then(|unknown| unknown.word.to_str());
+        let message = match word {
+            Some("loop") => "Circular alias.",
+            Some("missing") => "Alias needs an argument.",
+            _ => {
+                next.run().await?;
+                return Ok(());
+            }
+        };
+        assert!(ctx.media_type().is_some());
+        Err(loomcli_core::InputError::new(message, vec![]).into())
+    });
+    let app = Application::new("app")
+        .plugins(vec![AnyPlugin::from(format().short('f')), aliases.into()])
+        .command(counting(only_table()));
+    let unknown = r#"Unknown command \"nope\". Use one of: count."#;
+    for (argv, code, message) in [
+        (
+            &["--format", "json", "nope"][..],
+            "unknown-command",
+            unknown,
+        ),
+        (&["nope", "--format", "jsonl"], "unknown-command", unknown),
+        (&["--format=jsonl", "nope"], "unknown-command", unknown),
+        (&["nope", "--format=json"], "unknown-command", unknown),
+        (&["nope", "-fjson"], "unknown-command", unknown),
+        (
+            &["loop", "--format=jsonl"],
+            "invalid-input",
+            "Circular alias.",
+        ),
+        (
+            &["--format", "json", "missing"],
+            "invalid-input",
+            "Alias needs an argument.",
+        ),
+    ] {
+        let line = format!(
+            "{{\"error\":{{\"code\":\"{code}\",\"exitCode\":2,\"message\":\"{message}\",\"hints\":[]}}}}\n"
+        );
+        assert_eq!(run(&app, argv).await, ran(2, "", &line), "{argv:?}");
+    }
+    for argv in [
+        &["nope", "--format=yaml"][..],
+        &["nope", "--format"],
+        &["--format", "yaml", "nope"],
+        &["nope", "--", "--format=json"],
+        &["--format=json", "nope", "--format"],
+    ] {
+        assert_eq!(
+            run(&app, argv).await,
+            ran(2, "", "app: Unknown command \"nope\". Use one of: count.\n"),
+            "{argv:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_alias_under_a_result_parent_can_read_the_media_type_and_take_over() {
+    let aliases = Plugin::new("aliases").middleware(Activation::Always, |ctx, _next| async move {
+        assert_eq!(ctx.media_type().as_deref(), Some("application/json"));
+        assert_eq!(ctx.unknown_command.as_ref().unwrap().rest, ["--foreign"]);
+        ctx.set_exit_code(loomcli_core::ExitCode::new(3));
+        Ok(())
+    });
+    let notes = Command::new("notes")
+        .result(only_table())
+        .command(counting(only_table()))
+        .action(|ctx: Context<NoInputs, ValueResult<Value>>| async move {
+            ctx.out.results(json!({"label":"notes","value":1})).await
+        });
+    let app = Application::new("app")
+        .plugins(vec![AnyPlugin::from(format()), aliases.into()])
+        .command(notes);
+    assert_eq!(
+        run(&app, &["--format=json", "notes", "alias", "--foreign"]).await,
+        ran(3, "", "")
+    );
+}

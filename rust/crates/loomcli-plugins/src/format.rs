@@ -170,9 +170,16 @@ mod plugin {
     /// `own_options` holds it whenever it validated, a held fault on another input included, so the
     /// selection stands for the failure too.
     async fn select_view(context: MiddlewareContext<NoOptions>, next: Next) -> Outcome {
-        if context.own_options.validated("format")
-            && let Some(name) = context.own_options.option::<Option<String>>("format")?
+        let selected = if context.unknown_command.is_some()
+            && (!context.command.has_action || context.command.result.is_some())
         {
+            context.routing_option::<Option<String>>("format")?
+        } else if context.own_options.validated("format") {
+            context.own_options.option::<Option<String>>("format")?
+        } else {
+            None
+        };
+        if let Some(name) = selected {
             if context.view().is_some() {
                 context.select_view(&name);
             } else if let Some(media_type) = match name.as_str() {

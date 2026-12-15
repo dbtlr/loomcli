@@ -85,6 +85,14 @@ async fn main() {
 
 The middleware can also read the routed Command (`context.command`), the graph, the request's arguments and local options by name (`context.request`), the spelling the operator typed for each of its options (`context.spellings`), and the host. `context.select_view(name)` chooses the result view, which is how the formatter's `--format` works.
 
+### Options on an unknown command
+
+Install the formatter before an alias middleware that can fail. The formatter reads its own `--format` and sets `context.media_type()`. Return the alias failure through the ordinary failure path. The formatter writes one error line for JSON or JSONL.
+
+An always-active middleware can read any explicitly supplied global option, plus local options its own plugin attached to the last Command reached. For a string global such as `--scope`, use `context.routing_option::<Option<String>>("scope")?`. Read a repeated string as `Vec<String>`. The first read validates the option and caches the outcome for this invocation. Omitted, faulted and rejected options read as absent. Reading no option runs no invocation validator.
+
+The parser recognizes declared spellings before and after the unknown word up to the first bare `--`. The original words in `context.unknown_command` stay intact for forwarding. An invocation by name stops before lowering, so this operation returns no value there.
+
 ## Commands
 
 `commands(list)` attaches ordinary Commands to the root of the application that installs the plugin, ahead of the application's own. They are declared like any other Command. Doctor is the whole case: one Command that renders a few checks through the pack views.

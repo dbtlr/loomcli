@@ -1,0 +1,1 @@
+- Read supplied globals and a plugin’s own attached options with [`MiddlewareContext::routing_option`](docs/guide/writing-a-plugin.md#options-on-an-unknown-command). The formatter now honors `--format json` and `--format jsonl` on either side of an unknown command and writes one error line to stderr.

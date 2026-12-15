@@ -1557,7 +1557,7 @@ earlier words, before validation, input sources, or defaults.
 
 The chain is `invocation::chain`. A plugin's middleware joins it when its activation is `Always`, or when any option it lists is supplied after the input-source stage (a token in any spelling, a variable, or a configuration fill; a declared default never activates, nor does a configuration fill validation dropped). Entries run in installation order; the boundary past the last one raises the held fault, else resolves the view selection (`view-selection`: a name the result does not hold, or any name on a Command with no result, naming the plugin that selected it), builds the routed Command's providers, and dispatches the action. An entry reports `TakenOver` when its middleware returned without continuing, `Cancelled` in its place on a cancelled run, and, when its middleware handled the failure of `next` and returned, `Dispatched` if the action ran and `TakenOver` otherwise. Under a held fault other than an unknown command, core runs one more validation pass, for `own_options` alone, over the plugins' options whose tokens parsed, none of whose occurrences faulted, and that no earlier pass reached, including a hook's option on a group. The held fault stays the one raised. The run's view selection is `plugins::middleware::ViewSelection`, which the failure path reads for its view and media type.
 
-**Run media type.** `MiddlewareContext::media_type() -> Option<String>` follows the selected result view's declared media type, including when a middleware changes the selected name. On a Command with no result it reads the most recent `set_media_type(&str)` assignment, or `None`. Core treats the string as opaque. A takeover can read it to choose its encoding, and the failure path reads the failure's selection, which skips the piped view, to choose an encoder. The dispatch boundary rejects an assignment on a Command that declares a result as `view-selection`. A held fault takes precedence, followed by an invalid view assignment, then an invalid media type assignment. A takeover can return before the boundary. An assignment after the boundary has no effect.
+**Run media type.** `MiddlewareContext::media_type() -> Option<String>` follows the selected result view's declared media type, including when a middleware changes the selected name. On an unknown command or a Command with no result it reads the most recent `set_media_type(&str)` assignment, or `None`. Core treats the string as opaque. A takeover can read it to choose its encoding, and the failure path reads the failure's selection, which skips the piped view, to choose an encoder. The dispatch boundary rejects an assignment on a Command that declares a result as `view-selection`. A held fault takes precedence, followed by an invalid view assignment, then an invalid media type assignment. A takeover can return before the boundary. An assignment after the boundary has no effect.
 
 **Transform selection.** `MiddlewareContext::set_transform(ResultTransform)` assigns the run's transform. `transform() -> Option<ResultTransform>` returns a clone of the assigned handle, or `None`. The last assignment before the dispatch boundary wins, and an assignment after the boundary has no effect. `MiddlewareContext::invoked_by` is `InvokedBy::Argv` or `InvokedBy::Name`, so a middleware can name inputs as the operator supplied them.
 
@@ -1675,8 +1675,10 @@ The field is `None` for a run that holds no unknown command.
 Routing keeps the last Command it reached and holds the `UnknownCommandError` with its
 display token, candidates, path, and exit code 2. The diagnostic escapes non-Unicode bytes with `inputs::display_word`, while middleware receives the original words. An argv word fills an available argument
 or routes to an exact child name or alias according to the ordinary parser rules. When routing
-holds an unknown command, it skips parsing or lowering the remaining inputs, the input-source
-stage, interaction, and input validation, including validation of a plugin's own options.
+holds an unknown command, it skips the input-source stage, interaction and the ordinary
+validation pass. On argv, core keeps the options supplied before that word and reads declared
+options after it against the last Command reached, up to the first bare `--`. It never
+calls the unknown-option hook on those words. A named invocation stops before lowering.
 Declared defaults and implied values still validate before routing. Verbosity settles at 0
 on both entry points. `locate` returns `WordPosition::None` if an earlier word is an unknown
 command.
@@ -1690,6 +1692,16 @@ A middleware can assign a media type for the failure report. The dispatch bounda
 the held error before checking view assignments or starting providers. Keeping the word on
 the middleware context preserves `Request` as the snapshot of an invocation that passed
 validation. [ADR-0192](../../../docs/decisions/0192-core-holds-an-unknown-command-for-the-chain-and-a-plugin-runs-an-external-command-from-path.md)
+
+`MiddlewareContext::routing_option::<T>(name)` reads an explicitly supplied global option
+or a local option the reading plugin attached to the last Command reached. It uses the
+declared name and the same types as `option`. The first read validates just that option
+with interaction off. All readers in this invocation share the result, including rejection.
+A missing, inaccessible, faulted or rejected option reads as absent, as does every read
+outside an unknown command on argv. Read one value as `Option<T>` and repeated values
+as `Vec<T>`. No read activates middleware or changes the original words, the held failure
+or the outcome of a takeover.
+[ADR-0235](../../../docs/decisions/0235-middleware-can-read-supplied-options-on-an-unknown-command.md)
 
 ### Takeover exit codes
 
