@@ -81,9 +81,9 @@ impl McpAnnotations {
     }
 }
 
-/// The MCP plugin's facts on a Command that opts in as a tool: its effect hints, and its
+/// The MCP plugin's facts on a Command that opts in as a tool: its effect hints, its
 /// description for an agent in place of the Command's, prose whose every line holds a character
-/// other than whitespace.
+/// other than whitespace, and the view its calls render in place of the Command's piped view.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct McpCommandFacts {
@@ -93,6 +93,10 @@ pub struct McpCommandFacts {
     /// The tool's description, in place of the Command's core description.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// The view every call of the tool renders, in place of the Command's piped view. It names a
+    /// view the Command's result declares, and changes the tool alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<String>,
 }
 
 impl McpCommandFacts {
@@ -108,6 +112,7 @@ impl McpCommandFacts {
         Self {
             annotations: Some(annotations),
             description: None,
+            view: None,
         }
     }
 
@@ -116,6 +121,18 @@ impl McpCommandFacts {
     pub fn description(self, description: impl Into<String>) -> Self {
         Self {
             description: Some(description.into()),
+            ..self
+        }
+    }
+
+    /// The same facts with the view every call of the tool renders, in place of the Command's
+    /// piped view, such as `"json"` for structured content. The name must be a view the Command's
+    /// result declares, or the build fails under `@loomcli/plugins/mcp/tool-view-not-declared`. It
+    /// changes the tool alone: help, the manifest, and a command-line run render as before.
+    #[must_use]
+    pub fn view(self, view: impl Into<String>) -> Self {
+        Self {
+            view: Some(view.into()),
             ..self
         }
     }

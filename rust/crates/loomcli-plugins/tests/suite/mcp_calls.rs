@@ -79,7 +79,7 @@ fn calls(observed: &Observed) -> App {
         });
     let members = Command::new("members")
         .description("List the members.")
-        .extend([opted()])
+        .extend([MCP_COMMAND.value(McpCommandFacts::new().view("wire"))])
         .rows(
             RowViews::new()
                 .view(
@@ -218,58 +218,59 @@ fn app() -> App {
     calls(&Observed::default())
 }
 
-/// Two tools that name a piped view. `chosen` has a view under `application/json`, which the call
-/// still gets, and `unjsoned` has none, so its call renders the piped view.
+/// Tools that differ in the view their calls render. `texted` pipes text beside a JSON view,
+/// `jsoned` pipes JSON, `forced` names its JSON view for the tool beside a text piped view,
+/// `tabled` names a text view for the tool beside a JSON piped view, and `bare` declares no result.
 fn piped_tools() -> App {
     let text = || View::new(|value: &Value, _: &ViewContext| format!("{}\n", value["key"]));
-    let chosen = Command::new("chosen")
-        .description("Pipe text.")
-        .extend([opted()])
-        .result(
-            ResultViews::new()
-                .view("text", text())
-                .view(
-                    "wire",
-                    View::new(|value: &Value, _: &ViewContext| {
-                        format!("{}\n", serde_json::to_string_pretty(value).unwrap())
-                    })
-                    .media_type("application/json"),
-                )
-                .piped_view("text"),
-        )
-        .action(|ctx: Context<NoInputs, ValueResult<Value>>| async move {
-            ctx.out.results(json!({ "key": "a" })).await
-        });
-    let unjsoned = Command::new("unjsoned")
-        .description("Pipe lines.")
-        .extend([opted()])
-        .result(
-            ResultViews::new()
-                .view("text", text())
-                .view(
-                    "lines",
-                    View::new(|value: &Value, _: &ViewContext| format!("{value}\n"))
-                        .media_type("application/jsonl"),
-                )
-                .piped_view("lines"),
-        )
-        .action(|ctx: Context<NoInputs, ValueResult<Value>>| async move {
-            ctx.out.results(json!({ "key": "a" })).await
-        });
+    let wire = || {
+        View::new(|value: &Value, _: &ViewContext| {
+            format!("{}\n", serde_json::to_string_pretty(value).unwrap())
+        })
+        .media_type("application/json")
+    };
+    let views = |piped: &str| {
+        ResultViews::new()
+            .view("text", text())
+            .view("wire", wire())
+            .piped_view(piped)
+    };
+    let tool = |name: &'static str, facts: McpCommandFacts, piped: &str| {
+        Command::new(name)
+            .description("Print a key.")
+            .extend([MCP_COMMAND.value(facts)])
+            .result(views(piped))
+            .action(|ctx: Context<NoInputs, ValueResult<Value>>| async move {
+                ctx.out.results(json!({ "key": "a" })).await
+            })
+    };
     Application::new("piped")
         .plugins([mcp()])
         .version("2.0.0")
-        .command(chosen)
-        .command(unjsoned)
+        .command(tool("texted", McpCommandFacts::new(), "text"))
+        .command(tool("jsoned", McpCommandFacts::new(), "wire"))
+        .command(tool("forced", McpCommandFacts::new().view("wire"), "text"))
+        .command(tool("tabled", McpCommandFacts::new().view("text"), "wire"))
         .action(|_: Context| async { Ok(()) })
 }
 
+const KEY_TEXT: &str = "\"a\"\n";
+const KEY_JSON: &str = "{\n  \"key\": \"a\"\n}\n";
+
 #[tokio::test]
-async fn a_command_that_names_a_piped_view_still_gets_its_application_json_view() {
+async fn a_command_whose_piped_view_is_text_answers_text_alone_beside_a_json_view() {
     assert_eq!(
-        result_of(&piped_tools(), "chosen", None).await,
+        result_of(&piped_tools(), "texted", None).await,
+        json!({ "content": [{ "type": "text", "text": KEY_TEXT }], "isError": false })
+    );
+}
+
+#[tokio::test]
+async fn a_command_whose_piped_view_is_json_answers_structured_content() {
+    assert_eq!(
+        result_of(&piped_tools(), "jsoned", None).await,
         json!({
-            "content": [{ "type": "text", "text": "{\n  \"key\": \"a\"\n}\n" }],
+            "content": [{ "type": "text", "text": KEY_JSON }],
             "isError": false,
             "structuredContent": { "key": "a" },
         })
@@ -277,11 +278,88 @@ async fn a_command_that_names_a_piped_view_still_gets_its_application_json_view(
 }
 
 #[tokio::test]
-async fn a_command_with_no_application_json_view_renders_its_piped_view() {
+async fn a_view_the_facts_name_answers_structured_content_beside_a_text_piped_view() {
     assert_eq!(
-        result_of(&piped_tools(), "unjsoned", None).await,
-        json!({ "content": [{ "type": "text", "text": "{\"key\":\"a\"}\n" }], "isError": false })
+        result_of(&piped_tools(), "forced", None).await,
+        json!({
+            "content": [{ "type": "text", "text": KEY_JSON }],
+            "isError": false,
+            "structuredContent": { "key": "a" },
+        })
     );
+}
+
+#[tokio::test]
+async fn a_text_view_the_facts_name_answers_text_alone_beside_a_json_piped_view() {
+    assert_eq!(
+        result_of(&piped_tools(), "tabled", None).await,
+        json!({ "content": [{ "type": "text", "text": KEY_TEXT }], "isError": false })
+    );
+}
+
+/// An application whose Command `get` opts in with this view and declares a result with the views
+/// `records` and `json`, or no result at all.
+fn faulted(view: &str, with_result: bool) -> App {
+    let facts = MCP_COMMAND.value(McpCommandFacts::new().view(view));
+    let get = Command::new("get").description("Get.").extend([facts]);
+    let application = Application::new("faulted").plugins([mcp()]);
+    let application = if with_result {
+        application.command(
+            get.result(
+                ResultViews::new()
+                    .view(
+                        "records",
+                        View::new(|_: &Value, _: &ViewContext| String::new()),
+                    )
+                    .view(
+                        "json",
+                        View::new(|_: &Value, _: &ViewContext| String::new())
+                            .media_type("application/json"),
+                    ),
+            )
+            .action(|_: Context<NoInputs, ValueResult<Value>>| async { Ok(()) }),
+        )
+    } else {
+        application.command(get.action(|_: Context| async { Ok(()) }))
+    };
+    application.action(|_: Context| async { Ok(()) })
+}
+
+const VIEW_RULE: &str = "@loomcli/plugins/mcp/tool-view-not-declared";
+
+#[test]
+fn a_view_the_result_lacks_fails_the_build_and_lists_the_views_it_declares() {
+    let fault = faulted("table", true).inspect().expect_err("a build fault");
+    assert_eq!(fault.rule().map(|rule| rule.identity()), Some(VIEW_RULE));
+    assert_eq!(
+        fault.sentence(),
+        "Command \"get\" names view \"table\" for its MCP tool, which its result does not declare."
+    );
+    assert_eq!(
+        fault.correction(),
+        ["Name a view from records, json, or remove .view(..) from McpCommandFacts."]
+    );
+}
+
+#[test]
+fn a_view_on_a_command_with_no_result_fails_the_build() {
+    let fault = faulted("records", false)
+        .inspect()
+        .expect_err("a build fault");
+    assert_eq!(fault.rule().map(|rule| rule.identity()), Some(VIEW_RULE));
+    assert_eq!(
+        fault.sentence(),
+        "Command \"get\" names view \"records\" for its MCP tool and declares no result."
+    );
+    assert_eq!(
+        fault.correction(),
+        ["Remove .view(..) from McpCommandFacts, or declare a result with that view."]
+    );
+}
+
+#[test]
+fn a_view_the_result_declares_builds() {
+    assert!(faulted("json", true).inspect().is_ok());
 }
 
 /// The calls application's listing reads `listing` and `read` from the listing scenario; this one
@@ -331,7 +409,7 @@ async fn runs_the_command_by_name_with_arguments_and_options_split_and_answers_i
 }
 
 #[tokio::test]
-async fn answers_the_first_application_json_view_as_text_and_as_structured_content() {
+async fn answers_the_view_the_facts_name_as_text_and_as_structured_content() {
     assert_eq!(
         result_of(&app(), "members", None).await,
         json!({

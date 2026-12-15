@@ -22,10 +22,12 @@ type Property =
   | { readonly kind: 'argument'; readonly node: ArgumentNode }
   | { readonly kind: 'option'; readonly node: OptionNode; readonly global: boolean };
 
-/** One Command that serves a tool, under the tool's name. */
+/** One Command that serves a tool, under the tool's name and the view its mcpCommand value names. */
 interface ToolEntry {
   readonly name: string;
   readonly command: CommandNode;
+  /** The view every call renders in place of the Command's piped view, when the value names one. */
+  readonly view: string | undefined;
 }
 
 /** The effect hints the protocol reads, in its own words. */
@@ -61,9 +63,12 @@ function toolName(graph: CommandGraph, command: CommandNode): string {
 
 /** Every Command that carries an `mcpCommand` value, in graph order, under its tool name. */
 function toolEntries(graph: CommandGraph): readonly ToolEntry[] {
-  return walk(graph.root)
-    .filter((command) => readExtension(command, mcpCommand) !== undefined)
-    .map((command) => ({ command, name: toolName(graph, command) }));
+  return walk(graph.root).flatMap((command) => {
+    const facts = readExtension(command, mcpCommand);
+    return facts === undefined
+      ? []
+      : [{ command, name: toolName(graph, command), view: facts.view }];
+  });
 }
 
 /**

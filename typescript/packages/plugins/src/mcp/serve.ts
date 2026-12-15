@@ -10,7 +10,6 @@ import { resolveTimeZone } from '@loomcli/core';
 import type {
   ActionContext,
   CommandGraph,
-  CommandNode,
   InvocationOutcome,
   InvocationValues,
   InvokeOptions,
@@ -44,7 +43,7 @@ interface FailedCall {
   readonly failure: JsonValue;
 }
 
-/** The media type whose view a call selects and whose output it sends as structured content. */
+/** The media type whose view's output a call sends as structured content. */
 const jsonMediaType = 'application/json';
 
 /**
@@ -59,10 +58,13 @@ function identityOf(graph: CommandGraph): ServerIdentity {
   };
 }
 
-/** The first view, in record order, that declares `application/json`, if the Command has one. */
-function jsonView(command: CommandNode): string | undefined {
+/**
+ * Whether a call's view declares `application/json`: the view the tool names, else the result's
+ * piped view. A Command with no result has no view.
+ */
+function callsJson({ command, view }: ToolEntry): boolean {
   const { result } = command;
-  return result?.views.find((name) => result.mediaTypes[name] === jsonMediaType);
+  return result !== null && result.mediaTypes[view ?? result.piped] === jsonMediaType;
 }
 
 /** One text item, its type first as the protocol writes it. */
@@ -88,10 +90,7 @@ function parsedJson(output: string): { readonly structuredContent: JsonValue } |
 }
 
 /** The result a settled call answers. A cancelled call answers nothing, so its result is dropped. */
-function callResult(
-  outcome: InvocationOutcome<FailedCall>,
-  view: string | undefined,
-): CallToolResult {
+function callResult(outcome: InvocationOutcome<FailedCall>, structured: boolean): CallToolResult {
   if (outcome.status === 'failed') {
     return {
       content: contentOf(outcome.messages, outcome.output),
@@ -105,7 +104,7 @@ function callResult(
   return {
     content: contentOf(outcome.output, outcome.messages),
     isError: false,
-    ...(view === undefined ? {} : parsedJson(outcome.output)),
+    ...(structured ? parsedJson(outcome.output) : {}),
   };
 }
 
@@ -194,13 +193,12 @@ interface CallRun {
 
 /**
  * How a tool call's run is invoked: without the names the tool leaves out, with each failure kept
- * as its form, under the call's signal, time zone, and JSON view, and relaying progress when the
- * call carries a progress token.
+ * as its form, under the call's signal and time zone and the view its tool names, if any, and
+ * relaying progress when the call carries a progress token.
  */
 function invokeOptions(
   context: ServeContext,
   { call, entry, timeZone }: CallRun,
-  view: string | undefined,
 ): InvokeOptions<FailedCall> {
   const exclude = excludedNames(context.graph, entry.command);
   const [firstExcluded] = exclude;
@@ -209,20 +207,19 @@ function invokeOptions(
     failure: (_failure, { exitCode, form }): FailedCall => ({ exitCode, failure: { ...form } }),
     signal: call.signal,
     ...(timeZone === undefined ? {} : { timeZone }),
-    ...(view === undefined ? {} : { view }),
+    ...(entry.view === undefined ? {} : { view: entry.view }),
     ...(call.progress === undefined ? {} : { onProgress: progressRelay(call.progress) }),
   };
 }
 
 /** Runs one admitted tool call through `invoke`, as the Command's own run, and answers its result. */
 async function runCall(context: ServeContext, run: CallRun): Promise<CallToolResult> {
-  const view = jsonView(run.entry.command);
   const outcome = await context.invoke(
     run.entry.command.path,
     run.values,
-    invokeOptions(context, run, view),
+    invokeOptions(context, run),
   );
-  return callResult(outcome, view);
+  return callResult(outcome, callsJson(run.entry));
 }
 
 /**

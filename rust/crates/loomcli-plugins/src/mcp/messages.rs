@@ -294,6 +294,24 @@ mod sentences {
         format!("{command} carries mcpCommand and needs a terminal, which no tool call has.")
     }
 
+    /// The build fault for a tool view the Command's result does not declare. A Command with no
+    /// result declares none.
+    pub(super) fn tool_view_not_declared(path: &[String], view: &str, has_result: bool) -> String {
+        let command = if path.is_empty() {
+            "The root Command".to_owned()
+        } else {
+            format!("Command \"{}\"", shown_command(path))
+        };
+        let view = shown(view);
+        if has_result {
+            format!(
+                "{command} names view \"{view}\" for its MCP tool, which its result does not declare."
+            )
+        } else {
+            format!("{command} names view \"{view}\" for its MCP tool and declares no result.")
+        }
+    }
+
     pub(super) const HTTP_ADDRESS_ISSUE: &str =
         "Supply a port, such as 8080, or host:port, such as 127.0.0.1:8080 or [::1]:8080.";
 

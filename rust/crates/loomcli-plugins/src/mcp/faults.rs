@@ -6,8 +6,10 @@ use std::sync::Arc;
 
 use loomcli_core::{
     CommandGraph, CommandNode, DeclarationError, DiagnosticParts, DiagnosticRule, Error,
-    OptionGroupKind, OptionNode, diagnostic_rule,
+    OptionGroupKind, OptionNode, diagnostic_rule, read_extension,
 };
+
+use super::extension::MCP_COMMAND;
 
 use super::tools::{
     Property, excluded, group_members, properties_of, required_in_call, tool_entries,
@@ -32,6 +34,13 @@ const TOOL_NEEDS_TERMINAL: DiagnosticRule = diagnostic_rule(
     "@loomcli/plugins/mcp/tool-needs-terminal",
     "MCP tool needs a terminal",
     "An MCP tool call is an invocation by name, which has no terminal, so a Command that declares it needs a terminal fails every call a client makes.",
+);
+
+/// An `MCP_COMMAND` view the Command's result does not declare.
+const TOOL_VIEW_NOT_DECLARED: DiagnosticRule = diagnostic_rule(
+    "@loomcli/plugins/mcp/tool-view-not-declared",
+    "MCP tool view not declared",
+    "An MCP tool call renders the view the mcpCommand value names, so a name the Command's result does not declare, or a view on a Command that declares no result, leaves every call without a view to render.",
 );
 
 /// An argument and an option one MCP tool would list under one name.
@@ -87,6 +96,40 @@ fn shared_name(properties: &[Property]) -> Option<(&str, &Property)> {
             .find(|each| matches!(each, Property::Option { .. }) && each.name() == node.name)
             .map(|option| (node.name.as_str(), option))
     })
+}
+
+/// The fault, if any, of the view an opted-in Command names for its tool.
+fn view_fault(command: &CommandNode) -> Result<Option<DeclarationError>, Error> {
+    let Some(view) = read_extension(command, &MCP_COMMAND)?.and_then(|facts| facts.view) else {
+        return Ok(None);
+    };
+    let Some(result) = &command.result else {
+        return Ok(Some(fault(
+            TOOL_VIEW_NOT_DECLARED,
+            super::messages::tool_view_not_declared(&command.path, &view, false)
+                .text()
+                .to_owned(),
+            "Remove .view(..) from McpCommandFacts, or declare a result with that view.",
+        )));
+    };
+    if result.views.contains(&view) {
+        return Ok(None);
+    }
+    let correction = if result.views.is_empty() {
+        "Remove .view(..) from McpCommandFacts, or declare a result with that view.".to_owned()
+    } else {
+        format!(
+            "Name a view from {}, or remove .view(..) from McpCommandFacts.",
+            result.views.join(", ")
+        )
+    };
+    Ok(Some(fault(
+        TOOL_VIEW_NOT_DECLARED,
+        super::messages::tool_view_not_declared(&command.path, &view, true)
+            .text()
+            .to_owned(),
+        &correction,
+    )))
 }
 
 /// The fault, if any, of one opted-in Command's inputs.
@@ -298,6 +341,9 @@ fn entry_fault(
                 .to_owned(),
             "Remove mcpCommand, or remove needs_terminal() from the Command.",
         )));
+    }
+    if let Some(found) = view_fault(command)? {
+        return Ok(Some(found));
     }
     if let Some(found) = name_fault(earlier, command, name) {
         return Ok(Some(found));

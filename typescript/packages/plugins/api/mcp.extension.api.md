@@ -30,6 +30,7 @@ export const mcpCommand: Extension<'command', StandardSchemaV1<McpCommandFacts, 
 export interface McpCommandFacts {
     readonly annotations?: McpAnnotations | undefined;
     readonly description?: string | undefined;
+    readonly view?: string | undefined;
 }
 
 // @public
