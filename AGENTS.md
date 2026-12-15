@@ -9,7 +9,7 @@ description: Where each language lives, the project principles, and the rules ev
 Each language is a root of its own, with its own conventions. Before you change files under a root, read its `AGENTS.md`:
 
 - `typescript/`: the TypeScript workspace, the reference implementation, in [typescript/AGENTS.md](typescript/AGENTS.md).
-- `rust/`: the Rust port, unpublished, in [rust/AGENTS.md](rust/AGENTS.md).
+- `rust/`: the Rust port, published to crates.io under `rust/v<version>` tags, in [rust/AGENTS.md](rust/AGENTS.md).
 
 The shared documentation (`docs/`), the conformance cases both languages check (`conformance/`), the GitHub workflows (`.github/`), and the agent skills stay at the repository root, and bind every language.
 
