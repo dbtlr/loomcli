@@ -29,7 +29,7 @@ Each job holds one permission, and the two writing jobs run under the `release` 
 | `binaries` | The plan asks to record a version above 0.20.0 | `contents: read`  | None        |
 | `record`  | The plan asks to record  | `contents: write` | `release`   |
 
-`plan` checks out `main` with full history, installs the release tool, and runs `loom release plan` from `typescript/`. Until the pin is restored, it builds and packs the release tool from the checkout instead, as [Until the next release](#until-the-next-release) describes. It reports `version`, `publish`, `record`, `provenanceCommit`, `binaries`, and `libraries` as job outputs. `binaries` is whether the plan asks to record a version above 0.20.0, the condition the `binaries` job runs on. `libraries` is a compact JSON array of the participating directories. No job uploads the plan, because the `record` job derives it again from the same checkout.
+`plan` checks out `main` with full history, installs the release tool, and runs `loom release plan` from `typescript/`. It reports `version`, `publish`, `record`, `provenanceCommit`, `binaries`, and `libraries` as job outputs. `binaries` is whether the plan asks to record a version above 0.20.0, the condition the `binaries` job runs on. `libraries` is a compact JSON array of the participating directories. No job uploads the plan, because the `record` job derives it again from the same checkout.
 
 `build` checks out the commit the run attests, installs with a frozen lockfile, builds, and runs `pnpm check:packed`. It then packs each directory in `libraries` with `pnpm --dir <directory> pack`, so a private or non-participating package is never packed. It uploads the tarballs as the `release-tarballs` artifact.
 
@@ -48,15 +48,6 @@ The packed consumer runs in CI under Node and Bun, each selected by `LOOM_TEST_R
 ## Release tool
 
 The `plan` and `record` jobs run the published `@loomcli/loom` that `.github/release-tool` pins. [ADR-0075](../../typescript/docs/decisions/0075-the-release-workflow-runs-a-pinned-published-loom-cli.md) records the design.
-
-### Until the next release
-
-The published 0.20.0 cannot plan from a workspace below the git root, and the workspace now sits in `typescript/`. Until a release publishes the release commands that can, the jobs run the CLI built from the checkout, as ADR-0075's consequences provide:
-
-- `plan`, which holds only `contents: read`, installs the workspace with a frozen lockfile, runs `pnpm build`, packs `typescript/packages/loom` with `pnpm --dir packages/loom pack`, and uploads the tarball as the `release-tool` artifact. It unpacks the tarball into `$RUNNER_TEMP/release-tool` and runs `node $RUNNER_TEMP/release-tool/package/dist/main.js`.
-- `record` downloads that artifact and unpacks it the same way. `@loomcli/loom` has no dependencies, so nothing is installed, and the job that holds `contents: write` still builds nothing from the checkout.
-
-`.github/release-tool` stays in the repository, unchanged. After the next release is published, a pull request moves the pin to it, as the next section describes, and returns both jobs to the pinned tool.
 
 An explicit `release cut --target VERSION` is recorded in the synchronized manifests and changelog before merge. The PR guard builds the checkout's tool to validate that target. The pinned `plan` and `record` commands read the committed version, so target selection requires no new workflow option or release-tool bootstrap.
 
