@@ -65,7 +65,14 @@ export async function packageNotes(
     version.prerelease.length === 0
       ? stableNotes(checkout.root, version, files)
       : await prereleaseNotes(checkout, version, files, language);
-  if (!(await isRepository(checkout))) {
+  // A stable version's notes need no git, so a git that cannot start leaves the links as written.
+  const inRepository = await isRepository(checkout).catch((error: unknown) => {
+    if (checkout.signal.aborted) {
+      throw error;
+    }
+    return false;
+  });
+  if (!inRepository) {
     return notes;
   }
   const { prefix } = await readPlacement(checkout);

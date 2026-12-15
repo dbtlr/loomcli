@@ -1745,6 +1745,26 @@ test('notes at the repository root, and outside any repository, keep every link 
   });
 });
 
+test('notes for a stable version print with links as written when git cannot start', async () => {
+  const root = directory({
+    'CHANGELOG.md': linkedSection,
+    'package.json': `${JSON.stringify({ name: 'notes', version: '1.5.0' })}\n`,
+  });
+  const result = await runLoom(['changelog', 'notes', '1.5.0'], {
+    cwd: root,
+    programs: {
+      git: () => {
+        throw Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' });
+      },
+    },
+  });
+  expect(result).toEqual({
+    status: 0,
+    stderr: '',
+    stdout: linkedSection.slice(linkedSection.indexOf('- Add')),
+  });
+});
+
 test.each(['1.6.0', '1.4.1', '2.0.0-rc.1'])(
   'notes fails for the version %s, which has no changelog section',
   async (version) => {
