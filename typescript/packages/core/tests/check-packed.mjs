@@ -263,9 +263,18 @@ async function checkRustAuthoringSkill(temporary, command, label) {
     written.every((text) => !/\]\((?:\.\.\/)+(?:docs|rust)\//u.test(text)),
     `${label}: a link still reaches into the repository by a relative path`,
   );
+  /*
+   * A link at the TypeScript release's tag, typescript/v<version>, or at the bare v<version> that
+   * 0.20.0 and every release before it used, in a blob, tree, or raw URL. The Rust release at the
+   * same version, rust/v<version>, is the tag the skill names, so it does not match.
+   */
+  const typescriptRelease = new RegExp(
+    `${String.raw`(?:/blob/|/tree/|raw\.githubusercontent\.com/dbtlr/loomcli/)(?:typescript/)?v`}${version.replaceAll('.', String.raw`\.`)}/`,
+    'u',
+  );
   assert.ok(
-    written.every((text) => !text.includes(`/v${version}/`)),
-    `${label}: a link names the running loom's version ${version}`,
+    written.every((text) => !typescriptRelease.test(text)),
+    `${label}: a link names the running loom's release ${version}`,
   );
   assert.equal(
     await readlink(join(directory, '.claude/skills/loom-rust')),
