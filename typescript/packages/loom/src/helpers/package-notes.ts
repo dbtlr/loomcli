@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 
 import {
   noPendingFragments,
@@ -10,8 +10,9 @@ import { landedFragments, renderGroups } from './changelog.js';
 import type { ChangelogFiles } from './changelog.js';
 import type { PackageLanguage } from './loom-config.js';
 import { releaseBody } from './markdown.js';
+import { rootRelativeNotes } from './notes-links.js';
 import { currentVersion, requireHistory } from './package-changelog.js';
-import { readWorkingFile } from './repository.js';
+import { isRepository, readPlacement, readWorkingFile } from './repository.js';
 import type { Checkout } from './repository.js';
 import type { SemVer } from './version.js';
 
@@ -51,6 +52,8 @@ async function prereleaseNotes(
  * One version's notes for a release page. A stable version prints the body of its changelog
  * section and fails when the version has not been cut. A prerelease prints the pending fragments
  * and must be the package's current version, read from the manifest of the package's language.
+ * In a git repository, each relative link resolves from the repository root, as a Release body's
+ * does, so notes from a changelog below the root keep their targets.
  */
 export async function packageNotes(
   checkout: Checkout,
@@ -58,7 +61,20 @@ export async function packageNotes(
   files: ChangelogFiles,
   language: PackageLanguage,
 ) {
-  return version.prerelease.length === 0
-    ? stableNotes(checkout.root, version, files)
-    : await prereleaseNotes(checkout, version, files, language);
+  const notes =
+    version.prerelease.length === 0
+      ? stableNotes(checkout.root, version, files)
+      : await prereleaseNotes(checkout, version, files, language);
+  // A stable version's notes need no git, so a git that cannot start leaves the links as written.
+  const inRepository = await isRepository(checkout).catch((error: unknown) => {
+    if (checkout.signal.aborted) {
+      throw error;
+    }
+    return false;
+  });
+  if (!inRepository) {
+    return notes;
+  }
+  const { prefix } = await readPlacement(checkout);
+  return rootRelativeNotes(notes, posix.join(prefix, posix.dirname(files.changelog)));
 }
