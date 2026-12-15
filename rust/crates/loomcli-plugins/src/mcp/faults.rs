@@ -10,6 +10,7 @@ use loomcli_core::{
 };
 
 use super::extension::MCP_COMMAND;
+use crate::wording::shown;
 
 use super::tools::{
     Property, excluded, group_members, properties_of, required_in_call, tool_entries,
@@ -98,6 +99,25 @@ fn shared_name(properties: &[Property]) -> Option<(&str, &Property)> {
     })
 }
 
+/// The Developer Diagnostic sentence for a view a tool names that the Command's result does not
+/// declare, each name escaped. A Command with no result declares none.
+fn view_sentence(path: &[String], view: &str, has_result: bool) -> String {
+    let command = if path.is_empty() {
+        "The root Command".to_owned()
+    } else {
+        let words: Vec<String> = path.iter().map(|word| shown(word)).collect();
+        format!("Command \"{}\"", words.join(" "))
+    };
+    let view = shown(view);
+    if has_result {
+        format!(
+            "{command} names view \"{view}\" for its MCP tool, which its result does not declare."
+        )
+    } else {
+        format!("{command} names view \"{view}\" for its MCP tool and declares no result.")
+    }
+}
+
 /// The fault, if any, of the view an opted-in Command names for its tool.
 fn view_fault(command: &CommandNode) -> Result<Option<DeclarationError>, Error> {
     let Some(view) = read_extension(command, &MCP_COMMAND)?.and_then(|facts| facts.view) else {
@@ -106,9 +126,7 @@ fn view_fault(command: &CommandNode) -> Result<Option<DeclarationError>, Error> 
     let Some(result) = &command.result else {
         return Ok(Some(fault(
             TOOL_VIEW_NOT_DECLARED,
-            super::messages::tool_view_not_declared(&command.path, &view, false)
-                .text()
-                .to_owned(),
+            view_sentence(&command.path, &view, false),
             "Remove .view(..) from McpCommandFacts, or declare a result with that view.",
         )));
     };
@@ -125,9 +143,7 @@ fn view_fault(command: &CommandNode) -> Result<Option<DeclarationError>, Error> 
     };
     Ok(Some(fault(
         TOOL_VIEW_NOT_DECLARED,
-        super::messages::tool_view_not_declared(&command.path, &view, true)
-            .text()
-            .to_owned(),
+        view_sentence(&command.path, &view, true),
         &correction,
     )))
 }

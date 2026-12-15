@@ -41,4 +41,4 @@ new Command('overview', { extensions: [mcpCommand({ view: 'json' })] })
 2. For each one whose tool should keep answering JSON with `structuredContent`, name a JSON piped view in `views()`, or pass `mcpCommand({ view: 'json' })`.
 3. Make sure each name in `view` is a view the Command's result declares, including one a plugin adds such as the formatter's `json`; a build now fails on any other name.
 
-**Validation.** Run `pnpm loom changelog check`, then build the application and call each tool with an MCP client or `invoke`, and check that its `structuredContent` is present where the tool names a JSON view.
+**Validation.** Run `pnpm loom changelog check`, then build the application and call each tool with an MCP client. For each tool whose view declares `application/json` and whose output parses, check that the response has `structuredContent`. `invoke` shows the rendered `output` alone.
