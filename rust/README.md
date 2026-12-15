@@ -82,17 +82,15 @@ fn main() -> std::process::ExitCode {
 }
 ```
 
-The program is [docs/check/examples/wordlen.rs](docs/check/examples/wordlen.rs), and a test keeps this block identical to it. Run it from a checkout with `cargo run -q -p docs-check --example wordlen -- <words>`. An application of its own depends on the crates by path, with the features of the plugins it installs:
+The program is [docs/check/examples/wordlen.rs](docs/check/examples/wordlen.rs), and a test keeps this block identical to it. Run it from a checkout with `cargo run -q -p docs-check --example wordlen -- <words>`. An application of its own depends on the crates from crates.io, with the features of the plugins it installs:
 
 ```toml
 [dependencies]
-loomcli-core = { path = "../loomcli/rust/crates/loomcli-core" }
-loomcli-plugins = { path = "../loomcli/rust/crates/loomcli-plugins", features = ["completion", "format", "help", "manifest", "mcp", "table", "version"] }
-loomcli-validators = { path = "../loomcli/rust/crates/loomcli-validators" }
+loomcli-core = "0.21"
+loomcli-plugins = { version = "0.21", features = ["completion", "format", "help", "manifest", "mcp", "table", "version"] }
+loomcli-validators = "0.21"
 serde = { version = "1", features = ["derive"] }
 ```
-
-The crates are at version `0.0.0` and not published yet.
 
 ## What an operator gets
 
