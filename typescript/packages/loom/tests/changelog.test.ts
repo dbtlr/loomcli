@@ -1695,6 +1695,76 @@ test('notes prints the body of a stable version up to the next release section a
   expect(snapshot(root)).toEqual(before);
 });
 
+// One section whose links name a file beside the changelog, a file above it, and four targets that stay.
+const linkedSection = [
+  '# Changelog',
+  '',
+  '## v1.5.0 - 2026-10-07',
+  '',
+  '- Add [tags](docs/tags.md#adding), as [the guide](../docs/guide.md?plain=1) shows.',
+  '- Keep [the site](https://example.com/a.md), [this page](#tags), [the root](/README.md), and [outside](../../../x.md).',
+  '',
+].join('\n');
+
+test('notes below the repository root link each relative target from the root, as a Release body resolves it', async () => {
+  const { root } = repository({
+    files: {
+      'tools/notes/.changes/README.md': '# Guide\n',
+      'tools/notes/CHANGELOG.md': linkedSection,
+      'tools/notes/package.json': `${JSON.stringify({ name: 'notes', version: '1.5.0' })}\n`,
+    },
+    prefix: 'loom-changelog-',
+  });
+  await expect(run(join(root, 'tools/notes'), 'notes', '1.5.0')).resolves.toEqual({
+    status: 0,
+    stderr: '',
+    stdout: [
+      '- Add [tags](tools/notes/docs/tags.md#adding), as [the guide](tools/docs/guide.md?plain=1) shows.',
+      '- Keep [the site](https://example.com/a.md), [this page](#tags), [the root](/README.md), and [outside](../../../x.md).',
+      '',
+    ].join('\n'),
+  });
+});
+
+test('notes at the repository root, and outside any repository, keep every link as written', async () => {
+  const body = linkedSection.slice(linkedSection.indexOf('- Add'));
+  const atRoot = packageRepository('1.5.0', { 'CHANGELOG.md': linkedSection });
+  await expect(run(atRoot, 'notes', '1.5.0')).resolves.toEqual({
+    status: 0,
+    stderr: '',
+    stdout: body,
+  });
+  const outside = directory({
+    'CHANGELOG.md': linkedSection,
+    'package.json': `${JSON.stringify({ name: 'notes', version: '1.5.0' })}\n`,
+  });
+  await expect(run(outside, 'notes', '1.5.0')).resolves.toEqual({
+    status: 0,
+    stderr: '',
+    stdout: body,
+  });
+});
+
+test('notes for a stable version print with links as written when git cannot start', async () => {
+  const root = directory({
+    'CHANGELOG.md': linkedSection,
+    'package.json': `${JSON.stringify({ name: 'notes', version: '1.5.0' })}\n`,
+  });
+  const result = await runLoom(['changelog', 'notes', '1.5.0'], {
+    cwd: root,
+    programs: {
+      git: () => {
+        throw Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' });
+      },
+    },
+  });
+  expect(result).toEqual({
+    status: 0,
+    stderr: '',
+    stdout: linkedSection.slice(linkedSection.indexOf('- Add')),
+  });
+});
+
 test.each(['1.6.0', '1.4.1', '2.0.0-rc.1'])(
   'notes fails for the version %s, which has no changelog section',
   async (version) => {

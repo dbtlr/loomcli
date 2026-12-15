@@ -32,6 +32,7 @@ import { isUploadedAsset, readRelease, readTagCommit } from './github.js';
 import type { HttpPolicy } from './http.js';
 import { locateRelease } from './markdown.js';
 import { materialBaseline } from './material.js';
+import { rootRelativeNotes } from './notes-links.js';
 import { readProvenance, readPublished, tarballName } from './registry.js';
 import type { RegistryTarget } from './registry.js';
 import { binaryAssets } from './release-binaries.js';
@@ -235,12 +236,10 @@ export async function planRelease(request: PlanRequest): Promise<ReleasePlan> {
       version,
     };
   }
-  const changelog = await readRegularFile(
-    checkout,
-    `${await workspaceAt(checkout, head)}CHANGELOG.md`,
-    head,
-  );
-  const notes = changelogSection(changelog, version);
+  const workspace = await workspaceAt(checkout, head);
+  const changelog = await readRegularFile(checkout, `${workspace}CHANGELOG.md`, head);
+  const { prefix } = await readPlacement(checkout);
+  const notes = rootRelativeNotes(changelogSection(changelog, version), `${prefix}${workspace}`);
   const [participant, ...others] = participants;
   const registry = { policy: request.policy, registry: request.registry };
   const libraries: ReleasePlan['libraries'] = [

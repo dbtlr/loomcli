@@ -441,6 +441,34 @@ test('a changelog section carrying one list item is accepted', async () => {
   expect(planned(root)).toMatchObject({ notes: '- Fix output.' });
 });
 
+test('a workspace below the git root plans notes whose relative links resolve from the root', async () => {
+  const linked =
+    '- Fix [output](../docs/output.md#lines), described in [the guide](docs/guide.md) and [above](#fixes).';
+  const { root } = repository({
+    files: {
+      'typescript/CHANGELOG.md': changelogFile([earlierSection]),
+      'typescript/package.json': '{"name":"fixture","private":true}\n',
+      'typescript/packages/core/index.js': 'export const value = 1;\n',
+      'typescript/packages/core/package.json': manifest('0.1.0'),
+      'typescript/pnpm-lock.yaml': 'lockfileVersion: "9.0"\n',
+      'typescript/pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+      'typescript/tsconfig.json': '{}\n',
+    },
+    prefix: 'loom-release-',
+  });
+  const workspace = join(root, 'typescript');
+  put(workspace, 'packages/core/package.json', manifest('0.2.0'));
+  put(workspace, 'CHANGELOG.md', changelogFile([section('0.2.0', linked), earlierSection]));
+  commit(root);
+  const endpoints = await startServices({ packages: {}, repository: owner, version: '0.2.0' });
+  const runResult = await plan(workspace, endpoints);
+  expect(runResult.status).toBe(0);
+  expect(planned(workspace)).toMatchObject({
+    notes:
+      '- Fix [output](docs/output.md#lines), described in [the guide](typescript/docs/guide.md) and [above](#fixes).',
+  });
+});
+
 test('a heading that mentions the version in prose is not the release section', async () => {
   const prose = section('0.2.0', notes).replace('## v0.2.0 - 2026-09-07', '## Upgrading to v0.2.0');
   const { root } = releaseRepository('0.2.0', [prose, section('0.2.0', '- The real notes.')]);
