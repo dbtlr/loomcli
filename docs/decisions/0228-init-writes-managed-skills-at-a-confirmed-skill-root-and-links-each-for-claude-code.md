@@ -2,10 +2,10 @@
 type: adr
 title: ADR-0228 - init writes managed skills at a confirmed skill root and links each for Claude Code
 description: loom init writes the skills it manages under .agents/skills/ at the skill root and makes .claude/skills/<name> a relative symbolic link to each, in every layout. The skill root is the paths.skillRoot key of loom.config.json; without it, init finds the nearest .git, or else workspace file, at or above the package, asks at a terminal, and writes the answer as the key; off a terminal the skills stay in the package directory and init names the key. The changelog skill becomes one text that names no package's paths. A skill file's header names the loom version that wrote it, so an older loom never rewrites or sweeps a newer one's skill. A TypeScript package and a Rust package share one root, each writing the changelog skill and its own language's authoring skill, `loom-typescript` or `loom-rust`, and init removes the TypeScript authoring skill's earlier `loom` copy and a `.claude/skills/loom` link to it. It supersedes ADR-0130's rejection of a skill-folder key and of finding a repository root, and ADR-0149's fixed path.
-status: proposed
+status: accepted
 binds: all
 created: 2026-12-13
-modified: 2026-12-14
+modified: 2026-12-15
 ---
 
 # ADR-0228 - init writes managed skills at a confirmed skill root and links each for Claude Code
@@ -95,7 +95,7 @@ LM-737 implements this record and passes these tests. Tests 1 to 16, 18, and 19 
 
 ## Status
 
-Proposed. The release PR that ships the behavior moves this record to accepted.
+Accepted in 0.21.0.
 
 ## Changelog
 

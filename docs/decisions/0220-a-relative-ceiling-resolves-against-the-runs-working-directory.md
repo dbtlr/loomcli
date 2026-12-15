@@ -2,10 +2,10 @@
 type: adr
 title: ADR-0220 - A relative ceiling resolves against the run's working directory
 description: The configuration plugin's project walk resolves a relative ceiling against host.cwd, the working directory core read from the run's process handle, which is where the walk starts unless the directory option names another start. A handle that names both a working directory and a relative ceiling therefore bounds the walk under its own working directory. A mock whose working directory is relative names the ceiling `.` by default, so its walk still looks in its working directory. An absolute ceiling, a handle with no ceiling, and a real run are unchanged. It amends ADR-0153's sentence that a relative ceiling resolves against the process's working directory, and the default ceiling of a mock whose working directory is relative.
-status: proposed
+status: accepted
 binds: all
 created: 2026-12-03
-modified: 2026-12-03
+modified: 2026-12-15
 ---
 
 # ADR-0220 - A relative ceiling resolves against the run's working directory
@@ -42,7 +42,7 @@ A real run is unchanged, because its handle's working directory is the process's
 
 ## Status
 
-Proposed. It moves to accepted in the release PR of the release that ships it.
+Accepted in 0.21.0.
 
 ## Changelog
 

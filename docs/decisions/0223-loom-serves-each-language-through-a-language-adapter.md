@@ -2,10 +2,10 @@
 type: adr
 title: ADR-0223 - The loom toolchain serves each language through a language adapter
 description: One loom toolchain serves every implementation's applications. The changelog, the version cut, the installer script, release asset names, SHA256SUMS, and the Homebrew formula are one job in every language; building, scaffolding, writing the version into the manifest, and reading the application's command graph are each language's, through its language adapter. The package's language is the language of the manifest that depends on Loom's core. loom stays written in TypeScript and also ships as a compiled binary, so a Rust author needs no JavaScript runtime. The Rust adapter builds with cargo and bakes release facts through LOOM_RELEASE, and reads a Rust application's graph through a reader crate it compiles against the application's library target.
-status: proposed
+status: accepted
 binds: all
 created: 2026-12-07
-modified: 2026-12-14
+modified: 2026-12-15
 ---
 
 # ADR-0223 - The loom toolchain serves each language through a language adapter
@@ -55,7 +55,7 @@ This record binds every [implementation](../glossary.md#implementations) and the
 
 ## Status
 
-Proposed. It moves to accepted in the release of `@loomcli/loom` that ships the Rust adapter and the compiled `loom` binary.
+Accepted in 0.21.0.
 
 ## Changelog
 

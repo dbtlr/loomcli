@@ -2,10 +2,10 @@
 type: adr
 title: ADR-0232 - The Rust authoring skill lives under the Rust root and its links name the Rust release that reviewed it
 description: The Rust authoring skill, loom-rust, is Markdown written by hand at rust/skills/loom-rust/, with the same six topics as the TypeScript one and no shared text. The build of @loomcli/loom copies the folder into the package, so the tarball and the compiled binary carry it, and the Rust adapter's piece skill writes it under ADR-0228's rules. A link out of the skill names rust/v<metadata.version>, the Rust release in the skill's own frontmatter, so no loom version appears in its content. The Rust release reviews the skill and sets that version by hand, and loom pr check does not read it. Every Rust example compiles as a doctest of rust/docs/check. A change under rust/skills/ is a change to @loomcli/loom.
-status: proposed
+status: accepted
 binds: all
 created: 2026-12-14
-modified: 2026-12-14
+modified: 2026-12-15
 ---
 
 # ADR-0232 - The Rust authoring skill lives under the Rust root and its links name the Rust release that reviewed it
@@ -64,7 +64,7 @@ Tests 1 to 5 run through the public `loom init` in a sandbox, on a mock process,
 
 ## Status
 
-Proposed. It moves to accepted in the release of `@loomcli/loom` that ships the skill.
+Accepted in 0.21.0.
 
 ## Changelog
 

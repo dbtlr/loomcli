@@ -2,7 +2,7 @@
 type: adr
 title: ADR-0235 - Middleware can read supplied options on an unknown command
 description: Middleware can ask for any supplied global or its own attached option on an unknown command. Core validates it on first read and keeps the original arguments for takeover.
-status: proposed
+status: accepted
 binds: all
 created: 2026-12-15
 modified: 2026-12-15
@@ -24,4 +24,4 @@ This narrows [ADR-0064](0064-a-failure-class-declares-a-failure-code-and-a-plugi
 
 ## Status
 
-Proposed. The release that ships the middleware operation accepts this record.
+Accepted in 0.21.0.

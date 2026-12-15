@@ -6,6 +6,323 @@ description: Published library release history and migration instructions for br
 
 Release history starts with the first library release. Pending changes live in [.changes/](.changes/README.md).
 
+## v0.21.0 - 2026-12-15
+
+This is the two-languages release. The `loom` toolchain now serves a Rust package beside a TypeScript one: `loom init --language rust` scaffolds an application on the Loom CLI crates for Rust, which debut at 0.21.0, and `loom build`, `loom changelog`, `loom docs`, `loom skills export`, and the installer act on it. `loom` itself also ships as a compiled binary for each release platform. A result can name a piped view that renders when stdout is not a terminal, and an MCP tool call answers what its Command prints there. An attached child program can lead a process group and take piped stdin. `loom init` writes the managed skills at a confirmed skill root and links each for Claude Code. Self-update reads an application's releases under its tag prefix.
+
+Keep all installed `@loomcli` packages at the same exact version, `0.21.0`. Before upgrading, act on these breaks, which no compile error reports, one line each:
+
+- Events an `onEnvironment` hook logs now reach `onLog` observers when environment preparation ends, so a hook that waits for an observer's output before it returns no longer sees it.
+- With `service()` installed, a global option or alias named `check` now fails at construction, under `@loomcli/core/option-declared-twice` or `@loomcli/core/spelling-taken`.
+- In a directory that holds both a `package.json` and a `Cargo.toml`, `loom` now serves the manifest that depends on Loom's core, and fails with exit 1 when neither or both do until `language` is set in `loom.config.json`.
+- An MCP tool call now renders the Command's piped view in place of its first JSON view, so a Command that prints a table off a terminal answers text; name `mcpCommand({ view: 'json' })` to keep JSON.
+- A relative `ceiling` given to `mockProcess` or `processHandle` now resolves against the run's `cwd`, not against the directory the process runs in.
+- The self-update phrasebook entries `downloading` and `requestFailed` now receive a release's tag, such as `v1.5.1`, so one that writes `v` before it prints `vv1.5.1`, and the `Resolved` log event and the `resolvedVersion` template carry `tag` in place of `version`.
+
+Then run `tsc --noEmit` and fix what it reports:
+
+- self-update phrasebook entries that take an `AttestedRelease`, whose `version` member is now `tag`.
+
+Each breaking entry below carries its migration.
+
+### Breaking Changes
+
+- Change how the [configuration plugin](../docs/plugins/config.md#lookup)'s project walk places a relative [ceiling](../docs/core/host.md#the-process-handle): it now resolves against the run's working directory, `host.cwd`, where the walk starts unless the directory option names another start, and no longer against the directory the process runs in. `mockProcess({ ceiling: '../..', cwd })` and `processHandle({ ceiling: '../..', cwd })` now bound the walk two directories above `cwd`. A mock whose `cwd` is a relative path now reads `.` from `mock.ceiling`, and its walk looks in its working directory as before. An absolute ceiling, a handle with no ceiling, and a real run are unchanged. [ADR-0220](../docs/decisions/0220-a-relative-ceiling-resolves-against-the-runs-working-directory.md) records the decision.
+
+### Migration
+
+**Affected surface.** No compile error: the walk looks in other directories at run time. The surface is a `mockProcess` or `processHandle` call, or a `ProcessHandle` the application builds itself and passes as `process`, that names a relative `ceiling` together with a `cwd` other than the directory the process runs in, and a test that compares `mock.ceiling` with a relative `cwd`.
+
+**Why.** The walk started under the handle's working directory and was bounded under the process's, so where a test's walk looked depended on the directory the test ran in.
+
+**Before and after.**
+
+Before, a ceiling written relative to the directory the tests run in:
+
+```ts
+const mock = mockProcess({ ceiling: 'fixtures/project', cwd: resolve('fixtures/project/packages/cli') });
+```
+
+After, the same ceiling as an absolute path, or relative to `cwd`:
+
+```ts
+const mock = mockProcess({ ceiling: resolve('fixtures/project'), cwd: resolve('fixtures/project/packages/cli') });
+const same = mockProcess({ ceiling: '../..', cwd: resolve('fixtures/project/packages/cli') });
+```
+
+**Steps.**
+
+1. Search the tests and any embedding host for a `ceiling` passed to `mockProcess` or `processHandle`, or set on a `ProcessHandle` the application builds itself.
+2. Where it is a relative path and the handle also names a `cwd`, give the ceiling as an absolute path, or write it relative to `cwd`.
+3. Where a test compares `mock.ceiling` with a relative `cwd`, compare it with `.`.
+
+**Validation.** Run the application's tests. A test that reads a configuration file from a parent of its `cwd` still reads it, and a test that expects no file above its ceiling still finds none.
+
+- Change every `loom` command to find its package by a `package.json` or a `Cargo.toml`, and to pick the package's language from the manifests in a directory that holds both. When exactly one of them depends on Loom's core, `loom` serves that one's language. When neither depends on core, or both do, the command fails with exit 1, names both files, and says to set the new [`language`](../docs/toolchain/build.md#the-configuration-file) key in `loom.config.json`, which decides the language only then. A package whose `package.json` depends on `@loomcli/core` is unchanged, with or without a `Cargo.toml` beside it, unless that `Cargo.toml` depends on `loomcli-core` too. [ADR-0223](../docs/decisions/0223-loom-serves-each-language-through-a-language-adapter.md) records the rule.
+
+### Migration
+
+**Affected surface.** No compile error: a `loom` command changes at run time. The surface is a directory that holds both a `package.json` and a `Cargo.toml`, such as a repository root with JavaScript tooling beside a Cargo workspace, where `loom changelog check`, `loom changelog write`, `loom build`, or another `loom` command ran on the `package.json` before. It changes in three of the four ways the two manifests can depend on Loom's core:
+
+| `package.json` depends on `@loomcli/core` | `Cargo.toml` depends on `loomcli-core` | Before | After |
+| --- | --- | --- | --- |
+| Yes | No | TypeScript | TypeScript, unchanged |
+| No | Yes | TypeScript | Rust, with no failure; `language` does not change it |
+| No | No | TypeScript | Fails with exit 1 until `language` is set |
+| Yes | Yes | TypeScript | Fails with exit 1 until `language` is set |
+
+**Why.** `loom` now serves Rust packages as well. In such a directory a dependency on Loom's core names the package's language, and when the manifests do not settle it, `loom` asks for it instead of guessing.
+
+**Before and after.**
+
+Before, `loom` acted on the `package.json` and read no `Cargo.toml`. After, a directory whose manifests do not settle the language needs it named once:
+
+```json
+{ "language": "typescript" }
+```
+
+A directory where only the `Cargo.toml` depends on `loomcli-core` is a Rust package to `loom`, which then versions, builds, and checks the Rust package.
+
+**Steps.**
+
+1. Run the `loom` commands the package's scripts and CI use, from the package directory.
+2. Where one fails and names both `package.json` and `Cargo.toml`, add `"language": "typescript"` to `loom.config.json` in that directory, creating the file when it is missing.
+3. Where only the `Cargo.toml` depends on `loomcli-core` and the TypeScript package is the one to serve, move the TypeScript package to a directory of its own, because `language` does not override the manifests.
+
+**Validation.** Run `loom changelog check` in the package directory. It checks the fragments of the language the table names.
+
+- Fix startup logging so dotenv-supplied file and level settings apply from the first event, including the import itself. At `-v`, the logging plugin names the file that receives the first record. An invalid level warns once at the first event.
+- Deliver events logged by `onEnvironment` hooks in call order when [environment preparation](../docs/core/plugin-contract.md#environment-preparation) ends or the run is cancelled. A direct warning can appear before a log line from an earlier call.
+- Confirm a service remains running across two manager readings three seconds apart before `install`, `start`, or `restart` succeeds. The confirmation includes the process ID when available. An early exit, replacement, or unreadable state fails with exit 1 and leaves the unit installed.
+- Report pending restarts separately from activation. Service status includes `restarts` and `lastExitCode` when the manager reports them. Ordinary status still exits 0 for every report. With `status --check`, it reports once and exits 1 unless the running service passes the stability check. See [Service](../docs/plugins/service.md#status).
+
+### Migration
+
+**Affected surface.** Neither change produces a compile error. Check plugins that expect an `onLog` observer to have run before an `onEnvironment` hook returns. Applications that install `service()` and declare a global option named `check` now fail at construction with `@loomcli/core/option-declared-twice`. A global alias named `check` raises `@loomcli/core/spelling-taken`.
+
+**Why.** A later hook can supply the file or level for the first event. Core captures the event when the hook logs it and waits for the accepted additions before delivering it.
+
+The service plugin now declares `--check` on `service status`. A global option applies to that Command too, so the two declarations would claim the same spelling.
+
+**Before and after.** Previously, a test could call `log.info('Preparing.')` in `onEnvironment` and immediately assert that its observer had recorded the event. Now make that assertion after `await app.run({ process: mock })`. Warnings through `out.warn` still reach the operator during preparation.
+
+With the service plugin installed, change `.globalOption('check', { type: 'boolean' })` to a free name such as `.globalOption('verify', { type: 'boolean' })`. Keeping `check` as an alias still causes a conflict.
+
+**Steps.**
+
+1. Find `onEnvironment` hooks that read an observer's output or wait for it after logging.
+2. Move those reads to middleware or the action. If preparation itself needs a value, use the original data directly.
+3. If the application installs the service plugin, rename any global `check` option and remove `check` from global aliases. Update code that reads the option and scripts that use its old spelling.
+
+**Validation.** Run the application's tests with `pnpm test`. Check that preparation completes, the observer sees each event once in order, and the first eligible record lands in the file named at `-v`. For a service application, construct the Application and verify that `app.check()` returns `[]`. Test the renamed global option and `service status --check` separately.
+
+- Add `tagPrefix` to the release group of the release facts. `loom build --release` bakes the `tagPrefix` key of `loom.config.json` into it, through the define in a TypeScript package and through `LOOM_RELEASE` in a Rust package, and `--facts` and `--define` print it, so a release build of `sync` with `"tagPrefix": "sync/"` reads `host.release.release.tagPrefix` as `sync/`. A baked value other than one or more portable names, each followed by `/`, is malformed release facts. See [release facts](../docs/core/release-facts.md#release-facts).
+- Change the self-update plugin to read and name an application's releases under its tag prefix, `<tagPrefix>v<version>`, so an application in a repository that releases several packages can update itself. It downloads from `releases/download/sync/v1.5.1/`, takes `releases/latest` only when it names one of the application's own releases and otherwise reads the release feed for `stable`, passes over every tag of another package or of another prefix, installs a named version from its prefixed tag, and verifies an attestation only for a run on `refs/tags/sync/v1.5.1`. Every application now reads the feed page by page, `releases.atom?after=<tag>`, for up to ten pages, until a page gives a release. The update notices' `update.json` records the prefix as its last member, `"tagPrefix":"sync/"`, and a cache written for another prefix is stale. An application with no prefix reads `v<version>` and writes the cache as before. See [the release's tag](../docs/plugins/self-update.md#self-update-plugin) and [ADR-0229](../docs/decisions/0229-release-facts-carry-the-tag-prefix-and-self-update-reads-its-releases-under-it.md).
+- Change the self-update sentences that name a release to name it by its tag, such as `Downloading sync-linux-x64 from sync/v1.5.1 of acme/tools.` and `Resolved sync/v1.5.1 on the stable channel.` The `Resolved` line's log event carries the tag in its `tag` field, where it carried the version in `version`.
+
+### Migration
+
+**Affected surface.** Two breaks for a phrasebook of `@loomcli/plugins` that holds `self-update` entries, and one for a reader of the plugin's log events.
+
+- The type checker reports every affected site. The surface is the `AttestedRelease` parameter of `attestationsRateLimited`, `attestationsNotListed`, `attestationsUnreadable`, `noAttestation`, `attestationUnreadable`, `attestationNotVerified`, `attestationOtherSigner`, `attestationOtherRef`, and `attestationOtherSubject`, whose `version` member is now `tag`.
+- No compile error: the text changes at run time. The surface is `downloading`, whose second parameter is now the release's tag rather than its version; `requestFailed`, whose third parameter, the release a `404` names, is now its tag; and the log template `resolvedVersion`, whose `{version}` placeholder is now `{tag}`. A phrasebook that writes `v` before any of them prints `vv1.5.1` or `vsync/v1.5.1`, and one that keeps `{version}` in `resolvedVersion` names a field the event no longer carries.
+- No compile error: a log record changes at run time, with or without a phrasebook. The surface is the `Resolved` event's `fields`, which hold `tag` where they held `version`, for any `onLog` consumer and for the logging plugin's records. The value is the release's tag, such as `v1.5.1`, where it was the version, `1.5.1`.
+
+**Why.** The tag of a release is `<tagPrefix>v<version>`, so a sentence that wrote `v` before the version named the wrong tag for an application with a prefix. Each sentence now receives the whole tag.
+
+**Before and after.**
+
+Before:
+
+```ts
+downloading: (asset, version, repository) => `Lade ${asset} aus v${version} von ${repository}.`,
+noAttestation: ({ asset, repository, version }) => `Release v${version} von ${repository} …`,
+resolvedVersion: 'v{version} auf dem Kanal {channel} gefunden.',
+```
+
+After:
+
+```ts
+downloading: (asset, tag, repository) => `Lade ${asset} aus ${tag} von ${repository}.`,
+noAttestation: ({ asset, repository, tag }) => `Release ${tag} von ${repository} …`,
+resolvedVersion: '{tag} auf dem Kanal {channel} gefunden.',
+```
+
+**Steps.**
+
+1. In each attestation entry that reads `release.version` or destructures `version`, read `tag` instead, and remove the `v` written before it.
+2. In `downloading`, `requestFailed`'s correction, and `resolvedVersion`, remove the `v` written before the value, and rename `{version}` to `{tag}` in `resolvedVersion`.
+3. Where code or a log pipeline reads the `Resolved` event's `fields.version`, read `fields.tag`, and remove the `v` and the tag prefix where a version is wanted.
+
+**Validation.** Run the application's type checker. Then, under the phrasebook's locale, run `self-update -v` on a build that has a newer release, and `self-update -v` with a version that has no release, such as `self-update -v 0.0.1`. Check that the `Downloading` sentence, the `Resolved` line, and the `404` correction each name the tag once, such as `v1.5.1`, with no doubled `v`. `self-update --check` prints none of the changed sentences. For a log reader, check that the `Resolved` record holds `tag`.
+
+- Change an MCP tool call to render what its Command prints when stdout is not a terminal, its piped view, in place of the first view that declares `application/json`. A call carries `structuredContent` only when the view it renders declares `application/json` and its output parses.
+- Add a `view` setting to `mcpCommand`, the name of a view the Command's result declares, which every call on that tool renders. It changes the tool alone.
+- Add the build fault `@loomcli/plugins/mcp/tool-view-not-declared`, raised for a `view` the Command's result does not declare and for a `view` on a Command that declares no result. Its sentences read `Command "get" names view "table" for its MCP tool, which its result does not declare.` and `Command "get" names view "records" for its MCP tool and declares no result.`
+
+### Migration
+
+**Affected surface.** No compile error: a tool call answers a different view at run time. The surface is a Command that opts in with `mcpCommand` and prints a view other than JSON when stdout is not a terminal, whose tool answered JSON text and `structuredContent` before.
+
+**Why.** A tool call is a captured run, so it now renders what the Command prints for a script or an agent reading its stdout, and an author who wants JSON for agents asks for it.
+
+**Before and after.**
+
+Before, the tool answered the `json` view the formatter appends, although the Command printed records when piped:
+
+```ts
+new Command('overview', { extensions: [mcpCommand({})] })
+  .rows<Row>({ views: { records: records({ identifier: 'id' }) } })
+  .action(async ({ out }) => out.results(rows));
+```
+
+After, either name a JSON piped view, which also changes what a pipe receives:
+
+```ts
+new Command('overview', { extensions: [mcpCommand({})] })
+  .rows<Row>({ views: { records: records({ identifier: 'id' }) } })
+  .views({}, { piped: 'json' })
+  .action(async ({ out }) => out.results(rows));
+```
+
+or name the view for the tool alone:
+
+```ts
+new Command('overview', { extensions: [mcpCommand({ view: 'json' })] })
+  .rows<Row>({ views: { records: records({ identifier: 'id' }) } })
+  .action(async ({ out }) => out.results(rows));
+```
+
+**Steps.**
+
+1. List each Command that carries `mcpCommand` and whose piped view is not JSON.
+2. For each one whose tool should keep answering JSON with `structuredContent`, name a JSON piped view in `views()`, or pass `mcpCommand({ view: 'json' })`.
+3. Make sure each name in `view` is a view the Command's result declares, including one a plugin adds such as the formatter's `json`; a build now fails on any other name.
+
+**Validation.** Run `pnpm loom changelog check`, then build the application and call each tool with an MCP client. For each tool whose view declares `application/json` and whose output parses, check that the response has `structuredContent` when the call is served on the per-request revision, even on a connection that opened with `initialize`. A call served on an initialize-era revision carries `structuredContent` for a JSON object alone, so an array, a scalar, or `null` answers as text without it. `invoke` shows the rendered `output` alone.
+
+### Features
+
+- Allow the hidden `loom release plan`, `loom release cut`, `loom release record`, and `loom pr check` to run in a pnpm workspace below the git root. Each command reads the workspace from its working directory, reads `docs/decisions/` at the git root, and gives the same plan, cut, record, and verdict as for a workspace at the root, whatever the repository's `diff.relative` setting. A plan's `libraries[].directory` stays relative to the workspace directory.
+- Change the four commands to refuse a directory that holds no `pnpm-workspace.yaml`, such as a package folder, before they read anything, with exit status 1 and `Run <command> from the workspace directory, the one that holds pnpm-workspace.yaml.`, as in `Run pr check from the workspace directory, the one that holds pnpm-workspace.yaml.` `loom release cut` refuses with `--dry-run` too, and its sentence replaces `Run release cut from the repository root.` Before, `loom pr check` and `loom release plan` failed there on what they read instead, such as with git's own text, and `loom release record --plan <path>`, which read no workspace file, ran from a package folder; it refuses there now, as the others do.
+- Allow a history in which the workspace moves from the git root to a directory below it. A read of the workspace at an earlier revision, such as the libraries at a pull request's merge base or the version an earlier commit set, finds the workspace where that revision held `pnpm-workspace.yaml`: in the working directory, else at the git root. `loom pr check` judges the pull request that makes the move as any build-affecting pull request, and a pending fragment the move carries unchanged is not one it adds. The first `loom release cut` after the move takes its material-change baseline from the release before it, keeps the landing order of each fragment the move carried, places a fragment that reuses the name of one consumed before the move where it landed, and reports a library whose files the move carried unchanged as unchanged, even when the move edits another library's file.
+- Change the failure for a workspace with no publishable library to read `No publishable libraries in packages/*, so run the command in a workspace directory, the one that holds pnpm-workspace.yaml, whose packages/* holds a package that is not private.`, in place of `No publishable libraries in packages/*, so run the command at the root of a repository whose packages/* holds a package that is not private.`
+
+- Name the skill whose `files` loader threw in `loom skills export`'s Developer Diagnostic [`@loomcli/loom/skill-loader-failed`](../docs/core/diagnostics.md#loomcliloomskill-loader-failed): `The files loader of skill "review" in src/application.ts threw: Error: …`, corrected by `Fix the files loader of skill "review" and run loom skills export again.` A throw from `@loomcli/plugins` while no loader runs now fails with the new Developer Diagnostic [`@loomcli/loom/skills-read-failed`](../docs/core/diagnostics.md#loomcliloomskills-read-failed), `@loomcli/plugins threw outside every skill's files loader while it read the skills of src/application.ts: …`, corrected by `Install @loomcli/plugins and @loomcli/core at one version, then run loom skills export again.` An earlier `@loomcli/plugins` keeps the diagnostic that names no skill.
+- Add an optional `report` callback to the skills reader `@loomcli/plugins` records for each built graph, under [Reading skills outside an install](../docs/plugins/skills.md#reading-skills-outside-an-install). The reader calls it with `{ skill, loader: 'started' }` before each skill's loader and `{ skill, loader: 'finished' }` once its files are judged, and the entry carries `reportsLoaders: true`. The entry stays format 1, and `skillFolders` keeps its signature. Each skill's files are now judged as its loader answers, before the next skill's loader is called, in `skills install`, `update`, `status`, `skillFolders`, and `loom skills export` alike. With two skills at fault, the first skill's fault is reported and the second skill's loader does not run, where every loader used to run before any result was judged.
+
+- Add `loom build` in a Rust package. It runs `cargo build --release` for the package's one binary target, selected by the package's `Cargo.toml` and `--bin` so a workspace member builds its own binary, with the release facts in `LOOM_RELEASE`, copies the binary to `dist/<name>`, or the file `--out` names, and writes its line to `SHA256SUMS` beside it. `--target <triple>` passes the triple to cargo. `--release` names the binary by its asset, `<name>-<platform>`, bakes the version and repository from `Cargo.toml`, passes cargo the host triple `rustc -vV` reports when no `--target` is given, and fails before it builds for a triple outside the six release platforms. `--facts` prints the facts and builds nothing. `--entry`, `--application`, `--watch`, `--define`, and the `node`, `bun`, `bun-<platform>`, and `npm` targets fail with exit 2 in a Rust package. See [loom build in a Rust package](../docs/toolchain/build.md#loom-build-in-a-rust-package).
+
+- Add `loom init --language rust`, which scaffolds a Rust application in an empty directory and adds the pieces an existing Rust package lacks. It writes a new `Cargo.toml` in an empty directory; `src/application.rs` with a public `application()`, the library root that exports it, the binary that runs it, and a `tests/application.rs` assembly check, each where cargo finds it and each only when missing; and a managed `clippy.toml` whose `disallowed-methods` names, for each process call core owns, the host member to use instead. The piece `package` runs `cargo add` for `loomcli-core` and the development dependency `loomcli-testing`, each only when the package declares none in any dependency table. The fragment guide, the changelog skill, and `install.sh` are the same managed files a TypeScript package gets, with the guide naming cargo and `Cargo.toml`, and init writes no `package.json` in a Rust package. In a package, the manifest decides the language, and a `--language` that disagrees, `--linter`, `--test-runner`, or `--only tsconfig` in a Rust package fails with exit code 2. See [A Rust package](../docs/toolchain/init.md#a-rust-package).
+
+- Add Rust packages to the `loom` toolchain's package directory, changelog, and Homebrew formula. A directory that holds a `Cargo.toml` is a package directory, and the manifest that depends on Loom's core decides the package's language; when a directory's `package.json` and `Cargo.toml` cannot decide, the new `language` key of `loom.config.json` settles it. In a Rust package, `loom changelog write` sets `[package] version` in `Cargo.toml`, or the workspace root's `[workspace.package] version` the package inherits, and the version requirement of each path dependency on a package the cut versions, in the package's `Cargo.toml`, its workspace root's, and each `Cargo.toml` that `sharedVersion` lists, so the workspace still resolves after the cut. A requirement with a comparison operator, a comma, or a wildcard stays as written, and the cut writes no `Cargo.lock`. `sharedVersion` lists `Cargo.toml` files, among them a member that inherits its version from a root the cut versions. `loom` finds a package's workspace root as cargo does: through a `[package] workspace` key before any `[workspace]` table above, and past a root whose `exclude` holds the package unless a `members` entry names the package's directory or one above it. A `workspace` key that names a directory with no `[workspace]` manifest fails with exit 1 and names both files. `loom release formula` reads the release name from the package's one binary target, and the version, repository, and metadata from `Cargo.toml`. See [the build reference](../docs/toolchain/build.md#one-package-directory) and [the package changelog](../docs/toolchain/changelog.md).
+- Change `@loomcli/loom` to bundle `smol-toml`, which reads `Cargo.toml`, so its license field declares BSD-3-Clause again. `loom --config x.toml` still fails, because the `loom` bin reads its configuration file as JSON alone.
+
+- Add `loom docs` and `loom skills export` in a Rust package. Each writes a reader crate under the package's Cargo target directory that depends on the library target by path and on the `loomcli-core` and `loomcli-plugins` the package resolves, at the same versions and sources with the workspace's patches and `Cargo.lock`, builds it with cargo, and writes the files from what it reads, as in a TypeScript package. The application exports `application()` from its library target, and the package depends on `loomcli-plugins`. `--application` fails with exit 2 in a Rust package. See [loom docs](../docs/toolchain/docs.md) and [loom skills export](../docs/toolchain/skills.md).
+- Change the explanation of [`@loomcli/loom/command-references-failed`](../docs/core/diagnostics.md#loomcliloomcommand-references-failed) to name `loomcli-plugins` beside `@loomcli/plugins`.
+
+- Add the `tagPrefix` key to `loom.config.json`, the text before `v<version>` in the tag of each of the package's releases, such as `typescript/` for `typescript/v1.4.0`, for a repository that releases several packages or languages under their own tags. The installer script `loom init` renders and `loom release formula` read the release a version names at `<tagPrefix>v<version>`; an install that names no version still reads the latest release. Run `loom init --only install` after setting it. A value other than one or more portable names, each followed by `/`, fails the run. See [the configuration file](../docs/toolchain/build.md#the-configuration-file).
+- Publish `loom` as a compiled binary for each release platform, with its `SHA256SUMS`, on each release after 0.20.0, so it runs with no Node or Bun installed: `curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/dbtlr/loomcli/main/install.sh | sh`. The binary carries the reader scripts and the authoring skill the npm package reads beside its bundle. See [the loom binary](../docs/toolchain/install.md#the-loom-binary).
+- Change `loom release plan` to expect the six `loom-<platform>` binaries and `SHA256SUMS` on a Release after 0.20.0, and add `--binaries <folder>` to `loom release record`, which checks the folder's binaries against its `SHA256SUMS` and against any the Release already carries before it writes, then uploads the missing ones and `SHA256SUMS` last.
+
+- Add the skill root: `loom init` writes the skills it manages at `<skill root>/.agents/skills/<name>/`, and makes `<skill root>/.claude/skills/<name>` a relative symbolic link to each, so Codex and Claude Code both find them. `paths.skillRoot` in `loom.config.json` names the skill root. Without the key, init finds the nearest directory at or above the package that holds `.git`, or else a workspace file, asks at a terminal whether to write the skills there, and adds the answer to `loom.config.json`, keeping its comments and other keys. Off a terminal, under CI, under `--no-input`, and under `--no-config`, the skills stay in the package directory, and init prints one line that names the key. A skill root at or above the home directory fails with exit 1 before init writes anything. Both the TypeScript and the Rust adapter write the skills this way. See [The skill root](../docs/toolchain/init.md#the-skill-root).
+- Change the TypeScript authoring skill's name to `loom-typescript`, at `.agents/skills/loom-typescript/`, with `name: loom-typescript` in its frontmatter and a description that names TypeScript.
+- Change the changelog skill to one text that names no package's paths and no package's language, so one copy at a shared skill root serves every package, TypeScript and Rust alike. It tells the agent to read the package's `paths.changes` and `paths.changelog` from its `loom.config.json`.
+- Add the writer's version to each skill file's header, as in `<!-- Managed by loom init 0.21.0. sha256:… -->`. A `loom` older than the one that wrote a skill folder leaves that folder alone, under `--force` too, and warns to upgrade. The sweep of files the running `loom` no longer ships now covers every skill folder the run writes, the changelog skill's included.
+- Change what an existing package sees on its first `loom init` that writes the piece `skill`: init rewrites every skill file with the versioned header, though its content is the same, adds a link under `.claude/skills/` for each skill, and removes the earlier `.agents/skills/loom/` folder and a `.claude/skills/loom` link to it when every file there is init's and unedited; otherwise it keeps the folder and warns. In a monorepo at a terminal, it first asks where to write the skills, and once a skill root outside the package is confirmed, it removes the copies it wrote in the package directory, keeping an edited copy with a warning.
+
+- Add a piped view to a declared result. `views()` takes `piped` beside `default` on a Command, an Application, and a plugin hook's `AttachedCommand`, as in `.views({}, { piped: 'json' })`. Core renders the default view on a terminal and the piped view when stdout is not a terminal, a captured `invoke()` call included, and `--format` selects over both. A failure keeps the declared default's media type, so a piped run that prints JSON on success still writes the failure's text to stderr.
+- Add `piped` to `ResultNode`, so `inspect()` and the manifest publish the view a pipe renders, equal to `default` when a result names none.
+- Change the formatter's `--format` description to `Select the output format, records on a terminal and json otherwise.` for a Command whose piped view differs from its default, and keep it as it was otherwise. The skills plugin's command references mark the two views `(default on a terminal)` and `(default otherwise)`.
+
+- Add `processGroup: true` to an attached `host.spawn`, which starts the child in a session and process group of its own with its streams still connected, so `kill()` and an abort of the spawn's `signal` reach the child and every process it started in its group, such as `git fetch` and its helpers. The type forbids it with `stdin: 'inherit'`. Terminal keys no longer reach such a child: pass the run's `signal` so Ctrl-C still ends it. See [child programs](../docs/core/host.md#child-programs).
+- Add `signal` to `ChildExit`'s `exited` kind: the name of the signal that ended the child, such as `'SIGTERM'`, or `undefined` for a child that exited on its own, while `code` stays 128 plus the signal's number, so a caller can tell its own `SIGTERM` from an exit status of 143.
+- Add `stdin: 'pipe'` to an attached `host.spawn`, exclusive with `input` and `stdin: 'inherit'`, and `child.stdin`, a new `ChildStdin` export with `write(chunk)` and `end()`, for a caller that writes to a child while it runs, such as a per-line protocol. Neither promise rejects: a write after the child exits, after `abandon()`, or after `end()` does nothing.
+
+- Add `processGroup`, `stdin`, `stdout`, and `stderr` to `mockProcess`'s `ProgramCall`. A script reads the child's stdin as a stream, each chunk the run writes to `child.stdin` as it is written, and writes output before it answers, delivered where the spawn sent the stream, so a per-line protocol is testable with no real program. See [mockProcess](docs/reference/testing.md#mockprocess).
+- Add `signal` to `ProgramAnswer`, in place of `code`, for a child an ending signal ended. A scripted child's exit now names its ending signal, the call's `signal` aborts with that signal's name as its `reason`, and an ending signal or `abandon()` settles with the output the script wrote before it.
+
+- Add the Rust authoring skill, `loom-rust`. In a Rust package, `loom init` writes it beside the changelog skill, at `.agents/skills/loom-rust/` under the skill root with a link at `.claude/skills/loom-rust`: a `SKILL.md` and six references that teach a coding agent how a Rust Loom application fits together. Its links name Loom's documentation at the tag of the Rust release the skill was last reviewed against, `rust/v<version>`, whatever the running `loom`'s version. A TypeScript package never gets it, and a Rust package never gets `loom-typescript`. See [A Rust package](../docs/toolchain/init.md#a-rust-package).
+
+- Add an [unknown-option hook](../docs/core/lifecycle-hooks.md#handling-an-unknown-long-option) so a plugin can handle or remap an unrecognized long option after declared spellings take precedence.
+- Read supplied globals and a plugin’s own attached options [on an unknown command](../docs/core/middleware.md#options-on-an-unknown-command) with `routingOption`. The formatter honors `--format json` and `--format jsonl` on either side of the unknown word and writes one error line to stderr.
+
+### Fixes
+
+- Fix two runs that install the same folder at once, such as two terminals running `app skills install`, publishing the folder with files missing. One run's cleanup of leftover staging folders could remove files from the other run's staging folder while that run was still writing it, and the other run then renamed what was left into place and recorded the missing files as written. Cleanup now renames each leftover before it removes it, and so does the removal of a recorded folder, so a folder another run publishes at that moment stays whole. The run whose staging folder was taken, or whose rename into place meets the folder another run just published, fails with `Cannot write /home/me/.claude/skills/notes because another run changed the folder at the same time. Wait for that run to finish, then run the command again.`, and the folder holds its old files or one run's files, each whole, or is gone after an uninstall. A phrasebook can say the new sentence through the `@loomcli/plugins` entry `installation.folderChangedMeanwhile`. The next run that recovers a pending record or writes that folder still removes the staging and retired folders a stopped run left. See [Installation record](../docs/core/installation-record.md#installed-files).
+
+- Fix the `FatalError` view that [Failure views](../docs/core/failure-views.md#failure-views) recommended, which escaped the whole message with `style.escape(failure.message)`. A first-party plugin's message wraps a path in a `nowrap` frame, so through that view a failure such as a completion install that cannot reach its folder printed `Cannot reach ["nowrap"]/…` with the frame's delimiters as text, and, under a phrasebook, printed in English. A `FatalError`'s message is marked text its author wrote, so the documented view now prints the context's `message` as it is, and code that puts an operator's value into the message escapes that value where it raises the failure. The jsonkit and textstat examples and the `results-and-failures` reference of the authoring skill that `loom init` installs follow the new pattern. An application that copied the old view makes its view print `message`, and escapes each operator value at the site that raises the failure, wrapping in `style.escape` each value it already passes through `escapeControlCharacters`:
+
+  ```ts
+  override(FatalError, { render: (_failure, { message }) => `${message}\n` });
+  new FatalError(
+    `Path not found: "${style.escape(escapeControlCharacters(path))}". Run reader keys to list the keys at the root.`,
+  );
+  ```
+
+- Fix installs and uninstalls through `completion`, `skills`, `manpage`, and `service` that failed with core's generic line or changed files before they failed. Each run now reads every path it needs and checks that it may write every folder it writes or removes in, and empty every folder it replaces or removes, before it changes anything. A path it cannot reach, read, or write fails the run with `Cannot reach <path> because a file sits where one of its folders is needed.`, `Cannot reach <path> because one of its folders is a link to a folder that does not exist.`, `Cannot read <path> because you do not have permission to reach or read it.`, or `Cannot write <path> because you do not have permission to write or search there.`, each with its step, and with nothing changed. The sentence about a link is new; a phrasebook can say it through the `@loomcli/plugins` entry `installation.pathDangling`. The sentence about writing is reworded, because it now also prints for a folder that can be written but not searched: it read `because you do not have permission to write there. Make the location writable, then run the command again.` and reads `because you do not have permission to write or search there. Make the location writable and searchable, then run the command again.`; its entry `installation.writeUnwritable` keeps its name and parameters. See [Installation record](../docs/core/installation-record.md#installed-files).
+  - `notes skills install --force` with a file at `~/.agents` or `~/.agents/skills` used to replace the Claude copy of the skill, removing any file the operator added to it, and record it before it failed. It now fails naming `~/.agents/skills/<skill>` and leaves both targets as they were. Every run that writes several recorded targets checks them all first: `skills install`, `update`, and `uninstall` for `claude` and `agents`, and `completion update` and `completion uninstall` for each shell.
+  - An uninstall in a folder that cannot be written, such as a man page folder with mode `555`, used to fail with core's generic line, after the service plugin had stopped and disabled the service, or after the last completion shell had removed its script and left a record that listed it. It now fails before it stops anything or removes anything. Before, with `man1` at mode `555`:
+
+    ```console
+    $ notes manpage uninstall
+    notes: Something went wrong.
+    ```
+
+    After:
+
+    ```console
+    $ notes manpage uninstall
+    Cannot write /home/me/.local/share/man/man1/notes.1 because you do not have permission to write or search there. Make the location writable and searchable, then run the command again.
+    ```
+
+  - A recorded file the run cannot read, such as one man page of many with mode `000`, used to fail `manpage uninstall` after it removed the pages before it, and to fail an install that dropped the page after it wrote the new pages. Both now fail naming the page with every page in place.
+  - A symbolic link to a folder that is gone, such as `~/.local/share/man`, `~/.local/share/notes`, or `~/.claude` left behind by a dotfile manager, used to make `manpage install`, `completion install`, and `skills install` fail with core's generic line, and made `manpage uninstall` read the pages below it as gone and report nothing installed. Each now fails naming the path below the link, with nothing changed.
+  - A `ZDOTDIR` that names a file now fails `completion install`, `update`, and `uninstall` naming `.zshrc` below it, in place of core's generic line. `.bashrc` and the fish configuration read the same way.
+  - `notes skills install --project` used to replace the Claude copy of a skill and then fail on an `.agents/skills` folder it could not write. It now checks every target's skill folder first, and names the folder it cannot write, empty, or create, such as `.claude/skills` under a `.claude` folder that cannot be written, with no copy replaced.
+  - An installed skill folder an operator made read-only, such as with `chmod -R a-w ~/.claude/skills/notes`, used to make `skills update`, `install`, and `install --force` fail with core's generic line on every run, after they had moved the folder aside under a hidden retired name and left the record pending, and made `skills uninstall` fail with core's generic line too, with the folder still in place. Each now fails naming the folder, with both targets and the record as they were. The check covers every folder a run replaces or removes and each directory inside it, and names the first one the run may not write or search, such as `~/.claude/skills/notes/assets` after `chmod -R 644` on it. `skills update` used to fail there midway, with the Claude copy replaced, the Agents copy old, and the old folder left under a hidden retired name.
+  - A leftover `.<skill>.<random>.loom-retired` or `.loom-staging` folder beside an installed skill folder, left by an earlier version or a failed run, can hold a folder the run may not write or search. `skills install`, `update`, and `install --force`, and `skills uninstall` while the record was pending, used to fail on it with core's generic line on every run and leave the record pending. Each run now checks every leftover it would remove before it changes anything, and fails naming the directory that refuses, with the leftover kept under its name. Once the run's user can list, write, and search that directory, the next run that writes the skill's folder or recovers a pending record listing it removes the leftover and completes.
+  - A fresh install that fails on a blocked path now leaves a stopped run's leftover staging file of the record in place, and a pending record stays pending, until a run whose reads and checks pass removes or recovers them.
+  - `notes service install` now checks that it may write the new unit and the record before it stops and disables an earlier unit or creates the `output` folder, so a unit or record folder that cannot be written fails with every unit running and no folder created. A retry after a record that stayed pending now reloads the manager and commits the record, where it reported the unit unchanged and left the record pending.
+
+- Fix a row's facts reading as one more alias. Every row in help, the man page, and the generated skill references now separates its facts with a semicolon and a space, and keeps a comma between the names inside one fact: Command rows, option rows, argument rows, and man page entries. A row that read `(aliases: t, tp, needs a terminal, deprecated)` in the skill index now reads `(aliases: t, tp; needs a terminal; deprecated)`, a help row that read `edit  Edit a note.  (aliases: e, ed, deprecated: Use open instead.)` now reads `edit  Edit a note.  (aliases: e, ed; deprecated: Use open instead.)`, and an option row that read `--name <name>  (aliases: --nm, --nme, required)` now reads `--name <name>  (aliases: --nm, --nme; required)`. A row with one fact is unchanged.
+- Reword the two content-input source facts so the semicolon only separates facts: `file or piped stdin; - selects stdin` now reads `file or piped stdin, - selects stdin`, and `files and piped stdin; - places stdin` now reads `files and piped stdin, - places stdin`, which a phrasebook that holds either text sees.
+
+- Fix TypeScript 7.1 accepting a Command that cannot attach where it is attached, and an Application where a type annotation names globals, arguments, or options it does not declare. Under TypeScript 7.1, an Application's `command()` and a plugin's `commands` list accepted a Command that reads a global option the receiver does not declare, such as one a provider in its `uses` reads or one the registered Application declares, and `command()` accepted a union of Commands in which one branch declares a local option that repeats a global option's key. Under TypeScript 7.1, a value annotated as `Application<Args, Options, Globals>` accepted an Application whose declarations differ. TypeScript 7.1 now reports the same compile error for each as TypeScript 7.0. Code that compiles under TypeScript 7.0 is unchanged.
+
+- Fix `loom changelog write`, `loom changelog notes`, and `loom release cut --dry-run` accepting an uncommitted fragment whose name an earlier, consumed fragment used. They placed it at that earlier fragment's landing position. Now they refuse it with `<path>: commit the fragment before preparing a release.`, as they refuse any other uncommitted fragment.
+
+- Fix `loom pr check` and `loom release cut` for a workspace below the git root, so a directory beside the workspace, such as `rust/`, is no build input. A pull request that changes only such a directory needs no fragment or `skip-changelog` label, and `release cut` counts it against no library. Outside the workspace, `.github/`, a top-level file that is not Markdown, and `rust/skills/`, which holds the Rust authoring skill that `@loomcli/loom` carries, still affect the build.
+
+- Fix `install.sh --unmanaged --dir <directory>` replacing the binary that `install.json` records. When `<directory>/<name>` is the recorded binary, the script now fails before it downloads anything, exits 2, and leaves the binary and the record as they were: `<name>: --unmanaged cannot install into <directory>, which holds the installation that install.json records. Choose another directory for the side copy with --dir.` It used to install over the binary and leave the record naming the old digest, so the next self-update or digest check met a record that no longer matched. A directory the record does not name installs as before. Run `loom init --only install` to render the new script.
+
+- Fix `format()` advertising `--fields` on a Command whose `json` and `jsonl` views its author declares, where every use of the option failed with exit 2. The formatter now declares `--fields` only on a Command it appended `json`, `jsonl`, or both to, so such a Command's help page, `inspect()` node, and completion list no `--fields` row, and typing it is the unknown-option error. A `fields` option that the Command itself declares there is no longer the hook-collision build error. An Application's or another plugin's `fields` option still collides with the `--fields` the formatter declares on every Command it appended a view to and, hidden, on the root and every other group. A Command with one formatter-appended view keeps `--fields`, and a group keeps its hidden `--fields`. The `format` phrasebook entry `fieldsNeedEncoding` no longer receives an empty view list, so its sentence `Option "--fields" applies only to output the formatter provides, and the formatter provides none here. Remove the option.` is removed. [ADR-0218](../docs/decisions/0218-the-formatter-declares-fields-only-on-a-command-it-appended-a-json-or-jsonl-view-to.md) records the rule.
+
+- Fix a streamed `print` on a terminal that repeated text already on screen when its lane view threw at the final layout. The fallback now writes only the part of the unfinished line the cursor has not received, then the line break.
+
+- Fix the [service plugin](../docs/plugins/service.md) writing the systemd unit or launchd plist with mode `644`, which let other local users read the `environment` values in it. The plugin now writes the unit with mode `600`, and every `install` sets that mode, including one that finds a unit from an earlier release unchanged. When the unit is unchanged and another account owns it, so that the run may not change its mode, `install` fails with `Cannot set the mode of <path> because another account owns the file. Remove it or change its owner, then run notes service install again.` and calls no manager.
+
+- Fix the documentation URLs emitted by `@loomcli/eslint-plugin` rules and `loom init`'s TypeScript 7 warning to point at `typescript/docs/reference/eslint-plugin.md` after the TypeScript-specific documentation moved under `typescript/docs/`.
+
+- Change `loom release plan`, `loom release record`, `loom release cut`, and `loom pr check` to name this repository's TypeScript releases `typescript/v<version>`, in the annotated tag, the GitHub Release, and the release PR title `chore(release): Release typescript/v<version> - <description>`. Tags `v0.1.0` through `v0.20.0` stay in place.
+- Change the authoring skill's links to Loom's documentation to name the page at `blob/typescript/v<version>/`.
+
+- Fix MCP `tools/list` so integer and number inputs advertise numeric defaults, including values in lists and tuples. The listing omits a default if any value cannot be converted.
+
+- Fix uninstalls through `completion`, `skills`, `manpage`, and `service` that changed something before they failed on a leftover of a stopped run. An uninstall now checks that it may list each folder it cleans up and remove each leftover staging file it finds there, before it changes anything. See [Installation record](../docs/core/installation-record.md#installed-files).
+  - `notes service uninstall` with an installation record folder it could not list used to stop and disable the service and then fail. It now fails first, with the service running: `Cannot read /home/me/.local/state/notes/installation because you do not have permission to reach or read it. Make it readable, then run the command again.`
+  - `notes completion uninstall` used to remove one shell's script and startup line and then fail on a later shell whose stopped reinstall left a staging file in a folder that cannot be written, such as a read-only `ZDOTDIR`. It now fails with every shell in place, naming the file the leftover sits beside, such as `Cannot write /home/me/zdot/.zshrc because you do not have permission to write or search there.`
+  - `notes completion uninstall <shell>` checks each other shell's record that takes over a directory the removed shell created before it writes any of them, and `notes completion uninstall` resolves each such directory before it removes any shell.
+  - `notes skills uninstall` after a stopped install, with a skills folder that cannot be written, names the leftover it cannot remove, such as `~/.agents/skills/.notes.<random>.loom-retired`, where it named the skill folder.
+
+- Fix `completion uninstall` losing track of a startup line when a broken directory link hides the startup file. Install, update, and uninstall now name the unreachable file and leave the script and [installation record](../docs/core/installation-record.md#installed-files) intact. Repair the link and run the command again.
+
+- Show how to publish and attest a release under a tag prefix in the `loom-typescript` authoring skill, including how to install a specific version when another package owns the repository's latest release.
+
+- Teach child process groups, piped stdin, and the ending signal of a child in the `loom-typescript` authoring skill. An action passes `processGroup: true` and the run's `signal` for a child that starts its own children and needs no terminal. It writes through `child.stdin` under `stdin: 'pipe'`, and it tells a signal from an exit status by `signal`. The skill's testing reference now shows a `mockProcess` script that reads `stdin`, writes output before it answers, and answers a `signal`, and that a relative `ceiling` resolves against `cwd`.
+
+- Fix the relative links in release notes from a changelog below the repository root. `loom changelog notes` and the hidden `loom release plan` now rewrite each relative link to resolve from the repository root, because a GitHub Release resolves a relative link there. So `docs/guide.md` in `rust/CHANGELOG.md` prints as `rust/docs/guide.md`, and `../docs/guide.md` in `typescript/CHANGELOG.md` as `docs/guide.md`. Absolute URLs, anchors, paths that start with `/`, and links that climb above the root print as written, as do the notes of a changelog at the root or outside a git repository. See [loom changelog](../docs/toolchain/changelog.md).
+
 ## v0.20.0 - 2026-11-21
 
 This is the agents and operators release. An application's skills carry command references generated from its graph. Completion asks the application for values at every Tab, in Nushell too. MCP also serves over streamable HTTP, and `invoke` types its paths from the Application. `-v` now shows the log, which gains message templates, bound fields, redaction, several destinations, operator controls, and OpenTelemetry export. Loom says its own sentences in the operator's language through phrasebooks. Output gains streamed JSON Lines rows and `--fields`. Distribution gains npm launcher packages, a Homebrew formula, artifact attestation, and `install.sh --unmanaged`.

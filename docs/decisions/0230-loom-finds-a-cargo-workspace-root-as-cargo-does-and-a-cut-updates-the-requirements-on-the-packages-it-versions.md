@@ -2,10 +2,10 @@
 type: adr
 title: ADR-0230 - loom finds a Cargo workspace root as cargo does, and a cut updates the requirements on the packages it versions
 description: In a Rust package, loom finds the workspace root the way cargo does, through a [package] workspace key before any [workspace] table above, and past a root that excludes the package and lists neither its directory nor one above it as a member, so build, formula, and cut read the version and repository cargo reads. A cut also sets the version requirement of each path dependency on a package it versions, in the manifests it already reads, the package's, its workspace root's, and the ones sharedVersion lists, so the workspace still resolves after the cut. sharedVersion may list a member that inherits its version. The cut runs no cargo and expands no member list.
-status: proposed
+status: accepted
 binds: all
 created: 2026-12-14
-modified: 2026-12-14
+modified: 2026-12-15
 ---
 
 # ADR-0230 - loom finds a Cargo workspace root as cargo does, and a cut updates the requirements on the packages it versions
@@ -75,4 +75,4 @@ LM-733 implements this record in the `loom` tool and passes these tests, each th
 
 ## Status
 
-Proposed. The release PR that ships the behavior moves this record to accepted.
+Accepted in 0.21.0.

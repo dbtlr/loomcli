@@ -2,7 +2,7 @@
 type: adr
 title: ADR-0234 - A plugin can handle an unknown long option
 description: A synchronous hook can claim one unmatched long option during local parsing and remap it through the routed Command's table.
-status: proposed
+status: accepted
 binds: all
 created: 2026-12-15
 modified: 2026-12-15
@@ -28,4 +28,4 @@ A fixed collection of name/value pairs forces every application to consume a sec
 
 ## Status
 
-Proposed. The release that ships the hook accepts this record.
+Accepted in 0.21.0.

@@ -1,2 +1,0 @@
-- Add an [unknown-option hook](../docs/core/lifecycle-hooks.md#handling-an-unknown-long-option) so a plugin can handle or remap an unrecognized long option after declared spellings take precedence.
-- Read supplied globals and a plugin’s own attached options [on an unknown command](../docs/core/middleware.md#options-on-an-unknown-command) with `routingOption`. The formatter honors `--format json` and `--format jsonl` on either side of the unknown word and writes one error line to stderr.
