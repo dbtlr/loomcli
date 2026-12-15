@@ -73,6 +73,8 @@ on:
 
 Set `fetch-depth: 0` on the `actions/checkout` step so `loom changelog notes` has the full Git history it needs to order pending fragments for a prerelease.
 
+If `notes` lives in `packages/notes`, set `working-directory: packages/notes` on the build, checksum, and publish steps so Loom reads that package's manifest and changelog. The attestation action resolves paths from the repository root, so set `subject-path: 'packages/notes/dist/notes-*'` under its `with` key.
+
 Push `notes/v1.4.0` on the cut commit. In that run, build the binaries and checksums as above, then attest the binaries. For version `1.4.0`, self-update accepts attestations only from a run on `refs/tags/notes/v1.4.0`.
 
 In the publish step, pass the version alone to `loom changelog notes` and the full tag to `gh release create`. Set `--latest=false` on every release of `notes` so the other package keeps the latest release.
