@@ -109,7 +109,7 @@ pnpm loom release plan --repository owner/name --output plan.json
 
 `--repository` and `--output` are required. `--head` defaults to `HEAD`.
 
-The command reads the participating libraries at the head, takes their synchronized version, and resolves the cut commit: the first-parent commit that set that version. It extracts the notes for the release from the `v<version>` section of `CHANGELOG.md`, and fails when the heading is absent or the section carries no notes. It then reads each library from the registry, the tag, and the Release, and writes this plan to `--output`:
+The command reads the participating libraries at the head, takes their synchronized version, and resolves the cut commit: the first-parent commit that set that version. It extracts the notes for the release from the `v<version>` section of `CHANGELOG.md`, and fails when the heading is absent or the section carries no notes. Each relative link in the notes resolves from the repository root, as the Release resolves it, so `../docs/core/host.md` in `typescript/CHANGELOG.md` becomes `docs/core/host.md`, as [`loom changelog notes`](../toolchain/changelog.md) states. It then reads each library from the registry, the tag, and the Release, and writes this plan to `--output`:
 
 ```json
 {
