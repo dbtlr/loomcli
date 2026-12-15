@@ -10,7 +10,7 @@ cargo add loomcli-prompts
 
 ## Documentation
 
-The [Rust README](https://github.com/dbtlr/loomcli/blob/main/rust/README.md) shows a complete application and maps the crates, and the [author guides](https://github.com/dbtlr/loomcli/blob/main/rust/docs/guide/application.md) document the framework. The rustdoc on [docs.rs](https://docs.rs/loomcli-prompts) holds every signature.
+The [Rust README](https://github.com/dbtlr/loomcli/blob/rust/v0.21.0/rust/README.md) shows a complete application and maps the crates, and the [author guides](https://github.com/dbtlr/loomcli/blob/rust/v0.21.0/rust/docs/guide/application.md) document the framework. The rustdoc on [docs.rs](https://docs.rs/loomcli-prompts) holds every signature.
 
 ## License
 
