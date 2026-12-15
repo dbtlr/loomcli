@@ -48,7 +48,7 @@ import {
   pluginInstalledTwice,
   slotTaken,
 } from './rules.js';
-import type { CommandAttachHook, GraphBuiltHook } from './types.js';
+import type { CommandAttachHook, GraphBuiltHook, UnknownOptionHook } from './types.js';
 
 /**
  * The declaration record a plugin contributes its global options under, keyed by option name. Each
@@ -96,6 +96,7 @@ interface DeclaredPlugin {
   middleware?: { activate: 'always' | readonly string[]; load: () => unknown } | undefined;
   onCommandAttach?: CommandAttachHook | undefined;
   onGraphBuilt?: GraphBuiltHook | undefined;
+  onUnknownOption?: UnknownOptionHook | undefined;
   onFailure?: FailureHook | undefined;
   onLog?: LogHook | undefined;
   onLiveRegions?: LiveRegionsHook | undefined;
@@ -297,6 +298,8 @@ interface PluginDefinition<
    * rejects the graph by throwing a `DeclarationError`.
    */
   onGraphBuilt?: GraphBuiltHook;
+  /** Handles an unknown long option after routing. The first plugin to claim it wins. */
+  onUnknownOption?: UnknownOptionHook;
   /**
    * Called when a run, from `run()` or `invoke()`, renders a failure after graph build, and returns
    * hints to print under it.
@@ -699,6 +702,8 @@ interface BuiltPlugin {
   onCommandAttach: CommandAttachHook | undefined;
   /** The hook core calls once per graph build with the frozen graph, or nothing. */
   onGraphBuilt: GraphBuiltHook | undefined;
+  /** The hook that can claim an unknown long option on the command line. */
+  onUnknownOption: UnknownOptionHook | undefined;
   /** The hook core calls for each failure `run()` renders after graph build, or nothing. */
   onFailure: FailureHook | undefined;
   /** The hook core calls for each log event of a run, or nothing. */
@@ -788,6 +793,7 @@ function readPlugin(identity: string, declaration: DeclaredPlugin): BuiltPlugin 
     onGraphBuilt: declaration.onGraphBuilt,
     onLiveRegions: declaration.onLiveRegions,
     onLog: declaration.onLog,
+    onUnknownOption: declaration.onUnknownOption,
     phrasebooks,
     records: build.records,
     source,

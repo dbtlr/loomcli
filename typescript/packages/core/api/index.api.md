@@ -1311,6 +1311,12 @@ export const onSuspend: OnSuspend;
 export type Opener<Declared extends AnyProvider> = (context: ProviderContext<GlobalsOf<Declared>, ProvidedValues<Declared['uses']>>) => ValueOf<Declared> | Promise<ValueOf<Declared>>;
 
 // @public
+export interface OptionClaim {
+    remap?: readonly string[];
+    takesValue: boolean;
+}
+
+// @public
 export type OptionConfig = StringOption | BooleanOption | CountOption | ContentOption;
 
 // @public @sealed
@@ -1505,6 +1511,7 @@ export interface PluginDefinition<Options extends PluginOptions = PluginOptions,
     onGraphBuilt?: GraphBuiltHook;
     onLiveRegions?: LiveRegionsHook;
     onLog?: LogHook;
+    onUnknownOption?: UnknownOptionHook;
     options?: Options;
     phrasebooks?: Readonly<Record<string, readonly Phrasebook[]>>;
     source?: {
@@ -2024,11 +2031,22 @@ export class UnknownCommandError extends UsageError {
 }
 
 // @public @sealed
+export interface UnknownOption {
+    readonly attached: boolean;
+    readonly path: readonly string[];
+    readonly spelling: string;
+    readonly value: string | undefined;
+}
+
+// @public @sealed
 export class UnknownOptionError extends UsageError {
     constructor(spelling: string);
     static readonly code: string;
     readonly spelling: string;
 }
+
+// @public
+export type UnknownOptionHook = (option: UnknownOption) => OptionClaim | LoomError | undefined;
 
 // @public
 export abstract class UsageError extends LoomError {

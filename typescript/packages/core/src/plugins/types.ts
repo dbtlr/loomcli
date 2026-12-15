@@ -1,3 +1,4 @@
+import type { LoomError } from '../failures/errors.js';
 import type { ArgumentConfig, OptionConfig, Unmarked } from '../inputs/types.js';
 import type { CommandGraph, ResultNode } from '../inspection/inspect.js';
 import type { ResultView } from '../output/types.js';
@@ -81,3 +82,40 @@ export type CommandAttachHook = (command: AttachedCommand) => AttachedCommand;
  * @public
  */
 export type GraphBuiltHook = (graph: CommandGraph) => undefined;
+
+/**
+ * One otherwise unrecognized long spelling in the routed Command's argv.
+ *
+ * @public
+ * @sealed
+ */
+export interface UnknownOption {
+  /** The canonical path of the Command whose table was read. */
+  readonly path: readonly string[];
+  /** The spelling including the leading double hyphen, without any attached value. */
+  readonly spelling: string;
+  /** Whether the word includes an equals sign, even with an empty value. */
+  readonly attached: boolean;
+  /** The attached text or eligible next word, absent if neither can supply a value. */
+  readonly value: string | undefined;
+}
+
+/**
+ * A claim on one unknown spelling. Core checks its value before reading any replacement.
+ *
+ * @public
+ */
+export interface OptionClaim {
+  /** A string occurrence requires a value. A flag leaves the next word alone. */
+  takesValue: boolean;
+  /** Complete option words to parse in place, with values attached. Omit to handle directly. */
+  remap?: readonly string[];
+}
+
+/**
+ * Return a claim or failure, or decline with `undefined` to try the next plugin.
+ *
+ * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/lifecycle-hooks.md#handling-an-unknown-long-option
+ * @public
+ */
+export type UnknownOptionHook = (option: UnknownOption) => OptionClaim | LoomError | undefined;

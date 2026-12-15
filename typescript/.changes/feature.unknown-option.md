@@ -1,0 +1,1 @@
+- Add an [unknown-option hook](../docs/core/lifecycle-hooks.md#handling-an-unknown-long-option) so a plugin can handle or remap an unrecognized long option after declared spellings take precedence.
