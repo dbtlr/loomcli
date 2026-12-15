@@ -358,6 +358,9 @@ _Avoid_: Terminal step, end of chain, action phase
 The invocation phase that reads words from the root downward and selects the Command whose table reads the remaining words. A plain word that is exactly a child's name or alias descends; a plain word that names no child ends routing as the Command's first argument when the Command declares one, and, at a Command with children that declares none, is an unknown-command error, which core holds, reading no word after it; an option word is read against the global options and, at a Command with children, that Command's own options, which bind to the Command routing finally reaches, and one none of those declares stops routing at the Command reached. Core once read the global options in a separate pre-scan before routing; the term is retired.
 _Avoid_: Dispatch (for selection), resolution, matching, pre-scan
 
+**Unknown-option hook**:
+A synchronous plugin hook that can claim one otherwise unknown long spelling on the routed Command and supply replacement option words during local parsing.
+
 **Misplaced option**:
 An option word the routed Command's table does not hold, while a visible Command below it declares it, such as a Command's own option typed before the Command's name, or a parent's own option that the routed Command declares with another value class. It is held as `MisplacedOptionError`, whose sentence names those Commands, or the routed Command.
 _Avoid_: Early option, out-of-scope option

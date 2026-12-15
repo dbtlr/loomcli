@@ -18,6 +18,7 @@ interface PluginDefinition<Options extends PluginOptions, Theme extends ThemeMap
     load: () => Promise<{ default: Middleware<Plugin<Options>> }>;
   };
   onCommandAttach?: CommandAttachHook;
+  onUnknownOption?: UnknownOptionHook;
   onGraphBuilt?: GraphBuiltHook; // see Judging the built graph
   onFailure?: FailureHook;
   onLog?: LogHook; // see Observing log events

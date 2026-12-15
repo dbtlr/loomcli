@@ -5,7 +5,7 @@ description: A plugin's options are global options with no difference from the a
 status: accepted
 binds: all
 created: 2026-10-03
-modified: 2026-11-19
+modified: 2026-12-15
 ---
 
 # ADR-0055 - An invocation routes on global options, then parses the routed Command's words against one table
@@ -78,3 +78,4 @@ Accepted in 0.8.0.
 - 2026-11-15: [ADR-0160](0160-a-command-with-an-action-may-declare-arguments-and-hold-children-and-an-exact-child-name-routes-first.md), proposed, narrows this record's sentence that routing is unambiguous because a Command with children takes no arguments, and its rejection of stopping routing at a parent's own option. On a Command that declares arguments, the plain word after a parent's own option that names no child is its first argument, and the option's declaration still decides whether that word is its value. It binds when that record is accepted.
 - 2026-11-15: [ADR-0161](0161-a-string-option-may-declare-an-arity-and-each-occurrence-takes-that-many-separate-words.md), proposed, reads a parent's own arity option with its words during routing and rebinds it only to an option of the same arity, because an arity count joins the value class. It binds when accepted; every other clause remains unchanged.
 - 2026-11-19: [ADR-0192](0192-core-holds-an-unknown-command-for-the-chain-and-a-plugin-runs-an-external-command-from-path.md), proposed, supersedes in part the **Route** step's clause that an unknown command is the one fault raised before the chain, and **Every fault but an unknown command is held**: core holds the unknown command too and raises it at the dispatch boundary, ahead of every other fault. Routing stops at the unknown word, nothing after it is parsed, filled, or validated, and only the `'always'` middleware run. Where the fault arises, its rank, and the three layers stand. It binds when that record is accepted.
+- 2026-12-15: [ADR-0234](0234-a-plugin-can-handle-an-unknown-long-option.md) lets a plugin handle an otherwise unknown long option after routing.

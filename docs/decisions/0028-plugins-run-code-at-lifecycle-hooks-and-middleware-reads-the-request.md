@@ -5,7 +5,7 @@ description: A plugin definition carries lifecycle hooks named on<Event> that co
 status: accepted
 binds: mixed
 created: 2026-09-15
-modified: 2026-12-13
+modified: 2026-12-15
 ---
 
 # ADR-0028 - Plugins run code at lifecycle hooks, and middleware reads the request
@@ -75,3 +75,4 @@ Accepted. The formatter increment proves it: both example applications install `
 - 2026-11-19: [ADR-0192](0192-core-holds-an-unknown-command-for-the-chain-and-a-plugin-runs-an-external-command-from-path.md), proposed, narrows the context this record gives a middleware. Beside `request`, which stays `null` under every held fault, the context gains `unknownCommand`, the unknown word and the words after it on a run that holds an unknown command, `invokedBy`, and `exitCode`, the code a takeover ends the run with. It answers one more part of the open question about request facts. It binds when that record is accepted.
 - 2026-12-05: **Binding scope.** Shared lifecycle hooks, held-fault pipeline, middleware request, view selection, and `--format` operator contract bind every implementation. TypeScript's type-erased `AttachedCommand` hook surface and `Register` interaction bind TypeScript alone.
 - 2026-12-13: [ADR-0226](0226-a-result-may-name-a-piped-view-that-renders-when-stdout-is-not-a-terminal.md), proposed, narrows **Selection is a variable on the context**. With no assignment, `view` reads the starting view of an invocation by name, else the declaration's default when stdout is a terminal and its piped view otherwise, and core renders that view. A failed run's selection skips the piped view and keeps the declared default's media type. The formatter's description names the piped view beside the default when they differ: `Select the output format, records on a terminal and json otherwise.` It binds when that record is accepted.
+- 2026-12-15: [ADR-0234](0234-a-plugin-can-handle-an-unknown-long-option.md) adds a synchronous hook for an unknown long option during local parsing.
