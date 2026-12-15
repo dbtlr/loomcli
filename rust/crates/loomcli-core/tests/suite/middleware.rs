@@ -2502,3 +2502,144 @@ async fn a_translated_source_failure_is_held_so_a_takeover_reports_nothing() {
     assert_eq!(ran(&app, &[], &[]).await, done("took over\n"));
     assert_eq!(recorded(&calls), ["application:SyntaxError"]);
 }
+
+#[tokio::test]
+async fn routing_option_validates_a_supplied_global_once_without_consuming_the_alias_tail() {
+    let validated = calls();
+    let aliases = Plugin::new("aliases").middleware(Activation::Always, |ctx, _| async move {
+        let unknown = ctx.unknown_command.as_ref().unwrap();
+        assert_eq!(unknown.word, "notes");
+        assert_eq!(
+            support::text_words(&unknown.rest),
+            ["--where=work", "--", "--scope", "other"]
+        );
+        assert!(ctx.request.is_none() && ctx.options.is_none());
+        for _ in 0..2 {
+            assert_eq!(
+                ctx.routing_option::<Option<String>>("scope")?.as_deref(),
+                Some("WORK")
+            );
+        }
+        Ok(())
+    });
+    let app = Application::new("app")
+        .plugins([aliases])
+        .global_option(
+            "scope",
+            Opt::string()
+                .aliases(["where"])
+                .validate(Word(Arc::clone(&validated))),
+        )
+        .command(Command::new("find").action(support::report));
+    let argv = ["notes", "--where=work", "--", "--scope", "other"];
+    assert_eq!(ran(&app, &argv, &[]).await, done(""));
+    assert_eq!(recorded(&validated), ["work"]);
+}
+
+#[tokio::test]
+async fn routing_option_shares_global_results_and_keeps_attached_values_private() {
+    let validated = calls();
+    let local = Arc::clone(&validated);
+    let owner = Plugin::new("owner")
+        .option(
+            "scope",
+            Opt::string().validate(Word(Arc::clone(&validated))),
+        )
+        .option(
+            "unread",
+            Opt::string().validate(Word(Arc::clone(&validated))),
+        )
+        .on_command_attach(move |command| {
+            command.option("local", Opt::string().validate(Word(Arc::clone(&local))))?;
+            Ok(())
+        })
+        .middleware(Activation::Always, |ctx, next| async move {
+            assert_eq!(
+                ctx.routing_option::<Option<String>>("local")?.as_deref(),
+                Some("LOCAL")
+            );
+            assert_eq!(ctx.routing_option::<Option<String>>("scope")?, None);
+            assert!(!ctx.own_options.validated("local"));
+            assert_eq!(next.run().await?, ChainOutcome::TakenOver);
+            Ok(())
+        });
+    let other = Plugin::new("other")
+        .on_unknown_option(|_| panic!("an unknown command never calls the option hook"))
+        .middleware(Activation::Always, |ctx, _| async move {
+            assert_eq!(ctx.routing_option::<Option<String>>("local")?, None);
+            assert_eq!(ctx.routing_option::<Option<String>>("private")?, None);
+            assert_eq!(ctx.routing_option::<Option<String>>("scope")?, None);
+            assert_eq!(ctx.routing_option::<Option<bool>>("quiet")?, Some(true));
+            assert_eq!(ctx.routing_option::<Vec<String>>("tags")?, ["one", "two"]);
+            assert_eq!(ctx.routing_option::<Option<u32>>("level")?, Some(2));
+            assert_eq!(ctx.routing_option::<Option<String>>("mode")?, None);
+            assert_eq!(ctx.routing_option::<Option<String>>("account")?, None);
+            Ok(())
+        });
+    let app = Application::new("app")
+        .plugins([settings(), owner, other])
+        .global_option("level", Opt::count().short('l'))
+        .global_option("account", Opt::string().env(["ACCOUNT"]))
+        .command(
+            Command::new("cache")
+                .option(
+                    "private",
+                    Opt::string().validate(Word(Arc::clone(&validated))),
+                )
+                .command(Command::new("find").action(support::report)),
+        );
+    let argv = [
+        "--local",
+        "local",
+        "cache",
+        "--tags",
+        "one",
+        "nope",
+        "--other",
+        "x",
+        "-qll",
+        "--tags=two",
+        "--private=secret",
+        "--unread=x",
+        "--scope=bad",
+    ];
+    assert_eq!(ran(&app, &argv, &[("ACCOUNT", "owner")]).await, done(""));
+    assert_eq!(recorded(&validated), ["local", "bad"]);
+}
+
+#[tokio::test]
+async fn routing_option_ignores_faulted_occurrences_and_resets_between_runs() {
+    let validated = calls();
+    let owner = Plugin::new("owner").middleware(Activation::Always, |ctx, next| async move {
+        if ctx.unknown_command.is_some() {
+            if let Some(value) = ctx.routing_option::<Option<String>>("scope")? {
+                ctx.out.print(&value).await?;
+            }
+        } else {
+            assert_eq!(ctx.routing_option::<Option<String>>("scope")?, None);
+            next.run().await?;
+        }
+        Ok(())
+    });
+    let app = Application::new("app")
+        .plugins([owner])
+        .global_option(
+            "scope",
+            Opt::string().validate(Word(Arc::clone(&validated))),
+        )
+        .command(Command::new("find").action(|_: Context| async { Ok(()) }));
+    for tail in [&["--scope"][..], &["--scope=bad"], &["--scope", "--"]] {
+        let mut argv = vec!["--scope=work", "nope"];
+        argv.extend_from_slice(tail);
+        assert_eq!(ran(&app, &argv, &[]).await, done(""));
+    }
+    assert!(recorded(&validated).is_empty());
+    for _ in 0..2 {
+        assert_eq!(
+            ran(&app, &["--scope=work", "nope"], &[]).await,
+            done("WORK\n")
+        );
+    }
+    assert_eq!(ran(&app, &["find", "--scope=home"], &[]).await, done(""));
+    assert_eq!(recorded(&validated), ["work", "work", "home"]);
+}

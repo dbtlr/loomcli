@@ -366,6 +366,14 @@ impl InputValues {
         read_as(self.options.get(name), Read::option(name))
     }
 
+    /// A single middleware lookup, with an absent value when the option was not visible.
+    pub(crate) fn read_option<T: FromInputValue>(
+        name: &str,
+        value: Option<&RawValue>,
+    ) -> Result<T, Error> {
+        read_as(Some(value.unwrap_or(&RawValue::Absent)), Read::option(name))
+    }
+
     /// The argument `name`, read as `T`, under the rules [`InputValues::option`] states.
     pub fn argument<T: FromInputValue>(&self, name: &str) -> Result<T, Error> {
         read_as(self.arguments.get(name), Read::argument(name))

@@ -85,6 +85,14 @@ async fn main() {
 
 The middleware can also read the routed Command (`context.command`), the graph, the request's arguments and local options by name (`context.request`), the spelling the operator typed for each of its options (`context.spellings`), and the host. `context.select_view(name)` chooses the result view, which is how the formatter's `--format` works.
 
+### Options on an unknown command
+
+Install the formatter before an alias middleware that can fail. The formatter reads its own `--format` and sets `context.media_type()`. Return the alias failure through the ordinary failure path. The formatter writes one error line for JSON or JSONL.
+
+An always-active middleware can read any explicitly supplied global option, plus local options its own plugin attached to the last Command reached. For a string global such as `--scope`, use `context.routing_option::<Option<String>>("scope")?`. Read a repeated string as `Vec<String>`. The first read validates the option and caches the outcome for this invocation. Omitted, faulted and rejected options read as absent. Reading no option runs no invocation validator.
+
+The parser recognizes declared spellings before and after the unknown word up to the first bare `--`. The original words in `context.unknown_command` stay intact for forwarding. An invocation by name stops before lowering, so this operation returns no value there.
+
 ## Commands
 
 `commands(list)` attaches ordinary Commands to the root of the application that installs the plugin, ahead of the application's own. They are declared like any other Command. Doctor is the whole case: one Command that renders a few checks through the pack views.
@@ -157,6 +165,7 @@ A plugin registers at most one handler per hook; a second registration panics at
 | --- | --- | --- |
 | `on_command_attach(Fn(&mut AttachedCommand))` | At graph build, once per Command, root first, depth first. | `Result<(), Error>`. The hook edits the Command in place: `option`, `argument`, the three group calls, `views`, and `extend`. |
 | `on_graph_built(Fn(&CommandGraph))` | Once the graph is built and frozen. | `Ok(())`, or a `DeclarationError` that rejects the graph. |
+| [`on_unknown_option(Fn(UnknownOption))`](#handling-an-unknown-long-option) | During parsing, for each otherwise unknown long option on the routed Command. | `Result<Option<OptionClaim>, Error>`. The first claim or failure ends the calls. |
 | `on_failure(Fn(&dyn Failure, &FailureHookContext))` | Once per rendered failure, before its view. | Hint lines: `()`, `Option<String>`, `String`, `Vec<String>`, or a `Result` of one. |
 | `on_log(Fn(&LogEvent, &LogDestination))` | Once per log event. | `()` or a `Result`. |
 | `on_live_regions(Fn(LiveRegionsState, &Arc<LiveRegionsHookContext>))` | Twice per span of drawn output: `Drawn` before the first live region frame, unfinished streamed row, or unfinished terminal print line, and `Closed` after the write that leaves none of them. Every call in a run borrows the same context. | `()` or a `Result`. Core reports the run's first error once, and later hooks still run. |
@@ -221,6 +230,32 @@ let app = Application::new("hello")
 let graph = app.inspect().unwrap();
 assert_eq!(graph.root.options[0].name(), "stamp");
 ```
+
+### Handling an unknown long option
+
+A search application can let an operator write `find --type note` or `find --type=note` for `find --eq=type:note`. Declare `eq` as a repeatable string option. The hook can then supply each filter in place, so the same validator and action see every spelling in order.
+
+```rust
+use std::ffi::OsString;
+use loomcli_core::{OptionClaim, Plugin};
+
+fn filters() -> Plugin {
+    Plugin::new("filters").on_unknown_option(|option| {
+        if option.path != ["find"] || option.spelling == "--fields" {
+            return Ok(None);
+        }
+        let mut word = OsString::from(format!("--eq={}:", &option.spelling[2..]));
+        if let Some(value) = option.value {
+            word.push(value);
+        }
+        Ok(Some(OptionClaim::string().remap([word])))
+    })
+}
+```
+
+The hook sees the canonical path and the long spelling, including `--`. The candidate value is an `Option<&OsStr>`. When `attached` is true it holds everything after the first `=`, even an empty value. Otherwise it holds the next word if a string option could take it. `OptionClaim::string()` requires a value. `OptionClaim::flag()` rejects an attached value and leaves the following word alone. Omit `remap` to handle the occurrence directly. A replacement must be a complete option word, with any value attached. It cannot call the hook again or change a setting already applied, such as verbosity.
+
+Return `Ok(None)` to let the next plugin try, or `Err(error)` to hold a failure. If every plugin declines, the usual error stands. Declared spellings and misplaced options keep precedence. A bare `--` ends option parsing. Completion and invocation by name never call the hook. The application can describe its syntax in help. See the [shared hook contract](../../../docs/core/lifecycle-hooks.md#handling-an-unknown-long-option).
 
 ## Extensions
 

@@ -1891,3 +1891,24 @@ async fn an_actions_invoke_inherits_the_environment_without_repeating_preparatio
     assert_eq!(read(&seen), [format!("{:?}", completed("imported\n", ""))]);
     assert_eq!(prepared.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn routing_option_never_reads_a_named_calls_unlowered_values() {
+    let plugin = Plugin::new("alias").middleware(Activation::Always, |ctx, next| async move {
+        assert_eq!(ctx.routing_option::<Option<String>>("scope")?, None);
+        next.run().await.map(|_| ())
+    });
+    let app = Application::new("app")
+        .plugins([plugin])
+        .global_option("scope", Opt::string())
+        .command(Command::new("find").action(support::report));
+    assert_eq!(
+        call(
+            &app,
+            &["nope"],
+            InvocationValues::new().option("scope", "work")
+        )
+        .await,
+        failed(2, "app: Unknown command \"nope\". Use one of: find.\n")
+    );
+}

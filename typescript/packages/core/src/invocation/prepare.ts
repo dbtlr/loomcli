@@ -113,6 +113,8 @@ export type DispatchOutcome = 'dispatched' | 'cancelled';
  * that validated in this run, whatever fault is held for another input.
  */
 export type Prepared = {
+  /** Lazy lookup for an unknown command, scoped to the plugin making the read. */
+  routingOption?: (identity: string, name: string) => Promise<unknown>;
   globals: OptionValues;
   options: Readonly<Record<string, unknown>> | null;
   own: (identity: string, inputs: readonly OptionInput[]) => Readonly<Record<string, unknown>>;
@@ -355,9 +357,12 @@ function ownUnderFault({ graph, ledger, routed }: Preparation): ReadonlySet<Inpu
  * that throws, leave the option absent and report nothing. The ledger keeps what this pass
  * settled before a throw, so the options validated ahead of it stand.
  */
-async function validateOwn(preparation: Preparation, globals: OptionValues): Promise<void> {
+async function validateHeldOptions(
+  preparation: Preparation,
+  globals: OptionValues,
+  only: ReadonlySet<InputDeclaration>,
+): Promise<void> {
   const { routed } = preparation;
-  const only = ownUnderFault(preparation);
   if (only.size === 0) {
     return;
   }
@@ -371,6 +376,54 @@ async function validateOwn(preparation: Preparation, globals: OptionValues): Pro
   } catch {
     // The held fault is the one raised, so a broken validator here reports nothing.
   }
+}
+
+/** Read a supplied global or a local attached by this plugin, without filling omitted options. */
+export function routingReader(
+  graph: BuiltGraph,
+  invocation: DispatchInvocation,
+  routed: ParsedInvocation,
+) {
+  const preparation = {
+    graph,
+    interactive: false,
+    invocation,
+    ledger: new ValidationLedger(),
+    routed,
+  };
+  const cache = new Map<InputDeclaration, Promise<unknown>>();
+  return async (identity: string, name: string): Promise<unknown> => {
+    const global = graph.globals.inputs.find((input) => input.name === name);
+    const input =
+      global ??
+      routed.command.inputs.find(
+        (entry) =>
+          entry.kind === 'option' &&
+          entry.name === name &&
+          routed.command.attachedBy.get(entry) === identity,
+      );
+    const options = global ? routed.values.globals : routed.values.locals;
+    if (!input || routed.faulted.has(name) || !isSupplied(options, name)) {
+      return undefined;
+    }
+    const prior = cache.get(input);
+    if (prior) {
+      return prior;
+    }
+    const value = validateRoutingOption(preparation, input);
+    cache.set(input, value);
+    return value;
+  };
+}
+
+/** A rejection or throw leaves the held error and a successful takeover untouched. */
+async function validateRoutingOption(
+  preparation: Preparation,
+  input: InputDeclaration,
+): Promise<unknown> {
+  const { routed, ledger } = preparation;
+  await validateHeldOptions(preparation, copyValues(routed.values.globals), new Set([input]));
+  return snapshot(ledger.values.read(input));
 }
 
 /**
@@ -556,7 +609,7 @@ export async function prepareDispatch(
   preparation.interactive =
     terminal && (marked === undefined || booleanValue(globals, marked.name, marked.config));
   const held = async (fault: unknown, options: Prepared['options']): Promise<Prepared> => {
-    await validateOwn(preparation, globals);
+    await validateHeldOptions(preparation, globals, ownUnderFault(preparation));
     return {
       fault: local.kind === 'held' ? local.fault : fault,
       globals,

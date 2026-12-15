@@ -30,4 +30,5 @@ mod results;
 mod routing;
 mod shutdown;
 mod spawn;
+mod unknown_option;
 mod validation;

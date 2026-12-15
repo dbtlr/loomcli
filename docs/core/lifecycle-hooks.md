@@ -5,7 +5,7 @@ binds: mixed
 
 # Lifecycle hooks
 
-A lifecycle hook is a function on the plugin definition that core calls at one named point of an Application's life. Its name is `on` followed by the event, with the subject where it carries meaning: `onCommandAttach`, [`onGraphBuilt`](#judging-the-built-graph), [`onFailure`](#failure-hints), [`onLog`](#observing-log-events), [`onLiveRegions`](#observing-live-regions), and [`onEnvironment`](plugin-contract.md#environment-preparation). A hook runs in sequence at its point; middleware wraps an invocation and keeps its name for that reason. Contributions from a middleware into an action's context are direction, not contract, and wait for a plugin that needs them. Core has no hook before or after an action, or at the start or end of a run: an `'always'` [middleware](middleware.md) already runs code around every dispatched action, and each reported failure's exit code reaches `onLog` in its [failure event](logging.md). [ADR-0028](../decisions/0028-plugins-run-code-at-lifecycle-hooks-and-middleware-reads-the-request.md) records the decision in its 2026-10-25 entry.
+A lifecycle hook is a function on the plugin definition that core calls at one named point of an Application's life. Its name is `on` followed by the event, with the subject where it carries meaning: `onCommandAttach`, [`onGraphBuilt`](#judging-the-built-graph), [`onUnknownOption`](#handling-an-unknown-long-option), [`onFailure`](#failure-hints), [`onLog`](#observing-log-events), [`onLiveRegions`](#observing-live-regions), and [`onEnvironment`](plugin-contract.md#environment-preparation). A hook runs in sequence at its point; middleware wraps an invocation and keeps its name for that reason. Contributions from a middleware into an action's context are direction, not contract, and wait for a plugin that needs them. Core has no hook before or after an action, or at the start or end of a run: an `'always'` [middleware](middleware.md) already runs code around every dispatched action, and each reported failure's exit code reaches `onLog` in its [failure event](logging.md). [ADR-0028](../decisions/0028-plugins-run-code-at-lifecycle-hooks-and-middleware-reads-the-request.md) records the decision in its 2026-10-25 entry.
 
 A new hook earns its place when it reaches a point no `'always'` middleware reaches and serves a use the log events do not. That entry rejected a run-start, a run-end, and a progress hook as second ways to do one job: a failure event already carries its exit code, an invocation's caller already receives its outcome, and a progress event reaches only the caller of its run. Symmetry with an existing hook is not a reason to add one.
 
@@ -95,6 +95,30 @@ The hook includes the declared default in its description, and the [piped view](
 - **Types.** Nothing a hook adds reaches the action's types: a hook-declared option is in `options` at run time and absent from the typed `options`, and a middleware reads it through `request`, which is untyped for that reason. A rule the types reject for an author is reached by a hook's erased call and reported at build; a JavaScript author's value that bypasses the types gets no rule.
 - **Rules.** A hook's calls are exempt from the four closures `action()` applies, to arguments, options, aliases, and children, and from nothing else. An input a hook declares whose key or spelling the Command, the Application's globals, another plugin's options, or another plugin's hook already use is the hook-collision error, naming the plugin and the Command; the rule reads across kinds, so a hook-declared argument collides with an option and a hook-declared option collides with an argument. `arguments` and `options` show the Command's own names, so a hook sees that case before it causes it, and the other three surface at build. Hooks compose in sequence, not first-in-wins: a later hook sees and can replace what an earlier one added, `views()` by name included, except that a value of a [collecting extension](extensions.md#collecting-extensions) joins the values before it and replaces none of them.
 - **Names.** `AttachedCommand`, `CommandAttachHook`, and `ResultView` are exported.
+
+## Handling an unknown long option
+
+A plugin can recognize a spelling that only the application understands. Here the application treats field names as equality filters on `find`, which declares a repeatable string option `eq`. Both `find --type note` and `find --type=note` supply `type:note` to that option.
+
+```ts
+import { plugin } from '@loomcli/core';
+
+export const filters = plugin('filters', {
+  onUnknownOption({ path, spelling, value }) {
+    if (path.length !== 1 || path[0] !== 'find' || spelling === '--fields') return undefined;
+    return { takesValue: true, remap: [`--eq=${spelling.slice(2)}:${value}`] };
+  },
+});
+```
+
+Core calls the hooks synchronously in installation order during the local parse of argv. Each receives the canonical Command path, the exact long spelling including `--`, the candidate value and whether it was attached. An attached value starts after the first `=`, even when empty. Otherwise the candidate is the next word if the [string option rules](options.md#string-values-and-token-consumption) allow it. An absent candidate reads as `undefined` in TypeScript. Rust preserves the native word. A hook can decline without reading or converting it.
+
+- **Decline.** Return `undefined` to try the next hook. If all decline, core holds the usual unknown-option error and leaves the next word alone.
+- **Claim.** Return `{ takesValue: true }` to handle a string occurrence or `{ takesValue: false }` to handle a flag. Only the first claim counts. Core holds the ordinary missing-value or unexpected-value error against the original spelling before applying any replacement. A flag leaves a separate word alone.
+- **Remap.** Include `remap`, a list of complete option words. Attach values to their spellings, as in `--eq=type:note`. Core reads each word in order against the routed Command's table, without calling the hook again or borrowing any more words. Normal repetition, validation, activation and source precedence apply. A replacement that needs a missing value fails at that occurrence. A replacement that targets a marked color, plain, background, verbose or quiet option fails as an unknown option under the original spelling. The run has already settled those choices.
+- **Fail.** Return a Loom failure to hold it at this position. As with any structural fault, parsing continues and middleware can still take over. A thrown exception follows the ordinary author failure path.
+
+Declared spellings always win, including hidden options, aliases, negative forms and options contributed by plugins. A malformed occurrence of a declared option stays its own error. The name between `--` and the first `=` must follow the [declared-name rule](options.md). The hook never receives invalid spellings such as `---type` or `--bad key`. In Rust the spelling must also be valid UTF-8, while the value keeps its native bytes. The hook never receives short options, misplaced options, a parent's own option that routing already read, words after `--`, an invocation by name or an unknown command's tail. It cannot reopen routing. Installation adds no names to help, the manifest or completion. An application can explain its syntax in its own help. Partial reads never call the hook, so an unresolved option in earlier words leaves completion with no position. See [ADR-0234](../decisions/0234-a-plugin-can-handle-an-unknown-long-option.md).
 
 ## Judging the built graph
 

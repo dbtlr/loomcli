@@ -1237,6 +1237,7 @@ export interface MiddlewareContext<Options extends PluginOptions = PluginOptions
     readonly out: Out;
     readonly ownOptions: Partial<PluginOptionValues<Options>> & Readonly<Record<string, unknown>>;
     readonly request: Request_2 | null;
+    routingOption<Name extends string>(name: Name): Promise<MiddlewareContext<Options>['ownOptions'][Name] | undefined>;
     readonly signal: AbortSignal;
     readonly spellings: PluginOptionSpellings<Options>;
     get transform(): ResultTransform | undefined;
@@ -1309,6 +1310,12 @@ export const onSuspend: OnSuspend;
 
 // @public
 export type Opener<Declared extends AnyProvider> = (context: ProviderContext<GlobalsOf<Declared>, ProvidedValues<Declared['uses']>>) => ValueOf<Declared> | Promise<ValueOf<Declared>>;
+
+// @public
+export interface OptionClaim {
+    remap?: readonly string[];
+    takesValue: boolean;
+}
 
 // @public
 export type OptionConfig = StringOption | BooleanOption | CountOption | ContentOption;
@@ -1505,6 +1512,7 @@ export interface PluginDefinition<Options extends PluginOptions = PluginOptions,
     onGraphBuilt?: GraphBuiltHook;
     onLiveRegions?: LiveRegionsHook;
     onLog?: LogHook;
+    onUnknownOption?: UnknownOptionHook;
     options?: Options;
     phrasebooks?: Readonly<Record<string, readonly Phrasebook[]>>;
     source?: {
@@ -2024,11 +2032,22 @@ export class UnknownCommandError extends UsageError {
 }
 
 // @public @sealed
+export interface UnknownOption {
+    readonly attached: boolean;
+    readonly path: readonly string[];
+    readonly spelling: string;
+    readonly value: string | undefined;
+}
+
+// @public @sealed
 export class UnknownOptionError extends UsageError {
     constructor(spelling: string);
     static readonly code: string;
     readonly spelling: string;
 }
+
+// @public
+export type UnknownOptionHook = (option: UnknownOption) => OptionClaim | LoomError | undefined;
 
 // @public
 export abstract class UsageError extends LoomError {

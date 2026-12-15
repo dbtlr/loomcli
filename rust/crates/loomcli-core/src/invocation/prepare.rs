@@ -6,7 +6,8 @@
 //! two outranks a configuration source's fault, and a source's fault takes the place of every
 //! validation problem. A held unknown command skips these phases.
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
 
 use crate::__private::{RawValue, RunState};
 use crate::application::declaration::ApplicationDeclaration;
@@ -26,7 +27,7 @@ use crate::inspection::{CommandGraph, OptionNode, reported_spelling};
 use crate::plugins::{Request, UnknownCommand};
 
 use super::chain::{Dispatch, OwnValues};
-use super::parse::{OptionValues, ParsedInvocation, RoutingFailure, candidates_of};
+use super::parse::{OptionValues, ParsedInvocation, RoutingFailure, RoutingInputs, candidates_of};
 use super::{InvokedBy, RunInputs};
 
 /// One prepared dispatch: what the dispatch boundary does, and what the chain ahead of it reads.
@@ -37,7 +38,7 @@ pub(crate) struct Prepared {
 }
 
 impl Prepared {
-    /// Prepares an unknown command for the chain without reading or validating its inputs.
+    /// The routing options stay separate so they neither activate middleware nor fill a request.
     pub(crate) fn unknown_command(held: RoutingFailure<'_>) -> Self {
         Self {
             boundary: Boundary::Held(held.error()),
@@ -50,6 +51,89 @@ impl Prepared {
                 unknown_command: Some(held.unknown),
             },
         }
+    }
+}
+
+/// A run-local cache. Only supplied, well-formed occurrences have a cell. Each cell
+/// also remembers rejection so even concurrent reads run the validator at most once.
+pub(crate) struct RoutingOptions {
+    options: OptionValues,
+    path: Vec<String>,
+    cache: BTreeMap<String, OnceLock<RawValue>>,
+}
+
+impl RoutingOptions {
+    pub(crate) fn new(inputs: RoutingInputs, path: &[String]) -> Self {
+        let RoutingInputs { options, faulted } = inputs;
+        let cache = options
+            .spellings
+            .iter()
+            .filter(|(name, _)| !faulted.contains(name))
+            .map(|(name, _)| (name.clone(), OnceLock::new()))
+            .collect();
+        Self {
+            options,
+            path: path.to_vec(),
+            cache,
+        }
+    }
+
+    pub(crate) fn read(&self, plugin: &str, name: &str, run: &Run<'_>) -> Option<&RawValue> {
+        let cell = self.cache.get(name)?;
+        let local = run.application.root.at(&self.path)?;
+        let global = run
+            .application
+            .globals
+            .iter()
+            .any(|option| option.name == name);
+        // Check visibility on every read, including an already cached local option.
+        if !global
+            && !local
+                .attached_by
+                .iter()
+                .any(|input| !input.argument && input.name == name && input.identity == plugin)
+        {
+            return None;
+        }
+        Some(cell.get_or_init(|| {
+            let input = InputIdentity::new(global, InputKind::Option, name);
+            self.validate(input, local, run)
+        }))
+    }
+
+    fn validate(
+        &self,
+        input: InputIdentity,
+        local: &CommandDeclaration,
+        run: &Run<'_>,
+    ) -> RawValue {
+        let mut ledger = Ledger::default();
+        // A rejection or validator error cannot replace the held failure or defeat a takeover.
+        let _ = validate_values(
+            &Invocation {
+                globals: &run.application.globals,
+                locals: &local.inputs,
+                groups: &[],
+                stdin: None,
+                interactive: false,
+                command: &self.path,
+                declared: run.declared,
+                host: run.host,
+                named: None,
+                passthrough: &[],
+                only: Some(std::slice::from_ref(&input)),
+                sources: &Provenance::default(),
+                args: &[],
+                options: &self.options,
+                spelling: &|name| {
+                    option_node(run.graph, &self.path, name, input.global)
+                        .map_or_else(|| format!("--{name}"), |node| reported_spelling(node))
+                },
+                cancelled: run.cancelled,
+            },
+            &mut ledger,
+        );
+        ledger.value(&input).cloned().unwrap_or(RawValue::Absent)
     }
 }
 

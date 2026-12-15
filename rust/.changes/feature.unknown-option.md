@@ -1,0 +1,1 @@
+- Add [`Plugin::on_unknown_option`](docs/guide/writing-a-plugin.md#handling-an-unknown-long-option) so an application can handle or remap an unmatched long spelling after declared options and aliases take precedence.

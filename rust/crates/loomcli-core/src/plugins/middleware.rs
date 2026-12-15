@@ -137,7 +137,7 @@ impl OwnOptions {
     }
 }
 
-/// The unmatched command word and the words routing left unread.
+/// The unmatched command word and the unchanged words after it.
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct UnknownCommand {
@@ -163,7 +163,7 @@ pub struct MiddlewareContext<O> {
     pub command: Arc<CommandNode>,
     /// The routed invocation; `None` under a held fault and on a group.
     pub request: Option<Request>,
-    /// The unmatched word and unread tail while the chain holds an unknown command.
+    /// The unmatched word and unchanged tail while the chain holds an unknown command.
     pub unknown_command: Option<Arc<UnknownCommand>>,
     /// Whether this run received argv or an invocation by name.
     pub invoked_by: InvokedBy,
@@ -275,7 +275,8 @@ impl<O> MiddlewareContext<O> {
 
     /// Sets the media type on a run with no result. The last assignment before dispatch wins.
     ///
-    /// On a Command with a result, the dispatch boundary rejects this assignment.
+    /// The dispatch boundary rejects this assignment on a successfully routed Command
+    /// with a result. An unknown command has no selected result even at such a Command.
     pub fn set_media_type(&self, media_type: &str) {
         let mut selection = locked(&self.selection);
         if !selection.reached {
@@ -305,6 +306,22 @@ impl<O> MiddlewareContext<O> {
     /// an integer, or another type that always holds a value is the `input-read` fault.
     pub fn option<T: FromInputValue>(&self, name: &str) -> Result<T, Error> {
         self.globals.option(name)
+    }
+
+    /// On an unknown command in argv, read a supplied global or an option this plugin
+    /// attached to the last Command reached. The first read validates the option and caches
+    /// the result for this invocation. The original words remain available for takeover.
+    ///
+    /// Missing, inaccessible, faulted and rejected options read as absent, as does every read
+    /// on another path. Use `Option<T>` for one value (including a flag or count) and
+    /// `Vec<T>` for repeated values, as for [`Self::option`].
+    pub fn routing_option<T: FromInputValue>(&self, name: &str) -> Result<T, Error> {
+        let value = self
+            .run
+            .calls
+            .as_ref()
+            .and_then(|scope| scope.routing_option(&self.run, &self.identity, name));
+        InputValues::read_option(name, value)
     }
 
     /// Registers a synchronous shutdown handler for this run.

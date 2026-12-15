@@ -1,2 +1,1 @@
-jsonkit: Unknown command "typo". Use one of: help, doctor, completion, mcp, manpage, get, keys, select, stats.
-Run "jsonkit --help" to see the usage.
+{"error":{"code":"unknown-command","exitCode":2,"message":"Unknown command \"typo\". Use one of: help, doctor, completion, mcp, manpage, get, keys, select, stats.","hints":["Run \"jsonkit --help\" to see the usage."]}}

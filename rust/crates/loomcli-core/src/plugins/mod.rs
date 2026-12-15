@@ -22,7 +22,7 @@ pub use extension::{
 };
 pub use hooks::{
     AttachedCommand, AttachedViews, EnvironmentAdditions, EnvironmentContext, FailureHookContext,
-    Hints, IntoHints,
+    Hints, IntoHints, OptionClaim, UnknownOption,
 };
 pub use middleware::{
     ChainOutcome, MiddlewareContext, Next, OwnOptions, Request, Spellings, UnknownCommand,

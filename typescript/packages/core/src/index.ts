@@ -250,7 +250,14 @@ export type {
   RowViews,
   View,
 } from './output/types.js';
-export type { AttachedCommand, CommandAttachHook, GraphBuiltHook } from './plugins/types.js';
+export type {
+  AttachedCommand,
+  CommandAttachHook,
+  GraphBuiltHook,
+  OptionClaim,
+  UnknownOption,
+  UnknownOptionHook,
+} from './plugins/types.js';
 export type { ReleaseFacts } from './shipping/types.js';
 
 export type {

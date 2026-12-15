@@ -29,7 +29,7 @@ use super::extension::{ExtensionSubject, admit_descriptor, values_literal};
 use super::wording::plugin_sentence;
 use super::{
     AnyExtension, AttachedCommand, ConfigurationSource, EnvironmentAdditions, EnvironmentContext,
-    FailureHookContext, Hints, IntoHints, MiddlewareContext, Next,
+    FailureHookContext, Hints, IntoHints, MiddlewareContext, Next, OptionClaim, UnknownOption,
 };
 
 /// The options of a plugin that declares none typed.
@@ -69,6 +69,10 @@ pub(crate) type MiddlewareHandler =
 /// An `on_command_attach` hook.
 pub(crate) type AttachHook =
     Arc<dyn Fn(&mut AttachedCommand) -> Result<(), crate::Error> + Send + Sync>;
+
+/// An `on_unknown_option` hook, in installation order.
+pub(crate) type UnknownOptionHook =
+    Arc<dyn Fn(UnknownOption<'_>) -> Result<Option<OptionClaim>, crate::Error> + Send + Sync>;
 
 /// An `on_graph_built` hook.
 pub(crate) type GraphHook = Arc<dyn Fn(&CommandGraph) -> Result<(), crate::Error> + Send + Sync>;
@@ -185,6 +189,7 @@ impl crate::__private::PluginState {
             middleware: None,
             on_command_attach: None,
             on_graph_built: None,
+            on_unknown_option: None,
             on_failure: None,
             on_log: None,
             on_live_regions: None,
@@ -594,6 +599,28 @@ impl<O: Inputs> Plugin<O> {
         );
         plugin.inner.on_graph_built = Some(Arc::new(hook));
         plugin
+    }
+
+    /// Offers otherwise unknown long spellings after routing, in installation order.
+    ///
+    /// Return `Ok(None)` to decline, `Ok(Some(claim))` to handle or remap the occurrence,
+    /// or `Err(failure)` to hold that error. The first claim or failure ends the calls.
+    /// Declared and misplaced options keep their usual behavior. Partial reads, including
+    /// completion, and invocations by name never call this hook.
+    #[track_caller]
+    pub fn on_unknown_option(
+        mut self,
+        hook: impl Fn(UnknownOption<'_>) -> Result<Option<OptionClaim>, crate::Error>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        raise(
+            self.inner
+                .check_vacant(self.inner.on_unknown_option.is_some(), "on_unknown_option"),
+        );
+        self.inner.on_unknown_option = Some(Arc::new(hook));
+        self
     }
 
     /// Registers the hook that adds hint lines below a failure's report.

@@ -5,7 +5,7 @@ description: Every failure class declares a static kebab-case code, read like it
 status: accepted
 binds: mixed
 created: 2026-10-06
-modified: 2026-12-13
+modified: 2026-12-15
 ---
 
 # ADR-0064 - A failure class declares a failure code, and a plugin encodes the failure form by media type
@@ -69,3 +69,4 @@ Accepted in 0.9.0.
 - 2026-11-19: [ADR-0192](0192-core-holds-an-unknown-command-for-the-chain-and-a-plugin-runs-an-external-command-from-path.md), proposed, narrows **A middleware reads its own validated options under a held fault**: an unknown command is the one held fault under which core validates no plugin option, so `ownOptions` is empty and the formatter reads no `--format`, and an unknown command's output stays as it was before core held it. It binds when accepted; every other clause remains unchanged.
 - 2026-12-05: **Binding scope.** Shared failure codes, `{ code, exitCode, message, hints }` failure form, and media-type failure encoders bind every implementation. JavaScript static-field capture rules and non-string/promise encoder checks bind TypeScript alone.
 - 2026-12-13: [ADR-0226](0226-a-result-may-name-a-piped-view-that-renders-when-stdout-is-not-a-terminal.md), proposed, narrows the promise that a run that prints JSON on success prints JSON on failure. A run that renders a piped view because stdout is not a terminal and nothing selected another fails under the declared default's media type, so a piped `json` view's failure is written as text. A selected `json` view, `--format json` included, still selects the JSON failure line. It binds when that record is accepted.
+- 2026-12-15: [ADR-0235](0235-middleware-can-read-supplied-options-on-an-unknown-command.md), proposed, allows an assigned media type on an unknown command and keeps ordinary own options empty there. It binds when ADR-0235 is accepted.
