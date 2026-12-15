@@ -2,10 +2,10 @@
 type: adr
 title: ADR-0227 - An attached child program can lead a process group, name its ending signal, and take piped stdin
 description: Three additions to the spawn contract. processGroup true on an attached spawn starts the child in a session and process group of its own with its streams still connected, and kill() and an abort of the spawn's signal then signal the whole group; the type forbids it with stdin inherit, and terminal keys no longer reach the child. ChildExit's exited kind gains signal, the name of the signal that ended the child, or undefined, while code stays 128 plus its number. stdin pipe, exclusive with input, gives the Child a stdin with write and end, whose promises never reject. The mock's ProgramCall gains processGroup and streamed stdin and output, an ending signal is the abort reason of the call's signal, and an answer may name a signal. None of it is breaking. It extends ADR-0107's Child programs clause, narrows ADR-0215's clause that an abandoned child stays in the application's own process group and replaces its mock's empty abandoned exit, and gives the first function of Rust's ADR-0008 a second caller.
-status: proposed
+status: accepted
 binds: mixed
 created: 2026-12-13
-modified: 2026-12-13
+modified: 2026-12-15
 ---
 
 # ADR-0227 - An attached child program can lead a process group, name its ending signal, and take piped stdin
@@ -159,7 +159,7 @@ A per-line exchange is now the caller's to pace. A caller that writes without aw
 
 ## Status
 
-Proposed. The release PR that ships LM-736's implementation moves this record to accepted.
+Accepted in 0.21.0.
 
 ## Changelog
 

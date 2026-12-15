@@ -2,7 +2,7 @@
 type: adr
 title: ADR-0233 - An MCP tool call renders what its Command prints, and a Command may name another view for MCP
 description: A tool call passes no view unless its Command names one, so it renders what the Command prints in a captured run, its piped view, and carries structuredContent only when that view declares application/json. mcpCommand's view names another view for MCP alone, and a name the Command's result does not declare fails every build.
-status: proposed
+status: accepted
 binds: all
 created: 2026-12-15
 modified: 2026-12-15
@@ -43,7 +43,7 @@ This narrows [ADR-0063](0063-the-mcp-plugin-serves-opted-in-commands-as-tools.md
 
 ## Status
 
-Proposed. The release PR that ships the implementation moves this record to accepted.
+Accepted in 0.21.0.
 
 ## Changelog
 

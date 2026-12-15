@@ -2,10 +2,10 @@
 type: adr
 title: ADR-0229 - Release facts carry the tag prefix, and self-update reads its releases under it
 description: loom build --release bakes the tagPrefix key of loom.config.json into the release group of the release facts, through the define for TypeScript and LOOM_RELEASE for Rust. Every tag self-update reads or names is <tagPrefix>v<version>, the download, the latest redirect, the feed, the attestation's ref, and its sentences. A prefixed application takes releases/latest when it names one of its own releases and otherwise reads the release feed, which every application now reads for up to ten pages. A tag under another prefix never supplies a release. The notice cache records the prefix. An application with no prefix reads v<version> as before.
-status: proposed
+status: accepted
 binds: all
 created: 2026-12-14
-modified: 2026-12-14
+modified: 2026-12-15
 ---
 
 # ADR-0229 - Release facts carry the tag prefix, and self-update reads its releases under it
@@ -78,4 +78,4 @@ LM-724 implements this record in both implementations and passes these tests, ea
 
 ## Status
 
-Proposed. The release PR that ships the behavior moves this record to accepted.
+Accepted in 0.21.0.

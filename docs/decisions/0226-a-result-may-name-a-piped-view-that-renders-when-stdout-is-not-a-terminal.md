@@ -2,7 +2,7 @@
 type: adr
 title: ADR-0226 - A result may name a piped view that renders when stdout is not a terminal
 description: A declared result may name a piped view beside its default. When nothing selects a view, core renders the default on a terminal and the piped view otherwise, a captured run included. A failure keeps the declared default's media type. inspect() and the manifest publish the piped view, and the formatter's --format line names both views.
-status: proposed
+status: accepted
 binds: all
 created: 2026-12-13
 modified: 2026-12-15
@@ -54,21 +54,7 @@ This narrows [ADR-0023](0023-a-command-declares-its-result-and-core-resolves-its
 
 ## Status
 
-Proposed. The release PR that ships the implementation moves this record to accepted.
-
-LM-735 implements it in TypeScript and Rust. Each language proves, through its public surface and with exact bytes where the bytes are operator output:
-
-- **The declaration.** `views(…, { default: 'records', piped: 'json' })` in TypeScript, on a Command, an Application, and an `AttachedCommand`, and `.piped_view("json")` in Rust, on `ResultViews`, `RowViews`, and `AttachedViews`. Both name a view the formatter appends later. A later `views()` call that names no piped view keeps it, and with none named the piped view follows a later default.
-- **The order.** On a mock process whose stdout is a terminal, a bare run renders the default. With stdout off a terminal, it renders the piped view. `--format` selects over both in either destination. `invoke()` with no `view` renders the piped view, and `invoke()` with `{ view }` renders that view. A middleware's `view` reads the piped view off a terminal, and `mediaType` reads that view's media type.
-- **Only stdout.** `CI` set and `--plain` change neither choice, on a terminal or off it.
-- **MCP.** A tool call on a Command with a json view still gets the json view, and one on a Command with no `application/json` view renders the piped view.
-- **A failure.** A piped run whose piped view is `json()` writes the failure's text report to stderr, not the JSON line, and the same run with `--format json` writes the JSON line. A rows result that stops early under a piped `jsonlRows()` view leaves its lines and the incomplete-result line.
-- **A name no view answers.** A piped name the record lacks renders the default on a terminal and fails through the ordinary render failure off one.
-- **Published.** `inspect()` publishes `piped`, equal to `default` when none is named. The manifest prints it after `default`.
-- **One line.** For a Command with a piped view, the help page, the skills command reference, the man page, the completion description, and the manifest each carry `Select the output format, records on a terminal and json otherwise.`, and a Command without one keeps `Select the output format, <default> by default.` byte for byte. The skills command reference's `## Result` block marks the default ` (default on a terminal)` and the piped view ` (default otherwise)`, and keeps ` (default)` when they are one view.
-- **Shared cases.** One example Command in each language declares a piped view, and the shared conformance cases capture its help row, its manifest, its piped run, and a failed piped run. Every case whose manifest gains `piped` is refreshed.
-- **The hook example.** The formatter hook example in `docs/core/lifecycle-hooks.md` returns to a compiled `ts` fence once `piped` exists in both languages' types.
-- **The failure-encoder diagnostic.** The `failure-encoder-taken` rule's declared explanation, which `docs/core/diagnostics.md` is generated from, says the encoder is the one the selected view declares, the declared default standing in for the piped view, or on a Command that declares no result the one a middleware assigned.
+Accepted in 0.21.0.
 
 ## Changelog
 

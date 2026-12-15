@@ -2,10 +2,10 @@
 type: adr
 title: ADR-0225 - Service starts and status --check verify a stable process
 description: The service plugin compares two manager readings three seconds apart before confirming a start or passing status --check. Ordinary status still reports immediately and exits 0 for every report.
-status: proposed
+status: accepted
 binds: all
 created: 2026-12-13
-modified: 2026-12-13
+modified: 2026-12-15
 ---
 
 # ADR-0225 - Service starts and status --check verify a stable process
@@ -36,4 +36,4 @@ A successful check costs three seconds plus the manager calls. The check describ
 
 ## Status
 
-Proposed. The release PR that ships the behavior moves this record to accepted.
+Accepted in 0.21.0.

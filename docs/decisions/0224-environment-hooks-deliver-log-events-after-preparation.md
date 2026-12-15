@@ -2,10 +2,10 @@
 type: adr
 title: ADR-0224 - Core delivers environment hooks' log events after preparation
 description: Core captures each environment hook's log events at the call and delivers them in order when preparation ends. The first event uses the same prepared environment as the rest of the run.
-status: proposed
+status: accepted
 binds: all
 created: 2026-12-13
-modified: 2026-12-13
+modified: 2026-12-15
 ---
 
 # ADR-0224 - Core delivers environment hooks' log events after preparation
@@ -30,4 +30,4 @@ An environment hook cannot rely on an observer having run when its log call retu
 
 ## Status
 
-Proposed. The release PR that ships this behavior moves the record to accepted.
+Accepted in 0.21.0.

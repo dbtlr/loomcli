@@ -1,1 +1,0 @@
-- Fix `completion uninstall` losing track of a startup line when a broken directory link hides the startup file. Install, update, and uninstall now name the unreachable file and leave the script and [installation record](../docs/core/installation-record.md#installed-files) intact. Repair the link and run the command again.
