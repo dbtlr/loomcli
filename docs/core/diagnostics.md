@@ -305,10 +305,6 @@ A [Developer Diagnostic](declaration-faults.md#developer-diagnostics) ends its b
 
 **MCP tool needs a terminal.** An MCP tool call is an invocation by name, which has no terminal, so a Command that declares it needs a terminal fails every call a client makes.
 
-### @loomcli/plugins/mcp/tool-view-not-declared
-
-**MCP tool view not declared.** An mcpCommand value's view names the view every call on the tool renders, so a name the Command's result does not declare, or a view on a Command with no result, would fail every call a client makes.
-
 ### @loomcli/plugins/mcp/tool-without-action
 
 **MCP tool without an action.** An MCP tool call runs the Command's action, so a Command with no action, such as a group, has nothing to run when a client calls it.
