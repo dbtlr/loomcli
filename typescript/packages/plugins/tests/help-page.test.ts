@@ -19,7 +19,7 @@
  *   `--help --version` prints help (shared conformance case `jsonkit-control-help-then-version`).
  */
 
-import { Application, Command } from '@loomcli/core';
+import { Application, Command, plugin } from '@loomcli/core';
 import { help } from '@loomcli/plugins/help';
 import { expect, test } from 'vite-plus/test';
 
@@ -619,4 +619,20 @@ test('an arity option prints its placeholder once per word, in its row and in th
       '  -V, --version  Print the version.',
     ),
   );
+});
+
+test('a dynamic spelling leaves help to the author and the declared help flag to its plugin', async () => {
+  const filters = plugin('filters', {
+    onUnknownOption: () => ({ remap: ['--eq=type:note'], takesValue: true }),
+  });
+  const app = new Application('app', { plugins: [help(), filters] }).command(
+    new Command('find', { description: 'Filter by any field.' })
+      .option('eq', { description: 'Match a field.', multiple: true, type: 'string' })
+      .action(({ out }) => out.print('ran')),
+  );
+  const result = await runOnMock(app, { argv: ['find', '--type', 'note', '--help'] });
+  expect(result).toMatchObject({ status: 0, stderr: '' });
+  expect(result.stdout).toContain('Filter by any field.');
+  expect(result.stdout).toContain('--eq');
+  expect(result.stdout).not.toContain('--type');
 });
