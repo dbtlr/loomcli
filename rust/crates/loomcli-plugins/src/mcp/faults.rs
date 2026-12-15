@@ -6,8 +6,11 @@ use std::sync::Arc;
 
 use loomcli_core::{
     CommandGraph, CommandNode, DeclarationError, DiagnosticParts, DiagnosticRule, Error,
-    OptionGroupKind, OptionNode, diagnostic_rule,
+    OptionGroupKind, OptionNode, diagnostic_rule, read_extension,
 };
+
+use super::extension::MCP_COMMAND;
+use crate::wording::shown;
 
 use super::tools::{
     Property, excluded, group_members, properties_of, required_in_call, tool_entries,
@@ -32,6 +35,13 @@ const TOOL_NEEDS_TERMINAL: DiagnosticRule = diagnostic_rule(
     "@loomcli/plugins/mcp/tool-needs-terminal",
     "MCP tool needs a terminal",
     "An MCP tool call is an invocation by name, which has no terminal, so a Command that declares it needs a terminal fails every call a client makes.",
+);
+
+/// An `MCP_COMMAND` view the Command's result does not declare.
+const TOOL_VIEW_NOT_DECLARED: DiagnosticRule = diagnostic_rule(
+    "@loomcli/plugins/mcp/tool-view-not-declared",
+    "MCP tool view not declared",
+    "An MCP tool call renders the view that its Command's mcpCommand value names, so a name the Command's result does not declare, or a name on a Command that declares no result, leaves every call with no view to render. The plugin reads the built graph after every plugin has added its views, so a view such as the formatter's json counts.",
 );
 
 /// An argument and an option one MCP tool would list under one name.
@@ -87,6 +97,55 @@ fn shared_name(properties: &[Property]) -> Option<(&str, &Property)> {
             .find(|each| matches!(each, Property::Option { .. }) && each.name() == node.name)
             .map(|option| (node.name.as_str(), option))
     })
+}
+
+/// The Developer Diagnostic sentence for a view a tool names that the Command's result does not
+/// declare, each name escaped. A Command with no result declares none.
+fn view_sentence(path: &[String], view: &str, has_result: bool) -> String {
+    let command = if path.is_empty() {
+        "The root Command".to_owned()
+    } else {
+        let words: Vec<String> = path.iter().map(|word| shown(word)).collect();
+        format!("Command \"{}\"", words.join(" "))
+    };
+    let view = shown(view);
+    if has_result {
+        format!(
+            "{command} names view \"{view}\" for its MCP tool, which its result does not declare."
+        )
+    } else {
+        format!("{command} names view \"{view}\" for its MCP tool and declares no result.")
+    }
+}
+
+/// The fault, if any, of the view an opted-in Command names for its tool.
+fn view_fault(command: &CommandNode) -> Result<Option<DeclarationError>, Error> {
+    let Some(view) = read_extension(command, &MCP_COMMAND)?.and_then(|facts| facts.view) else {
+        return Ok(None);
+    };
+    let Some(result) = &command.result else {
+        return Ok(Some(fault(
+            TOOL_VIEW_NOT_DECLARED,
+            view_sentence(&command.path, &view, false),
+            "Remove .view(..) from McpCommandFacts, or declare a result with that view.",
+        )));
+    };
+    if result.views.contains(&view) {
+        return Ok(None);
+    }
+    let correction = if result.views.is_empty() {
+        "Remove .view(..) from McpCommandFacts, or declare a result with that view.".to_owned()
+    } else {
+        format!(
+            "Name a view from {}, or remove .view(..) from McpCommandFacts.",
+            result.views.join(", ")
+        )
+    };
+    Ok(Some(fault(
+        TOOL_VIEW_NOT_DECLARED,
+        view_sentence(&command.path, &view, true),
+        &correction,
+    )))
 }
 
 /// The fault, if any, of one opted-in Command's inputs.
@@ -262,7 +321,8 @@ fn name_fault(
 
 /// Judges the opted-in Commands of every build, a run that never serves a tool included: each has
 /// an action, no two give one tool name, no tool lists an argument and an option under one name,
-/// and no tool excludes a required local option or what a group needs from every call.
+/// no tool excludes a required local option or what a group needs from every call, and a view a
+/// tool names is one its result declares.
 ///
 /// # Errors
 ///
@@ -298,6 +358,9 @@ fn entry_fault(
                 .to_owned(),
             "Remove mcpCommand, or remove needs_terminal() from the Command.",
         )));
+    }
+    if let Some(found) = view_fault(command)? {
+        return Ok(Some(found));
     }
     if let Some(found) = name_fault(earlier, command, name) {
         return Ok(Some(found));

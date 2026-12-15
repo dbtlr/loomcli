@@ -10,7 +10,7 @@ use std::task::{Context as TaskContext, Poll};
 
 use loomcli_core::{
     CommandGraph, CommandNode, Context, Error, InputStream, InvocationOutcome, InvocationValues,
-    InvokeOptions, OutputStream, resolve_time_zone,
+    InvokeOptions, OutputStream, read_extension, resolve_time_zone,
 };
 use loomcli_mcp::{
     McpServer, ProtocolError, ServerInfo, Tool, ToolCall, ToolResult, ToolSource, error_codes,
@@ -18,6 +18,7 @@ use loomcli_mcp::{
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufRead, AsyncRead, AsyncWrite, ReadBuf};
 
+use super::extension::MCP_COMMAND;
 use super::messages;
 use super::plugin::{ServeInputs, exact_text};
 use super::progress::progress_relay;
@@ -27,7 +28,7 @@ use super::tools::{
     Property, ToolEntry, excluded_names, listed_tool, properties_of, single_line, tool_entries,
 };
 
-/// The media type whose view a call selects and whose output it sends as structured content.
+/// The media type whose view's output a call sends as structured content.
 const JSON_MEDIA_TYPE: &str = "application/json";
 
 const TIME_ZONE_KEY: &str = "io.github.dbtlr.loomcli/timeZone";
@@ -45,30 +46,38 @@ fn identity_of(graph: &CommandGraph) -> ServerInfo {
     }
 }
 
-/// The first view, in record order, that declares `application/json`, if the Command has one.
-fn json_view(command: &CommandNode) -> Option<String> {
+/// The view the Command's facts name for its tool, if any.
+fn named_view(command: &CommandNode) -> Result<Option<String>, Error> {
+    Ok(read_extension(command, &MCP_COMMAND)?.and_then(|facts| facts.view))
+}
+
+/// The view a call renders: the one the Command's facts name, else the piped view its result
+/// publishes. `None` when the Command declares no result.
+fn call_view(command: &CommandNode, named: Option<&str>) -> Option<String> {
     let result = command.result.as_ref()?;
-    result
-        .views
-        .iter()
-        .find(|name| {
-            result
-                .media_types
-                .get(name.as_str())
-                .and_then(Value::as_str)
-                == Some(JSON_MEDIA_TYPE)
-        })
-        .cloned()
+    Some(named.map_or_else(|| result.piped.clone(), str::to_owned))
+}
+
+/// Whether the view declares `application/json`.
+fn declares_json(command: &CommandNode, view: &str) -> bool {
+    command
+        .result
+        .as_ref()
+        .and_then(|result| result.media_types.get(view))
+        .and_then(Value::as_str)
+        == Some(JSON_MEDIA_TYPE)
 }
 
 /// What one tool serves a call from: the Command's path, the names its inputs are listed under,
-/// the options it leaves out of a call, and the view whose output is structured content.
+/// the options it leaves out of a call, the view its facts name for `invoke`, and whether the
+/// call's view makes its output structured content.
 struct Served {
     entry: ToolEntry,
     listed: HashSet<String>,
     arguments: HashSet<String>,
     exclude: Vec<String>,
     view: Option<String>,
+    structured: bool,
 }
 
 impl Served {
@@ -83,9 +92,13 @@ impl Served {
             .filter(|property| matches!(property, Property::Argument(_)))
             .map(|property| property.name().to_owned())
             .collect();
+        let view = named_view(&entry.command)?;
+        let structured = call_view(&entry.command, view.as_deref())
+            .is_some_and(|called| declares_json(&entry.command, &called));
         Ok(Self {
             exclude: excluded_names(graph, &entry.command)?,
-            view: json_view(&entry.command),
+            view,
+            structured,
             entry,
             listed,
             arguments,
@@ -134,7 +147,7 @@ fn invocation_values(served: &Served, received: Map<String, Value>) -> Invocatio
 }
 
 /// The result a settled call answers. A cancelled call answers nothing, so its result is dropped.
-fn call_result(outcome: InvocationOutcome<FailedCall>, view: Option<&str>) -> ToolResult {
+fn call_result(outcome: InvocationOutcome<FailedCall>, structured: bool) -> ToolResult {
     match outcome {
         InvocationOutcome::Failed {
             failure,
@@ -155,7 +168,9 @@ fn call_result(outcome: InvocationOutcome<FailedCall>, view: Option<&str>) -> To
         } => {
             // The output parsed as JSON, or nothing when it does not parse: a media type is a
             // promise core never checks.
-            let structured_content = view.and_then(|_| serde_json::from_str(&output).ok());
+            let structured_content = structured
+                .then(|| serde_json::from_str(&output).ok())
+                .flatten();
             ToolResult {
                 output,
                 messages,
@@ -231,7 +246,7 @@ impl Tools {
             .context
             .invoke(&path, invocation_values(served, received), options)
             .await;
-        Ok(call_result(outcome, served.view.as_deref()))
+        Ok(call_result(outcome, served.structured))
     }
 }
 

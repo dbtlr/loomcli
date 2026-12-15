@@ -11,8 +11,9 @@
  *   schema, and no property for a hidden or control-marked option (the first-party control marks
  *   are proven in control-marks.test.ts); and a call of each tool answers as below. Closing stdin
  *   ends the process with exit 0.
- * - Results. A call answers the output as text with no `structuredContent`; an
- *   `application/json` view answers its text and as `structuredContent`; a Command that warns
+ * - Results. A call renders the Command's piped view, or the view its `mcpCommand` value names, and
+ *   answers the output as text with no `structuredContent`; a view that declares
+ *   `application/json` answers its text and as `structuredContent`; a Command that warns
  *   answers the output and then the warning as a second text item; and a failure answers
  *   `isError: true` with the failure's report as text and `structuredContent` `{ exitCode: 65,
  *   failure: { code: 'missing', exitCode: 65, message: 'Nothing is at "x". Read another path.',
@@ -44,7 +45,7 @@
  *   that reports `{}` sends `(started)`.
  * - Fixtures. Fixture applications prove a hidden Command that opts in listed, a deprecated one
  *   listed with its message opening the description, an alias never listed, a description and a
- *   property description override, annotations projected and omitted, the three build faults with
+ *   property description override, annotations projected and omitted, the build faults, among them a view the result does not declare, with
  *   their diagnostics in both builds, a property derived for each kind of input with a `null`
  *   schema, an array property for a multiple option, a mapped `json` view under another key chosen
  *   for `structuredContent`, a view under `application/json` whose text does not parse answering
@@ -351,7 +352,7 @@ describe('a completed call', () => {
     });
   });
 
-  it('answers the first application/json view as text and as structured content', async () => {
+  it('a Command that names a mapped JSON view for MCP answers that view as structured content', async () => {
     await expect(resultOf('calls', 'members')).resolves.toEqual({
       content: [{ text: '[\n  "a",\n  "b"\n]\n', type: 'text' }],
       isError: false,
@@ -359,15 +360,37 @@ describe('a completed call', () => {
     });
   });
 
-  it('a Command that names a piped view still gets its application/json view', async () => {
+  it('a Command that names a text piped view answers text alone although it declares a JSON view', async () => {
     await expect(resultOf('piped', 'chosen')).resolves.toEqual({
+      content: [{ text: 'a\n', type: 'text' }],
+      isError: false,
+    });
+  });
+
+  it('a Command whose piped view is JSON answers its text and as structured content', async () => {
+    await expect(resultOf('piped', 'wired')).resolves.toEqual({
       content: [{ text: '{\n  "key": "a"\n}\n', type: 'text' }],
       isError: false,
       structuredContent: { key: 'a' },
     });
   });
 
-  it('a Command with no application/json view renders its piped view', async () => {
+  it('mcpCommand view json on a Command whose piped view is text answers structured content', async () => {
+    await expect(resultOf('piped', 'named')).resolves.toEqual({
+      content: [{ text: '{\n  "key": "a"\n}\n', type: 'text' }],
+      isError: false,
+      structuredContent: { key: 'a' },
+    });
+  });
+
+  it('mcpCommand naming a text view on a JSON-piped Command answers text alone', async () => {
+    await expect(resultOf('piped', 'tabled')).resolves.toEqual({
+      content: [{ text: 'a\n', type: 'text' }],
+      isError: false,
+    });
+  });
+
+  it('a Command with no application/json piped view renders its piped view', async () => {
     await expect(resultOf('piped', 'unjsoned')).resolves.toEqual({
       content: [{ text: '{"key":"a"}\n', type: 'text' }],
       isError: false,
@@ -838,6 +861,8 @@ type Rule =
   | 'required-input-excluded'
   | 'tool-name-taken'
   | 'tool-needs-terminal'
+  | 'tool-view-not-declared'
+  | 'tool-view-without-result'
   | 'tool-without-action';
 
 describe('build faults', () => {
@@ -877,6 +902,18 @@ describe('build faults', () => {
       'tool-needs-terminal',
       'The root Command carries mcpCommand and needs a terminal, which no tool call has.',
       'Remove mcpCommand, or remove needsTerminal from the Command.',
+    ],
+    [
+      'tool-view-not-declared',
+      'tool-view-not-declared',
+      'Command "get" names view "table" for its MCP tool, which its result does not declare.',
+      'Name a view from json, jsonl, records, or remove view from mcpCommand.',
+    ],
+    [
+      'tool-view-without-result',
+      'tool-view-not-declared',
+      'Command "get" names view "records" for its MCP tool and declares no result.',
+      'Remove view from mcpCommand, or declare a result with that view.',
     ],
     [
       'property-name-taken',

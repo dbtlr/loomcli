@@ -474,7 +474,7 @@ Use `context.log.with(fields)` to bind fields across calls and `Application::log
 
 ### Results
 
-A Command that produces data declares a result and emits it once with `out.results(...)`. The result's views decide how it prints, and plugins read the declaration: the format plugin adds `json` and `jsonl` views to every result, the manifest publishes the views and their media types, and MCP answers a tool call through the JSON view. While a Command declares a result, its `print` and `render` calls go to stderr, so stdout carries the result alone.
+A Command that produces data declares a result and emits it once with `out.results(...)`. The result's views decide how it prints, and plugins read the declaration: the format plugin adds `json` and `jsonl` views to every result, the manifest publishes the views and their media types, and MCP answers a tool call through the piped view, or the view the Command's `McpCommandFacts` names. While a Command declares a result, its `print` and `render` calls go to stderr, so stdout carries the result alone.
 
 A value result is one value with views over it:
 

@@ -273,7 +273,10 @@ function calls(env: Record<string, string | undefined> = {}) {
   const draw = new Command('draw', { description: 'Draw points.', ...opted })
     .option('point', { arity: 2, multiple: true, type: 'string' })
     .action(({ options, out }) => out.print(JSON.stringify(options.point)));
-  const members = new Command('members', { description: 'List the members.', ...opted })
+  const members = new Command('members', {
+    description: 'List the members.',
+    extensions: [mcpCommand({ view: 'wire' })],
+  })
     .rows<{ key: string }>({
       views: {
         lines: jsonl(),
@@ -339,26 +342,45 @@ function calls(env: Record<string, string | undefined> = {}) {
 }
 
 /**
- * Two tools that name a piped view. `chosen` has a view under `application/json`, which the call
- * still gets, and `unjsoned` has none, so its call renders the piped view.
+ * Tools that differ in the view their call renders. `chosen` pipes text and also declares a JSON
+ * view, `unjsoned` pipes lines, `wired` pipes JSON, `named` pipes text and names its JSON view for
+ * MCP, and `tabled` pipes JSON and names a text view for MCP.
  */
 function piped() {
   const opted = { extensions: [mcpCommand({})] };
+  const text = { render: (value: { key: string }) => `${value.key}\n` };
   const chosen = new Command('chosen', { description: 'Pipe text.', ...opted })
-    .result<{ key: string }>({
-      views: { text: { render: (value) => `${value.key}\n` }, wire: json() },
-    })
+    .result<{ key: string }>({ views: { text, wire: json() } })
     .views({}, { piped: 'text' })
     .action(({ out }) => out.results({ key: 'a' }));
   const unjsoned = new Command('unjsoned', { description: 'Pipe lines.', ...opted })
-    .result<{ key: string }>({
-      views: { lines: jsonl(), text: { render: (value) => `${value.key}\n` } },
-    })
+    .result<{ key: string }>({ views: { lines: jsonl(), text } })
     .views({}, { piped: 'lines' })
+    .action(({ out }) => out.results({ key: 'a' }));
+  const wired = new Command('wired', { description: 'Pipe JSON.', ...opted })
+    .result<{ key: string }>({ views: { text, wire: json() } })
+    .views({}, { piped: 'wire' })
+    .action(({ out }) => out.results({ key: 'a' }));
+  const named = new Command('named', {
+    description: 'Pipe text, name JSON.',
+    extensions: [mcpCommand({ view: 'json' })],
+  })
+    .result<{ key: string }>({ views: { json: json(), text } })
+    .views({}, { piped: 'text' })
+    .action(({ out }) => out.results({ key: 'a' }));
+  const tabled = new Command('tabled', {
+    description: 'Pipe JSON, name text.',
+    extensions: [mcpCommand({ view: 'text' })],
+  })
+    .result<{ key: string }>({ views: { text, wire: json() } })
+    .views({}, { piped: 'wire' })
     .action(({ out }) => out.results({ key: 'a' }));
   return new Application('piped', { plugins: [mcp()], version: '2.0.0' })
     .command(chosen)
-    .command(unjsoned);
+    .command(unjsoned)
+    .command(wired)
+    .command(named)
+    .command(tabled);
 }
 
 /**
@@ -645,6 +667,21 @@ const faults = {
     new Application('app', { ...faulty, extensions: [mcpCommand({})] })
       .needsTerminal()
       .action(dispatch),
+  'tool-view-not-declared': () =>
+    new Application('app', faulty).command(
+      new Command('get', { description: 'Get.', extensions: [mcpCommand({ view: 'table' })] })
+        .result<{ key: string }>({
+          views: { json: json(), jsonl: jsonl(), records: { render: () => '' } },
+        })
+        .action(dispatch),
+    ),
+  'tool-view-without-result': () =>
+    new Application('app', faulty).command(
+      new Command('get', {
+        description: 'Get.',
+        extensions: [mcpCommand({ view: 'records' })],
+      }).action(dispatch),
+    ),
   'tool-without-action': () => {
     const clear = new Command('clear', { description: 'Clear.' }).action(dispatch);
     const cache = new Command('cache', {

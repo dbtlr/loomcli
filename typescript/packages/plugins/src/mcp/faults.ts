@@ -12,6 +12,7 @@ import {
   mcpRequiredInputExcluded,
   mcpToolNameTaken,
   mcpToolNeedsTerminal,
+  mcpToolViewNotDeclared,
   mcpToolWithoutAction,
 } from '../rules.js';
 import { excluded, requiredInCall } from './exposure.js';
@@ -194,6 +195,31 @@ function terminalFault(command: CommandNode): DeclarationError | undefined {
   });
 }
 
+/**
+ * The fault, if any, of an opted-in Command whose mcpCommand value names a view its result does
+ * not declare, or that names one and declares no result.
+ */
+function viewFault(command: CommandNode, view: string | undefined): DeclarationError | undefined {
+  const { result } = command;
+  if (view === undefined || result?.views.includes(view) === true) {
+    return undefined;
+  }
+  if (result === null) {
+    return new DeclarationError(mcpToolViewNotDeclared, {
+      correction: 'Remove view from mcpCommand, or declare a result with that view.',
+      sentence: `${opening(command)} names view "${view}" for its MCP tool and declares no result.`,
+    });
+  }
+  const [first] = result.views;
+  return new DeclarationError(mcpToolViewNotDeclared, {
+    correction:
+      first === undefined
+        ? 'Remove view from mcpCommand, or declare a result with that view.'
+        : `Name a view from ${result.views.join(', ')}, or remove view from mcpCommand.`,
+    sentence: `${opening(command)} names view "${view}" for its MCP tool, which its result does not declare.`,
+  });
+}
+
 /** The fault, if any, of a tool name an earlier opted-in Command already serves. */
 function nameFault(earlier: CommandNode | undefined, command: CommandNode, name: string) {
   if (earlier === undefined) {
@@ -208,18 +234,20 @@ function nameFault(earlier: CommandNode | undefined, command: CommandNode, name:
 /**
  * Judges the opted-in Commands of every build, a run that never serves a tool included: each has
  * an action and needs no terminal, no two give one tool name, no tool lists an argument and an option under one name, and no tool excludes
- * a required local option or what a group needs from every call.
+ * a required local option or what a group needs from every call, and a view the tool names is one
+ * its result declares.
  */
 const judgeTools: GraphBuiltHook = (graph) => {
   const named = new Map<string, CommandNode>();
-  for (const { command, name } of toolEntries(graph)) {
+  for (const { command, name, view } of toolEntries(graph)) {
     const fault =
       actionFault(command) ??
       terminalFault(command) ??
       nameFault(named.get(name), command, name) ??
       propertyFault(graph, command) ??
       requiredFault(command) ??
-      groupFault(command);
+      groupFault(command) ??
+      viewFault(command, view);
     if (fault !== undefined) {
       throw fault;
     }

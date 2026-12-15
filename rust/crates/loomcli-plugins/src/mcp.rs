@@ -14,10 +14,11 @@
 //! - **Schemas.** A tool's input schema lists the routed Command's arguments, then its local
 //!   options, then every global option, minus hidden, control, and excluded options, each the
 //!   input's published schema or one derived from its kind.
-//! - **Calls.** A call runs `invoke` with the options the tool excludes, the first
-//!   `application/json` view, the call's own cancellation, and a progress observer when the client
-//!   sent a progress token. Its output and messages answer as text, a JSON view's output also as
-//!   structured content, and a failure as `{ exitCode, failure }` with its failure form.
+//! - **Calls.** A call runs `invoke` with the options the tool excludes, the view the Command's
+//!   `MCP_COMMAND` value names, if any, the call's own cancellation, and a progress observer when
+//!   the client sent a progress token. Its output and messages answer as text, the output also as
+//!   structured content when the call's view (the named one, else the piped view) declares
+//!   `application/json`, and a failure as `{ exitCode, failure }` with its failure form.
 //!
 //! The protocol itself lives in `loomcli-mcp`, which knows nothing of core; this plugin supplies
 //! its tool source.

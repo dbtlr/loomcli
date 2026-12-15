@@ -40,7 +40,8 @@ interface McpAnnotations {
 
 /**
  * The MCP plugin's facts on a Command that opts in as a tool: its description for an agent, prose
- * whose every line holds a character other than whitespace, and its effect hints.
+ * whose every line holds a character other than whitespace, its effect hints, and the view its
+ * calls render when that is not the Command's piped view.
  *
  * @public
  */
@@ -49,6 +50,12 @@ interface McpCommandFacts {
   readonly annotations?: McpAnnotations | undefined;
   /** The tool's description for an agent. */
   readonly description?: string | undefined;
+  /**
+   * The name of a view the Command's result declares, which every call on the tool renders in
+   * place of the Command's piped view. It changes the tool alone. A name the result does not
+   * declare, or a name on a Command with no result, fails every build.
+   */
+  readonly view?: string | undefined;
 }
 
 /**
@@ -89,6 +96,7 @@ const excluding = object({ description: optional(never()), exclude: literal(true
 const commandFactsSchema = object({
   annotations: optional(annotations),
   description: optional(prose),
+  view: optional(string()),
 });
 const commandFacts = exactFacts<McpCommandFacts>()(commandFactsSchema);
 

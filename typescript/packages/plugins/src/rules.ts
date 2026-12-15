@@ -131,6 +131,13 @@ const mcpToolNeedsTerminal = diagnosticRule(`${packageName}/mcp/tool-needs-termi
   headline: 'MCP tool needs a terminal',
 });
 
+/** `mcpCommand` naming a view that the Command's result does not declare. */
+const mcpToolViewNotDeclared = diagnosticRule(`${packageName}/mcp/tool-view-not-declared`, {
+  explanation:
+    "An MCP tool call renders the view that its Command's mcpCommand value names, so a name the Command's result does not declare, or a name on a Command that declares no result, leaves every call with no view to render. The plugin reads the built graph after every plugin has added its views, so a view such as the formatter's json counts.",
+  headline: 'MCP tool view not declared',
+});
+
 /** An `authorize` hook given to `mcp()` that threw or rejected while it judged an HTTP request. */
 const mcpBrokenAuthorizeHook = diagnosticRule(`${packageName}/mcp/broken-authorize-hook`, {
   explanation:
@@ -265,6 +272,7 @@ export {
   mcpRequiredInputExcluded,
   mcpToolNameTaken,
   mcpToolNeedsTerminal,
+  mcpToolViewNotDeclared,
   mcpToolWithoutAction,
   selfUpdateSettings,
   serviceRunUnrouted,

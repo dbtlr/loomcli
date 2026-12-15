@@ -5,7 +5,7 @@ description: A declared result may name a piped view beside its default. When no
 status: proposed
 binds: all
 created: 2026-12-13
-modified: 2026-12-13
+modified: 2026-12-15
 ---
 
 # ADR-0226 - A result may name a piped view that renders when stdout is not a terminal
@@ -73,3 +73,4 @@ LM-735 implements it in TypeScript and Rust. Each language proves, through its p
 ## Changelog
 
 - 2026-12-13: Proposed with the contract (LM-695), on the owner's rulings of 2026-12-03. ADR-0023, ADR-0028, ADR-0059, ADR-0061, ADR-0063, ADR-0064, ADR-0150, and ADR-0188 carry dated entries.
+- 2026-12-15: [ADR-0233](0233-an-mcp-tool-call-renders-what-its-command-prints-and-a-command-may-name-another-view-for-mcp.md), proposed, withdraws **MCP keeps its choice**. A tool call passes no starting view unless the Command's `mcpCommand` value names one, so a call on a Command with a JSON view renders its piped view too. Every other rule here stands. It binds when that record is accepted.
