@@ -5,7 +5,7 @@ description: Under --unmanaged, the installer script refuses, before it download
 status: accepted
 binds: all
 created: 2026-11-24
-modified: 2026-12-15
+modified: 2026-12-16
 ---
 
 # ADR-0219 - install.sh --unmanaged refuses a --dir that holds the recorded installation
@@ -42,3 +42,4 @@ Accepted in 0.21.0.
 ## Changelog
 
 - 2026-11-24: Proposed for the refusal of a `--dir` that holds the recorded installation (LM-671). It supersedes in part ADR-0210's sentence that the flag does not guard a `--dir` naming the live install's directory. ADR-0210 carries a dated entry.
+- 2026-12-16: [ADR-0236](0236-install-sh-unmanaged-refuses-when-it-cannot-read-the-installation-record.md), proposed, supersedes in part the **What it leaves alone.** clause's words that an `install.json` the script cannot read installs as ADR-0210 states, and the Consequences sentence that an unreadable record installs as before, silently: under `--unmanaged`, a record that exists but cannot be read, or a directory on the record's path the script cannot search, fails before any download with exit 2 when `<dir>/<name>` exists, and the binary and the record stay as they were. With no record, or one that names another path, the flag installs as this record states. It binds when that record is accepted.
