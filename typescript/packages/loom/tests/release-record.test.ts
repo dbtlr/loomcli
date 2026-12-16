@@ -1,4 +1,3 @@
-// Acceptance plan: see packages/loom/tests/release.test.ts.
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

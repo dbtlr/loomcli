@@ -1,4 +1,3 @@
-// Acceptance plan: see packages/loom/tests/pr.test.ts.
 import { afterEach, expect, test } from 'vite-plus/test';
 
 import { commit, put, removeRoots } from './fixture.js';

@@ -1,4 +1,3 @@
-// Acceptance plan: see packages/loom/tests/pr.test.ts.
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 

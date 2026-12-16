@@ -1,4 +1,3 @@
-// Acceptance plan: see packages/loom/tests/release.test.ts.
 import { join } from 'node:path';
 
 import { afterEach, expect, test, vi } from 'vite-plus/test';
