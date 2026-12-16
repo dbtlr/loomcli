@@ -51,7 +51,7 @@ warnings as errors. To check one feature locally, run
 
 For runnable lessons, follow [Lessons and acceptance evidence](../AGENTS.md#lessons-and-acceptance-evidence). Run lesson tests only when they demonstrate how to test. Guide doctests still run under `docs/check`. A lesson is a `publish = false` crate under `examples/`, so the workspace checks above format, lint, and compile it, and it gets a link in [examples/README.md](examples/README.md).
 
-For changes to Loom's operator surface or a conformance input (including `jsonkit`, `textstat`, `doctor`, and `explain` during migration), also run the [conformance harness](../conformance/README.md#running-the-harness).
+For changes to Loom's operator surface or a conformance input (including `jsonkit`, `textstat`, `doctor`, and `explain` under `conformance/apps/` during migration), also run the [conformance harness](../conformance/README.md#running-the-harness).
 
 ```sh
 cargo build -p jsonkit -p textstat -j 4

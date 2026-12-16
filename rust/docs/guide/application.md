@@ -297,7 +297,7 @@ async fn main() {
 }
 ```
 
-With the derive, mark the shared struct with `#[inputs(option_set)]` and each field that uses it with `#[inputs(flatten)]`. The field contributes options under their declared names (`--user` and `--password` here). The action reads the nested Rust fields. jsonkit shares its compact and indent options the same way. See [jsonkit's `JsonLayout`](../../examples/jsonkit/src/json_layout.rs).
+With the derive, mark the shared struct with `#[inputs(option_set)]` and each field that uses it with `#[inputs(flatten)]`. The field contributes options under their declared names (`--user` and `--password` here). The action reads the nested Rust fields.
 
 ```rust
 use loomcli_core::{Application, Command, Context, Inputs, Outcome, RunOptions};

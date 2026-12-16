@@ -93,7 +93,7 @@ Feature `help`; `help()`, with `.command(true)` and `.paging(true)`.
 
 - **Operator:** `-h` prints the compact page of the routed Command and `--help` the extended one, then exits 0, even when the other inputs are missing or invalid. With `.command(true)`, `app help <command>` prints the extended page. With `.paging(true)`, a page that outgrows the terminal goes to the operator's pager. Every usage failure of a run from the command line ends with `Run "<app> <path> --help" to see the usage.`
 - **Agent:** the hook restates each Command's details and examples under the manifest's collecting extension, so `--manifest` carries them.
-- **Author:** `HELP_COMMAND` carries a Command's details (a Markdown subset), examples, section, and the order of its option and Command sections; `HELP_INPUT` and `HELP_ARGUMENT` carry an input's section and placeholder. `help::views::help_page` is the declared view to override when restyling the page. The [jsonkit application](../../examples/jsonkit/src/application.rs) uses each of these.
+- **Author:** `HELP_COMMAND` carries a Command's details (a Markdown subset), examples, section, and the order of its option and Command sections; `HELP_INPUT` and `HELP_ARGUMENT` carry an input's section and placeholder. `help::views::help_page` is the declared view to override when restyling the page.
 
 ### Version
 
@@ -243,7 +243,7 @@ Feature `interaction`; `interaction()`, with `.env(variables)`.
 Feature `config`; `configuration::<T>(ConfigurationSettings)` returns the plugin and a provider of the parsed file.
 
 - **Operator:** the run reads one configuration file in JSON with comments or in a format the application opted in to with a reader: the one `--config <file>` names, else the one a variable names, else the first match of the file pattern from the working directory up to the project's root marker, then in the home and XDG folders. `--no-config` reads none. A value the type rejects is dropped and reported at `-v` by default. With strict enabled, covered values and unknown keys fail the run with exit code 2, as does an unusable file.
-- **Author:** enable `config-toml` or `config-yaml` and pass the corresponding reader in `.formats()` to accept TOML or YAML. An option links to a key with `CONFIG_INPUT.value(ConfigInputFacts::path("minBytes"))`, so the file fills it below the command line and the environment. A Command that needs the whole file opts in to `config.provider` with `uses` and reads it with `context.provided(&config.provider)`. [textstat](../../examples/textstat/src/application.rs) links two options to its `.textstat.{toml,json}` file.
+- **Author:** enable `config-toml` or `config-yaml` and pass the corresponding reader in `.formats()` to accept TOML or YAML. An option links to a key with `CONFIG_INPUT.value(ConfigInputFacts::path("minBytes"))`, so the file fills it below the command line and the environment. A Command that needs the whole file opts in to `config.provider` with `uses` and reads it with `context.provided(&config.provider)`.
 - **Agent:** the manifest publishes the file's JSON Schema, which `ConfigurationSettings::new(schema)` supplies.
 
 ### Dotenv

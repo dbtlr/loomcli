@@ -11,5 +11,5 @@ publish = false
 workspace = true
 
 [dependencies]
-loomcli-core = { path = "../../crates/loomcli-core" }
+loomcli-core = { path = "../../../crates/loomcli-core" }
 serde = { workspace = true }

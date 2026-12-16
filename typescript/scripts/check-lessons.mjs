@@ -1,7 +1,6 @@
 /**
  * Every lesson under examples/ is checked by `tsc -b examples`, which reads only the projects that
- * examples/tsconfig.json references, while the root tsconfig.json names the conformance inputs it
- * checks. This script fails when a lesson, a folder with a package.json or a tsconfig.json, has no
+ * examples/tsconfig.json references. This script fails when a lesson, a folder with a package.json or a tsconfig.json, has no
  * tsconfig.json or is not referenced, so no lesson goes unchecked.
  */
 import assert from 'node:assert/strict';
@@ -10,9 +9,6 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const examples = fileURLToPath(new URL('../examples/', import.meta.url));
-
-/** The conformance inputs, which the root tsconfig.json checks until their cases have replacements. */
-const conformanceInputs = new Set(['doctor', 'explain', 'jsonkit', 'textstat']);
 
 /** The tsconfig.json a project reference names, as an absolute path. */
 function referencedConfig(path) {
@@ -27,7 +23,7 @@ const solution = JSON.parse(
 const referenced = new Set(solution.references.map(({ path }) => referencedConfig(path)));
 
 const lessons = readdirSync(examples, { withFileTypes: true })
-  .filter((entry) => entry.isDirectory() && !conformanceInputs.has(entry.name))
+  .filter((entry) => entry.isDirectory())
   .map((entry) => entry.name)
   .filter(
     (name) =>

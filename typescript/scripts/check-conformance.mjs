@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Check the built TypeScript examples against the shared expectations in conformance/.
+// Check the built TypeScript conformance applications against the shared expectations in conformance/.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -240,7 +240,10 @@ async function runCase(example, runDir, pristine) {
   const stdin = stdinText(example);
   const result = await execute(
     process.execPath,
-    [join(workspace, 'examples', example.app, 'dist', 'main.js'), ...example.argv.map(substitute)],
+    [
+      join(workspace, 'conformance', 'apps', example.app, 'dist', 'main.js'),
+      ...example.argv.map(substitute),
+    ],
     { cwd, env },
     example,
     stdin,
@@ -418,8 +421,8 @@ async function main() {
     fail('no case matches the selection');
   }
   for (const app of new Set(cases.map((example) => example.app))) {
-    if (!existsSync(join(workspace, 'examples', app, 'dist', 'main.js'))) {
-      fail(`the ${app} build is missing. Run pnpm run build, then pnpm run build:examples.`);
+    if (!existsSync(join(workspace, 'conformance', 'apps', app, 'dist', 'main.js'))) {
+      fail(`the ${app} build is missing. Run pnpm run build, then pnpm run build:conformance.`);
     }
   }
 

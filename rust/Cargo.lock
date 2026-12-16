@@ -303,8 +303,6 @@ dependencies = [
 name = "docs-check"
 version = "0.21.0"
 dependencies = [
- "doctor",
- "explain",
  "loomcli-core",
  "loomcli-mcp",
  "loomcli-plugins",

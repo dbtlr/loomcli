@@ -22,9 +22,9 @@
   "include": [
     "vite.config.ts",
     "packages/**/*.ts",
-    "examples/doctor/**/*.ts",
-    "examples/explain/**/*.ts",
-    "examples/textstat/**/*.ts",
+    "conformance/apps/doctor/**/*.ts",
+    "conformance/apps/explain/**/*.ts",
+    "conformance/apps/textstat/**/*.ts",
     "scripts/**/*.ts"
   ],
   "exclude": [

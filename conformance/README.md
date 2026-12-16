@@ -37,7 +37,7 @@ An MCP server stops reading and drops calls in flight when stdin ends, so a scri
 
 ## The environment every case runs in
 
-- Program: `node typescript/examples/<app>/dist/main.js <argv...>`. The Rust harness runs the Rust example binary with the same `argv`.
+- Program: `node typescript/conformance/apps/<app>/dist/main.js <argv...>`. The Rust harness runs the Rust binary built from `rust/conformance/apps/<app>` with the same `argv`.
 - Sandbox layout: each case gets a fresh folder `S` holding `S/home` (`HOME`), `S/work` (the `{sandbox}` folder), and `S/tmp` (`TMPDIR`). The harness copies `conformance/fixtures/` to `S/home/fixtures`.
 - Working directory: `S/home/fixtures/` joined with the case's `cwd`. It is inside `HOME` on purpose: textstat searches for `.textstat.json` and `.textstat.toml` from the working directory upward, and when the start folder is inside `HOME` the search stops at the folder just below `HOME`, so it never reads a file from an ancestor of the checkout. A harness that runs in the real `conformance/fixtures/` instead lets any stray configuration file above the checkout change nearly every textstat case. Cases read from the copy. Both runners fail if a case changes it.
 - Environment: only `PATH`, the variables below, and the case's `env`. `HOME` is `S/home`; `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, and `XDG_STATE_HOME` are folders under it; `TMPDIR` is `S/tmp`. All are fresh and never the real home. A Rust harness must set the same variables to its own empty folders and remove every other variable, `TERM`, `COLUMNS`, `CI`, `NO_COLOR`, and `FORCE_COLOR` included.
@@ -58,13 +58,13 @@ An MCP server stops reading and drops calls in flight when stdin ends, so a scri
 
 Styled output keeps its escape bytes (`\u001b[...m`) in the files. [.gitattributes](.gitattributes) turns off Git's line-ending conversion under `expected/` and `fixtures/`, so a carriage return a case reads or writes is stored as captured. Compare whole files, not trimmed lines.
 
-## Check the TypeScript examples
+## Check the TypeScript applications
 
-Run these commands from `typescript/` on Linux to build the examples and check their output.
+The applications the cases run are private conformance inputs, not lessons: `typescript/conformance/apps/` and `rust/conformance/apps/` hold jsonkit and textstat and the doctor and explain plugins they install. Run these commands from `typescript/` on Linux to build them and check their output.
 
 ```sh
 pnpm run build
-pnpm run build:examples
+pnpm run build:conformance
 pnpm run check:conformance
 ```
 
@@ -72,7 +72,7 @@ The check lists the id and differing parts of each case that disagrees with the 
 
 To refresh the expectations for all cases, run `pnpm run check:conformance --update` after building. The script stages a fresh tree and replaces `expected/` only after every case passes the capture checks. To refresh only a selection, run `pnpm run check:conformance --update --only <id-prefix>`. The selected case folders are replaced and `META.json` keeps the revision of the last full capture. A failed capture leaves the existing expected files untouched. A refresh that changes expected output also lists, in Rust's [behind.json](../rust/conformance/behind.json), each case Rust no longer matches, as [Running the harness](#running-the-harness) describes.
 
-The script uses the workspace's built examples and never rebuilds them. Repeat captures of the same build and metadata produce byte-identical files. The check and the update fail with the case id when output embeds the repository path, TypeScript workspace path, Node binary path, or invoking user's home path. They also reject invalid UTF-8, signals, and cases that specify both `stdin` and `session`.
+The script uses the workspace's built applications and never rebuilds them. Repeat captures of the same build and metadata produce byte-identical files. The check and the update fail with the case id when output embeds the repository path, TypeScript workspace path, Node binary path, or invoking user's home path. They also reject invalid UTF-8, signals, and cases that specify both `stdin` and `session`.
 
 ## Cases
 
@@ -132,7 +132,7 @@ The table reports passed, failed, accepted, behind, and stale cases. The harness
 
 [accepted.json](../rust/conformance/accepted.json) lists intentional Rust differences. Each entry gives the case id, the differing parts, a snippet from its row in [the deviation register](../rust/docs/deviations.md), and a reason.
 
-[behind.json](../rust/conformance/behind.json) lists cases where Rust has yet to match the shared expectations. Each entry gives the case id and the exact set of differing parts. Rust work only shrinks the list. Remove the parts that now match, or remove the entry once every part matches. A TypeScript change that intentionally alters expected output adds the new differences in the same change. On a pull request, the `rust_linux` CI job runs `--check-growth` against the base branch, so a case can join the list or gain a part only in the change that alters its expected files, or move there with the parts the base's `accepted.json` lists for it. Run with `--write-behind` to generate a candidate list with the exact differing parts for each case outside `accepted.json`. It refuses to run while either list names a case that no longer exists, so a change that renames or removes a case edits that entry by hand first. Rust's plugin tests under `rust/crates/loomcli-plugins/tests` declare their own copies of the examples' Commands, so a Rust fix to an example's declaration updates those copies too, or `cargo test` fails on the cases it fixed.
+[behind.json](../rust/conformance/behind.json) lists cases where Rust has yet to match the shared expectations. Each entry gives the case id and the exact set of differing parts. Rust work only shrinks the list. Remove the parts that now match, or remove the entry once every part matches. A TypeScript change that intentionally alters expected output adds the new differences in the same change. On a pull request, the `rust_linux` CI job runs `--check-growth` against the base branch, so a case can join the list or gain a part only in the change that alters its expected files, or move there with the parts the base's `accepted.json` lists for it. Run with `--write-behind` to generate a candidate list with the exact differing parts for each case outside `accepted.json`. It refuses to run while either list names a case that no longer exists, so a change that renames or removes a case edits that entry by hand first. Rust's plugin tests under `rust/crates/loomcli-plugins/tests` declare their own copies of the applications' Commands, so a Rust fix to an application's declaration updates those copies too, or `cargo test` fails on the cases it fixed.
 
 Both lists use the part names `stdout`, `stderr`, `exit`, and `files`. In either list, any difference outside the listed parts fails the case. A case counts as accepted while it differs in one or more parts listed in `accepted.json`. An accepted case that matches in full is stale. A case counts as behind when its differing parts are exactly the parts listed in `behind.json`. If the remaining differences cover fewer parts than the entry lists, the entry is stale.
 

@@ -14,7 +14,7 @@ Tests read built `dist`. `pnpm test` and `pnpm verify` build first, but a single
 
 For runnable lessons, follow [Lessons and acceptance evidence](../AGENTS.md#lessons-and-acceptance-evidence). Run lesson tests only when they demonstrate how to test. A lesson's `tsconfig.json` extends `examples/tsconfig.lesson.json`, and the lesson adds its folder to the references in `examples/tsconfig.json`, which `check:types` checks with `tsc -b`, one program per lesson; `scripts/check-lessons.mjs` fails on a lesson left out. The lesson then gets a link in [examples/README.md](examples/README.md).
 
-For changes to Loom's operator surface or a conformance input (including `jsonkit`, `textstat`, `doctor`, and `explain` during migration), run `pnpm run build:examples` and then `pnpm run check:conformance` after the workspace build. Run them on Linux because `jsonkit doctor` prints the platform. A change that alters expected output on purpose refreshes the shared expectations and Rust's list of cases it is behind on, as [Shared conformance cases](../conformance/README.md#check-the-typescript-examples) describes.
+For changes to Loom's operator surface or a conformance input (including `jsonkit`, `textstat`, `doctor`, and `explain` under `conformance/apps/` during migration), run `pnpm run build:conformance` and then `pnpm run check:conformance` after the workspace build. Run them on Linux because `jsonkit doctor` prints the platform. A change that alters expected output on purpose refreshes the shared expectations and Rust's list of cases it is behind on, as [Shared conformance cases](../conformance/README.md#check-the-typescript-applications) describes.
 
 `pnpm check:fix`, which the pre-commit hook also runs, rewrites source in three ways a diff can hide:
 

@@ -42,7 +42,7 @@ Check formatting, lint, typecheck, and compile each lesson. Skip assembly checks
 capability, unit tests, output snapshots, runtime matrices, and conformance. The sole exception is
 a lesson about testing, which also runs the tests it teaches. Keep package fixtures and conformance
 inputs independent of lessons. During migration, `jsonkit`, `textstat`, and their plugins `doctor`
-and `explain` remain conformance inputs in both workspaces.
+and `explain` remain conformance inputs in both workspaces, under each root's `conformance/apps/`.
 
 ## Pull requests
 

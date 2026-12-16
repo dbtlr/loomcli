@@ -286,7 +286,7 @@ The document is *JSON*; see [the format](https://www.json.org/json-en.html).
 ```
 
 ```ts
-// typescript/examples/jsonkit/src/commands/get.ts
+// src/commands/get.ts
 // get.md holds the text above.
 import details from './get.md' with { type: 'text' };
 import { helpCommand } from '@loomcli/plugins/help/extension';
@@ -297,7 +297,7 @@ helpCommand({
   section: ['Document commands', 'Read'],
 });
 
-// typescript/examples/jsonkit/src/text.d.ts
+// src/text.d.ts
 declare module '*.md' {
   const text: string;
   export default text;

@@ -307,6 +307,9 @@ async function filesUnder(folder, prefix = '') {
  * `@loomcli/loom`, the registry's `latest`, are left byte for byte. A `loom` released before the
  * record reads the versioned header as no managed header, so it treats each file as the author's;
  * it may add its own earlier `loom` folder beside them, which a later run of this `loom` removes.
+ * Between releases a development build carries the last release's version, so the released `loom`
+ * is not older and may re-render a skill file whose content changed since the release; the test
+ * then reports that it compared nothing. Returns the released version and whether it compared.
  */
 async function checkReleasedLoom(temporary) {
   const directory = join(temporary, 'released', 'notes');
@@ -319,6 +322,9 @@ async function checkReleasedLoom(temporary) {
   );
   assert.ok(ours.has('.agents/skills/loom-changelog/SKILL.md'), initialized.output);
   const latest = pnpmOutput(['view', '@loomcli/loom', 'version'], temporary).trim();
+  if (latest === version) {
+    return { compared: false, latest };
+  }
   pnpm(['dlx', `@loomcli/loom@${latest}`, 'init', '--only', 'skill'], directory);
   const after = await filesUnder(directory);
   for (const [path, bytes] of ours) {
@@ -328,7 +334,7 @@ async function checkReleasedLoom(temporary) {
       `loom ${latest} changed ${path}, which loom ${version} wrote`,
     );
   }
-  return latest;
+  return { compared: true, latest };
 }
 
 /**
@@ -1185,7 +1191,7 @@ try {
   }
   const released = await checkReleasedLoom(temporary);
   process.stdout.write(
-    `Packed @loomcli/core, @loomcli/plugins, @loomcli/validators, @loomcli/prompts, @loomcli/testing, @loomcli/eslint-plugin, and @loomcli/loom ${version}: ${selected.join(' and ')} linted the seven tarballs with publint and the declarations of the six libraries with attw, ran the installed tarballs, and printed ${invocations.length} expected outputs, the action line, the overridden help page in both variants, the overridden version line, the collected manifest values, the manifest document, the validated and rejected options, a supplied linked prompt, declared option groups with structured failures, dotenv values in argv and named runs, the configured word from the named TOML file and the home YAML file, the three completion scripts, an MCP session from a pack that lists no protocol dependency, a suggestion, a run on a mock process, a color choice, a background choice, a verbosity, a console line the patch-console plugin routed, a log record appended under the state directory, a self-update refusal, a service refusal, a skills refusal, the generated man pages, the installation, log, and cache directories applicationDirectory resolves, the loom bin checking a package's fragments, ${scaffolds.length} scaffolds the loom bin wrote that passed their own check script and, with oxlint and with ESLint, failed on an undescribed option, the Rust authoring skill the packed loom init wrote in a Rust package, skill files the released loom ${released} left byte for byte, Markdown Details imported as text and rendered from a packed loom bundle, a fixture the loom bin bundled that reads distributed while its source reads source, and a fixture Bun and Rolldown bundled with no define that measures text and reads source.\n`,
+    `Packed @loomcli/core, @loomcli/plugins, @loomcli/validators, @loomcli/prompts, @loomcli/testing, @loomcli/eslint-plugin, and @loomcli/loom ${version}: ${selected.join(' and ')} linted the seven tarballs with publint and the declarations of the six libraries with attw, ran the installed tarballs, and printed ${invocations.length} expected outputs, the action line, the overridden help page in both variants, the overridden version line, the collected manifest values, the manifest document, the validated and rejected options, a supplied linked prompt, declared option groups with structured failures, dotenv values in argv and named runs, the configured word from the named TOML file and the home YAML file, the three completion scripts, an MCP session from a pack that lists no protocol dependency, a suggestion, a run on a mock process, a color choice, a background choice, a verbosity, a console line the patch-console plugin routed, a log record appended under the state directory, a self-update refusal, a service refusal, a skills refusal, the generated man pages, the installation, log, and cache directories applicationDirectory resolves, the loom bin checking a package's fragments, ${scaffolds.length} scaffolds the loom bin wrote that passed their own check script and, with oxlint and with ESLint, failed on an undescribed option, the Rust authoring skill the packed loom init wrote in a Rust package, ${released.compared ? `skill files the released loom ${released.latest} left byte for byte` : `no released loom run over the skill files, because ${released.latest} is this loom's own version`}, Markdown Details imported as text and rendered from a packed loom bundle, a fixture the loom bin bundled that reads distributed while its source reads source, and a fixture Bun and Rolldown bundled with no define that measures text and reads source.\n`,
   );
 } finally {
   await rm(temporary, { force: true, recursive: true });

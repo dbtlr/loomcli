@@ -124,7 +124,7 @@ jobs:
           cache-dependency-path: typescript/pnpm-lock.yaml
           node-version: 22.23.2
 
-      # The examples are bundled with loom build, which runs bun build, and their source runs under Bun.
+      # The lessons and the conformance applications are bundled with loom build, which runs bun build, and their source runs under Bun.
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -174,10 +174,10 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build the examples
+      - name: Build the conformance applications
         run: |
           pnpm run build
-          pnpm run build:examples
+          pnpm run build:conformance
 
       - name: Check the shared conformance cases
         run: pnpm run check:conformance

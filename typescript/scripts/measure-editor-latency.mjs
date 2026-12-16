@@ -14,7 +14,7 @@ const { default: executable } = await import(
   pathToFileURL(join(root, 'node_modules/typescript/lib/getExePath.js')).href
 );
 const compiler = executable();
-const file = resolvePath(root, process.argv[2] ?? 'examples/textstat/src/count-files.ts');
+const file = resolvePath(root, process.argv[2] ?? 'conformance/apps/textstat/src/count-files.ts');
 const needle = process.argv[3] ?? 'out.results(';
 const project = nearestProject(dirname(file));
 const uri = pathToFileURL(file).href;

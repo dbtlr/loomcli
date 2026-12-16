@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "examples/*", "conformance/harness", "docs/check", "tools/voice"]
+members = ["crates/*", "examples/*", "conformance/apps/*", "conformance/harness", "docs/check", "tools/voice"]
 
 # The fields the published crates share. A cut sets `version` here and in each internal requirement
 # below; rust/docs/maintaining/release.md is the release procedure.
