@@ -369,22 +369,6 @@ describe('gate-slot concurrency cap', () => {
     expect(degraded.stdout).toBe('ok');
     expect(existsSync(resolvePath(blocker))).toBe(true);
 
-    // Degrades gracefully when slot directory exists but is read-only (cannot open lock files).
-    const readOnlyDir = createTempDir('loom-slot-ro-');
-    chmodSync(readOnlyDir, 0o555);
-    try {
-      const roDegraded = await runAsync(
-        'bash',
-        [gateSlotScript, process.execPath, '-e', 'process.stdout.write("ro-ok")'],
-        { env: { ...baseEnv, LOOM_BUILD_SLOT_DIR: readOnlyDir } },
-      );
-      expect(roDegraded.code).toBe(0);
-      expect(roDegraded.stdout).toBe('ro-ok');
-      expect(roDegraded.stderr).toContain('cannot open lock file');
-    } finally {
-      chmodSync(readOnlyDir, 0o755);
-    }
-
     // Degrades gracefully when flock is absent from PATH.
     const minimalBin = createTempDir('loom-no-flock-bin-');
     const bashPath = execFileSync('sh', ['-c', 'command -v bash'], { encoding: 'utf8' }).trim();
@@ -401,7 +385,7 @@ describe('gate-slot concurrency cap', () => {
   });
 
   it.runIf(hasFlock)(
-    'caps simultaneous commands to LOOM_BUILD_SLOTS and sets LOOM_BUILD_SLOT_HELD',
+    'caps simultaneous commands to LOOM_BUILD_SLOTS, sets LOOM_BUILD_SLOT_HELD, and degrades on read-only lock dirs',
     async () => {
       const slotDir = createTempDir('loom-slot-cap-dir-');
       const stateDir = createTempDir('loom-slot-state-');
@@ -411,6 +395,22 @@ describe('gate-slot concurrency cap', () => {
         LOOM_BUILD_SLOT_DIR: slotDir,
         LOOM_BUILD_SLOT_HELD: '',
       };
+
+      // Degrades gracefully when slot directory exists but is read-only (cannot open lock files).
+      const readOnlyDir = createTempDir('loom-slot-ro-');
+      chmodSync(readOnlyDir, 0o555);
+      try {
+        const roDegraded = await runAsync(
+          'bash',
+          [gateSlotScript, process.execPath, '-e', 'process.stdout.write("ro-ok")'],
+          { env: { ...baseEnv, LOOM_BUILD_SLOT_DIR: readOnlyDir } },
+        );
+        expect(roDegraded.code).toBe(0);
+        expect(roDegraded.stdout).toBe('ro-ok');
+        expect(roDegraded.stderr).toContain('cannot open lock file');
+      } finally {
+        chmodSync(readOnlyDir, 0o755);
+      }
 
       const held = await runAsync(
         'bash',
