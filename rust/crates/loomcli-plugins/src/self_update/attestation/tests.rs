@@ -107,7 +107,7 @@ fn each_recording_verifies_in_full_at_its_signed_entry_timestamp() {
             .unwrap()
             .parse()
             .unwrap();
-        let time = jiff1::Timestamp::from_second(integrated).unwrap();
+        let time = jiff::Timestamp::from_second(integrated).unwrap();
         assert!(result.certificate_verified(), "{name}");
         assert!(result.sct_verified(), "{name}");
         assert!(result.tlog_verified(), "{name}");

@@ -355,11 +355,9 @@ jobs:
         working-directory: rust/crates/loomcli-core
         run: node ../../../typescript/packages/loom/dist/main.js changelog check
 
-      # RUSTFLAGS gives these builds their own dependency artifacts beside the job's normal ones,
-      # so the step adds build time and cache size but does not invalidate the other steps' builds.
+      # `cargo rustc --profile check -- -D warnings` applies warnings-as-errors only to the target
+      # crate, preserving target rustflags and reusing the check-profile dependency artifacts.
       - name: Check each plugin and testing feature in isolation
-        env:
-          RUSTFLAGS: -D warnings
         shell: bash
         run: |
           metadata=$(cargo metadata --format-version 1 --no-deps)
@@ -368,7 +366,7 @@ jobs:
               '.packages[] | select(.name == $crate) | .features | keys[]' <<< "$metadata")
             while IFS= read -r feature; do
               echo "Checking $crate with feature $feature"
-              cargo check -p "$crate" --lib --no-default-features --features "$feature" -j 4
+              cargo rustc --profile check -p "$crate" --lib --no-default-features --features "$feature" -j 4 -- -D warnings
             done <<< "$features"
           done
 
@@ -421,12 +419,13 @@ jobs:
         run: cargo test --workspace --all-features
 
       # The shared expected files are a Linux capture, because jsonkit doctor prints the platform,
-      # so the harness runs on Linux alone. It builds nothing itself.
-      - name: Build the conformance applications the harness runs
-        run: cargo build -p jsonkit -p textstat
+      # so the harness runs on Linux alone. Including --tests matches the dev-dependency feature
+      # unification of `cargo test --workspace --all-features` above so only the binaries link.
+      - name: Build the conformance applications and harness
+        run: cargo build --workspace --all-features --tests --bin jsonkit --bin textstat --bin conformance-harness
 
       - name: Run the conformance harness
-        run: cargo run -p conformance-harness
+        run: "${CARGO_TARGET_DIR:-target}/debug/conformance-harness"
 
   rust_macos:
     needs: changes

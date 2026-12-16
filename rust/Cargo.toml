@@ -51,7 +51,7 @@ futures-core = { version = "0.3", default-features = false, features = ["std"] }
 proc-macro2 = "1"
 quote = "1"
 syn = { version = "2", features = ["full"] }
-jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 url = "2"
 rustix = { version = "1", default-features = false, features = ["std", "termios", "process", "net"] }
 nix = { version = "0.32", default-features = false }
@@ -73,7 +73,6 @@ sigstore-trust-root = { version = "=0.18.0", default-features = false, features 
 sigstore-tuf = { version = "=0.18.0", default-features = false, features = ["aws-lc-rs"] }
 sigstore-types = { version = "=0.18.0", default-features = false }
 sigstore-bundle = { version = "=0.18.0", default-features = false }
-jiff1 = { package = "jiff", version = "1", default-features = false, features = ["std"] }
 
 [profile.dev]
 debug = "line-tables-only"

@@ -32,13 +32,21 @@ A difference from the reference contract that the port chooses is a **deviation*
 
 ## Checks
 
-Every command here runs from `rust/`, on the toolchain `rust-toolchain.toml` pins. Set `TMPDIR` first, as the scratch rule under Conventions says, and keep the job cap on every command that compiles. A change is done when these pass for the crates it touches, and the whole workspace still builds:
+Every command here runs from `rust/`, on the toolchain `rust-toolchain.toml` pins. For full workspace verification and review gates, run the canonical script (`./scripts/verify.sh` from `rust/`, or `rust/scripts/verify.sh` from the repository root):
+
+```sh
+./scripts/verify.sh
+```
+
+The script exports `CARGO_INCREMENTAL=0` (letting a configured compiler cache such as `sccache` store and reuse workspace crates across worktrees), normalizes `TMPDIR` under the worktree's `.scratch/tmp`, unsets `RUSTUP_TOOLCHAIN`, caps Cargo jobs to `-j 4` (overridable via `-j` or `CARGO_BUILD_JOBS`), and runs `fmt`, `clippy`, `test`, and the conformance harness. Pass `--no-conformance` when skipping conformance (such as on macOS) and `--isolation` to also run the per-crate and per-feature isolation checks.
+
+Keep default incremental builds for tight single-crate inner-loop iteration (`cargo test -p <crate> -j 4`), setting `TMPDIR` first as the scratch rule under Conventions says. When running individual commands by hand, the full gate corresponds to:
 
 ```sh
 mkdir -p "$(pwd -P)/../.scratch/tmp" && export TMPDIR="$(cd .. && pwd -P)/.scratch/tmp"
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --all-features -j 4 -- -D warnings
-cargo test --workspace --all-features -j 4
+CARGO_INCREMENTAL=0 cargo fmt --all --check
+CARGO_INCREMENTAL=0 cargo clippy --workspace --all-targets --all-features -j 4 -- -D warnings
+CARGO_INCREMENTAL=0 cargo test --workspace --all-features -j 4
 ```
 
 CI also checks each library under `crates/` in isolation. For each crate you touch, run
@@ -46,16 +54,17 @@ CI also checks each library under `crates/` in isolation. For each crate you tou
 dependency features that a workspace build can mask.
 
 CI also checks each feature of `loomcli-plugins` and `loomcli-testing` in isolation and treats
-warnings as errors. To check one feature locally, run
-`RUSTFLAGS='-D warnings' cargo check -p <crate> --lib --no-default-features --features <feature> -j 4`.
+warnings as errors. To check one feature locally without splitting the dependency artifact graph or
+dropping target rustflags, run
+`cargo rustc --profile check -p <crate> --lib --no-default-features --features <feature> -j 4 -- -D warnings`.
 
 For runnable lessons, follow [Lessons and acceptance evidence](../AGENTS.md#lessons-and-acceptance-evidence). Run lesson tests only when they demonstrate how to test. Guide doctests still run under `docs/check`. A lesson is a `publish = false` crate under `examples/`, so the workspace checks above format, lint, and compile it, and it gets a link in [examples/README.md](examples/README.md).
 
-For changes to Loom's operator surface or a conformance input (including `jsonkit`, `textstat`, `doctor`, and `explain` under `conformance/apps/` during migration), also run the [conformance harness](../conformance/README.md#running-the-harness).
+For changes to Loom's operator surface or a conformance input (including `jsonkit`, `textstat`, `doctor`, and `explain` under `conformance/apps/` during migration), also run the [conformance harness](../conformance/README.md#running-the-harness). Including `--workspace --all-features --tests` matches the feature unification of `cargo test --workspace --all-features` so only the conformance binaries link:
 
 ```sh
-cargo build -p jsonkit -p textstat -j 4
-cargo run -p conformance-harness -j 4
+cargo build --workspace --all-features --tests --bin jsonkit --bin textstat --bin conformance-harness -j 4
+"${CARGO_TARGET_DIR:-target}/debug/conformance-harness"
 ```
 
 ## Conventions

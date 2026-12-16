@@ -111,14 +111,14 @@ Capture runs on pipes, so these cannot be exercised:
 
 ## Running the harness
 
-Run these commands from `rust/` to build the binaries of the applications under `rust/conformance/apps/` and check their output. On a shared machine, first set `TMPDIR` and keep the job cap, as the scratch rule in [rust/AGENTS.md](../rust/AGENTS.md#conventions) says.
+Run these commands from `rust/` to build the binaries of the applications under `rust/conformance/apps/` and check their output. On a shared machine, first set `TMPDIR` and keep the job cap, as the scratch rule in [rust/AGENTS.md](../rust/AGENTS.md#conventions) says. When run right after `cargo test --workspace --all-features` in the same target directory, `--workspace --all-features --tests` matches its feature unification so only the three binaries compile and link (on its own, `--tests` also builds workspace test targets; for a standalone run, use `cargo build -p jsonkit -p textstat -j 4` and `cargo run -p conformance-harness -j 4`):
 
 ```sh
-cargo build -p jsonkit -p textstat -j 4
-cargo run -p conformance-harness
+cargo build --workspace --all-features --tests --bin jsonkit --bin textstat --bin conformance-harness -j 4
+"${CARGO_TARGET_DIR:-target}/debug/conformance-harness"
 ```
 
-The harness reads the shared inputs and compares stdout, stderr, the exit code, and produced files. Options go after `cargo run -p conformance-harness --`.
+The harness reads the shared inputs and compares stdout, stderr, the exit code, and produced files. Options go after the binary (or after `cargo run -p conformance-harness --`):
 
 - `--bin-dir <dir>` names the folder that holds the binaries. The default is `$CARGO_TARGET_DIR/debug` when that variable is set, or `rust/target/debug` from the repository root.
 - `--only <id-prefix-or-group>` runs the cases in the named group or with the given id prefix.

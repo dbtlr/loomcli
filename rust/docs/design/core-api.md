@@ -2096,7 +2096,7 @@ the corresponding member. A stated destination stream is shared through its `Arc
 | `manpage` | `manpage` | `markdown`, `installation`, `help-views` |
 | `mcp` | `mcp` | `completion-extension`, `mcp-extension`, `installation`, `dep:dns-lookup`, `dep:loomcli-mcp`, `dep:nix` (Unix), `dep:tokio`, `dep:loomcli-validators`, `tokio/net`, `tokio/macros` |
 | `self-update` | `self_update` | `installation`, `dep:loomcli-validators`, `dep:reqwest`, `dep:url`, `dep:jiff`, `dep:rustix` (Unix) |
-| `self-update-attestation` | `SelfUpdate::attestation` | `self-update`, `dep:sigstore-verify`, `dep:sigstore-trust-root`, `dep:sigstore-tuf`, `dep:sigstore-types`, `dep:sigstore-bundle`, `dep:jiff1` |
+| `self-update-attestation` | `SelfUpdate::attestation` | `self-update`, `dep:sigstore-verify`, `dep:sigstore-trust-root`, `dep:sigstore-tuf`, `dep:sigstore-types`, `dep:sigstore-bundle` |
 | `service` | `service` | `installation`, `format-views`, `logging-extension`, `dep:tokio` |
 | `skills` | `skills` | `skills-extension`, `installation`, `format-views`, `help-views`, `dep:loomcli-validators` |
 | `suggestions` | `suggestions` | `dep:unicode-normalization` |
@@ -2127,7 +2127,7 @@ the corresponding member. A stated destination stream is shared through its `Arc
 | `serde_json` (`preserve_order`) | core, validators, plugins, examples | JSON in declaration order for the graph, the manifest, the failure form, and log events. |
 | `syn`, `quote`, `proc-macro2` | derive | The standard procedural-macro toolkit. |
 | `url` | validators, plugins (`self-update`) | WHATWG URL parsing, the reference `url()`'s semantics; its output type. |
-| `jiff` (`tzdb-bundle-always`, plus `tzdb-zoneinfo` in core) | core, validators, plugins (`logging`, `self-update`) | The bundled database supplies IANA names that the system database omits. Jiff also reads the system zone, provides civil times for `date_time()` and `time()`, and parses timestamps for the OpenTelemetry log destination. |
+| `jiff` (`1`, `tzdb-bundle-always`, plus `tzdb-zoneinfo` in core) | core, validators, plugins (`logging`, `self-update`) | The bundled database supplies IANA names that the system database omits. Jiff also reads the system zone, provides civil times and timestamps for `date_time()` and `time()`, parses timestamps for the OpenTelemetry log destination, and supplies the time type the Sigstore crates take. |
 | `loomcli-style`, `serde_json` | core's build script | The baked release facts' reader is the crate's own, and quotes a value as core's messages do. |
 | `regex` | validators, prompts, plugins (`help`, `manpage`) | `text().pattern(…)`, whose syntax differs from a JavaScript `u`-flag `RegExp` (no lookaround, no backreferences), a recorded deviation; the Unicode word classes of the prompts' line editor and of the Markdown subset. |
 | `toml` | plugins (`config-toml`) | TOML configuration files. |
@@ -2136,7 +2136,6 @@ the corresponding member. A stated destination stream is shared through its `Arc
 | `sha2` | plugins (the installation record) | SHA-256 digests of installed files. |
 | `reqwest` (rustls) | plugins (`self-update`) | HTTPS requests to GitHub with the platform's certificate verifier and no OpenSSL. |
 | `sigstore-verify`, `sigstore-trust-root`, `sigstore-tuf`, `sigstore-types`, `sigstore-bundle` (`=0.18.0`, `aws-lc-rs`, no HTTP client) | plugins (`self-update-attestation`) | The Sigstore project's Rust verifier: the Fulcio chain, the SCT, Rekor inclusion and its signed entry timestamp, the verified timestamp, and the DSSE signature, the TUF client core whose transport, store, and clock the plugin supplies, and the bundle's structure check. A hand-written verifier would be a large body of unaudited security code. Pinned exactly, because its 0.x releases change their interfaces. |
-| `jiff` 1 (as `jiff1`) | plugins (`self-update-attestation`) | The time type the Sigstore crates take; the workspace's own `jiff` is 0.2. |
 | `unicode-normalization` | plugins (`suggestions`) | Comparing names under the normalization the reference's suggestions apply. |
 | `dns-lookup` | plugins (`mcp`) | Preserves the `getaddrinfo` status so MCP can distinguish `EAI_AGAIN` from `ENOTFOUND`. The standard library and Tokio's `lookup_host` lose that status, and calling `getaddrinfo` directly requires `unsafe`. |
 | `nix` | core, plugins (`installation`, and so every plugin that installs, and `mcp`) (Unix only) | Supplies the errno name table that `rustix::io::Errno` lacks, for MCP bind failures and accept error logs and a refresh whose binary cannot start, and, in core, the user database lookup (`getpwuid_r`) for the home folder with no `unsafe` in Loom, and the `sigaction` and `raise` with which `host::sys` stops the process by `SIGTSTP`. |
