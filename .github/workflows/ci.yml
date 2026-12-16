@@ -422,7 +422,7 @@ jobs:
 
       # The shared expected files are a Linux capture, because jsonkit doctor prints the platform,
       # so the harness runs on Linux alone. It builds nothing itself.
-      - name: Build the examples the conformance harness runs
+      - name: Build the conformance applications the harness runs
         run: cargo build -p jsonkit -p textstat
 
       - name: Run the conformance harness

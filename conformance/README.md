@@ -111,7 +111,7 @@ Capture runs on pipes, so these cannot be exercised:
 
 ## Running the harness
 
-Run these commands from `rust/` to build the example binaries and check their output. On a shared machine, first set `TMPDIR` and keep the job cap, as the scratch rule in [rust/AGENTS.md](../rust/AGENTS.md#conventions) says.
+Run these commands from `rust/` to build the binaries of the applications under `rust/conformance/apps/` and check their output. On a shared machine, first set `TMPDIR` and keep the job cap, as the scratch rule in [rust/AGENTS.md](../rust/AGENTS.md#conventions) says.
 
 ```sh
 cargo build -p jsonkit -p textstat -j 4
@@ -136,4 +136,4 @@ The table reports passed, failed, accepted, behind, and stale cases. The harness
 
 Both lists use the part names `stdout`, `stderr`, `exit`, and `files`. In either list, any difference outside the listed parts fails the case. A case counts as accepted while it differs in one or more parts listed in `accepted.json`. An accepted case that matches in full is stale. A case counts as behind when its differing parts are exactly the parts listed in `behind.json`. If the remaining differences cover fewer parts than the entry lists, the entry is stale.
 
-`cargo test -p conformance-harness -- --ignored` runs the same check after the example binaries have been built.
+`cargo test -p conformance-harness -- --ignored` runs the same check after the application binaries have been built.
