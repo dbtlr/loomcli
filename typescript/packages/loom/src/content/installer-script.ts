@@ -431,7 +431,11 @@ check_unrecorded_target() {
       esac
       walked=$walked/$part
       [ -d "$walked" ] || return 0
-      [ -x "$walked" ] || { refuse_unreadable_record; return 0; }
+      [ -x "$walked" ] || {
+        unreadable="Cannot read the installation record $record_file, because $walked cannot be searched, so --unmanaged cannot check whether $dir holds the recorded installation. Allow searching $walked, then run the installer again."
+        refuse_unreadable_record
+        return 0
+      }
     done
     return 0
   fi

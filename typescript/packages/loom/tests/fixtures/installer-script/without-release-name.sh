@@ -1,5 +1,5 @@
 #!/bin/sh
-# Managed by loom init. sha256:c8ba7f1f86322934e2ea7337cfede0e88aacea8a4fae86029667df06785cf573
+# Managed by loom init. sha256:45be990bcc8b6d30b979addd1e2c4d542a9b54e16c66f6ba87197240c541618b
 # Installs this application from its GitHub releases: it downloads the binary for this platform,
 # verifies it against the release's SHA256SUMS, moves it into place, and records the installation
 # in install.json, so self-update may later replace the binary. Run it with --help for its usage.
@@ -237,7 +237,11 @@ check_unrecorded_target() {
       esac
       walked=$walked/$part
       [ -d "$walked" ] || return 0
-      [ -x "$walked" ] || { refuse_unreadable_record; return 0; }
+      [ -x "$walked" ] || {
+        unreadable="Cannot read the installation record $record_file, because $walked cannot be searched, so --unmanaged cannot check whether $dir holds the recorded installation. Allow searching $walked, then run the installer again."
+        refuse_unreadable_record
+        return 0
+      }
     done
     return 0
   fi

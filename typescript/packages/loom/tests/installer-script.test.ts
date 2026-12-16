@@ -348,7 +348,7 @@ test.skipIf(process.getuid?.() === 0)(
     })();
     expect(result.status).toBe(2);
     expect(result.stderr.split('\n')[0]).toBe(
-      `notes: Cannot read the installation record ${record}, so --unmanaged cannot check whether ${live} holds the recorded installation. Make the file readable, then run the installer again.`,
+      `notes: Cannot read the installation record ${record}, because ${recordDirectory(box)} cannot be searched, so --unmanaged cannot check whether ${live} holds the recorded installation. Allow searching ${recordDirectory(box)}, then run the installer again.`,
     );
     expect(requested(box)).toEqual([]);
     expect(readFileSync(target, 'utf8')).toBe('old');
@@ -381,7 +381,7 @@ test.skipIf(process.getuid?.() === 0)(
     })();
     expect(result.status).toBe(2);
     expect(result.stderr.split('\n')[0]).toBe(
-      `notes: Cannot read the installation record ${record}, so --unmanaged cannot check whether ${live} holds the recorded installation. Make the file readable, then run the installer again.`,
+      `notes: Cannot read the installation record ${record}, because ${outer} cannot be searched, so --unmanaged cannot check whether ${live} holds the recorded installation. Allow searching ${outer}, then run the installer again.`,
     );
     expect(requested(box)).toEqual([]);
     expect(readFileSync(target, 'utf8')).toBe('old');
