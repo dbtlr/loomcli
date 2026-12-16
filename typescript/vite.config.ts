@@ -569,7 +569,11 @@ export default defineConfig({
   test: {
     // The run fails when a test wrote under the developer's home.
     globalSetup: ['scripts/home-guard-setup.ts'],
-    include: ['packages/*/tests/**/*.test.ts', 'examples/*/tests/**/*.test.ts'],
+    include: [
+      'packages/*/tests/**/*.test.ts',
+      'examples/*/tests/**/*.test.ts',
+      'scripts/**/*.test.ts',
+    ],
     maxWorkers,
     // A documentation-only pull request runs only the tests tagged docs, which read files under docs/.
     // A `// @module-tag docs` line in a test file tags every test in it.

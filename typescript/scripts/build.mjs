@@ -1,10 +1,31 @@
 #!/usr/bin/env node
-import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { dirname, join, relative, sep } from 'node:path';
+import {
+  dirname,
+  isAbsolute,
+  join,
+  normalize,
+  relative,
+  resolve as resolvePath,
+  sep,
+} from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
@@ -12,7 +33,10 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const typescript = require('typescript/package.json');
 const compiler = join(dirname(require.resolve('typescript/package.json')), typescript.bin.tsc);
 const stampPath = join(root, 'node_modules/.cache/loom-build/stamps.json');
-const stampVersion = 1;
+const stampVersion = 2;
+const defaultMaxCacheEntriesPerTarget = 16;
+const staleTmpAgeMs = 60 * 60 * 1000;
+const disabledValues = new Set(['0', 'false', 'no', 'off']);
 
 const sharedInputs = [
   'tsconfig.json',
@@ -241,6 +265,8 @@ const workspaceTargets = [
   },
 ];
 
+const workspaceTargetsByName = new Map(workspaceTargets.map((target) => [target.name, target]));
+
 const conformanceTargets = [
   {
     cwd: 'conformance/apps/textstat',
@@ -262,6 +288,51 @@ function portable(path) {
   return path.split(sep).join('/');
 }
 
+function compareCodeUnits(left, right) {
+  if (left < right) {
+    return -1;
+  }
+  return left > right ? 1 : 0;
+}
+
+function isDisabledSetting(value) {
+  return value !== undefined && disabledValues.has(value.trim().toLowerCase());
+}
+
+function isTruthyCi(env) {
+  const value = env.CI?.trim().toLowerCase();
+  return value !== undefined && value !== '' && !disabledValues.has(value);
+}
+
+/**
+ * Resolves the optional shared local cache directory for TS build outputs.
+ * Disabled on CI by default unless `LOOM_BUILD_CACHE_DIR` is explicitly set.
+ */
+function resolveBuildCacheDir(env = process.env, cliArgs = new Set()) {
+  if (cliArgs.has('--no-cache') || isDisabledSetting(env.LOOM_BUILD_CACHE)) {
+    return undefined;
+  }
+  if (env.LOOM_BUILD_CACHE_DIR !== undefined) {
+    const raw = env.LOOM_BUILD_CACHE_DIR.trim();
+    if (raw === '' || isDisabledSetting(raw)) {
+      return undefined;
+    }
+    return resolvePath(raw);
+  }
+  if (isTruthyCi(env)) {
+    return undefined;
+  }
+  const xdgCache = env.XDG_CACHE_HOME?.trim();
+  if (xdgCache) {
+    return join(resolvePath(xdgCache), 'loomcli', 'ts-build');
+  }
+  const home = env.HOME?.trim();
+  if (home) {
+    return join(resolvePath(home), '.cache', 'loomcli', 'ts-build');
+  }
+  return undefined;
+}
+
 /** Lists all files under a path, optionally skipping nested `dist` and `node_modules` folders. */
 function collectFiles(absolutePath, skipOutputs) {
   if (!existsSync(absolutePath)) {
@@ -273,7 +344,7 @@ function collectFiles(absolutePath, skipOutputs) {
   }
   const found = [];
   const entries = readdirSync(absolutePath, { withFileTypes: true }).toSorted((left, right) =>
-    left.name.localeCompare(right.name),
+    compareCodeUnits(left.name, right.name),
   );
   for (const entry of entries) {
     if (!(skipOutputs && (entry.name === 'dist' || entry.name === 'node_modules'))) {
@@ -309,23 +380,345 @@ function hashInputs(relativePaths, extraStrings) {
 }
 
 /** Captures size and mtime metadata for every emitted file so manual edits or deletes invalidate. */
-function outputManifest(outDirs) {
+function outputManifest(outDirs, baseDir = root) {
   if (outDirs.length === 0) {
     return '';
   }
   const lines = [];
   for (const rel of outDirs) {
-    const abs = join(root, rel);
+    const abs = join(baseDir, rel);
     const files = collectFiles(abs, false);
     if (files.length === 0) {
       return undefined;
     }
     for (const file of files) {
       const info = statSync(file);
-      lines.push(`${portable(relative(root, file))}:${info.size}:${Math.trunc(info.mtimeMs)}`);
+      lines.push(`${portable(relative(baseDir, file))}:${info.size}:${Math.trunc(info.mtimeMs)}`);
     }
   }
   return createHash('sha256').update(lines.join('\n')).digest('hex');
+}
+
+/**
+ * Computes a deterministic content hash across emitted output directories, independent of mtime
+ * and checkout location, so cache keys match across worktrees.
+ */
+function hashOutputsContent(baseDir, outDirs) {
+  if (outDirs.length === 0) {
+    return 'empty';
+  }
+  const digest = createHash('sha256');
+  digest.update(`content-v${stampVersion}\0`);
+  for (const rel of outDirs) {
+    const abs = join(baseDir, rel);
+    const files = collectFiles(abs, false);
+    if (files.length === 0) {
+      return undefined;
+    }
+    digest.update(`dir:${rel}:${files.length}\0`);
+    for (const file of files) {
+      const info = statSync(file);
+      const data = readFileSync(file);
+      const modeTag = (info.mode & 0o111) === 0 ? 'f' : 'x';
+      digest.update(`${portable(relative(baseDir, file))}:${modeTag}:${data.length}\0`);
+      digest.update(data);
+      digest.update('\0');
+    }
+  }
+  return digest.digest('hex');
+}
+
+/**
+ * Computes a deterministic hash of a bundled library's declaration outputs (`.d.ts`/`.d.ts.map`)
+ * and `package.json`, which stay unchanged across `bundle-libraries.mjs`.
+ */
+function hashDtsAndManifest(baseDir, outDirs, manifestRelPath) {
+  const digest = createHash('sha256');
+  digest.update(`dts-v${stampVersion}\0`);
+  if (manifestRelPath) {
+    const manifestAbs = join(baseDir, manifestRelPath);
+    if (existsSync(manifestAbs)) {
+      digest.update(`manifest:${manifestRelPath}\0`);
+      digest.update(readFileSync(manifestAbs));
+      digest.update('\0');
+    }
+  }
+  for (const rel of outDirs) {
+    const files = collectFiles(join(baseDir, rel), false).filter(
+      (file) => file.endsWith('.d.ts') || file.endsWith('.d.ts.map'),
+    );
+    digest.update(`dts-dir:${rel}:${files.length}\0`);
+    for (const file of files) {
+      digest.update(`${portable(relative(baseDir, file))}\0`);
+      digest.update(readFileSync(file));
+      digest.update('\0');
+    }
+  }
+  return digest.digest('hex');
+}
+
+function safeCacheSegment(name) {
+  return name.replaceAll(/[^A-Za-z0-9._-]/gu, '-');
+}
+
+function isWithinOutDirs(relPath, outDirs) {
+  if (typeof relPath !== 'string' || relPath === '' || isAbsolute(relPath)) {
+    return false;
+  }
+  const normalized = portable(normalize(relPath));
+  if (normalized.startsWith('../') || normalized === '..') {
+    return false;
+  }
+  return outDirs.some((dir) => {
+    const prefix = portable(normalize(dir)).replace(/\/+$/u, '');
+    return normalized === prefix || normalized.startsWith(`${prefix}/`);
+  });
+}
+
+function cleanOutputsSync(baseDir, outDirs) {
+  for (const rel of outDirs) {
+    rmSync(join(baseDir, rel), { force: true, recursive: true });
+  }
+}
+
+function pruneTargetCache(cacheDir, targetName, maxEntries = defaultMaxCacheEntriesPerTarget) {
+  try {
+    const targetDir = join(cacheDir, safeCacheSegment(targetName));
+    if (!existsSync(targetDir)) {
+      return;
+    }
+    const entries = readdirSync(targetDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => {
+        const entryPath = join(targetDir, entry.name);
+        try {
+          return { mtimeMs: statSync(entryPath).mtimeMs, path: entryPath };
+        } catch {
+          return undefined;
+        }
+      })
+      .filter((item) => item !== undefined)
+      .toSorted((left, right) => right.mtimeMs - left.mtimeMs);
+    for (const stale of entries.slice(maxEntries)) {
+      rmSync(stale.path, { force: true, recursive: true });
+    }
+  } catch {
+    // Best-effort pruning; ignore concurrent deletion races.
+  }
+}
+
+function pruneStaleTempEntries(cacheDir) {
+  try {
+    const tmpRoot = join(cacheDir, '.tmp');
+    if (!existsSync(tmpRoot)) {
+      return;
+    }
+    const cutoff = Date.now() - staleTmpAgeMs;
+    for (const entry of readdirSync(tmpRoot, { withFileTypes: true })) {
+      const fullPath = join(tmpRoot, entry.name);
+      try {
+        if (statSync(fullPath).mtimeMs < cutoff) {
+          rmSync(fullPath, { force: true, recursive: true });
+        }
+      } catch {
+        // Ignore concurrent cleanup.
+      }
+    }
+  } catch {
+    // Best-effort cleanup.
+  }
+}
+
+/**
+ * Atomically stores a target's emitted output directories in the shared cache.
+ * Returns true if the cache entry is present after storing, false on I/O failure.
+ */
+function storeTargetInCache(
+  cacheDir,
+  baseDir,
+  targetName,
+  key,
+  outDirs,
+  contentHash,
+  options = {},
+) {
+  if (!cacheDir || !contentHash) {
+    return false;
+  }
+  const segment = safeCacheSegment(targetName);
+  const targetDir = join(cacheDir, segment);
+  const entryDir = join(targetDir, key);
+  const manifestPath = join(entryDir, 'manifest.json');
+  if (existsSync(manifestPath)) {
+    try {
+      const now = new Date();
+      utimesSync(entryDir, now, now);
+    } catch {
+      // Ignore mtime update failures.
+    }
+    return true;
+  }
+
+  let stagingDir = undefined;
+  try {
+    const tmpRoot = join(cacheDir, '.tmp');
+    mkdirSync(tmpRoot, { recursive: true });
+    stagingDir = join(
+      tmpRoot,
+      `${segment}-${key.slice(0, 12)}-${process.pid}-${randomBytes(6).toString('hex')}`,
+    );
+    mkdirSync(stagingDir, { recursive: true });
+
+    const files = [];
+    for (const rel of outDirs) {
+      const collected = collectFiles(join(baseDir, rel), false);
+      if (collected.length === 0) {
+        rmSync(stagingDir, { force: true, recursive: true });
+        return false;
+      }
+      for (const file of collected) {
+        const relFile = portable(relative(baseDir, file));
+        const info = statSync(file);
+        const executable = (info.mode & 0o111) !== 0;
+        const dest = join(stagingDir, 'files', relFile);
+        mkdirSync(dirname(dest), { recursive: true });
+        copyFileSync(file, dest);
+        if (executable) {
+          chmodSync(dest, 0o755);
+        }
+        files.push({ executable, path: relFile });
+      }
+    }
+
+    writeFileSync(
+      join(stagingDir, 'manifest.json'),
+      `${JSON.stringify({ contentHash, files, key, target: targetName, version: stampVersion })}\n`,
+    );
+
+    mkdirSync(targetDir, { recursive: true });
+    try {
+      renameSync(stagingDir, entryDir);
+    } catch {
+      rmSync(stagingDir, { force: true, recursive: true });
+      return existsSync(manifestPath);
+    }
+    stagingDir = undefined;
+    pruneTargetCache(cacheDir, targetName, options.maxEntries ?? defaultMaxCacheEntriesPerTarget);
+    pruneStaleTempEntries(cacheDir);
+    return true;
+  } catch {
+    if (stagingDir !== undefined) {
+      try {
+        rmSync(stagingDir, { force: true, recursive: true });
+      } catch {
+        // Ignore cleanup failure.
+      }
+    }
+    return false;
+  }
+}
+
+/**
+ * Restores a target's output directories from the shared cache and verifies their content hash.
+ * Returns the verified content hash on hit, or `undefined` on miss or integrity failure.
+ */
+function restoreTargetFromCache(cacheDir, baseDir, targetName, key, outDirs) {
+  if (!cacheDir) {
+    return undefined;
+  }
+  const entryDir = join(cacheDir, safeCacheSegment(targetName), key);
+  const manifestPath = join(entryDir, 'manifest.json');
+  if (!existsSync(manifestPath)) {
+    return undefined;
+  }
+
+  let wroteOutputs = false;
+  try {
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    if (
+      !manifest ||
+      typeof manifest !== 'object' ||
+      manifest.version !== stampVersion ||
+      manifest.target !== targetName ||
+      manifest.key !== key ||
+      typeof manifest.contentHash !== 'string' ||
+      !Array.isArray(manifest.files)
+    ) {
+      return undefined;
+    }
+
+    if (outDirs.length === 0) {
+      if (manifest.files.length !== 0 || manifest.contentHash !== 'empty') {
+        return undefined;
+      }
+      try {
+        const now = new Date();
+        utimesSync(entryDir, now, now);
+      } catch {
+        // Ignore mtime update failures.
+      }
+      return 'empty';
+    }
+
+    if (manifest.files.length === 0) {
+      return undefined;
+    }
+    for (const file of manifest.files) {
+      if (
+        !file ||
+        typeof file !== 'object' ||
+        !isWithinOutDirs(file.path, outDirs) ||
+        !existsSync(join(entryDir, 'files', file.path))
+      ) {
+        return undefined;
+      }
+    }
+
+    cleanOutputsSync(baseDir, outDirs);
+    wroteOutputs = true;
+    for (const file of manifest.files) {
+      const source = join(entryDir, 'files', file.path);
+      const destination = join(baseDir, file.path);
+      mkdirSync(dirname(destination), { recursive: true });
+      copyFileSync(source, destination);
+      if (file.executable) {
+        chmodSync(destination, 0o755);
+      }
+    }
+
+    const actualHash = hashOutputsContent(baseDir, outDirs);
+    if (actualHash !== manifest.contentHash) {
+      cleanOutputsSync(baseDir, outDirs);
+      return undefined;
+    }
+    try {
+      const now = new Date();
+      utimesSync(entryDir, now, now);
+    } catch {
+      // Ignore mtime update failures.
+    }
+    return actualHash;
+  } catch {
+    if (wroteOutputs) {
+      try {
+        cleanOutputsSync(baseDir, outDirs);
+      } catch {
+        // Ignore cleanup failure.
+      }
+    }
+    return undefined;
+  }
+}
+
+function detectBunVersion() {
+  try {
+    return execFileSync('bun', ['--version'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return 'missing';
+  }
 }
 
 function loadStamps() {
@@ -377,7 +770,7 @@ function isFresh(stamps, name, inputHash, outDirs, force) {
     return false;
   }
   const previous = stamps[name];
-  if (!previous || previous.inputHash !== inputHash) {
+  if (!previous || previous.inputHash !== inputHash || typeof previous.contentHash !== 'string') {
     return false;
   }
   if (outDirs.length === 0) {
@@ -391,42 +784,106 @@ async function cleanOutputs(outDirs) {
   await Promise.all(outDirs.map((rel) => rm(join(root, rel), { force: true, recursive: true })));
 }
 
-async function runWorkspaceBuild(force) {
+function buildSharedHash() {
+  const bunVersion = detectBunVersion();
+  const platformArch = `${process.platform}-${process.arch}`;
+  return hashInputs(sharedInputs, [`bun:${bunVersion}`, `platform:${platformArch}`]);
+}
+
+async function runWorkspaceBuild(force, cacheDir) {
   const stamps = loadStamps();
-  const sharedHash = hashInputs(sharedInputs, []);
-  const targetHashes = new Map();
-
-  for (const target of workspaceTargets) {
-    const depHashes = target.deps.map((dep) => `${dep}:${targetHashes.get(dep)}`);
-    targetHashes.set(target.name, hashInputs(target.inputs, [sharedHash, ...depHashes]));
-  }
-
+  const sharedHash = buildSharedHash();
   const rebuiltBundled = [];
   const tasks = new Map();
+  const resolvedResults = new Map();
 
   const runTarget = async (target) => {
-    await Promise.all(target.deps.map((dep) => tasks.get(dep)));
+    const depResults = await Promise.all(target.deps.map((dep) => tasks.get(dep)));
+
     if (target.bundleGate) {
-      if (rebuiltBundled.length === 0) {
-        return;
+      if (rebuiltBundled.length > 0) {
+        await runProcess('bun', [
+          join(root, 'scripts/bundle-libraries.mjs'),
+          ...rebuiltBundled.map((library) => library.bundled),
+        ]);
+        for (const library of rebuiltBundled) {
+          const contentHash = hashOutputsContent(root, library.outDirs);
+          const outputHash = outputManifest(library.outDirs);
+          const result = resolvedResults.get(library.name);
+          result.contentHash = contentHash;
+          stamps[library.name] = {
+            contentHash,
+            inputHash: result.inputHash,
+            outputHash,
+          };
+          if (cacheDir) {
+            storeTargetInCache(
+              cacheDir,
+              root,
+              library.name,
+              result.inputHash,
+              library.outDirs,
+              contentHash,
+            );
+          }
+        }
+        saveStamps(stamps);
       }
-      await runProcess('bun', [
-        join(root, 'scripts/bundle-libraries.mjs'),
-        ...rebuiltBundled.map((library) => library.bundled),
-      ]);
-      for (const library of rebuiltBundled) {
-        stamps[library.name] = {
-          inputHash: targetHashes.get(library.name),
-          outputHash: outputManifest(library.outDirs),
-        };
+
+      const gateDigest = createHash('sha256');
+      gateDigest.update(`bundle-gate-v${stampVersion}\0`);
+      for (const dep of target.deps) {
+        const depState = resolvedResults.get(dep);
+        gateDigest.update(`${dep}:${depState.contentHash}\0`);
       }
-      saveStamps(stamps);
-      return;
+      const gateHash = gateDigest.digest('hex');
+      const gateResult = { contentHash: gateHash, dtsHash: gateHash, inputHash: gateHash };
+      resolvedResults.set(target.name, gateResult);
+      return gateResult;
     }
 
-    const inputHash = targetHashes.get(target.name);
+    const depTokens = target.deps.map((dep, index) => {
+      const depTarget = workspaceTargetsByName.get(dep);
+      const depResult = depResults[index];
+      if (depTarget?.bundled) {
+        return `${dep}:dts:${depResult.dtsHash}`;
+      }
+      return `${dep}:${depResult.contentHash}:${depResult.inputHash}`;
+    });
+    const inputHash = hashInputs(target.inputs, [sharedHash, target.name, ...depTokens]);
+
     if (isFresh(stamps, target.name, inputHash, target.outDirs, force)) {
-      return;
+      const contentHash = stamps[target.name].contentHash;
+      const dtsHash = target.bundled
+        ? hashDtsAndManifest(root, target.outDirs, target.inputs[0])
+        : contentHash;
+      const result = { contentHash, dtsHash, inputHash };
+      resolvedResults.set(target.name, result);
+      return result;
+    }
+
+    if (!force && cacheDir) {
+      const restoredHash = restoreTargetFromCache(
+        cacheDir,
+        root,
+        target.name,
+        inputHash,
+        target.outDirs,
+      );
+      if (restoredHash !== undefined) {
+        stamps[target.name] = {
+          contentHash: restoredHash,
+          inputHash,
+          outputHash: outputManifest(target.outDirs),
+        };
+        saveStamps(stamps);
+        const dtsHash = target.bundled
+          ? hashDtsAndManifest(root, target.outDirs, target.inputs[0])
+          : restoredHash;
+        const result = { contentHash: restoredHash, dtsHash, inputHash };
+        resolvedResults.set(target.name, result);
+        return result;
+      }
     }
 
     delete stamps[target.name];
@@ -434,25 +891,37 @@ async function runWorkspaceBuild(force) {
     await cleanOutputs(target.outDirs);
 
     if (target.command) {
-      const [command, args] = target.command;
-      await runProcess(command, args, root);
+      const [command, commandArgs] = target.command;
+      await runProcess(command, commandArgs, root);
     } else {
-      const args = [compiler, '-p', target.tsconfig];
+      const tscArgs = [compiler, '-p', target.tsconfig];
       if (target.sourceMaps) {
-        args.push('--sourceMap', '--inlineSources');
+        tscArgs.push('--sourceMap', '--inlineSources');
       }
-      await runProcess(process.execPath, args, root);
+      await runProcess(process.execPath, tscArgs, root);
     }
 
     if (target.bundled) {
       rebuiltBundled.push(target);
-    } else {
-      stamps[target.name] = {
-        inputHash,
-        outputHash: outputManifest(target.outDirs),
-      };
-      saveStamps(stamps);
+      const dtsHash = hashDtsAndManifest(root, target.outDirs, target.inputs[0]);
+      const result = { contentHash: '', dtsHash, inputHash };
+      resolvedResults.set(target.name, result);
+      return result;
     }
+
+    const contentHash = hashOutputsContent(root, target.outDirs);
+    stamps[target.name] = {
+      contentHash,
+      inputHash,
+      outputHash: outputManifest(target.outDirs),
+    };
+    saveStamps(stamps);
+    if (cacheDir) {
+      storeTargetInCache(cacheDir, root, target.name, inputHash, target.outDirs, contentHash);
+    }
+    const result = { contentHash, dtsHash: contentHash, inputHash };
+    resolvedResults.set(target.name, result);
+    return result;
   };
 
   for (const target of workspaceTargets) {
@@ -462,23 +931,46 @@ async function runWorkspaceBuild(force) {
   await Promise.all(tasks.values());
 }
 
-async function runConformanceBuild(force) {
+async function runConformanceBuild(force, cacheDir) {
   const stamps = loadStamps();
+  const sharedHash = buildSharedHash();
   const loomBin = join(root, 'packages/loom/dist/main.js');
   const stale = [];
   const hashes = new Map();
+  let restoredAny = false;
 
   for (const target of conformanceTargets) {
     const depTokens = target.deps.map((dep) => {
+      const depTarget = workspaceTargetsByName.get(dep);
       const stamp = stamps[dep];
-      return stamp ? `${dep}:${stamp.inputHash}:${stamp.outputHash}` : `${dep}:missing`;
+      const contentHash =
+        stamp?.contentHash ?? (depTarget ? hashOutputsContent(root, depTarget.outDirs) : undefined);
+      return `${dep}:${contentHash ?? 'missing'}`;
     });
-    const inputHash = hashInputs(target.inputs, [target.name, ...depTokens]);
+    const inputHash = hashInputs(target.inputs, [sharedHash, target.name, ...depTokens]);
     hashes.set(target.name, inputHash);
     if (!isFresh(stamps, target.name, inputHash, target.outDirs, force)) {
-      stale.push(target);
-      delete stamps[target.name];
+      const restoredHash =
+        !force && cacheDir
+          ? restoreTargetFromCache(cacheDir, root, target.name, inputHash, target.outDirs)
+          : undefined;
+      if (restoredHash === undefined) {
+        stale.push(target);
+        delete stamps[target.name];
+      } else {
+        stamps[target.name] = {
+          contentHash: restoredHash,
+          inputHash,
+          outputHash: outputManifest(target.outDirs),
+        };
+        restoredAny = true;
+      }
     }
+  }
+
+  if (restoredAny && stale.length === 0) {
+    saveStamps(stamps);
+    return;
   }
 
   if (stale.length === 0) {
@@ -497,22 +989,48 @@ async function runConformanceBuild(force) {
       if (output) {
         process.stdout.write(output);
       }
+      const inputHash = hashes.get(target.name);
+      const contentHash = hashOutputsContent(root, target.outDirs);
       stamps[target.name] = {
-        inputHash: hashes.get(target.name),
+        contentHash,
+        inputHash,
         outputHash: outputManifest(target.outDirs),
       };
+      if (cacheDir) {
+        storeTargetInCache(cacheDir, root, target.name, inputHash, target.outDirs, contentHash);
+      }
     }),
   );
   saveStamps(stamps);
 }
 
-const args = new Set(process.argv.slice(2));
-const force = args.has('--force');
-const conformanceOnly = args.has('--conformance');
-
-try {
-  await (conformanceOnly ? runConformanceBuild(force) : runWorkspaceBuild(force));
-} catch (error) {
-  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-  process.exit(1);
+function isExecutedDirectly() {
+  if (process.argv[1] === undefined) {
+    return false;
+  }
+  try {
+    return (
+      realpathSync(resolvePath(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return false;
+  }
 }
+
+if (isExecutedDirectly()) {
+  const args = new Set(process.argv.slice(2));
+  const force = args.has('--force');
+  const conformanceOnly = args.has('--conformance');
+  const cacheDir = resolveBuildCacheDir(process.env, args);
+
+  try {
+    await (conformanceOnly
+      ? runConformanceBuild(force, cacheDir)
+      : runWorkspaceBuild(force, cacheDir));
+  } catch (error) {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    process.exit(1);
+  }
+}
+
+export { hashOutputsContent, resolveBuildCacheDir, restoreTargetFromCache, storeTargetInCache };

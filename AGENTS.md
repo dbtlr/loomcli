@@ -44,6 +44,13 @@ a lesson about testing, which also runs the tests it teaches. Keep package fixtu
 inputs independent of lessons. During migration, `jsonkit`, `textstat`, and their plugins `doctor`
 and `explain` remain conformance inputs in both workspaces, under each root's `conformance/apps/`.
 
+## Multi-agent caches and gate slots
+
+Verification gates share local caches across worktrees so parallel and sequential agent sessions avoid repeating identical builds and proofs. All paths are configurable through environment variables and degrade gracefully when unavailable; caches are off by default on `CI` unless explicitly pointed at a directory.
+
+- **Verification receipts (`scripts/verify-gate.mjs`):** Gates (`ts:verify`, `ts:verify:bun`, `ts:conformance`, `ts:packed`, `rust:clippy`, `rust:test`, `rust:conformance`, `rust:verify`) record passing JSON receipts keyed by the working tree's Git tree SHA and toolchain versions under `${LOOM_VERIFY_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/loomcli-verify}`. Run `node scripts/verify-gate.mjs status` to inspect passing gates for the current tree; pass `--force` or `LOOM_VERIFY_FORCE=1` to re-run, or `LOOM_VERIFY_RECEIPTS=0` to disable.
+- **Opt-in build slot cap (`scripts/gate-slot.sh`):** Set `LOOM_BUILD_SLOTS=<n>` (for example, `LOOM_BUILD_SLOTS=2`) to cap concurrent heavy gates (`pnpm verify`, `pnpm test`, `rust/scripts/verify.sh`) with `flock` locks under `${LOOM_BUILD_SLOT_DIR:-${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}/loomcli-slots}`.
+
 ## Pull requests
 
 Before opening or updating a PR, read [typescript/.changes/README.md](typescript/.changes/README.md). It defines when to add a fragment, when to apply `skip-changelog`, and how to document breaking changes or correct an earlier unreleased entry. Apply those rules to the final diff and state the fragment path or skip reason in the PR description.
