@@ -314,7 +314,7 @@ async fn walk(
     folder: &Path,
     recorder: &Recorder,
 ) -> Result<TrustedRoot, String> {
-    let now = jiff1::Timestamp::try_from(call.host.now()).map_err(|error| error.to_string())?;
+    let now = jiff::Timestamp::try_from(call.host.now()).map_err(|error| error.to_string())?;
     let repository_folder = folder.join(REPOSITORY_FOLDER);
     if let Err(fault) = std::fs::create_dir_all(&repository_folder) {
         let text = fault.to_string();

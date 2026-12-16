@@ -742,43 +742,19 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jiff"
-version = "0.2.43"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "26699905cc795a23e3949585cc7ba3ee8ade090872a27e4316304a777297894a"
-dependencies = [
- "jiff-core 0.1.5",
- "jiff-static 0.2.43",
- "jiff-tzdb 0.1.9",
- "log",
- "portable-atomic",
- "portable-atomic-util",
- "serde_core",
- "windows-link",
-]
-
-[[package]]
-name = "jiff"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "379ed44bd4e16d3926160e2b3a78b79ca0952ef5c037f124f554842ba272ef92"
 dependencies = [
- "jiff-core 1.1.0",
- "jiff-static 1.1.0",
+ "jiff-core",
+ "jiff-static",
+ "jiff-tzdb",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
  "windows-link",
-]
-
-[[package]]
-name = "jiff-core"
-version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ffe6854081f5ac0a3046a9b223729ccd7a20b1e0e8277e44dc0660eedf67dfe2"
-dependencies = [
- "log",
 ]
 
 [[package]]
@@ -792,33 +768,15 @@ dependencies = [
 
 [[package]]
 name = "jiff-static"
-version = "0.2.43"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4b4ff49b2887190c760b86207b55cdcaabbdecaf7a0660d68aa2ed6f652abf0a"
-dependencies = [
- "jiff-core 0.1.5",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "jiff-static"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "27b729c549d3efb5855b3c80b0ee8ee1850d56330a127382fe2760965741c1f3"
 dependencies = [
- "jiff-core 1.1.0",
+ "jiff-core",
  "proc-macro2",
  "quote",
  "syn 3.0.10",
 ]
-
-[[package]]
-name = "jiff-tzdb"
-version = "0.1.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fa8377070c6bae868759445e5a77f66d84f0b72f3a054bfb00e6d038b8282da7"
 
 [[package]]
 name = "jiff-tzdb"
@@ -832,7 +790,7 @@ version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dc65b284afcfa8f6cf189c7274c805505314a7ab975c60e1f548bff56525420e"
 dependencies = [
- "jiff-tzdb 1.0.0",
+ "jiff-tzdb",
 ]
 
 [[package]]
@@ -947,7 +905,7 @@ name = "loomcli-core"
 version = "0.21.0"
 dependencies = [
  "futures-core",
- "jiff 0.2.43",
+ "jiff",
  "loomcli-derive",
  "loomcli-style",
  "loomcli-testing",
@@ -996,8 +954,7 @@ dependencies = [
  "conformance-harness",
  "dns-lookup",
  "futures-core",
- "jiff 0.2.43",
- "jiff 1.1.0",
+ "jiff",
  "loomcli-core",
  "loomcli-mcp",
  "loomcli-prompts",
@@ -1065,7 +1022,7 @@ dependencies = [
 name = "loomcli-validators"
 version = "0.21.0"
 dependencies = [
- "jiff 0.2.43",
+ "jiff",
  "loomcli-core",
  "loomcli-testing",
  "loomcli-voice",
@@ -1690,7 +1647,7 @@ version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f566bcfd6630cfa42b19ad511d8cfe81ce91eed1811c38606219c8c9456ed80"
 dependencies = [
- "jiff 1.1.0",
+ "jiff",
  "sigstore-types",
  "thiserror",
 ]
@@ -1706,7 +1663,7 @@ dependencies = [
  "curve25519-dalek",
  "der",
  "futures-io",
- "jiff 1.1.0",
+ "jiff",
  "rustls-pki-types",
  "sigstore-types",
  "spki",
@@ -1733,7 +1690,7 @@ checksum = "0dfe4061268da46a96463bd43082ec2bc42c90b0ab9b9fac1fff6486b866ce4d"
 dependencies = [
  "base64",
  "hex",
- "jiff 1.1.0",
+ "jiff",
  "serde",
  "serde_json",
  "sigstore-types",
@@ -1746,7 +1703,7 @@ version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c32b0a309a9ed243ca413958d4086fcbec948a99f66b1b8be7192fae67cb7102"
 dependencies = [
- "jiff 1.1.0",
+ "jiff",
  "serde",
  "serde_json",
  "sigstore-crypto",
@@ -1764,7 +1721,7 @@ dependencies = [
  "const-oid",
  "der",
  "hex",
- "jiff 1.1.0",
+ "jiff",
  "rustls-pki-types",
  "rustls-webpki",
  "sigstore-crypto",
@@ -1782,7 +1739,7 @@ checksum = "b1e2fce219f35114652eb3a78e3a9727e22e36da16cc59787f7f834fb219cbde"
 dependencies = [
  "glob",
  "hex",
- "jiff 1.1.0",
+ "jiff",
  "serde",
  "serde_json",
  "sigstore-crypto",
@@ -1800,7 +1757,7 @@ checksum = "caca510dea05b62c4f5a974cde221ed724e72ec8831a47111dba2fe79263153d"
 dependencies = [
  "base64",
  "hex",
- "jiff 1.1.0",
+ "jiff",
  "pem",
  "serde",
  "serde_json",
@@ -1818,7 +1775,7 @@ dependencies = [
  "const-oid",
  "futures-io",
  "hex",
- "jiff 1.1.0",
+ "jiff",
  "rustls-pki-types",
  "rustls-webpki",
  "serde",

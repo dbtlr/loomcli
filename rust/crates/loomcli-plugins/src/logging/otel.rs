@@ -65,7 +65,7 @@ fn record_of(event: &LogEvent) -> Result<OpenTelemetryLogRecord, Error> {
         LogLevel::Error => ("error", 17),
         LogLevel::Fatal => ("fatal", 21),
     };
-    let timestamp = SystemTime::from(event.time.parse::<jiff::Timestamp>()?);
+    let timestamp = SystemTime::try_from(event.time.parse::<jiff::Timestamp>()?)?;
     let mut attributes = Map::from_iter([
         ("loom.fields".into(), Value::Object(event.fields.clone())),
         (
