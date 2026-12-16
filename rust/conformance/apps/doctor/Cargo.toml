@@ -11,8 +11,8 @@ publish = false
 workspace = true
 
 [dependencies]
-loomcli-core = { path = "../../crates/loomcli-core" }
-loomcli-plugins = { path = "../../crates/loomcli-plugins", features = [
+loomcli-core = { path = "../../../crates/loomcli-core" }
+loomcli-plugins = { path = "../../../crates/loomcli-plugins", features = [
     "box",
     "heading",
     "list",

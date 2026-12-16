@@ -1,6 +1,6 @@
 [package]
 name = "conformance-harness"
-description = "Checks the Rust example binaries against the shared conformance expectations."
+description = "Checks the Rust conformance application binaries against the shared conformance expectations."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

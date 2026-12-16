@@ -12,8 +12,6 @@ workspace = true
 
 # The guides' and the skill's examples use these crates, so the doctests and the example application depend on them.
 [dev-dependencies]
-doctor = { path = "../../examples/doctor" }
-explain = { path = "../../examples/explain" }
 loomcli-core = { path = "../../crates/loomcli-core" }
 loomcli-mcp = { path = "../../crates/loomcli-mcp" }
 loomcli-plugins = { path = "../../crates/loomcli-plugins", features = [

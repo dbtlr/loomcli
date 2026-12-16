@@ -211,7 +211,7 @@ The [agents guide](docs/guide/agents.md) covers each of these end to end.
 | [`loomcli-mcp`](crates/loomcli-mcp) | The Model Context Protocol server, over stdio and streamable HTTP, that the MCP plugin serves through. It knows nothing of core. |
 | [`loomcli-testing`](crates/loomcli-testing) | The assembly checks, the mock process, and the context builders for an application's tests. |
 
-The [examples](examples) are the reference's examples, ported declaration for declaration: `jsonkit` and `textstat` are applications, and `explain` and `doctor` are plugin crates outside the pack.
+The [lessons](examples/README.md) each teach one technique, and match the reference's lessons question for question.
 
 The toolchain is not in this tree: the reference's `loom` serves a Rust package through its Rust language adapter, and [Shipping](docs/guide/shipping.md#the-loom-toolchain) shows what it does for one.
 

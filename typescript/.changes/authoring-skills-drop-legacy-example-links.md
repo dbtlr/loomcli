@@ -1,0 +1,1 @@
+- Change the TypeScript and Rust authoring skills that `loom init` writes so their layout and failure guidance no longer links into the jsonkit, textstat, and explain sources, which are no longer public examples. The TypeScript skill links Loom's own CLI for a Command folder and a small subtree in one module, and both skills describe the other files by name.

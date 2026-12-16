@@ -1,5 +1,5 @@
 ---
-description: How to write a third-party Loom plugin crate from scratch. Identity, options, middleware and activation, Commands, hooks, extensions ordinary and collecting, views and overrides, and failure hints, with the explain and doctor example crates as worked cases.
+description: How to write a third-party Loom plugin crate from scratch. Identity, options, middleware and activation, Commands, hooks, extensions ordinary and collecting, views and overrides, and failure hints, with two plugins, explain and doctor, built in full as worked cases.
 binds: rust
 ---
 
@@ -7,7 +7,7 @@ binds: rust
 
 A plugin is a value. A crate that depends on `loomcli-core` exports a factory function that builds one with `Plugin::new(identity)`, and an application lists it in `Application::plugins` beside the first-party ones. The first-party plugins use this same public builder and nothing more, so a plugin crate can do anything they do. [ADR-0005](../decisions/0005-a-plugin-is-a-value-any-crate-exports.md) records the decision.
 
-This guide builds plugin crates part by part. Every example compiles and runs as a doctest. The two private example crates are the worked cases: [explain](../../examples/explain) adds a global option, an extension, a middleware, and a failure hint, and [doctor](../../examples/doctor) attaches one Command. The [plugin contract section](../design/core-api.md#8-the-plugin-contract) of the core API design states every rule.
+This guide builds plugin crates part by part. Every example compiles and runs as a doctest. Two plugins are the worked cases: explain adds a global option, an extension, a middleware, and a failure hint, and doctor attaches one Command. To run the smallest version of each, see the lessons [Add a command through a plugin](../../examples/plugin-command/README.md) and [Activate middleware with an option](../../examples/middleware-option/README.md). The [plugin contract section](../design/core-api.md#8-the-plugin-contract) of the core API design states every rule.
 
 ## The crate and its identity
 
@@ -384,7 +384,7 @@ A plugin may also override another plugin's declared view, or a failure class's 
 
 ## The explain plugin: options, an extension, middleware, and a hint
 
-[examples/explain](../../examples/explain) is the reference's private example plugin, ported. `--explain` explains the routed Command from its description and the `EXPLAIN_COMMAND` value it carries, and takes the invocation over without validating anything else. Its failure hook points an operator who typed an unknown option at that explanation. The crate keeps the extension in a module of its own, `explain::extension`, so jsonkit's Command modules supply values to it. Here is the whole plugin in one block, with a run:
+`--explain` explains the routed Command from its description and the `EXPLAIN_COMMAND` value it carries, and takes the invocation over without validating anything else. Its failure hook points an operator who typed an unknown option at that explanation. A crate can keep the extension in a module of its own, such as `explain::extension`, so an application's Command modules supply values to it. Here is the whole plugin in one block, with a run:
 
 ```rust
 use loomcli_core::{

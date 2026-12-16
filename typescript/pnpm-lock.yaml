@@ -230,29 +230,73 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  conformance/apps/doctor:
+    dependencies:
+      '@loomcli/core':
+        specifier: workspace:*
+        version: link:../../../packages/core
+      '@loomcli/plugins':
+        specifier: workspace:*
+        version: link:../../../packages/plugins
+
+  conformance/apps/explain:
+    dependencies:
+      '@loomcli/core':
+        specifier: workspace:*
+        version: link:../../../packages/core
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
+  conformance/apps/jsonkit:
+    dependencies:
+      '@loom/doctor':
+        specifier: workspace:*
+        version: link:../doctor
+      '@loom/explain':
+        specifier: workspace:*
+        version: link:../explain
+      '@loomcli/core':
+        specifier: workspace:*
+        version: link:../../../packages/core
+      '@loomcli/plugins':
+        specifier: workspace:*
+        version: link:../../../packages/plugins
+      '@loomcli/validators':
+        specifier: workspace:*
+        version: link:../../../packages/validators
+    devDependencies:
+      '@loomcli/loom':
+        specifier: workspace:*
+        version: link:../../../packages/loom
+
+  conformance/apps/textstat:
+    dependencies:
+      '@loom/explain':
+        specifier: workspace:*
+        version: link:../explain
+      '@loomcli/core':
+        specifier: workspace:*
+        version: link:../../../packages/core
+      '@loomcli/plugins':
+        specifier: workspace:*
+        version: link:../../../packages/plugins
+      '@loomcli/validators':
+        specifier: workspace:*
+        version: link:../../../packages/validators
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@loomcli/loom':
+        specifier: workspace:*
+        version: link:../../../packages/loom
+
   examples/arguments-and-options:
     dependencies:
       '@loomcli/core':
         specifier: workspace:*
         version: link:../../packages/core
-
-  examples/doctor:
-    dependencies:
-      '@loomcli/core':
-        specifier: workspace:*
-        version: link:../../packages/core
-      '@loomcli/plugins':
-        specifier: workspace:*
-        version: link:../../packages/plugins
-
-  examples/explain:
-    dependencies:
-      '@loomcli/core':
-        specifier: workspace:*
-        version: link:../../packages/core
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
 
   examples/file-or-stdin:
     dependencies:
@@ -265,28 +309,6 @@ importers:
       '@loomcli/core':
         specifier: workspace:*
         version: link:../../packages/core
-
-  examples/jsonkit:
-    dependencies:
-      '@loom/doctor':
-        specifier: workspace:*
-        version: link:../doctor
-      '@loom/explain':
-        specifier: workspace:*
-        version: link:../explain
-      '@loomcli/core':
-        specifier: workspace:*
-        version: link:../../packages/core
-      '@loomcli/plugins':
-        specifier: workspace:*
-        version: link:../../packages/plugins
-      '@loomcli/validators':
-        specifier: workspace:*
-        version: link:../../packages/validators
-    devDependencies:
-      '@loomcli/loom':
-        specifier: workspace:*
-        version: link:../../packages/loom
 
   examples/manifest-and-mcp:
     dependencies:
@@ -336,28 +358,6 @@ importers:
       '@loomcli/testing':
         specifier: workspace:*
         version: link:../../packages/testing
-
-  examples/textstat:
-    dependencies:
-      '@loom/explain':
-        specifier: workspace:*
-        version: link:../explain
-      '@loomcli/core':
-        specifier: workspace:*
-        version: link:../../packages/core
-      '@loomcli/plugins':
-        specifier: workspace:*
-        version: link:../../packages/plugins
-      '@loomcli/validators':
-        specifier: workspace:*
-        version: link:../../packages/validators
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
-    devDependencies:
-      '@loomcli/loom':
-        specifier: workspace:*
-        version: link:../../packages/loom
 
   examples/validate-a-value:
     dependencies:

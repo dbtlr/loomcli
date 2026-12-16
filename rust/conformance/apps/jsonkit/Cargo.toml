@@ -13,8 +13,8 @@ workspace = true
 [dependencies]
 doctor = { path = "../doctor" }
 explain = { path = "../explain" }
-loomcli-core = { path = "../../crates/loomcli-core" }
-loomcli-plugins = { path = "../../crates/loomcli-plugins", features = [
+loomcli-core = { path = "../../../crates/loomcli-core" }
+loomcli-plugins = { path = "../../../crates/loomcli-plugins", features = [
     "color",
     "completion",
     "format",
@@ -29,6 +29,6 @@ loomcli-plugins = { path = "../../crates/loomcli-plugins", features = [
     "verbose",
     "version",
 ] }
-loomcli-validators = { path = "../../crates/loomcli-validators" }
+loomcli-validators = { path = "../../../crates/loomcli-validators" }
 serde = { workspace = true }
 serde_json = { workspace = true }

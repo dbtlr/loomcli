@@ -12,9 +12,9 @@ await Promise.all(
     'packages/prompts/dist',
     'packages/testing/dist',
     'packages/validators/dist',
-    'examples/doctor/dist',
-    'examples/explain/dist',
-    'examples/textstat/dist',
-    'examples/jsonkit/dist',
+    'conformance/apps/doctor/dist',
+    'conformance/apps/explain/dist',
+    'conformance/apps/textstat/dist',
+    'conformance/apps/jsonkit/dist',
   ].map((path) => rm(new URL(`../${path}`, import.meta.url), { force: true, recursive: true })),
 );

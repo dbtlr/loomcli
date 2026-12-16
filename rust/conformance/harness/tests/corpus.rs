@@ -1,4 +1,4 @@
-//! Runs the whole corpus against the built example binaries.
+//! Runs the whole corpus against the built conformance application binaries.
 //!
 //! Ignored by default because it needs `cargo build -p jsonkit -p textstat` first:
 //! `cargo test -p conformance-harness -- --ignored`.

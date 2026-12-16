@@ -102,6 +102,7 @@ export default defineConfig({
         files: [
           'packages/*/src/**',
           'examples/*/src/**',
+          'conformance/apps/*/src/**',
           'examples/*/scripts/**',
           'packages/*/tests/**',
           'examples/*/tests/**',

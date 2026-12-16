@@ -65,7 +65,7 @@ pub struct Context {
     pub conformance_dir: PathBuf,
     /// Where sandboxes are created.
     pub scratch_dir: PathBuf,
-    /// Where the example binaries are.
+    /// Where the conformance application binaries are.
     pub bin_dir: PathBuf,
     /// The listed differences.
     pub differences: KnownDifferences,
@@ -151,7 +151,7 @@ pub fn classify(parts: &[Part], accepted: Option<&Accepted>, behind: Option<&[Pa
     }
 }
 
-/// The path of an example binary in `bin_dir`.
+/// The path of a conformance application binary in `bin_dir`.
 pub fn binary_path(bin_dir: &Path, app: &str) -> PathBuf {
     bin_dir.join(app)
 }

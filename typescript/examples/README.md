@@ -31,7 +31,3 @@ Each lesson's application then runs from its own folder with the command its REA
 
 - [How do I add a command from a plugin?](plugin-command/README.md) Add a command through a plugin.
 - [How do I run code around an action when an option is set?](middleware-option/README.md) Activate middleware with an option.
-
-## Other folders
-
-`jsonkit`, `textstat`, `doctor`, and `explain` are not lessons. They are inputs to the [shared conformance cases](../../conformance/README.md) until those cases have replacements.
