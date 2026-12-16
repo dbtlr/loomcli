@@ -398,6 +398,8 @@ check_install_path() {
 # The record directory below is resolved the way the installer records it.
 # The directories are compared by physical path, not the files by -ef, because a symlink at
 # <dir>/<name> is replaced by the rename and leaves the recorded binary alone.
+# A record that exists but cannot be read is refused, because the check cannot run. A read that
+# fails after the -r test, which only a race produces, leaves no recorded path and installs.
 check_unrecorded_target() {
   case $(uname -s) in
     Darwin) state="$HOME/Library/Application Support" ;;
@@ -405,7 +407,8 @@ check_unrecorded_target() {
   esac
   case $state in /*) ;; *) return 0 ;; esac
   record_file="$state/$app/installation/install.json"
-  [ -f "$record_file" ] && [ -r "$record_file" ] || return 0
+  [ -f "$record_file" ] || return 0
+  [ -r "$record_file" ] || argument_error "Cannot read the installation record $record_file, so --unmanaged cannot check whether $dir holds the recorded installation. Make the file readable, then run the installer again."
   recorded=
   while IFS= read -r line || [ -n "$line" ]; do
     case $line in

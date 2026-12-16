@@ -1,5 +1,5 @@
 #!/bin/sh
-# Managed by loom init. sha256:951d5556cad971c3674ef52a61d9c0caad3c9ef933e7f24fc5f840422ea2abea
+# Managed by loom init. sha256:4e4e51d5a5a6b4f78a6029d82b59fdfd536c745551aa246159c8f354a3ef8873
 # Installs this application from its GitHub releases: it downloads the binary for this platform,
 # verifies it against the release's SHA256SUMS, moves it into place, and records the installation
 # in install.json, so self-update may later replace the binary. Run it with --help for its usage.
@@ -204,6 +204,8 @@ check_install_path() {
 # The record directory below is resolved the way the installer records it.
 # The directories are compared by physical path, not the files by -ef, because a symlink at
 # <dir>/<name> is replaced by the rename and leaves the recorded binary alone.
+# A record that exists but cannot be read is refused, because the check cannot run. A read that
+# fails after the -r test, which only a race produces, leaves no recorded path and installs.
 check_unrecorded_target() {
   case $(uname -s) in
     Darwin) state="$HOME/Library/Application Support" ;;
@@ -211,7 +213,8 @@ check_unrecorded_target() {
   esac
   case $state in /*) ;; *) return 0 ;; esac
   record_file="$state/$app/installation/install.json"
-  [ -f "$record_file" ] && [ -r "$record_file" ] || return 0
+  [ -f "$record_file" ] || return 0
+  [ -r "$record_file" ] || argument_error "Cannot read the installation record $record_file, so --unmanaged cannot check whether $dir holds the recorded installation. Make the file readable, then run the installer again."
   recorded=
   while IFS= read -r line || [ -n "$line" ]; do
     case $line in

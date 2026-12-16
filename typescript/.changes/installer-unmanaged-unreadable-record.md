@@ -1,0 +1,1 @@
+- Fix `install.sh --unmanaged` to refuse, with exit 2 and a sentence that names the file, when `install.json` exists but is not readable. It used to install the side copy without checking whether `--dir` held the recorded binary.

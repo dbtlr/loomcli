@@ -43,7 +43,8 @@
  *   A `<d>` that holds the binary an existing `install.json` names exits 2 with its own sentence,
  *   downloads nothing, and leaves the binary and the record as they were, and so does a `<d>` that
  *   is the same physical directory reached by a link or a dotted spelling. A symlink at
- *   `<d>/<name>` to the recorded binary installs, and an unreadable record installs silently.
+ *   `<d>/<name>` to the recorded binary installs. An existing `install.json` that the script cannot
+ *   read exits 2 with its own sentence and downloads nothing, and an absent one installs.
  *   Without the flag, behavior is unchanged.
  * - Init. The loom init acceptance plan in packages/loom/tests/init.test.ts covers rendering,
  *   drift, and the missing repository.
@@ -276,20 +277,27 @@ test('--unmanaged installs when the side copy is a symlink to the recorded binar
   expect(readFileSync(join(side, app), 'utf8')).toBe('test');
 });
 
+// A process running as root reads a mode-000 file, so the guard has nothing to refuse there.
 test.skipIf(process.getuid?.() === 0)(
-  '--unmanaged installs as before, with nothing extra on stderr, when install.json is unreadable',
+  '--unmanaged refuses a --dir it cannot check when install.json is unreadable, before it downloads anything',
   () => {
     const box = sandbox();
+    const target = join(box.root, 'live', app);
     const record = join(recordDirectory(box), 'install.json');
+    mkdirSync(join(box.root, 'live'), { recursive: true });
+    writeFileSync(target, 'old');
     mkdirSync(recordDirectory(box), { recursive: true });
-    writeFileSync(record, recordBytes(join(box.root, 'live', app)));
+    writeFileSync(record, recordBytes(target, 'f'.repeat(64)));
     chmodSync(record, 0o000);
-    const result = runScript(box, ['--unmanaged', '--dir', join(box.root, 'scratch')]);
-    expect(result.status).toBe(0);
-    expect(result.stderr).toBe(
-      `notes: Downloading notes-linux-x64 from the latest release of me/notes.\nnotes: Installed ${join(box.root, 'scratch', app)}.\n`,
+    const directory = join(box.root, 'scratch');
+    const result = runScript(box, ['--unmanaged', '--dir', directory]);
+    expect(result.status).toBe(2);
+    expect(result.stderr.split('\n')[0]).toBe(
+      `notes: Cannot read the installation record ${record}, so --unmanaged cannot check whether ${directory} holds the recorded installation. Make the file readable, then run the installer again.`,
     );
-    expect(readFileSync(join(box.root, 'scratch', app), 'utf8')).toBe('test');
+    expect(requested(box)).toEqual([]);
+    expect(readFileSync(target, 'utf8')).toBe('old');
+    expect(existsSync(directory)).toBe(false);
   },
 );
 
