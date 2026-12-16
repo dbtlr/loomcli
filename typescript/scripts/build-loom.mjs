@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { cpSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,23 +32,36 @@ cpSync(rustSkillSource, rustSkillCopy, { recursive: true });
 
 /** Runs Bun in the toolchain's package directory and stops the build when Bun fails. */
 function bun(args) {
-  const result = spawnSync('bun', args, { cwd: directory, stdio: 'inherit' });
-  if (result.error && 'code' in result.error && result.error.code === 'ENOENT') {
-    console.error('Building the loom bin needs Bun on the PATH. Install it from https://bun.sh.');
-    process.exit(1);
-  }
-  if (result.error) {
-    throw result.error;
-  }
-  if (result.status !== 0) {
-    process.exit(result.status ?? 1);
-  }
+  return new Promise((resolve, reject) => {
+    const child = spawn('bun', args, { cwd: directory, stdio: 'inherit' });
+    child.on('error', (error) => {
+      if ('code' in error && error.code === 'ENOENT') {
+        console.error(
+          'Building the loom bin needs Bun on the PATH. Install it from https://bun.sh.',
+        );
+        process.exit(1);
+      }
+      reject(error);
+    });
+    child.on('close', (status, signal) => {
+      if (signal) {
+        reject(new Error(`bun ${args.join(' ')} terminated by ${signal}`));
+        return;
+      }
+      if (status !== 0) {
+        process.exit(status ?? 1);
+      }
+      resolve();
+    });
+  });
 }
 
-for (const reader of ['read-application', 'read-skills']) {
-  bun(['build', `src/${reader}.ts`, '--target', 'bun', '--outfile', `dist/${reader}.js`]);
-}
-bun(['src/main.ts', 'build', '--target', 'node']);
+await Promise.all(
+  ['read-application', 'read-skills'].map((reader) =>
+    bun(['build', `src/${reader}.ts`, '--target', 'bun', '--outfile', `dist/${reader}.js`]),
+  ),
+);
+await bun(['src/main.ts', 'build', '--target', 'node']);
 
 try {
   writeNotices(repositoryRoot);

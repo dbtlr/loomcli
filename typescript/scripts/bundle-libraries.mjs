@@ -149,6 +149,11 @@ async function bundleLibrary(name) {
 }
 
 process.chdir(root);
-for (const library of libraries) {
-  await bundleLibrary(library);
+const requested = process.argv.slice(2);
+const selected = requested.length > 0 ? requested : libraries;
+for (const library of selected) {
+  if (!libraries.includes(library)) {
+    throw new Error(`Unknown library "${library}". Expected one of: ${libraries.join(', ')}.`);
+  }
 }
+await Promise.all(selected.map((library) => bundleLibrary(library)));
