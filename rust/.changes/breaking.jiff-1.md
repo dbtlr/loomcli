@@ -2,7 +2,7 @@
 
 ### Migration
 
-**Affected surface.** The Rust compiler reports every affected site. The surface is applications that depend on `jiff 0.2` and type-annotate or pass the output of `loomcli_validators::date_time()` (`jiff::Timestamp`) or `loomcli_validators::time()` (`jiff::civil::Time`) to `jiff 0.2` APIs.
+**Affected surface.** No compile error on dynamic reads: `Context::argument`, `Context::option`, `MiddlewareContext::option`, and `ProviderContext::option` calls requesting `Option<jiff::Timestamp>`, `Option<jiff::civil::Time>`, or `Vec<...>` from `jiff 0.2` satisfy `FromInputValue` at compile time and fail at run time with an `input-read` fault because the validators store `jiff 1` values. The Rust compiler reports every `#[derive(Inputs)]` declaration and direct use that passes `loomcli_validators::date_time()` (`jiff::Timestamp`) or `loomcli_validators::time()` (`jiff::civil::Time`) to `jiff 0.2` APIs.
 
 **Why.** The workspace previously compiled both `jiff 0.2` and `jiff 1` (required by the Sigstore crates in `loomcli-plugins`'s `self-update-attestation` feature). Unifying on `jiff 1` aligns the public temporal types with the stable 1.x release and removes duplicate compilation.
 
