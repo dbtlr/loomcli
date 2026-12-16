@@ -556,8 +556,8 @@ jobs:
     needs: [changes, rust_lint, rust_linux, rust_macos, rust_macos_retry]
     runs-on: ubuntu-latest
     steps:
-      # The macOS tests pass when the first macOS job passed, or when it was cancelled before it
-      # ran and the retry passed. A failed or skipped retry leaves them failing.
+      # The macOS tests pass when the first macOS job passed, or when it was cancelled, by a missing
+      # runner or a timeout, and the retry passed. A failed or skipped retry leaves them failing.
       - name: Require every Rust job when the change touches Rust, and none otherwise
         env:
           CHANGES: ${{ needs.changes.result }}
