@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -18,28 +18,66 @@ const { devDependencies } = require('../../../package.json');
 const pluginsManifest = require('../../plugins/package.json');
 const packageManager = process.env.npm_execpath;
 assert.ok(packageManager, 'Run this check through pnpm run check:types.');
+const concurrency = Math.max(1, Math.min(availableParallelism(), 6));
 
-function run(command, args, cwd) {
-  const result = spawnSync(command, args, { cwd, encoding: 'utf8' });
-  assert.ifError(result.error);
-  assert.equal(result.signal, null, `${command} received ${result.signal}`);
-  return { output: result.stdout + result.stderr, status: result.status };
+async function mapPool(items, limit, worker) {
+  const results = Array.from({ length: items.length });
+  let cursor = 0;
+  const runWorker = async () => {
+    while (cursor < items.length) {
+      const index = cursor;
+      cursor += 1;
+      results[index] = await worker(items[index], index);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, runWorker));
+  return results;
 }
 
-function pnpm(args, cwd) {
+function run(command, args, cwd) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+    });
+    child.on('error', reject);
+    child.on('close', (status, signal) => {
+      try {
+        assert.equal(signal, null, `${command} received ${signal}`);
+      } catch (error) {
+        reject(error);
+        return;
+      }
+      resolve({ output: stdout + stderr, status });
+    });
+  });
+}
+
+async function pnpm(args, cwd) {
   let command = packageManager;
   let commandArgs = args;
   if (/\.[cm]?js$/.test(packageManager)) {
     command = process.execPath;
     commandArgs = [packageManager, ...args];
   }
-  const result = run(command, commandArgs, cwd);
+  const result = await run(command, commandArgs, cwd);
   assert.equal(result.status, 0, result.output);
 }
 
 // Declaration emit proves a consumer can publish its own types for exported declarations.
 async function compile(cwd, keep = false) {
-  const result = run(process.execPath, [compiler, '-p', 'tsconfig.json', '--pretty', 'false'], cwd);
+  const result = await run(
+    process.execPath,
+    [compiler, '-p', 'tsconfig.json', '--pretty', 'false'],
+    cwd,
+  );
   if (!keep) {
     await rm(join(cwd, 'dist'), { force: true, recursive: true });
   }
@@ -218,9 +256,8 @@ async function compileExamples(folder, pages) {
   }
 
   assert.ok(count > 0, 'No ts examples to compile.');
-  let output = '';
-  let status = 0;
-  for (const [project, origins] of projects) {
+  const entries = [...projects.entries()];
+  const compiledProjects = await mapPool(entries, concurrency, async ([project, origins]) => {
     await writeFile(
       join(project, 'tsconfig.json'),
       JSON.stringify({
@@ -229,8 +266,7 @@ async function compileExamples(folder, pages) {
       }),
     );
     const result = await compile(project);
-    status ||= result.status;
-    output += result.output.replaceAll(
+    const formatted = result.output.replaceAll(
       /^(?<path>.+)\((?<line>\d+),(?<column>\d+)\):/gmu,
       (site, path, line, column) => {
         const origin = origins.get(path);
@@ -242,13 +278,19 @@ async function compileExamples(folder, pages) {
         return `${markdown}:${markdownLine}:${column} (block ${number}, starts at line ${block.line}):`;
       },
     );
+    return { output: formatted, status: result.status };
+  });
+  let output = '';
+  let status = 0;
+  for (const part of compiledProjects) {
+    status ||= part.status;
+    output += part.output;
   }
   return { count, output, status };
 }
 
 const source = fileURLToPath(new URL('type-consumer', import.meta.url));
-const projects = [
-  'library',
+const dependentProjects = [
   '.',
   'registered',
   'styles',
@@ -260,23 +302,40 @@ const projects = [
   'fifty',
   'fifty-registered',
 ];
-for (const project of projects) {
-  const workspace = await compile(join(source, project), project === 'library');
-  assert.equal(workspace.status, 0, `${project}: ${workspace.output}`);
-}
-
 const temporary = await mkdtemp(join(tmpdir(), 'loom-type-consumer-'));
 try {
+  // Compile the workspace library first because sibling type-consumer projects import from its dist.
+  const workspaceLibrary = await compile(join(source, 'library'), true);
+  assert.equal(workspaceLibrary.status, 0, `library: ${workspaceLibrary.output}`);
+
   const coreTarball = join(temporary, 'core.tgz');
   const pluginsTarball = join(temporary, 'plugins.tgz');
   const promptsTarball = join(temporary, 'prompts.tgz');
   const validatorsTarball = join(temporary, 'validators.tgz');
   const testingTarball = join(temporary, 'testing.tgz');
-  pnpm(['pack', '--out', coreTarball], join(root, 'packages/core'));
-  pnpm(['pack', '--out', pluginsTarball], join(root, 'packages/plugins'));
-  pnpm(['pack', '--out', promptsTarball], join(root, 'packages/prompts'));
-  pnpm(['pack', '--out', validatorsTarball], join(root, 'packages/validators'));
-  pnpm(['pack', '--out', testingTarball], join(root, 'packages/testing'));
+  const packJobs = [
+    ['packages/core', coreTarball],
+    ['packages/plugins', pluginsTarball],
+    ['packages/prompts', promptsTarball],
+    ['packages/validators', validatorsTarball],
+    ['packages/testing', testingTarball],
+  ];
+
+  // Run workspace dependent type checks in parallel with packing the five tarballs.
+  await mapPool(
+    [
+      ...dependentProjects.map((project) => async () => {
+        const workspace = await compile(join(source, project), false);
+        assert.equal(workspace.status, 0, `${project}: ${workspace.output}`);
+      }),
+      ...packJobs.map(([pkg, out]) => async () => {
+        await pnpm(['pack', '--out', out], join(root, pkg));
+      }),
+    ],
+    concurrency,
+    (task) => task(),
+  );
+
   await cp(source, temporary, { recursive: true });
   await writeFile(
     join(temporary, 'package.json'),
@@ -305,11 +364,81 @@ try {
     join(temporary, 'pnpm-workspace.yaml'),
     `overrides:\n  '@loomcli/validators': 'file:${validatorsTarball}'\n`,
   );
-  pnpm(['install', '--prefer-offline', '--ignore-scripts', '--lockfile=false'], temporary);
+  await pnpm(['install', '--prefer-offline', '--ignore-scripts', '--lockfile=false'], temporary);
+
+  // A TypeScript fence the scanner cannot read is named, not skipped.
+  for (const [stray, line] of [
+    ['1. Step\n\n    ```ts\n    const n: number = 1;\n    ```\n', 3],
+    ['- ```ts\n  const n: number = 1;\n  ```\n', 1],
+    ['> ```ts\n> const n: number = 1;\n> ```\n', 1],
+    ['~~~ts\nconst n: number = 1;\n~~~\n', 1],
+    ['```typescript\nconst n: number = 1;\n```\n', 1],
+    ['```tsx\nconst n = 1;\n```\n', 1],
+    ['``` ts\nconst n: number = 1;\n```\n', 1],
+    ['```TS\nconst n: number = 1;\n```\n', 1],
+    ['```TypeScript\nconst n: number = 1;\n```\n', 1],
+    ['```mts\nconst n: number = 1;\n```\n', 1],
+    ['```cts\nconst n: number = 1;\n```\n', 1],
+  ]) {
+    assert.deepEqual(strayFences(stray), [line], stray);
+  }
+  assert.deepEqual(
+    strayFences('```ts\nconst n = 1;\n```\n\n```ts sketch\nf();\n```\n   ```ts\nx;\n   ```\n'),
+    [],
+  );
+
+  async function verifyPackedProject(project) {
+    const directory = join(temporary, project);
+    const keep = project === 'library';
+    const packed = await compile(directory, keep);
+    assert.equal(packed.status, 0, `${project}: ${packed.output}`);
+
+    const originals = new Map();
+    const expected = [];
+    const files = await readdir(directory);
+    for (const file of files.filter((entry) => entry.endsWith('.ts'))) {
+      const path = join(directory, file);
+      const contents = await readFile(path, 'utf8');
+      originals.set(path, contents);
+      const lines = contents.split('\n');
+      for (let index = 0; index < lines.length; index += 1) {
+        const directive = /@ts-expect-error TS(?<code>\d+):/.exec(lines[index]);
+        if (directive) {
+          const { code } = directive.groups;
+          expected.push(`${file}:${index + 2}:TS${code}`);
+          lines[index] = '';
+        }
+      }
+      await writeFile(path, lines.join('\n'));
+    }
+    assert.ok(expected.length > 0, 'No negative declaration assertions found.');
+    const negative = await compile(directory, keep);
+    assert.notEqual(negative.status, 0, 'Invalid SDK uses unexpectedly compiled.');
+    const actual = [
+      ...negative.output.matchAll(/(?<file>[^\n]+)\((?<line>\d+),\d+\): error TS(?<code>\d+):/g),
+    ].map(({ groups: { file, line, code } }) => `${basename(file)}:${line}:TS${code}`);
+    assert.deepEqual(actual.toSorted(), expected.toSorted(), negative.output);
+    for (const [path, contents] of originals) {
+      await writeFile(path, contents);
+    }
+    if (keep) {
+      const restored = await compile(directory, true);
+      assert.equal(restored.status, 0, restored.output);
+    }
+    return expected.length;
+  }
+
+  // Compile and restore the packed library first so dependent packed projects resolve against it.
+  const libraryRejected = await verifyPackedProject('library');
+  const pages = await Promise.all(
+    exampleFolders.map((folder) => markdownUnder(join(repositoryRoot, folder))),
+  );
+  const fixturePage = join(root, 'packages/core/tests/fixtures/type-examples.md');
+
   // Invalid augmentation cannot silently erase globals, including with skipLibCheck enabled.
-  const invalid = join(temporary, 'invalid-registration');
-  await mkdir(invalid);
-  for (const skipLibCheck of [false, true]) {
+  const invalidRegistrationChecks = [false, true].map((skipLibCheck, index) => async () => {
+    const invalid = join(temporary, `invalid-registration-${index}`);
+    await mkdir(invalid);
     await writeFile(
       join(invalid, 'tsconfig.json'),
       JSON.stringify({
@@ -333,8 +462,10 @@ new Command('invalid').action(() => {});
       ? /invalid\.ts\(2,\d+\): error TS2430:/
       : /environment\.d\.ts\(\d+,\d+\): error TS2430:/;
     assert.match(rejected.output, site);
-  }
-  for (const { source: content, diagnostic } of [
+    return 0;
+  });
+
+  const invalidCircularChecks = [
     {
       diagnostic: /circular|own type annotation/,
       source: `import { Application, Command } from '@loomcli/core';
@@ -353,93 +484,56 @@ const handler: ActionHandler<typeof read> = () => {};
 const read = new Command('read').action(handler).extend();
 `,
     },
-  ]) {
+  ].map(({ diagnostic, source: content }, index) => async () => {
+    const invalid = join(temporary, `invalid-circular-${index}`);
+    await mkdir(invalid);
+    await writeFile(
+      join(invalid, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: { module: 'NodeNext', noEmit: true, skipLibCheck: true, strict: true },
+        include: ['*.ts'],
+      }),
+    );
     await writeFile(join(invalid, 'invalid.ts'), content);
     const rejected = await compile(invalid);
     assert.notEqual(rejected.status, 0, 'A circular registration or action anchor compiled.');
     assert.match(rejected.output, diagnostic);
-  }
-  const fixturePage = join(root, 'packages/core/tests/fixtures/type-examples.md');
-  const rejectedExample = await compileExamples(join(temporary, 'example-fixture'), [fixturePage]);
-  assert.notEqual(rejectedExample.status, 0, 'A broken bare ts block compiled.');
-  assert.equal(rejectedExample.count, 2, 'The fixture should compile both bare ts blocks.');
-  const fixtureErrors = rejectedExample.output
-    .split('\n')
-    .filter((line) => line.includes(': error TS'));
-  assert.equal(fixtureErrors.length, 1, rejectedExample.output);
-  assert.match(
-    fixtureErrors[0],
-    /packages\/core\/tests\/fixtures\/type-examples\.md:27:\d+ \(block 3, starts at line 22\): error TS2322:/,
-  );
+    return 0;
+  });
 
-  // A TypeScript fence the scanner cannot read is named, not skipped.
-  for (const [stray, line] of [
-    ['1. Step\n\n    ```ts\n    const n: number = 1;\n    ```\n', 3],
-    ['- ```ts\n  const n: number = 1;\n  ```\n', 1],
-    ['> ```ts\n> const n: number = 1;\n> ```\n', 1],
-    ['~~~ts\nconst n: number = 1;\n~~~\n', 1],
-    ['```typescript\nconst n: number = 1;\n```\n', 1],
-    ['```tsx\nconst n = 1;\n```\n', 1],
-    ['``` ts\nconst n: number = 1;\n```\n', 1],
-    ['```TS\nconst n: number = 1;\n```\n', 1],
-    ['```TypeScript\nconst n: number = 1;\n```\n', 1],
-    ['```mts\nconst n: number = 1;\n```\n', 1],
-    ['```cts\nconst n: number = 1;\n```\n', 1],
-  ]) {
-    assert.deepEqual(strayFences(stray), [line], stray);
-  }
-  assert.deepEqual(
-    strayFences('```ts\nconst n = 1;\n```\n\n```ts sketch\nf();\n```\n   ```ts\nx;\n   ```\n'),
-    [],
-  );
+  let compiledCount = 0;
+  const packedTasks = [
+    ...invalidRegistrationChecks,
+    ...invalidCircularChecks,
+    async () => {
+      const rejectedExample = await compileExamples(join(temporary, 'example-fixture'), [
+        fixturePage,
+      ]);
+      assert.notEqual(rejectedExample.status, 0, 'A broken bare ts block compiled.');
+      assert.equal(rejectedExample.count, 2, 'The fixture should compile both bare ts blocks.');
+      const fixtureErrors = rejectedExample.output
+        .split('\n')
+        .filter((line) => line.includes(': error TS'));
+      assert.equal(fixtureErrors.length, 1, rejectedExample.output);
+      assert.match(
+        fixtureErrors[0],
+        /packages\/core\/tests\/fixtures\/type-examples\.md:27:\d+ \(block 3, starts at line 22\): error TS2322:/,
+      );
+      return 0;
+    },
+    async () => {
+      const compiled = await compileExamples(join(temporary, 'examples'), pages.flat());
+      assert.equal(compiled.status, 0, `The Markdown examples do not compile:\n${compiled.output}`);
+      compiledCount = compiled.count;
+      return 0;
+    },
+    ...dependentProjects.map((project) => () => verifyPackedProject(project)),
+  ];
 
-  const pages = await Promise.all(
-    exampleFolders.map((folder) => markdownUnder(join(repositoryRoot, folder))),
-  );
-  const compiled = await compileExamples(join(temporary, 'examples'), pages.flat());
-  assert.equal(compiled.status, 0, `The Markdown examples do not compile:\n${compiled.output}`);
-  let rejectedCount = 0;
-  for (const project of projects) {
-    const directory = join(temporary, project);
-    const packed = await compile(directory, project === 'library');
-    assert.equal(packed.status, 0, `${project}: ${packed.output}`);
-
-    const originals = new Map();
-    const expected = [];
-    const files = await readdir(directory);
-    for (const file of files.filter((entry) => entry.endsWith('.ts'))) {
-      const path = join(directory, file);
-      const contents = await readFile(path, 'utf8');
-      originals.set(path, contents);
-      const lines = contents.split('\n');
-      for (let index = 0; index < lines.length; index += 1) {
-        const directive = /@ts-expect-error TS(?<code>\d+):/.exec(lines[index]);
-        if (directive) {
-          const { code } = directive.groups;
-          expected.push(`${file}:${index + 2}:TS${code}`);
-          lines[index] = '';
-        }
-      }
-      await writeFile(path, lines.join('\n'));
-    }
-    assert.ok(expected.length > 0, 'No negative declaration assertions found.');
-    const negative = await compile(directory, project === 'library');
-    assert.notEqual(negative.status, 0, 'Invalid SDK uses unexpectedly compiled.');
-    const actual = [
-      ...negative.output.matchAll(/(?<file>[^\n]+)\((?<line>\d+),\d+\): error TS(?<code>\d+):/g),
-    ].map(({ groups: { file, line, code } }) => `${basename(file)}:${line}:TS${code}`);
-    assert.deepEqual(actual.toSorted(), expected.toSorted(), negative.output);
-    for (const [path, contents] of originals) {
-      await writeFile(path, contents);
-    }
-    if (project === 'library') {
-      const restored = await compile(directory, true);
-      assert.equal(restored.status, 0, restored.output);
-    }
-    rejectedCount += expected.length;
-  }
+  const counts = await mapPool(packedTasks, concurrency, (task) => task());
+  const rejectedCount = libraryRejected + counts.reduce((sum, value) => sum + value, 0);
   process.stdout.write(
-    `TypeScript ${version}: workspace and packed declarations passed; ${compiled.count} Markdown examples compiled; ${rejectedCount} rejected SDK uses produced the expected diagnostics.\n`,
+    `TypeScript ${version}: workspace and packed declarations passed; ${compiledCount} Markdown examples compiled; ${rejectedCount} rejected SDK uses produced the expected diagnostics.\n`,
   );
 } finally {
   await rm(temporary, { force: true, recursive: true });

@@ -1,8 +1,27 @@
 import { defineConfig } from 'vite-plus';
 
-// A worker that runs a process test waits on its child, so one worker per core leaves cores idle.
-// Vitest caps a percentage at the core count, so the worker count is computed from this ratio.
+/*
+ * A worker that runs a process test waits on its child, so one worker per core leaves cores idle.
+ * Vitest caps a percentage at the core count, so the worker count is computed from this ratio.
+ * On CI (small runners) keep the full ratio; locally cap at 8 so parallel agent sessions do not
+ * oversubscribe CPU and RAM, with VITEST_MAX_WORKERS available as an explicit override.
+ */
 const workersPerCore = 1.5,
+  localMaxWorkersCap = 8,
+  minimumWorkers = 1,
+  decimalRadix = 10,
+  resolveMaxWorkers = (): number => {
+    const computed = Math.ceil(navigator.hardwareConcurrency * workersPerCore),
+      requested = Number.parseInt(process.env.VITEST_MAX_WORKERS ?? '', decimalRadix);
+    if (Number.isInteger(requested) && requested >= minimumWorkers) {
+      return requested;
+    }
+    if (process.env.CI) {
+      return computed;
+    }
+    return Math.min(localMaxWorkersCap, computed);
+  },
+  maxWorkers = resolveMaxWorkers(),
   /** The message every ban of the process global names: the run's host or its handle (ADR-0107). */
   processMessage = 'Read the host of the run, or its process handle, instead (ADR-0107).',
   /** The global `process`, which only the real handle's module reads. */
@@ -551,7 +570,7 @@ export default defineConfig({
     // The run fails when a test wrote under the developer's home.
     globalSetup: ['scripts/home-guard-setup.ts'],
     include: ['packages/*/tests/**/*.test.ts', 'examples/*/tests/**/*.test.ts'],
-    maxWorkers: Math.ceil(navigator.hardwareConcurrency * workersPerCore),
+    maxWorkers,
     // A documentation-only pull request runs only the tests tagged docs, which read files under docs/.
     // A `// @module-tag docs` line in a test file tags every test in it.
     tags: [{ description: 'Reads a file under docs/', name: 'docs' }],
