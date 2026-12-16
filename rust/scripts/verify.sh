@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Canonical full-workspace Rust verification gate.
 #
-# Sets CARGO_INCREMENTAL=0 so workspace crates populate and reuse sccache across
-# worktrees, pins TMPDIR under the worktree's .scratch/tmp, unsets
-# RUSTUP_TOOLCHAIN so rust/rust-toolchain.toml governs uniformly, and runs fmt,
-# clippy, workspace tests (including doctests), and the conformance harness.
+# Sets CARGO_INCREMENTAL=0 so a configured compiler cache such as sccache can
+# store and reuse workspace crates across worktrees, pins TMPDIR under the
+# worktree's .scratch/tmp, unsets RUSTUP_TOOLCHAIN so rust/rust-toolchain.toml
+# governs uniformly, and runs fmt, clippy, workspace tests (including doctests),
+# and the conformance harness.
 #
 # Keep default incremental builds for tight single-crate inner-loop iteration
 # (for example, `cargo test -p <crate> -j 4`).

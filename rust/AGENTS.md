@@ -32,13 +32,13 @@ A difference from the reference contract that the port chooses is a **deviation*
 
 ## Checks
 
-Every command here runs from `rust/`, on the toolchain `rust-toolchain.toml` pins. For full workspace verification and review gates, run the canonical script (from the repository root or `rust/`):
+Every command here runs from `rust/`, on the toolchain `rust-toolchain.toml` pins. For full workspace verification and review gates, run the canonical script (`./scripts/verify.sh` from `rust/`, or `rust/scripts/verify.sh` from the repository root):
 
 ```sh
 ./scripts/verify.sh
 ```
 
-The script exports `CARGO_INCREMENTAL=0` (so workspace crates populate and hit `sccache` across worktrees), normalizes `TMPDIR` under the worktree's `.scratch/tmp`, unsets `RUSTUP_TOOLCHAIN`, caps Cargo jobs to `-j 4` (overridable via `-j` or `CARGO_BUILD_JOBS`), and runs `fmt`, `clippy`, `test`, and the conformance harness. Pass `--no-conformance` when skipping conformance (such as on macOS) and `--isolation` to also run the per-crate and per-feature isolation checks.
+The script exports `CARGO_INCREMENTAL=0` (letting a configured compiler cache such as `sccache` store and reuse workspace crates across worktrees), normalizes `TMPDIR` under the worktree's `.scratch/tmp`, unsets `RUSTUP_TOOLCHAIN`, caps Cargo jobs to `-j 4` (overridable via `-j` or `CARGO_BUILD_JOBS`), and runs `fmt`, `clippy`, `test`, and the conformance harness. Pass `--no-conformance` when skipping conformance (such as on macOS) and `--isolation` to also run the per-crate and per-feature isolation checks.
 
 Keep default incremental builds for tight single-crate inner-loop iteration (`cargo test -p <crate> -j 4`), setting `TMPDIR` first as the scratch rule under Conventions says. When running individual commands by hand, the full gate corresponds to:
 

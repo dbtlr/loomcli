@@ -111,7 +111,7 @@ Capture runs on pipes, so these cannot be exercised:
 
 ## Running the harness
 
-Run these commands from `rust/` to build the binaries of the applications under `rust/conformance/apps/` and check their output. On a shared machine, first set `TMPDIR` and keep the job cap, as the scratch rule in [rust/AGENTS.md](../rust/AGENTS.md#conventions) says. Including `--workspace --all-features --tests` matches the feature unification of `cargo test --workspace --all-features` so the binaries link without recompiling dependencies (standalone `cargo build -p jsonkit -p textstat` also works):
+Run these commands from `rust/` to build the binaries of the applications under `rust/conformance/apps/` and check their output. On a shared machine, first set `TMPDIR` and keep the job cap, as the scratch rule in [rust/AGENTS.md](../rust/AGENTS.md#conventions) says. When run right after `cargo test --workspace --all-features` in the same target directory, `--workspace --all-features --tests` matches its feature unification so only the three binaries compile and link (on its own, `--tests` also builds workspace test targets; for a standalone run, use `cargo build -p jsonkit -p textstat -j 4` and `cargo run -p conformance-harness -j 4`):
 
 ```sh
 cargo build --workspace --all-features --tests --bin jsonkit --bin textstat --bin conformance-harness -j 4
