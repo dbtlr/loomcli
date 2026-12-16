@@ -84,7 +84,7 @@ IFS= read -r release_title < "$release_title_file"
 pnpm loom pr check --base "$base_sha" --head "$head_sha" --title "$release_title"
 ```
 
-Use the title form `chore(release): Release typescript/v<version> - <description>`. Keep prose out of shell source, including variable assignments. Run the repository verification commands against the prepared cut. Local verification does not publish anything.
+Use the title form `chore(release): Release typescript/v<version> - <description>`. Keep prose out of shell source, including variable assignments. From `typescript/`, run `pnpm verify` and `pnpm check:packed` against the prepared cut, because `verify` does not run `check:packed` and a cut changes every package version, which the packed consumers read. Run `check:packed` with `TMPDIR` set to an existing directory of its own outside the checkout. Local verification does not publish anything.
 
 ## Publish the PR for review
 
