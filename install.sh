@@ -1,5 +1,5 @@
 #!/bin/sh
-# Managed by loom init. sha256:4150b943b7a2c0a18f573b100df92394b56af62dabe3b75e5049a78342a9e059
+# Managed by loom init. sha256:09c2237fe5126a6eb588ca83532edba14b1620026b67f665d5b7585d632c1243
 # Installs this application from its GitHub releases: it downloads the binary for this platform,
 # verifies it against the release's SHA256SUMS, moves it into place, and records the installation
 # in install.json, so self-update may later replace the binary. Run it with --help for its usage.
@@ -204,7 +204,8 @@ check_install_path() {
 # The record directory below is resolved the way the installer records it.
 # The directories are compared by physical path, not the files by -ef, because a symlink at
 # <dir>/<name> is replaced by the rename and leaves the recorded binary alone.
-# A record that exists but cannot be read is refused, because the check cannot run. A read that
+# A record that exists but cannot be read is refused, because the check cannot run, and so is a
+# record directory that cannot be searched, where -f cannot tell a record from none. A read that
 # fails after the -r test, which only a race produces, leaves no recorded path and installs.
 check_unrecorded_target() {
   case $(uname -s) in
@@ -213,8 +214,15 @@ check_unrecorded_target() {
   esac
   case $state in /*) ;; *) return 0 ;; esac
   record_file="$state/$app/installation/install.json"
-  [ -f "$record_file" ] || return 0
-  [ -r "$record_file" ] || argument_error "Cannot read the installation record $record_file, so --unmanaged cannot check whether $dir holds the recorded installation. Make the file readable, then run the installer again."
+  unreadable="Cannot read the installation record $record_file, so --unmanaged cannot check whether $dir holds the recorded installation. Make the file readable, then run the installer again."
+  if [ ! -f "$record_file" ]; then
+    for part in "$state" "$state/$app" "$state/$app/installation"; do
+      [ -d "$part" ] || return 0
+      [ -x "$part" ] || argument_error "$unreadable"
+    done
+    return 0
+  fi
+  [ -r "$record_file" ] || argument_error "$unreadable"
   recorded=
   while IFS= read -r line || [ -n "$line" ]; do
     case $line in

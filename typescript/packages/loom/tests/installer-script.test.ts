@@ -44,7 +44,8 @@
  *   downloads nothing, and leaves the binary and the record as they were, and so does a `<d>` that
  *   is the same physical directory reached by a link or a dotted spelling. A symlink at
  *   `<d>/<name>` to the recorded binary installs. An existing `install.json` that the script cannot
- *   read exits 2 with its own sentence and downloads nothing, and an absent one installs.
+ *   read, or whose directory it cannot search, exits 2 with its own sentence and downloads
+ *   nothing, and an absent one installs.
  *   Without the flag, behavior is unchanged.
  * - Init. The loom init acceptance plan in packages/loom/tests/init.test.ts covers rendering,
  *   drift, and the missing repository.
@@ -298,6 +299,37 @@ test.skipIf(process.getuid?.() === 0)(
     expect(requested(box)).toEqual([]);
     expect(readFileSync(target, 'utf8')).toBe('old');
     expect(existsSync(directory)).toBe(false);
+  },
+);
+
+// A record directory without search permission hides whether install.json exists at all.
+test.skipIf(process.getuid?.() === 0)(
+  '--unmanaged refuses a --dir it cannot check when the record directory cannot be searched',
+  () => {
+    const box = sandbox();
+    const live = join(box.root, 'live');
+    const target = join(live, app);
+    const record = join(recordDirectory(box), 'install.json');
+    mkdirSync(live, { recursive: true });
+    writeFileSync(target, 'old');
+    mkdirSync(recordDirectory(box), { recursive: true });
+    writeFileSync(record, recordBytes(target, 'f'.repeat(64)));
+    chmodSync(recordDirectory(box), 0o600);
+    // The mode is restored at once so the sandbox can be removed.
+    const result = (() => {
+      try {
+        return runScript(box, ['--unmanaged', '--dir', live]);
+      } finally {
+        chmodSync(recordDirectory(box), 0o700);
+      }
+    })();
+    expect(result.status).toBe(2);
+    expect(result.stderr.split('\n')[0]).toBe(
+      `notes: Cannot read the installation record ${record}, so --unmanaged cannot check whether ${live} holds the recorded installation. Make the file readable, then run the installer again.`,
+    );
+    expect(requested(box)).toEqual([]);
+    expect(readFileSync(target, 'utf8')).toBe('old');
+    expect(readFileSync(record, 'utf8')).toBe(recordBytes(target, 'f'.repeat(64)));
   },
 );
 
