@@ -72,7 +72,7 @@ $ bun src/main.ts --length 5
 -----
 ```
 
-Served over MCP with `bun src/main.ts mcp`, a `tools/call` for `ruler` with `{"length":"5"}` runs the same [action](typescript/examples/manifest-and-mcp/src/main.ts) and returns `-----`.
+Served over MCP with `bun src/main.ts mcp`, a `tools/call` for `ruler` with `{"length":5}` runs the same [action](typescript/examples/manifest-and-mcp/src/main.ts) and returns `-----`.
 
 The validator for `--length` accepts integers from 1 to 20. Change that range once. The CLI enforces it, the manifest publishes it, and the MCP tool advertises it in its input schema. They all read one **typed command graph**. You can also [invoke commands in your own process](docs/core/invocation.md) or extend Loom through the same [plugin API](docs/core/plugin-contract.md) its built-in plugins use.
 
