@@ -1,5 +1,5 @@
 #!/bin/sh
-# Managed by loom init. sha256:c4d17724c2a84ac8ba090509ee7d86670114b74105df88e50db4c552eb158a1c
+# Managed by loom init. sha256:c8ba7f1f86322934e2ea7337cfede0e88aacea8a4fae86029667df06785cf573
 # Installs this application from its GitHub releases: it downloads the binary for this platform,
 # verifies it against the release's SHA256SUMS, moves it into place, and records the installation
 # in install.json, so self-update may later replace the binary. Run it with --help for its usage.
@@ -212,8 +212,11 @@ refuse_unreadable_record() {
 # The record directory below is resolved the way the installer records it.
 # The directories are compared by physical path, not the files by -ef, because a symlink at
 # <dir>/<name> is replaced by the rename and leaves the recorded binary alone.
-# A record that exists but cannot be read, or a record directory that cannot be searched, where -f
-# cannot tell a record from none, is refused only when $target exists. A read that fails after the
+# A record that exists but cannot be read, or any directory on the record's path that cannot be
+# searched, where -f cannot tell a record from none, is refused only when $target exists. When no
+# record is found, the walk checks each directory from the root down to the record's directory: one
+# that is not a directory means the record is absent, because its parent was searchable, and one
+# that cannot be searched hides the record. A read that fails after the
 # -r test, which only a race produces, leaves no recorded path and installs.
 check_unrecorded_target() {
   case $(uname -s) in
@@ -224,9 +227,17 @@ check_unrecorded_target() {
   record_file="$state/$app/installation/install.json"
   unreadable="Cannot read the installation record $record_file, so --unmanaged cannot check whether $dir holds the recorded installation. Make the file readable, then run the installer again."
   if [ ! -f "$record_file" ]; then
-    for part in "$state" "$state/$app" "$state/$app/installation"; do
-      [ -d "$part" ] || return 0
-      [ -x "$part" ] || { refuse_unreadable_record; return 0; }
+    walked=
+    rest=${record_file%/*}
+    rest=${rest#/}
+    while [ -n "$rest" ]; do
+      case $rest in
+        */*) part=${rest%%/*}; rest=${rest#*/} ;;
+        *) part=$rest; rest= ;;
+      esac
+      walked=$walked/$part
+      [ -d "$walked" ] || return 0
+      [ -x "$walked" ] || { refuse_unreadable_record; return 0; }
     done
     return 0
   fi

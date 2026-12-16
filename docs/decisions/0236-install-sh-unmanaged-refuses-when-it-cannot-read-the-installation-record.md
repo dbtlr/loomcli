@@ -1,7 +1,7 @@
 ---
 type: adr
 title: ADR-0236 - install.sh --unmanaged refuses when it cannot read the installation record
-description: Under --unmanaged, an install.json that exists but cannot be read, or a record directory the script cannot search, fails before any download with exit 2 and a sentence that names the record when <dir>/<name> exists, because the script cannot tell whether --dir holds the recorded binary; with no <dir>/<name>, the side copy installs. It supersedes in part ADR-0219's clause that an unreadable record installs as before, silently.
+description: Under --unmanaged, an install.json that exists but cannot be read, or a directory on the record's path the script cannot search, fails before any download with exit 2 and a sentence that names the record when <dir>/<name> exists as a file or a link, even a dangling one, because the script cannot tell whether --dir holds the recorded binary; with no <dir>/<name>, the side copy installs. It supersedes in part ADR-0219's clause that an unreadable record installs as before, silently.
 status: proposed
 binds: all
 created: 2026-12-16
@@ -18,7 +18,7 @@ A record the script cannot read is still a record, and the binary it names may b
 
 ## Decision
 
-- **The refusal.** Under `--unmanaged`, after the install path's character check and before any download, the script refuses when `install.json` exists but cannot be read, or when the state directory, `<state>/<name>`, or `<state>/<name>/installation` exists as a directory it cannot search, and `<dir>/<name>` exists as a file, a directory, or a link, even a dangling one, because only then can the install replace the recorded binary. It prints `<name>: Cannot read the installation record <path>, so --unmanaged cannot check whether <dir> holds the recorded installation. Make the file readable, then run the installer again.` and exits 2, as an argument error does. The binary and `install.json` stay as they were.
+- **The refusal.** Under `--unmanaged`, after the install path's character check and before any download, the script refuses when `install.json` exists but cannot be read, or when a directory on the record's path, from the root down to `<state>/<name>/installation`, exists but it cannot search it, and `<dir>/<name>` exists as a file or a link, even a dangling one, because only then can the install replace the recorded binary. It prints `<name>: Cannot read the installation record <path>, so --unmanaged cannot check whether <dir> holds the recorded installation. Make the file readable, then run the installer again.` and exits 2, as an argument error does. The binary and `install.json` stay as they were.
 - **What it leaves alone.** With no `<dir>/<name>`, `--unmanaged` installs the side copy while the record is unreadable, because it cannot replace the recorded binary. With no `install.json`, and no record directory it cannot search, `--unmanaged` installs as ADR-0219 states. A read that fails after the script found the record readable, which only a race produces, leaves no recorded path and installs.
 
 ## Considered options
