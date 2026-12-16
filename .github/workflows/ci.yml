@@ -436,7 +436,7 @@ jobs:
     defaults:
       run:
         working-directory: rust
-    steps:
+    steps: &rust_macos_steps
       - name: Check out repository
         uses: actions/checkout@v7
         with:
@@ -447,13 +447,30 @@ jobs:
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
 
+      # The cache key otherwise includes the job ID, so the retry below would build from nothing.
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust
+          shared-key: rust-macos
 
       - name: Run the tests
         run: cargo test --workspace --all-features
+
+  # GitHub cancels a hosted macOS arm64 job that no runner acquires within 15 minutes, annotated
+  # "The job was not acquired by Runner of type hosted even after multiple attempts", and a second
+  # request usually gets a machine. The run itself is not cancelled then, so this job runs the
+  # same steps once more. A cancelled run, such as a newer push to the same pull request, skips it.
+  # Rust / verify accepts the macOS tests only from a job that ran them and passed.
+  rust_macos_retry:
+    needs: [changes, rust_macos]
+    if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' && needs.rust_macos.result == 'cancelled' }}
+    name: rust / macos-latest (retry)
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps: *rust_macos_steps
 
   # The Node and Bun verify checks cover the Linux jobs. Hugi runs the macOS jobs from
   # .github/hugi/ci.yml and posts `hugi / node_macos` and `hugi / bun_macos`, which branch protection
@@ -538,22 +555,31 @@ jobs:
   rust:
     name: Rust / verify
     if: always()
-    needs: [changes, rust_lint, rust_linux, rust_macos]
+    needs: [changes, rust_lint, rust_linux, rust_macos, rust_macos_retry]
     runs-on: ubuntu-latest
     steps:
+      # The macOS tests pass when the first macOS job passed, or when it was cancelled, by a missing
+      # runner or a timeout, and the retry passed. A failed or skipped retry leaves them failing.
       - name: Require every Rust job when the change touches Rust, and none otherwise
         env:
           CHANGES: ${{ needs.changes.result }}
           LINT: ${{ needs.rust_lint.result }}
           LINUX: ${{ needs.rust_linux.result }}
           MACOS: ${{ needs.rust_macos.result }}
+          MACOS_RETRY: ${{ needs.rust_macos_retry.result }}
           RUST: ${{ needs.changes.outputs.rust }}
         run: |
-          printf 'changes=%s rust=%s rust_lint=%s rust_linux=%s rust_macos=%s\n' "$CHANGES" "$RUST" "$LINT" "$LINUX" "$MACOS"
+          printf 'changes=%s rust=%s rust_lint=%s rust_linux=%s rust_macos=%s rust_macos_retry=%s\n' \
+            "$CHANGES" "$RUST" "$LINT" "$LINUX" "$MACOS" "$MACOS_RETRY"
           test "$CHANGES" = success
           if [ "$RUST" = true ]; then
-            test "$LINT" = success && test "$LINUX" = success && test "$MACOS" = success
+            test "$LINT" = success
+            test "$LINUX" = success
+            if [ "$MACOS" != success ]; then
+              test "$MACOS" = cancelled
+              test "$MACOS_RETRY" = success
+            fi
           else
             echo "The change touches no Rust path, so no Rust job ran."
-            test "$LINT" = skipped && test "$LINUX" = skipped && test "$MACOS" = skipped
+            test "$LINT" = skipped && test "$LINUX" = skipped && test "$MACOS" = skipped && test "$MACOS_RETRY" = skipped
           fi
