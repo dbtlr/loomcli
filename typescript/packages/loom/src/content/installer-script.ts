@@ -393,14 +393,22 @@ check_install_path() {
   esac
 }
 
+# The check cannot run on an unreadable record, so it refuses only when $target exists, even as a
+# dangling link, the one case where the install could replace the recorded binary.
+refuse_unreadable_record() {
+  if [ -e "$target" ] || [ -L "$target" ]; then
+    argument_error "$unreadable"
+  fi
+}
+
 # An unmanaged install must not replace the binary install.json records, whose digest would then
 # name other bytes.
 # The record directory below is resolved the way the installer records it.
 # The directories are compared by physical path, not the files by -ef, because a symlink at
 # <dir>/<name> is replaced by the rename and leaves the recorded binary alone.
-# A record that exists but cannot be read is refused, because the check cannot run, and so is a
-# record directory that cannot be searched, where -f cannot tell a record from none. A read that
-# fails after the -r test, which only a race produces, leaves no recorded path and installs.
+# A record that exists but cannot be read, or a record directory that cannot be searched, where -f
+# cannot tell a record from none, is refused only when $target exists. A read that fails after the
+# -r test, which only a race produces, leaves no recorded path and installs.
 check_unrecorded_target() {
   case $(uname -s) in
     Darwin) state="$HOME/Library/Application Support" ;;
@@ -412,11 +420,11 @@ check_unrecorded_target() {
   if [ ! -f "$record_file" ]; then
     for part in "$state" "$state/$app" "$state/$app/installation"; do
       [ -d "$part" ] || return 0
-      [ -x "$part" ] || argument_error "$unreadable"
+      [ -x "$part" ] || { refuse_unreadable_record; return 0; }
     done
     return 0
   fi
-  [ -r "$record_file" ] || argument_error "$unreadable"
+  [ -r "$record_file" ] || { refuse_unreadable_record; return 0; }
   recorded=
   while IFS= read -r line || [ -n "$line" ]; do
     case $line in

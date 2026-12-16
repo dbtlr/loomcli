@@ -45,7 +45,7 @@
  *   is the same physical directory reached by a link or a dotted spelling. A symlink at
  *   `<d>/<name>` to the recorded binary installs. An existing `install.json` that the script cannot
  *   read, or whose directory it cannot search, exits 2 with its own sentence and downloads
- *   nothing, and an absent one installs.
+ *   nothing when `<d>/<name>` exists, and installs when it does not, as an absent one does.
  *   Without the flag, behavior is unchanged.
  * - Init. The loom init acceptance plan in packages/loom/tests/init.test.ts covers rendering,
  *   drift, and the missing repository.
@@ -290,7 +290,7 @@ test.skipIf(process.getuid?.() === 0)(
     mkdirSync(recordDirectory(box), { recursive: true });
     writeFileSync(record, recordBytes(target, 'f'.repeat(64)));
     chmodSync(record, 0o000);
-    const directory = join(box.root, 'scratch');
+    const directory = join(box.root, 'live');
     const result = runScript(box, ['--unmanaged', '--dir', directory]);
     expect(result.status).toBe(2);
     expect(result.stderr.split('\n')[0]).toBe(
@@ -298,7 +298,30 @@ test.skipIf(process.getuid?.() === 0)(
     );
     expect(requested(box)).toEqual([]);
     expect(readFileSync(target, 'utf8')).toBe('old');
-    expect(existsSync(directory)).toBe(false);
+  },
+);
+
+// Without <dir>/<name>, a side copy cannot replace the recorded binary, so the unreadable record does not matter.
+test.skipIf(process.getuid?.() === 0)(
+  '--unmanaged installs into a --dir that holds no <name> when install.json is unreadable',
+  () => {
+    const box = sandbox();
+    const target = join(box.root, 'live', app);
+    const record = join(recordDirectory(box), 'install.json');
+    mkdirSync(join(box.root, 'live'), { recursive: true });
+    writeFileSync(target, 'old');
+    mkdirSync(recordDirectory(box), { recursive: true });
+    writeFileSync(record, recordBytes(target, 'f'.repeat(64)));
+    chmodSync(record, 0o000);
+    const directory = join(box.root, 'scratch');
+    mkdirSync(directory);
+    const result = runScript(box, ['--unmanaged', '--dir', directory]);
+    // The mode is restored at once so the sandbox can be removed.
+    chmodSync(record, 0o600);
+    expect(result.status).toBe(0);
+    expect(readFileSync(join(directory, app), 'utf8')).toBe('test');
+    expect(readFileSync(target, 'utf8')).toBe('old');
+    expect(readFileSync(record, 'utf8')).toBe(recordBytes(target, 'f'.repeat(64)));
   },
 );
 
