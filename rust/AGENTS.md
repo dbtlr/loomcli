@@ -38,7 +38,7 @@ Every command here runs from `rust/`, on the toolchain `rust-toolchain.toml` pin
 ./scripts/verify.sh
 ```
 
-The script exports `CARGO_INCREMENTAL=0` (letting a configured compiler cache such as `sccache` store and reuse workspace crates across worktrees), normalizes `TMPDIR` under the worktree's `.scratch/tmp`, unsets `RUSTUP_TOOLCHAIN`, caps Cargo jobs to `-j 4` (overridable via `-j` or `CARGO_BUILD_JOBS`), and runs `fmt`, `clippy`, `test`, and the conformance harness. Pass `--no-conformance` when skipping conformance (such as on macOS) and `--isolation` to also run the per-crate and per-feature isolation checks.
+The script exports `CARGO_INCREMENTAL=0` (letting a configured compiler cache such as `sccache` store and reuse workspace crates across worktrees), normalizes `TMPDIR` under the worktree's `.scratch/tmp`, unsets `RUSTUP_TOOLCHAIN`, caps Cargo jobs to `-j 4` (overridable via `-j` or `CARGO_BUILD_JOBS`), and runs `fmt`, `clippy`, `test`, and the conformance harness. Pass `--no-conformance` when skipping conformance (such as on macOS) and `--isolation` to also run the per-crate and per-feature isolation checks. It checks and records git-tree verification receipts (`rust:clippy`, `rust:test`, `rust:conformance`, `rust:verify`) via `../scripts/verify-gate.mjs` (`--force` or `LOOM_VERIFY_FORCE=1` to bypass, `--no-receipts` or `LOOM_VERIFY_RECEIPTS=0` to disable) and honors `LOOM_BUILD_SLOTS` via `../scripts/gate-slot.sh`.
 
 Keep default incremental builds for tight single-crate inner-loop iteration (`cargo test -p <crate> -j 4`), setting `TMPDIR` first as the scratch rule under Conventions says. When running individual commands by hand, the full gate corresponds to:
 

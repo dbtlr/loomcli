@@ -10,7 +10,9 @@ This workspace is the TypeScript implementation of Loom CLI, the reference imple
 
 Every `pnpm` command runs from `typescript/`. Run a package's tool with `pnpm exec <tool>`. `devEngines` in `package.json` pins pnpm, so `npx <tool>` fails with `EBADDEVENGINES`. A script that rebuilds before it measures, such as a mutation run, keeps the rebuild's exit status, because a failed rebuild leaves stale `dist` that every later step reads as current.
 
-Tests read built `dist`. `pnpm test` and `pnpm verify` build first, but a single file run with `pnpm exec vp test` after a source change needs `pnpm run build` before it. A `tsc` run that fails on `rootDir` still emits `.js` and `.d.ts` files into `src`. Delete them before lint.
+Tests read built `dist`. `pnpm test` builds first, and `pnpm verify` builds on a cache miss (a cached verification receipt hit skips the build, so run `pnpm run build` before a single-file `pnpm exec vp test` when `dist` is missing or stale). A `tsc` run that fails on `rootDir` still emits `.js` and `.d.ts` files into `src`. Delete them before lint.
+
+`pnpm run build` and `pnpm run build:conformance` share a content-addressed `dist/` cache across worktrees under `${LOOM_BUILD_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/loomcli/ts-build}` (off on `CI` unless `LOOM_BUILD_CACHE_DIR` is set; disable with `--no-cache` or `LOOM_BUILD_CACHE=0`, rebuild with `--force`). `pnpm verify`, `pnpm verify:bun`, `pnpm run check:conformance` (except `--update`/`--only`), and `pnpm run check:packed` check and record git-tree receipts through `../scripts/verify-gate.mjs` and honor `LOOM_BUILD_SLOTS` alongside `pnpm test`.
 
 For runnable lessons, follow [Lessons and acceptance evidence](../AGENTS.md#lessons-and-acceptance-evidence). Run lesson tests only when they demonstrate how to test. A lesson's `tsconfig.json` extends `examples/tsconfig.lesson.json`, and the lesson adds its folder to the references in `examples/tsconfig.json`, which `check:types` checks with `tsc -b`, one program per lesson; `scripts/check-lessons.mjs` fails on a lesson left out. The lesson then gets a link in [examples/README.md](examples/README.md).
 
