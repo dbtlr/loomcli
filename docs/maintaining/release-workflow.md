@@ -127,7 +127,7 @@ A Release is incomplete when an expected asset is missing or unfinished. The exp
 
 The tag is checked on every run. A published version fails the run when the tag names any commit other than `provenanceCommit`. An unpublished version fails the run when the tag names any commit other than the head.
 
-Before it plans a publication, the command also confirms that the bytes at the head are the bytes of the cut. It refuses when a participating library directory, `pnpm-lock.yaml`, `package.json`, `pnpm-workspace.yaml`, `tsconfig.json`, or `scripts/clean.mjs` changed between the cut commit and the head, because npm provenance names the head commit. Changes under `docs/` and to root Markdown files are not in that set and never refuse a publication.
+Before it plans a publication, the command also confirms that the bytes at the head are the bytes of the cut. It refuses when a participating library directory, `pnpm-lock.yaml`, `package.json`, `pnpm-workspace.yaml`, `tsconfig.json`, `scripts/build.mjs`, or `scripts/clean.mjs` changed between the cut commit and the head, because npm provenance names the head commit. Changes under `docs/` and to root Markdown files are not in that set and never refuse a publication.
 
 Each refusal names the version, the commits, and the changed paths, and states that the version must be abandoned as unpublished and superseded by the next cut.
 

@@ -195,6 +195,7 @@ const buildInputs = [
   'package.json',
   'pnpm-lock.yaml',
   'pnpm-workspace.yaml',
+  'scripts/build.mjs',
   'scripts/clean.mjs',
   'tsconfig.json',
 ];

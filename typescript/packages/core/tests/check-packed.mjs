@@ -21,15 +21,23 @@ const concurrency = Math.max(1, Math.min(availableParallelism(), 6));
 
 async function mapPool(items, limit, worker) {
   const results = Array.from({ length: items.length });
+  const errors = [];
   let cursor = 0;
   const runWorker = async () => {
-    while (cursor < items.length) {
+    while (errors.length === 0 && cursor < items.length) {
       const index = cursor;
       cursor += 1;
-      results[index] = await worker(items[index], index);
+      try {
+        results[index] = await worker(items[index], index);
+      } catch (error) {
+        errors.push(error);
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, runWorker));
+  if (errors.length > 0) {
+    throw errors[0];
+  }
   return results;
 }
 
