@@ -370,9 +370,11 @@ describe('gate-slot concurrency cap', () => {
     expect(existsSync(resolvePath(blocker))).toBe(true);
 
     // Degrades gracefully when flock is absent from PATH.
+    // Marks LOOM_BUILD_SLOT_HELD so re-entrant verify-gate calls run once instead of looping.
     const minimalBin = createTempDir('loom-no-flock-bin-');
     const bashPath = execFileSync('sh', ['-c', 'command -v bash'], { encoding: 'utf8' }).trim();
     const trPath = execFileSync('sh', ['-c', 'command -v tr'], { encoding: 'utf8' }).trim();
+    execFileSync('ln', ['-s', bashPath, join(minimalBin, 'bash')]);
     execFileSync('ln', ['-s', trPath, join(minimalBin, 'tr')]);
     const noFlock = await runAsync(
       bashPath,
@@ -382,6 +384,24 @@ describe('gate-slot concurrency cap', () => {
     expect(noFlock.code).toBe(0);
     expect(noFlock.stdout).toBe('no-flock-ok');
     expect(noFlock.stderr).toContain('flock not found');
+
+    const nonLooping = await runAsync(
+      process.execPath,
+      [
+        verifyGateScript,
+        'run',
+        'custom:no-loop',
+        '--no-receipts',
+        '--',
+        process.execPath,
+        '-e',
+        'process.stdout.write("ran-once")',
+      ],
+      { env: { ...baseEnv, LOOM_BUILD_SLOTS: '1', PATH: minimalBin } },
+    );
+    expect(nonLooping.code).toBe(0);
+    expect(nonLooping.stdout).toBe('ran-once');
+    expect(nonLooping.stderr).toContain('flock not found');
   });
 
   it.runIf(hasFlock)(
