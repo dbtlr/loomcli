@@ -76,6 +76,7 @@ run_with_held_fd() {
 
 try_acquire_nonblocking() {
   local start_idx="$1"
+  shift
   local i idx lockfile
   i=0
   while [ "$i" -lt "$slot_count" ]; do

@@ -344,6 +344,8 @@ function spawnInherited(command, args, options = {}) {
   });
 }
 
+const builtinGates = new Set(['ts:verify', 'ts:verify:bun', 'ts:conformance', 'ts:packed']);
+
 function resolveBuiltinGateSteps(gate, repoRoot, extraArgs) {
   const tsDir = existsSync(join(repoRoot, 'typescript', 'package.json'))
     ? join(repoRoot, 'typescript')
@@ -379,8 +381,10 @@ function resolveBuiltinGateSteps(gate, repoRoot, extraArgs) {
     case 'ts:conformance':
       return {
         bypassReceipts: extraArgs.length > 0,
-        commandLabel: 'node scripts/check-conformance.mjs',
+        commandLabel: 'pnpm run build && pnpm run build:conformance && node scripts/check-conformance.mjs',
         steps: [
+          { args: ['run', 'build'], command: pnpmCommand, cwd: tsDir },
+          { args: ['run', 'build:conformance'], command: pnpmCommand, cwd: tsDir },
           {
             args: [join(tsDir, 'scripts/check-conformance.mjs'), ...extraArgs],
             command: process.execPath,
@@ -391,8 +395,9 @@ function resolveBuiltinGateSteps(gate, repoRoot, extraArgs) {
     case 'ts:packed':
       return {
         bypassReceipts: extraArgs.length > 0,
-        commandLabel: 'node packages/core/tests/check-packed.mjs',
+        commandLabel: 'pnpm run build && node packages/core/tests/check-packed.mjs',
         steps: [
+          { args: ['run', 'build'], command: pnpmCommand, cwd: tsDir },
           {
             args: [join(tsDir, 'packages/core/tests/check-packed.mjs'), ...extraArgs],
             command: process.execPath,
@@ -423,8 +428,7 @@ function printCachedPass(gate, receipt) {
 
 async function handleRun(rawArgs) {
   const separatorIndex = rawArgs.indexOf('--');
-  const gateArgs = separatorIndex === -1 ? rawArgs : rawArgs.slice(0, separatorIndex);
-  const explicitCommand = separatorIndex === -1 ? [] : rawArgs.slice(separatorIndex + 1);
+  const preSeparatorArgs = separatorIndex === -1 ? rawArgs : rawArgs.slice(0, separatorIndex);
 
   let gate = undefined;
   let force =
@@ -433,7 +437,7 @@ async function handleRun(rawArgs) {
   let noReceipts = false;
   const passthroughArgs = [];
 
-  for (const arg of gateArgs) {
+  for (const arg of preSeparatorArgs) {
     if (arg === '--force') {
       force = true;
     } else if (arg === '--no-receipts') {
@@ -442,6 +446,26 @@ async function handleRun(rawArgs) {
       gate = arg;
     } else {
       passthroughArgs.push(arg);
+    }
+  }
+
+  const isBuiltin = gate !== undefined && builtinGates.has(gate);
+  let explicitCommand = [];
+  if (separatorIndex !== -1) {
+    const postSeparatorArgs = rawArgs.slice(separatorIndex + 1);
+    if (isBuiltin) {
+      // Built-in gates treat pnpm's `--` as a flag separator, never as a custom command override.
+      for (const arg of postSeparatorArgs) {
+        if (arg === '--force') {
+          force = true;
+        } else if (arg === '--no-receipts') {
+          noReceipts = true;
+        } else {
+          passthroughArgs.push(arg);
+        }
+      }
+    } else {
+      explicitCommand = postSeparatorArgs;
     }
   }
 
@@ -454,8 +478,7 @@ async function handleRun(rawArgs) {
 
   const treeInfo = computeWorkingTreeSha(process.cwd());
   const repoRoot = treeInfo?.repoRoot ?? scriptRepoRoot;
-  const builtin =
-    explicitCommand.length === 0 ? resolveBuiltinGateSteps(gate, repoRoot, passthroughArgs) : undefined;
+  const builtin = isBuiltin ? resolveBuiltinGateSteps(gate, repoRoot, passthroughArgs) : undefined;
 
   if (explicitCommand.length === 0 && builtin === undefined) {
     process.stderr.write(

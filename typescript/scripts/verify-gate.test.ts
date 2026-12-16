@@ -1,5 +1,13 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -298,11 +306,14 @@ describe('verify-gate receipts', () => {
       LOOM_VERIFY_RECEIPTS: '',
     };
 
-    // --only filters a subset of cases and must NOT write a full ts:conformance receipt.
-    const subset = runNodeScript(['run', 'ts:conformance', '--only', 'jsonkit-help-root-long'], {
-      cwd: join(repoRoot, 'typescript'),
-      env: baseEnv,
-    });
+    // --only filters a subset of cases (with or without `--`) and must NOT write a full receipt.
+    const subset = runNodeScript(
+      ['run', 'ts:conformance', '--', '--only', 'jsonkit-help-root-long'],
+      {
+        cwd: join(repoRoot, 'typescript'),
+        env: baseEnv,
+      },
+    );
     expect(subset.status).toBe(0);
     const checkAfterSubset = runNodeScript(['check', 'ts:conformance'], {
       cwd: join(repoRoot, 'typescript'),
@@ -357,6 +368,22 @@ describe('gate-slot concurrency cap', () => {
     expect(degraded.code).toBe(0);
     expect(degraded.stdout).toBe('ok');
     expect(existsSync(resolvePath(blocker))).toBe(true);
+
+    // Degrades gracefully when slot directory exists but is read-only (cannot open lock files).
+    const readOnlyDir = createTempDir('loom-slot-ro-');
+    chmodSync(readOnlyDir, 0o555);
+    try {
+      const roDegraded = await runAsync(
+        'bash',
+        [gateSlotScript, process.execPath, '-e', 'process.stdout.write("ro-ok")'],
+        { env: { ...baseEnv, LOOM_BUILD_SLOT_DIR: readOnlyDir } },
+      );
+      expect(roDegraded.code).toBe(0);
+      expect(roDegraded.stdout).toBe('ro-ok');
+      expect(roDegraded.stderr).toContain('cannot open lock file');
+    } finally {
+      chmodSync(readOnlyDir, 0o755);
+    }
 
     // Degrades gracefully when flock is absent from PATH.
     const minimalBin = createTempDir('loom-no-flock-bin-');

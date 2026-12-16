@@ -230,6 +230,7 @@ const workspaceTargets = [
       '../install.sh',
       ...['core', 'eslint-plugin', 'json', 'mcp', 'plugins', 'prompts', 'validators'].flatMap(
         (name) => [
+          `packages/${name}/package.json`,
           `packages/${name}/LICENSE`,
           `packages/${name}/NOTICE`,
           `packages/${name}/licenses`,
@@ -811,20 +812,27 @@ async function runWorkspaceBuild(force, cacheDir) {
           const outputHash = outputManifest(library.outDirs);
           const result = resolvedResults.get(library.name);
           result.contentHash = contentHash;
-          stamps[library.name] = {
-            contentHash,
-            inputHash: result.inputHash,
-            outputHash,
-          };
-          if (cacheDir) {
-            storeTargetInCache(
-              cacheDir,
-              root,
-              library.name,
-              result.inputHash,
-              library.outDirs,
+          const postInputHash = hashInputs(library.inputs, [
+            buildSharedHash(),
+            library.name,
+            ...result.depTokens,
+          ]);
+          if (postInputHash === result.inputHash) {
+            stamps[library.name] = {
               contentHash,
-            );
+              inputHash: result.inputHash,
+              outputHash,
+            };
+            if (cacheDir) {
+              storeTargetInCache(
+                cacheDir,
+                root,
+                library.name,
+                result.inputHash,
+                library.outDirs,
+                contentHash,
+              );
+            }
           }
         }
         saveStamps(stamps);
@@ -834,10 +842,15 @@ async function runWorkspaceBuild(force, cacheDir) {
       gateDigest.update(`bundle-gate-v${stampVersion}\0`);
       for (const dep of target.deps) {
         const depState = resolvedResults.get(dep);
-        gateDigest.update(`${dep}:${depState.contentHash}\0`);
+        gateDigest.update(`${dep}:${depState.contentHash}:${depState.dtsHash}\0`);
       }
       const gateHash = gateDigest.digest('hex');
-      const gateResult = { contentHash: gateHash, dtsHash: gateHash, inputHash: gateHash };
+      const gateResult = {
+        contentHash: gateHash,
+        depTokens: [],
+        dtsHash: gateHash,
+        inputHash: gateHash,
+      };
       resolvedResults.set(target.name, gateResult);
       return gateResult;
     }
@@ -857,7 +870,7 @@ async function runWorkspaceBuild(force, cacheDir) {
       const dtsHash = target.bundled
         ? hashDtsAndManifest(root, target.outDirs, target.inputs[0])
         : contentHash;
-      const result = { contentHash, dtsHash, inputHash };
+      const result = { contentHash, depTokens, dtsHash, inputHash };
       resolvedResults.set(target.name, result);
       return result;
     }
@@ -880,7 +893,7 @@ async function runWorkspaceBuild(force, cacheDir) {
         const dtsHash = target.bundled
           ? hashDtsAndManifest(root, target.outDirs, target.inputs[0])
           : restoredHash;
-        const result = { contentHash: restoredHash, dtsHash, inputHash };
+        const result = { contentHash: restoredHash, depTokens, dtsHash, inputHash };
         resolvedResults.set(target.name, result);
         return result;
       }
@@ -904,22 +917,25 @@ async function runWorkspaceBuild(force, cacheDir) {
     if (target.bundled) {
       rebuiltBundled.push(target);
       const dtsHash = hashDtsAndManifest(root, target.outDirs, target.inputs[0]);
-      const result = { contentHash: '', dtsHash, inputHash };
+      const result = { contentHash: '', depTokens, dtsHash, inputHash };
       resolvedResults.set(target.name, result);
       return result;
     }
 
     const contentHash = hashOutputsContent(root, target.outDirs);
-    stamps[target.name] = {
-      contentHash,
-      inputHash,
-      outputHash: outputManifest(target.outDirs),
-    };
-    saveStamps(stamps);
-    if (cacheDir) {
-      storeTargetInCache(cacheDir, root, target.name, inputHash, target.outDirs, contentHash);
+    const postInputHash = hashInputs(target.inputs, [buildSharedHash(), target.name, ...depTokens]);
+    if (postInputHash === inputHash) {
+      stamps[target.name] = {
+        contentHash,
+        inputHash,
+        outputHash: outputManifest(target.outDirs),
+      };
+      saveStamps(stamps);
+      if (cacheDir) {
+        storeTargetInCache(cacheDir, root, target.name, inputHash, target.outDirs, contentHash);
+      }
     }
-    const result = { contentHash, dtsHash: contentHash, inputHash };
+    const result = { contentHash, depTokens, dtsHash: contentHash, inputHash };
     resolvedResults.set(target.name, result);
     return result;
   };
@@ -937,6 +953,7 @@ async function runConformanceBuild(force, cacheDir) {
   const loomBin = join(root, 'packages/loom/dist/main.js');
   const stale = [];
   const hashes = new Map();
+  const depTokensByTarget = new Map();
   let restoredAny = false;
 
   for (const target of conformanceTargets) {
@@ -945,8 +962,10 @@ async function runConformanceBuild(force, cacheDir) {
       const stamp = stamps[dep];
       const contentHash =
         stamp?.contentHash ?? (depTarget ? hashOutputsContent(root, depTarget.outDirs) : undefined);
-      return `${dep}:${contentHash ?? 'missing'}`;
+      const manifestHash = depTarget?.inputs[0] ? hashInputs([depTarget.inputs[0]], []) : 'none';
+      return `${dep}:${contentHash ?? 'missing'}:${manifestHash}`;
     });
+    depTokensByTarget.set(target.name, depTokens);
     const inputHash = hashInputs(target.inputs, [sharedHash, target.name, ...depTokens]);
     hashes.set(target.name, inputHash);
     if (!isFresh(stamps, target.name, inputHash, target.outDirs, force)) {
@@ -990,14 +1009,21 @@ async function runConformanceBuild(force, cacheDir) {
         process.stdout.write(output);
       }
       const inputHash = hashes.get(target.name);
-      const contentHash = hashOutputsContent(root, target.outDirs);
-      stamps[target.name] = {
-        contentHash,
-        inputHash,
-        outputHash: outputManifest(target.outDirs),
-      };
-      if (cacheDir) {
-        storeTargetInCache(cacheDir, root, target.name, inputHash, target.outDirs, contentHash);
+      const postInputHash = hashInputs(target.inputs, [
+        buildSharedHash(),
+        target.name,
+        ...depTokensByTarget.get(target.name),
+      ]);
+      if (postInputHash === inputHash) {
+        const contentHash = hashOutputsContent(root, target.outDirs);
+        stamps[target.name] = {
+          contentHash,
+          inputHash,
+          outputHash: outputManifest(target.outDirs),
+        };
+        if (cacheDir) {
+          storeTargetInCache(cacheDir, root, target.name, inputHash, target.outDirs, contentHash);
+        }
       }
     }),
   );
