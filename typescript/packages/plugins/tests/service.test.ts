@@ -20,7 +20,7 @@
  *   space, `"`, `$`, and `%`, and a description holding `&` and `<` each render with the pinned
  *   quoting. An install after the label changed stops and disables the earlier unit and removes its
  *   file. An application with no description renders its name as the description. Every child but
- *   `status` leaves stdout empty. Under umask `002`, the unit and the plist are written with mode
+ *   `install` and `status`, which send their results there, leaves stdout empty. Under umask `002`, the unit and the plist are written with mode
  *   `600`, and an install that finds a unit with mode `644` unchanged leaves it with mode `600`.
  * - Refusing. A source build and a development build each exit 1 with the pinned sentence and call
  *   nothing. An unrecorded file, a recorded file changed since, a symbolic link, and a directory at
