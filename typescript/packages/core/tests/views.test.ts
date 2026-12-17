@@ -12,6 +12,10 @@ import { expect, test } from 'vite-plus/test';
  *   later plugin's `InputError` override resolves to the earlier plugin's.
  * - Declared views. A declared-view key from a second copy of a package is rejected. An override
  *   for a view no plugin declares is inert.
+ * - Result views. A declared view named in a value result's views renders its default, the
+ *   application's override, or a plugin's override, and a declared row view in a rows result
+ *   renders the application's override; a bare view beside an override renders its own function
+ *   (ADR-0237).
  * - Lanes. An override of `lanes.warn` is observed through `out.warn` with one newline.
  * - Bare views. A hand-built object with an `identity` field renders as a bare view.
  * - Markers. A help page and a version line whose graph facts carry marker characters print them
@@ -63,6 +67,36 @@ test("a declared row view in a plugin's list resolves through its own default fu
 
 test('an override keyed by a declared row view supersedes its whole shape', async () => {
   await expect(views('row-override')).resolves.toEqual(
+    rendered('app: one\napp: two\nresolved:0\n'),
+  );
+});
+
+test("a declared view in a result's views renders its default when nothing overrides it", async () => {
+  await expect(views('result-declared-default', ['show'])).resolves.toEqual(
+    rendered('page: one\nresolved:0\n'),
+  );
+});
+
+test("an application's override of a declared view reaches a result that names it", async () => {
+  await expect(views('result-declared-override', ['show'])).resolves.toEqual(
+    rendered('app: one\nresolved:0\n'),
+  );
+});
+
+test("a plugin's override of a declared view reaches a result that names it", async () => {
+  await expect(views('result-plugin-override', ['show'])).resolves.toEqual(
+    rendered('plugin: one\nresolved:0\n'),
+  );
+});
+
+test("a bare view in a result's views renders its own function beside an override", async () => {
+  await expect(views('result-bare', ['show'])).resolves.toEqual(
+    rendered('bare: one\nresolved:0\n'),
+  );
+});
+
+test("an override of a declared row view reaches a rows result that names it", async () => {
+  await expect(views('result-rows-override', ['show'])).resolves.toEqual(
     rendered('app: one\napp: two\nresolved:0\n'),
   );
 });

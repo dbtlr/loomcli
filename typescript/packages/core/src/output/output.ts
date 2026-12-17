@@ -670,12 +670,6 @@ class Destination {
   }
 }
 
-/**
- * No contributor at all. A result's selected view is replaced by view name alone, so the
- * Application's override list never reaches a result's views, which carry no identity.
- */
-const bare: ViewRegistry = [];
-
 /** The text a view produced, or the value its failure to produce text threw. */
 function renderText(produce: () => string): { text: string } | { failed: unknown } {
   try {
@@ -1047,7 +1041,7 @@ export class Output {
     }
     const { transform } = binding;
     if (result.kind === 'rows') {
-      const resolved = this.sequenceView(view, bare);
+      const resolved = this.sequenceView(view);
       return this.sequence(erased(value), transform ? transformed(resolved, transform) : resolved, {
         destination: 'stdout',
         live: emission.live,
@@ -1058,7 +1052,7 @@ export class Output {
         throw new TypeError(`The view "${selected}" renders rows, not a value.`);
       }
       const data = transform ? transform(value) : value;
-      return resolveView(bare, view)(erased(data), this.context('stdout'));
+      return resolveView(this.registry, view)(erased(data), this.context('stdout'));
     });
   }
 
@@ -1827,16 +1821,16 @@ export class Output {
         target.destination,
       );
     }
-    return this.sequence(data, this.sequenceView(value, this.registry), target);
+    return this.sequence(data, this.sequenceView(value), target);
   }
 
   /**
-   * The view one sequence writes through, in the shape its own view carries. The caller supplies
-   * the contributors the view resolves through: `out.render`'s call-site view resolves through
-   * this invocation's registry, as ADR-0021 requires, and a result's view resolves through none,
-   * because a result's selected view is replaced by view name alone.
+   * The view one sequence writes through, in the shape its own view carries, resolved through this
+   * invocation's registry: `out.render`'s call-site view as ADR-0021 requires, and a result's view
+   * as ADR-0237 requires, so a declared view meets its overrides and a bare view its own function.
    */
-  private sequenceView(value: ResultView, registry: ViewRegistry): SequenceView<never> {
+  private sequenceView(value: ResultView): SequenceView<never> {
+    const { registry } = this;
     if (typeof value.row === 'function') {
       return { kind: 'rows', view: resolveRowView(registry, value) };
     }

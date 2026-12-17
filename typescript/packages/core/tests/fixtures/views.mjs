@@ -75,6 +75,20 @@ async function runFixture(words, fixtureOptions = {}) {
 
     /** An application that renders one value through the view a scenario hands it. */
 
+    /** A plugin that declares the page, for a Command whose result names it. */
+    function showing(views = []) {
+      return declaring(views);
+    }
+
+    /** An application whose `show` Command declares a result with the scenario's views. */
+    function resulting(resultViews, views, plugins = []) {
+      return new Application('views', { plugins, views }).command(
+        new Command('show')
+          .result({ views: resultViews })
+          .action(({ out }) => out.results({ title: 'one' })),
+      );
+    }
+
     /** An application whose invocation omits a required option, so one usage failure reports. */
     function failing(views, plugins = []) {
       return new Application('views', { plugins, views })
@@ -110,6 +124,28 @@ async function runFixture(words, fixtureOptions = {}) {
           const rows = plugin('@fixture/records', { views: [records] });
           const replacement = override(records, { row: (row) => `app: ${row.title}\n` });
           return streaming([replacement], [rows]);
+        }
+        case 'result-declared-default': {
+          return resulting({ text: page }, [], [showing()]);
+        }
+        case 'result-declared-override': {
+          return resulting({ text: page }, [override(page, branded('app'))], [showing()]);
+        }
+        case 'result-plugin-override': {
+          return resulting({ text: page }, [], [showing([override(page, branded('plugin'))])]);
+        }
+        case 'result-bare': {
+          const bare = { render: (data) => `bare: ${data.title}\n` };
+          return resulting({ text: bare }, [override(page, branded('app'))], [showing()]);
+        }
+        case 'result-rows-override': {
+          const rows = plugin('@fixture/records', { views: [records] });
+          const replacement = override(records, { row: (row) => `app: ${row.title}\n` });
+          return new Application('views', { plugins: [rows], views: [replacement] }).command(
+            new Command('show')
+              .rows({ views: { text: records } })
+              .action(({ out }) => out.results([{ title: 'one' }, { title: 'two' }])),
+          );
         }
         case 'inert': {
           return failing([override(detached, branded('app'))]);
