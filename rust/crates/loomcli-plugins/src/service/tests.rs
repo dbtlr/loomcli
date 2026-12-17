@@ -8,7 +8,7 @@
 use loomcli_core::{MessageText, nowrap};
 use loomcli_testing::{ViewValues, view_context};
 
-use super::backend::Reading;
+use super::backend::{Reading, SessionReading};
 use super::launchd::read_printed;
 use super::status::{
     ServiceDetail, ServiceFile, ServiceLogs, ServiceState, ServiceStatus, Subject, status_text,
@@ -161,7 +161,10 @@ fn state_of(unit: &str, installed: bool, reading: Reading, notes: &[MessageText]
             installed,
         },
         &reading,
-        notes,
+        &SessionReading {
+            session: None,
+            notes: notes.to_vec(),
+        },
     )
 }
 
@@ -301,6 +304,7 @@ fn the_text_view_keeps_each_log_row_whole_for_line_breaking() {
         pid: None,
         restarts: None,
         last_exit_code: None,
+        session: None,
         notes: Vec::new(),
         note_phrases: Default::default(),
         details: Vec::new(),
@@ -398,4 +402,36 @@ fn status_localizes_the_output_label_and_the_missing_file_text() {
             nowrap("/logs/notes.log (Datei fehlt)")
         ),
     );
+}
+
+#[test]
+fn the_reserved_member_names_are_every_member_of_the_install_result_in_its_order() {
+    use super::install::{RESERVED_MEMBERS, ServiceActivation, ServiceInstall, ServiceManager};
+    use super::status::ServiceSession;
+    let install = ServiceInstall {
+        label: "com.acme.notes".to_owned(),
+        unit: "/u".to_owned(),
+        manager: ServiceManager::Launchd,
+        written: true,
+        activation: ServiceActivation::Started,
+        running: true,
+        pid: Some(4120),
+        session: Some(ServiceSession::new(true, Some(false))),
+        notes: Vec::new(),
+        note_phrases: Default::default(),
+        output: Some(ServiceFile {
+            path: "/o".to_owned(),
+            exists: true,
+        }),
+        logs: Some(ServiceLogs::Files { files: Vec::new() }),
+        status_command: "notes service status".to_owned(),
+    };
+    let document = serde_json::to_value(&install).unwrap();
+    let keys: Vec<&str> = document
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(keys, RESERVED_MEMBERS);
 }

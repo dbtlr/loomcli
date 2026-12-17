@@ -8,7 +8,7 @@ use std::os::unix::fs::PermissionsExt;
 
 use crate::service_support::{
     Answer, ObservedService, SHOW, Scenario, agent, bootstrapping, committed_record, digest_of,
-    domain, lines, loaded, one, ran, run, sandbox, turns,
+    domain, domain_read, lines, linger_read, loaded, one, ran, run, sandbox, started_text, turns,
 };
 
 #[tokio::test(start_paused = true)]
@@ -24,7 +24,13 @@ async fn systemd_renders_environment_output_and_timeout_and_uninstall_keeps_outp
         .stop_timeout(180_001);
     let installed = run(&box_, &["service", "install"], &scenario).await;
     assert_eq!(installed.status, 0, "{}", installed.stderr);
-    assert!(installed.stdout.is_empty());
+    assert!(
+        installed
+            .stdout
+            .starts_with("Installed com.acme.notes and started it (pid 4120).\n"),
+        "{}",
+        installed.stdout
+    );
     assert!(output.parent().unwrap().is_dir());
     assert!(!output.exists());
 
@@ -82,7 +88,13 @@ async fn launchd_renders_environment_and_output_as_xml_and_rounds_timeout_up() {
         .stop_timeout(180_001);
     let installed = run(&box_, &["service", "install"], &scenario).await;
     assert_eq!(installed.status, 0, "{}", installed.stderr);
-    assert!(installed.stdout.is_empty());
+    assert!(
+        installed
+            .stdout
+            .starts_with("Installed com.acme.notes and started it.\n"),
+        "{}",
+        installed.stdout
+    );
     assert!(output.parent().unwrap().is_dir());
     assert!(!output.exists());
 
@@ -137,14 +149,11 @@ async fn a_distributed_install_on_linux_writes_the_pinned_unit_records_it_and_re
     let box_ = sandbox();
     let result = run(&box_, &["service", "install"], &Scenario::default()).await;
     assert_eq!(result.status, 0, "{}", result.stderr);
-    assert_eq!(result.stdout, "");
     let unit = box_.systemd_path("com.acme.notes");
+    assert_eq!(result.stdout, started_text(&unit, true, Some(4120)));
     assert_eq!(
         lines(&result.stderr),
-        [
-            format!("Wrote {}.", unit.display()),
-            "Started com.acme.notes (pid 4120).".to_owned()
-        ]
+        [format!("Wrote {}.", unit.display())]
     );
     assert_eq!(fs::read_to_string(&unit).unwrap(), box_.pinned_unit());
     let systemd = box_.config.join("systemd");
@@ -164,18 +173,16 @@ async fn a_distributed_install_on_linux_writes_the_pinned_unit_records_it_and_re
             "systemctl --user restart com.acme.notes.service",
             SHOW,
             SHOW,
+            &linger_read(),
         ]
     );
     box_.clear_calls();
     let second = run(&box_, &["service", "install"], &Scenario::default()).await;
     assert_eq!(second.status, 0);
-    assert_eq!(second.stdout, "");
+    assert_eq!(second.stdout, started_text(&unit, false, Some(4120)));
     assert_eq!(
         lines(&second.stderr),
-        [
-            format!("{} is unchanged.", unit.display()),
-            "Started com.acme.notes (pid 4120).".to_owned()
-        ]
+        [format!("{} is unchanged.", unit.display())]
     );
     assert_eq!(
         box_.calls(),
@@ -184,6 +191,7 @@ async fn a_distributed_install_on_linux_writes_the_pinned_unit_records_it_and_re
             "systemctl --user restart com.acme.notes.service",
             SHOW,
             SHOW,
+            &linger_read(),
         ]
     );
 }
@@ -209,11 +217,8 @@ async fn install_after_a_refused_commit_reloads_the_manager_and_commits_the_reco
         result,
         ran(
             0,
-            "",
-            &format!(
-                "ℹ Wrote {}.\n✔ Started com.acme.notes (pid 4120).\n",
-                box_.unit_path("linux").display()
-            )
+            &started_text(&box_.unit_path("linux"), true, Some(4120)),
+            &format!("ℹ Wrote {}.\n", box_.unit_path("linux").display())
         )
     );
     assert_eq!(
@@ -224,6 +229,7 @@ async fn install_after_a_refused_commit_reloads_the_manager_and_commits_the_reco
             "systemctl --user restart com.acme.notes.service",
             SHOW,
             SHOW,
+            &linger_read(),
         ]
     );
     assert_eq!(fs::read_to_string(record).unwrap(), committed);
@@ -256,11 +262,8 @@ async fn install_commits_a_pending_record_when_the_unchanged_units_folder_is_unw
         result,
         ran(
             0,
-            "",
-            &format!(
-                "ℹ Wrote {}.\n✔ Started com.acme.notes (pid 4120).\n",
-                unit.display()
-            )
+            &started_text(&unit, true, Some(4120)),
+            &format!("ℹ Wrote {}.\n", unit.display())
         )
     );
     assert_eq!(fs::read_to_string(record).unwrap(), committed);
@@ -279,13 +282,10 @@ async fn a_distributed_install_on_darwin_writes_the_pinned_plist_enables_and_boo
     )
     .await;
     assert_eq!(first.status, 0, "{}", first.stderr);
-    assert_eq!(first.stdout, "");
+    assert_eq!(first.stdout, started_text(&plist, true, None));
     assert_eq!(
         lines(&first.stderr),
-        [
-            format!("Wrote {}.", plist.display()),
-            "Started com.acme.notes.".to_owned()
-        ]
+        [format!("Wrote {}.", plist.display())]
     );
     assert_eq!(fs::read_to_string(&plist).unwrap(), box_.pinned_plist());
     let record: serde_json::Value =
@@ -297,6 +297,7 @@ async fn a_distributed_install_on_darwin_writes_the_pinned_plist_enables_and_boo
     assert_eq!(
         box_.calls(),
         [
+            domain_read(),
             format!("launchctl enable {target}"),
             format!("launchctl bootout {target}"),
             format!("launchctl print {target}"),
@@ -317,16 +318,15 @@ async fn a_distributed_install_on_darwin_writes_the_pinned_plist_enables_and_boo
     )
     .await;
     assert_eq!(again.status, 0, "{}", again.stderr);
+    assert_eq!(again.stdout, started_text(&plist, false, None));
     assert_eq!(
         lines(&again.stderr),
-        [
-            format!("{} is unchanged.", plist.display()),
-            "Started com.acme.notes.".to_owned()
-        ]
+        [format!("{} is unchanged.", plist.display())]
     );
     assert_eq!(
         box_.calls(),
         [
+            domain_read(),
             format!("launchctl enable {target}"),
             format!("launchctl bootout {target}"),
             format!("launchctl print {target}"),
@@ -348,10 +348,11 @@ async fn a_distributed_install_on_darwin_writes_the_pinned_plist_enables_and_boo
     )
     .await;
     assert_eq!(changed.status, 0, "{}", changed.stderr);
-    assert_eq!(changed.stdout, "");
+    assert_eq!(changed.stdout, started_text(&plist, true, None));
     assert_eq!(
         box_.calls(),
         [
+            domain_read(),
             format!("launchctl enable {target}"),
             format!("launchctl bootout {target}"),
             format!("launchctl print {target}"),
@@ -415,14 +416,16 @@ async fn an_install_after_the_label_changed_stops_and_disables_the_earlier_unit_
     box_.clear_calls();
     let result = run(&box_, &["service", "install"], &Scenario::default()).await;
     assert_eq!(result.status, 0, "{}", result.stderr);
-    assert_eq!(result.stdout, "");
+    assert_eq!(
+        result.stdout,
+        started_text(&box_.systemd_path("com.acme.notes"), true, Some(4120))
+    );
     let old = box_.systemd_path("com.acme.old");
     assert_eq!(
         lines(&result.stderr),
         [
             format!("Wrote {}.", box_.systemd_path("com.acme.notes").display()),
             format!("Removed {}.", old.display()),
-            "Started com.acme.notes (pid 4120).".to_owned(),
         ]
     );
     assert!(!old.exists());
@@ -436,6 +439,7 @@ async fn an_install_after_the_label_changed_stops_and_disables_the_earlier_unit_
             "systemctl --user restart com.acme.notes.service",
             SHOW,
             SHOW,
+            &linger_read(),
         ]
     );
     let record: serde_json::Value =
@@ -479,7 +483,10 @@ async fn an_install_after_an_earlier_one_failed_between_its_write_and_bootstrap_
         lines(&failed.stderr)[0],
         format!("Wrote {}.", plist.display())
     );
-    assert_eq!(box_.calls(), [format!("launchctl enable {target}")]);
+    assert_eq!(
+        box_.calls(),
+        [domain_read(), format!("launchctl enable {target}")]
+    );
     box_.clear_calls();
     let rerun = run(
         &box_,
@@ -490,16 +497,15 @@ async fn an_install_after_an_earlier_one_failed_between_its_write_and_bootstrap_
     )
     .await;
     assert_eq!(rerun.status, 0, "{}", rerun.stderr);
+    assert_eq!(rerun.stdout, started_text(&plist, false, None));
     assert_eq!(
         lines(&rerun.stderr),
-        [
-            format!("{} is unchanged.", plist.display()),
-            "Started com.acme.notes.".to_owned()
-        ]
+        [format!("{} is unchanged.", plist.display())]
     );
     assert_eq!(
         box_.calls(),
         [
+            domain_read(),
             format!("launchctl enable {target}"),
             format!("launchctl bootout {target}"),
             format!("launchctl print {target}"),
@@ -648,8 +654,8 @@ async fn launchd_allows_the_first_launch_after_bootstrap_only() {
     .await;
     assert_eq!(started.status, 0, "{}", started.stderr);
     assert_eq!(
-        lines(&started.stderr).last().unwrap(),
-        "Started com.acme.notes (pid 4120)."
+        started.stdout,
+        started_text(&observed.path, true, Some(4120))
     );
 
     let refused = run(

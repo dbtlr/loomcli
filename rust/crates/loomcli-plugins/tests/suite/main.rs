@@ -137,6 +137,8 @@ mod self_update_tag_prefix;
 #[cfg(feature = "service")]
 mod service_install;
 #[cfg(feature = "service")]
+mod service_session;
+#[cfg(feature = "service")]
 mod service_status;
 #[cfg(feature = "service")]
 mod service_waiting;

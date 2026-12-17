@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 use loomcli_core::{Build, Env, Error, FatalError, Host, Log, Out, RunSignal};
 
 use super::Service;
-use super::backend::{Backend, Unit, normalized};
+use super::backend::{Activation, Backend, Reading, SessionReading, Unit, normalized};
 use super::manager::{Manager, OnShutdown};
-use super::stability::{StartVerb, confirm_start};
+use super::stability::{StartVerb, confirm_start, start_line};
 use super::unit::UnitValues;
 use super::{Child, messages};
 use crate::installation::{
@@ -247,9 +247,9 @@ fn is_unchanged(unit: &Path, text: &str, files: &[CommittedFile]) -> Result<bool
 }
 
 /// States the recorded files the module removed, and those it kept because they changed.
-async fn report_removals(
+async fn report_removals<R>(
     name: &str,
-    out: &Out,
+    out: &Out<R>,
     removed: &[PathBuf],
     kept: &[PathBuf],
 ) -> Result<(), Error> {
@@ -264,9 +264,9 @@ async fn report_removals(
 
 /// Writes the unit through the installed-files module after stopping each earlier unit the record
 /// lists, and states what the module did.
-async fn write_unit(
+async fn write_unit<R>(
     prepared: &Prepared<'_>,
-    out: &Out,
+    out: &Out<R>,
     files: &[CommittedFile],
     record: &PluginRecord,
     request: &InstallRequest,
@@ -317,17 +317,29 @@ fn unit_mode_failure(unit: &Path, name: &str, another: bool, error: std::io::Err
     }
 }
 
+/// What `install` did: the checks' findings, whether it wrote the unit, and how it activated it.
+pub(super) struct Installed<'a> {
+    pub(super) prepared: Prepared<'a>,
+    pub(super) written: bool,
+    /// The start window's final reading, which is running, or none for a unit left for the next
+    /// login.
+    pub(super) reading: Option<Reading>,
+    pub(super) session: SessionReading,
+}
+
 /// `install`: the checks and refusals, then the unit written unless unchanged, given its mode,
-/// loaded, and started.
+/// loaded, and started, or on launchd with no login session left for the next login.
 ///
 /// Checks writes before creating the output folder. A pending record takes the install path even
 /// when the unit matches, so the record is committed and the manager reloads. Setting the mode
-/// also tightens an unchanged unit an earlier release wrote with a wider mode.
-pub(super) async fn install_child(
-    run: &ChildRun<'_>,
-    out: &Out,
+/// also tightens an unchanged unit an earlier release wrote with a wider mode. The session is the
+/// one the manager read before it activated the unit, or, on systemd, the one read once the start
+/// window passed.
+pub(super) async fn install_child<'a, R>(
+    run: &'a ChildRun<'a>,
+    out: &Out<R>,
     settings: &Service,
-) -> Result<(), Error> {
+) -> Result<Installed<'a>, Error> {
     let prepared = prepare(run)?;
     require_distributed(run)?;
     let output = prepared.output_path(settings);
@@ -351,9 +363,34 @@ pub(super) async fn install_child(
         write_unit(&prepared, out, &files, &record, &request).await?;
     }
     give_unit_mode(unit)?;
-    let method = prepared.backend.install(unit, !unchanged).await?;
-    let line = confirm_start(prepared.backend, unit, StartVerb::Install, method).await?;
-    out.success(&line).await
+    let (reading, session) = activate(&prepared, !unchanged).await?;
+    Ok(Installed {
+        prepared,
+        written: !unchanged,
+        reading,
+        session,
+    })
+}
+
+/// Activates an installed unit, or leaves it for the next login, and reads the session: the one the
+/// manager read before it activated the unit, or, on systemd, the one read once the start window
+/// passed.
+async fn activate(
+    prepared: &Prepared<'_>,
+    written: bool,
+) -> Result<(Option<Reading>, SessionReading), Error> {
+    let (backend, unit) = (prepared.backend, &prepared.unit);
+    match backend.install(unit, written).await? {
+        Activation::AtLogin { session } => Ok((None, session)),
+        Activation::Started { method, session } => {
+            let reading = confirm_start(backend, unit, StartVerb::Install, method).await?;
+            let session = match session {
+                Some(session) => session,
+                None => backend.read_session(unit).await?,
+            };
+            Ok((Some(reading), session))
+        }
+    }
 }
 
 /// Stops every recorded unit, removes the recorded files, and states each one. The module's reads
@@ -430,7 +467,8 @@ pub(super) async fn control(run: &ChildRun<'_>, out: &Out, verb: Control) -> Res
     let line = match verb {
         Control::Start => {
             let method = backend.start(unit).await?;
-            confirm_start(backend, unit, StartVerb::Start, method).await?
+            let last = confirm_start(backend, unit, StartVerb::Start, method).await?;
+            start_line(run.label, StartVerb::Start, last.pid)
         }
         Control::Stop => {
             backend.stop(unit).await?;
@@ -438,7 +476,8 @@ pub(super) async fn control(run: &ChildRun<'_>, out: &Out, verb: Control) -> Res
         }
         Control::Restart => {
             let method = backend.restart(unit).await?;
-            confirm_start(backend, unit, StartVerb::Restart, method).await?
+            let last = confirm_start(backend, unit, StartVerb::Restart, method).await?;
+            start_line(run.label, StartVerb::Restart, last.pid)
         }
     };
     out.success(&line).await

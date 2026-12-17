@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 
 use loomcli_core::{Env, Error};
 
-use super::backend::{Reading, StateCall, Unit, decimal, normalized};
+use super::backend::{Reading, SessionReading, StateCall, Unit, decimal, normalized};
 use super::manager::{Answer, Call, READ_LIMIT, Read, SUCCEEDED};
 use super::messages;
+use super::status::ServiceSession;
 use crate::installation::exists;
 
 /// `systemctl stop`'s code for a unit that is not loaded.
@@ -141,27 +142,49 @@ pub(super) fn read_shown(stdout: &str, installed: bool) -> Reading {
     }
 }
 
-/// The note `Linger=no` adds, or none for any other answer.
-pub(super) async fn linger_notes(unit: &Unit<'_>) -> Result<Vec<loomcli_core::MessageText>, Error> {
+/// The `State` values of a user logind counts as logged in.
+const LOGGED_IN_STATES: [&str; 2] = ["active", "online"];
+
+/// `Linger` as a flag, or none for any other value.
+fn lingering_of(value: Option<&str>) -> Option<bool> {
+    match value {
+        Some("yes") => Some(true),
+        Some("no") => Some(false),
+        _ => None,
+    }
+}
+
+/// The session `loginctl show-user` reports, and the note `Linger=no` adds. A read that fails in
+/// any way gives no session and no note, and so does one with no `State` line, except for the
+/// note.
+pub(super) async fn read_session(unit: &Unit<'_>) -> Result<SessionReading, Error> {
     let call = Call {
         program: "loginctl",
         args: vec![
             "show-user".to_owned(),
             unit.uid.to_string(),
-            "--property=Linger".to_owned(),
+            "--property=State,Linger".to_owned(),
         ],
         report: String::new(),
     };
-    let answer = unit.manager.read(&call, READ_LIMIT).await?;
-    Ok(match answer {
-        Read::Answered(Answer::Exited { code, stdout })
-            if code == SUCCEEDED
-                && shown_properties(&stdout).get("Linger").map(String::as_str) == Some("no") =>
-        {
-            vec![messages::linger(unit.label).into()]
-        }
-        _ => Vec::new(),
-    })
+    let Read::Answered(Answer::Exited {
+        code: SUCCEEDED,
+        stdout,
+    }) = unit.manager.read(&call, READ_LIMIT).await?
+    else {
+        return Ok(SessionReading::default());
+    };
+    let properties = shown_properties(&stdout);
+    let lingering = lingering_of(properties.get("Linger").map(String::as_str));
+    let notes = if lingering == Some(false) {
+        vec![messages::linger(unit.label).into()]
+    } else {
+        Vec::new()
+    };
+    let session = properties
+        .get("State")
+        .map(|state| ServiceSession::new(LOGGED_IN_STATES.contains(&state.as_str()), lingering));
+    Ok(SessionReading { session, notes })
 }
 
 pub(super) fn state_call(unit: &Unit<'_>) -> StateCall {

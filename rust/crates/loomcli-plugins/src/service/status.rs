@@ -10,7 +10,7 @@ use loomcli_core::{
 };
 use serde::Serialize;
 
-use super::backend::Reading;
+use super::backend::{Reading, SessionReading};
 use super::messages;
 use crate::logging::extension::{LOGGING_FILES, resolve_logging_files};
 use crate::wording::shown;
@@ -42,6 +42,28 @@ impl ServiceDetail {
     }
 }
 
+/// The user's login session, as the session read reported it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct ServiceSession {
+    /// Whether the user has a login session the manager runs the unit in.
+    #[serde(rename = "loggedIn")]
+    pub logged_in: bool,
+    /// On systemd, whether the user's units outlive their sessions, when `loginctl` reports it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lingering: Option<bool>,
+}
+
+impl ServiceSession {
+    /// A session read's answer.
+    pub(super) fn new(logged_in: bool, lingering: Option<bool>) -> Self {
+        Self {
+            logged_in,
+            lingering,
+        }
+    }
+}
+
 /// What `status` read from the service manager and the file system.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
@@ -65,6 +87,9 @@ pub struct ServiceState {
     /// The code the last process exited with, when the manager reports one.
     #[serde(rename = "lastExitCode", skip_serializing_if = "Option::is_none")]
     pub last_exit_code: Option<u64>,
+    /// The user's login session, when the session read answered for an installed unit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<ServiceSession>,
     /// Sentences about the user's session and an unreadable state.
     pub notes: Vec<String>,
     #[serde(skip)]
@@ -132,6 +157,9 @@ pub struct ServiceStatus {
     /// The code the last process exited with, when the manager reports one.
     #[serde(rename = "lastExitCode", skip_serializing_if = "Option::is_none")]
     pub last_exit_code: Option<u64>,
+    /// The user's login session, when the session read answered for an installed unit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<ServiceSession>,
     /// Sentences about the user's session and an unreadable state.
     pub notes: Vec<String>,
     #[serde(skip)]
@@ -154,8 +182,9 @@ pub(super) struct Subject<'a> {
 }
 
 impl ServiceState {
-    /// The state `status` reports for what the manager answered.
-    pub(super) fn of(subject: &Subject<'_>, reading: &Reading, notes: &[MessageText]) -> Self {
+    /// The state `status` reports for what the manager answered and the session read found.
+    pub(super) fn of(subject: &Subject<'_>, reading: &Reading, session: &SessionReading) -> Self {
+        let (notes, note_phrases) = notes_of(&session.notes);
         Self {
             label: subject.label.to_owned(),
             unit: subject.unit.to_string_lossy().into_owned(),
@@ -165,11 +194,9 @@ impl ServiceState {
             pid: reading.pid,
             restarts: reading.restarts,
             last_exit_code: reading.last_exit_code,
-            notes: notes
-                .iter()
-                .map(|note| note.english().into_owned())
-                .collect(),
-            note_phrases: NotePhrases(notes.iter().map(|note| note.phrase().cloned()).collect()),
+            session: session.session,
+            notes,
+            note_phrases,
         }
     }
 }
@@ -186,6 +213,7 @@ impl ServiceStatus {
             pid: state.pid,
             restarts: state.restarts,
             last_exit_code: state.last_exit_code,
+            session: state.session,
             notes: state.notes.clone(),
             note_phrases: state.note_phrases.clone(),
             details,
@@ -236,8 +264,13 @@ pub(super) fn logs_of(
     Ok(Some(ServiceLogs::Files { files }))
 }
 
-/// The summary after the label: running with its pid, running, or the state word.
-fn summary_of(status: &ServiceStatus) -> String {
+/// The summary after the label: running with its pid, running, an installed agent waiting for the
+/// next login, or the state word.
+fn summary_of(status: &ServiceStatus, context: &ViewContext) -> String {
+    let waits_for_login = status.session.is_some_and(|session| !session.logged_in);
+    if status.installed && status.state == "not loaded" && waits_for_login {
+        return context.localize(&messages::NOT_LOADED_AT_LOGIN);
+    }
     if status.state == "restarting" {
         return match (status.last_exit_code, status.restarts) {
             (Some(code), Some(count)) => format!("restarting (exit {code}, restarts {count})"),
@@ -255,6 +288,81 @@ fn summary_of(status: &ServiceStatus) -> String {
     }
 }
 
+/// The `output` row of a configured stdout and stderr file, kept whole.
+pub(super) fn output_rows(
+    output: Option<&ServiceFile>,
+    context: &ViewContext,
+) -> Vec<(String, String)> {
+    output
+        .map(|output| {
+            let row = messages::output_row(&output.path, output.exists);
+            (
+                context.localize(&messages::OUTPUT_LABEL),
+                nowrap(&context.style.escape(&context.localize(&row))),
+            )
+        })
+        .into_iter()
+        .collect()
+}
+
+/// One `log` row per log file, each kept whole, or one naming the manager's console capture.
+pub(super) fn log_rows(logs: Option<&ServiceLogs>, context: &ViewContext) -> Vec<(String, String)> {
+    match logs {
+        Some(ServiceLogs::Files { files }) => files
+            .iter()
+            .map(|file| {
+                let row = messages::log_file_row(&file.path, file.exists);
+                (
+                    context.localize(&messages::LOG_LABEL),
+                    nowrap(&context.style.escape(&context.localize(&row))),
+                )
+            })
+            .collect(),
+        Some(ServiceLogs::Manager { capture }) => {
+            let row = messages::manager_log_row(*capture);
+            vec![(
+                context.localize(&messages::LOG_LABEL),
+                context.style.escape(&context.localize(&row)),
+            )]
+        }
+        None => Vec::new(),
+    }
+}
+
+/// One `note` row per note, localized through its phrase when the phrase still reads as the note.
+pub(super) fn note_rows(
+    notes: &[String],
+    phrases: &NotePhrases,
+    context: &ViewContext,
+) -> Vec<(String, String)> {
+    let quoted = |text: &str| context.style.escape(&shown(text));
+    notes
+        .iter()
+        .enumerate()
+        .map(|(index, note)| {
+            let phrase = phrases
+                .0
+                .get(index)
+                .and_then(Option::as_ref)
+                .filter(|phrase| phrase.text() == note);
+            let value =
+                phrase.map_or_else(|| quoted(note), |phrase| quoted(&context.localize(phrase)));
+            (context.localize(&messages::NOTE_LABEL), value)
+        })
+        .collect()
+}
+
+/// The rows under a headline, each name padded to the longest name plus two spaces.
+pub(super) fn aligned_rows(rows: &[(String, String)]) -> String {
+    let column = rows.iter().map(|(name, _)| width(name)).max().unwrap_or(0) + GUTTER;
+    let mut text = String::new();
+    for (name, value) in rows {
+        let padding = " ".repeat(column - width(name));
+        text.push_str(&format!("{INDENT}{name}{padding}{value}\n"));
+    }
+    text
+}
+
 /// Renders the summary and aligned rows. File paths stay whole and the probe rows appear as given.
 pub(super) fn status_text(status: &ServiceStatus, context: &ViewContext) -> String {
     let quoted = |text: &str| context.style.escape(&shown(text));
@@ -262,59 +370,32 @@ pub(super) fn status_text(status: &ServiceStatus, context: &ViewContext) -> Stri
         context.localize(&messages::UNIT_LABEL),
         nowrap(&quoted(&status.unit)),
     )];
-    if let Some(output) = &status.output {
-        let row = messages::output_row(&output.path, output.exists);
-        rows.push((
-            context.localize(&messages::OUTPUT_LABEL),
-            nowrap(&context.style.escape(&context.localize(&row))),
-        ));
-    }
-    match &status.logs {
-        Some(ServiceLogs::Files { files }) => {
-            rows.extend(files.iter().map(|file| {
-                let row = messages::log_file_row(&file.path, file.exists);
-                (
-                    context.localize(&messages::LOG_LABEL),
-                    nowrap(&context.style.escape(&context.localize(&row))),
-                )
-            }));
-        }
-        Some(ServiceLogs::Manager { capture }) => {
-            let row = messages::manager_log_row(*capture);
-            rows.push((
-                context.localize(&messages::LOG_LABEL),
-                context.style.escape(&context.localize(&row)),
-            ));
-        }
-        None => {}
-    }
+    rows.extend(output_rows(status.output.as_ref(), context));
+    rows.extend(log_rows(status.logs.as_ref(), context));
     rows.extend(
         status
             .details
             .iter()
             .map(|detail| (detail.name.clone(), detail.value.clone())),
     );
-    rows.extend(status.notes.iter().enumerate().map(|(index, note)| {
-        let phrase = status
-            .note_phrases
-            .0
-            .get(index)
-            .and_then(Option::as_ref)
-            .filter(|phrase| phrase.text() == note);
-        let value = phrase.map_or_else(|| quoted(note), |phrase| quoted(&context.localize(phrase)));
-        (context.localize(&messages::NOTE_LABEL), value)
-    }));
-    let column = rows.iter().map(|(name, _)| width(name)).max().unwrap_or(0) + GUTTER;
-    let mut text = format!(
-        "{}: {}\n",
+    rows.extend(note_rows(&status.notes, &status.note_phrases, context));
+    format!(
+        "{}: {}\n{}",
         quoted(&status.label),
-        quoted(&summary_of(status))
-    );
-    for (name, value) in &rows {
-        let padding = " ".repeat(column - width(name));
-        text.push_str(&format!("{INDENT}{name}{padding}{value}\n"));
-    }
-    text
+        quoted(&summary_of(status, context)),
+        aligned_rows(&rows)
+    )
+}
+
+/// The notes as English text, and the phrase each one came from, for a view to localize.
+pub(super) fn notes_of(notes: &[MessageText]) -> (Vec<String>, NotePhrases) {
+    (
+        notes
+            .iter()
+            .map(|note| note.english().into_owned())
+            .collect(),
+        NotePhrases(notes.iter().map(|note| note.phrase().cloned()).collect()),
+    )
 }
 
 /// Phrase metadata has no bearing on equality, which compares the public English notes.

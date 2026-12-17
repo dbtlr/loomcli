@@ -173,7 +173,7 @@ fn shown(active: &str, pid: u32) -> Answers {
             Answer::stdout(&format!("ActiveState={active}\nMainPID={pid}\n")),
         ),
         one(
-            format!("loginctl show-user {UID} --property=Linger"),
+            format!("loginctl show-user {UID} --property=State,Linger"),
             Answer::stdout("Linger=yes\n"),
         ),
     )
@@ -290,7 +290,16 @@ async fn each_start_window_read_has_five_seconds_from_its_own_start() {
                 .count(),
             if observed.linux { 2 } else { 3 }
         );
-        assert!(!box_.calls().contains(&observed.session));
+        // On launchd the session check precedes the bootstrap; the start window reads no session.
+        let sessions = box_
+            .calls()
+            .into_iter()
+            .filter(|call| *call == observed.session)
+            .count();
+        assert_eq!(sessions, usize::from(!observed.linux));
+        if !observed.linux {
+            assert_eq!(box_.calls()[0], observed.session);
+        }
     }
 }
 
@@ -363,6 +372,7 @@ async fn a_start_waits_for_an_unbounded_manager_call_before_the_window() {
             vec![&change, &observed.status, &observed.status]
         } else {
             vec![
+                &observed.session,
                 &observed.status,
                 &change,
                 &observed.status,

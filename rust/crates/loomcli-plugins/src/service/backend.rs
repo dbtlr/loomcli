@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use loomcli_core::{Env, Error, MessageText};
 
 use super::manager::{Answer, Call, Manager, READ_LIMIT, Read, SUCCEEDED};
+use super::status::ServiceSession;
 use super::unit::UnitValues;
 use super::{launchd, systemd};
 
@@ -59,6 +60,25 @@ pub(super) struct StateCall {
     pub(super) target: String,
 }
 
+/// What a session read found: the session when it answered, and the note it adds.
+#[derive(Default)]
+pub(super) struct SessionReading {
+    pub(super) session: Option<ServiceSession>,
+    pub(super) notes: Vec<MessageText>,
+}
+
+/// How `install` activated the unit: started by a call the start window confirms, with the session
+/// when the manager read it first, or left for the next login with the session that showed none.
+pub(super) enum Activation {
+    Started {
+        method: StartMethod,
+        session: Option<SessionReading>,
+    },
+    AtLogin {
+        session: SessionReading,
+    },
+}
+
 /// Whether the accepted start call was a launchd bootstrap.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum StartMethod {
@@ -99,16 +119,18 @@ impl Backend {
         }
     }
 
-    /// Loads and starts the unit once its file is in place, `written` when the file changed.
-    pub(super) async fn install(
-        self,
-        unit: &Unit<'_>,
-        written: bool,
-    ) -> Result<StartMethod, Error> {
+    /// Loads and starts the unit once its file is in place, `written` when the file changed, or
+    /// leaves it for the next login when the manager has no session to load it in.
+    pub(super) async fn install(self, unit: &Unit<'_>, written: bool) -> Result<Activation, Error> {
         match self {
-            Backend::Systemd => systemd::install(unit, written)
-                .await
-                .map(|()| StartMethod::Start),
+            Backend::Systemd => {
+                systemd::install(unit, written)
+                    .await
+                    .map(|()| Activation::Started {
+                        method: StartMethod::Start,
+                        session: None,
+                    })
+            }
             Backend::Launchd => launchd::install(unit).await,
         }
     }
@@ -180,14 +202,15 @@ impl Backend {
                 Backend::Systemd => systemd::read_shown(&stdout, installed),
                 Backend::Launchd => launchd::read_printed(&stdout),
             },
-            Read::Answered(Answer::Exited {
-                code: launchd::NOT_LOADED,
-                ..
-            }) if self == Backend::Launchd => Reading::stopped(if installed {
-                "not loaded"
-            } else {
-                "not installed"
-            }),
+            Read::Answered(Answer::Exited { code, .. })
+                if self == Backend::Launchd && launchd::NOT_LOADED_CODES.contains(&code) =>
+            {
+                Reading::stopped(if installed {
+                    "not loaded"
+                } else {
+                    "not installed"
+                })
+            }
             _ => Reading {
                 unreadable: Some(Unreadable { call, answer }),
                 ..Reading::stopped("unknown")
@@ -195,10 +218,12 @@ impl Backend {
         })
     }
 
-    pub(super) async fn session_notes(self, unit: &Unit<'_>) -> Result<Vec<MessageText>, Error> {
+    /// The user's session and its note, from a bounded read that fails nothing but a cancelled
+    /// run.
+    pub(super) async fn read_session(self, unit: &Unit<'_>) -> Result<SessionReading, Error> {
         match self {
-            Backend::Systemd => systemd::linger_notes(unit).await,
-            Backend::Launchd => launchd::session_notes(unit).await,
+            Backend::Systemd => systemd::read_session(unit).await,
+            Backend::Launchd => launchd::read_session(unit).await,
         }
     }
 }
