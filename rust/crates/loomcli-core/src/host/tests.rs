@@ -7,6 +7,10 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use tokio_util::sync::CancellationToken;
+
+use crate::signals::RunSignal;
+
 use super::*;
 use crate::shipping::{Build, Release};
 use crate::style::BACKGROUND_QUERY;
@@ -80,6 +84,9 @@ struct HandBuilt {
     terminal: Arc<Facts>,
     signals: Arc<Source>,
     spawned: Mutex<Vec<SpawnRequest>>,
+    waited: Mutex<Vec<Duration>>,
+    /// Whether `wait` records and ends at once, instead of the trait's default.
+    instant: bool,
 }
 
 impl HandBuilt {
@@ -98,6 +105,8 @@ impl HandBuilt {
                 raised: Mutex::new(Vec::new()),
             }),
             spawned: Mutex::new(Vec::new()),
+            waited: Mutex::new(Vec::new()),
+            instant: false,
         }
     }
 }
@@ -160,6 +169,14 @@ impl ProcessHandle for HandBuilt {
     fn spawn(&self, request: SpawnRequest) -> Child {
         self.spawned.lock().unwrap().push(request);
         Child::unstarted(io::Error::other("recorded"))
+    }
+    fn wait(&self, duration: Duration) -> BoxFuture<'static, ()> {
+        if self.instant {
+            self.waited.lock().unwrap().push(duration);
+            Box::pin(async {})
+        } else {
+            Box::pin(tokio::time::sleep(duration))
+        }
     }
     fn set_exit_code(&self, _code: ExitCode) {}
 }
@@ -828,4 +845,92 @@ async fn a_stdin_already_in_raw_mode_is_left_in_raw_mode() {
     };
     let asked = ask(keys, "xterm", true, &CancellationToken::new()).await;
     assert_eq!(asked.switches, [true, true]);
+}
+
+// `Host::wait` through the handle.
+
+fn wait_host(handle: HandBuilt) -> Host {
+    captured(&Arc::new(handle)).host
+}
+
+fn signal() -> (CancellationToken, RunSignal) {
+    let token = CancellationToken::new();
+    (token.clone(), RunSignal::new(token))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_handle_wait_that_is_not_instant_sleeps_on_the_tokio_timer() {
+    let handle = HandBuilt::new();
+    let started = tokio::time::Instant::now();
+    handle.wait(Duration::from_secs(3)).await;
+    assert_eq!(started.elapsed(), Duration::from_secs(3));
+}
+
+#[tokio::test(start_paused = true)]
+async fn host_wait_without_a_signal_waits_the_full_length() {
+    let host = wait_host(HandBuilt::new());
+    let started = tokio::time::Instant::now();
+    host.wait(Duration::from_secs(7), None).await.unwrap();
+    assert_eq!(started.elapsed(), Duration::from_secs(7));
+}
+
+#[tokio::test(start_paused = true)]
+async fn host_wait_with_a_live_signal_waits_the_full_length() {
+    let host = wait_host(HandBuilt::new());
+    let (_token, signal) = signal();
+    let started = tokio::time::Instant::now();
+    host.wait(Duration::from_secs(3), Some(&signal))
+        .await
+        .unwrap();
+    assert_eq!(started.elapsed(), Duration::from_secs(3));
+}
+
+#[tokio::test(start_paused = true)]
+async fn host_wait_cancelled_during_the_wait_ends_early_with_the_cancellation_echo() {
+    let host = wait_host(HandBuilt::new());
+    let (token, signal) = signal();
+    let started = tokio::time::Instant::now();
+    let canceller = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        token.cancel();
+    });
+    let error = host
+        .wait(Duration::from_secs(60), Some(&signal))
+        .await
+        .unwrap_err();
+    canceller.await.unwrap();
+    assert!(crate::output::emit::is_echo(&error));
+    assert_eq!(started.elapsed(), Duration::from_secs(1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn host_wait_with_a_cancelled_signal_returns_the_echo_at_once() {
+    let host = wait_host(HandBuilt::new());
+    let (token, signal) = signal();
+    token.cancel();
+    let started = tokio::time::Instant::now();
+    let error = host
+        .wait(Duration::from_secs(60), Some(&signal))
+        .await
+        .unwrap_err();
+    assert!(crate::output::emit::is_echo(&error));
+    assert_eq!(started.elapsed(), Duration::ZERO);
+}
+
+#[tokio::test]
+async fn host_wait_reaches_the_handles_wait_even_when_the_signal_is_cancelled() {
+    let mut handle = HandBuilt::new();
+    handle.instant = true;
+    let handle = Arc::new(handle);
+    let host = captured(&handle).host;
+    host.wait(Duration::from_secs(5), None).await.unwrap();
+    let (token, signal) = signal();
+    token.cancel();
+    host.wait(Duration::from_secs(9), Some(&signal))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        *handle.waited.lock().unwrap(),
+        vec![Duration::from_secs(5), Duration::from_secs(9)]
+    );
 }

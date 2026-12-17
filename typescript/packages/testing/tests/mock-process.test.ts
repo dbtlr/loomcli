@@ -1318,3 +1318,99 @@ describe('the keyboard', () => {
     expect(mockProcess({ terminal: { columns: 80, keys: [], rows: 24 } }).stdin.isTTY).toBe(true);
   });
 });
+
+describe('waits', () => {
+  it('ends an instant wait on the next real turn while the test fakes the timers', async () => {
+    const realTimeout = globalThis.setTimeout;
+    vi.useFakeTimers({ fakeNodeBuiltins: true });
+    try {
+      const mock = mockProcess();
+      const outcome = await Promise.race([
+        mock.wait(3000).then(() => 'ended'),
+        new Promise((resolve) => realTimeout(() => resolve('still waiting'), 1000)),
+      ]);
+      expect(outcome).toBe('ended');
+      expect(mock.waited).toEqual([3000]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('records each wait in call order and starts with none', async () => {
+    const mock = mockProcess();
+    expect(mock.waited).toEqual([]);
+    await mock.wait(3000);
+    await mock.wait(250);
+    expect(mock.waited).toEqual([3000, 250]);
+  });
+
+  it('records the waits of a run, an invocation by name, and an action invoke', async () => {
+    const mock = mockProcess();
+    const app = new Application('notes')
+      .command(
+        new Command('inner', { description: 'Waits.' }).action(async ({ host }) => {
+          await host.wait?.(5);
+        }),
+      )
+      .command(
+        new Command('outer', { description: 'Waits, then invokes.' }).action(
+          async ({ host, invoke }) => {
+            await host.wait?.(2000);
+            await invoke(['inner'], {});
+          },
+        ),
+      );
+    await app.invoke(['inner'], {}, { process: mock });
+    await app.run({ process: { ...mock, argv: ['outer'] } });
+    expect(mock.waited).toEqual([5, 2000, 5]);
+  });
+
+  it('ends an instant wait on the next turn without spending its time', async () => {
+    const mock = mockProcess();
+    const started = performance.now();
+    await mock.wait(60_000);
+    expect(performance.now() - started).toBeLessThan(5000);
+  });
+
+  it('ends an instant wait after the work already pending', async () => {
+    const mock = mockProcess();
+    const order: string[] = [];
+    setImmediate(() => order.push('pending'));
+    await mock.wait(1).then(() => order.push('waited'));
+    expect(order).toEqual(['pending', 'waited']);
+  });
+
+  it('rejects with the reason of a signal already aborted, and still records the wait', async () => {
+    const mock = mockProcess();
+    const reason = new Error('stopped');
+    await expect(mock.wait(3000, { signal: AbortSignal.abort(reason) })).rejects.toBe(reason);
+    expect(mock.waited).toEqual([3000]);
+  });
+
+  it('rejects with the reason of a signal that aborts before the turn ends', async () => {
+    const mock = mockProcess();
+    const reason = new Error('stopped');
+    const controller = new AbortController();
+    const pending = mock.wait(3000, { signal: controller.signal });
+    controller.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+  });
+
+  it("waits real time under waits: 'real' and still records it", async () => {
+    const mock = mockProcess({ waits: 'real' });
+    const started = performance.now();
+    await mock.wait(40);
+    expect(performance.now() - started).toBeGreaterThanOrEqual(35);
+    expect(mock.waited).toEqual([40]);
+  });
+
+  it('ends a real wait early on an abort with the reason, and records it', async () => {
+    const mock = mockProcess({ waits: 'real' });
+    const reason = new Error('stopped');
+    const controller = new AbortController();
+    const pending = mock.wait(60_000, { signal: controller.signal });
+    setTimeout(() => controller.abort(reason), 10);
+    await expect(pending).rejects.toBe(reason);
+    expect(mock.waited).toEqual([60_000]);
+  });
+});

@@ -736,3 +736,54 @@ async fn uninstall_names_a_record_folder_it_cannot_list_before_it_stops_or_disab
     assert_eq!(fs::read_to_string(box_.unit_path("linux")).unwrap(), unit);
     assert_eq!(fs::read_to_string(record).unwrap(), held);
 }
+
+/// The start window, which a mock process records and ends at once.
+const START_WINDOW: std::time::Duration = std::time::Duration::from_secs(3);
+
+#[tokio::test(start_paused = true)]
+async fn install_start_and_restart_of_a_running_unit_each_record_one_start_window_wait_and_spend_no_real_time()
+ {
+    let box_ = sandbox();
+    let scenario = Scenario::default();
+    let began = tokio::time::Instant::now();
+    for words in [
+        ["service", "install"],
+        ["service", "start"],
+        ["service", "restart"],
+    ] {
+        let (result, waited) = service_support::run_waited(&box_, &words, &scenario).await;
+        assert_eq!(result.status, 0, "{}: {}", words[1], result.stderr);
+        assert_eq!(waited, vec![START_WINDOW], "{}", words[1]);
+    }
+    assert_eq!(
+        began.elapsed(),
+        std::time::Duration::ZERO,
+        "the waits advanced Tokio's clock"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_launchd_unload_poll_records_one_wait_per_poll_and_spends_no_real_time() {
+    let box_ = sandbox();
+    let installed = run(
+        &box_,
+        &["service", "install"],
+        &Scenario::darwin().answers(bootstrapping("com.acme.notes", [])),
+    )
+    .await;
+    assert_eq!(installed.status, 0, "{}", installed.stderr);
+    let scenario = Scenario::darwin().answers(turns(
+        format!("launchctl print {}", agent("com.acme.notes")),
+        vec![Answer::exit(0), Answer::exit(0), Answer::exit(113)],
+    ));
+    let began = tokio::time::Instant::now();
+    let (result, waited) =
+        service_support::run_waited(&box_, &["service", "stop"], &scenario).await;
+    assert_eq!(result.status, 0, "{}", result.stderr);
+    assert_eq!(waited, vec![std::time::Duration::from_millis(250); 2]);
+    assert_eq!(
+        began.elapsed(),
+        std::time::Duration::ZERO,
+        "the polls advanced Tokio's clock"
+    );
+}

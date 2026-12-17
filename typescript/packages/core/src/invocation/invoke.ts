@@ -7,6 +7,7 @@ import type { HandleFacts, HostCapture } from '../host/host.js';
 import { resolveLocale } from '../host/locale.js';
 import { resolveTimeZone } from '../host/time-zone.js';
 import type { Host } from '../host/types.js';
+import { realWait } from '../host/wait.js';
 import type { ProgressEvent } from '../output/types.js';
 import type { StartingView } from './chain.js';
 import type { NamedCall } from './lower.js';
@@ -123,6 +124,8 @@ function fieldsOf(host: Host): HandleFacts {
     timeZone: () => host.timeZone,
     tmpdir,
     uid,
+    // The call's waits go through its run's host, which holds the run's handle's wait.
+    wait: host.wait ?? realWait,
   };
   return readSource === undefined ? captured : { ...captured, readSource };
 }

@@ -11,6 +11,7 @@ import { handleRelease } from './process-handle.js';
 import { hostSpawn } from './spawn.js';
 import type { OwnStreams } from './spawn.js';
 import type { Host, HostTerminal, OutputTerminal, ProcessHandle, SignalSource } from './types.js';
+import { hostWait } from './wait.js';
 
 /**
  * Each run's background, by the terminal facts it belongs to: the background its process handle's
@@ -210,6 +211,8 @@ export interface HandleFacts {
   /** The folder for temporary files, copied at entry as the home is. */
   readonly tmpdir: string;
   readonly uid: number | undefined;
+  /** Waits through the run's handle, or on a real timer when the handle has no `wait`. */
+  readonly wait: NonNullable<Host['wait']>;
 }
 
 /**
@@ -237,6 +240,7 @@ export function handleFacts(application: string, handle: ProcessHandle): HandleF
     timeZone: once(() => handle.timeZone),
     tmpdir: handle.tmpdir,
     uid: handle.uid,
+    wait: hostWait(handle),
   };
   return readSource === undefined ? facts : { ...facts, readSource };
 }

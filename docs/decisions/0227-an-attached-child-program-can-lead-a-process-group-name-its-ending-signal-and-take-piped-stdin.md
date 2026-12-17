@@ -5,7 +5,7 @@ description: Three additions to the spawn contract. processGroup true on an atta
 status: accepted
 binds: mixed
 created: 2026-12-13
-modified: 2026-12-15
+modified: 2026-12-17
 ---
 
 # ADR-0227 - An attached child program can lead a process group, name its ending signal, and take piped stdin
@@ -164,3 +164,4 @@ Accepted in 0.21.0.
 ## Changelog
 
 - 2026-12-13: Proposed with the contract for LM-678.
+- 2026-12-17: [ADR-0237](0237-a-wait-goes-through-the-process-handle-and-a-mock-ends-it-at-once.md), proposed, narrows **No timers.** to deadlines: a `SIGKILL` escalation and a bound on a child's run stay the caller's own timers, while a wait goes through `host.wait` and the process handle. Every other clause stands. It binds when that record is accepted.

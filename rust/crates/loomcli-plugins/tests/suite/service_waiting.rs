@@ -257,10 +257,12 @@ async fn each_start_window_read_has_five_seconds_from_its_own_start() {
     for platform in ["linux", "darwin"] {
         let box_ = sandbox();
         let observed = ObservedService::new(&box_, platform);
-        let scenario = observed.after_bootstrap(vec![
-            observed.running(4120, 3).after(Duration::from_millis(4500)),
-            Answer::hang(),
-        ]);
+        let scenario = observed
+            .after_bootstrap(vec![
+                observed.running(4120, 3).after(Duration::from_millis(4500)),
+                Answer::hang(),
+            ])
+            .real_waits();
         let started = Instant::now();
         let result = run(&box_, &["service", "install"], &scenario).await;
         assert_eq!(started.elapsed(), Duration::from_millis(12_500));
@@ -309,8 +311,9 @@ async fn cancellation_ends_either_the_start_window_or_its_second_read() {
         for elapsed in [100, 3100] {
             let box_ = sandbox();
             let observed = ObservedService::new(&box_, platform);
-            let mut scenario =
-                observed.after_bootstrap(vec![observed.running(4120, 3), Answer::hang()]);
+            let mut scenario = observed
+                .after_bootstrap(vec![observed.running(4120, 3), Answer::hang()])
+                .real_waits();
             let cancellation_at = Duration::from_millis(elapsed);
             scenario.cancel_after = Some(cancellation_at);
             let started = Instant::now();
@@ -363,7 +366,7 @@ async fn a_start_waits_for_an_unbounded_manager_call_before_the_window() {
         let result = run(
             &box_,
             &["service", "start"],
-            &observed.scenario.answers(answers),
+            &observed.scenario.answers(answers).real_waits(),
         )
         .await;
         assert_eq!(started.elapsed(), Duration::from_secs(9));
@@ -389,10 +392,14 @@ async fn status_check_reports_an_unknown_final_state_after_its_second_read_times
         let box_ = sandbox();
         let observed = ObservedService::new(&box_, platform);
         observed.write_unit();
-        let scenario = observed.scenario.clone().answers(turns(
-            &observed.status,
-            vec![observed.running(4120, 3), Answer::hang()],
-        ));
+        let scenario = observed
+            .scenario
+            .clone()
+            .answers(turns(
+                &observed.status,
+                vec![observed.running(4120, 3), Answer::hang()],
+            ))
+            .real_waits();
         let started = Instant::now();
         let result = run(&box_, &["service", "status", "--check"], &scenario).await;
         assert_eq!(started.elapsed(), Duration::from_secs(8));

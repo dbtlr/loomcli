@@ -1,0 +1,3 @@
+- Add `host.wait(milliseconds, options?)` and an optional `wait` on `ProcessHandle`, so a run pauses its own work through its process handle. The real handle waits on a real timer, and `options.signal` cancels the wait, which rejects with the signal's reason. A handle with no `wait` gives its run waits on a real timer, so a hand-built handle compiles unchanged.
+- Add `waits: 'instant' | 'real'` and `waited` to `mockProcess`. By default a mock ends each wait on the next turn and records its milliseconds in `waited`; `waits: 'real'` waits real time.
+- Change the service plugin's start window and launchd unload poll to wait through the host, so a test on `mockProcess` spends no real time in them and needs no fake timers. The five-second read limit stays on a real timer.

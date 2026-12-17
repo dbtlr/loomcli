@@ -47,10 +47,15 @@ async fn checking_a_running_process_waits_three_seconds_after_the_read_even_with
         let observed = ObservedService::new(&box_, platform);
         observed.write_unit();
         let answer = observed.running(4120, 3);
-        let scenario = observed.scenario.clone().probe(Probe::Rows).answers(turns(
-            &observed.status,
-            vec![answer.clone().after(Duration::from_millis(1250)), answer],
-        ));
+        let scenario = observed
+            .scenario
+            .clone()
+            .probe(Probe::Rows)
+            .answers(turns(
+                &observed.status,
+                vec![answer.clone().after(Duration::from_millis(1250)), answer],
+            ))
+            .real_waits();
         let started = tokio::time::Instant::now();
         let result = run(&box_, &["service", "status", "--check"], &scenario).await;
         assert_eq!(started.elapsed(), Duration::from_millis(4250));

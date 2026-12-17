@@ -184,21 +184,10 @@ impl Manager<'_> {
         }
     }
 
-    /// Waits `duration`, or until the run signal is cancelled, whose cancellation it then returns.
+    /// Waits `duration` through the run's host, so a mock process records the wait and may end it
+    /// at once, or until the run signal is cancelled, whose cancellation it then returns.
     pub(super) async fn pause(&self, duration: Duration) -> Result<(), Error> {
-        let mut sleep = pin!(tokio::time::sleep(duration));
-        let mut cancelled = pin!(self.signal.cancelled());
-        poll_fn(|context| {
-            if cancelled.as_mut().poll(context).is_ready()
-                || sleep.as_mut().poll(context).is_ready()
-            {
-                Poll::Ready(())
-            } else {
-                Poll::Pending
-            }
-        })
-        .await;
-        self.signal.throw_if_cancelled()
+        self.host.wait(duration, Some(self.signal)).await
     }
 }
 

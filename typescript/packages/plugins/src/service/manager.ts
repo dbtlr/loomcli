@@ -6,7 +6,6 @@
  * started is named at -v once it ends, and each call that changes a unit and exits with an accepted
  * code records `Program run.`, under ADR-0165.
  */
-import timers from 'node:timers/promises';
 
 import { FatalError } from '@loomcli/core';
 import type { ChildExit, Host, Log, OnShutdown } from '@loomcli/core';
@@ -32,8 +31,8 @@ interface Call {
 
 /**
  * Where the calls run: the application's name, their environment, the run signal, the run's
- * shutdown registration, and the run's spawn, with the action's `-v` lane, which names each call,
- * and its log, which records each change.
+ * shutdown registration, and the run's spawn and wait, with the action's `-v` lane, which names
+ * each call, and its log, which records each change.
  */
 interface Manager {
   readonly name: string;
@@ -41,6 +40,7 @@ interface Manager {
   readonly signal: AbortSignal;
   readonly onShutdown: OnShutdown;
   readonly spawn: Host['spawn'];
+  readonly wait?: Host['wait'];
   readonly log: Log;
 }
 
@@ -170,16 +170,12 @@ async function expectChange(
   return answer;
 }
 
-/** Waits `milliseconds`, or until the run signal aborts, whose reason it then throws. */
-async function pause(milliseconds: number, signal: AbortSignal): Promise<void> {
-  try {
-    await timers.setTimeout(milliseconds, undefined, { signal });
-  } catch (error) {
-    if (signal.aborted) {
-      throw signal.reason;
-    }
-    throw error;
-  }
+/**
+ * Waits `milliseconds` through the run's host, which ends the wait with the run signal's reason
+ * when the signal aborts. A host with no `wait` waits not at all.
+ */
+async function pause(manager: Manager, milliseconds: number): Promise<void> {
+  await manager.wait?.(milliseconds, { signal: manager.signal });
 }
 
 export type { Answer, Call, Manager, Read };

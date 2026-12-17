@@ -13,8 +13,8 @@ use loomcli_core::{
     ProcessHandle, ProcessSignal, ReleaseFacts, SignalEvent, SpawnOptions, SpawnRequest,
 };
 use loomcli_testing::{
-    KeyEntry, MockFields, MockProcess, MockTerminal, ProgramAnswer, ProgramCall, StreamName, Write,
-    mock_process,
+    KeyEntry, MockFields, MockProcess, MockTerminal, ProgramAnswer, ProgramCall, StreamName, Waits,
+    Write, mock_process,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -1570,4 +1570,40 @@ mod process_groups_ending_signals_and_streams {
             .await;
         assert_eq!(detached.transcript(), Vec::<Write>::new());
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_mock_records_each_wait_in_call_order() {
+    let process = mock_process(MockFields::new());
+    assert_eq!(process.waited(), Vec::<Duration>::new());
+    process.wait(Duration::from_secs(3)).await;
+    process.wait(Duration::from_millis(250)).await;
+    assert_eq!(
+        process.waited(),
+        vec![Duration::from_secs(3), Duration::from_millis(250)]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_instant_wait_completes_without_the_clock_moving() {
+    let process = mock_process(MockFields::new());
+    let started = tokio::time::Instant::now();
+    process.wait(Duration::from_secs(3600)).await;
+    assert_eq!(started.elapsed(), Duration::ZERO);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_real_wait_sleeps_its_full_length_and_still_records() {
+    let process = mock_process(MockFields::new().waits(Waits::Real));
+    let started = tokio::time::Instant::now();
+    process.wait(Duration::from_secs(3)).await;
+    assert_eq!(started.elapsed(), Duration::from_secs(3));
+    assert_eq!(process.waited(), vec![Duration::from_secs(3)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_wait_is_recorded_though_it_never_ends() {
+    let process = mock_process(MockFields::new().waits(Waits::Real));
+    drop(process.wait(Duration::from_secs(60)));
+    assert_eq!(process.waited(), vec![Duration::from_secs(60)]);
 }

@@ -401,6 +401,25 @@ export interface ProcessHandle {
       readonly env: Readonly<Record<string, string | undefined>>;
     },
   ): Child;
+  /**
+   * Pauses the run's work for `milliseconds`, then resolves with no value. Core passes each wait
+   * a run makes through `host.wait` here with the same arguments, a wait whose signal has already
+   * aborted included. `processHandle` waits on a real timer, and rejects with the signal's
+   * `reason` when `options.signal` aborts, which clears the timer. A handle that has none gives
+   * its runs waits on the real timer. A hand-built handle may omit it.
+   *
+   * @example
+   * ```ts
+   * import { processHandle } from '@loomcli/core';
+   *
+   * const handle = processHandle();
+   * await handle.wait?.(250, { signal: AbortSignal.timeout(5000) });
+   * ```
+   */
+  readonly wait?: (
+    milliseconds: number,
+    options?: { readonly signal?: AbortSignal },
+  ) => Promise<void>;
   /** The one member core writes: `run()` writes the run's code once it is final. */
   exitCode: ExitCode | undefined;
   /** Receives each variable an argv run's environment preparation copies out. */
@@ -415,7 +434,7 @@ export interface ProcessHandle {
  * @public
  */
 export type ProcessFields = Partial<
-  Omit<ProcessHandle, 'cwd' | 'exitCode' | 'publishEnv' | 'signals' | 'spawn'>
+  Omit<ProcessHandle, 'cwd' | 'exitCode' | 'publishEnv' | 'signals' | 'spawn' | 'wait'>
 > & {
   readonly cwd?: string | (() => string);
 };
@@ -522,4 +541,24 @@ export interface Host {
    * with its `env` unless the options name others. It returns the child at once.
    */
   spawn: (command: string, args: readonly string[], options?: SpawnOptions) => Child;
+  /**
+   * Pauses the run's own work for `milliseconds`, then resolves with no value, through the run's
+   * process handle, or on a real timer when the handle has none. Core sets it on every run's host,
+   * an invocation by name's and an action's `invoke`'s included, and a host a test states whole may
+   * leave it out, so code calls `host.wait?.(ms, { signal })`. It rejects with the signal's
+   * `reason` when `options.signal` aborts before the time has passed, and when it has already
+   * aborted; the handle receives the wait either way, so a mock records it. Without a signal the
+   * wait runs its full length. A deadline that races other work is not a wait.
+   *
+   * @example
+   * ```ts
+   * import { Command } from '@loomcli/core';
+   *
+   * export const settle = new Command('settle').action(async ({ host, out, signal }) => {
+   *   await host.wait?.(2000, { signal });
+   *   await out.success('The cache has settled.');
+   * });
+   * ```
+   */
+  wait?: (milliseconds: number, options?: { readonly signal?: AbortSignal }) => Promise<void>;
 }

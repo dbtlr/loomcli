@@ -24,7 +24,7 @@ use loomcli_plugins::format::format;
 use loomcli_plugins::logging::{FileDestination, LogTarget, LoggingDestination, logging};
 use loomcli_plugins::service::{ServiceDetail, service};
 use loomcli_testing::{
-    MockFields, MockProcess, MockTerminal, ProgramAnswer, StreamName, mock_process,
+    MockFields, MockProcess, MockTerminal, ProgramAnswer, StreamName, Waits, mock_process,
 };
 use serde_json::json;
 
@@ -352,6 +352,8 @@ pub struct Scenario {
     /// shortly after it starts.
     pub deaf: Option<(String, bool)>,
     pub cancel_after: Option<Duration>,
+    /// Whether the mock sleeps each wait for its length, for a case that measures time.
+    pub real_waits: bool,
 }
 
 impl Default for Scenario {
@@ -383,11 +385,20 @@ impl Default for Scenario {
             narrow_terminal: false,
             deaf: None,
             cancel_after: None,
+            real_waits: false,
         }
     }
 }
 
 impl Scenario {
+    /// Makes the mock sleep each wait for its length, so a paused clock measures it.
+    pub fn real_waits(self) -> Self {
+        Self {
+            real_waits: true,
+            ..self
+        }
+    }
+
     #[cfg(feature = "logging")]
     pub fn log_files(mut self, paths: impl IntoIterator<Item = impl Into<PathBuf>>) -> Self {
         self.logging = Some(Logging::Files(paths.into_iter().map(Into::into).collect()));
@@ -833,6 +844,11 @@ fn fields_of(
         .uid(Some(UID))
         .program(scenario.program.clone())
         .release(ReleaseFacts::new(scenario.build))
+        .waits(if scenario.real_waits {
+            Waits::Real
+        } else {
+            Waits::Instant
+        })
         .home(home);
     for (name, value) in &env {
         fields = fields.env(name, value);
@@ -868,6 +884,15 @@ fn fields_of(
 
 /// Runs `notes ...argv` in the sandbox against the fake managers the scenario describes.
 pub async fn run(sandbox: &Sandbox, argv: &[&str], scenario: &Scenario) -> Ran {
+    run_waited(sandbox, argv, scenario).await.0
+}
+
+/// As `run`, with each wait the run asked of the process handle, in call order.
+pub async fn run_waited(
+    sandbox: &Sandbox,
+    argv: &[&str],
+    scenario: &Scenario,
+) -> (Ran, Vec<Duration>) {
     sandbox.calls.lock().unwrap().counts.clear();
     let cell: ProcessCell = Arc::default();
     let fields = fields_of(sandbox, argv, scenario, &cell);
@@ -899,11 +924,12 @@ pub async fn run(sandbox: &Sandbox, argv: &[&str], scenario: &Scenario) -> Ran {
     } else {
         run.await
     };
-    Ran {
+    let ran = Ran {
         status: code.get(),
         stdout: process.stdout_text(),
         stderr: process.stderr_text(),
-    }
+    };
+    (ran, process.waited())
 }
 
 /// What `argv` words would print through the result view `view`, selected without the formatter:

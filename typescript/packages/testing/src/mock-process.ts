@@ -7,6 +7,12 @@ import { isAbsolute } from 'node:path';
 import { PassThrough, Readable, Writable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import { setImmediate } from 'node:timers';
+/*
+ * A real wait reads its timer through the module object at each call, so a test's fake timers,
+ * which replace the module's functions, reach it under Bun as under Node. An instant wait keeps
+ * the turn it captured at load, so it ends on the next real turn under any fake timers.
+ */
+import timers from 'node:timers/promises';
 
 import type {
   Background,
@@ -129,6 +135,13 @@ type Program = (call: ProgramCall) => ProgramAnswer | Promise<ProgramAnswer>;
 interface MockFacts extends Omit<ProcessFields, 'stdin' | 'stdout' | 'stderr' | 'terminal'> {
   /** Each child program by its command; none when omitted. */
   readonly programs?: Readonly<Record<string, Program>>;
+  /**
+   * How each wait a run makes ends: `'instant'` on the event loop's next turn, whatever its
+   * length, or `'real'` after its time on a real timer, as the real handle's wait does. A wait
+   * whose signal aborts first rejects with the signal's reason either way. `'instant'` when
+   * omitted.
+   */
+  readonly waits?: 'instant' | 'real';
 }
 
 /**
@@ -216,6 +229,17 @@ interface MockProcess extends ProcessHandle {
   readonly endedBy: ProcessSignal | undefined;
   /** Changes the width and height the next terminal read returns. */
   resize(columns: number, rows: number): void;
+  /**
+   * The milliseconds of each wait the runs on this mock made, in the order they asked, whatever
+   * then ended it: a wait whose signal had already aborted is recorded too.
+   */
+  readonly waited: readonly number[];
+  /**
+   * Records the wait's milliseconds in `waited`, then ends it as the mock's `waits` say: on the
+   * event loop's next turn by default, or after its time under `'real'`. It rejects with the
+   * signal's `reason` when `options.signal` has aborted, or aborts before the wait ends.
+   */
+  wait(milliseconds: number, options?: { readonly signal?: AbortSignal }): Promise<void>;
 }
 
 /** The signals whose default effect ends a process. */
@@ -930,6 +954,49 @@ function mockStreams(
   };
 }
 
+/** The event loop's next real turn, captured before a test can fake the module's timers. */
+const nextTurn = timers.setImmediate;
+
+/**
+ * Ends a wait as the mock's `waits` say, and rejects with the signal's reason, not the timer's
+ * `AbortError`, when the signal has aborted or aborts first. `'real'` is the real handle's wait:
+ * a real timer the abort clears. `'instant'` ends on the event loop's next real turn, whatever the
+ * length, even under a test's fake timers.
+ */
+function endsAt(waits: 'instant' | 'real' | undefined) {
+  return async (milliseconds: number, signal: AbortSignal | undefined): Promise<void> => {
+    const options = signal === undefined ? undefined : { signal };
+    try {
+      await (waits === 'real'
+        ? timers.setTimeout(milliseconds, undefined, options)
+        : nextTurn(undefined, options));
+    } catch (error) {
+      if (signal?.aborted === true) {
+        // The reason is whatever the aborter passed, so it is rethrown as it is.
+        // eslint-disable-next-line @typescript-eslint/only-throw-error
+        throw signal.reason;
+      }
+      throw error;
+    }
+  };
+}
+
+/** The mock's `wait`, which records each wait's milliseconds in `waited` before it ends it. */
+function mockWaits(waits: 'instant' | 'real' | undefined): {
+  readonly wait: MockProcess['wait'];
+  readonly waited: number[];
+} {
+  const waited: number[] = [];
+  const ending = endsAt(waits);
+  return {
+    wait(milliseconds, options) {
+      waited.push(milliseconds);
+      return ending(milliseconds, options?.signal);
+    },
+    waited,
+  };
+}
+
 /** `glibc` on Linux, and no C library elsewhere. */
 function defaultLibc(platform: string): 'glibc' | undefined {
   return platform === 'linux' ? 'glibc' : undefined;
@@ -1021,6 +1088,7 @@ function mockProcess(fields: MockFields = {}): MockProcess {
     tmpdir: fields.tmpdir ?? absoluteOf(env, 'TMPDIR') ?? defaultTmpdir,
     transcript,
     uid,
+    ...mockWaits(fields.waits),
     ...(fields.readSource === undefined ? {} : { readSource: fields.readSource }),
     ...(fields.locale === undefined ? {} : { locale: fields.locale }),
   };

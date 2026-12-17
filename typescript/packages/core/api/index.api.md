@@ -914,6 +914,9 @@ export interface Host {
     readonly timeZone: string;
     tmpdir: string;
     uid: number | undefined;
+    wait?: (milliseconds: number, options?: {
+        readonly signal?: AbortSignal;
+    }) => Promise<void>;
 }
 
 // @public
@@ -1541,7 +1544,7 @@ export type PluginOptionValues<Options extends PluginOptions> = {
 };
 
 // @public
-export type ProcessFields = Partial<Omit<ProcessHandle, 'cwd' | 'exitCode' | 'publishEnv' | 'signals' | 'spawn'>> & {
+export type ProcessFields = Partial<Omit<ProcessHandle, 'cwd' | 'exitCode' | 'publishEnv' | 'signals' | 'spawn' | 'wait'>> & {
     readonly cwd?: string | (() => string);
 };
 
@@ -1574,6 +1577,9 @@ export interface ProcessHandle {
     readonly timeZone: string;
     readonly tmpdir: string;
     readonly uid: number | undefined;
+    readonly wait?: (milliseconds: number, options?: {
+        readonly signal?: AbortSignal;
+    }) => Promise<void>;
 }
 
 // @public
