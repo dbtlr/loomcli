@@ -683,6 +683,11 @@ An opener reads settings from global options through `context.globals::<G>()` ra
 - `assert_assembles(&app)` builds a fresh graph, as `Application::check` does, and panics with each fault's diagnostic. Keep one such test in every application; `loom init` writes it.
 - `assert_described(&app)` panics naming each Command, option, argument, and stdin with no description, which help, agents, MCP tools, and the manifest all read.
 - `mock_process(MockFields::new().argv([...]))` is a process handle with argv, env, cwd, stdin, and terminal facts you state. `run(RunOptions::new().process(handle))` runs on it, and `stdout_text()`, `stderr_text()`, and the returned exit code are what to assert.
+- The mock ends each wait a run makes through `Host::wait`, such as the service plugin's three-second
+  start window, once it has yielded one turn to the Tokio scheduler, and records its length, so `MockProcess::waited()`
+  reads `[3s]` after an install. To make the mock wait for real, set `MockFields::waits(Waits::Real)`.
+  Deadlines, such as a bounded read's limit, stay on Tokio's timer
+  ([ADR-0237](../../../docs/decisions/0237-a-wait-goes-through-the-process-handle-and-a-mock-ends-it-at-once.md)).
 - The mock sets its configuration ceiling to its working directory. To let the project walk reach
   a parent inside the test's workspace, set `MockFields::ceiling(path)`. A relative path resolves
   against the working directory.

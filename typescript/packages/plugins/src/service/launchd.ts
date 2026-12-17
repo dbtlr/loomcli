@@ -87,7 +87,7 @@ async function unload(service: Service, label: string): Promise<void> {
   const call = launchctl(service, label, 'bootout', target(service, label));
   await expectChange(service.manager, call, unloaded);
   while (await isLoaded(service, label)) {
-    await pause(pollInterval, service.manager.signal);
+    await pause(service.manager, pollInterval);
   }
 }
 

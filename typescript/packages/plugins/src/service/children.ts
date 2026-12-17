@@ -125,7 +125,7 @@ function prepare(run: ChildRun): Prepared {
   const home = unitHome(run);
   const uid = userId(name, host);
   const env = managerEnv(host, uid);
-  const manager = { env, log, name, onShutdown, signal, spawn: host.spawn };
+  const manager = { env, log, name, onShutdown, signal, spawn: host.spawn, wait: host.wait };
   const unit = backend.unitPath(label, home, host.env);
   const service = { label, manager, name, uid, unit };
   return { backend, home, record: recordDirectory(run), run, service };

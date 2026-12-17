@@ -19,13 +19,14 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, OnceLock};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use tokio_util::sync::CancellationToken;
 
-use crate::failures::ExitCode;
+use crate::failures::{Error, ExitCode};
 use crate::marks::Background;
 use crate::shipping::{DirectoryFacts, ReleaseFacts};
+use crate::signals::RunSignal;
 use crate::support::BoxFuture;
 
 /// Resolves an IANA time zone name or alias to the database's spelling. The lookup ignores ASCII
@@ -808,6 +809,12 @@ pub trait ProcessHandle: Send + Sync + 'static {
     fn now(&self) -> SystemTime {
         SystemTime::now()
     }
+    /// Waits `duration`, as a future that ends when the time has passed. The real process's handle
+    /// sleeps on Tokio's timer, and dropping the future cancels the wait. A test's handle records
+    /// the wait and may end it at once.
+    fn wait(&self, duration: Duration) -> BoxFuture<'static, ()> {
+        Box::pin(tokio::time::sleep(duration))
+    }
     /// How this copy was built.
     fn release(&self) -> ReleaseFacts;
     /// How this copy was built, as a run of `application` captures it: `release()`, with the
@@ -1237,6 +1244,30 @@ impl Host {
     #[must_use]
     pub fn now(&self) -> SystemTime {
         self.handle.now()
+    }
+
+    /// Waits `duration` through the run's process handle, so a mock handle records the wait and may
+    /// end it at once. The handle's wait starts first, so a mock records it even when the signal is
+    /// already cancelled. With a `signal`, a cancellation ends the wait early and returns the
+    /// cancellation echo, as [`RunSignal::throw_if_cancelled`] does, and a signal cancelled before
+    /// the call returns it too. With `None`, the wait runs its full length.
+    ///
+    /// # Errors
+    ///
+    /// The cancellation echo when `signal` is cancelled before or during the wait.
+    pub async fn wait(&self, duration: Duration, signal: Option<&RunSignal>) -> Result<(), Error> {
+        let waiting = self.handle.wait(duration);
+        let Some(signal) = signal else {
+            waiting.await;
+            return Ok(());
+        };
+        if !signal.is_cancelled() {
+            tokio::select! {
+                () = waiting => {}
+                () = signal.cancelled() => {}
+            }
+        }
+        signal.throw_if_cancelled()
     }
 
     /// The run's effective IANA time zone. Inherited hosts share the handle's first read.

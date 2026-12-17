@@ -116,6 +116,9 @@ impl ProcessHandle for Deaf {
     fn time_zone(&self) -> String {
         self.inner.time_zone()
     }
+    fn wait(&self, duration: std::time::Duration) -> loomcli_core::BoxFuture<'static, ()> {
+        self.inner.wait(duration)
+    }
     fn release(&self) -> ReleaseFacts {
         self.inner.release()
     }

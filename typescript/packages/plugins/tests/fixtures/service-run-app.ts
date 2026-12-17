@@ -39,6 +39,10 @@ interface Scenario {
   abortMarker?: string | undefined;
   terminal?: ProcessTerminal | undefined;
   programs?: MockFields['programs'];
+  /** How the mock ends each wait: at once when omitted. */
+  waits?: MockFields['waits'];
+  /** Receives the milliseconds of each wait the run made, once it ends. */
+  waited?: number[] | undefined;
   /** Installs a German phrasebook for the status view's labels and the linger note. */
   german?: boolean | undefined;
 }
@@ -212,6 +216,7 @@ async function run(args: string[], scenario: Scenario, signal: AbortSignal) {
       release: scenario.release,
       uid: scenario.uid,
       ...(scenario.programs === undefined ? {} : { programs: scenario.programs }),
+      ...(scenario.waits === undefined ? {} : { waits: scenario.waits }),
       ...(scenario.terminal === undefined
         ? {}
         : {
@@ -225,7 +230,7 @@ async function run(args: string[], scenario: Scenario, signal: AbortSignal) {
             },
           }),
     },
-    { signal },
+    { afterRun: (mock) => scenario.waited?.push(...mock.waited), signal },
   );
 }
 

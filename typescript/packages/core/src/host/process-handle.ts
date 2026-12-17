@@ -37,6 +37,7 @@ import type {
   SignalListener,
   SignalSource,
 } from './types.js';
+import { realWait } from './wait.js';
 
 /** Process stream declarations assume a terminal, but pipes omit isTTY at runtime. */
 function isTerminal(stream: { isTTY?: boolean }): boolean {
@@ -932,6 +933,7 @@ function processHandle(fields: ProcessFields = {}): ProcessHandle {
     get uid() {
       return uid === undefined ? process.getuid?.() : uid.value;
     },
+    wait: realWait,
     ...(env === undefined && cwd === undefined ? { publishEnv: publishToProcess } : {}),
   };
   if (release === undefined) {

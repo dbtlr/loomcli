@@ -500,11 +500,22 @@ enum MockCwd {
     Read(Arc<dyn Fn() -> io::Result<PathBuf> + Send + Sync>),
 }
 
+/// How a mock process ends the waits its run asks of the handle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Waits {
+    /// Each wait yields once to the Tokio scheduler and ends, so a test spends no time in it.
+    #[default]
+    Instant,
+    /// Each wait sleeps on Tokio's timer for its full length, as the real handle's does.
+    Real,
+}
+
 /// The facts a mock process reports. Every fact has a fixed default, so a test reads nothing from
 /// the machine: argv empty, env empty, cwd `/loom-test`, home `/loom-test/home` and tmpdir
 /// `/loom-test/tmp` unless an absolute `HOME` or `TMPDIR` in env names others, platform `linux`,
 /// arch `x64`, runtime `x86_64-unknown-linux-gnu`, libc glibc on Linux, uid 1000, time zone `UTC`,
-/// the clock at the Unix epoch, program `/loom-test/runtime /loom-test/app.js`, a `source` build, no source reader, empty piped
+/// the clock at the Unix epoch, waits that end at once, program `/loom-test/runtime /loom-test/app.js`, a `source` build, no source reader, empty piped
 /// stdin, no terminal, and no programs. A supplied field replaces its default whole.
 #[derive(Clone, Default)]
 #[must_use]
@@ -522,6 +533,7 @@ pub struct MockFields {
     pub(crate) uid: Option<Option<u32>>,
     pub(crate) time_zone: Option<String>,
     pub(crate) now: Option<SystemTime>,
+    waits: Waits,
     pub(crate) locale: Option<String>,
     pub(crate) program: Option<Vec<String>>,
     pub(crate) read_source: Option<loomcli_core::ReadSource>,
@@ -651,6 +663,12 @@ impl MockFields {
         }
     }
 
+    /// Sets how the mock ends a wait: [`Waits::Instant`], the default, ends it at once, and
+    /// [`Waits::Real`] sleeps its full length on Tokio's timer. Either way the mock records the wait.
+    pub fn waits(self, waits: Waits) -> Self {
+        Self { waits, ..self }
+    }
+
     /// Supplies a locale that takes precedence over the process environment.
     pub fn locale(mut self, locale: impl Into<String>) -> Self {
         self.locale = Some(locale.into());
@@ -752,6 +770,8 @@ pub struct MockProcess {
     uid: Option<u32>,
     time_zone: String,
     now: SystemTime,
+    waits: Waits,
+    waited: Mutex<Vec<Duration>>,
     locale: Option<String>,
     program: Vec<String>,
     read_source: Option<loomcli_core::ReadSource>,
@@ -870,6 +890,8 @@ pub fn mock_process(fields: MockFields) -> Arc<MockProcess> {
         uid: fields.uid.unwrap_or(Some(DEFAULT_UID)),
         time_zone: fields.time_zone.unwrap_or_else(|| "UTC".to_owned()),
         now: fields.now.unwrap_or(SystemTime::UNIX_EPOCH),
+        waits: fields.waits,
+        waited: Mutex::new(Vec::new()),
         locale: fields.locale,
         program: fields
             .program
@@ -936,6 +958,13 @@ impl MockProcess {
     /// Delivers a signal to the runs that hold the mock, as the terminal would.
     pub fn raise(&self, signal: ProcessSignal) {
         self.signals.raise(signal);
+    }
+
+    /// The duration of each wait the run asked of the handle, in call order, recorded when the
+    /// handle's `wait` is called, whatever the signal does after.
+    #[must_use]
+    pub fn waited(&self) -> Vec<Duration> {
+        locked(&self.waited).clone()
     }
 
     /// How many listeners the mock's signal source holds for `event` now, which shows whether core
@@ -1033,6 +1062,13 @@ impl ProcessHandle for MockProcess {
 
     fn now(&self) -> SystemTime {
         self.now
+    }
+    fn wait(&self, duration: Duration) -> BoxFuture<'static, ()> {
+        locked(&self.waited).push(duration);
+        match self.waits {
+            Waits::Instant => Box::pin(tokio::task::yield_now()),
+            Waits::Real => Box::pin(tokio::time::sleep(duration)),
+        }
     }
     fn release(&self) -> ReleaseFacts {
         self.release.clone()

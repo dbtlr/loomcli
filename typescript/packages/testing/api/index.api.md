@@ -110,6 +110,7 @@ export type MiddlewareValues<Options extends PluginOptions> = Pick<MiddlewareCon
 // @public
 export interface MockFacts extends Omit<ProcessFields, 'stdin' | 'stdout' | 'stderr' | 'terminal'> {
     readonly programs?: Readonly<Record<string, Program>>;
+    readonly waits?: 'instant' | 'real';
 }
 
 // @public
@@ -134,6 +135,10 @@ export interface MockProcess extends ProcessHandle {
     readonly stdin: MockStdin;
     readonly stdout: RecordingStream;
     readonly transcript: readonly Write[];
+    wait(milliseconds: number, options?: {
+        readonly signal?: AbortSignal;
+    }): Promise<void>;
+    readonly waited: readonly number[];
 }
 
 // @public

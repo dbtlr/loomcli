@@ -18,7 +18,7 @@ function changed(before: number | undefined, after: number | undefined): boolean
 
 /** Waits after a running reading or a launchd agent awaiting its first process after bootstrap. */
 async function compare(unit: ManagedUnit, installed: boolean, first: Reading) {
-  await pause(startWindow, unit.service.manager.signal);
+  await pause(unit.service.manager, startWindow);
   const last = await readUnit(unit, installed);
   const replaced =
     last.running &&

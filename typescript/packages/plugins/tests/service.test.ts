@@ -189,6 +189,10 @@ interface Scenario {
   readonly stopTimeout?: number;
   readonly logging?: 'files' | 'console';
   readonly logFiles?: readonly string[];
+  /** Makes the mock end each wait after its time, which the fake clock then advances. */
+  readonly waits?: 'real';
+  /** Receives the milliseconds of each wait the run made. */
+  readonly waited?: number[];
   readonly platform?: string;
   readonly program?: readonly string[];
   readonly release?: ReleaseFacts;
@@ -276,7 +280,12 @@ async function run(box: Box, argv: string[], scenario: Scenario = {}) {
     scenario.signal === undefined
       ? controller.signal
       : AbortSignal.any([controller.signal, scenario.signal]);
-  const ownsClock = !vi.isFakeTimers();
+  // Only a call that delays or hangs needs the clock, to reach the read limit; the plugin's own
+  // Waits end at once on the mock.
+  const ownsClock =
+    !vi.isFakeTimers() &&
+    (scenario.waits === 'real' ||
+      given.some((answer) => answer.hang === true || answer.delay !== undefined));
   if (ownsClock) {
     vi.useFakeTimers({ fakeNodeBuiltins: true, toFake: ['setTimeout', 'clearTimeout'] });
     // Keep advancing even when the first run schedules its timer after an asynchronous load.
@@ -287,6 +296,8 @@ async function run(box: Box, argv: string[], scenario: Scenario = {}) {
       ['service', ...argv],
       {
         ...facts,
+        ...(scenario.waits === undefined ? {} : { waits: scenario.waits }),
+        ...(scenario.waited === undefined ? {} : { waited: scenario.waited }),
         programs: servicePrograms({
           bin: box.bin,
           calls: box.calls,
@@ -1751,6 +1762,32 @@ function observedService(box: Box, platform: string) {
 }
 
 describe('service stability', () => {
+  it.each([
+    ['linux', 'install'],
+    ['linux', 'start'],
+    ['linux', 'restart'],
+    ['darwin', 'install'],
+    ['darwin', 'start'],
+    ['darwin', 'restart'],
+  ])(
+    'a %s %s of a running unit records one 3000 ms start window on the mock and needs no fake clock',
+    async (platform, verb) => {
+      const box = sandbox();
+      const { running, status } = observedService(box, platform);
+      const first = await run(box, ['install'], { answers: bootstrapping(), platform });
+      expect(first.status).toBe(0);
+      clearCalls(box);
+      const waited: number[] = [];
+      // A darwin install reads the agent as not loaded before it bootstraps, so it unloads nothing.
+      const reads = platform === 'darwin' && verb === 'install' ? [{ exit: 113 }] : [];
+      const answers = { [status]: [...reads, running(4120, 3)] };
+      const result = await run(box, [verb], { answers, platform, waited });
+      expect(result.status).toBe(0);
+      expect(waited.filter((milliseconds) => milliseconds === 3000)).toEqual([3000]);
+      expect(vi.isFakeTimers()).toBe(false);
+    },
+  );
+
   it.each(['linux', 'darwin'])(
     'an accepted install on %s fails when the manager is already waiting to restart the service',
     async (platform) => {
@@ -1828,6 +1865,7 @@ describe('service stability', () => {
           answers: { [status]: [{ ...running(4120, 3), delay: 1250 }, running(4120, 3)] },
           platform,
           probe: 'rows',
+          waits: 'real',
         });
         await waitForStateRead(box, status);
         await vi.advanceTimersByTimeAsync(4249);
@@ -2047,7 +2085,7 @@ describe('service stability', () => {
       const command = linux ? 'systemctl --user' : 'launchctl';
       vi.useFakeTimers({ fakeNodeBuiltins: true, toFake: ['setTimeout', 'clearTimeout'] });
       try {
-        const pending = run(box, ['install'], { answers, platform });
+        const pending = run(box, ['install'], { answers, platform, waits: 'real' });
         const preStartReads = linux ? [] : [status];
         await waitForStateRead(box, status, preStartReads.length);
         await vi.advanceTimersByTimeAsync(7499);
@@ -2089,7 +2127,12 @@ describe('service stability', () => {
       const controller = new AbortController();
       vi.useFakeTimers({ fakeNodeBuiltins: true, toFake: ['setTimeout', 'clearTimeout'] });
       try {
-        const pending = run(box, ['install'], { answers, platform, signal: controller.signal });
+        const pending = run(box, ['install'], {
+          answers,
+          platform,
+          signal: controller.signal,
+          waits: 'real',
+        });
         await waitForStateRead(box, status, linux ? 0 : 1);
         await vi.advanceTimersByTimeAsync(inSecondRead ? 3100 : 100);
         expect(calls(box).filter((call) => call === status)).toHaveLength(
