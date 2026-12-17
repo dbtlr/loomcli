@@ -156,6 +156,10 @@
       "types": "./dist/src/service/plugin.d.ts",
       "import": "./dist/src/service/plugin.js"
     },
+    "./service/views": {
+      "types": "./dist/src/service/views.d.ts",
+      "import": "./dist/src/service/views.js"
+    },
     "./skills": {
       "types": "./dist/src/skills/plugin.d.ts",
       "import": "./dist/src/skills/plugin.js"

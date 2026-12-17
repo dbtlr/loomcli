@@ -10,6 +10,15 @@ import type { Log } from '@loomcli/core';
 import type { Plugin as Plugin_2 } from '@loomcli/core';
 
 // @public @sealed
+export interface InstalledContext {
+    readonly host: Host;
+    readonly invoke: ActionContext<unknown>['invoke'];
+    readonly log: Log;
+    readonly result: ServiceInstall;
+    readonly signal: AbortSignal;
+}
+
+// @public @sealed
 export interface ProbeContext {
     readonly host: Host;
     readonly invoke: ActionContext<unknown>['invoke'];
@@ -27,9 +36,55 @@ export interface ServiceDetail {
     readonly value: string;
 }
 
+// @public @sealed
+export interface ServiceInstall {
+    readonly activation: 'started' | 'at-login';
+    readonly label: string;
+    readonly logs?: ServiceLogs;
+    readonly manager: 'systemd' | 'launchd';
+    readonly notes: readonly string[];
+    readonly output?: {
+        readonly path: string;
+        readonly exists: boolean;
+    };
+    readonly pid?: number;
+    readonly running: boolean;
+    readonly session?: ServiceSession;
+    readonly statusCommand: string;
+    readonly unit: string;
+    readonly written: boolean;
+}
+
+// @public
+export type ServiceInstallExtras = {
+    readonly [Key in keyof ServiceInstall]?: never;
+} & Readonly<Record<string, unknown>>;
+
+// @public
+export type ServiceInstallResult = ServiceInstall & Readonly<Record<string, unknown>>;
+
+// @public
+export type ServiceLogs = {
+    readonly kind: 'files';
+    readonly files: readonly {
+        readonly path: string;
+        readonly exists: boolean;
+    }[];
+} | {
+    readonly kind: 'manager';
+    readonly capture: 'journald' | 'none';
+};
+
+// @public @sealed
+export interface ServiceSession {
+    readonly lingering?: boolean;
+    readonly loggedIn: boolean;
+}
+
 // @public
 export interface ServiceSettings {
     readonly environment?: (host: Host) => Readonly<Record<string, string>>;
+    readonly installed?: (context: InstalledContext) => Promise<ServiceInstallExtras> | ServiceInstallExtras;
     readonly label: string;
     readonly output?: string;
     readonly probe?: (context: ProbeContext) => Promise<readonly ServiceDetail[]> | readonly ServiceDetail[];
@@ -46,6 +101,7 @@ export interface ServiceState {
     readonly pid?: number;
     readonly restarts?: number;
     readonly running: boolean;
+    readonly session?: ServiceSession;
     readonly state: string;
     readonly unit: string;
 }
@@ -53,16 +109,7 @@ export interface ServiceState {
 // @public @sealed
 export interface ServiceStatus extends ServiceState {
     readonly details: readonly ServiceDetail[];
-    readonly logs?: {
-        readonly kind: 'files';
-        readonly files: readonly {
-            readonly path: string;
-            readonly exists: boolean;
-        }[];
-    } | {
-        readonly kind: 'manager';
-        readonly capture: 'journald' | 'none';
-    };
+    readonly logs?: ServiceLogs;
     readonly output?: {
         readonly path: string;
         readonly exists: boolean;

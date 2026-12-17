@@ -95,7 +95,7 @@ test("a bare view in a result's views renders its own function beside an overrid
   );
 });
 
-test("an override of a declared row view reaches a rows result that names it", async () => {
+test('an override of a declared row view reaches a rows result that names it', async () => {
   await expect(views('result-rows-override', ['show'])).resolves.toEqual(
     rendered('app: one\napp: two\nresolved:0\n'),
   );

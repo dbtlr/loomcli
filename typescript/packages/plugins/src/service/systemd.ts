@@ -1,10 +1,8 @@
 import { basename, isAbsolute, join } from 'node:path';
 
-import type { Phrase } from '@loomcli/core';
-
 import { observe } from '../installation/disk.js';
 import { decimal, processId, signalExitCode } from './backend.js';
-import type { Backend, Service, StartMethod, StateCall } from './backend.js';
+import type { Backend, Service, SessionReading, StartMethod, StateCall } from './backend.js';
 import { expectChange, readCall, succeeded } from './manager.js';
 import type { Call } from './manager.js';
 import { servicePhrase } from './phrases.js';
@@ -113,17 +111,44 @@ function readShown(stdout: string, installed: boolean): ReturnType<Backend['read
   };
 }
 
-/** The note `Linger=no` adds, or none for any other answer. */
-async function lingerNotes(service: Service): Promise<readonly Phrase[]> {
+/** The `State` values of a user logind counts as logged in. */
+const loggedInStates = new Set(['active', 'online']);
+
+/** `Linger` as a flag, or `undefined` for any other value. */
+function lingeringOf(value: string | undefined): boolean | undefined {
+  if (value === 'yes') {
+    return true;
+  }
+  return value === 'no' ? false : undefined;
+}
+
+/**
+ * The session `loginctl show-user` reports, and the note `Linger=no` adds. A read that fails in
+ * any way gives no session and no note, and so does one with no `State` line, except for the note.
+ */
+async function readSession(service: Service): Promise<SessionReading> {
   const answer = await readCall(service.manager, {
-    args: ['show-user', String(service.uid), '--property=Linger'],
+    args: ['show-user', String(service.uid), '--property=State,Linger'],
     program: 'loginctl',
     report: '',
   });
-  const lingering = answer.kind === 'exited' && answer.code === succeeded;
-  return lingering && shownProperties(answer.stdout).get('Linger') === 'no'
-    ? [servicePhrase('lingerNote', service.label)]
-    : [];
+  if (answer.kind !== 'exited' || answer.code !== succeeded) {
+    return { notes: [] };
+  }
+  const properties = shownProperties(answer.stdout);
+  const state = properties.get('State');
+  const lingering = lingeringOf(properties.get('Linger'));
+  const notes = lingering === false ? [servicePhrase('lingerNote', service.label)] : [];
+  if (state === undefined) {
+    return { notes };
+  }
+  return {
+    notes,
+    session: {
+      loggedIn: loggedInStates.has(state),
+      ...(lingering === undefined ? {} : { lingering }),
+    },
+  };
 }
 
 function stateCall(service: Service): StateCall {
@@ -148,9 +173,10 @@ const systemd: Backend = {
       await reload(service);
     }
     await unitCall(service, 'enable');
-    return startUnit(service, 'restart');
+    return { kind: 'started', method: await startUnit(service, 'restart') };
   },
   name: 'systemd',
+  readSession,
   readState: readShown,
   render: systemdUnit,
   restart: (service) => startUnit(service, 'restart'),
@@ -161,7 +187,6 @@ const systemd: Backend = {
       await expectChange(service.manager, systemctl(name, 'disable', name));
     }
   },
-  sessionNotes: lingerNotes,
   start: (service) => startUnit(service, 'start'),
   stateCall,
   stop: (service) => unitCall(service, 'stop'),

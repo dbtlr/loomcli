@@ -11,11 +11,19 @@ import {
   uninstallChild,
 } from './children.js';
 import type { ChildRun } from './children.js';
+import { installOf, mergeInstall } from './install.js';
 import { judgeRun } from './route.js';
 import { identity, judgeSettings } from './settings.js';
 import { checkFailure, readForStatus } from './stability.js';
 import { logsOf, outputOf, stateOf, statusOf, statusText } from './status.js';
-import type { ServiceDetail, ServiceSettings, ServiceState, ServiceStatus } from './types.js';
+import type {
+  ServiceDetail,
+  ServiceInstallResult,
+  ServiceSettings,
+  ServiceState,
+  ServiceStatus,
+} from './types.js';
+import { serviceInstall } from './views.js';
 
 /** What every child reads from its action context. */
 type ChildContext = Pick<
@@ -61,6 +69,29 @@ async function detailsOf(
 }
 
 /**
+ * `install`: the checks, the unit written, recorded, and activated, then one result: Loom's members
+ * read once the unit is in place, with the author's members merged after them.
+ */
+function installCommand(settings: ServiceSettings) {
+  return new Command('install', { description: 'Install the service and start it.' })
+    .result<ServiceInstallResult>({
+      views: {
+        text: serviceInstall,
+      },
+    })
+    .views({ json: json<ServiceInstallResult>() })
+    .action(async (context) => {
+      const installed = await installChild(childRun(settings.label, context), settings);
+      const output = outputOf(outputPath(installed.prepared.home, settings.output));
+      const logs = logsOf(context.graph, context.host, output !== undefined);
+      const result = installOf(installed, { logs, output }, `${context.graph.name} service status`);
+      const { host, invoke, log, signal } = context;
+      const extras = await settings.installed?.({ host, invoke, log, result, signal });
+      await context.out.results(mergeInstall(result, extras));
+    });
+}
+
+/**
  * `status`: the checks, then the manager's state, the probe's rows for an installed unit, and one
  * result. With `--check`, the report precedes any failure of the stability check.
  */
@@ -83,17 +114,13 @@ function statusCommand(settings: ServiceSettings) {
       const output = outputOf(outputPath(home, settings.output));
       const logs = logsOf(context.graph, context.host, output !== undefined);
       const installed = isPresent(unit.unit);
-      const { last, notes, replaced } = await readForStatus(
-        prepared,
-        installed,
-        context.options.check,
-      );
-      const state = stateOf({ installed, label: settings.label, unit: unit.unit }, last, notes);
+      const read = await readForStatus(prepared, installed, context.options.check);
+      const state = stateOf({ installed, label: settings.label, unit: unit.unit }, read.last, read);
       await context.out.results(
         statusOf(state, await detailsOf(settings, state, context), { logs, output }),
       );
-      if (context.options.check && (!last.running || replaced)) {
-        throw checkFailure(prepared, last, replaced);
+      if (context.options.check && (!read.last.running || read.replaced)) {
+        throw checkFailure(prepared, read);
       }
     });
 }
@@ -103,9 +130,7 @@ function serviceCommand(settings: ServiceSettings) {
   const { label } = settings;
   const child = childrenOf(label);
   return new Command('service', { description: 'Run this application as a background service.' })
-    .command(
-      child('install', 'Install the service and start it.', (each) => installChild(each, settings)),
-    )
+    .command(installCommand(settings))
     .command(child('uninstall', 'Stop the service and remove it.', uninstallChild))
     .command(child('start', 'Start the service.', (each) => control(each, 'start')))
     .command(child('stop', 'Stop the service.', (each) => control(each, 'stop')))
@@ -140,12 +165,19 @@ function service(settings: ServiceSettings): Plugin {
   return plugin(identity, {
     commands: [serviceCommand(judged)],
     onGraphBuilt: judgeRun(judged.run),
+    views: [serviceInstall],
   });
 }
 
 export type {
+  InstalledContext,
   ProbeContext,
   ServiceDetail,
+  ServiceInstall,
+  ServiceInstallExtras,
+  ServiceInstallResult,
+  ServiceLogs,
+  ServiceSession,
   ServiceSettings,
   ServiceState,
   ServiceStatus,

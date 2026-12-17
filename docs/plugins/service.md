@@ -34,10 +34,11 @@ export interface ServiceSession {
 export interface ServiceStatus extends ServiceState {
   readonly details: readonly ServiceDetail[]; // the probe's rows, or none
   readonly output?: { readonly path: string; readonly exists: boolean };
-  readonly logs?:
-    | { readonly kind: 'files'; readonly files: readonly { readonly path: string; readonly exists: boolean }[] }
-    | { readonly kind: 'manager'; readonly capture: 'journald' | 'none' };
+  readonly logs?: ServiceLogs;
 }
+export type ServiceLogs =
+  | { readonly kind: 'files'; readonly files: readonly { readonly path: string; readonly exists: boolean }[] }
+  | { readonly kind: 'manager'; readonly capture: 'journald' | 'none' };
 export interface ServiceInstall {
   readonly label: string; // the settings' label
   readonly unit: string; // the unit file's path
@@ -49,7 +50,7 @@ export interface ServiceInstall {
   readonly session?: ServiceSession;
   readonly notes: readonly string[]; // sentences about the user's session
   readonly output?: { readonly path: string; readonly exists: boolean };
-  readonly logs?: ServiceStatus['logs'];
+  readonly logs?: ServiceLogs;
   readonly statusCommand: string; // the command that reports on the service, such as notes service status
 }
 export type ServiceInstallExtras = { readonly [Key in keyof ServiceInstall]?: never } & Readonly<Record<string, unknown>>;
@@ -88,7 +89,7 @@ export declare function service(settings: ServiceSettings): Plugin;
 
 // @loomcli/plugins/service/views
 export declare const serviceInstall: DeclaredView<ServiceInstallResult>; // identity @loomcli/plugins/service/install
-export type { ServiceInstall, ServiceInstallResult, ServiceSession } from '@loomcli/plugins/service';
+export type { ServiceInstall, ServiceInstallResult, ServiceLogs, ServiceSession } from '@loomcli/plugins/service';
 ```
 
 ```ts
@@ -260,7 +261,7 @@ A service manager can accept a start even if the process exits a moment later. `
   - For `not loaded` on launchd or `inactive` on systemd, name the state and give the start command. For example, `com.acme.notes is not loaded. Run notes service start to start it.`
   - If the manager could not be started, reuse the missing program message under **An unreadable state**, such as `notes cannot find systemctl. Install systemd, or run the command where it is available.`
   - Otherwise name the state and the manager's command, as in `The state of com.acme.notes is restarting. Run systemctl --user status com.acme.notes.service to see why.` On macOS use `launchctl print gui/501/com.acme.notes`.
-- **Names.** `service`, `ServiceSettings`, `ServiceStatus`, `ServiceState`, `ServiceSession`, `ServiceDetail`, `ProbeContext`, `ServiceInstall`, `ServiceInstallExtras`, `ServiceInstallResult`, and `InstalledContext` are exported from `@loomcli/plugins/service`. `serviceInstall`, `ServiceInstall`, `ServiceInstallResult`, and `ServiceSession` are exported from `@loomcli/plugins/service/views`, so a replacement view imports its data types beside the view.
+- **Names.** `service`, `ServiceSettings`, `ServiceStatus`, `ServiceState`, `ServiceSession`, `ServiceLogs`, `ServiceDetail`, `ProbeContext`, `ServiceInstall`, `ServiceInstallExtras`, `ServiceInstallResult`, and `InstalledContext` are exported from `@loomcli/plugins/service`. `serviceInstall`, `ServiceInstall`, `ServiceInstallResult`, `ServiceLogs`, and `ServiceSession` are exported from `@loomcli/plugins/service/views`, so a replacement view imports its data types beside the view.
 
 ## The install result
 
