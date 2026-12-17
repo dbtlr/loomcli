@@ -5,7 +5,7 @@ description: Core keeps one registry of declared views named by reference, where
 status: accepted
 binds: mixed
 created: 2026-09-11
-modified: 2026-12-05
+modified: 2026-12-17
 ---
 
 # ADR-0021 - Every rendered byte passes through one registry of replaceable views
@@ -54,3 +54,4 @@ Accepted. The registry replaces `failures`, and the example applications prove i
 - 2026-11-17: [ADR-0174](0174-v-shows-the-log-through-message-templates-and-out-keeps-what-the-operator-is-told.md), proposed, narrows the lane views back to five, removing `lanes.debug` and `lanes.trace`, and core declares one more view, `@loomcli/core/log/line`, exported as `logLine`, through which it shows a log event at `-v`, so a log line passes through the registry and an application replaces it as any declared view. It binds when that record is accepted.
 - 2026-11-18: [ADR-0183](0183-a-middleware-may-set-one-result-transform-that-reshapes-a-result-before-its-view.md), proposed, narrows this record: a middleware may set one result transform, which core applies to a value result once and to each row of a rows result as it arrives, before the selected view renders. The view still decides every byte of what it receives and stays pure; the formatter's `--fields` sets a transform that keeps named top-level keys under json and jsonl. It binds when that record is accepted.
 - 2026-12-05: **Binding scope.** Shared unified view registry, lane views, and contributor-first override order bind every implementation. Prototype-chain failure-class matching, `<subpath>/views` packaging, and TypeScript `DeclaredView` invariance witnesses bind TypeScript alone.
+- 2026-12-17: [ADR-0238](0238-a-declared-view-in-a-results-views-resolves-through-the-applications-overrides.md), proposed, supersedes in part the 2026-09-14 entry's clause that the Application's override list never reaches a result's presentation: a declared view in a result's views resolves through the run's registry, as `out.render` resolves it, and a bare view still resolves to its own function. The rest of that entry stands. It binds when ADR-0238 is accepted.

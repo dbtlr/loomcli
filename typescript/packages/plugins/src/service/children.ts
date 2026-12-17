@@ -20,11 +20,11 @@ import type { Refusal } from '../installation/files.js';
 import { writing } from '../installation/reach.js';
 import type { CommittedFile } from '../installation/record.js';
 import { singleLineOf } from '../lines.js';
-import type { Backend, Service } from './backend.js';
+import type { Backend, Reading, Service, SessionReading } from './backend.js';
 import { launchd } from './launchd.js';
 import type { Child } from './messages.js';
 import { servicePhrase } from './phrases.js';
-import { confirmStart } from './stability.js';
+import { confirmStart, startLine } from './stability.js';
 import { systemd } from './systemd.js';
 import type { ServiceSettings } from './types.js';
 
@@ -380,20 +380,49 @@ function giveUnitMode(service: Service): void {
   }
 }
 
+/** What `install` did: the checks' findings, whether it wrote the unit, and how it activated it. */
+interface Installed {
+  readonly prepared: Prepared;
+  readonly written: boolean;
+  readonly activation: 'started' | 'at-login';
+  /** The start window's final reading, which is running, for a unit install started. */
+  readonly reading?: Reading;
+  readonly session: SessionReading;
+}
+
 /**
  * `install`: what `readyInstall` does, then the unit written unless unchanged, given the unit's mode
- * either way, loaded, and started. An unchanged unit is not rewritten, so setting the mode here
- * tightens one an earlier release wrote with a wider mode.
+ * either way, loaded, and started, or on launchd with no login session left for the next login.
+ * An unchanged unit is not rewritten, so setting the mode here tightens one an earlier release
+ * wrote with a wider mode. The session is the one the manager read before it activated the unit,
+ * or, on systemd, the one it reads once the start window passed.
  */
-async function installChild(run: ChildRun, settings: ServiceSettings): Promise<void> {
+async function installChild(run: ChildRun, settings: ServiceSettings): Promise<Installed> {
   const { files, prepared, request, unchanged } = readyInstall(run, settings);
   const { service } = prepared;
   await (unchanged
     ? run.info(servicePhrase('unitUnchanged', service.unit))
     : writeUnit(prepared, request, files));
   giveUnitMode(service);
-  const method = await prepared.backend.install(service, !unchanged);
-  await run.success(await confirmStart(prepared, 'install', method));
+  return { prepared, written: !unchanged, ...(await activate(prepared, !unchanged)) };
+}
+
+/**
+ * Activates an installed unit, or leaves it for the next login, and reads the session: the one the
+ * manager read before it activated the unit, or, on systemd, the one read once the start window passed.
+ */
+async function activate(
+  prepared: Prepared,
+  written: boolean,
+): Promise<Pick<Installed, 'activation' | 'reading' | 'session'>> {
+  const { backend, service } = prepared;
+  const activation = await backend.install(service, written);
+  if (activation.kind === 'at-login') {
+    return { activation: 'at-login', session: activation.session };
+  }
+  const reading = await confirmStart(prepared, 'install', activation.method);
+  const session = activation.session ?? (await backend.readSession(service));
+  return { activation: 'started', reading, session };
 }
 
 /** The line one recorded file's removal states: removed, kept because it changed, or already gone. */
@@ -460,8 +489,9 @@ async function control(run: ChildRun, verb: 'restart' | 'start' | 'stop'): Promi
     return;
   }
   const method = await backend[verb](service);
-  await run.success(await confirmStart(prepared, verb, method));
+  const last = await confirmStart(prepared, verb, method);
+  await run.success(startLine(run.label, verb, last.pid));
 }
 
-export type { ChildRun, Prepared };
+export type { ChildRun, Installed, Prepared };
 export { control, installChild, isPresent, outputPath, prepare, uninstallChild };

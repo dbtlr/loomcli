@@ -13,7 +13,7 @@ use crate::commands::declaration::{ResultCall, ResultCallKind, ViewEntry};
 use crate::failures::Error;
 use crate::plugins::middleware::locked;
 
-use super::{RowView, View};
+use super::{DeclaredRowView, DeclaredView, RowView, View};
 
 /// The result a declaration carries, at the type level: none, one value, or rows.
 pub trait ResultKind: Send + Sync + 'static {}
@@ -83,9 +83,14 @@ impl ResultTransform {
 /// The named whole views of a value result. The first view is the default unless
 /// [`ResultViews::default_view`] names another, and [`ResultViews::piped_view`] names the view a
 /// pipe renders instead.
+///
+/// A view added with [`ResultViews::view`] is bare: it renders its own function. One added with
+/// [`ResultViews::declared`] keeps its identity, so it resolves through the run's overrides, the
+/// Application's first, then each plugin's in installation order, then its default, as
+/// `out.render` resolves it (ADR-0238).
 #[must_use]
 pub struct ResultViews<V: ?Sized> {
-    pub(crate) views: Vec<(String, View<V>)>,
+    pub(crate) views: Vec<(String, WholeEntry<V>)>,
     pub(crate) default: Option<String>,
     pub(crate) piped: Option<String>,
 }
@@ -100,9 +105,34 @@ impl<V: ?Sized + Serialize + 'static> ResultViews<V> {
         }
     }
 
-    /// Adds a view under `name`.
+    /// Adds a bare view under `name`, which renders its own function: no override reaches it.
+    /// A view already under `name` is replaced.
     #[track_caller]
-    pub fn view(mut self, name: &str, view: View<V>) -> Self {
+    pub fn view(self, name: &str, view: View<V>) -> Self {
+        self.entry(name, WholeEntry::Bare(view))
+    }
+
+    /// Adds a declared view under `name`. Where the result renders, it resolves through the run's
+    /// overrides as `out.render` resolves it, so an application replaces it with
+    /// [`override_view`](crate::override_view) and a plugin with its own overrides, and with none
+    /// it renders its default. A view already under `name` is replaced.
+    ///
+    /// ```
+    /// use loomcli_core::{ResultViews, View, ViewContext, view};
+    ///
+    /// let page = view(
+    ///     "@acme/notes/page",
+    ///     View::new(|text: &String, _: &ViewContext| format!("{text}\n")),
+    /// );
+    /// let views = ResultViews::<String>::new().declared("text", page);
+    /// # let _ = views;
+    /// ```
+    #[track_caller]
+    pub fn declared(self, name: &str, view: DeclaredView<V>) -> Self {
+        self.entry(name, WholeEntry::Declared(view))
+    }
+
+    fn entry(mut self, name: &str, view: WholeEntry<V>) -> Self {
         match self.views.iter_mut().find(|(known, _)| known == name) {
             Some(entry) => entry.1 = view,
             None => self.views.push((name.to_owned(), view)),
@@ -144,10 +174,17 @@ impl<V: ?Sized + Serialize + 'static> ResultViews<V> {
             entries: self
                 .views
                 .into_iter()
-                .map(|(key, view)| ViewEntry {
-                    key,
-                    media_type: view.media_type.clone(),
-                    view: Arc::new(view),
+                .map(|(key, view)| match view {
+                    WholeEntry::Bare(view) => ViewEntry {
+                        key,
+                        media_type: view.media_type.clone(),
+                        view: Arc::new(view),
+                    },
+                    WholeEntry::Declared(view) => ViewEntry {
+                        key,
+                        media_type: view.view.media_type.clone(),
+                        view: Arc::new(view),
+                    },
                 })
                 .collect(),
             default: self.default,
@@ -162,13 +199,38 @@ impl<V: ?Sized + Serialize + 'static> Default for ResultViews<V> {
     }
 }
 
-/// A view a rows result names: a whole view over all rows, or a row view.
+/// One whole view of a value result: bare, or declared with the identity overrides reach. The
+/// erased entry stores the `View<V>` or the `DeclaredView<V>` itself, and emit tells them apart.
+pub(crate) enum WholeEntry<V: ?Sized> {
+    Bare(View<V>),
+    Declared(DeclaredView<V>),
+}
+
+/// A view a rows result names: a whole view over all rows, or a row view, each bare or declared.
+/// A declared one keeps its identity, so where the result renders it resolves through the run's
+/// overrides as `out.render` resolves it (ADR-0238); a bare one renders its own functions.
 #[non_exhaustive]
 pub enum RowViewEntry<R> {
     /// A whole view over the collected rows.
     Whole(View<[R]>),
     /// A row view.
     Row(RowView<R>),
+    /// A declared whole view over the collected rows.
+    DeclaredWhole(DeclaredView<[R]>),
+    /// A declared row view.
+    DeclaredRow(DeclaredRowView<R>),
+}
+
+impl<R> RowViewEntry<R> {
+    /// The media type the view declares.
+    fn media_type(&self) -> Option<String> {
+        match self {
+            RowViewEntry::Whole(view) => view.media_type.clone(),
+            RowViewEntry::Row(view) => view.media_type.clone(),
+            RowViewEntry::DeclaredWhole(view) => view.view.media_type.clone(),
+            RowViewEntry::DeclaredRow(view) => view.view.media_type.clone(),
+        }
+    }
 }
 
 impl<R> From<View<[R]>> for RowViewEntry<R> {
@@ -180,6 +242,18 @@ impl<R> From<View<[R]>> for RowViewEntry<R> {
 impl<R> From<RowView<R>> for RowViewEntry<R> {
     fn from(view: RowView<R>) -> Self {
         RowViewEntry::Row(view)
+    }
+}
+
+impl<R> From<DeclaredView<[R]>> for RowViewEntry<R> {
+    fn from(view: DeclaredView<[R]>) -> Self {
+        RowViewEntry::DeclaredWhole(view)
+    }
+}
+
+impl<R> From<DeclaredRowView<R>> for RowViewEntry<R> {
+    fn from(view: DeclaredRowView<R>) -> Self {
+        RowViewEntry::DeclaredRow(view)
     }
 }
 
@@ -201,7 +275,8 @@ impl<R: Serialize + 'static> RowViews<R> {
         }
     }
 
-    /// Adds a view under `name`.
+    /// Adds a view under `name`: a whole view or a row view, bare or declared. A declared one
+    /// resolves through the run's overrides where the result renders (ADR-0238).
     #[track_caller]
     pub fn view(mut self, name: &str, view: impl Into<RowViewEntry<R>>) -> Self {
         let view = view.into();
@@ -234,16 +309,10 @@ impl<R: Serialize + 'static> RowViews<R> {
             entries: self
                 .views
                 .into_iter()
-                .map(|(key, view)| {
-                    let media_type = match &view {
-                        RowViewEntry::Whole(view) => view.media_type.clone(),
-                        RowViewEntry::Row(view) => view.media_type.clone(),
-                    };
-                    ViewEntry {
-                        key,
-                        media_type,
-                        view: Arc::new(view),
-                    }
+                .map(|(key, view)| ViewEntry {
+                    key,
+                    media_type: view.media_type(),
+                    view: Arc::new(view),
                 })
                 .collect(),
             default: self.default,

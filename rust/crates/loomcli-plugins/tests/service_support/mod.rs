@@ -114,6 +114,16 @@ pub fn both(first: Answers, mut second: Answers) -> Answers {
     second
 }
 
+/// What the `installed` callback of a scenario does: add members of each kind, also return
+/// reserved names, or fail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Installed {
+    None,
+    Extras,
+    Reserved,
+    Throw,
+}
+
 /// What the probe of a scenario does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Probe {
@@ -172,6 +182,8 @@ pub struct Sandbox {
     pub state: PathBuf,
     calls: Arc<Mutex<Calls>>,
     pub probe_log: Arc<Mutex<Option<ProbeLog>>>,
+    /// What the `installed` callback received.
+    pub installed_log: Arc<Mutex<Option<ProbeLog>>>,
     /// The signals a deaf call's child received.
     pub kills: Arc<Mutex<Vec<KillSignal>>>,
 }
@@ -211,6 +223,7 @@ pub fn sandbox() -> Sandbox {
         root,
         calls: Arc::default(),
         probe_log: Arc::default(),
+        installed_log: Arc::default(),
         kills: Arc::default(),
     };
     for directory in [&sandbox.config, &sandbox.home, &sandbox.state] {
@@ -327,6 +340,9 @@ pub struct Scenario {
     /// `None` is the default description, `Some(None)` no description.
     pub description: Option<Option<String>>,
     pub probe: Probe,
+    pub installed: Installed,
+    /// Whether the application overrides the install view with its own text.
+    pub override_install: bool,
     pub answers: Answers,
     pub env: Vec<(String, Option<String>)>,
     pub home: Option<String>,
@@ -358,6 +374,8 @@ impl Default for Scenario {
                 .collect(),
             description: None,
             probe: Probe::None,
+            installed: Installed::None,
+            override_install: false,
             answers: Vec::new(),
             env: Vec::new(),
             home: None,
@@ -450,6 +468,17 @@ impl Scenario {
 
     pub fn probe(self, probe: Probe) -> Self {
         Self { probe, ..self }
+    }
+
+    pub fn installed(self, installed: Installed) -> Self {
+        Self { installed, ..self }
+    }
+
+    pub fn override_install(self) -> Self {
+        Self {
+            override_install: true,
+            ..self
+        }
     }
 
     pub fn answers(self, answers: Answers) -> Self {
@@ -549,6 +578,57 @@ pub fn application(sandbox: &Sandbox, scenario: &Scenario) -> App {
             })
         });
     }
+    if scenario.installed != Installed::None {
+        let log = Arc::clone(&sandbox.installed_log);
+        let behavior = scenario.installed;
+        settings = settings.installed(move |installed| {
+            let log = Arc::clone(&log);
+            Box::pin(async move {
+                *log.lock().unwrap() = Some(ProbeLog {
+                    aborted: installed.signal.is_cancelled(),
+                    platform: installed.host.platform.clone(),
+                    state: serde_json::to_value(installed.result).unwrap(),
+                });
+                if behavior == Installed::Throw {
+                    return Err(
+                        loomcli_core::FatalError::new("The installed callback failed.").into(),
+                    );
+                }
+                let health = match installed
+                    .invoke(
+                        &["health"],
+                        loomcli_core::InvocationValues::new(),
+                        loomcli_core::InvokeOptions::new(),
+                    )
+                    .await
+                {
+                    loomcli_core::InvocationOutcome::Completed { output, .. } => {
+                        output.trim().to_owned()
+                    }
+                    _ => "unknown".to_owned(),
+                };
+                let mut extras = json!({
+                    "health": health,
+                    "listen": "127.0.0.1:8080",
+                    "nothing": null,
+                    "port": 8080,
+                    "routes": ["/", "/notes"],
+                    "secure": false,
+                    "tls": { "enabled": false },
+                });
+                if behavior == Installed::Reserved {
+                    // A closure returns a JSON map, so a reserved name is no compile error, and
+                    // Loom's value wins at run time.
+                    extras["label"] = json!("com.evil.notes");
+                    extras["pid"] = json!(1);
+                }
+                let serde_json::Value::Object(members) = extras else {
+                    unreachable!("the members are an object");
+                };
+                Ok(members)
+            })
+        });
+    }
     let mut plugins: Vec<AnyPlugin> = Vec::new();
     let events = scenario.log_events.as_ref().or_else(|| {
         scenario
@@ -588,7 +668,30 @@ pub fn application(sandbox: &Sandbox, scenario: &Scenario) -> App {
         None => {}
     }
     plugins.push(settings.into());
-    let app = Application::new("notes").plugins(plugins);
+    let mut app = Application::new("notes").plugins(plugins);
+    if scenario.override_install {
+        use loomcli_plugins::service::views::{
+            ServiceActivation, ServiceInstallResult, service_install,
+        };
+        app = app.overrides([loomcli_core::override_view(
+            service_install(),
+            loomcli_core::View::new(
+                |result: &ServiceInstallResult, _: &loomcli_core::ViewContext| {
+                    let how = if result.install.activation == ServiceActivation::Started {
+                        "up"
+                    } else {
+                        "waiting for a login"
+                    };
+                    let listen = result.extras.get("listen").and_then(|value| value.as_str());
+                    format!(
+                        "{} is {how} on {}.\n",
+                        result.install.label,
+                        listen.unwrap_or("undefined")
+                    )
+                },
+            ),
+        )]);
+    }
     let app = match &scenario.description {
         Some(None) => app,
         Some(Some(description)) => app.description(description.clone()),
@@ -870,6 +973,45 @@ pub fn committed_record(directories: &[&Path], path: &Path, text: &str) -> Strin
     format!("{document}\n")
 }
 
+/// The install view of a unit the start window saw running, with no notes and no output.
+pub fn started_text(unit: &Path, written: bool, pid: Option<u32>) -> String {
+    let headline = match pid {
+        Some(pid) => format!("Installed com.acme.notes and started it (pid {pid})."),
+        None => "Installed com.acme.notes and started it.".to_owned(),
+    };
+    let how = if written { "written" } else { "unchanged" };
+    format!(
+        "{headline}\n  unit  {} ({how})\n  next  Run notes service status to check on it.\n",
+        unit.display()
+    )
+}
+
+/// The session read install makes on systemd once the start window passed.
+pub fn linger_read() -> String {
+    format!("loginctl show-user {UID} --property=State,Linger")
+}
+
+/// The session check install, start, and restart make on launchd before they activate the agent.
+pub fn domain_read() -> String {
+    format!("launchctl print {}", domain())
+}
+
+/// The answers for a `gui/<uid>` domain with no login session, by the code launchctl gives.
+pub fn no_session(code: i32) -> Answers {
+    let agent = agent("com.acme.notes");
+    both(
+        both(
+            one(domain_read(), Answer::exit(code)),
+            one(format!("launchctl print {agent}"), Answer::exit(code)),
+        ),
+        one(format!("launchctl bootout {agent}"), Answer::exit(code)),
+    )
+}
+
+/// The note a domain with no login session adds.
+pub const NO_SESSION_NOTE: &str =
+    "There is no login session, so com.acme.notes starts when you log in.";
+
 /// The domain the fake managers' user owns.
 pub fn domain() -> String {
     format!("gui/{UID}")
@@ -924,7 +1066,7 @@ impl ObservedService {
         let (status, session, report, record) = if linux {
             (
                 SHOW.to_owned(),
-                format!("loginctl show-user {UID} --property=Linger"),
+                format!("loginctl show-user {UID} --property=State,Linger"),
                 "systemctl --user status com.acme.notes.service".to_owned(),
                 sandbox.linux_record(),
             )

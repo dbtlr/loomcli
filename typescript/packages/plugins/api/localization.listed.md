@@ -594,6 +594,8 @@ interface UnreadableCall {
 
 declare function callUnreadableNote({ manager, report, target }: UnreadableCall, code: number): string;
 
+declare function checkNoSession(label: string): string;
+
 declare function checkServiceState(label: string, state: string, report: string): string;
 
 declare function checkServiceStopped(name: string, label: string, state: string): string;
@@ -601,6 +603,14 @@ declare function checkServiceStopped(name: string, label: string, state: string)
 declare function fileGone(path: string): string;
 
 declare function fileKept(name: string, path: string): string;
+
+declare function installedAtLogin(label: string): string;
+
+declare function installedNext(command: string, atLogin: boolean): string;
+
+declare function installedStarted(label: string, pid: number | undefined): string;
+
+declare function installedUnitRow(path: string, written: boolean): string;
 
 declare function lingerNote(label: string): string;
 
@@ -614,9 +624,15 @@ declare function managerLogRow(capture: 'journald' | 'none'): string;
 
 declare function managerMissing(name: string, program: string): string;
 
+declare const nextLabel = "next";
+
 declare function noServiceToRemove(label: string): string;
 
 declare function noSessionNote(label: string): string;
+
+declare function noSessionToStart(label: string, verb: 'restart' | 'start'): string;
+
+declare const notLoadedAtLogin = "not loaded, starts at next login";
 
 declare const noteLabel = "note";
 

@@ -7,6 +7,7 @@ use loomcli_core::{Error, FatalError, Phrase};
 use super::backend::{Backend, Reading, StartMethod, Unit, Unreadable};
 use super::manager::{Answer, READ_LIMIT_SECONDS, Read};
 use super::messages;
+use super::status::ServiceSession;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum StartVerb {
@@ -16,7 +17,7 @@ pub(super) enum StartVerb {
 }
 
 impl StartVerb {
-    fn word(self) -> &'static str {
+    pub(super) fn word(self) -> &'static str {
         match self {
             Self::Install => "install",
             Self::Start => "start",
@@ -70,8 +71,8 @@ impl Unreadable {
         }
     }
 
-    /// The state read failed after the manager accepted a start.
-    fn start_failure(&self, unit: &Unit<'_>, verb: StartVerb) -> FatalError {
+    /// The state read failed after the manager accepted a start, or the session check before one.
+    pub(super) fn start_failure(&self, unit: &Unit<'_>, verb: StartVerb) -> FatalError {
         let call = &self.call;
         match &self.answer {
             Read::Answered(Answer::Missing(error)) => {
@@ -112,13 +113,14 @@ fn start_failure(backend: Backend, unit: &Unit<'_>, reading: &Reading, verb: Sta
     .into()
 }
 
-/// Confirms an accepted start without reading the session or probing the application.
+/// Confirms an accepted start without reading the session or probing the application, and answers
+/// the final reading, which is running.
 pub(super) async fn confirm_start(
     backend: Backend,
     unit: &Unit<'_>,
     verb: StartVerb,
     method: StartMethod,
-) -> Result<Phrase, Error> {
+) -> Result<Reading, Error> {
     let first = backend.read(unit, true).await?;
     let first_launch = method == StartMethod::Bootstrap && first.first_launch_pending;
     if !first.running && !first_launch {
@@ -137,27 +139,36 @@ pub(super) async fn confirm_start(
         ))
         .into());
     }
-    Ok(match (verb, last.pid) {
-        (StartVerb::Restart, Some(pid)) => messages::restarted_with_pid(unit.label, pid),
-        (StartVerb::Restart, None) => messages::restarted(unit.label),
-        (_, Some(pid)) => messages::started_with_pid(unit.label, pid),
-        (_, None) => messages::started(unit.label),
-    })
+    Ok(last)
 }
 
-/// A failed status check explains the final reading after the ordinary status report.
+/// The line `start` or `restart` prints once the start window passed.
+pub(super) fn start_line(label: &str, verb: StartVerb, pid: Option<u64>) -> Phrase {
+    match (verb, pid) {
+        (StartVerb::Restart, Some(pid)) => messages::restarted_with_pid(label, pid),
+        (StartVerb::Restart, None) => messages::restarted(label),
+        (_, Some(pid)) => messages::started_with_pid(label, pid),
+        (_, None) => messages::started(label),
+    }
+}
+
+/// A failed status check explains the final reading after the ordinary status report. A launchd
+/// agent that is not loaded with no login session names the missing session.
 pub(super) fn check_failure(
     backend: Backend,
     unit: &Unit<'_>,
     reading: &Reading,
     was_replaced: bool,
+    session: Option<&ServiceSession>,
 ) -> Error {
     let report = backend.state_call(unit).command.report;
+    let waits_for_login = session.is_some_and(|session| !session.logged_in);
     let phrase = if was_replaced {
         messages::replaced_during_check(unit.label, report, reading.last_exit_code)
     } else {
         match (reading.state.as_str(), &reading.unreadable) {
             ("not installed", _) => messages::not_installed(unit.name, unit.label),
+            ("not loaded", _) if waits_for_login => messages::check_no_session(unit.label),
             ("inactive" | "not loaded", _) => {
                 messages::check_service_stopped(unit.name, unit.label, &reading.state)
             }

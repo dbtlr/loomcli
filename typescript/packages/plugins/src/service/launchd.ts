@@ -1,16 +1,43 @@
 import { basename, join } from 'node:path';
 
-import type { Phrase } from '@loomcli/core';
+import { FatalError } from '@loomcli/core';
 
 import { decimal, processId, signalExitCode } from './backend.js';
-import type { Backend, Service, StartMethod, StateCall } from './backend.js';
-import { expectChange, expectRead, pause, readCall, succeeded } from './manager.js';
-import type { Call } from './manager.js';
+import type {
+  Activation,
+  Backend,
+  Service,
+  SessionReading,
+  StartMethod,
+  StateCall,
+} from './backend.js';
+import {
+  callText,
+  expectChange,
+  expectRead,
+  pause,
+  readCall,
+  readLimitSeconds,
+  succeeded,
+} from './manager.js';
+import type { Call, Read } from './manager.js';
 import { servicePhrase } from './phrases.js';
 import { launchdPlist } from './unit.js';
 
 /** `launchctl`'s code for a service or domain that is not loaded. */
 const notLoaded = 113;
+
+/** `launchctl`'s code for a `gui/<uid>` domain it cannot find: an account with no login session. */
+const noSuchDomain = 112;
+
+/** `launchctl`'s code on macOS 15 for a `gui/<uid>` domain of an account with no login session. */
+const unsupportedDomain = 125;
+
+/**
+ * The codes a `print` answers when nothing is loaded: a service that is not loaded, and a domain
+ * with no login session, which loads nothing.
+ */
+const notLoadedCodes = [notLoaded, noSuchDomain, unsupportedDomain];
 
 /** `bootout`'s code for a service with no such process, which is not loaded. */
 const noSuchProcess = 3;
@@ -18,8 +45,11 @@ const noSuchProcess = 3;
 /** `bootout`'s code for an unload already in progress. */
 const inProgress = 36;
 
-/** `bootout`'s codes that are no failure: not loaded, and an unload already in progress. */
-const unloaded = [succeeded, noSuchProcess, inProgress, notLoaded];
+/**
+ * `bootout`'s codes that are no failure: not loaded, a domain with no login session, and an
+ * unload already in progress.
+ */
+const unloaded = [succeeded, noSuchProcess, inProgress, ...notLoadedCodes];
 
 /** How long the unload wait pauses between two `print` calls, with no deadline. */
 const pollInterval = 250;
@@ -42,10 +72,10 @@ function launchctl(service: Service, label: string, ...args: string[]): Call {
   return { args, program: 'launchctl', report: `launchctl print ${target(service, label)}` };
 }
 
-/** Whether `label`'s agent is loaded: `print` exits 0 when it is and 113 when it is not. */
+/** Whether `label`'s agent is loaded: `print` exits 0 when it is, and 112, 113, or 125 when not. */
 async function isLoaded(service: Service, label: string): Promise<boolean> {
   const call = launchctl(service, label, 'print', target(service, label));
-  const { code } = await expectRead(service.manager, call, [succeeded, notLoaded]);
+  const { code } = await expectRead(service.manager, call, [succeeded, ...notLoadedCodes]);
   return code === succeeded;
 }
 
@@ -79,6 +109,79 @@ async function kickstart(service: Service, ...flags: string[]): Promise<StartMet
   );
   await expectChange(service.manager, call);
   return 'start';
+}
+
+/** The read of the user's `gui/<uid>` domain, which answers whether there is a login session. */
+function domainCall(service: Service): StateCall {
+  const name = domain(service);
+  return {
+    args: ['print', name],
+    manager: 'launchctl',
+    program: 'launchctl',
+    report: `launchctl print ${name}`,
+    target: name,
+  };
+}
+
+/** The session a domain read's code shows, or none for a code that names no session. */
+function sessionOf(service: Service, code: number): SessionReading | undefined {
+  if (code === succeeded) {
+    return { notes: [], session: { loggedIn: true } };
+  }
+  return notLoadedCodes.includes(code)
+    ? { notes: [servicePhrase('noSessionNote', service.label)], session: { loggedIn: false } }
+    : undefined;
+}
+
+/** The session and its note, from a bounded domain read that fails nothing. */
+async function readSession(service: Service): Promise<SessionReading> {
+  const answer = await readCall(service.manager, domainCall(service));
+  return (answer.kind === 'exited' ? sessionOf(service, answer.code) : undefined) ?? { notes: [] };
+}
+
+/**
+ * The session check `install`, `start`, and `restart` make before they activate the agent: a
+ * bounded domain read whose every answer but a session or none fails the child.
+ */
+async function requireSessionRead(
+  service: Service,
+  verb: 'install' | 'restart' | 'start',
+): Promise<SessionReading> {
+  const call = domainCall(service);
+  const answer = await readCall(service.manager, call);
+  const session = answer.kind === 'exited' ? sessionOf(service, answer.code) : undefined;
+  if (session === undefined) {
+    throw sessionCheckFailure(service, answer, verb);
+  }
+  return session;
+}
+
+/** The failure of a session check that answered neither a session nor none. */
+function sessionCheckFailure(
+  service: Service,
+  answer: Read,
+  verb: 'install' | 'restart' | 'start',
+): FatalError {
+  const call = domainCall(service);
+  if (answer.kind === 'missing') {
+    return new FatalError(
+      servicePhrase('managerMissing', service.manager.name, call.program),
+      answer.error === undefined ? undefined : { cause: answer.error },
+    );
+  }
+  return new FatalError(
+    answer.kind === 'timedOut'
+      ? servicePhrase('startReadTimedOut', call, readLimitSeconds, verb)
+      : servicePhrase('managerExited', callText(call), answer.code, call.report),
+  );
+}
+
+/** Fails `start` or `restart` with the plain sentence when there is no login session. */
+async function requireSession(service: Service, verb: 'restart' | 'start'): Promise<void> {
+  const { session } = await requireSessionRead(service, verb);
+  if (session?.loggedIn !== true) {
+    throw new FatalError(servicePhrase('noSessionToStart', service.label, verb));
+  }
 }
 
 /** Kickstarts a loaded agent with `flags`, or bootstraps one that is not loaded. */
@@ -157,18 +260,6 @@ function readPrinted(stdout: string): ReturnType<Backend['readState']> {
     : printedProcess(state, members);
 }
 
-/** The note a domain with no login session adds, or none for any other answer. */
-async function sessionNotes(service: Service): Promise<readonly Phrase[]> {
-  const answer = await readCall(service.manager, {
-    args: ['print', domain(service)],
-    program: 'launchctl',
-    report: '',
-  });
-  return answer.kind === 'exited' && answer.code === notLoaded
-    ? [servicePhrase('noSessionNote', service.label)]
-    : [];
-}
-
 function stateCall(service: Service): StateCall {
   const name = target(service, service.label);
   return {
@@ -183,20 +274,31 @@ const launchd: Backend = {
   afterRemoval: async () => {},
   // Changed or not, the agent is unloaded and loaded again, so launchd always runs the plist on disk.
   // An earlier install that stopped between its write and its bootstrap is finished this way.
-  install: async (service) => {
+  // With no login session, launchd loads the plist at the next login and RunAtLoad starts it.
+  install: async (service): Promise<Activation> => {
+    const session = await requireSessionRead(service, 'install');
+    if (session.session?.loggedIn !== true) {
+      return { kind: 'at-login', session };
+    }
     const call = launchctl(service, service.label, 'enable', target(service, service.label));
     await expectChange(service.manager, call);
     await unload(service, service.label);
-    return bootstrap(service);
+    return { kind: 'started', method: await bootstrap(service), session };
   },
   name: 'launchd',
-  notLoadedCode: notLoaded,
+  notLoadedCodes,
+  readSession,
   readState: readPrinted,
   render: launchdPlist,
-  restart: (service) => kickstartOrBootstrap(service, '-k'),
+  restart: async (service) => {
+    await requireSession(service, 'restart');
+    return kickstartOrBootstrap(service, '-k');
+  },
   retire: (service, path) => unload(service, basename(path, extension)),
-  sessionNotes,
-  start: (service) => kickstartOrBootstrap(service),
+  start: async (service) => {
+    await requireSession(service, 'start');
+    return kickstartOrBootstrap(service);
+  },
   stateCall,
   stop: (service) => unload(service, service.label),
   unitPath: (label, home) => join(home, 'Library', 'LaunchAgents', `${label}${extension}`),

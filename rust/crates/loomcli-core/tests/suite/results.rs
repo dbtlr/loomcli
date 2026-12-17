@@ -449,6 +449,65 @@ fn result_command(
         )
 }
 
+// results.test.ts: the Application's override reaches a declared view in a result's views
+// (ADR-0238), for a value result and for a rows result.
+
+#[tokio::test]
+async fn the_applications_override_reaches_a_declared_view_in_a_value_results_views() {
+    let declared = loomcli_core::view(
+        "@fixture/results/table",
+        View::new(|_: &Total, _: &ViewContext| "original\n".to_owned()),
+    );
+    let app = Application::new("results")
+        .overrides([override_view(
+            declared.clone(),
+            View::new(|_: &Total, _: &ViewContext| "replaced\n".to_owned()),
+        )])
+        .command(
+            Command::new("count")
+                .result(ResultViews::new().declared("table", declared))
+                .action(|ctx: Context<NoInputs, ValueResult<Total>>| async move {
+                    ctx.out.results(Total { total: 1 }).await
+                }),
+        );
+    assert_eq!(
+        ran(&app, results_setup(&["count"], false)).await,
+        Ran {
+            status: 0,
+            stdout: "replaced\n".to_owned(),
+            stderr: String::new(),
+        }
+    );
+}
+
+#[tokio::test]
+async fn the_applications_override_reaches_a_declared_view_in_a_rows_results_views() {
+    let declared = loomcli_core::view(
+        "@fixture/results/list",
+        RowView::new(|_: &Entry, _, _: &ViewContext| "original\n".to_owned()),
+    );
+    let app = Application::new("results")
+        .overrides([override_view(
+            declared.clone(),
+            RowView::new(|_: &Entry, _, _: &ViewContext| "replaced\n".to_owned()),
+        )])
+        .command(
+            Command::new("list")
+                .rows(RowViews::new().view("list", declared))
+                .action(|ctx: Context<NoInputs, RowsResult<Entry>>| async move {
+                    ctx.out.results(entries().into_iter().take(1)).await
+                }),
+        );
+    assert_eq!(
+        ran(&app, results_setup(&["list"], false)).await,
+        Ran {
+            status: 0,
+            stdout: "replaced\n".to_owned(),
+            stderr: String::new(),
+        }
+    );
+}
+
 /// The always-on middleware the fixture installs: it prints around the dispatch, or never
 /// dispatches.
 fn wrapper(dispatch: bool) -> Plugin {

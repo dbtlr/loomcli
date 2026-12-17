@@ -192,7 +192,7 @@ mod sentences {
         format!("Restarted {}.", shown(label))
     }
 
-    /// The line `install` and `start` print.
+    /// The line `start` prints.
     pub(super) fn started(label: &str) -> String {
         format!("Started {}.", shown(label))
     }
@@ -263,6 +263,54 @@ mod sentences {
             shown(name)
         )
     }
+
+    /// `start` or `restart` on launchd with no login session, where nothing can be loaded.
+    pub(super) fn no_session_to_start(label: &str, verb: &str) -> String {
+        format!(
+            "{} cannot {} because there is no login session. Log in to start it.",
+            shown(label),
+            shown(verb)
+        )
+    }
+
+    /// A status check of a launchd agent that is not loaded because there is no login session.
+    pub(super) fn check_no_session(label: &str) -> String {
+        format!(
+            "{} is not loaded because there is no login session. Log in to start it.",
+            shown(label)
+        )
+    }
+
+    /// Status's summary of an installed launchd agent that waits for the next login.
+    pub(super) const NOT_LOADED_AT_LOGIN: &str = "not loaded, starts at next login";
+
+    /// The install view's headline for a unit the start window saw running.
+    pub(super) fn installed_started(label: &str, pid: Option<u64>) -> String {
+        match pid {
+            Some(pid) => format!("Installed {} and started it (pid {pid}).", shown(label)),
+            None => format!("Installed {} and started it.", shown(label)),
+        }
+    }
+
+    /// The install view's headline for a launchd agent that starts at the next login.
+    pub(super) fn installed_at_login(label: &str) -> String {
+        format!("Installed {}. It starts at the next login.", shown(label))
+    }
+
+    /// The install view's unit row: the path, and whether this run wrote it.
+    pub(super) fn installed_unit_row(path: &str, written: bool) -> String {
+        let how = if written { "(written)" } else { "(unchanged)" };
+        format!("{} {how}", shown(path))
+    }
+
+    /// The install view's last row: the command that reports on the service.
+    pub(super) fn installed_next(command: &str, at_login: bool) -> String {
+        let when = if at_login { " after logging in" } else { "" };
+        format!("Run {}{when} to check on it.", shown(command))
+    }
+
+    /// The row label of the install view's next step.
+    pub(super) const NEXT_LABEL: &str = "next";
 
     pub(super) fn check_service_state(label: &str, state: &str, report: &str) -> String {
         format!(

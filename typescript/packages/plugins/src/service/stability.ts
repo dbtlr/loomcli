@@ -2,7 +2,7 @@ import { FatalError } from '@loomcli/core';
 import type { Phrase } from '@loomcli/core';
 
 import { readUnit } from './backend.js';
-import type { ManagedUnit, Reading, StartMethod } from './backend.js';
+import type { ManagedUnit, Reading, SessionReading, StartMethod } from './backend.js';
 import { callText, pause, readLimitSeconds } from './manager.js';
 import { servicePhrase } from './phrases.js';
 
@@ -88,7 +88,8 @@ function replacementFailure({ backend, service }: ManagedUnit, last: Reading): F
   );
 }
 
-function startLine(label: string, verb: StartVerb, pid: number | undefined): Phrase {
+/** The line `start` or `restart` prints once the start window passed. */
+function startLine(label: string, verb: 'restart' | 'start', pid: number | undefined): Phrase {
   if (verb === 'restart') {
     return pid === undefined
       ? servicePhrase('restartedService', label)
@@ -99,12 +100,15 @@ function startLine(label: string, verb: StartVerb, pid: number | undefined): Phr
     : servicePhrase('startedServiceWithPid', label, pid);
 }
 
-/** Confirms an accepted start without reading the session or probing the application. */
+/**
+ * Confirms an accepted start without reading the session or probing the application, and answers
+ * the final reading, which is running.
+ */
 async function confirmStart(
   unit: ManagedUnit,
   verb: StartVerb,
   method: StartMethod,
-): Promise<Phrase> {
+): Promise<Reading> {
   const first = await readUnit(unit, true);
   const firstLaunch =
     method === 'bootstrap' && first.kind === 'state' && first.firstLaunchPending === true;
@@ -118,20 +122,46 @@ async function confirmStart(
   if (replaced) {
     throw replacementFailure(unit, last);
   }
-  return startLine(unit.service.label, verb, last.pid);
+  return last;
 }
 
-/** A failed status check explains the final reading after the ordinary status report. */
-function checkFailure(unit: ManagedUnit, reading: Reading, wasReplaced: boolean): FatalError {
-  const { label, name } = unit.service;
-  if (wasReplaced) {
-    return replacementFailure(unit, reading);
-  }
+/**
+ * The failure of a status check that found the unit not installed or stopped, with the missing
+ * login session named for a launchd agent that has none, or none for any other state.
+ */
+function stoppedFailure(
+  { service }: ManagedUnit,
+  reading: Reading,
+  session: SessionReading['session'],
+): FatalError | undefined {
+  const { label, name } = service;
   if (reading.state === 'not installed') {
     return new FatalError(servicePhrase('serviceNotInstalled', name, label));
   }
-  if (reading.state === 'not loaded' || reading.state === 'inactive') {
-    return new FatalError(servicePhrase('checkServiceStopped', name, label, reading.state));
+  if (reading.state !== 'not loaded' && reading.state !== 'inactive') {
+    return undefined;
+  }
+  const waitsForLogin = session?.loggedIn === false && reading.state === 'not loaded';
+  return new FatalError(
+    waitsForLogin
+      ? servicePhrase('checkNoSession', label)
+      : servicePhrase('checkServiceStopped', name, label, reading.state),
+  );
+}
+
+/** A failed status check explains the final reading after the ordinary status report. */
+function checkFailure(
+  unit: ManagedUnit,
+  read: { readonly last: Reading; readonly replaced: boolean } & Pick<SessionReading, 'session'>,
+): FatalError {
+  const { last: reading, session } = read;
+  const { label, name } = unit.service;
+  if (read.replaced) {
+    return replacementFailure(unit, reading);
+  }
+  const stopped = stoppedFailure(unit, reading, session);
+  if (stopped !== undefined) {
+    return stopped;
   }
   if (reading.kind === 'unreadable' && reading.answer.kind === 'missing') {
     return new FatalError(unreadableNote(name, reading));
@@ -154,10 +184,14 @@ async function readForStatus(unit: ManagedUnit, installed: boolean, check: boole
     check && first.running
       ? await compare(unit, installed, first)
       : { last: first, replaced: false };
-  const session = installed ? await backend.sessionNotes(service) : [];
+  const sessionRead: SessionReading = installed
+    ? await backend.readSession(service)
+    : { notes: [] };
   const notes =
-    last.kind === 'unreadable' ? [unreadableNote(service.name, last), ...session] : session;
-  return { last, notes, replaced };
+    last.kind === 'unreadable'
+      ? [unreadableNote(service.name, last), ...sessionRead.notes]
+      : sessionRead.notes;
+  return { ...sessionRead, last, notes, replaced };
 }
 
-export { checkFailure, confirmStart, readForStatus };
+export { checkFailure, confirmStart, readForStatus, startLine };

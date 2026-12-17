@@ -152,6 +152,44 @@ function checkServiceState(label: string, state: string, report: string): string
   return `The state of ${shown(label)} is ${shown(state)}. Run ${shown(report)} to see why.`;
 }
 
+/** `start` or `restart` on launchd with no login session, where nothing can be loaded. */
+function noSessionToStart(label: string, verb: 'restart' | 'start'): string {
+  return `${shown(label)} cannot ${shown(verb)} because there is no login session. Log in to start it.`;
+}
+
+/** A status check of a launchd agent that is not loaded because there is no login session. */
+function checkNoSession(label: string): string {
+  return `${shown(label)} is not loaded because there is no login session. Log in to start it.`;
+}
+
+/** Status's summary of an installed launchd agent that waits for the next login. */
+const notLoadedAtLogin = 'not loaded, starts at next login';
+
+/** The install view's headline for a unit the start window saw running. */
+function installedStarted(label: string, pid: number | undefined): string {
+  return pid === undefined
+    ? `Installed ${shown(label)} and started it.`
+    : `Installed ${shown(label)} and started it (pid ${shown(String(pid))}).`;
+}
+
+/** The install view's headline for a launchd agent that starts at the next login. */
+function installedAtLogin(label: string): string {
+  return `Installed ${shown(label)}. It starts at the next login.`;
+}
+
+/** The install view's unit row: the path, and whether this run wrote it. */
+function installedUnitRow(path: string, written: boolean): string {
+  return `${shown(path)} ${written ? '(written)' : '(unchanged)'}`;
+}
+
+/** The install view's last row: the command that reports on the service. */
+function installedNext(command: string, atLogin: boolean): string {
+  return `Run ${shown(command)}${atLogin ? ' after logging in' : ''} to check on it.`;
+}
+
+/** The row label of the install view's next step. */
+const nextLabel = 'next';
+
 function stoppedService(label: string): string {
   return `Stopped ${shown(label)}.`;
 }
@@ -231,8 +269,16 @@ const noteLabel = 'note';
 
 export type { Child, UnreadableCall };
 export {
+  checkNoSession,
   checkServiceState,
   checkServiceStopped,
+  installedAtLogin,
+  installedNext,
+  installedStarted,
+  installedUnitRow,
+  nextLabel,
+  noSessionToStart,
+  notLoadedAtLogin,
   fileGone,
   outputFileRow,
   outputFolderBlocked,

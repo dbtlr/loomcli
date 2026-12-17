@@ -7,7 +7,7 @@ import { loggingFiles, resolveLoggingFiles } from '../logging/extension.js';
 import { localizedNotes, phrasedNotes } from '../phrased-notes.js';
 import type { Reading } from './backend.js';
 import { servicePhrase } from './phrases.js';
-import type { ServiceDetail, ServiceState, ServiceStatus } from './types.js';
+import type { ServiceDetail, ServiceSession, ServiceState, ServiceStatus } from './types.js';
 
 /** The spaces between the longest row name and every row's value. */
 const gutter = 2;
@@ -29,7 +29,7 @@ interface Subject {
 function stateOf(
   { label, unit, installed }: Subject,
   reading: Reading,
-  notes: readonly Phrase[],
+  { notes, session }: { readonly notes: readonly Phrase[]; readonly session?: ServiceSession },
 ): ServiceState {
   return {
     label,
@@ -40,6 +40,7 @@ function stateOf(
     ...(reading.pid === undefined ? {} : { pid: reading.pid }),
     ...(reading.restarts === undefined ? {} : { restarts: reading.restarts }),
     ...(reading.lastExitCode === undefined ? {} : { lastExitCode: reading.lastExitCode }),
+    ...(session === undefined ? {} : { session }),
     notes: phrasedNotes(notes),
   };
 }
@@ -101,8 +102,14 @@ function logsOf(graph: CommandGraph, host: Host, hasOutput: boolean): ServiceSta
   };
 }
 
-/** The summary after the label: running with its pid, running, or the state word. */
-function summaryOf(status: ServiceStatus): string {
+/**
+ * The summary after the label: running with its pid, running, an installed agent waiting for the
+ * next login, or the state word.
+ */
+function summaryOf(status: ServiceStatus, localize: (phrase: Phrase) => string): string {
+  if (status.installed && status.state === 'not loaded' && status.session?.loggedIn === false) {
+    return localize(servicePhrase('notLoadedAtLogin'));
+  }
   if (status.state === 'restarting') {
     const facts = [
       ...(status.lastExitCode === undefined ? [] : [`exit ${status.lastExitCode}`]),
@@ -140,7 +147,7 @@ function statusText(status: Readonly<ServiceStatus>, context: ViewContext): stri
   const lines = rows.map(
     ([name, value]) => `${indent}${name}${' '.repeat(column - width(name))}${value}`,
   );
-  return `${[`${quoted(status.label)}: ${quoted(summaryOf(status))}`, ...lines].join('\n')}\n`;
+  return `${[`${quoted(status.label)}: ${quoted(summaryOf(status, localize))}`, ...lines].join('\n')}\n`;
 }
 
 /** The redirected stdout and stderr file gets a row when configured. */
@@ -179,4 +186,4 @@ function logRows(
   });
 }
 
-export { logsOf, outputOf, stateOf, statusOf, statusText };
+export { logRows, logsOf, outputOf, outputRows, stateOf, statusOf, statusText };

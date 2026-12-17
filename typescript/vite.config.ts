@@ -440,12 +440,13 @@ export default defineConfig({
       },
       {
         files: [
+          'packages/plugins/src/service/install.ts',
           'packages/plugins/src/service/status.ts',
           'packages/plugins/tests/service.test.ts',
           'packages/plugins/src/skills/status.ts',
         ],
         rules: {
-          // Status rows keep the documented JSON member order, pinned by Object.keys tests.
+          // Status and install results keep the documented JSON member order, pinned by Object.keys tests.
           'eslint/sort-keys': 'off',
         },
       },

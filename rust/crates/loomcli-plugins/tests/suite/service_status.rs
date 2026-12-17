@@ -26,7 +26,7 @@ async fn read_status(box_: &service_support::Sandbox, scenario: &Scenario) -> Va
 }
 
 fn linger_read() -> String {
-    format!("loginctl show-user {UID} --property=Linger")
+    format!("loginctl show-user {UID} --property=State,Linger")
 }
 
 /// The answers of one systemd show and a lingering user.
@@ -123,8 +123,13 @@ async fn a_new_pid_or_restart_count_fails_check_after_one_final_report_and_fails
                 )
                 .await;
                 let state = if observed.linux { "active" } else { "running" };
+                let session = if observed.linux {
+                    ""
+                } else {
+                    "  \"session\": {\n    \"loggedIn\": true\n  },\n"
+                };
                 let stdout = format!(
-                    "{{\n  \"label\": \"com.acme.notes\",\n  \"unit\": {},\n  \"installed\": true,\n  \"running\": true,\n  \"state\": \"{state}\",\n  \"pid\": {pid},\n  \"restarts\": {restarts},\n  \"lastExitCode\": 78,\n  \"notes\": [],\n  \"details\": []\n}}\n",
+                    "{{\n  \"label\": \"com.acme.notes\",\n  \"unit\": {},\n  \"installed\": true,\n  \"running\": true,\n  \"state\": \"{state}\",\n  \"pid\": {pid},\n  \"restarts\": {restarts},\n  \"lastExitCode\": 78,\n{session}  \"notes\": [],\n  \"details\": []\n}}\n",
                     serde_json::to_string(&observed.path).unwrap()
                 );
                 let stderr = format!(
@@ -147,7 +152,20 @@ async fn a_new_pid_or_restart_count_fails_check_after_one_final_report_and_fails
                 .answers(answers);
             let restarted = run(&box_, &["service", "restart"], &scenario).await;
             assert_eq!(restarted, ran(1, "", &format!("{failure}\n")));
-            assert!(!box_.calls().contains(&observed.session));
+            // On launchd the session check precedes the restart; the start window itself reads no
+            // session.
+            let sessions = box_
+                .calls()
+                .into_iter()
+                .filter(|call| *call == observed.session)
+                .count();
+            assert_eq!(sessions, usize::from(!observed.linux));
+            let opening = if observed.linux {
+                "systemctl --user restart com.acme.notes.service".to_owned()
+            } else {
+                observed.session.clone()
+            };
+            assert_eq!(box_.calls()[0], opening);
             assert!(box_.probe_log.lock().unwrap().is_none());
         }
     }
@@ -522,9 +540,23 @@ fn status_scenario(platform: &str) -> Scenario {
 
 /// The status JSON of an installed unit, its members in the type's order.
 fn status_json(unit: &std::path::Path, pid: Option<u32>, running: bool, state: &str) -> String {
+    status_json_with(unit, pid, running, state, None)
+}
+
+/// The status JSON of an installed unit, with the session the session read reported.
+fn status_json_with(
+    unit: &std::path::Path,
+    pid: Option<u32>,
+    running: bool,
+    state: &str,
+    logged_in: Option<bool>,
+) -> String {
     let pid = pid.map_or(String::new(), |pid| format!("  \"pid\": {pid},\n"));
+    let session = logged_in.map_or(String::new(), |logged_in| {
+        format!("  \"session\": {{\n    \"loggedIn\": {logged_in}\n  }},\n")
+    });
     format!(
-        "{{\n  \"label\": \"com.acme.notes\",\n  \"unit\": {},\n  \"installed\": true,\n  \"running\": {running},\n  \"state\": \"{state}\",\n{pid}  \"notes\": [],\n  \"details\": []\n}}\n",
+        "{{\n  \"label\": \"com.acme.notes\",\n  \"unit\": {},\n  \"installed\": true,\n  \"running\": {running},\n  \"state\": \"{state}\",\n{pid}{session}  \"notes\": [],\n  \"details\": []\n}}\n",
         serde_json::to_string(&unit.to_string_lossy()).unwrap()
     )
 }
@@ -641,7 +673,11 @@ async fn a_launchd_print_gives_the_pinned_text_and_json() {
         let json = invoke_view(&box_, &["service", "status"], "json", &scenario)
             .await
             .unwrap();
-        assert_eq!(json, status_json(&unit, pid, running, state), "{state}");
+        assert_eq!(
+            json,
+            status_json_with(&unit, pid, running, state, Some(true)),
+            "{state}"
+        );
     }
 }
 
@@ -797,7 +833,7 @@ async fn linger_no_and_a_print_of_the_domain_that_exits_113_add_their_notes() {
     assert_eq!(
         session.stdout,
         format!(
-            "com.acme.notes: not loaded\n  unit  {}\n  note  There is no login session, so com.acme.notes starts when you log in.\n",
+            "com.acme.notes: not loaded, starts at next login\n  unit  {}\n  note  There is no login session, so com.acme.notes starts when you log in.\n",
             darwin.launchd_path("com.acme.notes").display()
         )
     );

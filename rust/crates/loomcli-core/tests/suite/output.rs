@@ -801,6 +801,123 @@ async fn an_override_keyed_by_a_declared_row_view_supersedes_its_whole_shape() {
     );
 }
 
+// views.test.ts: result views (ADR-0238). A declared view named in a result's views resolves
+// through the run's overrides; a bare view beside an override renders its own function.
+
+impl serde::Serialize for Page {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.title)
+    }
+}
+
+/// An application whose `show` Command declares a value result with `views`, under `overrides`
+/// and `plugins`, and emits one page.
+async fn resulting(
+    views: loomcli_core::ResultViews<Page>,
+    overrides: Vec<loomcli_core::ViewOverride>,
+    plugins: Vec<loomcli_core::Plugin>,
+) -> Ran {
+    let app = Application::new("views")
+        .plugins(plugins)
+        .overrides(overrides)
+        .command(loomcli_core::Command::new("show").result(views).action(
+            |ctx: Context<NoInputs, loomcli_core::ValueResult<Page>>| async move {
+                ctx.out.results(Page { title: "one" }).await
+            },
+        ));
+    run_with(
+        &app,
+        MockFields::new().argv(["show"]).release(distributed()),
+    )
+    .await
+}
+
+/// The plugin that declares `page`, with `overrides` of its own.
+fn declaring(overrides: Vec<loomcli_core::ViewOverride>) -> loomcli_core::Plugin {
+    let mut views: Vec<loomcli_core::ViewContribution> = vec![page().into()];
+    views.extend(overrides.into_iter().map(Into::into));
+    loomcli_core::Plugin::new("@fixture/page").views(views)
+}
+
+fn rendered(stdout: &str) -> Ran {
+    Ran {
+        status: 0,
+        stdout: stdout.to_owned(),
+        stderr: String::new(),
+    }
+}
+
+#[tokio::test]
+async fn a_declared_view_in_a_results_views_renders_its_default_when_nothing_overrides_it() {
+    let views = loomcli_core::ResultViews::new().declared("text", page());
+    assert_eq!(
+        resulting(views, vec![], vec![declaring(vec![])]).await,
+        rendered("page: one\n")
+    );
+}
+
+#[tokio::test]
+async fn an_applications_override_of_a_declared_view_reaches_a_result_that_names_it() {
+    let views = loomcli_core::ResultViews::new().declared("text", page());
+    let overrides = vec![override_view(page(), branded("app"))];
+    assert_eq!(
+        resulting(views, overrides, vec![declaring(vec![])]).await,
+        rendered("app: one\n")
+    );
+}
+
+#[tokio::test]
+async fn a_plugins_override_of_a_declared_view_reaches_a_result_that_names_it() {
+    let views = loomcli_core::ResultViews::new().declared("text", page());
+    let branding = declaring(vec![override_view(page(), branded("plugin"))]);
+    assert_eq!(
+        resulting(views, vec![], vec![branding]).await,
+        rendered("plugin: one\n")
+    );
+}
+
+#[tokio::test]
+async fn a_bare_view_in_a_results_views_renders_its_own_function_beside_an_override() {
+    let views = loomcli_core::ResultViews::new().view("text", branded("bare"));
+    let overrides = vec![override_view(page(), branded("app"))];
+    assert_eq!(
+        resulting(views, overrides, vec![declaring(vec![])]).await,
+        rendered("bare: one\n")
+    );
+}
+
+#[tokio::test]
+async fn an_override_of_a_declared_row_view_reaches_a_rows_result_that_names_it() {
+    use loomcli_core::RowView;
+    let records = view(
+        "@fixture/records",
+        RowView::new(|row: &Page, _, _: &ViewContext| format!("record: {}\n", row.title)),
+    );
+    let replacement =
+        RowView::new(|row: &Page, _, _: &ViewContext| format!("app: {}\n", row.title));
+    let app = Application::new("views")
+        .plugins([loomcli_core::Plugin::new("@fixture/records").views([records.clone()])])
+        .overrides([override_view(records.clone(), replacement)])
+        .command(
+            loomcli_core::Command::new("show")
+                .rows(loomcli_core::RowViews::new().view("text", records))
+                .action(
+                    |ctx: Context<NoInputs, loomcli_core::RowsResult<Page>>| async move {
+                        let rows = vec![Page { title: "one" }, Page { title: "two" }];
+                        ctx.out.results(rows).await
+                    },
+                ),
+        );
+    assert_eq!(
+        run_with(
+            &app,
+            MockFields::new().argv(["show"]).release(distributed())
+        )
+        .await,
+        rendered("app: one\napp: two\n")
+    );
+}
+
 #[test]
 fn two_views_under_one_identity_with_different_types_are_two_package_copies() {
     let copy: DeclaredView<String> = view(

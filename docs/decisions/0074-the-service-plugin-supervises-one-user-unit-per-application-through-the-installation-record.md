@@ -5,7 +5,7 @@ description: The service plugin contributes service install, uninstall, start, s
 status: accepted
 binds: all
 created: 2026-10-13
-modified: 2026-12-13
+modified: 2026-12-17
 ---
 
 # ADR-0074 - The service plugin supervises one user unit per application through the installation record
@@ -64,3 +64,4 @@ Accepted in 0.11.0.
 - 2026-11-18: [ADR-0178](0178-operators-control-log-files-and-levels-and-failures-name-the-runs-log.md), proposed, adds to `status` one `log` row per file the logging plugin writes, resolved in the status command's own environment, or a row naming the manager's console capture, and the optional `logs` member of `ServiceStatus`. It binds when that record is accepted.
 - 2026-11-20: [ADR-0216](0216-service-units-can-set-environment-output-and-stop-timeout.md), proposed, narrows the environment clause of **Argument words the graph routes** and **No output redirection** to units whose corresponding settings are absent. It also lets the author set the manager's stop timeout and adds a status row for the redirected output file. It narrows **An author probe** too. The `probe` is one of several optional settings, and `environment` is a second author function alongside it. It binds when that record is accepted.
 - 2026-12-13: [ADR-0225](0225-service-starts-and-status-check-verify-a-stable-process.md), proposed, narrows **No time limit** for observations after an accepted start and the comparison under `status --check`. It extends **Typed status** with the restarting state, optional restart count and last exit code, and a stability check on request. Ordinary status keeps exit 0 for every report. The change binds when ADR-0225 is accepted.
+- 2026-12-17: [ADR-0239](0239-service-install-defers-activation-to-the-next-login-and-returns-an-extensible-result.md), proposed, narrows the launchd install steps: install reads `launchctl print gui/<uid>` before it activates the agent, and with no login session it writes and records the agent, skips `enable`, the unload, and `bootstrap`, and succeeds with the activation `at-login`. It narrows **Linger stays the operator's.**: status and install report the session as a `session` member, and `start` and `restart` with no session fail with a plain sentence. `install` declares the typed result `ServiceInstallResult` on stdout, which an application extends with `installed` and re-renders with `override(serviceInstall, …)`. It narrows **A plugin Command group.**: the plugin also lists the declared view `serviceInstall`, so the Command group is no longer its only contribution. Every other rule here stands. It binds when ADR-0239 is accepted.

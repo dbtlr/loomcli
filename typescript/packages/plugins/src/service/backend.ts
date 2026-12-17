@@ -2,7 +2,7 @@ import type { Phrase } from '@loomcli/core';
 
 import { readCall, succeeded } from './manager.js';
 import type { Call, Manager, Read } from './manager.js';
-import type { ServiceState } from './types.js';
+import type { ServiceSession, ServiceState } from './types.js';
 import type { UnitValues } from './unit.js';
 
 /** One run's service: who runs it, its label, where its unit lives, and how its calls run. */
@@ -34,14 +34,31 @@ interface StateCall extends Call {
 /** Whether the start call accepted by the manager was a launchd bootstrap. */
 type StartMethod = 'bootstrap' | 'start';
 
+/** What a session read found: the session when it answered, and the note it adds. */
+interface SessionReading {
+  readonly session?: ServiceSession;
+  readonly notes: readonly Phrase[];
+}
+
+/**
+ * How install activated the unit: started by a call the start window confirms, with the session
+ * when the manager read it first, or left for the next login with the session that showed none.
+ */
+type Activation =
+  | { readonly kind: 'started'; readonly method: StartMethod; readonly session?: SessionReading }
+  | { readonly kind: 'at-login'; readonly session: SessionReading };
+
 /** What one platform's manager does for each child. The plugin exports no such seam. */
 interface Backend {
   readonly name: 'systemd' | 'launchd';
   /** The unit's path under the home directory and the environment. */
   readonly unitPath: (label: string, home: string, env: Manager['env']) => string;
   readonly render: (values: UnitValues) => string;
-  /** Loads and starts the unit once its file is in place, `written` when the file changed. */
-  readonly install: (service: Service, written: boolean) => Promise<StartMethod>;
+  /**
+   * Loads and starts the unit once its file is in place, `written` when the file changed, or
+   * leaves it for the next login when the manager has no session to load it in.
+   */
+  readonly install: (service: Service, written: boolean) => Promise<Activation>;
   /** Stops a recorded unit, and disables it where the manager does, before its file is removed. */
   readonly retire: (service: Service, path: string) => Promise<void>;
   /** What the manager needs once recorded files are removed. */
@@ -51,8 +68,10 @@ interface Backend {
   readonly restart: (service: Service) => Promise<StartMethod>;
   readonly stateCall: (service: Service) => StateCall;
   readonly readState: (stdout: string, installed: boolean) => Extract<Reading, { kind: 'state' }>;
-  readonly sessionNotes: (service: Service) => Promise<readonly Phrase[]>;
-  readonly notLoadedCode?: number;
+  /** The user's session and its note, from a bounded read that fails nothing. */
+  readonly readSession: (service: Service) => Promise<SessionReading>;
+  /** The codes a state read answers for a unit the manager has not loaded. */
+  readonly notLoadedCodes?: readonly number[];
 }
 
 /** The service and the backend selected by this run. */
@@ -69,7 +88,7 @@ async function readUnit({ backend, service }: ManagedUnit, installed: boolean): 
     if (answer.code === succeeded) {
       return backend.readState(answer.stdout, installed);
     }
-    if (answer.code === backend.notLoadedCode) {
+    if (backend.notLoadedCodes?.includes(answer.code) === true) {
       return { kind: 'state', running: false, state: installed ? 'not loaded' : 'not installed' };
     }
   }
@@ -98,5 +117,14 @@ function signalExitCode(signal: number | undefined): number | undefined {
   return signal === undefined ? undefined : signalOffset + signal;
 }
 
-export type { Backend, ManagedUnit, Reading, Service, StartMethod, StateCall };
+export type {
+  Activation,
+  Backend,
+  ManagedUnit,
+  Reading,
+  Service,
+  SessionReading,
+  StartMethod,
+  StateCall,
+};
 export { decimal, processId, readUnit, signalExitCode };

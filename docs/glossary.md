@@ -589,7 +589,7 @@ The type a view declares for the text it writes, such as `application/json` or `
 _Avoid_: Encoding (for the fact), format, content type, encoding name
 
 **Result**:
-What a Command declares it produces and its action emits once through `out.results`: one value under `result<Value>()`, or a sequence of rows under `rows<Row>()`, emitted as any iterable or async iterable. The author states the type, the declaration carries a record of views keyed by view name with the first as the default and an optional piped view for a stdout that is not a terminal, replaced by name through `views()` and never by identity, and a declared result owns stdout on that Command. No schema and no cardinality are part of it.
+What a Command declares it produces and its action emits once through `out.results`: one value under `result<Value>()`, or a sequence of rows under `rows<Row>()`, emitted as any iterable or async iterable. The author states the type, the declaration carries a record of views keyed by view name with the first as the default and an optional piped view for a stdout that is not a terminal, where a bare view is replaced by name through `views()` and a declared view also resolves through the Application's overrides, and a declared result owns stdout on that Command. No schema and no cardinality are part of it.
 _Avoid_: Return value, payload, output value, document, stream (for the declaration)
 
 **View name**:

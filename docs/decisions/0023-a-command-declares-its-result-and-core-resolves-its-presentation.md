@@ -5,7 +5,7 @@ description: A Command declares one value or a sequence of rows with a stated ty
 status: accepted
 binds: mixed
 created: 2026-09-11
-modified: 2026-12-13
+modified: 2026-12-17
 ---
 
 # ADR-0023 - A Command declares its result as named views, stdout belongs to the result, and machine presentations are views a formatter plugin declares
@@ -69,3 +69,4 @@ Accepted. The results implementation proves it through the example applications:
 - 2026-11-18: [ADR-0185](0185-jsonlrows-streams-json-lines-beside-the-whole-jsonl-view.md) supersedes the JSONL part of the 2026-09-15 entry: the formatter hook declares the row view `jsonlRows()` under `jsonl` for rows results and the whole view `jsonl()` for value results, leaving existing views alone. Separate factories preserve the exclusive `View` and `RowView` shapes and their different map inputs, since a factory has no result unit to derive from. `json()` and an explicitly declared `jsonl()` remain whole views. It binds when that record is accepted.
 - 2026-12-05: **Binding scope.** Shared declared value/rows results, stdout ownership, row vs whole views, `incompleteResult`, and formatter `json`/`jsonl` views bind every implementation. TypeScript's authoring state-machine types, `exactOptionalPropertyTypes` markers, and `@loomcli/plugins/{format,table,records}` subpaths bind TypeScript alone.
 - 2026-12-13: [ADR-0226](0226-a-result-may-name-a-piped-view-that-renders-when-stdout-is-not-a-terminal.md), proposed, narrows the rule that the first key, or the name `views()` gives as `default`, is the view core renders when nothing selects another: that holds when stdout is a terminal, and otherwise core renders the result's piped view, which `views()` names beside `default` and which is the default until one is named. `inspect()` publishes it as `piped` beside `default`. It binds when that record is accepted.
+- 2026-12-17: [ADR-0238](0238-a-declared-view-in-a-results-views-resolves-through-the-applications-overrides.md), proposed, supersedes in part the considered option that a result's presentation is replaced by name through `views()` and never through the Application's override list: that holds for bare views alone, and a declared view in a result's views resolves through the Application's overrides. The rest of this record stands. It binds when ADR-0238 is accepted.

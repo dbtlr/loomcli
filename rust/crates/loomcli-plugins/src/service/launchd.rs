@@ -6,12 +6,29 @@ use std::time::Duration;
 
 use loomcli_core::Error;
 
-use super::backend::{Reading, StartMethod, StateCall, Unit, decimal, normalized};
+use loomcli_core::FatalError;
+
+use super::backend::{
+    Activation, Reading, SessionReading, StartMethod, StateCall, Unit, Unreadable, decimal,
+    normalized,
+};
 use super::manager::{Answer, Call, READ_LIMIT, Read, SUCCEEDED};
 use super::messages;
+use super::stability::StartVerb;
+use super::status::ServiceSession;
 
 /// `launchctl`'s code for a service or domain that is not loaded.
-pub(super) const NOT_LOADED: i32 = 113;
+const NOT_LOADED: i32 = 113;
+
+/// `launchctl`'s code for a `gui/<uid>` domain it cannot find: an account with no login session.
+const NO_SUCH_DOMAIN: i32 = 112;
+
+/// `launchctl`'s code on macOS 15 for a `gui/<uid>` domain of an account with no login session.
+const UNSUPPORTED_DOMAIN: i32 = 125;
+
+/// The codes a `print` answers when nothing is loaded: a service that is not loaded, and a domain
+/// with no login session, which loads nothing.
+pub(super) const NOT_LOADED_CODES: [i32; 3] = [NOT_LOADED, NO_SUCH_DOMAIN, UNSUPPORTED_DOMAIN];
 
 /// `bootout`'s code for a service with no such process, which is not loaded.
 const NO_SUCH_PROCESS: i32 = 3;
@@ -19,8 +36,19 @@ const NO_SUCH_PROCESS: i32 = 3;
 /// `bootout`'s code for an unload already in progress.
 const IN_PROGRESS: i32 = 36;
 
-/// `bootout`'s codes that are no failure: not loaded, and an unload already in progress.
-const UNLOADED: [i32; 4] = [SUCCEEDED, NO_SUCH_PROCESS, IN_PROGRESS, NOT_LOADED];
+/// `bootout`'s codes that are no failure: not loaded, a domain with no login session, and an
+/// unload already in progress.
+const UNLOADED: [i32; 6] = [
+    SUCCEEDED,
+    NO_SUCH_PROCESS,
+    IN_PROGRESS,
+    NOT_LOADED,
+    NO_SUCH_DOMAIN,
+    UNSUPPORTED_DOMAIN,
+];
+
+/// The codes of a `print` that answers whether an agent is loaded.
+const LOADED_OR_NOT: [i32; 4] = [SUCCEEDED, NOT_LOADED, NO_SUCH_DOMAIN, UNSUPPORTED_DOMAIN];
 
 /// How long the unload wait pauses between two `print` calls, with no deadline.
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
@@ -47,13 +75,10 @@ fn launchctl(unit: &Unit<'_>, label: &str, args: &[&str]) -> Call {
     }
 }
 
-/// Whether `label`'s agent is loaded: `print` exits 0 when it is and 113 when it is not.
+/// Whether `label`'s agent is loaded: `print` exits 0 when it is, and 112, 113, or 125 when not.
 async fn is_loaded(unit: &Unit<'_>, label: &str) -> Result<bool, Error> {
     let call = launchctl(unit, label, &["print", &target(unit, label)]);
-    let (code, _) = unit
-        .manager
-        .expect_read(&call, &[SUCCEEDED, NOT_LOADED])
-        .await?;
+    let (code, _) = unit.manager.expect_read(&call, &LOADED_OR_NOT).await?;
     Ok(code == SUCCEEDED)
 }
 
@@ -90,6 +115,67 @@ async fn kickstart(unit: &Unit<'_>, kill: bool) -> Result<StartMethod, Error> {
     Ok(StartMethod::Start)
 }
 
+/// The read of the user's `gui/<uid>` domain, which answers whether there is a login session.
+fn domain_call(unit: &Unit<'_>) -> StateCall {
+    let name = domain(unit);
+    StateCall {
+        command: Call {
+            program: "launchctl",
+            args: vec!["print".to_owned(), name.clone()],
+            report: format!("launchctl print {name}"),
+        },
+        manager: "launchctl",
+        target: name,
+    }
+}
+
+/// The session a domain read's code shows, or none for a code that names no session.
+fn session_of(unit: &Unit<'_>, code: i32) -> Option<SessionReading> {
+    if code == SUCCEEDED {
+        return Some(SessionReading {
+            session: Some(ServiceSession::new(true, None)),
+            notes: Vec::new(),
+        });
+    }
+    NOT_LOADED_CODES.contains(&code).then(|| SessionReading {
+        session: Some(ServiceSession::new(false, None)),
+        notes: vec![messages::no_session(unit.label).into()],
+    })
+}
+
+/// The session and its note, from a bounded domain read that fails nothing but a cancelled run.
+pub(super) async fn read_session(unit: &Unit<'_>) -> Result<SessionReading, Error> {
+    let call = domain_call(unit);
+    Ok(match unit.manager.read(&call.command, READ_LIMIT).await? {
+        Read::Answered(Answer::Exited { code, .. }) => session_of(unit, code).unwrap_or_default(),
+        _ => SessionReading::default(),
+    })
+}
+
+/// The session check `install`, `start`, and `restart` make before they activate the agent: a
+/// bounded domain read whose every answer but a session or none fails the child, with the
+/// sentences a state read after a start fails with.
+async fn require_session_read(unit: &Unit<'_>, verb: StartVerb) -> Result<SessionReading, Error> {
+    let call = domain_call(unit);
+    let answer = unit.manager.read(&call.command, READ_LIMIT).await?;
+    if let Read::Answered(Answer::Exited { code, .. }) = &answer
+        && let Some(session) = session_of(unit, *code)
+    {
+        return Ok(session);
+    }
+    Err(Unreadable { call, answer }.start_failure(unit, verb).into())
+}
+
+/// Fails `start` or `restart` with the plain sentence when there is no login session.
+async fn require_session(unit: &Unit<'_>, verb: StartVerb) -> Result<(), Error> {
+    let reading = require_session_read(unit, verb).await?;
+    if reading.session.is_some_and(|session| session.logged_in) {
+        Ok(())
+    } else {
+        Err(FatalError::new(messages::no_session_to_start(unit.label, verb.word())).into())
+    }
+}
+
 /// Kickstarts a loaded agent, or bootstraps one that is not loaded.
 async fn kickstart_or_bootstrap(unit: &Unit<'_>, kill: bool) -> Result<StartMethod, Error> {
     if is_loaded(unit, unit.label).await? {
@@ -109,14 +195,22 @@ pub(super) fn unit_path(label: &str, home: &Path) -> PathBuf {
     )
 }
 
-/// Enables the agent, unloads it, and loads it again, changed or not, so launchd always runs the
-/// plist on disk. An earlier install that stopped between its write and its bootstrap is finished
-/// this way.
-pub(super) async fn install(unit: &Unit<'_>) -> Result<StartMethod, Error> {
+/// Checks for a login session, then enables the agent, unloads it, and loads it again, changed or
+/// not, so launchd always runs the plist on disk. An earlier install that stopped between its write
+/// and its bootstrap is finished this way. With no login session it activates nothing: launchd
+/// loads the plist at the next login, and `RunAtLoad` starts it.
+pub(super) async fn install(unit: &Unit<'_>) -> Result<Activation, Error> {
+    let session = require_session_read(unit, StartVerb::Install).await?;
+    if !session.session.is_some_and(|session| session.logged_in) {
+        return Ok(Activation::AtLogin { session });
+    }
     let call = launchctl(unit, unit.label, &["enable", &target(unit, unit.label)]);
     unit.manager.expect_change(&call, &[SUCCEEDED]).await?;
     unload(unit, unit.label).await?;
-    bootstrap(unit).await
+    Ok(Activation::Started {
+        method: bootstrap(unit).await?,
+        session: Some(session),
+    })
 }
 
 /// Unloads the agent a recorded plist names.
@@ -129,7 +223,9 @@ pub(super) async fn retire(unit: &Unit<'_>, path: &Path) -> Result<(), Error> {
     unload(unit, label).await
 }
 
+/// Checks for a login session, then kickstarts a loaded agent or bootstraps one that is not.
 pub(super) async fn start(unit: &Unit<'_>) -> Result<StartMethod, Error> {
+    require_session(unit, StartVerb::Start).await?;
     kickstart_or_bootstrap(unit, false).await
 }
 
@@ -137,7 +233,10 @@ pub(super) async fn stop(unit: &Unit<'_>) -> Result<(), Error> {
     unload(unit, unit.label).await
 }
 
+/// Checks for a login session, then kickstarts a loaded agent with `-k` or bootstraps one that is
+/// not.
 pub(super) async fn restart(unit: &Unit<'_>) -> Result<StartMethod, Error> {
+    require_session(unit, StartVerb::Restart).await?;
     kickstart_or_bootstrap(unit, true).await
 }
 
@@ -216,24 +315,6 @@ pub(super) fn read_printed(stdout: &str) -> Reading {
             && last_exit_code.is_none(),
         ..Reading::stopped(reported_state)
     }
-}
-
-/// The note a domain with no login session adds, or none for any other answer.
-pub(super) async fn session_notes(
-    unit: &Unit<'_>,
-) -> Result<Vec<loomcli_core::MessageText>, Error> {
-    let call = Call {
-        program: "launchctl",
-        args: vec!["print".to_owned(), domain(unit)],
-        report: String::new(),
-    };
-    let answer = unit.manager.read(&call, READ_LIMIT).await?;
-    Ok(match answer {
-        Read::Answered(Answer::Exited { code, .. }) if code == NOT_LOADED => {
-            vec![messages::no_session(unit.label).into()]
-        }
-        _ => Vec::new(),
-    })
 }
 
 pub(super) fn state_call(unit: &Unit<'_>) -> StateCall {

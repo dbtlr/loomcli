@@ -121,12 +121,12 @@ test('a source that carries an undefined async iterator falls to its synchronous
 });
 
 test.each(['declared-value', 'declared-rows'])(
-  "the Application's override list never reaches a %s result's views",
+  "the Application's override reaches a declared view in a %s result's views (ADR-0238)",
   async (scenario) => {
     await expect(results(scenario)).resolves.toEqual({
       status: 0,
       stderr: '',
-      stdout: 'original\nresolved:0\n',
+      stdout: 'replaced\nresolved:0\n',
     });
   },
 );

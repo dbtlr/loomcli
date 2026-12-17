@@ -12,7 +12,7 @@
  * - Installing. A distributed run on `linux` writes the pinned unit, records it in `service.json`,
  *   and calls `daemon-reload`, `enable`, and `restart` in that order; a second install calls no
  *   `daemon-reload` and prints the unchanged line. On `darwin` it writes the pinned plist and calls
- *   `enable` and `bootstrap`; a second install with the agent loaded unloads it, polls until
+ *   the session check, `enable`, and `bootstrap`; a second install with the agent loaded unloads it, polls until
  *   `print` exits 113, and calls `bootstrap`, and an install after an earlier one failed between
  *   its write and `bootstrap` prints the unchanged line and loads the plist on disk, and one whose
  *   text changed writes the plist, calls `enable`, unloads the agent, polls until `print` exits
@@ -20,7 +20,7 @@
  *   space, `"`, `$`, and `%`, and a description holding `&` and `<` each render with the pinned
  *   quoting. An install after the label changed stops and disables the earlier unit and removes its
  *   file. An application with no description renders its name as the description. Every child but
- *   `status` leaves stdout empty. Under umask `002`, the unit and the plist are written with mode
+ *   `install` and `status`, which send their results there, leaves stdout empty. Under umask `002`, the unit and the plist are written with mode
  *   `600`, and an install that finds a unit with mode `644` unchanged leaves it with mode `600`.
  * - Refusing. A source build and a development build each exit 1 with the pinned sentence and call
  *   nothing. An unrecorded file, a recorded file changed since, a symbolic link, and a directory at
@@ -56,6 +56,18 @@
  *   exit and restart count. A start or `status --check` compares after the fixed window. A change
  *   of pid or restart count fails, and status gives one final report before the failure. Bootstrap
  *   can wait for launchd's first process. Each bounded read has its own limit.
+ * - No login session. On `darwin`, a `print gui/<uid>` that exits 112, 113, or 125 makes `install`
+ *   write and record the plist, call nothing more, and send the at-login result in text and JSON; a
+ *   second install finds it unchanged and still activates nothing; any other code and a read that
+ *   runs out fail install. `start` and `restart` fail with the plain sentence, `stop` and
+ *   `uninstall` succeed on 112 and 125, and status reads 112 and 125 as not loaded, waiting for the
+ *   next login, with `--check` naming the missing session.
+ * - The install result. With a session, install reads the domain first and then makes the calls and
+ *   the start window it always has, sending the started result with its pid; on `linux` it reads
+ *   `State` and `Linger` after the window. A failed window sends no result. The `installed`
+ *   callback receives Loom's result, its members follow Loom's in their own order, scalars print as
+ *   rows, a reserved key is dropped, and one that throws fails with the unit installed. An
+ *   application's override of `serviceInstall` replaces the text and leaves the JSON.
  * - Waiting. A run aborted while launchd's unload is polled, one aborted during a manager call, and
  *   one aborted during a status read exit 130 and leave the record as the module left it.
  * - Settings and the graph. Each settings fault throws its pinned diagnostic at the call. `run`
@@ -184,6 +196,8 @@ interface Scenario {
   readonly run?: readonly string[];
   readonly description?: string | null;
   readonly probe?: 'rows' | 'throw';
+  readonly installed?: 'extras' | 'reserved' | 'throw';
+  readonly overrideInstall?: boolean;
   readonly answers?: Answers;
   readonly env?: Record<string, string | undefined>;
   readonly umask?: number;
@@ -236,6 +250,8 @@ async function run(box: Box, argv: string[], scenario: Scenario = {}) {
     label: scenario.label,
     platform: scenario.platform ?? 'linux',
     probe: scenario.probe,
+    installed: scenario.installed,
+    overrideInstall: scenario.overrideInstall,
     probeLog: box.probeLog,
     program: scenario.program ?? program,
     release: scenario.release ?? { build: 'distributed' },
@@ -394,6 +410,21 @@ function committedRecord(directories: readonly string[], path: string, text: str
   return `${JSON.stringify({ format: 1, state: 'committed', directories, files })}\n`;
 }
 
+/** The install view of a unit the start window saw running, with no notes and no output. */
+function startedText(unit: string, written: boolean, pid?: number): string {
+  const headline =
+    pid === undefined
+      ? 'Installed com.acme.notes and started it.'
+      : `Installed com.acme.notes and started it (pid ${String(pid)}).`;
+  return `${headline}\n  unit  ${unit} (${written ? 'written' : 'unchanged'})\n  next  Run notes service status to check on it.\n`;
+}
+
+/** The session read install makes on systemd once the start window passed. */
+const lingerRead = `loginctl show-user ${uid} --property=State,Linger`;
+
+/** The session check install, start, and restart make on launchd before they activate the agent. */
+const domainRead = `launchctl print ${domain}`;
+
 /** The answers that report a launchd agent is not loaded. */
 const notLoaded: Answers = { [`launchctl print ${agent}`]: { exit: 113 } };
 
@@ -503,9 +534,9 @@ describe('installing', () => {
     const box = sandbox();
     const result = await run(box, ['install']);
     expect(result.status).toBe(0);
-    expect(result.stdout).toBe('');
     const unit = systemdPath(box);
-    expect(lines(result.stderr)).toEqual([`Wrote ${unit}.`, 'Started com.acme.notes (pid 4120).']);
+    expect(result.stdout).toBe(startedText(unit, true, 4120));
+    expect(lines(result.stderr)).toEqual([`Wrote ${unit}.`]);
     expect(readFileSync(unit, 'utf8')).toBe(pinnedUnit(box));
     expect(readFileSync(linuxRecord(box), 'utf8')).toBe(
       committedRecord(
@@ -520,20 +551,19 @@ describe('installing', () => {
       'systemctl --user restart com.acme.notes.service',
       systemdShow,
       systemdShow,
+      lingerRead,
     ]);
     clearCalls(box);
     const second = await run(box, ['install']);
     expect(second.status).toBe(0);
-    expect(second.stdout).toBe('');
-    expect(lines(second.stderr)).toEqual([
-      `${unit} is unchanged.`,
-      'Started com.acme.notes (pid 4120).',
-    ]);
+    expect(second.stdout).toBe(startedText(unit, false, 4120));
+    expect(lines(second.stderr)).toEqual([`${unit} is unchanged.`]);
     expect(calls(box)).toEqual([
       'systemctl --user enable com.acme.notes.service',
       'systemctl --user restart com.acme.notes.service',
       systemdShow,
       systemdShow,
+      lingerRead,
     ]);
   });
 
@@ -542,13 +572,14 @@ describe('installing', () => {
     const plist = launchdPath(box);
     const result = await run(box, ['install'], { answers: bootstrapping(), platform: 'darwin' });
     expect(result.status).toBe(0);
-    expect(result.stdout).toBe('');
-    expect(lines(result.stderr)).toEqual([`Wrote ${plist}.`, 'Started com.acme.notes.']);
+    expect(result.stdout).toBe(startedText(plist, true));
+    expect(lines(result.stderr)).toEqual([`Wrote ${plist}.`]);
     expect(readFileSync(plist, 'utf8')).toBe(pinnedPlist(box));
     expect(JSON.parse(readFileSync(darwinRecord(box), 'utf8')).files).toEqual([
       { digest: digestOf(pinnedPlist(box)), path: plist },
     ]);
     expect(calls(box)).toEqual([
+      domainRead,
       `launchctl enable ${agent}`,
       `launchctl bootout ${agent}`,
       `launchctl print ${agent}`,
@@ -563,8 +594,10 @@ describe('installing', () => {
       platform: 'darwin',
     });
     expect(again.status).toBe(0);
-    expect(lines(again.stderr)).toEqual([`${plist} is unchanged.`, 'Started com.acme.notes.']);
+    expect(again.stdout).toBe(startedText(plist, false));
+    expect(lines(again.stderr)).toEqual([`${plist} is unchanged.`]);
     expect(calls(box)).toEqual([
+      domainRead,
       `launchctl enable ${agent}`,
       `launchctl bootout ${agent}`,
       `launchctl print ${agent}`,
@@ -581,8 +614,9 @@ describe('installing', () => {
       run: ['serve'],
     });
     expect(changed.status).toBe(0);
-    expect(changed.stdout).toBe('');
+    expect(changed.stdout).toBe(startedText(plist, true));
     expect(calls(box)).toEqual([
+      domainRead,
       `launchctl enable ${agent}`,
       `launchctl bootout ${agent}`,
       `launchctl print ${agent}`,
@@ -643,13 +677,9 @@ WantedBy=default.target
     clearCalls(box);
     const result = await run(box, ['install']);
     expect(result.status).toBe(0);
-    expect(result.stdout).toBe('');
+    expect(result.stdout).toBe(startedText(systemdPath(box), true, 4120));
     const old = systemdPath(box, 'com.acme.old');
-    expect(lines(result.stderr)).toEqual([
-      `Wrote ${systemdPath(box)}.`,
-      `Removed ${old}.`,
-      'Started com.acme.notes (pid 4120).',
-    ]);
+    expect(lines(result.stderr)).toEqual([`Wrote ${systemdPath(box)}.`, `Removed ${old}.`]);
     expect(existsSync(old)).toBe(false);
     expect(calls(box)).toEqual([
       'systemctl --user stop com.acme.old.service',
@@ -659,6 +689,7 @@ WantedBy=default.target
       'systemctl --user restart com.acme.notes.service',
       systemdShow,
       systemdShow,
+      lingerRead,
     ]);
     expect(JSON.parse(readFileSync(linuxRecord(box), 'utf8')).files).toEqual([
       { digest: digestOf(pinnedUnit(box)), path: systemdPath(box) },
@@ -681,7 +712,7 @@ WantedBy=default.target
     });
     expect(failed.status).toBe(1);
     expect(lines(failed.stderr)[0]).toBe(`Wrote ${plist}.`);
-    expect(calls(box)).toEqual([`launchctl enable ${agent}`]);
+    expect(calls(box)).toEqual([domainRead, `launchctl enable ${agent}`]);
     clearCalls(box);
     const rerun = await run(box, ['install'], {
       answers: bootstrapping([{ exit: 0 }]),
@@ -689,8 +720,10 @@ WantedBy=default.target
       run: ['serve'],
     });
     expect(rerun.status).toBe(0);
-    expect(lines(rerun.stderr)).toEqual([`${plist} is unchanged.`, 'Started com.acme.notes.']);
+    expect(rerun.stdout).toBe(startedText(plist, false));
+    expect(lines(rerun.stderr)).toEqual([`${plist} is unchanged.`]);
     expect(calls(box)).toEqual([
+      domainRead,
       `launchctl enable ${agent}`,
       `launchctl bootout ${agent}`,
       `launchctl print ${agent}`,
@@ -996,7 +1029,7 @@ describe('children', () => {
       expect(result.status).toBe(0);
       expect(result.stdout).toBe('');
       expect(calls(box)).toEqual(
-        child === 'stop' ? expected : [...expected, launchdPrint, launchdPrint],
+        child === 'stop' ? expected : [domainRead, ...expected, launchdPrint, launchdPrint],
       );
     }
     expect(readFileSync(launchdPath(box), 'utf8')).toBe(pinnedPlist(box));
@@ -1254,12 +1287,13 @@ interface StatusMembers {
   readonly state: string;
   readonly restarts?: number;
   readonly lastExitCode?: number;
+  readonly session?: { readonly loggedIn: boolean; readonly lingering?: boolean };
 }
 
 /** The status JSON of an installed unit, its members in the type's order. */
 function statusJson(
   unit: string,
-  { pid, running, state, restarts, lastExitCode }: StatusMembers,
+  { pid, running, state, restarts, lastExitCode, session }: StatusMembers,
   installed = true,
 ): string {
   const document = {
@@ -1271,6 +1305,7 @@ function statusJson(
     ...(pid === undefined ? {} : { pid }),
     ...(restarts === undefined ? {} : { restarts }),
     ...(lastExitCode === undefined ? {} : { lastExitCode }),
+    ...(session === undefined ? {} : { session }),
     notes: [],
     details: [],
   };
@@ -1283,7 +1318,7 @@ function shown(active: string, pid: number): Answers {
     [systemdShow]: {
       stdout: `ActiveState=${active}\nMainPID=${pid}\n`,
     },
-    [`loginctl show-user ${uid} --property=Linger`]: { stdout: 'Linger=yes\n' },
+    [`loginctl show-user ${uid} --property=State,Linger`]: { stdout: 'Linger=yes\n' },
   };
 }
 
@@ -1498,19 +1533,19 @@ describe('status', () => {
         stdout: `${agent} = {\n\tstate = running\n\tpid = 4120\n\tendpoints = {\n\t\tstate = other\n\t}\n}\n`,
       },
       'running (pid 4120)',
-      { pid: 4120, running: true, state: 'running' },
+      { pid: 4120, running: true, session: { loggedIn: true }, state: 'running' },
     ],
     [
       'a loaded agent with no process',
       { exit: 0, stdout: `${agent} = {\n\tstate = not running\n\t\tpid = 9\n}\n` },
       'not running',
-      { running: false, state: 'not running' },
+      { running: false, session: { loggedIn: true }, state: 'not running' },
     ],
     [
       'an agent that is not loaded',
       { exit: 113 },
       'not loaded',
-      { running: false, state: 'not loaded' },
+      { running: false, session: { loggedIn: true }, state: 'not loaded' },
     ],
   ])(
     'a launchd print of %s gives the pinned text and JSON',
@@ -1601,7 +1636,7 @@ describe('status', () => {
     const linger = await run(box, ['status'], {
       answers: {
         ...shown('active', 4120),
-        [`loginctl show-user ${uid} --property=Linger`]: { stdout: 'Linger=no\n' },
+        [`loginctl show-user ${uid} --property=State,Linger`]: { stdout: 'Linger=no\n' },
       },
     });
     expect(linger.stdout).toBe(
@@ -1618,7 +1653,7 @@ describe('status', () => {
       platform: 'darwin',
     });
     expect(session.stdout).toBe(
-      `com.acme.notes: not loaded\n  unit  ${launchdPath(darwin)}\n  note  There is no login session, so com.acme.notes starts when you log in.\n`,
+      `com.acme.notes: not loaded, starts at next login\n  unit  ${launchdPath(darwin)}\n  note  There is no login session, so com.acme.notes starts when you log in.\n`,
     );
   });
 
@@ -1629,7 +1664,7 @@ describe('status', () => {
     const scenario = {
       answers: {
         ...shown('active', 4120),
-        [`loginctl show-user ${uid} --property=Linger`]: { stdout: 'Linger=no\n' },
+        [`loginctl show-user ${uid} --property=State,Linger`]: { stdout: 'Linger=no\n' },
       },
       env: { LANG: 'de_DE.UTF-8' },
       german: true,
@@ -1652,7 +1687,7 @@ describe('status', () => {
     expect(fixtureResult31.status).toBe(0);
     const answers = {
       ...shown('active', 4120),
-      [`loginctl show-user ${uid} --property=Linger`]: { stdout: 'Linger=no\n' },
+      [`loginctl show-user ${uid} --property=State,Linger`]: { stdout: 'Linger=no\n' },
     };
     const result = await run(box, ['status'], { answers, probe: 'rows' });
     expect(result).toEqual({
@@ -1698,7 +1733,7 @@ function observedService(box: Box, platform: string) {
   const linux = platform === 'linux';
   const status = linux ? systemdShow : launchdPrint;
   const session = linux
-    ? `loginctl show-user ${uid} --property=Linger`
+    ? `loginctl show-user ${uid} --property=State,Linger`
     : `launchctl print ${domain}`;
   return {
     linux,
@@ -1838,6 +1873,7 @@ describe('service stability', () => {
           pid,
           restarts,
           running: true,
+          ...(linux ? {} : { session: { loggedIn: true } }),
           state: linux ? 'active' : 'running',
         }),
       });
@@ -1850,7 +1886,11 @@ describe('service stability', () => {
         probe: 'throw',
       });
       expect(restarted).toEqual({ status: 1, stderr: `${failure}\n`, stdout: '' });
-      expect(calls(box)).not.toContain(session);
+      // On launchd the session check precedes the restart; the start window itself reads no session.
+      expect(calls(box).filter((call) => call === session)).toEqual(linux ? [] : [session]);
+      expect(calls(box)[0]).toBe(
+        linux ? 'systemctl --user restart com.acme.notes.service' : session,
+      );
       expect(existsSync(box.probeLog)).toBe(false);
     },
   );
@@ -1902,7 +1942,7 @@ describe('service stability', () => {
       platform: 'darwin',
     });
     expect(started.status).toBe(0);
-    expect(lines(started.stderr).at(-1)).toBe('Started com.acme.notes (pid 4120).');
+    expect(started.stdout).toBe(startedText(launchdPath(box), true, 4120));
 
     const refused = await run(box, ['start'], {
       answers: { [launchdPrint]: [runningFirst, pendingFirst, runningFirst] },
@@ -2086,7 +2126,7 @@ describe('service stability', () => {
       expect(result.status).toBe(0);
       expect(lines(result.stderr)).toEqual(['Started com.acme.notes (pid 4120).']);
       expect(calls(box)).toEqual(
-        linux ? [change, status, status] : [status, change, status, status],
+        linux ? [change, status, status] : [domainRead, status, change, status, status],
       );
     },
   );
@@ -2193,6 +2233,372 @@ function unrouted(words: string): string {
 async function runGraph(words: readonly string[], build: 'distributed' | 'development') {
   return await runOnMock(serviceGraphApplication(words), { argv: ['serve'], release: { build } });
 }
+
+/** The answers for a `gui/<uid>` domain with no login session, by the code launchctl gives. */
+function noSession(code: number): Answers {
+  return {
+    [`launchctl print ${domain}`]: { exit: code },
+    [`launchctl print ${agent}`]: { exit: code },
+    [`launchctl bootout ${agent}`]: { exit: code },
+  };
+}
+
+const noSessionNote = 'There is no login session, so com.acme.notes starts when you log in.';
+
+describe('no login session', () => {
+  it.each([112, 113, 125])(
+    'an install on darwin whose domain read exits %i writes and records the agent, activates nothing, and reports at-login',
+    async (code) => {
+      const box = sandbox();
+      const plist = launchdPath(box);
+      const result = await run(box, ['install'], { answers: noSession(code), platform: 'darwin' });
+      expect(result).toEqual({
+        status: 0,
+        stderr: expect.any(String),
+        stdout: `Installed com.acme.notes. It starts at the next login.\n  unit  ${plist} (written)\n  note  ${noSessionNote}\n  next  Run notes service status after logging in to check on it.\n`,
+      });
+      expect(lines(result.stderr)).toEqual([`Wrote ${plist}.`]);
+      expect(readFileSync(plist, 'utf8')).toBe(pinnedPlist(box));
+      expect(JSON.parse(readFileSync(darwinRecord(box), 'utf8')).state).toBe('committed');
+      expect(calls(box)).toEqual([`launchctl print ${domain}`]);
+    },
+  );
+
+  it('the JSON view reports the at-login activation, the session, and the note', async () => {
+    const box = sandbox();
+    const result = await run(box, ['install', '--format', 'json'], {
+      answers: noSession(125),
+      platform: 'darwin',
+    });
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      label: 'com.acme.notes',
+      unit: launchdPath(box),
+      manager: 'launchd',
+      written: true,
+      activation: 'at-login',
+      running: false,
+      session: { loggedIn: false },
+      notes: [noSessionNote],
+      statusCommand: 'notes service status',
+    });
+    expect(Object.keys(JSON.parse(result.stdout))).toEqual([
+      'label',
+      'unit',
+      'manager',
+      'written',
+      'activation',
+      'running',
+      'session',
+      'notes',
+      'statusCommand',
+    ]);
+  });
+
+  it('a second install with no session finds the agent unchanged and still activates nothing', async () => {
+    const box = sandbox();
+    const first = await run(box, ['install'], { answers: noSession(125), platform: 'darwin' });
+    expect(first.status).toBe(0);
+    clearCalls(box);
+    const again = await run(box, ['install'], { answers: noSession(125), platform: 'darwin' });
+    expect(again.status).toBe(0);
+    expect(lines(again.stderr)).toEqual([`${launchdPath(box)} is unchanged.`]);
+    expect(again.stdout).toContain(`  unit  ${launchdPath(box)} (unchanged)\n`);
+    expect(calls(box)).toEqual([`launchctl print ${domain}`]);
+  });
+
+  it('an install whose domain read exits with another code fails naming the read', async () => {
+    const box = sandbox();
+    const result = await run(box, ['install'], {
+      answers: { [`launchctl print ${domain}`]: { exit: 5 } },
+      platform: 'darwin',
+    });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain(
+      `launchctl print ${domain} exited with 5. Run launchctl print ${domain} to see why.`,
+    );
+    expect(calls(box)).toEqual([`launchctl print ${domain}`]);
+  });
+
+  it('an install whose domain read never answers fails at the read limit', async () => {
+    const box = sandbox();
+    const result = await run(box, ['install'], {
+      answers: { [`launchctl print ${domain}`]: { hang: true } },
+      platform: 'darwin',
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      `launchctl did not report ${domain} within 5 seconds, so install ended the call. Run launchctl print ${domain} to see why.`,
+    );
+    expect(calls(box)).toEqual([`launchctl print ${domain}`]);
+  });
+
+  it.each([
+    ['start', 'start'],
+    ['restart', 'restart'],
+  ])(
+    '%s with no session fails with the plain sentence and runs nothing more',
+    async (verb, word) => {
+      const box = sandbox();
+      await expect(
+        run(box, ['install'], { answers: noSession(112), platform: 'darwin' }),
+      ).resolves.toMatchObject({ status: 0 });
+      clearCalls(box);
+      const result = await run(box, [verb], { answers: noSession(112), platform: 'darwin' });
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe('');
+      expect(lines(result.stderr)).toEqual([
+        `com.acme.notes cannot ${word} because there is no login session. Log in to start it.`,
+      ]);
+      expect(calls(box)).toEqual([`launchctl print ${domain}`]);
+    },
+  );
+
+  it.each([112, 125])('stop and uninstall succeed when launchctl answers %i', async (code) => {
+    const box = sandbox();
+    await expect(
+      run(box, ['install'], { answers: noSession(code), platform: 'darwin' }),
+    ).resolves.toMatchObject({ status: 0 });
+    clearCalls(box);
+    const stopped = await run(box, ['stop'], { answers: noSession(code), platform: 'darwin' });
+    expect(stopped.status).toBe(0);
+    expect(lines(stopped.stderr)).toEqual(['Stopped com.acme.notes.']);
+    expect(calls(box)).toEqual([`launchctl bootout ${agent}`, `launchctl print ${agent}`]);
+    clearCalls(box);
+    const removed = await run(box, ['uninstall'], { answers: noSession(code), platform: 'darwin' });
+    expect(removed.status).toBe(0);
+    expect(lines(removed.stderr)).toEqual([`Removed ${launchdPath(box)}.`]);
+    expect(existsSync(launchdPath(box))).toBe(false);
+  });
+
+  it.each([112, 125])(
+    'status reads an agent that launchctl answers %i for as not loaded, waiting for the next login',
+    async (code) => {
+      const box = sandbox();
+      await expect(
+        run(box, ['install'], { answers: noSession(code), platform: 'darwin' }),
+      ).resolves.toMatchObject({ status: 0 });
+      const text = await run(box, ['status'], { answers: noSession(code), platform: 'darwin' });
+      expect(text).toEqual({
+        status: 0,
+        stderr: '',
+        stdout: `com.acme.notes: not loaded, starts at next login\n  unit  ${launchdPath(box)}\n  note  ${noSessionNote}\n`,
+      });
+      const json = await run(box, ['status', '--format', 'json'], {
+        answers: noSession(code),
+        platform: 'darwin',
+      });
+      expect(JSON.parse(json.stdout)).toMatchObject({
+        running: false,
+        session: { loggedIn: false },
+        state: 'not loaded',
+      });
+      const check = await run(box, ['status', '--check'], {
+        answers: noSession(code),
+        platform: 'darwin',
+      });
+      expect(check.status).toBe(1);
+      expect(check.stderr).toContain(
+        'com.acme.notes is not loaded because there is no login session. Log in to start it.',
+      );
+    },
+  );
+
+  it('a status with a session reports it as logged in', async () => {
+    const box = sandbox();
+    await expect(
+      run(box, ['install'], { answers: bootstrapping(), platform: 'darwin' }),
+    ).resolves.toMatchObject({ status: 0 });
+    const json = await run(box, ['status', '--format', 'json'], {
+      answers: loaded,
+      platform: 'darwin',
+    });
+    expect(JSON.parse(json.stdout).session).toEqual({ loggedIn: true });
+  });
+});
+
+describe('the install result', () => {
+  it('an install on darwin with a session reads the domain, then makes the calls and the start window it always has', async () => {
+    const box = sandbox();
+    const plist = launchdPath(box);
+    const result = await run(box, ['install'], {
+      answers: {
+        [`launchctl print ${agent}`]: [
+          { exit: 113 },
+          { stdout: '\tstate = running\n\tpid = 4120\n' },
+        ],
+      },
+      platform: 'darwin',
+    });
+    expect(result).toEqual({
+      status: 0,
+      stderr: expect.any(String),
+      stdout: `Installed com.acme.notes and started it (pid 4120).\n  unit  ${plist} (written)\n  next  Run notes service status to check on it.\n`,
+    });
+    expect(lines(result.stderr)).toEqual([`Wrote ${plist}.`]);
+    expect(calls(box)).toEqual([
+      `launchctl print ${domain}`,
+      `launchctl enable ${agent}`,
+      `launchctl bootout ${agent}`,
+      `launchctl print ${agent}`,
+      `launchctl bootstrap ${domain} ${plist}`,
+      launchdPrint,
+      launchdPrint,
+    ]);
+  });
+
+  it('an install on linux reads the session after the start window and reports lingering', async () => {
+    const box = sandbox();
+    const result = await run(box, ['install', '--format', 'json'], {
+      answers: {
+        ...shown('active', 4120),
+        [`loginctl show-user ${uid} --property=State,Linger`]: {
+          stdout: 'State=active\nLinger=no\n',
+        },
+      },
+      output: 'logs/notes.log',
+    });
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      label: 'com.acme.notes',
+      unit: systemdPath(box),
+      manager: 'systemd',
+      written: true,
+      activation: 'started',
+      running: true,
+      pid: 4120,
+      session: { loggedIn: true, lingering: false },
+      notes: [
+        'Lingering is off, so com.acme.notes stops when you log out. Run loginctl enable-linger to keep it running.',
+      ],
+      output: { path: join(box.home, 'logs', 'notes.log'), exists: false },
+      statusCommand: 'notes service status',
+    });
+    expect(calls(box).at(-1)).toBe(`loginctl show-user ${uid} --property=State,Linger`);
+    const text = await run(box, ['install'], {
+      answers: {
+        ...shown('active', 4120),
+        [`loginctl show-user ${uid} --property=State,Linger`]: {
+          stdout: 'State=active\nLinger=no\n',
+        },
+      },
+      output: 'logs/notes.log',
+    });
+    expect(text.stdout).toBe(
+      `Installed com.acme.notes and started it (pid 4120).\n  unit    ${systemdPath(box)} (unchanged)\n  output  ${join(box.home, 'logs', 'notes.log')} (file missing)\n  note    Lingering is off, so com.acme.notes stops when you log out. Run loginctl enable-linger to keep it running.\n  next    Run notes service status to check on it.\n`,
+    );
+  });
+
+  it('a start that fails its window sends no result', async () => {
+    const box = sandbox();
+    const result = await run(box, ['install'], {
+      answers: {
+        [systemdShow]: { stdout: 'ActiveState=failed\nExecMainCode=1\nExecMainStatus=1\n' },
+      },
+    });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+  });
+
+  it("the author's members follow Loom's, scalars print as rows, and the callback receives Loom's result", async () => {
+    const box = sandbox();
+    const scenario = {
+      answers: { ...shown('active', 4120) },
+      installed: 'extras',
+    } satisfies Scenario;
+    const text = await run(box, ['install'], scenario);
+    expect(text.status).toBe(0);
+    expect(text.stdout).toBe(
+      `Installed com.acme.notes and started it (pid 4120).\n  unit    ${systemdPath(box)} (written)\n  health  ok, v1.5.0\n  listen  127.0.0.1:8080\n  port    8080\n  secure  false\n  next    Run notes service status to check on it.\n`,
+    );
+    const received = JSON.parse(readFileSync(box.probeLog, 'utf8'));
+    expect(received).toEqual({
+      aborted: false,
+      log: 'function',
+      platform: 'linux',
+      result: {
+        label: 'com.acme.notes',
+        unit: systemdPath(box),
+        manager: 'systemd',
+        written: true,
+        activation: 'started',
+        running: true,
+        pid: 4120,
+        notes: [],
+        statusCommand: 'notes service status',
+      },
+    });
+    const json = await run(box, ['install', '--format', 'json'], scenario);
+    const parsed = JSON.parse(json.stdout);
+    expect(Object.keys(parsed)).toEqual([
+      'label',
+      'unit',
+      'manager',
+      'written',
+      'activation',
+      'running',
+      'pid',
+      'notes',
+      'statusCommand',
+      'health',
+      'listen',
+      'nothing',
+      'port',
+      'routes',
+      'secure',
+      'tls',
+    ]);
+    expect(parsed).toMatchObject({
+      routes: ['/', '/notes'],
+      tls: { enabled: false },
+      nothing: null,
+    });
+  });
+
+  it("a reserved key the author returns is dropped and Loom's value stands, even where Loom omits it", async () => {
+    const box = sandbox();
+    const result = await run(box, ['install', '--format', 'json'], {
+      answers: noSession(125),
+      installed: 'reserved',
+      platform: 'darwin',
+    });
+    expect(result.status).toBe(0);
+    const parsed = JSON.parse(result.stdout);
+    expect(parsed.label).toBe('com.acme.notes');
+    expect('pid' in parsed).toBe(false);
+    expect(parsed.listen).toBe('127.0.0.1:8080');
+  });
+
+  it('a callback that throws fails the run, sends no result, and leaves the unit installed', async () => {
+    const box = sandbox();
+    const result = await run(box, ['install'], {
+      answers: { ...shown('active', 4120) },
+      installed: 'throw',
+    });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(lines(result.stderr)[0]).toBe(`Wrote ${systemdPath(box)}.`);
+    expect(readFileSync(systemdPath(box), 'utf8')).toBe(pinnedUnit(box));
+  });
+
+  it("an application's override of serviceInstall replaces the text and leaves the JSON", async () => {
+    const box = sandbox();
+    const scenario = {
+      answers: noSession(125),
+      installed: 'extras',
+      overrideInstall: true,
+      platform: 'darwin',
+    } satisfies Scenario;
+    const text = await run(box, ['install'], scenario);
+    expect(text.stdout).toBe('com.acme.notes is waiting for a login on 127.0.0.1:8080.\n');
+    const json = await run(box, ['install', '--format', 'json'], scenario);
+    expect(JSON.parse(json.stdout)).toMatchObject({
+      activation: 'at-login',
+      listen: '127.0.0.1:8080',
+    });
+  });
+});
 
 describe('settings and the graph', () => {
   it.each<[Partial<ServiceSettings>, string]>([
