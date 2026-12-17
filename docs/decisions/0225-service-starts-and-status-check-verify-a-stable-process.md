@@ -40,4 +40,4 @@ Accepted in 0.21.0.
 
 ## Changelog
 
-- 2026-12-17: [ADR-0238](0238-service-install-defers-activation-to-the-next-login-and-returns-an-extensible-result.md), proposed, narrows **Observe the process.** for `install`: an install on launchd with no login session activates nothing and runs no start window, and reports the activation `at-login`. Its successful start is reported in the typed `ServiceInstall` result on stdout rather than as a `Started` line. It binds when ADR-0238 is accepted.
+- 2026-12-17: [ADR-0238](0238-service-install-defers-activation-to-the-next-login-and-returns-an-extensible-result.md), proposed, narrows **Observe the process.** for `install`: an install on launchd with no login session activates nothing and runs no start window, and reports the activation `at-login`. Its successful start is reported in the typed `ServiceInstallResult` on stdout rather than as a `Started` line. It binds when ADR-0238 is accepted.
