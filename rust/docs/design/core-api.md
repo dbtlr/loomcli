@@ -2186,6 +2186,22 @@ write. If the fact declares no files and `output` is unset, `status` reports `Se
 with `ServiceConsoleCapture::Journald` or `ServiceConsoleCapture::None`. The `service` feature can
 read the file fact with the logging writers disabled.
 
+`ServiceState` and `ServiceStatus` carry `session: Option<ServiceSession>` after
+`last_exit_code`; the JSON spells its members `loggedIn` and `lingering`. On launchd, `install`,
+`start`, and `restart` read `launchctl print gui/<uid>` before they activate the agent, under the
+five-second read limit, and with no login session `install` leaves the agent for the next login
+(ADR-0238).
+
+`install` sends a `ServiceInstallResult`: a flattened `install: ServiceInstall`, Loom's members in
+the reference's order, then `extras: serde_json::Map<String, Value>`, the author's members. Its
+`text` view is the declared view `views::service_install()`, identity
+`@loomcli/plugins/service/install`, placed with `ResultViews::declared` so an application's
+`override_view` reaches it (ADR-0237), and its `json` view is the formatter's. `.installed(callback)`
+is called once with an `InstalledContext` holding the result and the install run's host, signal,
+log, and `invoke` method, and returns `InstalledMembers`, a JSON map, from a boxed future. A name a
+`ServiceInstall` member takes is dropped at run time; an `Err` takes the ordinary failure path with
+the unit left installed and no result sent.
+
 The `ServiceStatus` JSON adds `output` then `logs` after `details` when present. The text view
 shows `output` and `log` rows below the unit path and above the probe's rows. `.probe(callback)`
 is called once for an installed unit and returns `ProbeRows` from a boxed future. It receives
