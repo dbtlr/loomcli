@@ -2105,8 +2105,9 @@ impl Output {
     }
 
     /// One `out.results` call under a value result: the selected view over the value, written to
-    /// stdout with no line break added. A result's views carry no identity, so no override reaches
-    /// them.
+    /// stdout with no line break added. A declared view resolves through the run's registry, the
+    /// Application's overrides first, then each plugin's, then its default, as `out.render`
+    /// resolves it (ADR-0237); a bare view, a hook's included, renders its own function.
     pub(crate) async fn results_value<V: Serialize + Send + Sync + 'static>(
         &self,
         channel: &Channel,
@@ -2116,6 +2117,9 @@ impl Output {
             let (binding, view) = self.selected(channel)?;
             if let Some(view) = view.downcast_ref::<View<V>>() {
                 self.render_whole(Stream::Stdout, None, view, &binding.apply(value)?)?
+            } else if let Some(view) = view.downcast_ref::<DeclaredView<V>>() {
+                let data = binding.apply(value)?;
+                self.render_whole(Stream::Stdout, Some(view.identity()), &view.view, &data)?
             } else {
                 match view.downcast_ref::<ResultView>() {
                     Some(ResultView::Whole(view)) => {
@@ -2134,7 +2138,8 @@ impl Output {
     }
 
     /// One `out.results` call under a rows result: a sequence on stdout through the selected view,
-    /// row by row under a row view and once at the end of the source under a whole view.
+    /// row by row under a row view and once at the end of the source under a whole view. A
+    /// declared view resolves through the run's registry as a value result's does.
     pub(crate) async fn results_rows<R: Serialize + Send + Sync + 'static>(
         &self,
         channel: &Channel,
@@ -2145,6 +2150,12 @@ impl Output {
             let view = match entry {
                 RowViewEntry::Whole(view) => SequenceView::Whole(view.clone()),
                 RowViewEntry::Row(view) => SequenceView::Rows(view.clone()),
+                RowViewEntry::DeclaredWhole(view) => {
+                    SequenceView::Whole(self.views().whole(Some(view.identity()), &view.view))
+                }
+                RowViewEntry::DeclaredRow(view) => {
+                    SequenceView::Rows(self.resolve_rows(Some(view.identity()), &view.view))
+                }
             };
             return self
                 .sequence(Stream::Stdout, source, view, |row| binding.apply(row))
@@ -2164,7 +2175,8 @@ impl Output {
     }
 }
 
-/// A result view stored type-erased: a `View<V>`, a `RowViewEntry<R>`, or a hook's `ResultView`.
+/// A result view stored type-erased: a `View<V>`, a `DeclaredView<V>`, a `RowViewEntry<R>`, or a
+/// hook's `ResultView`.
 type ViewEntryRef = Arc<dyn std::any::Any + Send + Sync>;
 
 /// A whole view over JSON data, read as a whole view over the JSON rows of a sequence.
