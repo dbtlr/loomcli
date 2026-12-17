@@ -36,12 +36,7 @@ export const serviceInstall = view<ServiceInstallResult>(`${packageName}/service
   render: installText,
 });
 
-export type {
-  ServiceInstall,
-  ServiceInstallResult,
-  ServiceLogs,
-  ServiceSession,
-} from './types.js';
+export type { ServiceInstall, ServiceInstallResult, ServiceLogs, ServiceSession } from './types.js';
 
 // The plugin pack's member of MessagePackages, which this entry's declarations load.
 export type {} from '../registry.js';
