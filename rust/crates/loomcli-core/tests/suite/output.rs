@@ -801,7 +801,7 @@ async fn an_override_keyed_by_a_declared_row_view_supersedes_its_whole_shape() {
     );
 }
 
-// views.test.ts: result views (ADR-0237). A declared view named in a result's views resolves
+// views.test.ts: result views (ADR-0238). A declared view named in a result's views resolves
 // through the run's overrides; a bare view beside an override renders its own function.
 
 impl serde::Serialize for Page {

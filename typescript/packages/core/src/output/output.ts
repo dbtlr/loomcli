@@ -1827,7 +1827,7 @@ export class Output {
   /**
    * The view one sequence writes through, in the shape its own view carries, resolved through this
    * invocation's registry: `out.render`'s call-site view as ADR-0021 requires, and a result's view
-   * as ADR-0237 requires, so a declared view meets its overrides and a bare view its own function.
+   * as ADR-0238 requires, so a declared view meets its overrides and a bare view its own function.
    */
   private sequenceView(value: ResultView): SequenceView<never> {
     const { registry } = this;

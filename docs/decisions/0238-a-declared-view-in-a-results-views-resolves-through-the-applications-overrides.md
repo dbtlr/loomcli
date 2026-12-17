@@ -1,6 +1,6 @@
 ---
 type: adr
-title: ADR-0237 - A declared view in a result's views resolves through the Application's overrides
+title: ADR-0238 - A declared view in a result's views resolves through the Application's overrides
 description: When the view a result renders through is a declared view, core resolves it through the run's registry, the Application's overrides first, then each plugin's in installation order, then its default, as out.render resolves it. A bare view, every pack view and json() included, still resolves to its own function. So a plugin that declares a result with a declared view lets an application replace that presentation with override(), without reaching the plugin's Command. It supersedes in part ADR-0023's rule and ADR-0021's 2026-09-14 clause that the override list never reaches a result's presentation.
 status: proposed
 binds: all
@@ -8,7 +8,7 @@ created: 2026-12-17
 modified: 2026-12-17
 ---
 
-# ADR-0237 - A declared view in a result's views resolves through the Application's overrides
+# ADR-0238 - A declared view in a result's views resolves through the Application's overrides
 
 ## Context
 
@@ -31,7 +31,7 @@ That reason covers bare views alone. A plugin that declares a result on its own 
 
 ## Consequences
 
-A plugin can declare a result whose text an application rewords or rebrands with `override()`, and its JSON stays the plugin's. The service plugin's `install` is the first, under [ADR-0238](0238-service-install-defers-activation-to-the-next-login-and-returns-an-extensible-result.md). A view the application overrides renders the application's function wherever the result renders, in a terminal, in a pipe, and in an MCP tool call.
+A plugin can declare a result whose text an application rewords or rebrands with `override()`, and its JSON stays the plugin's. The service plugin's `install` is the first, under [ADR-0239](0239-service-install-defers-activation-to-the-next-login-and-returns-an-extensible-result.md). A view the application overrides renders the application's function wherever the result renders, in a terminal, in a pipe, and in an MCP tool call.
 
 [Results](../core/results.md) and [Views](../core/views.md) state the rule. This record supersedes in part ADR-0023's considered option that a result's presentation is replaced by name through `views()` and never through the Application's override list, and the clause of ADR-0021's 2026-09-14 entry that the override list never reaches a result's presentation. Both now hold for bare views alone. The rest of both records stands. Each carries a dated entry.
 

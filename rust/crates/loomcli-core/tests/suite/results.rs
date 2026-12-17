@@ -450,7 +450,7 @@ fn result_command(
 }
 
 // results.test.ts: the Application's override reaches a declared view in a result's views
-// (ADR-0237), for a value result and for a rows result.
+// (ADR-0238), for a value result and for a rows result.
 
 #[tokio::test]
 async fn the_applications_override_reaches_a_declared_view_in_a_value_results_views() {
