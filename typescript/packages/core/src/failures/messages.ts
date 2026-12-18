@@ -1,6 +1,6 @@
 /*
- * The operator sentences of core's failure classes, under ADR-0164. Each export is a sentence a
- * phrasebook may hold, under ADR-0200, and the phrasing they share lives in `wording.ts`.
+ * The operator sentences of core's failure classes. Each export is a sentence a
+ * phrasebook may hold, and the phrasing they share lives in `wording.ts`.
  * `tests/message-voice.test.ts` holds this module to the failure message voice.
  */
 import { escapeControlCharacters } from '../support/controls.js';

@@ -27,7 +27,7 @@ import { withSumsLine } from './sha256sums.js';
 import { systemErrorCode } from './system-error.js';
 
 /*
- * The Rust adapter's build, under ADR-0223: the release platform of a target triple, the release
+ * The Rust adapter's build: the release platform of a target triple, the release
  * facts a Rust build bakes through `LOOM_RELEASE`, the host triple `rustc -vV` reports, and the
  * `cargo build` whose binary is copied into place with its line in `SHA256SUMS`.
  */

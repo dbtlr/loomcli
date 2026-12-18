@@ -1,6 +1,6 @@
 /*
- * The operator sentences of validation, missing inputs, option groups, and content inputs, under
- * ADR-0164. `tests/message-voice.test.ts` holds this module to the failure message voice.
+ * The operator sentences of validation, missing inputs, option groups, and content inputs.
+ * `tests/message-voice.test.ts` holds this module to the failure message voice.
  */
 import { quoted } from '../failures/wording.js';
 import { escapeControlCharacters } from '../support/controls.js';

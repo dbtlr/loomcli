@@ -1,6 +1,6 @@
 /*
- * Acceptance plan for loom init in a Rust package (docs/toolchain/init.md, A Rust package;
- * ADR-0223). Each case runs in-process on a mock process whose `cargo` is a script that records
+ * Acceptance plan for loom init in a Rust package (docs/toolchain/init.md, A Rust package).
+ * Each case runs in-process on a mock process whose `cargo` is a script that records
  * each call and, for `cargo add`, adds the crates to `Cargo.toml` as cargo would. It is proven when
  * those runs produce these results:
  *
@@ -25,7 +25,7 @@
  *   with the host member to use instead; an edited one draws the drift warning, and `--force`
  *   re-renders it. The piece `skill` writes the changelog skill, the one text both adapters
  *   render, and `loom-rust`, the Rust authoring skill, each with its link under `.claude/skills/`,
- *   and never the TypeScript authoring skill (ADR-0232). An unedited managed file under
+ *   and never the TypeScript authoring skill. An unedited managed file under
  *   `loom-rust` that the running `loom` does not render is removed, and a drifted one stays with
  *   the warning.
  *   `install.sh` reads the release name from the binary target and the repository from

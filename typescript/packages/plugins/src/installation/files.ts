@@ -159,7 +159,7 @@ interface RecordRequest {
 
 /**
  * Whose files, and the run's log, which records a change event for each file the module writes or
- * removes, under ADR-0165.
+ * removes.
  */
 interface RecordChange extends RecordRequest {
   readonly log: Log;

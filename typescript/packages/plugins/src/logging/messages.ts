@@ -1,7 +1,7 @@
 import { escapeControlCharacters } from '@loomcli/core';
 
 /*
- * The operator sentences of the logging plugin, under ADR-0164, ADR-0165, and ADR-0174: the
+ * The operator sentences of the logging plugin: the
  * messages of the log lines `-v` and `-vv` show. `tests/message-voice.test.ts` holds this module to
  * the failure message voice.
  */

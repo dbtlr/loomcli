@@ -1,6 +1,5 @@
 /*
- * Acceptance plan for piped views (docs/decisions/0226-a-result-may-name-a-piped-view-that-renders-when-stdout-is-not-a-terminal.md,
- * docs/core/results.md#the-piped-view).
+ * Acceptance plan for piped views (docs/core/results.md#the-piped-view).
  *
  * A piped view is proven when fixture applications run in process on a mock process whose stdout
  * is, or is not, a terminal. Every application installs `help()`, `version()`, and `format()`, so

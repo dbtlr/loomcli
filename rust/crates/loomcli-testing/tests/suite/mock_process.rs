@@ -1177,7 +1177,7 @@ mod the_keyboard {
     }
 }
 
-/// ADR-0227's mock cases: a call's process group, its streamed stdin and output, the signal that
+/// Mock cases: a call's process group, its streamed stdin and output, the signal that
 /// ended it, and an answer that names a signal.
 mod process_groups_ending_signals_and_streams {
     use super::*;

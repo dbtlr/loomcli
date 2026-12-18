@@ -1,6 +1,6 @@
 /*
- * Acceptance plan for loom build in a Rust package (docs/toolchain/build.md#loom-build-in-a-rust-package,
- * ADR-0223). Each case runs in-process on a mock process, with a fake `cargo` that answers cargo's
+ * Acceptance plan for loom build in a Rust package (docs/toolchain/build.md#loom-build-in-a-rust-package).
+ * Each case runs in-process on a mock process, with a fake `cargo` that answers cargo's
  * JSON messages and writes an executable, and a fake `rustc` that reports a host triple:
  *
  * - The build. `loom build` runs `cargo build --release` for the package's one binary target,

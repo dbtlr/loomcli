@@ -1,5 +1,5 @@
 /*
- * The phrases of an invocation by name's issues, under ADR-0200: each names its export in
+ * The phrases of an invocation by name's issues: each names its export in
  * `messages.ts` and carries its values, so core renders it in the run's language.
  */
 import { phrases } from '../localization/phrase.js';

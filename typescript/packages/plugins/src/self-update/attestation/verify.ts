@@ -257,7 +257,7 @@ async function furthestFault(
 }
 
 /**
- * Verifies an attestation of the asset under ADR-0212: lists the provenance attestations of the
+ * Verifies an attestation of the asset: lists the provenance attestations of the
  * digest, brings Sigstore's trust root current, then checks each in GitHub's order. When none
  * passes, the run fails with the furthest fault. Nothing falls back to the digest alone.
  */

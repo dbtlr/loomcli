@@ -4,7 +4,7 @@
  * a start and the reads that status makes have a time limit. Each call's output is captured and
  * never printed. Each call that
  * started is named at -v once it ends, and each call that changes a unit and exits with an accepted
- * code records `Program run.`, under ADR-0165.
+ * code records `Program run.`.
  */
 
 import { FatalError } from '@loomcli/core';

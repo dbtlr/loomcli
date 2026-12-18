@@ -2107,7 +2107,7 @@ impl Output {
     /// One `out.results` call under a value result: the selected view over the value, written to
     /// stdout with no line break added. A declared view resolves through the run's registry, the
     /// Application's overrides first, then each plugin's, then its default, as `out.render`
-    /// resolves it (ADR-0238); a bare view, a hook's included, renders its own function.
+    /// resolves it; a bare view, a hook's included, renders its own function.
     pub(crate) async fn results_value<V: Serialize + Send + Sync + 'static>(
         &self,
         channel: &Channel,

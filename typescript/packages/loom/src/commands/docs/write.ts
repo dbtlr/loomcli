@@ -125,8 +125,8 @@ async function readTypeScript(context: DocsContext, directory: string) {
 }
 
 /**
- * Reads the command references of a Rust package's application through its reader crate, under
- * ADR-0223. `--application` names a TypeScript module, so it fails with exit code 2.
+ * Reads the command references of a Rust package's application through its reader crate.
+ * `--application` names a TypeScript module, so it fails with exit code 2.
  */
 async function readRust(context: DocsContext, directory: string) {
   if (context.options.application !== undefined) {

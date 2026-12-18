@@ -1,5 +1,5 @@
 /**
- * The child programs a run starts through `host.spawn`, under ADR-0107 and
+ * The child programs a run starts through `host.spawn`, in
  * docs/core/host.md#child-programs. The real handle's cases start the test's own runtime as the
  * child, so they hold under Node and Bun.
  *
@@ -13,7 +13,7 @@
  *   An abort of `signal` ends the child with SIGTERM, `kill` delivers a signal, and the code of a
  *   child a signal ended is 128 plus its number. A command no program answers to is `unstarted`,
  *   and `spawn` never throws. A detached child runs in a process group of its own.
- * - ADR-0227. A child under `processGroup` leads a session and process group of its own, and `kill`
+ * - A child under `processGroup` leads a session and process group of its own, and `kill`
  *   and an abort reach its grandchild, which a child without it leaves running. `exited` names the
  *   signal that ended the child, one it sent itself included, and none for a child that exited on
  *   its own. A piped stdin serves a per-line exchange, and its `write` and `end` resolve, never
@@ -743,7 +743,7 @@ test.skipIf(process.versions.bun !== undefined)(
 );
 
 /**
- * ADR-0227's real-handle cases: a child under `processGroup` leads a session and process group of
+ * Real process handles: a child under `processGroup` leads a session and process group of
  * its own, every signal reaches the group, `exited` names the signal that ended the child, and a
  * piped stdin takes writes while the child runs. Each case runs `sh` as the child, and a case that
  * starts a grandchild ends it itself, so no process outlives the test.

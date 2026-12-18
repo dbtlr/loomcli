@@ -1,5 +1,5 @@
 /*
- * The operator sentences of the plugin contract, under ADR-0164. `tests/message-voice.test.ts` holds
+ * The operator sentences of the plugin contract. `tests/message-voice.test.ts` holds
  * this module to the failure message voice.
  */
 

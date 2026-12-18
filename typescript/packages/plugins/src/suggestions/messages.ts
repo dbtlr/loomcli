@@ -1,5 +1,5 @@
 /*
- * The operator sentences of the suggestions plugin, under ADR-0164. `tests/message-voice.test.ts`
+ * The operator sentences of the suggestions plugin. `tests/message-voice.test.ts`
  * holds this module to the failure message voice.
  */
 import { escapeControlCharacters } from '@loomcli/core';

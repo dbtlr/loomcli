@@ -24,7 +24,7 @@ import { optionError } from './option-error.js';
 type BuildContext = Parameters<ActionHandler<typeof buildCommand>>[0];
 
 /**
- * Fails each option that names a TypeScript module or Bun's work with exit code 2, under ADR-0223:
+ * Fails each option that names a TypeScript module or Bun's work with exit code 2:
  * `--entry`, `--application`, `--watch`, `--define`, and the `node`, `bun`, `bun-<platform>`, and
  * `npm` targets. Any other `--target` is a triple cargo reads.
  */
@@ -46,7 +46,7 @@ function refuseTypeScriptOptions(options: BuildContext['options']): void {
 }
 
 /**
- * Builds a Rust package's binary with cargo, or prints its facts, under ADR-0223. A release with no
+ * Builds a Rust package's binary with cargo, or prints its facts. A release with no
  * `--target` builds for the host triple `rustc -vV` reports, passed to cargo, so a default target in
  * cargo's configuration cannot build a binary its asset name does not match.
  */

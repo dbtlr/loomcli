@@ -1,7 +1,7 @@
 /**
  * What the installed-files module observes on disk and the writes it makes there, each through a
  * synchronous call whose failure throws the runtime's error. It reads `node:crypto` on first use,
- * so a run that hashes and stages no file never loads it (ADR-0135).
+ * so a run that hashes and stages no file never loads it.
  */
 import {
   accessSync,

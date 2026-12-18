@@ -1,5 +1,5 @@
 //! The growth check: a change may add to the behind list only for a case whose expected output it
-//! changed, because Rust work only shrinks the list (ADR-0006).
+//! changed, because Rust work only shrinks the list.
 
 use std::fs;
 use std::path::Path;
@@ -95,7 +95,7 @@ pub fn render(unexplained: &[Growth]) -> String {
         text.push_str(&format!("  {}: {}\n", g.id, parts.join(", ")));
     }
     text.push_str(
-        "Rust work only shrinks behind.json (ADR-0006), so a new difference here is a regression \
+        "Rust work only shrinks behind.json, so a new difference here is a regression \
          to fix. A case may be added or widened only in the change that alters its files under \
          conformance/expected/, or that moves the parts accepted.json listed for it.\n",
     );
@@ -232,7 +232,7 @@ mod tests {
             "behind.json grows for cases whose expected output this change leaves unchanged:\n  \
              jsonkit-a: stdout, exit\n  \
              textstat-b: files\n\
-             Rust work only shrinks behind.json (ADR-0006), so a new difference here is a regression \
+             Rust work only shrinks behind.json, so a new difference here is a regression \
              to fix. A case may be added or widened only in the change that alters its files under \
              conformance/expected/, or that moves the parts accepted.json listed for it.\n"
         );

@@ -2,7 +2,7 @@ name: Release
 
 # Reconciles npm, the annotated tag, and the GitHub Release with the participating manifest version.
 # Every push to main runs it; a dispatch re-runs it at main's head. Every job holds one permission.
-# See docs/decisions/0016-a-release-merge-publishes-through-one-idempotent-workflow.md.
+# See docs/maintaining/release-workflow.md.
 
 on:
   push:

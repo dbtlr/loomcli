@@ -170,18 +170,18 @@ mv -f "$staging" "$record/install.json"
 
 /** What `loom.config.json` adds to an installer script, each optional. */
 export interface InstallerOptions {
-  /** The command and message the script runs and prints after it installs, under ADR-0131. */
+  /** The command and message the script runs and prints after it installs. */
   readonly postInstall?: PostInstall | undefined;
-  /** The release name, under ADR-0214, which names the asset the script requests. */
+  /** The release name, which names the asset the script requests. */
   readonly releaseName?: string | undefined;
-  /** The text before `v<version>` in the tag of the release a version names, under ADR-0223. */
+  /** The text before `v<version>` in the tag of the release a version names. */
   readonly tagPrefix?: string | undefined;
 }
 
 /**
  * The installer script `loom init` manages at `install.sh`, without its header, for the
  * application's name and the GitHub repository, `owner/name`, it installs releases from. The
- * optional release name, from `loom.config.json` under ADR-0214, names the asset it requests; the
+ * optional release name, from `loom.config.json`, names the asset it requests; the
  * installed file, the record, and the sentences keep the application's name. The optional tag
  * prefix, which the schema holds to portable names each followed by `/`, opens the tag of the
  * release a version names, `<tagPrefix>v<version>`; an install that names no version still reads

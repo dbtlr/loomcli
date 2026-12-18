@@ -1,5 +1,5 @@
 /*
- * The operator sentences of the installed-files module, under ADR-0164. Each caller is a different
+ * The operator sentences of the installed-files module. Each caller is a different
  * command, so a step names no command. `tests/message-voice.test.ts` holds this module to the
  * failure message voice.
  */

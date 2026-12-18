@@ -31,7 +31,7 @@ function finalVersion(current: SemVer, minimum: Version): SemVer {
 }
 
 /**
- * The package's last release under ADR-0132: its version when stable. While the version is a
+ * The package's last release: its version when stable. While the version is a
  * prerelease, the highest version among the changelog's release sections, or `0.0.0` when the
  * changelog is missing or holds none.
  */

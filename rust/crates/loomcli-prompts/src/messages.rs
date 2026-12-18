@@ -1,4 +1,4 @@
-//! The operator sentences of the questions, under the reference's ADR-0164. Each is a function of
+//! The operator sentences of the questions. Each is a function of
 //! the values it repeats, or a constant.
 
 use loomcli_core::escape_control_characters;

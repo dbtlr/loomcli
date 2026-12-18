@@ -74,7 +74,7 @@ const vAndDigits = /^v\d+$/u;
 const anyFolder = /^/u;
 
 /**
- * ADR-0211's global roots, row for row. Each tail lists, in order, the last components before the
+ * Global package manager roots. Each tail lists, in order, the last components before the
  * outermost `node_modules`, ending just before it. No real layout matches two rows.
  */
 const globalRoots: readonly GlobalRoot[] = [

@@ -8,7 +8,7 @@
  *   `×`. Two lines stack in start order, a lane message written between their frames lands above
  *   both, and a question asked while they run holds them still and lets each catch up once when it
  *   is answered.
- * - The other ends (ADR-0170). A skipped line reads its message under `ℹ`, dim throughout, a warned
+ * - The other ends. A skipped line reads its message under `ℹ`, dim throughout, a warned
  *   line its message under `⚠`, the glyph alone in the warning token, and a line skipped with no
  *   message its label; compat forms read `i` and `‼`. A cleared line leaves nothing: the rows above
  *   and below it stay as they were with no blank row between. After any end, every end method and

@@ -14,7 +14,7 @@ import type { CargoManifest } from './cargo-manifest.js';
 import { cargoRequirementUnwritable } from './messages.js';
 
 /*
- * The version requirements a cut sets under ADR-0230. Crates.io accepts a path dependency only with
+ * The version requirements a cut sets. Crates.io accepts a path dependency only with
  * a `version` beside it, so a cut that sets a package's version also sets the requirement of each
  * path dependency on that package, in the manifests the cut already reads.
  */

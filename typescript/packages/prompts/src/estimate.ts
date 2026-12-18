@@ -1,5 +1,5 @@
 /*
- * A progress line's rate and time left, under ADR-0171: computed from the counts its author reports
+ * A progress line's rate and time left: computed from the counts its author reports
  * and the clock the line reads for its elapsed time, so it adds no timer.
  */
 

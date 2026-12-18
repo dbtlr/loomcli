@@ -1,5 +1,5 @@
 /*
- * The phrasing an input's sentences name it through, under ADR-0200: a wording module, which the
+ * The phrasing an input's sentences name it through: a wording module, which the
  * sentences of `messages.ts` and the Developer Diagnostics of declarations compose, so no
  * phrasebook covers it. `tests/message-voice.test.ts` reads it as it reads a message module.
  */

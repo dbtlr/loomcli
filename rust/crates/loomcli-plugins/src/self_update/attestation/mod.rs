@@ -1,4 +1,4 @@
-//! Self-update's attestation, under ADR-0212: before it downloads the asset, the Command verifies a
+//! Self-update's attestation: before it downloads the asset, the Command verifies a
 //! GitHub artifact attestation of the digest `SHA256SUMS` lists, signed by the pinned workflow on
 //! the release's tag, and never falls back to the digest alone.
 //!
@@ -510,7 +510,7 @@ fn further(known: Option<Fault>, fault: Fault) -> Fault {
     }
 }
 
-/// Verifies an attestation of the asset under ADR-0212: lists the provenance attestations of the
+/// Verifies an attestation of the asset: lists the provenance attestations of the
 /// digest, brings Sigstore's trust root current, then checks each in GitHub's order. When none
 /// passes, the run fails with the furthest fault. Nothing falls back to the digest alone.
 pub(crate) async fn verify_attestation(workflow: &str, check: &Check<'_>) -> Result<(), Stop> {

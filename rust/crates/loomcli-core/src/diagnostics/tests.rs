@@ -136,7 +136,7 @@ fn shared_rules_keep_their_pinned_headlines_and_explanations() {
     ];
     // Keep the wording for the features Rust currently supports until the corresponding ports land.
     // `failure-encoder-taken` is the exception: Rust has the piped view, and its entry holds the
-    // reference's wording after ADR-0226, which is newer than the captured file.
+    // reference's wording for piped views, which is newer than the captured file.
     let pending = [
         (
             "@loomcli/core/failure-encoder-taken",

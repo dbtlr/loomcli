@@ -1,5 +1,5 @@
 /*
- * The operator sentences of the self-update plugin, under ADR-0164. It imports only core's escaping
+ * The operator sentences of the self-update plugin. It imports only core's escaping
  * and text helpers, so the update notice's hook loads no request code. `tests/message-voice.test.ts`
  * holds this module to the failure message voice.
  */
@@ -238,7 +238,7 @@ const resolvedVersion = 'Resolved {tag} on the {channel} channel.';
 const verifiedAssetDigest = 'Verified {asset} against SHA256SUMS.';
 
 /*
- * The attestation's sentences, under ADR-0212. The subpath `@loomcli/plugins/self-update/attestation`
+ * The attestation's sentences. The subpath `@loomcli/plugins/self-update/attestation`
  * and the Command's refusal before any request say them.
  */
 

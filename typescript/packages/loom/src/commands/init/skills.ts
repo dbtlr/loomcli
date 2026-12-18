@@ -43,7 +43,7 @@ import { realOrResolved, skillRootHintLine, writeSkillRootKey } from './skill-ro
 import type { SkillRootPlan } from './skill-root.js';
 
 /*
- * The piece `skill` of `loom init`, for each language adapter, under ADR-0228. Each skill's files
+ * The piece `skill` of `loom init`, for each language adapter. Each skill's files
  * are managed files under `<skill root>/.agents/skills/<name>/`, each header naming the `loom` that
  * wrote it, and `<skill root>/.claude/skills/<name>` is a relative symbolic link to the folder. An
  * older `loom` leaves a newer one's folder alone. The sweep removes init's own files the running
@@ -58,7 +58,7 @@ const agentsSkills = '.agents/skills';
 /** The folder, below a root, that holds each skill's link, which Claude Code reads. */
 const claudeSkills = '.claude/skills';
 
-/** The name of the TypeScript authoring skill's folder before ADR-0228. */
+/** The name of the TypeScript authoring skill's folder before language-specific skill names. */
 const earlierAuthoringSkill = 'loom';
 
 /** One file of a skill: its path below the skill's folder and its content without the header. */

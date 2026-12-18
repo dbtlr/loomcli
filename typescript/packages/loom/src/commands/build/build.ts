@@ -58,7 +58,7 @@ import { buildRustPackage } from './rust.js';
 
 /**
  * A `--target npm` in a package whose configuration file does not turn the launcher packages on,
- * which fails with exit code 2 before the build reads anything else, under ADR-0213.
+ * which fails with exit code 2 before the build reads anything else.
  */
 class NpmModeOffError extends UsageError {
   constructor() {
@@ -69,7 +69,7 @@ class NpmModeOffError extends UsageError {
 
 /**
  * A `--target npm` output directory that is the package directory or holds it, which fails with
- * exit code 2 before the build compiles, under ADR-0213.
+ * exit code 2 before the build compiles.
  */
 class NpmOutOverlapError extends UsageError {
   constructor(out: string, relation: string, directory: string) {
@@ -80,7 +80,7 @@ class NpmOutOverlapError extends UsageError {
 
 /**
  * A `--target npm` package whose `name` is outside npm's package name rule, which fails with exit
- * code 2 before the build compiles, under ADR-0213, because each package's folder is named for it.
+ * code 2 before the build compiles, because each package's folder is named for it.
  */
 class NpmPackageNameError extends UsageError {
   constructor(name: string) {
@@ -314,7 +314,7 @@ interface NpmRequest {
 
 /**
  * Writes the launcher package and a platform package per listed platform into `<out>/npm`, or the
- * directory `--out` names, under ADR-0213. Each binary is the one `loom build --release --target
+ * directory `--out` names. Each binary is the one `loom build --release --target
  * bun-<platform>` compiles, whose release facts bake the launcher package's name as `npmPackage`.
  * It answers the directory it wrote, and the warning of a build that carried no skills folder.
  */
@@ -399,7 +399,7 @@ function detectedPackage(cwd: string, config: LoomConfig): LoomPackage | undefin
 
 /**
  * Builds the package's application for one target, or prints its facts or define pair, through
- * the adapter of the package's language, under ADR-0223.
+ * the adapter of the package's language.
  */
 export const buildApplication: ActionHandler<typeof buildCommand> = async (context) => {
   const { host, onShutdown, options, out, provided, signal } = context;
@@ -449,7 +449,7 @@ export const buildApplication: ActionHandler<typeof buildCommand> = async (conte
     }
     const manifest = readManifest(directory);
     const target = choice ?? hostTarget(host);
-    // The release name: `--name`, else the configuration's `name`, else the bin, under ADR-0214.
+    // The release name: `--name`, else the configuration's `name`, else the bin.
     const releaseName = options.name ?? provided.config.name;
     const facts = buildFacts({
       build: options.build ?? (options.watch ? 'development' : 'distributed'),

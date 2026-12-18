@@ -4,7 +4,7 @@
 //!
 //! Core reads the installation record (`install.json`, through `loomcli_core::shipping`); this
 //! module writes each plugin's own file beside it, `<record>/<plugin>.json`, under the
-//! reference's [installation record] contract and ADR-0071. It is internal to the pack: no
+//! reference's [installation record] contract. It is internal to the pack: no
 //! feature exports it, and the `installation` feature that compiles it is turned on by the
 //! `completion`, `manpage`, `skills`, `mcp`, `self-update`, and `service` features.
 //!

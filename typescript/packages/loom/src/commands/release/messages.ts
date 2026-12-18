@@ -1,5 +1,5 @@
 /*
- * The operator sentences of `loom release` and the helpers that serve it, under ADR-0164. `loom pr
+ * The operator sentences of `loom release` and the helpers that serve it. `loom pr
  * check` loads this module too. A launch never does. Every value is escaped, except `output`.
  * `tests/message-voice.test.ts` holds this module to the failure message voice.
  */

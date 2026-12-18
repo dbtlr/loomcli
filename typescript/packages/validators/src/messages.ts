@@ -1,5 +1,5 @@
 /*
- * The catalog's operator sentences, under ADR-0164. A sentence repeats a rule's settings and never
+ * The catalog's operator sentences. A sentence repeats a rule's settings and never
  * the rejected value. `tests/message-voice.test.ts` holds this module to the failure message voice.
  */
 import { escapeControlCharacters } from '@loomcli/core';

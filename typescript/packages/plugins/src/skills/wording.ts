@@ -1,5 +1,5 @@
 /*
- * The skills plugin's status-note wording, under ADR-0200's wording modules: the install step the
+ * The skills plugin's status-note wording: the install step the
  * notes repeat. Each note is a sentence of `messages.ts`, chosen in `status-notes.ts`.
  * `tests/message-voice.test.ts` reads this module as a message module.
  */

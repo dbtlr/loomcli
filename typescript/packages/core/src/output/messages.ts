@@ -1,6 +1,6 @@
 /*
- * The sentences core's output says to the operator, under ADR-0164. Each export is a sentence a
- * phrasebook may hold, under ADR-0200. `tests/message-voice.test.ts` holds this module to the
+ * The sentences core's output says to the operator. Each export is a sentence a
+ * phrasebook may hold. `tests/message-voice.test.ts` holds this module to the
  * failure message voice.
  */
 import { routedSubject } from '../failures/wording.js';

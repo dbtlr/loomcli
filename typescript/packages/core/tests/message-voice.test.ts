@@ -1,6 +1,6 @@
 // @module-tag docs
 /*
- * Core's voice test, under ADR-0164. Every sentence core says to an operator lives in a message
+ * Core's voice test. Every sentence core says to an operator lives in a message
  * module beside the code that raises or writes it, and this test holds those modules to the banned
  * words of the voice page and rule 5's escaping, the rest of core's sources to gathering, and every
  * source file to rule 6's ban on outside text, so a caller's read is pinned with its reason. The
@@ -110,8 +110,7 @@ const exceptions: VoiceExceptions = {
     },
     'output/log.ts': {
       'form.message': {
-        reason:
-          "A log event's message, which a logging plugin records and ADR-0047 counts as no operator message.",
+        reason: 'A logging plugin records this event template. Core renders it separately at -v.',
         sites: 1,
       },
     },

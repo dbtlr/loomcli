@@ -4,7 +4,7 @@ import { expect, test } from 'vite-plus/test';
 import { Application, Command, NonCallableCommandError, locate } from '../src/index.js';
 
 /*
- * Acceptance plan for arguments beside children (ADR-0160, docs/core/commands.md).
+ * Acceptance plan for arguments beside children (docs/core/commands.md).
  *
  * - A root with an action declares arguments and holds children. A plain word that names a child
  *   routes into it, and any other plain word fills the first argument, after which no later word

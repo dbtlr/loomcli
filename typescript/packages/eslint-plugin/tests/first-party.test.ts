@@ -36,7 +36,7 @@ const config: Linter.Config[] = [
     ...plugin.configs.recommended,
   },
   {
-    // These are the exceptions the repository's own process rule names (ADR-0107, ADR-0135).
+    // These are the exceptions the repository's own process rule names.
     // They are the YAML guard and the plugins' built-in loader.
     // They are also the toolchain's application readers, each its own program.
     files: [

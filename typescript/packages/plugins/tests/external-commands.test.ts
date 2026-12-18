@@ -1,5 +1,5 @@
 /**
- * Acceptance plan for the external-commands plugin (docs/plugins/external-commands.md, ADR-0192).
+ * Acceptance plan for the external-commands plugin (docs/plugins/external-commands.md).
  *
  * - Without the plugin, and with it when no program answers, an unknown command prints and exits
  *   byte for byte as before, suggestions included, through `run()` and `invoke()`.

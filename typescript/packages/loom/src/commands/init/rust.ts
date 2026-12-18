@@ -38,7 +38,7 @@ import type { SkillRootPlan } from './skill-root.js';
 import { rustSkills, writeSkills } from './skills.js';
 
 /*
- * `loom init` in a Rust package, the Rust language adapter's scaffold under ADR-0223. Init writes
+ * `loom init` in a Rust package, the Rust language adapter's scaffold. Init writes
  * no `package.json` here, and writes `loom.config.json` only to hold a confirmed
  * `paths.skillRoot`. The scaffold files sit where cargo finds them,
  * because `paths.source`, `paths.application`, and `paths.entry` do not apply in a Rust package;

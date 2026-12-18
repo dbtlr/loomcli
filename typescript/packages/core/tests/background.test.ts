@@ -67,7 +67,7 @@
  *   foreground run that reads `Ctrl-C` during the wait ends with status 130 and prints nothing of
  *   its action; and the same run started as a background job writes no query, neither stops nor
  *   hangs, and ends with status 0. A raw-mode switch in a background job stops the process under
- *   both runtimes, which is why the foreground check exists, as ADR-0092 records.
+ *   both runtimes, which is why the foreground check exists.
  */
 
 import { spawn, spawnSync } from 'node:child_process';

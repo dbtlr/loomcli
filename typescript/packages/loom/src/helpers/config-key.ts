@@ -5,7 +5,7 @@ import { withoutByteOrderMark } from './byte-order-mark.js';
 /*
  * Adds one key under `paths` to the text of a configuration file that reads as JSON with comments,
  * keeping every byte of the file around it: its comments, its other keys and their order, its
- * indentation, and its line endings. `loom init` writes `paths.skillRoot` this way, under ADR-0228,
+ * indentation, and its line endings. `loom init` writes `paths.skillRoot` this way,
  * the one key it writes into a file the author may hold.
  */
 

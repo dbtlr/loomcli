@@ -1,5 +1,5 @@
 /*
- * The four change events every first-party plugin shares, under ADR-0165: one `info` log event for
+ * The four change events every first-party plugin shares: one `info` log event for
  * each change a plugin makes outside the process. A plugin raises them through the `log` its
  * action, middleware, or `afterReplace` context already holds, so the event's `plugin` field tells
  * the plugins apart. A read and a failed change raise none, because core logs the failure itself.

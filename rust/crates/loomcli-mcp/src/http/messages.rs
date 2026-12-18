@@ -1,4 +1,4 @@
-//! The error text the HTTP transport answers with, under the reference's ADR-0164. It repeats only
+//! The error text the HTTP transport answers with. It repeats only
 //! the server's own revisions, keys, headers, and limit, never a value a request carried, so it
 //! needs no escaping helper.
 

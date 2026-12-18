@@ -26,7 +26,7 @@
  *   and each link into the repository names the running version's tag. `--only skill` writes it
  *   beside the changelog skill, each with its link under `.claude/skills/`. Re-running re-renders
  *   an unedited file and warns about an edited one, as for any managed file. `skill-root.test.ts`
- *   proves the skill root, the links, the version rule, and the earlier `loom` folder (ADR-0228).
+ *   proves the skill root, the links, the version rule, and the earlier `loom` folder.
  * - A file the running loom no longer ships. With the piece `skill` selected, a Markdown file under
  *   a skill's folder that carries init's header and matches its checksum is removed with one
  *   line, and so is a directory the removal empties. An edited one stays and draws a warning of its
@@ -42,7 +42,7 @@
  * - The post-install declaration. Init renders the `postInstall` of `loom.config.json` into
  *   `install.sh` without loading the application module, so a module that throws while it loads
  *   changes nothing. A package that declares none gets the script with no post-install step, and a
- *   `command` the schema rejects fails init with code 2 and writes no script (ADR-0158).
+ *   `command` the schema rejects fails init with code 2 and writes no script.
  */
 
 import { spawnSync } from 'node:child_process';

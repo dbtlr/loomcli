@@ -1,5 +1,5 @@
 /*
- * Acceptance plan for pipe (docs/libs/validators.md#pipe, ADR-0141).
+ * Acceptance plan for pipe (docs/libs/validators.md#pipe).
  *
  * - Running. A token passes first and then each step on the value the stage before it accepted;
  *   the first rejection ends the pipe with that stage's issues unchanged, and a later stage never

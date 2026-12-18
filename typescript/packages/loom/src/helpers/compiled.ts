@@ -1,5 +1,5 @@
 /*
- * A compiled `loom` binary carries the files the bundle reads beside itself, under ADR-0223. Bun
+ * A compiled `loom` binary carries the files the bundle reads beside itself. Bun
  * gives every module of a compiled binary the binary's own address in its embedded file system,
  * which it roots at `/$bunfs/`, so the address tells a run of the binary from a run of the bundle
  * or the source. A run outside the binary never loads what the binary carries.

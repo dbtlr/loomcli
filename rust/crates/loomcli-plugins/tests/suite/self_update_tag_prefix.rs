@@ -1,4 +1,4 @@
-//! Ports the tag-prefix cases of `self-update.test.ts` and `update-notices.test.ts` (ADR-0229): the
+//! Ports the tag-prefix cases of `self-update.test.ts` and `update-notices.test.ts`: the
 //! `self-update` Command and the update notices on a mock process against a fake GitHub for one
 //! repository, `acme/tools`, that releases two applications. `notes`, built with the prefix
 //! `notes/`, owns the latest release, and `sync`, built with `sync/`, does not. The feed writes each

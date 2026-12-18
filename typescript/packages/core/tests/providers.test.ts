@@ -1,5 +1,5 @@
 /**
- * Acceptance plan for providers (docs/core/providers.md, ADR-0108), proven in the test's own
+ * Acceptance plan for providers (docs/core/providers.md), proven in the test's own
  * process on `mockProcess`, under Node and Bun:
  *
  * - Opting in. An action reads each value its Command's `uses` lists under `provided`, and a value

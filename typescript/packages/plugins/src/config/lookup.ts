@@ -400,7 +400,7 @@ function startDirectory(lookup: Lookup): string {
 
 /**
  * The directories the project walk looks in, bounded by the host's ceiling when it names one. A
- * relative ceiling resolves against `host.cwd`, as the walk's start does, under ADR-0220.
+ * relative ceiling resolves against `host.cwd`, as the walk's start does.
  */
 function projectDirectories(lookup: Lookup, home: string | undefined): string[] {
   const { ceiling, cwd } = lookup.host;

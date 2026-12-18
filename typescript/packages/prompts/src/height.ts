@@ -1,6 +1,6 @@
 /*
- * How a run's open progress lines share the terminal's height, under ADR-0172's The terminal's
- * height and ADR-0173's extension of it to task groups: each open line, a task included, keeps its
+ * How a run's open progress lines share the terminal's height.
+ * Each open line, a task included, keeps its
  * own row, the rows left are divided among the lines that have a log, and the rows the log rows
  * leave are divided among the trees that show finished tasks' end lines. Each tree draws as one
  * frame, which reads the height at each frame it builds and draws the smaller of each share and

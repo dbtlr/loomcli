@@ -7,7 +7,7 @@
  * installation and its terminal is 80 columns. The refresh program the run spawns runs the same
  * application in-process with the words, directory, and environment of the spawn. The session and
  * process group a refresh child leads are a real process's, so that case alone starts the process
- * fixture (ADR-0103: signals and process identity).
+ * fixture (signals and process identity).
  *
  * - The notice. A fresh cache naming `1.5.1` on the running `stable` channel prints the Command's
  *   line and then the pinned notice on stderr, the notice through `lanes.info`, wrapped at the
@@ -56,7 +56,7 @@
  *   stale cache.
  * - Silent faults. A cache directory that cannot be written, and a `program` naming a missing file,
  *   each exit 0 with the Command's line alone on stderr and nothing on stdout.
- * - Tag prefixes (ADR-0229). An application built with the prefix `notes/` writes
+ * - Tag prefixes. An application built with the prefix `notes/` writes
  *   `"tagPrefix":"notes/"` last in the run's write and the refresh's, finds a cache with no member
  *   or with `sync/` stale, prints no notice from it, and writes `null` before it refreshes. A cache
  *   with the member is stale for an application with no prefix. With the refresh failing, a second
@@ -897,7 +897,7 @@ test('a cache directory whose parents are missing is created with them, by the r
   expectRefreshed(readFileSync(join(cache, 'update.json'), 'utf8'), from, '1.5.1');
 });
 
-// A process test under ADR-0103: a session and a process group belong to real processes, which
+// A process test: a session and a process group belong to real processes, which
 // `detached` gives the refresh child, and no mock holds them.
 test.skipIf(process.platform !== 'linux')(
   'the refresh child leads its own session and process group, apart from the run',
@@ -1237,7 +1237,7 @@ test('the cache is fresh from its checked time until 24 hours later, and stale o
 });
 
 /*
- * Tag prefixes, under ADR-0229. `notes` is built with the tag prefix `notes/`, in a repository whose
+ * Tag prefixes. `notes` is built with the tag prefix `notes/`, in a repository whose
  * feed also holds `sync/` releases; a cache records the prefix it was written for.
  */
 

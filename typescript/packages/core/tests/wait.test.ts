@@ -1,5 +1,5 @@
 /**
- * The waits a run makes through `host.wait`, under ADR-0237 and docs/core/host.md#waits.
+ * The waits a run makes through `host.wait`, in docs/core/host.md#waits.
  *
  * - Through the handle. `host.wait` reaches the handle's `wait` with the same arguments, in a run, an
  *   invocation by name, and an action's `invoke`, and passes a wait whose signal has already

@@ -1,5 +1,5 @@
 /*
- * The operator sentences of the dotenv plugin, under ADR-0164. `tests/message-voice.test.ts` holds
+ * The operator sentences of the dotenv plugin. `tests/message-voice.test.ts` holds
  * this module to the failure message voice.
  */
 import { escapeControlCharacters } from '@loomcli/core';

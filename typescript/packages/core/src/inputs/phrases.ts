@@ -1,5 +1,5 @@
 /*
- * The phrases of core's input sentences and issues, under ADR-0200: each names its export in
+ * The phrases of core's input sentences and issues: each names its export in
  * `messages.ts` and carries its values, so core renders it in the run's language.
  */
 import { phrases } from '../localization/phrase.js';

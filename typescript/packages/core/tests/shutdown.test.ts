@@ -1,5 +1,5 @@
 /**
- * The shutdown an ending signal starts, under docs/core/signals.md and ADR-0106, proven in the
+ * The shutdown an ending signal starts, under docs/core/signals.md, proven in the
  * test's own process through a mock's signal source. Every case raises its signal on a mock, so
  * nothing reaches the process the tests run in.
  *

@@ -1,6 +1,6 @@
 /*
- * Acceptance plan for a Cargo workspace root and the requirements a cut sets (ADR-0230,
- * docs/toolchain/build.md#loom-build-in-a-rust-package, docs/toolchain/changelog.md). Each case
+ * Acceptance plan for a Cargo workspace root and the requirements a cut sets
+ * (docs/toolchain/build.md#loom-build-in-a-rust-package, docs/toolchain/changelog.md). Each case
  * runs through the public commands in-process on a mock process, in a sandbox with a ceiling:
  *
  * 1. The key wins: a package's `[package] workspace` key names its root, whatever the manifests

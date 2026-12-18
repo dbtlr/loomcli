@@ -32,7 +32,7 @@ import type { RunHost } from './run-host.js';
 import { builtExecutable, supervise } from './rust-build.js';
 
 /*
- * The Rust adapter's read of an application's command graph, under ADR-0223: `cargo metadata`
+ * The Rust adapter's read of an application's command graph: `cargo metadata`
  * finds the package's library target, its target directory, and the Loom crates it resolves; loom
  * writes a reader crate under the target directory that depends on the library by path and on those
  * crates at the same versions and sources, with the workspace's patches; cargo builds it, and the

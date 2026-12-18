@@ -1,5 +1,5 @@
 /**
- * The process handle a run reads its facts from and makes its effects on, under ADR-0107. Every
+ * The process handle a run reads its facts from and makes its effects on. Every
  * case runs in the test's own process.
  *
  * - processHandle. A supplied field replaces its whole field, so an environment map replaces the

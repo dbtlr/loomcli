@@ -45,8 +45,8 @@ export type BuildTarget =
 
 /**
  * What `--target` names: one target, `npm`, the launcher and platform packages, which a build
- * writes from one compile target per platform, under ADR-0213, or any other value, which only a
- * Rust package reads, as a target triple, under ADR-0223.
+ * writes from one compile target per platform, or any other value, which only a
+ * Rust package reads, as a target triple.
  */
 export type TargetChoice =
   | BuildTarget

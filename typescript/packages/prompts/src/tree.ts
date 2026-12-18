@@ -1,5 +1,5 @@
 /*
- * A progress line and the tasks under it, under ADR-0091, ADR-0170, ADR-0172, and ADR-0173. Every
+ * A progress line and the tasks under it. Every
  * line, a root `progress()` opened or a task `task()` opened, is one `Line`. A root's region draws
  * the whole tree as one frame through the progress view, on the root's frame timer. Each task opens
  * a region of its own through its root's context, for its reports and its end, and never draws in

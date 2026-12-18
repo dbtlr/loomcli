@@ -78,7 +78,7 @@ async function readTypeScript(context: ExportContext, directory: string) {
 }
 
 /**
- * Reads the skills of a Rust package's application through its reader crate, under ADR-0223.
+ * Reads the skills of a Rust package's application through its reader crate.
  * `--application` names a TypeScript module, so it fails with exit code 2.
  */
 async function readRust(context: ExportContext, directory: string) {

@@ -13,7 +13,7 @@ import { completionArgument, completionInput } from './extension.js';
 
 /*
  * The fault's sentence and correction are a Developer Diagnostic, which addresses the author, so
- * they stay here beside the code that raises them, under ADR-0164, as the MCP plugin's faults do.
+ * they stay here beside the code that raises them, as the MCP plugin's faults do.
  * Every launch of an application that installs the plugin runs this judge at the graph build, and
  * the plugin's message module, whose sentences only its children's work says, does not load.
  */

@@ -1,4 +1,4 @@
-//! The catalog's operator sentences, under the reference's ADR-0164. A sentence repeats a rule's
+//! The catalog's operator sentences. A sentence repeats a rule's
 //! settings and never the rejected value.
 
 use crate::PathKind;

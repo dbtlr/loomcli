@@ -48,7 +48,7 @@
  *   temporary directories for the `read` and `write` checks.
  * - Multiple options and variadic arguments. Core runs the validator once per value, reports each
  *   issue at its position, validates each default value, publishes the validator's schema
- *   unchanged, and calls nothing when no value is supplied, under ADR-0036. Core's multiple.test.ts
+ *   unchanged, and calls nothing when no value is supplied. Core's multiple.test.ts
  *   and input-sources.test.ts prove this bullet.
  * - Help. A `oneOf` input of at most eight values prints `One of: ...` with no authored `accepts`,
  *   under help's limit of eight. The plugins' help-accepted.test.ts proves this bullet.

@@ -1,5 +1,5 @@
 /*
- * The operator sentences of `loom init` and the helpers that serve it, under ADR-0164. `loom pr
+ * The operator sentences of `loom init` and the helpers that serve it. `loom pr
  * check` loads this module too. A launch never does. Every value is escaped. `tests/message-
  * voice.test.ts` holds this module to the failure message voice.
  */
@@ -168,7 +168,7 @@ function staleSkillFile(path: string): string {
   return `warning: ${escaped(path)} differs from what loom init wrote, and the running loom no longer ships it. Run loom init --force to remove it, or delete its header to keep it.`;
 }
 
-// Commands: init's skill root and the skills it manages, under ADR-0228.
+// Commands: init's skill root and the skills it manages.
 
 const skillRootQuestion = 'Where should loom init write the agent skills?';
 

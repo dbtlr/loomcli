@@ -1,4 +1,4 @@
-//! The error text the MCP server returns to its client, under the reference's ADR-0164. It repeats
+//! The error text the MCP server returns to its client. It repeats
 //! only the server's own revisions, keys, and methods, so it needs no escaping helper.
 
 pub(crate) const LINE_NOT_JSON: &str =

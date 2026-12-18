@@ -20,7 +20,7 @@ const sumsAsset = 'SHA256SUMS';
 
 /**
  * The compiled `loom` binary of each release asset platform, `loom-<platform>`, which every
- * TypeScript release after 0.20.0 carries, under ADR-0223.
+ * TypeScript release after 0.20.0 carries.
  */
 const loomBinaries: readonly string[] = npmPlatforms.map((platform) =>
   releaseAssetName('loom', platform),

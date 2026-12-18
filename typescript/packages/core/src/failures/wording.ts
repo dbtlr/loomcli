@@ -1,5 +1,5 @@
 /*
- * The phrasing every sentence of core repeats a value or names a Command through, under ADR-0200:
+ * The phrasing every sentence of core repeats a value or names a Command through:
  * a wording module, which sentences of other modules and Developer Diagnostics compose, so no
  * phrasebook covers it. `tests/message-voice.test.ts` reads it as it reads a message module.
  */

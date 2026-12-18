@@ -22,13 +22,13 @@ const workersPerCore = 1.5,
     return Math.min(localMaxWorkersCap, computed);
   },
   maxWorkers = resolveMaxWorkers(),
-  /** The message every ban of the process global names: the run's host or its handle (ADR-0107). */
-  processMessage = 'Read the host of the run, or its process handle, instead (ADR-0107).',
+  /** The message every ban of the process global names: the run's host or its handle. */
+  processMessage = 'Read the host of the run, or its process handle, instead.',
   /** The global `process`, which only the real handle's module reads. */
   processGlobal = { message: processMessage, name: 'process' },
   /** The global `require`, which would load node:child_process around the bans below. */
   requireGlobal = {
-    message: 'Import the module instead, and start a child program through host.spawn (ADR-0107).',
+    message: 'Import the module instead, and start a child program through host.spawn.',
     name: 'require',
   },
   /** The imports of the process module. */
@@ -43,10 +43,9 @@ const workersPerCore = 1.5,
   ],
   /** What each node:os call that reads the user's folders is replaced by. */
   osReplacements = {
-    homedir: 'Read host.home instead (ADR-0107).',
-    tmpdir: 'Read host.tmpdir instead (ADR-0107).',
-    userInfo:
-      'Read host.uid for who the user is, and host.env.USER for the name to show, instead (ADR-0107).',
+    homedir: 'Read host.home instead.',
+    tmpdir: 'Read host.tmpdir instead.',
+    userInfo: 'Read host.uid for who the user is, and host.env.USER for the name to show, instead.',
   },
   /** The named imports of the node:os calls, under both specifiers. */
   osImports = ['node:os', 'os'].flatMap((name) =>
@@ -63,14 +62,13 @@ const workersPerCore = 1.5,
     property,
   })),
   /** Every import of the child-process module, and the require that would load it. */
-  childMessage = 'Start the child program through host.spawn instead (ADR-0107).',
+  childMessage = 'Start the child program through host.spawn instead.',
   childImports = [
     { message: childMessage, name: 'node:child_process' },
     { message: childMessage, name: 'child_process' },
     {
       importNames: ['createRequire'],
-      message:
-        'Import the module instead, and start a child program through host.spawn (ADR-0107).',
+      message: 'Import the module instead, and start a child program through host.spawn.',
       name: 'node:module',
     },
   ];
@@ -155,8 +153,7 @@ export default defineConfig({
           'packages/testing/src/**',
           'packages/validators/src/**',
         ],
-        // A run reads every process fact and makes every process effect through its process handle
-        // (ADR-0107), so the code that runs inside a run never reaches the process around the handle.
+        // A run reads every process fact and makes every process effect through its process handle.
         // The home, the user, and the temporary folder are host facts.
         // Every child program starts through host.spawn, so these packages never ask the machine.
         rules: {
@@ -187,7 +184,7 @@ export default defineConfig({
         },
       },
       {
-        // The plugins' built-in loader reads process.getBuiltinModule and nothing else (ADR-0135).
+        // The plugins' built-in loader reads process.getBuiltinModule and nothing else.
         // Its test pins the specifiers it names, and every other ban stays on it.
         files: ['packages/plugins/src/built-ins.ts'],
         rules: {
@@ -268,7 +265,7 @@ export default defineConfig({
         /*
          * A registry names each message module by the module's own type, and each concept
          * module's phrase maker binds its message module whole, because every export of a message
-         * module is a sentence a phrasebook holds (ADR-0200).
+         * module is a sentence a phrasebook holds.
          */
         files: [
           'packages/core/src/localization/registry.ts',
@@ -284,7 +281,7 @@ export default defineConfig({
       {
         /*
          * The plugin pack's registry names each message module by the module's own type, and each
-         * phrase maker binds its message module whole, as core's do (ADR-0200).
+         * phrase maker binds its message module whole, as core's do.
          */
         files: [
           'packages/plugins/src/phrases.ts',
@@ -300,8 +297,8 @@ export default defineConfig({
         /*
          * Each public entry of the plugin pack, prompts, and validators re-exports no name from its
          * package's registry, so the entry's declarations load the package's member of
-         * MessagePackages for an author who writes a phrasebook, and its surface gains nothing
-         * (ADR-0200). A side-effect import would load the module at run time as well.
+         * MessagePackages for an author who writes a phrasebook, and its surface gains nothing.
+         * A side-effect import would load the module at run time as well.
          */
         files: [
           'packages/plugins/src/{box,heading,list,prose,records,rule,step,table}.ts',
@@ -512,7 +509,7 @@ export default defineConfig({
           // The two prefer-* rules are relaxed because their "safe" autofix is behavior-/type-breaking.
           // The rule prefer-describe-function-title passes a non-function title, and prefer-import-in-mock flips the mock overload.
           // The rules prefer-lowercase-title and prefer-todo legislate the author's call: how a test title reads and whether to write `it.todo()`.
-          // So they're off by the same policy that retired the matcher-equivalence rules (ADR-0008).
+          // So they're off by the same policy that retired the matcher-equivalence rules.
           'vitest/max-expects': 'off',
           'vitest/no-hooks': 'off',
           'vitest/no-importing-vitest-globals': 'off',

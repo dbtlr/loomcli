@@ -253,7 +253,7 @@ export interface BuiltGraph {
   /**
    * The plugin whose `commands` list contributed each of the root's Commands, by the Command's
    * name. It is kept beside the root, so nothing a hook, `inspect()`, or help reads holds it, and an
-   * action under one of these Commands logs as that plugin (ADR-0165).
+   * action under one of these Commands logs as that plugin.
    */
   listedBy: ReadonlyMap<string, string>;
 }

@@ -32,8 +32,8 @@ interface IssueCodeConfig<Params> {
   schema: StandardSchemaV1<Params>;
   /**
    * Writes the issue's one sentence from its parameters, as a string or as a `Phrase` a package
-   * makes with `phrases('<package>')`. A phrase lets a phrasebook translate the sentence under
-   * ADR-0200: the issue's `message` stays the phrase's English text.
+   * makes with `phrases('<package>')`. A phrase lets a phrasebook translate the sentence.
+   * The issue's `message` stays the phrase's English text.
    */
   message: (params: Params) => string | Phrase;
 }

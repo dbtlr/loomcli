@@ -1,6 +1,6 @@
 /*
  * The source of the reader crate the Rust adapter builds to read an application's command graph for
- * `loom docs` and `loom skills export`, under ADR-0223. It holds no sentence: it answers facts in the
+ * `loom docs` and `loom skills export`. It holds no sentence: it answers facts in the
  * shape the TypeScript reader writes, and the `loom` process words each one.
  */
 

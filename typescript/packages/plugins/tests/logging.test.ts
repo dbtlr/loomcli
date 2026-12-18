@@ -4,7 +4,7 @@
  * The plugin is proven when in-process tests under Node and Bun, each running an application on
  * mockProcess with a temporary home and state directory, produce these results. A record that
  * survives `process.exit()` and two processes writing one file need real processes, so those
- * cases start fixtures (ADR-0103):
+ * cases start fixtures:
  *
  * - Records. An application that installs `logging()` and logs at each level appends one pinned
  *   line per event at or above `info` to `$XDG_STATE_HOME/<app>/<app>.jsonl`, with the keys in the
@@ -262,7 +262,7 @@ test('level error still writes the fatal record of a defect, with its stack', as
   expect(written.defect.stack).toContain('The action failed.');
 });
 
-// A process test under ADR-0103: the action ends a real process with process.exit().
+// A process test: the action ends a real process with process.exit().
 // Only a record written before the process ended survives in the file.
 test('a record survives a process.exit() that follows the call', async () => {
   const box = sandbox();

@@ -24,7 +24,7 @@ export const writeReleaseFormula: ActionHandler<typeof releaseFormula> = async (
     const { checksums, name, output } = options;
     const { directory, language } = loomPackage(host.cwd, provided.config);
     const sums = { path: checksums, text: readFileSync(resolve(host.cwd, checksums), 'utf8') };
-    // The release name: `--name`, else the configuration's `name`, else the manifest's, under ADR-0214.
+    // The release name: `--name`, else the configuration's `name`, else the manifest's.
     const releaseName = name ?? provided.config.name;
     const manifest = join(directory, 'package.json');
     const formulaPackage =

@@ -1,4 +1,4 @@
-//! The checks an attestation passes once Sigstore's checks hold, under ADR-0212: the signing
+//! The checks an attestation passes once Sigstore's checks hold: the signing
 //! identity, the release, and the statement. Each reads plain facts, so a test can state them.
 //! They are Loom's own policy: the verifier runs with no identity constraint, and these decide
 //! whose attestation it is.

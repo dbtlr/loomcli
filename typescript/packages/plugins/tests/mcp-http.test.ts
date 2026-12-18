@@ -1,5 +1,5 @@
 /*
- * Acceptance plan for `mcp --http` (docs/plugins/mcp.md, Serving over HTTP, and ADR-0184).
+ * Acceptance plan for `mcp --http` (docs/plugins/mcp.md, Serving over HTTP).
  *
  * A fixture application installs `mcp()` with settings its variables name and the verbose plugin,
  * and a process test launches `served mcp --http <address>` under the runtime the test run names,

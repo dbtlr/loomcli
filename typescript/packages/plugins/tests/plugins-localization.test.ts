@@ -1,5 +1,5 @@
 /*
- * Acceptance plan for the plugin pack's localization (docs/plugins/localization.md), under ADR-0200:
+ * Acceptance plan for the plugin pack's localization (docs/plugins/localization.md):
  * the pack's sentences and help's fixed labels render in the run's language through a phrasebook
  * for `@loomcli/plugins` that `localization()` installs. Through public APIs and `mockProcess`:
  *

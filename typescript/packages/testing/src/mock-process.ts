@@ -555,7 +555,7 @@ function workingDirectory(cwd: string | (() => string)): string {
 
 /**
  * The ceiling that names a working directory: the directory itself, or `.` for a relative one,
- * because the walk resolves a relative ceiling against the working directory (ADR-0220).
+ * because the walk resolves a relative ceiling against the working directory.
  */
 function ceilingAt(directory: string): string {
   return isAbsolute(directory) ? directory : '.';

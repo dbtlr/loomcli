@@ -1,5 +1,5 @@
 /*
- * The phrases of the help plugin's sentences and labels, under ADR-0200: each names its export in
+ * The phrases of the help plugin's sentences and labels: each names its export in
  * `messages.ts` and carries its values, so core renders it in the run's language.
  */
 import { phrases } from '@loomcli/core';

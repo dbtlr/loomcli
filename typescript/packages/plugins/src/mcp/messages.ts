@@ -1,5 +1,5 @@
 /*
- * The operator sentences of the MCP plugin, under ADR-0164, including the error text its server
+ * The operator sentences of the MCP plugin, including the error text its server
  * returns. `tests/message-voice.test.ts` holds this module to the failure message voice.
  */
 import { escapeControlCharacters, nowrap } from '@loomcli/core';

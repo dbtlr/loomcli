@@ -71,7 +71,7 @@ function npmDependsOnCore(directory: string) {
 }
 
 /**
- * The language of the package in a directory, under ADR-0223: the manifest that depends on Loom's
+ * The language of the package in a directory: the manifest that depends on Loom's
  * core decides, and a directory with one manifest takes that manifest's language. When both
  * manifests depend on core, or neither does, `language` from the configuration file decides, and
  * without it the command fails, naming both files.

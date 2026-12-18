@@ -87,7 +87,7 @@ impl ResultTransform {
 /// A view added with [`ResultViews::view`] is bare: it renders its own function. One added with
 /// [`ResultViews::declared`] keeps its identity, so it resolves through the run's overrides, the
 /// Application's first, then each plugin's in installation order, then its default, as
-/// `out.render` resolves it (ADR-0238).
+/// `out.render` resolves it.
 #[must_use]
 pub struct ResultViews<V: ?Sized> {
     pub(crate) views: Vec<(String, WholeEntry<V>)>,
@@ -208,7 +208,7 @@ pub(crate) enum WholeEntry<V: ?Sized> {
 
 /// A view a rows result names: a whole view over all rows, or a row view, each bare or declared.
 /// A declared one keeps its identity, so where the result renders it resolves through the run's
-/// overrides as `out.render` resolves it (ADR-0238); a bare one renders its own functions.
+/// overrides as `out.render` resolves it; a bare one renders its own functions.
 #[non_exhaustive]
 pub enum RowViewEntry<R> {
     /// A whole view over the collected rows.
@@ -276,7 +276,7 @@ impl<R: Serialize + 'static> RowViews<R> {
     }
 
     /// Adds a view under `name`: a whole view or a row view, bare or declared. A declared one
-    /// resolves through the run's overrides where the result renders (ADR-0238).
+    /// resolves through the run's overrides where the result renders.
     #[track_caller]
     pub fn view(mut self, name: &str, view: impl Into<RowViewEntry<R>>) -> Self {
         let view = view.into();

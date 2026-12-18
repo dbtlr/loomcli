@@ -1,6 +1,6 @@
 /**
  * The configuration plugin's `-v` lines that say which file the lookup read, or that it found
- * none, under ADR-0165. `config-lines.test.ts` pins their bytes and their place before the
+ * none. `config-lines.test.ts` pins their bytes and their place before the
  * `Ignored` lines, so the tests of dropped values and unknown keys, which run at `-v` to read the
  * `Ignored` lines, read the rest of stderr without them.
  */

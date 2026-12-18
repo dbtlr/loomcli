@@ -1,5 +1,5 @@
 /*
- * Acceptance plan for self-update's attestation (docs/plugins/self-update.md#attestation, ADR-0212).
+ * Acceptance plan for self-update's attestation (docs/plugins/self-update.md#attestation).
  *
  * The attestation is proven when these in-process runs produce these results. Each run installs
  * `selfUpdate({ attestation: attestation({ workflow }) })` in a sandbox whose home, state, and cache

@@ -1,5 +1,5 @@
 /*
- * The files `loom init` writes in a Rust package, under ADR-0223: the new `Cargo.toml`, the scaffold
+ * The files `loom init` writes in a Rust package: the new `Cargo.toml`, the scaffold
  * files, which become the author's once written, and `clippy.toml`, a managed file. Every name a
  * file repeats has passed init's crate name rule, so it needs no escaping in a TOML or Rust string.
  */

@@ -270,7 +270,7 @@ const rustSkillSource = join(root, '../rust/skills/loom-rust');
 const rustReferences = await readdir(join(rustSkillSource, 'references'));
 const rustSkillFiles = ['SKILL.md', ...rustReferences.map((name) => `references/${name}`)];
 
-/** The Rust release the source reviewed, which its links name under ADR-0232. */
+/** The Rust release the source reviewed, which its links name. */
 const rustSkillFrontmatter =
   /^---\n(?<yaml>[\s\S]*?)\n---\n/u.exec(await readFile(join(rustSkillSource, 'SKILL.md'), 'utf8'))
     ?.groups?.yaml ?? '';
@@ -353,7 +353,7 @@ async function filesUnder(folder, prefix = '') {
 }
 
 /**
- * ADR-0228's test 11: the skill files the packed `loom init` writes, run over by the last released
+ * Skill root test 11: the skill files the packed `loom init` writes, run over by the last released
  * `@loomcli/loom`, the registry's `latest`, are left byte for byte. A `loom` released before the
  * record reads the versioned header as no managed header, so it treats each file as the author's;
  * it may add its own earlier `loom` folder beside them, which a later run of this `loom` removes.

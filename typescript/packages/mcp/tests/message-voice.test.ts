@@ -1,6 +1,6 @@
 // @module-tag docs
 /*
- * The MCP server's voice test, under ADR-0164. The plugin pack ships this server, and the error
+ * The MCP server's voice test. The plugin pack ships this server, and the error
  * text it returns to a client is an operator message, so every sentence of it lives in
  * `src/messages.ts`. This test holds that module to the banned words of the voice page and rule 5's
  * escaping, the rest of the package's sources to gathering, where each `ProtocolError` counts as a

@@ -1,5 +1,5 @@
 /*
- * The operator sentences of `loom pr check` and the helpers that serve it, under ADR-0164. A launch
+ * The operator sentences of `loom pr check` and the helpers that serve it. A launch
  * never loads it. Every value is escaped, except `output`. `tests/message-voice.test.ts` holds this
  * module to the failure message voice.
  */

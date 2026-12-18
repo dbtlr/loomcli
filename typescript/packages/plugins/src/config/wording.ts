@@ -1,5 +1,5 @@
 /*
- * The configuration plugin's table of fixes, under ADR-0200's wording modules: the step each
+ * The configuration plugin's table of fixes: the step each
  * sentence of `messages.ts` ends with for a clause a reader returns, which a translation words in
  * its own sentences. `tests/message-voice.test.ts` reads this module as a message module.
  */
