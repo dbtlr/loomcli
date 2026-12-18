@@ -589,11 +589,11 @@ A named, unstyled mark from core's inventory with main and compatibility forms. 
 _Avoid_: Icon, symbol, emoji, bullet
 
 **Media type**:
-The type a view declares for the text it writes, such as `application/json` or `application/jsonl`, which a result publishes by view name. Core stores the string and never checks it, and a reader parses a view's output by its media type rather than by its view name. A run's media type is its selected view's on a Command that declares a result, the piped view's off a terminal when nothing selects another, and the one a middleware assigned on a Command that declares none; a takeover reads it to choose its encoding, and a failed run reads its declared default's media type in the piped view's place to find a failure encoder.
+The type of the text a view writes, such as `application/json`. Callers use the [media type](core/results.md#media-types) to interpret output independently of the name the author gave the view.
 _Avoid_: Encoding (for the fact), format, content type, encoding name
 
 **Result**:
-What a Command declares it produces and its action emits once through `out.results`: one value under `result<Value>()`, or a sequence of rows under `rows<Row>()`, emitted as any iterable or async iterable. The author states the type, the declaration carries a record of views keyed by view name with the first as the default and an optional piped view for a stdout that is not a terminal, where a bare view is replaced by name through `views()` and a declared view also resolves through the Application's overrides, and a declared result owns stdout on that Command. No schema and no cardinality are part of it.
+The typed value or sequence of rows a Command promises to produce for its consumer. The action emits it through `out.results`. The [result declaration](core/results.md) names the available views, and a view determines the encoding.
 _Avoid_: Return value, payload, output value, document, stream (for the declaration)
 
 **View name**:
@@ -605,7 +605,7 @@ The view a result renders through on one run: the view name a middleware assigne
 _Avoid_: Active view, current format, output mode
 
 **Piped view**:
-The view a result renders through when nothing selects another and stdout is not a terminal: a pipe, a file, or a captured run. The declaration names it beside its default, through `views()`'s `piped` in TypeScript and `piped_view()` in Rust, and until it names one the piped view is the default. A failure never reads it: a failed run keeps the declared default's media type whether or not stdout is a terminal.
+The view a result uses by default when stdout is a pipe, file or captured stream. An explicit selection takes precedence. [Failure encoding](core/failure-views.md#failure-view-context) uses the declared default in place of the automatic piped choice.
 _Avoid_: Machine default, non-TTY view, script view, pipe format
 
 **Result transform**:

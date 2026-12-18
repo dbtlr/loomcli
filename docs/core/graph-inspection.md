@@ -291,7 +291,7 @@ import type { DeclarationError } from '@loomcli/core';
 
 declare class Application {
   // ...the members under Application declarations; published in every state, as inspect() is...
-  check(): readonly DeclarationError[]; // every fault a development run reports before routing, except a rejected default, unthrown
+  check(): readonly DeclarationError[]; // Report build faults without validating defaults or implied values.
 }
 ```
 

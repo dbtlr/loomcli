@@ -29,9 +29,9 @@ Both adapters use the same change fragments, version rules, release asset names,
 
 ## Author and operator commands
 
-A command that generates sources or writes into the author's repository belongs in the toolchain. For example, `loom skills export` prepares files for a commit. The application itself provides [skills install](../plugins/skills.md), which an operator runs against the installed version. A [hidden Command](../glossary.md#names-and-routing) would still ship in every application and remain callable by an operator.
+A command that generates sources or writes into the author's repository belongs in the toolchain. For example, `loom skills export` prepares files for a commit. The application itself provides [skills install](../plugins/skills.md), which an operator runs against the installed version. Hiding author tooling in a [hidden Command](../glossary.md#names-and-routing) would still ship it with the application and leave it callable by an operator.
 
-The [assembly check](../../typescript/docs/reference/testing.md) runs in the application's own test suite. `loom init` scaffolds the test so the author can run it with the language's normal tools.
+The assembly check in [TypeScript](../../typescript/docs/reference/testing.md) or [Rust](../../rust/docs/guide/application.md#testing) runs in the application's own test suite. `loom init` scaffolds the test so the author can run it with the language's normal tools.
 
 ## Commands
 

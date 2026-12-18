@@ -10,21 +10,15 @@ Core installs no plugins. An Application chooses its capabilities by listing plu
 In TypeScript, import the factories you need from their `@loomcli/plugins/<plugin>` subpaths. The pack has no root export. In [Rust](../../rust/docs/guide/plugins.md), enable the corresponding Cargo features on `loomcli-plugins`. Importing a factory or enabling a feature makes a plugin available. The Application still chooses whether to install it.
 
 ```ts
-// src/application.ts
 import { Application } from '@loomcli/core';
 import { help } from '@loomcli/plugins/help';
 import { version } from '@loomcli/plugins/version';
 
-import Package from '../package.json' with { type: 'json' };
-
-export const jsonkit = new Application('jsonkit', {
-  description: 'Read and reshape one JSON document.',
+export const hello = new Application('hello', {
+  description: 'Print a greeting.',
   plugins: [help(), version()],
-  version: Package.version,
-});
-
-// package.json
-{ "name": "jsonkit", "version": "0.2.0", "type": "module" }
+  version: '1.0.0',
+}).action(({ out }) => out.print('Hello!'));
 ```
 
 ## How plugins work together
@@ -33,7 +27,7 @@ export const jsonkit = new Application('jsonkit', {
 
 **Publish facts on the graph.** A fact that belongs to an option, such as whether it [controls the invocation](../core/commands.md#control-options), belongs on that option even if core never acts on it. Help marks its option and MCP can omit it from tool inputs without knowing which plugin supplied it. For facts specific to one projection, the recipient declares an [extension](../core/extensions.md#collecting-extensions). For example, [help supplies examples to the manifest](help.md#help-in-the-manifest). The manifest can accept examples from another plugin without changing its own code.
 
-**Keep declarations available independently.** A TypeScript plugin can import a sibling's extension module (`<subpath>/extension`) to read or contribute facts without loading that plugin's entry, middleware or views. The [logging extension](logging.md#the-file-fact) also exports the reader for its file fact. The Rust pack separates extension features for the same reason. In TypeScript, a plugin loads its middleware or configuration source lazily. Keep shared code outside plugin entries and [operator messages](../core/failures.md#where-looms-messages-live) with the code that owns them.
+**Keep declarations available independently.** Within the TypeScript pack, the only module a plugin imports from a sibling is its extension module (`<subpath>/extension`). This lets it read or contribute facts without loading the other plugin's entry, middleware or views. The [logging extension](logging.md#the-file-fact) also exports the reader for its file fact. The Rust pack separates extension features for the same reason. In TypeScript, a plugin loads its middleware or configuration source lazily. Keep shared code outside plugin entries and [operator messages](../core/failures.md#where-looms-messages-live) with the code that owns them.
 
 **Separate graph construction from execution.** The [formatter](format.md) can add options and missing machine views to a Command during attachment. At run time its middleware reads the request and selects a view. Projections such as help and the manifest can already describe the available formats before the action runs.
 

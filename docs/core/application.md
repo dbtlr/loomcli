@@ -51,7 +51,7 @@ Each declaration carries the types its action will read. TypeScript removes a ca
 | [`needsTerminal()`](commands.md#a-command-that-needs-a-terminal) and [`passthrough()`](options.md#passthrough) | Each closes itself. |
 | `result()` and `rows()` | Either closes both and adds `views()`. |
 | `views()` and `extend()` | Keep the same calls, even after `action()`. |
-| `action()` | Closes the other authoring calls, including itself. |
+| `action()` | Closes the calls that change inputs, aliases, children, the result declaration and the action itself. Keeps `extend()` and any available `views()`. |
 
 A Command with children and no action is a [group](commands.md#nested-commands-and-groups). It may still gain an action while being declared. Core checks the finished Command when it joins its parent, or at graph build for the root. Only a Command with an action can receive arguments, stdin, a passthrough tail or a terminal requirement. A Command with neither children nor an action fails that check.
 
@@ -85,7 +85,7 @@ The Command's plain words fill its arguments: those before the first bare `--` a
 
 Application methods apply the same declaration transitions as a Command to the unnamed root's state. Build produces a graph with that root, and routing selects the Command for normal validation and dispatch. There is no separate root action runner. An action is lazy by definition: registering it runs nothing, and core calls it only when routing selects its Command and the invocation reaches the dispatch boundary, whether the application or a [plugin](plugin-contract.md#plugin-commands) attached that Command.
 
-`argument()` rejects an invalid or repeated argument name, an argument after a variadic argument that is not a `required: true` scalar argument or that is a content argument, and, up to and including a variadic argument, a required argument that follows an optional one; optional arguments may follow each other, and bare words fill them left to right. The types close every declaration call after `action()`. Attach rejects a Command with neither children nor an action, and graph build applies the same rule to the root. [Declaration faults](declaration-faults.md) names the moment of every rule. No action runs after a declaration or input failure.
+For invalid names, repeated declarations and argument ordering, see [declaration faults](declaration-faults.md#at-the-call).
 
 ## The post-install declaration
 
