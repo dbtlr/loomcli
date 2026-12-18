@@ -5,7 +5,7 @@ binds: typescript
 
 # Public exports
 
-This page states which names Loom's published libraries promise, and how to tell from an export whether you hand it to Loom or Loom hands it to you. An author reads it to know what an upgrade can break. A maintainer reads it before adding, removing, or reshaping an export. [ADR-0137](../decisions/0137-a-published-export-is-public-and-its-tag-says-whether-it-is-an-input-type-or-an-output-type.md) records the decision.
+This page states which names Loom's published libraries promise, and how to tell from an export whether you hand it to Loom or Loom hands it to you. An author reads it to know what an upgrade can break. A maintainer reads it before adding, removing, or reshaping an export.
 
 ## Every published export is public
 
@@ -53,7 +53,7 @@ Your editor shows the tags on hover. Each entry point's API report, committed be
 
 ## Doc comments and examples
 
-Your editor's hover shows each declaration's doc comment, because the packed `.d.ts` files keep it. [ADR-0147](../decisions/0147-every-published-export-and-member-carries-a-doc-comment-and-every-value-an-example.md) records the rules.
+Your editor's hover shows each declaration's doc comment, because the packed `.d.ts` files keep it.
 
 - Every export, and every member of a class, an interface, or an enum, carries a doc comment with a summary: text before the first block tag, such as `@example`. Each overload carries its own.
 - A declaration a public type is written over, such as `CommandBuilder` under `Command`, carries a comment on each member and overload, so a hover on `.option()` has text. A class's constructor, a `private` or `#private` member, and a setter beside its getter, which shares the getter's comment, do not need one. An interface's call, construct, and index signatures do; `new Application(...)` reads a construct signature's.

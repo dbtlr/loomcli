@@ -5,7 +5,7 @@ binds: mixed
 
 # Core reference
 
-The core reference states the behavioral contract of Loom's core, with examples and API signatures written in the TypeScript reference implementation (`@loomcli/core`). Under [ADR-0217](../decisions/0217-parity-between-looms-implementations-is-the-operators-experience.md), the operator-facing behavior binds every implementation, while TypeScript signatures and JavaScript language limits bind TypeScript alone. For language-specific authoring APIs, see [TypeScript documentation](../../typescript/docs/README.md) and [Rust core API design](../../rust/docs/design/core-api.md). The [principles](../principles.md) rank above this reference, and the [glossary](../glossary.md) defines the terms these pages use.
+Start with [how Loom runs an application](architecture.md) for the relationships between concepts. The pages below specify each behavior. Their examples and API signatures use the [TypeScript reference implementation](../../typescript/docs/README.md). See [what implementations share](architecture.md#what-implementations-share) and the [Rust core API](../../rust/docs/design/core-api.md) for language differences. The [principles](../principles.md) take precedence, and the [glossary](../glossary.md) defines the terms.
 
 Every `Invalid declaration: ` and `Internal error: ` line a page shows quotes the fault's `sentence`. `run()` renders the fault by build, as [Development builds](release-facts.md#development-builds) states, and never with either prefix.
 

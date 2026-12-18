@@ -5,15 +5,15 @@ binds: rust
 
 # Coming from TypeScript
 
-Loom CLI for Rust is a port of the TypeScript [Loom CLI](https://github.com/dbtlr/loomcli). The operator surface is the same: the grammar, every message, help page, table, exit code, manifest, MCP schema and result, completion answer, and file written on disk match the reference byte for byte, and the conformance cases captured from the reference examples check it ([ADR-0002](../decisions/0002-the-typescript-reference-is-the-behavioral-contract.md)); while the port catches up, the cases it has yet to match are listed in [behind.json](../../conformance/behind.json) ([ADR-0006](../decisions/0006-rust-tracks-the-shared-conformance-cases-it-is-behind-on-in-a-list-apart-from-deviations.md)). An agent that has learned one Loom application has learned them all, in either language. The authoring surface is Rust-native: it keeps the reference's vocabulary and its fluent shape, and uses Rust's own mechanisms where TypeScript's do not exist.
+Rust and TypeScript implement the same [operator contract](../../../docs/README.md). Keep the command grammar and the experience of using help, results, failures, completion and agent tools when moving an application to Rust. Use Rust’s builders, derives and traits to express those choices.
 
-The reference's documents under `docs/core`, `docs/plugins`, `docs/libs`, and `docs/toolchain` still describe the behavior. This page tells you where each thing lives in Rust; [docs/deviations.md](../deviations.md) lists every place the port chooses to behave differently, and [behind.json](../../conformance/behind.json) the cases it has yet to match.
+The [shared cases](../../../conformance/README.md) compare stdout, stderr, exit codes and written files byte for byte. The [deviation register](../deviations.md) explains intentional differences. [`behind.json`](../../conformance/behind.json) tracks cases Rust has yet to match.
 
 ## Packages and crates
 
 | TypeScript package | Rust crate | Notes |
 | --- | --- | --- |
-| `@loomcli/core` | `loomcli-core` | The crate root re-exports every public name, as the reference's one barrel does. It owns its parser and does not build on Clap ([ADR-0001](../decisions/0001-core-owns-its-parser-and-does-not-build-on-clap.md)). |
+| `@loomcli/core` | `loomcli-core` | The crate root re-exports every public name, as the reference's one barrel does. Core [owns its parser](../principles.md#5-one-system-per-concept) so routing and completion share a grammar. |
 | `@loomcli/core` (`style`) | `loomcli-style` | Re-exported by core as `loomcli_core::style`. |
 | TypeScript's inference | `loomcli-derive` | `#[derive(Inputs)]` and `#[derive(Failure)]`, re-exported by core. |
 | `@loomcli/validators` | `loomcli-validators` | |
@@ -29,12 +29,12 @@ The reference's documents under `docs/core`, `docs/plugins`, `docs/libs`, and `d
 | TypeScript | Rust |
 | --- | --- |
 | `new Application(name, { description, version, plugins })` | `Application::new(name).plugins((…)).description(…).version(…)`. Each call consumes the value and returns the next one. `plugins` comes first and once. |
-| `new Command(name, {...})`, `argument()`, `option()`, `command()`, `action()` | `Command::new(name)` with the same calls. A type state replaces the typed authoring order: `argument()` after `command()`, or any call but `extend()` and `views()` after `action()`, does not compile. |
-| `args` and `options` inferred from the chain | A struct with `#[derive(Inputs)]`, applied by `inputs::<I>()` and read as `context.inputs`. The builder calls stay available, read by name with `context.option::<T>(name)` ([ADR-0004](../decisions/0004-one-dynamic-builder-and-a-derive-that-expands-to-it.md)). |
+| `new Command(name, {...})`, `argument()`, `option()`, `command()`, `action()` | `Command::new(name)` with the same calls. A Command with an action may declare arguments and attach children in either order. After `action()`, only `extend()` and, for a declared result, `views()` remain available. |
+| `args` and `options` inferred from the chain | A struct with `#[derive(Inputs)]`, applied by `inputs::<I>()` and read as `context.inputs`. The builder calls stay available, read by name with `context.option::<T>(name)`. |
 | `globalOption()` and `Register` | `global_option()`, or `globals::<G>()` with a derived struct, read back with `context.globals::<G>()`. |
 | The option config object (`type`, `short`, `env`, `required`, …) | One builder per kind, `Opt::string()`, `Opt::boolean()`, `Opt::count()`, `Opt::content()`, each with the setters its kind takes. |
-| A Standard Schema validator | The `Validator` trait: `validate(&str, &ValidationContext) -> Result<Output, Vec<Issue>>`, plus `input_schema()`. Validators are synchronous. |
-| An async action | An `async fn` or closure taking `Context<I, R>` and returning `Outcome`, `Result<(), Error>`, on tokio ([ADR-0003](../decisions/0003-a-run-is-asynchronous-on-tokio.md)). |
+| A Standard Schema validator | The `Validator` trait: `validate(&str, &ValidationContext) -> Result<Output, Vec<Issue>>`, plus `input_schema()`. Validators are synchronous. Implement `validate_os` for [native paths](application.md#native-paths). |
+| An async action | An `async fn` or closure taking `Context<I, R>` and returning `Outcome`, `Result<(), Error>`, on Tokio. |
 | `run()` | `run(RunOptions)`; `main()` builds a runtime and returns `std::process::ExitCode`; `main_async()` runs inside a runtime the program owns. |
 | `invoke()` | `Application::invoke(path, values, options, process)` and `context.invoke(path, values, options)`. Values are JSON. |
 | `result({ views })`, `rows({ views })` | `.result(ResultViews::new().view(…))` and `.rows(RowViews::new().view(…))`. The value or row type is `Serialize`. |
@@ -43,7 +43,7 @@ The reference's documents under `docs/core`, `docs/plugins`, `docs/libs`, and `d
 | The application's `views` option | `Application::overrides([...])`. |
 | A failure class and its prototype chain | A struct with `#[derive(Failure)]` holding its parent class in a `#[failure(base)]` field. `failure.is::<F>()` and `downcast_ref::<F>()` walk the chain as `instanceof` does. |
 | A thrown foreign error and a translator | An `Err` of any `std::error::Error`, converted by `?`, and `translate(|_: &E, cause| Some(MyFailure::new(cause)))`, which matches that exact type. The translator borrows the error, and `cause` is a handle on it that a failure keeps as `{ cause: error }` does; `None` passes the error on. |
-| `plugin(identity, definition)` | `Plugin::new(identity)` with one setter per capability; a factory function returns it ([ADR-0005](../decisions/0005-a-plugin-is-a-value-any-crate-exports.md)). |
+| `plugin(identity, definition)` | `Plugin::new(identity)` with one setter per capability; a factory function returns it. |
 | `extension(identity, { schema, target })` | `Extension::new(identity)` or `Extension::collecting(identity)`, a constant typed by its target and its `Serialize + DeserializeOwned` value type, with `.check(fn)` for value rules. |
 | A middleware loaded lazily on activation | A function registered with `middleware(Activation, handler)`. Nothing loads; the activation still decides whether it joins the chain. |
 | `next()`, called at most once | `next.run().await`, which consumes `next`. |

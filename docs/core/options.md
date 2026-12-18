@@ -47,7 +47,7 @@ The long spelling uses the exact declared name. `dryRun` produces `--dryRun`; `d
 
 A string option that declares an [implied value](#implied-values) reads a bare spelling as that value and never takes the next word, so the missing-value row never applies to it: `--backup --total` and `--backup` at the end each supply the implied value.
 
-An option word is `--` followed by at least one character, or `-` followed by an ASCII letter. Every other word is a plain word, a value or an argument: `-`, `-5`, `-.5`, and `-1e3` need no `--` escape, because no declaration can claim a spelling that is not an ASCII letter. A separate word is the value of a string option that declares no implied value, unless it is an option word or the bare `--`. A long assignment and an attached short value can contain any string, hyphens and additional `=` characters included, so a value that starts with a hyphen and a letter is written attached. When the word after a value option is an option word or the bare `--`, the missing-value error names that form: `Option "--pattern" requires a value. Supply a value after "--pattern", or attach one that starts with a hyphen as "--pattern=<value>".` [ADR-0055](../decisions/0055-an-invocation-routes-on-global-options-then-parses-the-routed-commands-words-against-one-table.md) records the grammar.
+An option word is `--` followed by at least one character, or `-` followed by an ASCII letter. Every other word is a plain word, a value or an argument: `-`, `-5`, `-.5`, and `-1e3` need no `--` escape, because no declaration can claim a spelling that is not an ASCII letter. A separate word is the value of a string option that declares no implied value, unless it is an option word or the bare `--`. A long assignment and an attached short value can contain any string, hyphens and additional `=` characters included, so a value that starts with a hyphen and a letter is written attached. When the word after a value option is an option word or the bare `--`, the missing-value error names that form: `Option "--pattern" requires a value. Supply a value after "--pattern", or attach one that starts with a hyphen as "--pattern=<value>".`
 
 The parser preserves empty values. After parsing, value inputs pass through their declared validators. A declared default fills only an optional value that no token and no [input source](input-sources.md) supplied. A validated optional value can declare `validateOmitted: true` instead, which sends its omission to its validator, as [Absence and defaults](validation.md#absence-and-defaults) describes.
 
@@ -93,7 +93,7 @@ const app = new Application('select')
 
 The collected value keeps supplied token order across every accepted spelling, so `--field a -F b --field=c` gives `['a', 'b', 'c']`. Each occurrence follows the ordinary value rules of its spelling. A multiple string alias is a value letter in a short group: it ends the group.
 
-The declared validator checks one value under [ADR-0036](../decisions/0036-each-value-passes-the-same-validator.md). Core runs it on each occurrence in supplied order and reports each issue at the value's position, counted from 0, so `z.string().nonempty('Supply a field name.')` rejects an empty value: `--field a -F ''` fails with `Option "--field" at 1: Supply a field name.`. The action receives the array of the validator's outputs.
+The declared validator checks one value. Core runs it on each occurrence in supplied order and reports each issue at the value's position, counted from 0, so `z.string().nonempty('Supply a field name.')` rejects an empty value: `--field a -F ''` fails with `Option "--field" at 1: Supply a field name.`. The action receives the array of the validator's outputs.
 
 | Declaration and input               | Action value or failure              |
 | ----------------------------------- | ------------------------------------ |
@@ -130,7 +130,7 @@ const app = new Application('draw')
   });
 ```
 
-Each occurrence takes exactly its count of words after its spelling, so `--resize 800 600` gives `[800, 600]`. The words are the separate words after the spelling: a long spelling, a short letter, or a letter that ends a short group with nothing attached, so `-vp 3 4` sets `v` and gives `p` `['3', '4']`. `-5` and `-` are plain words, so an occurrence takes them. [ADR-0161](../decisions/0161-a-string-option-may-declare-an-arity-and-each-occurrence-takes-that-many-separate-words.md) records the decision.
+Each occurrence takes exactly its count of words after its spelling, so `--resize 800 600` gives `[800, 600]`. The words are the separate words after the spelling: a long spelling, a short letter, or a letter that ends a short group with nothing attached, so `-vp 3 4` sets `v` and gives `p` `['3', '4']`. `-5` and `-` are plain words, so an occurrence takes them.
 
 | Declaration and input                   | Action value or failure                                       |
 | --------------------------------------- | ------------------------------------------------------------- |
@@ -144,7 +144,7 @@ Each occurrence takes exactly its count of words after its spelling, so `--resiz
 
 The action reads a tuple of the validator's outputs, one per word, in supplied order. With a literal arity the type is a tuple of that length, so `{ arity: 2, validate: integer() }` reads `[number, number]`, and with an arity typed as `number` it is an array of the output. With `multiple: true` each occurrence adds one tuple, so the value is a list of tuples. A default is a tuple, or a list of tuples on a multiple option, in the validator's input type, and its words pass the same validator. `required: true` means at least one occurrence, and `required: 'non-interactive'` applies the same check only when input is not [interactive](interaction.md). The fix clause names the count: `Option "--point" is required. Supply 2 values.`, and on a multiple option `Supply at least one set of 2 values.` Shaping the tuple into another value, such as `{ x, y }`, is the action's, as a rule over a multiple option's whole list is.
 
-The declared validator checks one word under [ADR-0036](../decisions/0036-each-value-passes-the-same-validator.md). Core runs it on each word of each occurrence, in supplied order, and reports each issue at the word's position, counted from 0: `Option "--resize" at 1: Use an integer.` On a multiple option the position names the occurrence, then the word: `Option "--point" at 2.1: Use an integer.` On a [last-wins option](#last-occurrence-wins) only the last occurrence's words reach the validator, because a replaced occurrence supplies nothing. The [supplied record](validation.md#validation-context) holds the raw words in the same shape, a tuple of strings or a list of them.
+The declared validator checks one word. Core runs it on each word of each occurrence, in supplied order, and reports each issue at the word's position, counted from 0: `Option "--resize" at 1: Use an integer.` On a multiple option the position names the occurrence, then the word: `Option "--point" at 2.1: Use an integer.` On a [last-wins option](#last-occurrence-wins) only the last occurrence's words reach the validator, because a replaced occurrence supplies nothing. The [supplied record](validation.md#validation-context) holds the raw words in the same shape, a tuple of strings or a list of them.
 
 An attached value is never one of the words. A long spelling with `=` and a short letter with the rest of its word each carry a value, which an arity option refuses, so `--point=3 4` is the unexpected-value error with exit code 2: `Option "--point" takes its values as separate words. Supply each one after "--point" as its own word.`
 
@@ -156,7 +156,7 @@ The types reject `arity` beside `implied` and `validateOmitted`, on a Boolean, c
 
 ## Last occurrence wins
 
-A scalar string option declares `lastWins: true` to let a later occurrence on the command line replace an earlier one instead of failing as a repeat. A wrapper script or a shell alias can then put a default first, and the operator's later value replaces it. A local option and a global option declare it alike, and so do an option a plugin declares and an option a lifecycle hook declares. [ADR-0162](../decisions/0162-a-scalar-string-option-may-declare-that-its-last-occurrence-wins.md) records the decision.
+A scalar string option declares `lastWins: true` to let a later occurrence on the command line replace an earlier one instead of failing as a repeat. A wrapper script or a shell alias can then put a default first, and the operator's later value replaces it. A local option and a global option declare it alike, and so do an option a plugin declares and an option a lifecycle hook declares.
 
 ```ts
 import { Application } from '@loomcli/core';
@@ -214,7 +214,7 @@ const app = new Application('fetchit')
   });
 ```
 
-`type: 'count'` declares a counted option. Each occurrence adds one, and the action reads the total as a `number`, so `fetchit -vvv`, `fetchit -v -v -v`, and `fetchit --verbose -vv` each read `3`, and `fetchit` alone reads `0`. [ADR-0057](../decisions/0057-a-counted-option-counts-its-occurrences-and-an-implied-value-fills-a-bare-spelling.md) records the decision.
+`type: 'count'` declares a counted option. Each occurrence adds one, and the action reads the total as a `number`, so `fetchit -vvv`, `fetchit -v -v -v`, and `fetchit --verbose -vv` each read `3`, and `fetchit` alone reads `0`.
 
 - **No value.** A counted option takes no value, as a Boolean option takes none. `--verbose=3` and `-v=3` fail with the unexpected-value error `Counted option "--verbose" does not accept a value. Repeat "--verbose" to raise its count.`, which names the spelling typed. A following plain word such as `3` stays a positional input, and `-v3` reports `Unknown option "-3"`, as `-t5` does for a Boolean letter.
 - **Every occurrence counts.** Occurrences count across every spelling of the option, its short alias and its [aliases](#option-aliases) included, and across words, so `-vv --verbose` reads `3`. The once-per-invocation rule never applies to a counted option, and a repeated counted letter in a [short group](#short-groups) is no repeat. A global counted option counts every occurrence before the first bare `--`, whether routing or the routed Command's table reads it, so occurrences before and after the Command name add together.
@@ -238,7 +238,7 @@ const app = new Application('copyit')
   });
 ```
 
-`implied` on a string option declares the value a bare spelling supplies, so the value after the spelling becomes optional, as in GNU `cp --backup[=CONTROL]` and `ls --color[=WHEN]` under `getopt`'s optional-argument rule. [ADR-0057](../decisions/0057-a-counted-option-counts-its-occurrences-and-an-implied-value-fills-a-bare-spelling.md) records the decision.
+`implied` on a string option declares the value a bare spelling supplies, so the value after the spelling becomes optional, as in GNU `cp --backup[=CONTROL]` and `ls --color[=WHEN]` under `getopt`'s optional-argument rule.
 
 | Form, with `backup` implying `simple` and short alias `b` | Result                                                          |
 | --------------------------------------------------------- | --------------------------------------------------------------- |
@@ -254,7 +254,7 @@ const app = new Application('copyit')
 - **Judged as a default is.** The implied value is the string an operator would otherwise type, so it is in the validator's input type as a string, and TypeScript checks `implied` against the validator's input type, as it checks a default. Every `run()` passes it through the option's validator before it reads a token, as it passes a declared default, in the `default` phase of the [validation context](validation.md#validation-context), awaits an asynchronous answer, and reuses the output for that invocation, so a bare spelling supplies the validated output and the action's type is the type it would be without `implied`. A validator that rejects it is the declaration error `@loomcli/core/invalid-implied`, with exit code 1, whether or not the invocation holds a bare spelling, because the author declared the value. `inspect()` does not pass it through the validator, as it does not pass a default.
 - **With other keys.** A default fills an omitted option, and the implied value fills a bare spelling, so with `default: 'none'` an omitted `--backup` reads `none` and a bare one reads `simple`. A bare spelling supplies the option, so it satisfies `required`, and `validateOmitted` still receives omission alone. A [multiple option](#repeated-string-values) collects each bare occurrence as the implied value in its place, so `--backup -b=numbered -b` collects `['simple', 'numbered', 'simple']`. An [alias](#option-aliases) spelling reads the same forms as the long spelling.
 - **Input sources.** An environment binding and the configuration source supply explicit values alone and never the implied value: a variable fills the string it holds, and an empty variable is unset, as for any string option, unless the binding declares `envAllowEmpty: true`, under which a defined empty variable fills the empty string and still never the implied value.
-- **Declarations.** `implied` belongs to a string option. `implied` on a Boolean or counted option and an `implied` value that is not a string are rejected by TypeScript at the call, and a value that bypasses the types gets no rule, under [ADR-0093](../decisions/0093-a-value-that-bypasses-the-types-gets-no-rule.md).
+- **Declarations.** `implied` belongs to a string option. `implied` on a Boolean or counted option and an `implied` value that is not a string are rejected by TypeScript at the call, and a value that bypasses the types gets no rule.
 - **Every option.** `implied` applies to a local option, a global option, an option a plugin declares, and an option a lifecycle hook declares, under the same rules.
 
 ## Option aliases
@@ -267,7 +267,7 @@ const app = new Application('textstat')
   .action(({ options, out }) => out.print(options['min-bytes']));
 ```
 
-`aliases` lists other names of one option, for a common mistype, an inference, or a name the option used to have. Each alias adds its long spelling to the table the option's other spellings sit in, and that spelling binds the declared option, so `textstat --minimum 5` and `textstat --min-bytes 5` both set `options['min-bytes']`. [ADR-0056](../decisions/0056-an-option-alias-is-an-unadvertised-long-spelling-of-one-option.md) records the decision.
+`aliases` lists other names of one option, for a common mistype, an inference, or a name the option used to have. Each alias adds its long spelling to the table the option's other spellings sit in, and that spelling binds the declared option, so `textstat --minimum 5` and `textstat --min-bytes 5` both set `options['min-bytes']`.
 
 - **Names.** An alias follows the rule the declared name follows: nonempty, case-sensitive, with no leading hyphen, whitespace, or `=`. An empty list declares no alias. An alias that repeats the option's own name or another of its aliases adds nothing, and neither does an alias whose spelling the option already accepts, such as `no-color` on a `both` option `color`, so the option answers to each spelling once. An alias spelling that another option of the table already holds is a declaration error, under the rules [Input declaration errors](#input-declaration-errors) lists.
 - **Spellings.** An alias takes every long form the option's polarity generates. A string option, a counted option, and a positive Boolean option gain `--<alias>`, a `both` Boolean option gains `--<alias>` and `--no-<alias>`, and a `negative` Boolean option gains `--no-<alias>`, so a renamed Boolean option keeps its negative form. `shortOnly` removes every long spelling, so it cannot combine with `aliases`, an empty list included: TypeScript rejects the pair.
@@ -291,7 +291,7 @@ const app = new Application('textstat')
   .action(({ options, out }) => out.print(options['min-bytes']));
 ```
 
-`visibleAliases` lists aliases that the listings show beside the option, for a short form or a second name the author wants operators to learn. A visible alias is an alias in every other respect, under every rule of [Option aliases](#option-aliases): the name rule, the long forms its option's polarity generates, the negative form included where the option has one, the binding to the one option, the diagnostics, and the declaration faults, whose findings mark it in `visibleAliases`. `shortOnly` cannot combine with `visibleAliases`, an empty list included: TypeScript rejects the pair. It applies to every option `aliases` applies to. [ADR-0168](../decisions/0168-a-command-or-an-option-may-declare-a-visible-alias-that-every-listing-shows-beside-its-canonical-name.md) records the decision.
+`visibleAliases` lists aliases that the listings show beside the option, for a short form or a second name the author wants operators to learn. A visible alias is an alias in every other respect, under every rule of [Option aliases](#option-aliases): the name rule, the long forms its option's polarity generates, the negative form included where the option has one, the binding to the one option, the diagnostics, and the declaration faults, whose findings mark it in `visibleAliases`. `shortOnly` cannot combine with `visibleAliases`, an empty list included: TypeScript rejects the pair. It applies to every option `aliases` applies to.
 
 - **Repeats.** A visible alias that repeats the option's own name or a spelling the option already accepts adds nothing, as an alias does. A name both lists hold is one alias, and it is visible, so a spelling fault marks it in `visibleAliases`.
 - **What shows it.** [Help](../plugins/help-page.md#the-help-page) prints the fact `(alias: --minimum)` on the option's row, naming each alias's positive long spelling, so a `both` option's alias reads `--colour` and not `--[no-]colour`, while a `negative` Boolean option, whose only long spellings are negative, names `--no-<alias>`; the [man page](../plugins/manpage.md) follows help; [completion](../plugins/completion.md) offers a visible alias's spellings where none of the option's own spellings matches what was typed; and the [manifest](../plugins/manifest.md) lists the names in the `aliases` field of the option's entry. Usage lines and every reported problem keep the option's own spelling, an [MCP](../plugins/mcp.md) tool's input schema adds no property for it, and [suggestions](../plugins/suggestions.md) never match an alias.
@@ -375,7 +375,7 @@ Completion suppresses exclusive siblings after a member that claims the group ap
 MCP omits groups containing hidden or control options, and writes a group that holds an excluded option over its other members. Its schemas use named supplied-value predicates for Boolean polarity, positive counts, and nonempty lists. An exclusive constraint reads a Boolean member as claiming only when it differs from its absent value, `true` for a `positive` or `both` option and `false` for a `negative` one, so a call with `json: true` and `yaml: false` passes.
 Exclusive constraints remain sound when external sources fill other options. Positive requirements, a requirement included, are encoded only when every member has no environment binding or extensions.
 An extension might bind a configuration source, so uncertain groups remain runtime rules.
-[ADR-0085](../decisions/0085-a-command-declares-option-groups-over-supplied-local-options.md) records the contract, and [ADR-0123](../decisions/0123-in-an-exclusive-option-group-the-highest-input-tier-that-supplies-a-member-wins.md) decides an exclusive group by the highest tier that supplies a member. An [option set](#sharing-options) carries groups over its own members, which `options(set)` declares on the Command.
+The highest [input tier](input-sources.md#precedence) that supplies a member decides an exclusive group. An [option set](#sharing-options) carries groups over its own members, which `options(set)` declares on the Command.
 
 ### A one-way requirement
 
@@ -392,7 +392,7 @@ const login = new Command('login', { description: 'Sign in to the server.' })
   .action(({ options, out }) => out.print(options.user ?? 'anonymous'));
 ```
 
-`login --user ada` runs, and so does `login --user ada --password secret --host example.org`. `login --password secret` fails with exit 2. The first name is the option that has the requirement, and each further name is an option it needs, at least one. Each is typed as a declared local option, as the other group calls type theirs. [ADR-0167](../decisions/0167-a-command-declares-that-one-option-requires-others-and-the-others-alone-are-accepted.md) records the decision.
+`login --user ada` runs, and so does `login --user ada --password secret --host example.org`. `login --password secret` fails with exit 2. The first name is the option that has the requirement, and each further name is an option it needs, at least one. Each is typed as a declared local option, as the other group calls type theirs.
 
 - **A requirement only.** No option fills, sets, or defaults another. An option that should take a value when another is supplied stays the action's logic.
 - **The trigger.** The requirement applies when its option is supplied, by a token, the environment, or the configuration source, and not by a default. A Boolean whose value equals its [absent value](#boolean-polarity) triggers nothing, as it claims no exclusive group, so `--no-pretty` runs without what `pretty` requires. A counted or string option triggers it whatever its value.
@@ -411,7 +411,7 @@ const login = new Command('login', { description: 'Sign in to the server.' })
 
 ## Sharing options
 
-Local options never inherit along a path, so each Command that reads an option declares it. Two forms keep the declarations the same on every Command that shares them: a settings constant for one option, and an option set for several options and the groups over them. [ADR-0166](../decisions/0166-an-option-set-declares-shared-options-once-and-each-command-that-shares-them-applies-it.md) records the decision.
+Local options never inherit along a path, so each Command that reads an option declares it. Two forms keep the declarations the same on every Command that shares them: a settings constant for one option, and an option set for several options and the groups over them.
 
 ### One option: a settings constant
 
@@ -487,7 +487,7 @@ A settings constant stays the form for one option. A set is for several options 
 
 ## Passthrough
 
-The first bare `--` ends routing and option parsing on every Command. The delimiter itself is no word of the Command, and no word after it is read as an option, a global option's included. What the words after it become depends on whether the routed Command declares the passthrough mode. [ADR-0159](../decisions/0159-passthrough-is-a-mode-a-command-declares-and-required-arguments-may-follow-a-variadic.md) records the decision.
+The first bare `--` ends routing and option parsing on every Command. The delimiter itself is no word of the Command, and no word after it is read as an option, a global option's included. What the words after it become depends on whether the routed Command declares the passthrough mode.
 
 ```ts
 import { Command } from '@loomcli/core';

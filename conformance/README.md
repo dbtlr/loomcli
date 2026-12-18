@@ -1,6 +1,6 @@
 # Shared conformance cases
 
-The TypeScript and Rust runners share invocations of jsonkit and textstat and compare their output with the files captured from the TypeScript build. [ADR-0217](../docs/decisions/0217-parity-between-looms-implementations-is-the-operators-experience.md) defines parity between the implementations.
+The TypeScript and Rust runners share invocations of jsonkit and textstat and compare their output with files captured from the TypeScript build. See [what implementations share](../docs/core/architecture.md#what-implementations-share) for the scope of parity.
 
 ```text
 conformance/

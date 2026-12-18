@@ -5,11 +5,19 @@ binds: typescript
 
 # Principles in TypeScript
 
-This page applies Loom's [eight shared principles](../../docs/principles.md) to the TypeScript implementation under `typescript/`. The shared principles rank above this page and bind every implementation; this page states how they read in TypeScript's type system, runtimes, and ecosystem.
+The [shared principles](../../docs/principles.md) govern every implementation. These choices apply them to TypeScript.
+
+## Runtime and package boundaries
+
+Bun builds Loom. Authors can run the published core on Node or Bun. Keep core portable ESM so choosing a build tool here never forces an application to adopt that runtime. A bundle still needs every runtime API it calls. Keep Bun-only work in the toolchain or behind an optional adapter.
+
+Base runtime and platform support on checks of the installed packages, including `pnpm check:packed`. A version pinned in CI tells us what that job ran. It cannot establish the oldest version an author can use.
 
 ## Composition and inference
 
-An application assembles the way a TanStack Router route tree does: immutable declarations compose into one typed tree, and TypeScript inference carries each declaration's types (arguments, options, globals, results, providers, and Command paths) to the code that reads them.
+TypeScript inference carries each declaration’s types through the [command tree](reference/authoring.md) to the code that reads its inputs, results, providers and Command paths. Keep those types usable across modules so extracting a Command never requires a second declaration of its inputs.
+
+A public type an author may construct must remain usable in their own code. Adding a required field can break every caller. Loom can add fields freely to values only Loom creates. Mark that distinction in the [public API](reference/public-exports.md) even when the two shapes happen to match.
 
 ## 1. Own what Loom ships; trust the author
 
@@ -18,13 +26,15 @@ An application assembles the way a TanStack Router route tree does: immutable de
 
 ## 5. One system per concept
 
+First-party plugins share a release in `@loomcli/plugins`. Each plugin has its own subpath and identity. An import installs nothing. An Application lists just the plugins it needs, in the order they should contribute. A plugin may read a sibling’s extension declarations without loading that sibling’s implementation. Keep costly dependencies off the launch path when only one Command needs them.
+
 - **One operation per job.** A public operation is one method, not parallel methods per kind of input such as `overrideView`, `overrideRowView`, and `overrideFailure`. A signature that derives its parameter types from the key, through a conditional type or overloads, is one operation. Prefer a conditional type to a stack of overloads when it gives clearer type errors.
 
 ## 6. Ecosystem standards
 
-Beyond the shared command-line standards in [principle 6](../../docs/principles.md#6-standards-before-inventions), the TypeScript implementation follows the JavaScript and TypeScript ecosystem's accepted standards:
+Use the conventions authors already rely on in their TypeScript projects.
 
-- **Validation and schemas:** Standard Schema and Standard JSON Schema (`@standard-schema/spec`), so any schema library works directly and `@loomcli/validators` ships ordinary Standard Schema values.
+- **Validation and schemas:** Standard Schema and Standard JSON Schema (`@standard-schema/spec`), so compatible schema libraries work directly and `@loomcli/validators` ships ordinary Standard Schema values.
 - **Linting:** ESLint flat config and oxlint's `jsPlugins` slot through `@loomcli/eslint-plugin`.
 - **Testing:** Standard test runners (`vitest`, `bun test`) with `@loomcli/testing`'s assembly check, `mockProcess`, and built contexts, rather than a Loom-only check runner.
 - **Detectors:** `ci-info`, `supports-color`, and `supports-hyperlinks` conventions for CI, color, and hyperlinks.

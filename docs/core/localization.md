@@ -5,7 +5,7 @@ binds: mixed
 
 # Localization
 
-Loom's own sentences are English, held in [message modules](failures.md#where-looms-messages-live). An author who installs phrasebooks has core render those sentences in the operator's language wherever it renders text for a person, while every surface a machine reads stays English. Loom ships English alone; a phrasebook is the author's or a community's. [ADR-0200](../decisions/0200-loom-says-its-own-sentences-in-the-operators-language-through-phrasebooks-the-localization-plugin-installs.md) records the decision, and [the localization plugin](../plugins/localization.md) is how an application installs phrasebooks.
+Loom's own sentences are English, held in [message modules](failures.md#where-looms-messages-live). An author who installs phrasebooks has core render those sentences in the operator's language wherever it renders text for a person, while every surface a machine reads stays English. Loom ships English alone; a phrasebook is the author's or a community's. [The localization plugin](../plugins/localization.md) is how an application installs phrasebooks.
 
 ```ts
 import { escapeControlCharacters, phrasebook } from '@loomcli/core';

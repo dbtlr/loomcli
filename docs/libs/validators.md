@@ -5,7 +5,7 @@ binds: mixed
 
 # Validators reference
 
-`@loomcli/validators` ships the validator catalog: factories that return ordinary [Standard Schema](https://standardschema.dev/) values for the input shapes a command-line author would otherwise need a schema library for. [ADR-0037](../decisions/0037-validators-ship-in-their-own-package-as-standard-schema-values.md) records the decision. Core cannot tell a catalog validator from a Zod schema, so an input that needs more than the catalog offers passes a schema library's value in the same `validate` slot.
+`@loomcli/validators` ships the validator catalog: factories that return ordinary [Standard Schema](https://standardschema.dev/) values for the input shapes a command-line author would otherwise need a schema library for. Core cannot tell a catalog validator from a Zod schema, so an input that needs more than the catalog offers passes a schema library's value in the same `validate` slot.
 
 File-or-stdin inputs use core's [content input type](../core/validation.md#content-inputs), which prepares lazy handles and declares the Command's stdin target. It is separate from this validator catalog.
 
@@ -39,7 +39,7 @@ An author climbs these rungs, and each pays only for itself:
 
 **Values.** Every factory returns a `StandardSchemaV1<string, Output>` that also implements `StandardJSONSchemaV1`, with `vendor` `'@loomcli/validators'`. Its input is one raw string. `validate` is synchronous except under `path`, which probes the filesystem. The value holds no state between calls, so one validator may serve many inputs.
 
-**Multiple options and variadic arguments.** On a multiple option or a variadic argument, the same validator checks each value under [ADR-0036](../decisions/0036-each-value-passes-the-same-validator.md). `option('tag', { multiple: true, type: 'string', validate: text({ maxLength: 32 }) })` gives the action `string[]`, and the input schema is `text()`'s own.
+**Multiple options and variadic arguments.** On a multiple option or a variadic argument, the same validator checks each value. `option('tag', { multiple: true, type: 'string', validate: text({ maxLength: 32 }) })` gives the action `string[]`, and the input schema is `text()`'s own.
 
 **Omission.** A catalog validator's input type is `string`, so it cannot sit beside `validateOmitted: true`, whose validator's input type must accept `undefined`. A rule about omission is a hand-written Standard Schema value, as [Absence and defaults](../core/validation.md#absence-and-defaults) shows.
 
@@ -51,7 +51,7 @@ An author climbs these rungs, and each pays only for itself:
 
 **Messages.** A rejection returns one issue with no path, carrying its code and parameters under [Issue codes](#issue-codes). Its message states the expectation in one plain sentence, beginning `Expected`, and never repeats the caller's token, because a rejected value may be a secret. Each factory configuration has one message for every way a token can fail, so `integer({ min: 1, max: 10 })` answers `Expected a whole number from 1 through 10.` for `abc` and for `11` alike. Three rejections keep a second sentence, because the token's shape is right and one fact about it is wrong: `text` with a `pattern`, whose length rule and pattern each keep their own sentence, `duration`'s capital `M`, and `cidr`'s host bits. Core prefixes the message with the input's subject under [Issues and validator failures](../core/validation.md#issues-and-validator-failures). Every message follows the rules in [Failure messages](../core/failures.md).
 
-**Faults at the call.** A factory argument that can never work throws a `DeclarationError` from the factory call, under [ADR-0034](../decisions/0034-a-declaration-fault-throws-at-the-earliest-point-that-knows-it.md). Each factory lists its faults. A fault's sentence names the factory and the argument and states the problem, and its correction states the fix. TypeScript rejects what its types can express, and a factory checks only what a type cannot, under [ADR-0093](../decisions/0093-a-value-that-bypasses-the-types-gets-no-rule.md). A value that bypasses the types meets the platform's own error.
+**Faults at the call.** A factory argument that can never work throws a `DeclarationError` from the factory call. Each factory lists its faults. A fault's sentence names the factory and the argument and states the problem, and its correction states the fix. TypeScript rejects what its types can express, and a factory checks only what a type cannot. A value that bypasses the types meets the platform's own error.
 
 Each fault carries a [diagnostic rule](../core/declaration-faults.md#developer-diagnostics) the package declares through `diagnosticRule()`, as a third-party validator package does, and its Developer Diagnostic rebuilds the call, such as `integer({ max: 1, min: 5 })`, and marks the argument or the key at fault. A value listed twice marks both entries. The package declares these rules:
 
@@ -233,7 +233,7 @@ path(
 ): Validator<string>
 ```
 
-- **Resolves** a nonempty token against `host.cwd` under the running process's `node:path` rules, and normalizes it, under [ADR-0100](../decisions/0100-acceptance-plans-live-beside-the-tests.md). It does not resolve symbolic links. The empty string and a token containing the NUL character are rejected before any probe.
+- **Resolves** a nonempty token against `host.cwd` under the running process's `node:path` rules, and normalizes it. It does not resolve symbolic links. The empty string and a token containing the NUL character are rejected before any probe.
 - **Output** is the absolute, normalized path.
 - **Checks.** With no `access`, nothing on the filesystem is read. `kind` narrows the access check and defaults to `'file'`, so the type takes it only beside an `access`.
 
@@ -323,7 +323,7 @@ email(): Validator<string>
 
 ### Layouts
 
-`date`, `dateTime`, and `time` take `layouts`, a nonempty list of POSIX strftime layouts the factory reads beside its default grammar, under [ADR-0144](../decisions/0144-date-and-time-validators-read-strftime-layouts-and-time-reads-a-time-of-day-as-milliseconds-since-midnight.md).
+`date`, `dateTime`, and `time` take `layouts`, a nonempty list of POSIX strftime layouts the factory reads beside its default grammar.
 
 ```ts
 import { date, dateTime, time } from '@loomcli/validators';
@@ -406,7 +406,7 @@ const lanes = pipe(
 );
 ```
 
-`pipe` runs one validator and then each step on the value the stage before it accepted, so an author adds a rule or a transform to a catalog validator without rewriting its parse. `first` and each step are the pipe's stages. The value it returns is a validator pipe: an ordinary Standard Schema value with `vendor` `'@loomcli/validators'` and `version` 1 that, like a catalog validator, carries no `types` and holds no state between calls. When `first` is a `Validator`, as every catalog factory returns, the pipe is a `Validator` of its own output. [ADR-0141](../decisions/0141-a-validator-pipe-runs-a-first-validator-then-steps-that-read-its-output-and-publishes-the-first-validators-input-schema.md) records the decision.
+`pipe` runs one validator and then each step on the value the stage before it accepted, so an author adds a rule or a transform to a catalog validator without rewriting its parse. `first` and each step are the pipe's stages. The value it returns is a validator pipe: an ordinary Standard Schema value with `vendor` `'@loomcli/validators'` and `version` 1 that, like a catalog validator, carries no `types` and holds no state between calls. When `first` is a `Validator`, as every catalog factory returns, the pipe is a `Validator` of its own output.
 
 - **`first`** is any Standard Schema value: a catalog validator, a `createValidator` value, a schema library's value, or another pipe. It receives what core hands the input, and the pipe's input type is `first`'s. A `first` whose input type accepts `undefined` may sit beside `validateOmitted: true`.
 - **Steps.** A pipe takes one to eight steps. A step is either a Standard Schema value whose input type accepts the previous stage's output, or a parse function with `createValidator`'s `parse` shape whose `value` is that output. TypeScript checks that the previous output is assignable to a schema step's input type, so `pipe(text(), z.enum(['a', 'b']))` is a type error, as is a catalog step after a `first` whose output may be `undefined`. After an output of type `unknown`, such as a bare `StandardSchemaV1` first, a schema step's fit is not checked, because TypeScript reads a step before it infers a function step's output. It types a function step's `value` with no annotation, so `count` above is a `number`. A step may check or transform, and the pipe's output type is the last step's: `pairs` gives the action a `number` and `tags` a `string[]`. A chain longer than eight steps nests a pipe as one step or as `first`.
@@ -503,7 +503,7 @@ export const serve = new Application('serve', {
 }).option('workers', { type: 'string', validate: integer({ min: 1, max: 64 }) }).action(() => {});
 ```
 
-A validator package declares one issue code for each sentence its validators print, and an author rewords a sentence by reading its code in an `InputError` view override. The message rules every code's sentence follows are in [Failure messages](../core/failures.md). [ADR-0048](../decisions/0048-a-validator-package-declares-one-issue-code-per-sentence.md) records the decision.
+A validator package declares one issue code for each sentence its validators print, and an author rewords a sentence by reading its code in an `InputError` view override. The message rules every code's sentence follows are in [Failure messages](../core/failures.md).
 
 - **Declaring a code.** `issueCode(code, { schema, message })` returns a descriptor. `schema` is a Standard Schema that validates the parameters and answers synchronously. `message` builds the code's one sentence from its parameters. Any package that ships validators built with `createValidator` declares its codes this way; the catalog is the first.
 - **The code string.** A code is the declaring package's name, as a plugin identity names its package, then zero or more subpath segments and a rule name, each after a `/` and each of lowercase letters and digits in words joined by single hyphens: `@loomcli/validators/integer-range`, or `@acme/checks/ports/range` for a rule the package's `ports` subpath owns. It is the grammar of a [diagnostic rule's identity](../core/declaration-faults.md#developer-diagnostics), and `issueCode` checks it with core's `isRuleIdentity`.
@@ -573,7 +573,7 @@ The duration codes carry milliseconds, and their sentences print each count in t
 
 ## When author code fails
 
-A `parse` function, a pipe step or a pipe's `first` that the author wrote, or a schema that `issueCode` takes, is author code. Author code that throws or rejects takes the [ordinary failure path](../core/failures.md#the-ordinary-failure-path), and an author's catch is final under [ADR-0097](../decisions/0097-one-ordinary-failure-path-where-an-authors-catch-is-final.md). A `parse` that throws or rejects is not a verdict: core reports it as a validator failure under [Issues and validator failures](../core/validation.md#issues-and-validator-failures). A schema that throws, which `issue` and `read` run synchronously, throws from them as the author's code.
+A `parse` function, a pipe step or a pipe's `first` that the author wrote, or a schema that `issueCode` takes, is author code. Author code that throws or rejects takes the [ordinary failure path](../core/failures.md#the-ordinary-failure-path), and an author's catch is final. A `parse` that throws or rejects is not a verdict: core reports it as a validator failure under [Issues and validator failures](../core/validation.md#issues-and-validator-failures). A schema that throws, which `issue` and `read` run synchronously, throws from them as the author's code.
 
 ## Package
 

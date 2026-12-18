@@ -7,7 +7,7 @@ binds: rust
 
 A Rust release publishes eight crates to crates.io at one version, then records the annotated tag `rust/v<version>` and a GitHub Release for it. A maintainer runs it by hand from a clean checkout; no workflow runs it. Every write reads first, so a release that stops partway is finished by running the same steps again, and a step that already happened changes nothing.
 
-The version, tag, and changelog rules are [ADR-0221](../../../docs/decisions/0221-per-language-versions-and-tags.md)'s: the minor names the shared feature set, the patch belongs to Rust, and Rust keeps its own [`.changes/`](../../.changes/README.md) and [`CHANGELOG.md`](../../CHANGELOG.md). The cut is [`loom changelog write`](../../../docs/toolchain/changelog.md), which sets the version and every internal requirement under [ADR-0230](../../../docs/decisions/0230-loom-finds-a-cargo-workspace-root-as-cargo-does-and-a-cut-updates-the-requirements-on-the-packages-it-versions.md).
+A minor version names the feature set shared across languages. Release that minor when Rust provides the whole set. The implementations can publish on different dates and ship patch fixes independently. Rust keeps its own [change fragments](../../.changes/README.md) and [changelog](../../CHANGELOG.md). [`loom changelog write`](../../../docs/toolchain/changelog.md) updates the version and the matching internal requirements together.
 
 ## What a release publishes
 
@@ -36,8 +36,8 @@ A packaged crate holds its `src/`, its `build.rs`, its `README.md`, its `LICENSE
 
 - A clone of `dbtlr/loomcli` with full history, because the cut orders fragments by the commit that added each one. A shallow clone fails the cut.
 - The toolchain `rust/rust-toolchain.toml` pins, which rustup installs when cargo first runs in `rust/`.
-- A `loom` that carries ADR-0230, which until a TypeScript release ships it is the one built from the checkout: from `typescript/`, run `pnpm install --frozen-lockfile` and `pnpm run build`. The setup below defines `loom` to run it from any directory.
-- A crates.io account that owns all eight crate names, and an API token with the `publish-update` scope for them, saved with `cargo login`. The names exist on crates.io as empty `0.0.0` placeholders, so the first release updates them.
+- A `loom` with support for Cargo workspace versions and path dependency requirements. To use the checkout’s build, run `pnpm install --frozen-lockfile` and `pnpm run build` from `typescript/`. The setup below defines `loom` to run it from any directory.
+- A crates.io account that owns all eight crate names, and an API token with the `publish-update` scope for them, saved with `cargo login`.
 - `gh`, signed in with permission to push tags and create releases in `dbtlr/loomcli`.
 
 From the repository root, set the version, define `loom` over the checkout's build by its absolute path, and keep cargo's temporary files in the checkout's `.scratch/`, as [the checks](../../AGENTS.md#checks) do:
@@ -45,16 +45,16 @@ From the repository root, set the version, define `loom` over the checkout's bui
 ```sh
 repository=$(pwd -P)
 loom() { node "$repository/typescript/packages/loom/dist/main.js" "$@"; }
-version=0.21.0
+version=0.22.0  # example only, set the target for this cut
 mkdir -p "$repository/.scratch/tmp" && export TMPDIR="$repository/.scratch/tmp"
 cd rust
 ```
 
-A shell that holds a published `loom` with ADR-0230 on its `PATH` skips the function.
+If a compatible `loom` is already on your `PATH`, skip the function.
 
 ## Review the authoring skill
 
-The Rust authoring skill, [`skills/loom-rust/`](../../skills/loom-rust/SKILL.md), teaches an agent to author an application on these crates, and `loom init` writes it into a Rust package. This release owns its review, under [ADR-0232](../../../docs/decisions/0232-the-rust-authoring-skill-lives-under-the-rust-root-and-its-links-name-the-rust-release-that-reviewed-it.md), and nothing checks that it happened.
+The [Rust authoring skill](../../skills/loom-rust/SKILL.md) teaches the API of these crates. The shared toolchain distributes it through `loom init`, but only a Rust release establishes which crate versions its advice covers. Review it by hand before every Rust cut.
 
 Before the cut, read every pending feature and breaking fragment in [`.changes/`](../../.changes/README.md) against what `SKILL.md` and each file in `references/` teach, and read the cycle's diff where a fragment is unclear. Update each passage a change makes wrong or incomplete in an ordinary pull request, and merge it before step 1. `loom` ships the skill, so that pull request takes a fragment under [`typescript/.changes/`](../../../typescript/.changes/README.md) that describes what the skill now teaches.
 
@@ -71,18 +71,18 @@ git fetch origin && git switch -c release/rust-v$version origin/main
 perl -pi -e "s{(github\.com/dbtlr/loomcli/(?:blob|tree))/(?:main|rust/v[0-9][^/]*)/}{\$1/rust/v$version/}g" crates/*/README.md
 perl -pi -e "s{^(  version: )\"[^\"]*\"\$}{\$1\"$version\"}" skills/loom-rust/SKILL.md
 cargo metadata --format-version 1 > /dev/null   # refreshes Cargo.lock, which the cut leaves alone
-description="the first release"                  # a few words that name the release
+description="new commands"                  # a few words that name the release
 git add -A .changes CHANGELOG.md Cargo.toml Cargo.lock crates/*/README.md skills/loom-rust/SKILL.md
 git commit -m "chore(rust): Release rust/v$version - $description"
 ```
 
 The dry run prints the changelog section and the next version and writes nothing. The cut consumes the fragments, writes the section into `rust/CHANGELOG.md`, and sets `version` in the root's `[workspace.package]` and in the six entries of `[workspace.dependencies]` that name a published crate. `loomcli-voice` has no `version` and stays as written.
 
-crates.io shows the README a version was published with, so each crate's README links to the repository at its own release's tag, under [ADR-0221](../../../docs/decisions/0221-per-language-versions-and-tags.md). The `perl` line rewrites every `blob/` and `tree/` link into `dbtlr/loomcli`, whether it names `main` or an earlier `rust/v<version>`, to `rust/v$version`, so the READMEs on `main` name the last release between releases. A link is live once step 4 pushes the tag.
+crates.io shows the README a version was published with, so each crate's README links to the repository at its own release's tag. The `perl` line rewrites every `blob/` and `tree/` link into `dbtlr/loomcli`, whether it names `main` or an earlier `rust/v<version>`, to `rust/v$version`, so the READMEs on `main` name the last release between releases. A link is live once step 4 pushes the tag.
 
-The second `perl` line sets `metadata.version` in the authoring skill's frontmatter, which `loom init` reads to render the skill's links at `rust/v$version`. Check that `git show HEAD -- skills/loom-rust/SKILL.md` shows that one line changed. It shows nothing when the skill already names the release version, as it does at the first release, 0.21.0.
+The second `perl` line sets `metadata.version` in the authoring skill's frontmatter, which `loom init` reads to render the skill's links at `rust/v$version`. Check that `git show HEAD -- skills/loom-rust/SKILL.md` shows that one line changed. Expect no diff for that file if the skill already names the release version.
 
-The commit is the pull request's title, `chore(rust): Release rust/v<version> - <description>`. It does not begin with `chore(release)`, because that prefix is the TypeScript release's, which the [PR guard](../../../docs/maintaining/pr-guards.md) holds to its own form. `--target` names the version, because the version table would cut `0.1.0` from `0.0.0`. A patch release whose fragments are all fixes may leave `--target` out. Without `--narrative`, the section holds the fragments alone; pass `--narrative <file>` to put a paragraph above them.
+The commit is the pull request's title, `chore(rust): Release rust/v<version> - <description>`. It does not begin with `chore(release)`, because that prefix is the TypeScript release's, which the [PR guard](../../../docs/maintaining/pr-guards.md) holds to its own form. Use `--target` for a chosen version at or above the fragment minimum. A patch release whose fragments are all fixes may omit it. Without `--narrative`, the section holds the fragments alone; pass `--narrative <file>` to put a paragraph above them.
 
 Push the branch and open a pull request. When the commit changes `skills/loom-rust/SKILL.md`, give the pull request the `skip-changelog` label, and state in its description that the change records the skill's release review. The [PR guard](../../../docs/maintaining/pr-guards.md#ordinary-prs) asks for the label because `rust/skills/` is an input of the `@loomcli/loom` build, and a version alone changes nothing the skill teaches. Review the diff: the version line, the six requirement lines, the changelog section, the deleted fragments, the pinned links in the eight READMEs, the skill's `metadata.version`, and the versions of the members that inherit it in `Cargo.lock`. Merge the pull request once the checks pass.
 

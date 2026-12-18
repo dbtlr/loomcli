@@ -24,10 +24,10 @@ _Avoid_: Attack surface, threat model, exposure
 ## Authoring
 
 **Lesson**:
-A runnable example that teaches an author one technique through code they can read, run, and change. [ADR-0231](decisions/0231-lessons-teach-one-technique-and-packages-prove-loom-behavior.md) distinguishes lessons from package fixtures and shared conformance cases.
+A runnable example that teaches an author one technique through code they can read, run and change. [Package fixtures and shared cases](../AGENTS.md#lessons-and-acceptance-evidence) carry the evidence for Loom behavior.
 
 **Application**:
-The root of one command application: an unnamed root Command plus the application's name, its global options, and its view overrides. One Application value exists per application, and it alone can run or be inspected.
+The declaration that brings together the root Command, application-wide settings, global options, plugins and view overrides. An author can run or inspect the assembled Application.
 _Avoid_: Program, CLI object, app root
 
 **Command**:
@@ -124,7 +124,7 @@ The one spelling every validation diagnostic and reported problem names an optio
 _Avoid_: Display name, canonical spelling
 
 **Short alias**:
-The one-letter spelling of an option. It is a spelling of that option and appears in every projection, which distinguishes it from an alias, a Command's or an option's, which no projection shows.
+The one-letter spelling of an option, such as `-h` for `--help`. An option’s [visible aliases](core/commands.md#visible-aliases) are additional long spellings.
 _Avoid_: Short flag, shorthand
 
 **Short group**:
@@ -271,15 +271,15 @@ _Avoid_: Suggestions, available commands
 ## Compilation and invocation
 
 **Command graph**:
-The validated, frozen tree that core builds from an Application's declarations. Every run and every projection reads this one structure, so their public contracts cannot drift apart.
+The immutable tree core assembles from an Application’s declarations and plugin contributions. [Execution and projections](core/architecture.md#what-belongs-on-the-graph) share its facts.
 _Avoid_: Command tree, AST, registry, model (unqualified)
 
 **Graph build**:
-The phase of `run()` and `inspect()` that turns the declarations into a Command graph. It applies only the declaration rules no earlier moment can judge: the root's finished-Command checks, the lifecycle hooks, and what the hooks contribute. A rejected declaration is a declaration error, reported before any invocation token is read. An Application keeps the graph its first successful build produced for each build, development or distributed, and a later `run()`, `app.invoke()`, or `inspect()` on it in that build reuses that graph and runs no graph build; `check()` runs one on every call.
+Assembly of an Application’s declarations and plugin contributions into a Command graph. See [graph reuse](core/graph-inspection.md#reusing-the-built-graph) for the lifetime of a successful build and [assembly checks](core/graph-inspection.md#checking-the-declarations) for a fresh build.
 _Avoid_: Compilation, registration, setup
 
 **Inspection**:
-Reading the Command graph as plain frozen data through `inspect()`, without reading host facts or running a validator.
+Reading the built Command graph through `inspect()` without running an action or validating defaults against the host.
 _Avoid_: Introspection, reflection, dump
 
 **Interaction decision**:
@@ -339,7 +339,7 @@ One `run()` or `invoke()` call: host capture, graph build or the reuse of the gr
 _Avoid_: Execution, call, request
 
 **Invocation by name**:
-An invocation that names its Command by path and its inputs by declared name instead of by argv, captures what the run writes, and resolves a structured outcome: completed, failed, or cancelled. It reports inputs by name and makes no process effect, following argv behavior except that no stdin is available for content and the call may exclude options or set its time zone. The effective time zone reaches nested invocations unless a nested invocation sets its own, and changes neither the parent nor the process handle. An action starts one through `invoke` on its context, and an embedding host through `app.invoke`.
+A call to a Command by path with values keyed by declared name. The caller receives captured output, messages and a structured outcome. See [invocation by name](core/invocation.md#invocation-by-name) for how it differs from an argv run.
 _Avoid_: Programmatic run, child run, sub-invocation, tool call (for the invocation)
 
 **Excluded option**:
@@ -478,7 +478,7 @@ _Avoid_: Control key, signal key, break key
 
 ## Output
 
-View, Token, Glyph, and Theme follow the [style contract](core/styles.md) and the [view registry contract](core/views.md). The registry is implemented under accepted ADR-0021, so the package spells a view `View` and its context `ViewContext`. Result, Row view, View name, and `ResultError` follow the [results contract](core/results.md), which is implemented under accepted ADR-0023. Column, Field, and Identifier follow the [table](plugins/pack-views.md#table) and [records](plugins/pack-views.md#records) contracts.
+See [styles](core/styles.md), [views](core/views.md), [results](core/results.md) and [pack views](plugins/pack-views.md) for the contracts of these terms.
 
 **Out**:
 The output channel object an action or a middleware receives, carrying the semantic methods, the neutral render call, the region call that opens a live region on stderr, the draw call that draws one frame there, the text call that returns what the render call would write without writing it, the result call, and the fatal path. On a Command that declares a result, the action's `print` and `render` move to stderr beside `info`, `success`, `warn`, and `error`, `results` owns stdout, and `fatal` still throws without writing; a middleware's `out` keeps the default destinations and its `results` accepts no value, typed `never`, and no method is ever removed.
@@ -615,7 +615,7 @@ _Avoid_: Filter, projection (for the function), view map (a view's own `map` bel
 ## Failures
 
 **Failure**:
-Any outcome `run()` reports as unsuccessful. Every failure is an instance of a public class that carries the facts its sentence interpolates, so a view reads facts instead of parsing prose.
+A problem reported through the [ordinary failure path](core/failures.md#the-ordinary-failure-path). Its structured facts support both human-readable messages and machine-readable reports. Cancellation has its own outcome.
 _Avoid_: Exception (as the model term), error object
 
 **Usage error**:
@@ -800,7 +800,7 @@ _Avoid_: Log files node, graph.logging
 ## Product surface
 
 **Projection**:
-A public surface derived from the Command graph, such as help, a manifest, completions, or the MCP tool listing. A projection reads the graph and adds nothing the graph does not hold, with one exception: completion also offers the values a named completer, which the author installs in the completion plugin's settings, returns at Tab.
+A representation of the built application derived from the Command graph, such as help, a manifest, completions or the MCP tool listing. A projection can use run-specific information to present the graph, such as the width of the terminal or the candidates a completer supplies.
 _Avoid_: Export, output format, adapter
 
 **Help page**:
@@ -964,7 +964,7 @@ The spinner frames, their interval, and the bar cells every progress line of an 
 _Avoid_: Theme (for the style), spinner theme, progress theme
 
 **Manifest**:
-The projection that describes the accepted built product to a machine consumer: how to construct inputs and what outputs and failures to expect. The first-party manifest plugin prints it for the routed Command as a self-contained slice. It lists no alias or hidden member, though a hidden Command routed to directly prints its own slice, and it excludes authoring provenance, diagnostics, and implementation history, and nothing depends on it: no projection or plugin reads a fact from it, because a fact a consumer needs enters the Command graph and reaches the manifest from there. A plugin that wants its own facts in the manifest supplies them through the manifest's collecting extension.
+A machine-readable [projection](plugins/manifest.md) of the built application for the routed Command. It tells a caller how to construct inputs and what outputs and failures to expect. Other projections read the Command graph directly.
 _Avoid_: Schema (for the whole document), spec, descriptor, tool listing
 
 **Input schema**:
@@ -988,7 +988,7 @@ One thing a plugin adds to an Application: an option, a middleware, a lifecycle 
 _Avoid_: Registration, feature
 
 **Lifecycle hook**:
-A function on a plugin definition that core calls at one named point of an Application's life, named `on` followed by the event, with the event's subject where it carries meaning. `onCommandAttach` is the first: it receives each Command's declaration at graph build, unlocked with its types erased, and returns the declaration to build. `onFailure` is the second: it receives each failure a run renders after graph build, an invocation by name's included, and returns hints. `onGraphBuilt` is the third: it receives the frozen graph once per build and may reject it, and it never contributes to it. `onLog` is the fourth: it receives each log event and its log destination during a run, and it observes and returns nothing. `onLiveRegions` observes what the run keeps on the screen: core calls it, in write order, when the run's first live region frame, unfinished row, or unfinished line is on the screen and when none is left, wherever each region was opened, and it returns nothing. `onEnvironment` prepares additions to the captured environment before inputs are read, with merging and process writes owned by core. During the routed Command's local parse, core calls `onUnknownOption` synchronously in installation order until a plugin claims the spelling. A hook runs in sequence at its point, and middleware is not one. No hook runs before or after an action, or at the start or end of a run: middleware runs around every dispatched action, and core's failure log events report a run that fails before the chain, such as one whose graph build faults.
+A function a plugin supplies for a [specific event](core/lifecycle-hooks.md), such as attaching a Command, judging the built graph or observing a log event. Middleware wraps an invocation and can decide whether to continue.
 _Avoid_: Event handler, listener, callback, plugin API
 
 **Slot**:
@@ -1048,7 +1048,7 @@ The parser of one configuration file format beyond JSON, which an application pa
 _Avoid_: Format plugin, parser setting, loader
 
 **Middleware**:
-A plugin's participation in an invocation, wrapping the request after routing, parsing, and validation. It receives every global option's value, which reads `null` while a global option has a structural fault or was rejected, the spellings of its own plugin's options, and in `ownOptions` the validated values of its plugin's own options, local ones included, which hold even while core holds a fault on another input, a structural or input-source one included, the routed node, the request, the selected view, and the run's media type, which a middleware assigns on a Command that declares no result, `invokedBy`, `unknownCommand`, the unknown word and the words after it on a run that holds an unknown command, when only the `'always'` middleware run with `options: null` and an empty `ownOptions`, even when a global option before the word did not fault, and `exitCode`, the code a takeover ends the run with, and it either takes over by returning or continues the chain by calling `next()`; the fault core held is raised at the dispatch boundary, which a middleware that returns without calling `next()` never reaches, and a middleware that catches that fault and returns takes the run over too.
+A plugin’s part in the [chain](core/middleware.md) that wraps an invocation. Middleware can take over or call `next()` and handle the outcome. Only always-active middleware runs on an [unknown command](core/middleware.md#options-on-an-unknown-command).
 _Avoid_: Hook, interceptor, terminal option, handler (for the chain entry)
 
 **Activation**:
@@ -1072,11 +1072,11 @@ The provider lifetime of the outermost run, the `run()` or `app.invoke` call tha
 _Avoid_: Singleton, global, process-wide, cached
 
 **Extension**:
-A typed fact a plugin defines for one target, Command, option, or argument, and a declaration carries as a branded value keyed by the extension's identity. Command-targeted values can be replaced after action registration through immutable `extend()` calls, except a collecting extension's, which accumulate.
+A typed fact a plugin defines for a Command, option or argument. A declaration carries the value under the extension’s identity. See [extensions](core/extensions.md) for how authors and plugins supply values.
 _Avoid_: Metadata, annotation, field, decorator
 
 **Collecting extension**:
-An extension whose values accumulate on a declaration in order, from the author and then from lifecycle hooks, instead of replacing each other. The plugin that declares one reads what an open set of suppliers gave it, and no value records its supplier.
+An [extension](core/extensions.md#collecting-extensions) that accumulates one value per contributing layer in order. Within one layer, the last value for that identity wins.
 _Avoid_: Contribution queue, queue, channel, contribution (for one value)
 
 **Supplier**:
@@ -1084,7 +1084,7 @@ The author or a plugin whose lifecycle hook gives a value to a collecting extens
 _Avoid_: Contributor, producer, publisher
 
 **Core fact**:
-A declaration fact core owns and every projection reads without any plugin installed: description, version, hidden, deprecated, control, option groups, the input schema, native content type, stdin claims and declarations, content collection bounds, and a result's media types. The configuration schema is a graph fact core derives the same way, which only an installed configuration source declares.
+A fact core owns on the Command graph, such as an option’s input schema. Projections can read it independently of each other, even when only a plugin uses it.
 _Avoid_: Built-in metadata, reserved field
 
 **Plugin Command**:
@@ -1092,7 +1092,7 @@ A Command a plugin lists under its definition's `commands`, which core attaches 
 _Avoid_: Plugin subcommand, built-in command, contributed command
 
 **Core**:
-The `@loomcli/core` package: authoring, graph build, invocation, host capture, output, failures, and the plugin contract. Core is host-independent and installs no plugins.
+The part of each implementation that owns declarations, graph build, invocation, host capture, output, failures and the plugin contract. Core installs no plugins.
 _Avoid_: Framework (for the package), runtime, engine
 
 ## Releases
@@ -1102,7 +1102,7 @@ A publishable first-party package under the workspace directory's `packages/`, a
 _Avoid_: Release target, public workspace
 
 **Workspace directory**:
-The directory of this repository's pnpm workspace, which holds `pnpm-workspace.yaml`, `packages/`, `.changes/`, and `CHANGELOG.md`, at the git root or below it. Loom's own release commands and PR guard run there and name paths relative to it; the decision records stay at the git root.
+The directory that holds this repository’s `pnpm-workspace.yaml`, `packages/`, `.changes/` and `CHANGELOG.md`. The TypeScript release commands and PR guard run there and name paths relative to it.
 _Avoid_: Repository root (for the workspace), package directory
 
 **Public export**:
@@ -1134,11 +1134,11 @@ A change fragment, named `<slug>.md` with no kind prefix, for a compatible corre
 _Avoid_: Patch fragment, bugfix
 
 **Ordinary fragment**:
-A change fragment that is not breaking: a feature fragment or a fix fragment. A feature fragment requires at least a minor bump and a fix fragment a patch, under [ADR-0145](decisions/0145-below-1-0-0-a-feature-fragment-advances-the-minor.md).
+A feature or fix fragment. The [package changelog](toolchain/changelog.md) specifies the minimum version change for each kind.
 _Avoid_: Patch fragment, minor fragment
 
 **Fragment minimum**:
-The lowest release part a cut may take: the version the bump table gives from the last release and the highest pending fragment kind. A chosen version's release part, the version without its prerelease part, may exceed it and never fall below it, so `0.12.0-rc.1` meets a `0.12.0` minimum and a fragment keeps its kind whatever version ships it. A package's last release is its version when stable, and while it is a prerelease the highest version among its changelog's release sections, under [ADR-0132](decisions/0132-a-packages-changelog-cut-may-choose-its-version-cut-a-prerelease-and-set-a-shared-version.md).
+The lowest release part a cut may choose under the [version rules](toolchain/changelog.md). A prerelease such as `0.12.0-rc.1` meets a `0.12.0` minimum.
 _Avoid_: Computed version, minimum bump (for the version)
 
 **Prerelease cut**:
@@ -1150,7 +1150,7 @@ A package's version carried by other `package.json` files, or other `Cargo.toml`
 _Avoid_: Synchronized version (this repository's release set), workspace version
 
 **Release cut**:
-The reviewed commit that consumes pending change fragments and sets the synchronized version and changelog for one release. It may also mark accepted the proposed decisions the release ships, and change nothing else.
+The reviewed commit that consumes pending change fragments and sets the synchronized version and changelog for one release. The [PR guard](maintaining/pr-guards.md#release-prs) limits what can change in it.
 _Avoid_: Version bump, release build
 
 **Cut commit**:
@@ -1309,10 +1309,10 @@ _Avoid_: End-to-end test, integration test, acceptance test
 ## Implementations
 
 **Implementation**:
-Loom written natively in one programming language, such as TypeScript or Rust. Every implementation lives in this repository. [ADR-0217](decisions/0217-parity-between-looms-implementations-is-the-operators-experience.md) states what implementations share.
+Loom written natively in one programming language, such as TypeScript or Rust.
 
 **Parity**:
-What implementations share: for the same arguments, environment, and files, the same application gives an operator the same look and feel and the same features. A limit of the programming language, such as the largest integer it holds exactly, is not part of it, and neither is the API an author writes against, which follows each language's conventions. An implementation's named deviations are the recorded differences parity allows.
+The [operator experience and capabilities](core/architecture.md#what-implementations-share) that implementations share, with each language’s deliberate deviations documented separately.
 
 **Reference implementation**:
-The implementation whose documents are the specification and whose tests decide correct behavior for every other implementation, and through which a feature enters first. It is the TypeScript implementation until the implementations share a set of cases that states what an operator sees.
+The implementation through which shared features enter first. TypeScript fills that role. Its public tests supply evidence for the shared behavioral contract.

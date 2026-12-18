@@ -5,7 +5,7 @@ binds: mixed
 
 # Styles and rendering policy
 
-Core exports the style helpers, rendering context, and rendering policy described below. [ADR-0027](../decisions/0027-core-resolves-marked-output-and-one-theme-contribution.md) governs this seam.
+Core exports the style helpers, rendering context, and rendering policy described below.
 
 ## Strings and composition
 
@@ -78,7 +78,7 @@ Three scoped resets are chainable:
 
 ## Explicit color fallbacks
 
-An explicit fallback keeps a themed color's hue at a lower color depth. [ADR-0029](../decisions/0029-explicit-color-fallbacks-preserve-theme-hues.md) records the decision, and core exports the three types below.
+An explicit fallback keeps a themed color's hue at a lower color depth. Core exports the three types below.
 
 ```ts sketch
 import type { Style } from '@loomcli/core';
@@ -179,7 +179,7 @@ The mapping's custom keys introduce one flat semantic vocabulary for the Applica
 
 The Application derives this vocabulary from its installed theme and publishes it through one Application-owned type registration. Independently authored Commands, extracted action handlers, and `View<Data>` values receive those names automatically. A misspelled name fails compilation. There is no per-Command theme argument, manual token generic, or Application-owned Command factory.
 
-Custom names use automatic Application environment registration. It registers a shallow configuration type rather than a completed command tree, avoiding a circular dependency through handlers. One compilation context has one default registration; reusable libraries express their requirements without registering a consumer's Application. ADR-0026 supplies this registration API and its compatibility checks. Style derives custom names from the installed plugins in that environment, including when ordinary plugins accompany the theme.
+Custom names use automatic Application environment registration. It registers a shallow configuration type rather than a completed command tree, avoiding a circular dependency through handlers. One compilation context has one default registration; reusable libraries express their requirements without registering a consumer's Application. Style derives custom names from the installed plugins in that environment, including when ordinary plugins accompany the theme.
 
 Core supplies `style` on the action context and in the second view-function argument. The imported `style` supplies concrete styles and core semantic names; theme authoring needs no Application instance.
 
@@ -254,7 +254,7 @@ glyph.success;
 
 The first two expressions style the glyph explicitly; the last inherits its surroundings. The inventory preserves upstream compatibility forms, which can contain Unicode or multiple characters. There is no separate strict ASCII mode. For example, `tick` selects `✔` or `√`, `cross` selects `✘` or `×`, and `radioOn` selects `◉` or `(*)`.
 
-Core applies the pinned Inquirer detection rule to captured facts on each run. On every platform, main forms apply unless `TERM` is `linux`, where core selects compatibility forms. Inquirer's separate Windows rule is not applied, under [ADR-0100](../decisions/0100-acceptance-plans-live-beside-the-tests.md). It reads the captured environment case-sensitively. Piping, `NO_COLOR`, `FORCE_COLOR`, and theme installation do not select glyph forms. Only marked glyphs participate; core does not search and replace arbitrary Unicode characters in data.
+Core applies the pinned Inquirer detection rule to captured facts on each run. On every platform, main forms apply unless `TERM` is `linux`, where core selects compatibility forms. Inquirer's separate Windows rule is not applied. It reads the captured environment case-sensitively. Piping, `NO_COLOR`, `FORCE_COLOR`, and theme installation do not select glyph forms. Only marked glyphs participate; core does not search and replace arbitrary Unicode characters in data.
 
 ## Rendering policies
 
@@ -280,7 +280,7 @@ await app.run({ rendering: { color: 'never' } });
 
 There is one policy for both streams. No field accepts a stdout/stderr map. Core evaluates automatic capabilities separately for each destination. Redirecting stdout therefore does not turn off capable stderr output.
 
-Invocation overrides replace only supplied rendering fields. Omitted fields retain the Application setting. Explicit `'auto'` restores automatic behavior for that field. This merge applies to rendering policy alone: a field supplied to a [process handle](host.md#the-process-handle) still replaces its whole field under [ADR-0107](../decisions/0107-a-run-reads-the-process-through-one-process-handle.md).
+Invocation overrides replace only supplied rendering fields. Omitted fields retain the Application setting. Explicit `'auto'` restores automatic behavior for that field. This merge applies to rendering policy alone: a field supplied to a [process handle](host.md#the-process-handle) still replaces its whole field.
 
 The operator's [color choice](color.md), `--color` or `--no-color` on an Application that declares the color mark, comes first for the `color` field alone: it sets `'always'` or `'never'` over the merged policy and over both variables, and every other field keeps its own policy. Without a choice, explicit `'always'` or `'never'` wins for its policy. With color set to `'auto'`, precedence is nonempty `FORCE_COLOR`, nonempty `NO_COLOR`, then terminal detection. Empty values make no override. The string `"0"` is nonempty and therefore active for either variable. A nonempty `FORCE_COLOR` wins when both variables are active. Numeric values do not select a color depth.
 
@@ -295,7 +295,7 @@ These rules follow [NO_COLOR](https://no-color.org/) and [FORCE_COLOR](https://f
 | Pipe or file | Off | Off | Strip, retaining visible text |
 | Pipe or file with `FORCE_COLOR` | On | On | Strip, retaining visible text |
 
-For ANSI color and modifier detection, a capable TTY has `isTTY: true` and `TERM` other than `dumb`. Under [CI](interaction.md), read as ci-info reads `CI`, a TTY is capable only when the CI system's log viewer renders color, as supports-color's CI block lists them: `GITHUB_ACTIONS`, `GITEA_ACTIONS`, or `CIRCLECI` set renders truecolor, and `TRAVIS`, `APPVEYOR`, `GITLAB_CI`, `BUILDKITE`, `DRONE`, or `CI_NAME=codeship` renders 16 colors, whatever `TERM` or `COLORTERM` reports; any other CI renders none. A nonempty `FORCE_COLOR` still turns color on under any other CI, at the depth `TERM` reports, and under a listed one it keeps the viewer's depth, because a forcing value never selects a depth. Automatic modifiers follow that detection or a nonempty `FORCE_COLOR`; `NO_COLOR` never disables them. Automatic hyperlinks require `isTTY: true` and no CI, as supports-hyperlinks reads it. [ADR-0114](../decisions/0114-a-ci-run-is-not-interactive-draws-no-live-region-and-renders-as-the-standard-detectors-do.md) records the CI rules. Explicit policy values override each column independently. Setting color to `'always'` alone does not change the modifier or hyperlink policy.
+For ANSI color and modifier detection, a capable TTY has `isTTY: true` and `TERM` other than `dumb`. Under [CI](interaction.md), read as ci-info reads `CI`, a TTY is capable only when the CI system's log viewer renders color, as supports-color's CI block lists them: `GITHUB_ACTIONS`, `GITEA_ACTIONS`, or `CIRCLECI` set renders truecolor, and `TRAVIS`, `APPVEYOR`, `GITLAB_CI`, `BUILDKITE`, `DRONE`, or `CI_NAME=codeship` renders 16 colors, whatever `TERM` or `COLORTERM` reports; any other CI renders none. A nonempty `FORCE_COLOR` still turns color on under any other CI, at the depth `TERM` reports, and under a listed one it keeps the viewer's depth, because a forcing value never selects a depth. Automatic modifiers follow that detection or a nonempty `FORCE_COLOR`; `NO_COLOR` never disables them. Automatic hyperlinks require `isTTY: true` and no CI, as supports-hyperlinks reads it. Explicit policy values override each column independently. Setting color to `'always'` alone does not change the modifier or hyperlink policy.
 
 When colors are enabled, core determines depth on each emission from the hints the run's environment holds, a variable [environment preparation](plugin-contract.md#environment-preparation) imported included, in this order:
 
@@ -432,4 +432,4 @@ width('名前\tok'); // 10
 
 ## When author code fails
 
-A view that calls `wrap`, `pad`, `nowrap`, `splitLines`, or a style helper with an argument the call rejects throws the call's `TypeError` or `RangeError` from the view, and a view function that throws takes the [ordinary failure path](failures.md#the-ordinary-failure-path), where an author's catch is final under [ADR-0097](../decisions/0097-one-ordinary-failure-path-where-an-authors-catch-is-final.md). Where the failure surfaces follows the write site, under [Views](views.md#when-author-code-fails). A theme mapping value that is neither an unapplied concrete chain nor an adaptive style throws from `plugin()`, as the mapping rules above state.
+A view that calls `wrap`, `pad`, `nowrap`, `splitLines`, or a style helper with an argument the call rejects throws the call's `TypeError` or `RangeError` from the view, and a view function that throws takes the [ordinary failure path](failures.md#the-ordinary-failure-path), where an author's catch is final. Where the failure surfaces follows the write site, under [Views](views.md#when-author-code-fails). A theme mapping value that is neither an unapplied concrete chain nor an adaptive style throws from `plugin()`, as the mapping rules above state.

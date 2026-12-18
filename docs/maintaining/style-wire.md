@@ -53,7 +53,7 @@ Operations retain their order. A token with no mapping contributes no operation.
 
 ## Explicit color fallbacks
 
-[ADR-0029](../decisions/0029-explicit-color-fallbacks-preserve-theme-hues.md) defines these additional color forms. The parser accepts them alongside the original tuples.
+The parser also accepts the following [color fallbacks](../core/styles.md#explicit-color-fallbacks).
 
 | Color | Fields in the final object |
 | --- | --- |

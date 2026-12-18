@@ -9,7 +9,7 @@ This page documents the pack views: table, records, list, heading, rule, prose, 
 
 ## Table
 
-The table is `@loomcli/plugins/table`. Its factory `table<Row>(config?)` takes a column list and returns a whole view over the collected rows, `View<readonly Row[]>`, so the same value reaches a `views` record under `rows<Row>` and the second argument of `out.render`. Nothing is installed: there is no plugin factory at the subpath, no option, no lifecycle hook, and no graph fact, and what the call returns is a bare pack view under [Row views](../core/results.md#row-views). The view measures every row before it writes its first line, which is what buys a column as wide as its widest cell and a fit to the screen, so a sequence rendered through it is buffered whatever its source. It takes one reading of the context's [`columns`](../core/styles.md#width-padding-and-multiline-lanes) for the whole render. [ADR-0086](../decisions/0086-renders-fit-the-destinations-live-columns-and-tables-shrink-to-fit.md) records the fit.
+The table is `@loomcli/plugins/table`. Its factory `table<Row>(config?)` takes a column list and returns a whole view over the collected rows, `View<readonly Row[]>`, so the same value reaches a `views` record under `rows<Row>` and the second argument of `out.render`. Nothing is installed: there is no plugin factory at the subpath, no option, no lifecycle hook, and no graph fact, and what the call returns is a bare pack view under [Row views](../core/results.md#row-views). The view measures every row before it writes its first line, which is what buys a column as wide as its widest cell and a fit to the screen, so a sequence rendered through it is buffered whatever its source. It takes one reading of the context's [`columns`](../core/styles.md#width-padding-and-multiline-lanes) for the whole render.
 
 ```ts sketch
 // @loomcli/plugins/table
@@ -93,7 +93,7 @@ COUNT  SOURCE
 
 ## Records
 
-The records list is `@loomcli/plugins/records`. Its factory `records<Row>(config)` takes an identifier and an optional field list and returns a row view, `RowView<Row>`, so a record prints as its source yields it and no row waits on the rows behind it. Like the table it installs nothing and returns a bare pack view. `identifier` is required: it names the key whose value identifies the record, which the view styles apart so an operator scanning a long list finds the record it names. The view takes a fresh reading of the context's [`columns`](../core/styles.md#width-padding-and-multiline-lanes) for each row, so a record that arrives after a resize wraps at the new width. [ADR-0086](../decisions/0086-renders-fit-the-destinations-live-columns-and-tables-shrink-to-fit.md) records the wrapping.
+The records list is `@loomcli/plugins/records`. Its factory `records<Row>(config)` takes an identifier and an optional field list and returns a row view, `RowView<Row>`, so a record prints as its source yields it and no row waits on the rows behind it. Like the table it installs nothing and returns a bare pack view. `identifier` is required: it names the key whose value identifies the record, which the view styles apart so an operator scanning a long list finds the record it names. The view takes a fresh reading of the context's [`columns`](../core/styles.md#width-padding-and-multiline-lanes) for each row, so a record that arrives after a resize wraps at the new width.
 
 ```ts sketch
 // @loomcli/plugins/records
@@ -158,7 +158,7 @@ kind  array with 2 items
 
 ## List
 
-The list is `@loomcli/plugins/list`. Its factory `list<Item>(config?)` returns a whole view over the collected items, `View<readonly Item[]>`, so the same value reaches a `views` record under `rows<Item>` and the second argument of `out.render`. Like the table it installs nothing and returns a bare pack view under [Row views](../core/results.md#row-views). It is a whole view because an ordered list right-aligns its numbers against the widest one among its siblings, which a row view cannot know, so a sequence rendered through it is buffered whatever its source. It takes one reading of the context's [`columns`](../core/styles.md#width-padding-and-multiline-lanes) for the whole render. [ADR-0088](../decisions/0088-pack-views-lay-out-lists-headings-rules-prose-and-boxes.md) records the list.
+The list is `@loomcli/plugins/list`. Its factory `list<Item>(config?)` returns a whole view over the collected items, `View<readonly Item[]>`, so the same value reaches a `views` record under `rows<Item>` and the second argument of `out.render`. Like the table it installs nothing and returns a bare pack view under [Row views](../core/results.md#row-views). It is a whole view because an ordered list right-aligns its numbers against the widest one among its siblings, which a row view cannot know, so a sequence rendered through it is buffered whatever its source. It takes one reading of the context's [`columns`](../core/styles.md#width-padding-and-multiline-lanes) for the whole render.
 
 ```ts sketch
 // @loomcli/plugins/list
@@ -215,7 +215,7 @@ export const services = new Command('services')
 
 ## Views over a string
 
-The heading, the rule, prose, the step, and the box are views over a string: each factory returns `View<string>`, so an action writes `out.render(text, prose())` or `out.info(text, step())`, and a `result<string>()` names one in its `views` record. Each ends a text that resolves to a character with a line break, so a semantic method that writes through one adds none, and writes one line break for an empty text, which the view renders as the empty string, except under the rule, which draws a bare line and gains none, under [A message's own view](../core/output.md#a-messages-own-view). A box that frames another view takes that view's data type instead, under [Box](#box). Like the table each installs nothing and returns a bare pack view, and each takes one reading of the context's [`columns`](../core/styles.md#width-padding-and-multiline-lanes) per render. [ADR-0088](../decisions/0088-pack-views-lay-out-lists-headings-rules-prose-and-boxes.md) records the heading, the rule, prose, and the box, and [ADR-0148](../decisions/0148-a-semantic-method-takes-a-view-for-its-message-and-ends-it-with-one-line-break.md) the step.
+The heading, the rule, prose, the step, and the box are views over a string: each factory returns `View<string>`, so an action writes `out.render(text, prose())` or `out.info(text, step())`, and a `result<string>()` names one in its `views` record. Each ends a text that resolves to a character with a line break, so a semantic method that writes through one adds none, and writes one line break for an empty text, which the view renders as the empty string, except under the rule, which draws a bare line and gains none, under [A message's own view](../core/output.md#a-messages-own-view). A box that frames another view takes that view's data type instead, under [Box](#box). Like the table each installs nothing and returns a bare pack view, and each takes one reading of the context's [`columns`](../core/styles.md#width-padding-and-multiline-lanes) per render.
 
 - **Marked text.** The string is marked text its author owns, as a [lane view](../core/output.md)'s message is, so a styled word inside it keeps its style and the view does not escape it. Raw data goes through `style.escape` first, the rule of [Rendered output](../core/output.md#rendered-output).
 - **Lines.** Each view writes whole lines: every line it writes ends with `\n`, a text that ends in a line break gains no empty line, and the view owns every newline it writes. No view writes a blank line above or below itself, so the spacing between two renders is the action's.
@@ -287,7 +287,7 @@ At 60 columns they print:
 
 ## Prose
 
-Prose is `@loomcli/plugins/prose`. Its factory `prose()` returns `View<string>`, paragraphs wrapped to the destination. It is the wrapped counterpart of `print`, which writes its text as it is under [ADR-0086](../decisions/0086-renders-fit-the-destinations-live-columns-and-tables-shrink-to-fit.md).
+Prose is `@loomcli/plugins/prose`. Its factory `prose()` returns `View<string>`, paragraphs wrapped to the destination. It is the wrapped counterpart of `print`, which writes its text as it is.
 
 ```ts sketch
 // @loomcli/plugins/prose
@@ -413,4 +413,4 @@ export const pools = new Command('pools')
 
 ## When author code fails
 
-The `format` and `children` callbacks of the pack views are author code. A callback that throws makes its view throw, and the run takes the [ordinary failure path](../core/failures.md#the-ordinary-failure-path), the output-view row. An author's catch is final under [ADR-0097](../decisions/0097-one-ordinary-failure-path-where-an-authors-catch-is-final.md). The pack views add no outcome of their own.
+The `format` and `children` callbacks of the pack views are author code. A callback that throws makes its view throw, and the run takes the [ordinary failure path](../core/failures.md#the-ordinary-failure-path), the output-view row. An author's catch is final. The pack views add no outcome of their own.

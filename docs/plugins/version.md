@@ -166,6 +166,4 @@ $ notes --format jsonl -V
 
 ## When author code fails
 
-An application's override of `versionLine` or `versionFacts` is author code. A replacement that throws or rejects takes the [ordinary failure path](../core/failures.md#the-ordinary-failure-path), and an author's catch is final under [ADR-0097](../decisions/0097-one-ordinary-failure-path-where-an-authors-catch-is-final.md). When the `versionLine` override fails in the extended output, the block is not rendered. The version line and the facts block have no other outcome of their own, and the JSON form, whose values are strings and `null`, has none.
-
-[ADR-0150](../decisions/0150-an-application-opts-in-to-an-extended-version-that-prints-the-release-facts-runtime-and-platform.md) records the extended output and the host's runtime fact.
+An application's override of `versionLine` or `versionFacts` is author code. A replacement that throws or rejects takes the [ordinary failure path](../core/failures.md#the-ordinary-failure-path), and an author's catch is final. When the `versionLine` override fails in the extended output, the block is not rendered. The version line and the facts block have no other outcome of their own, and the JSON form, whose values are strings and `null`, has none.

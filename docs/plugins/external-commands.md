@@ -32,7 +32,7 @@ notes: Unknown command "sycn". Use one of: add, list, show.
 Run "notes --help" to see the usage.
 ```
 
-`externalCommands()` takes no settings. Its identity is `@loomcli/plugins/external-commands`. It declares one `'always'` middleware and no option, Command, extension, view, or hook. It reads the unknown command core holds under [Middleware](../core/middleware.md), as [ADR-0192](../decisions/0192-core-holds-an-unknown-command-for-the-chain-and-a-plugin-runs-an-external-command-from-path.md) records. An external command is a program, not a Command: the application declares nothing for it, and the graph holds nothing of it.
+`externalCommands()` takes no settings. Its identity is `@loomcli/plugins/external-commands`. It declares one `'always'` middleware and no option, Command, extension, view, or hook. It reads the unknown command core holds under [Middleware](../core/middleware.md). An external command is a program, not a Command: the application declares nothing for it, and the graph holds nothing of it.
 
 ## When it runs a program
 
