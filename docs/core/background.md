@@ -5,72 +5,7 @@ binds: mixed
 
 # Background
 
-This page states the core rule for the run's terminal background: how core settles it once, from the operator's choice through the terminal's own answer, and how an adaptive theme entry resolves to it. The [background plugin](../plugins/background.md) documents the option that gives the operator that choice.
-
-```ts sketch
-import type { ConcreteStyle, ExtensionValue, InputTerminal, OutputTerminal, StandardSchemaV1, Style } from '@loomcli/core';
-
-type Background = 'dark' | 'light';
-
-interface AdaptiveStyle { // a theme entry holding one concrete style per background, opaque and branded
-  readonly [adaptiveStyle]: true; // adaptiveStyle is an unexported unique symbol
-}
-declare const style: Style & { // the exported style carries one member; a chain and the contextual style do not
-  readonly adaptive: (sides: { readonly dark: ConcreteStyle; readonly light: ConcreteStyle }) => AdaptiveStyle;
-};
-type ThemeMapping = Readonly<Record<string, ConcreteStyle | AdaptiveStyle | undefined>>;
-
-interface RenderingPolicy {
-  color?: 'auto' | 'always' | 'never' | undefined;
-  modifiers?: 'auto' | 'always' | 'never' | undefined;
-  hyperlinks?: 'auto' | 'always' | 'never' | undefined;
-  terminalControls?: 'strip' | 'preserve' | undefined;
-  background?: 'auto' | Background | undefined;
-}
-
-interface ViewContext {
-  // columns, expandTabs, plain, style, width, and wrap are unchanged
-  readonly background: Background | undefined; // undefined when nothing settled it
-}
-
-interface HostTerminal { // the type of Host['terminal']
-  stdin: InputTerminal;
-  stdout: OutputTerminal;
-  stderr: OutputTerminal;
-  readonly background: Background | undefined; // undefined when nothing settled it
-}
-
-interface Unmarked { interaction?: never; color?: never; verbose?: never; quiet?: never; background?: never } // content and unmarked string options, and option()
-type BooleanFacts = /* the existing facts */ & { background?: never };
-// CountOption declares background?: never beside its interaction?: never and color?: never.
-
-type StringOption =
-  | (UnmarkedStringOption & { background?: never }) // the existing shapes, unchanged
-  | {
-      type: 'string';
-      background: true; // the background mark
-      aliases?: readonly string[];
-      validate?: StandardSchemaV1;
-      description?: string;
-      hidden?: boolean;
-      deprecated?: string;
-      control?: boolean;
-      extensions?: readonly ExtensionValue<'option'>[];
-      short?: never;
-      shortOnly?: never;
-      env?: never;
-      default?: never;
-      implied?: never;
-      multiple?: false;
-      required?: never;
-      validateOmitted?: never;
-      polarity?: never;
-      interaction?: never;
-      color?: never;
-      verbose?: never;
-      quiet?: never;
-    };
-```
+An adaptive theme needs the terminal background before it can draw its first message. Core settles the background once per run and shares it with the host and view contexts. The [background plugin](../plugins/background.md) gives the operator an explicit choice.
 
 ```ts
 import { Application, style } from '@loomcli/core';

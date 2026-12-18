@@ -5,44 +5,9 @@ binds: mixed
 
 # Verbosity
 
-This page states the core rule for verbosity: how an operator's `-v` and `-q` settle the run's verbosity right after graph build, which messages it shows, and which log events it shows as log lines. The [verbose plugin](../plugins/verbose.md) documents the options that give the operator those spellings.
+The [verbose plugin](../plugins/verbose.md) gives operators `-v` and `-q`. Core reads the marked options just after graph build. At that point it knows which short letters consume values and can interpret groups such as `-vv` with the parser’s own grammar.
 
-An operator asks a run for more detail with `-v` or `-vv`, and for less with `-q`, as cargo and clap-verbosity-flag read them. `out` tells the operator, and `log` records: `-q` hides `out.info` and `out.success`, and `-v` lets the operator read the log, as uv does, with core showing each [log event](logging.md) at `debug` and above as a log line on stderr, and `-vv` adding `trace`. Core settles the run's verbosity once, right after graph build, and every write and log line after that follows it.
-
-```ts sketch
-interface Unmarked {
-  interaction?: never;
-  color?: never;
-  verbose?: never; // so option() and a hook's option() reject the mark
-  quiet?: never;
-}
-// BooleanOption declares verbose?: never and quiet?: never too, and StringOption and ContentOption
-// reject both through Unmarked, so only a counted option carries the verbose or quiet mark.
-type CountOption = OptionSpelling &
-  Described &
-  Listed &
-  Controlled &
-  OptionExtensions & {
-    type: 'count';
-    interaction?: never;
-    color?: never;
-    // ...validate, default, multiple, required, validateOmitted, polarity, and implied stay never...
-  } & (
-    | ({ verbose?: never; quiet?: never } & EnvBinding)
-    | { verbose: true; quiet?: never; env?: never }
-    | { quiet: true; verbose?: never; env?: never }
-  );
-type OptionNode =
-  // ...the string, content, and Boolean variants under Graph inspection...
-  | {
-      readonly type: 'count';
-      readonly verbose: boolean;
-      readonly quiet: boolean;
-      // ...the other fields under Graph inspection...
-    };
-declare const lanes: Readonly<Record<'print' | 'info' | 'success' | 'warn' | 'error', DeclaredView<string>>>;
-declare const logLine: DeclaredView<LogLine>; // under Logging
-```
+Use `out` for messages and [logging](logging.md) for detail an operator can request. Quiet mode hides `out.info` and `out.success`. A single `-v` shows log lines from `debug` upwards, and `-vv` adds `trace`.
 
 ```ts
 import { Application } from '@loomcli/core';

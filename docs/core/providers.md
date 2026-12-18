@@ -95,6 +95,7 @@ interface ProviderContext<Globals = {}, Provided = {}> {
   readonly options: Globals;
   /** The values of the providers this provider uses, each under its provider's name. */
   readonly provided: Provided;
+  readonly invokedBy: 'argv' | 'name';
   readonly host: Host;
   readonly out: Out;
   readonly style: ContextualStyle;
