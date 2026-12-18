@@ -124,7 +124,7 @@ The one spelling every validation diagnostic and reported problem names an optio
 _Avoid_: Display name, canonical spelling
 
 **Short alias**:
-The one-letter spelling of an option, such as `-h` for `--help`. An option’s [visible aliases](core/commands.md#visible-aliases) are additional long spellings.
+The one-letter spelling of an option, such as `-h` for `--help`. An option’s [visible aliases](core/options.md#visible-option-aliases) are additional long spellings.
 _Avoid_: Short flag, shorthand
 
 **Short group**:

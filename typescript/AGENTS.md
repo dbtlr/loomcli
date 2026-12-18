@@ -28,7 +28,7 @@ For changes to Loom's operator surface or a conformance input (including `jsonki
 
 Check [public exports](docs/reference/public-exports.md) before changing a published entry point. An export used by another package is public, even when both packages ship together. After a surface or doc-comment change, update the API reports with `pnpm check:api --update` and inspect the diff.
 
-In the shared core, plugin, library and toolchain references and in `docs/reference/`, write complete examples in `ts` fences. `pnpm check:types` compiles them against the packed libraries. Import from published specifiers. To show several files in one block, start each file with a path comment such as `// src/main.ts`. Reserve `ts sketch` for signatures and excerpts that cannot stand alone. The API check verifies the presence and fence of doc-comment examples without compiling them.
+Write complete examples in `ts` fences in the shared core, plugin, library and toolchain references, in `docs/reference/` and in `packages/loom/skills/loom-typescript/`. `pnpm check:types` compiles them against the packed libraries. Import from published specifiers. To show several files in one block, start each file with a path comment such as `// src/main.ts`. Reserve `ts sketch` for signatures and excerpts that cannot stand alone. The API check verifies the presence and fence of doc-comment examples without compiling them.
 
 ## Operator messages
 

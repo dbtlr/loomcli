@@ -7,6 +7,8 @@ binds: mixed
 
 `loom` builds, versions, scaffolds and documents [one package](build.md#one-package-directory) at a time. TypeScript applications typically install `@loomcli/loom` as a development dependency. The [standalone binary](install.md#the-loom-binary) lets Rust authors use the same tool without installing Node or Bun.
 
+The `loom` bin ships as one bundle with no runtime dependencies. Its optional peers are pnpm and TypeScript. It loads the work of each command only when that command runs, so asking for help needs only the declarations.
+
 ## Language adapters
 
 Each [language adapter](../glossary.md#toolchain) handles the parts that depend on the package's language. The package manifests determine which adapter runs. If both manifests are present and their core dependencies leave the choice ambiguous, set `language` in [loom.config.json](build.md#the-configuration-file).
