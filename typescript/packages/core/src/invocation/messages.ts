@@ -1,5 +1,5 @@
 /*
- * The operator sentences of an invocation by name, under ADR-0164: the issue of a value no token
+ * The operator sentences of an invocation by name: the issue of a value no token
  * spells. `tests/message-voice.test.ts` holds this module to the failure message voice.
  */
 

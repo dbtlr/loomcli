@@ -32,34 +32,32 @@ const app = new Application('paths')
 await app.run();
 ```
 
-Every authoring call returns a new declaration value and never changes its receiver. `argument()`, `option()`, `options()`, `globalOption()`, `alias()`, `visibleAlias()`, `result()`, `rows()`, `views()`, `action()`, `command()`, and `extend()` all follow this rule, so `const forked = base.option('verbose', { type: 'boolean' })` leaves `base` without `verbose`, and `base.command(child)` leaves both `base` and `forked` without the child. Keep the value each call returns. An extracted handler uses `ActionHandler<typeof app>` and a type-only import of its declaration. That helper reads the declared types, so it answers for a fresh declaration, a partly declared one, and one that already registered its action.
+Every authoring call returns a new declaration and leaves its receiver unchanged. Keep the returned value. For example, `const forked = base.option('verbose', { type: 'boolean' })` leaves `base` without `verbose`. An extracted handler can use `ActionHandler<typeof app>` with a type-only import of its declaration.
 
-**Recognizing an Application.** `value instanceof Application` holds for an Application in every authoring state, whichever declaring calls returned it, and fails for a `Command`. It narrows the value to the default `Application`, which publishes `inspect()`, `check()`, `run()`, `invoke()`, `extend()`, and `name` and no authoring call, because a recognized value may be past any of them.
+**Recognizing an Application.** `value instanceof Application` recognizes an Application in every authoring state and excludes a named Command. The narrowed type exposes `name`, `inspect()`, `check()`, `run()`, `invoke()` and `extend()`. These are safe even if the author has already registered the action.
 
-A declaration value publishes the authoring calls that are still valid for it. `Command` and `Application` always publish `extend()`, outside the authoring-state parameter. A fresh `Command` publishes `argument()`, `option()`, `options()`, `alias()`, `visibleAlias()`, `passthrough()`, `result()`, `rows()`, `command()`, and `action()`; a fresh `Application` publishes `argument()`, `option()`, `options()`, `passthrough()`, `result()`, `rows()`, `command()`, and `action()` for the unnamed root, which has no name to alias, so it publishes neither `alias()` nor `visibleAlias()`. An Application also publishes `globalOption()` until its first `command()` or `action()` call. A declaration that carries a result publishes `views()` in every state, as [Results](results.md) describes. An `Application` keeps `inspect()`, `check()`, `run()`, `invoke()`, and its `name` in every state. The collected declarations stay private, so no consumer can read or replace them.
+## Authoring order
 
-Declare global options before attaching children or registering the action. Declare local arguments and options before the action. Command-targeted extensions remain configurable afterward through `extend()`. Each call removes the calls it invalidates, so this order is a compile-time rule and not advice.
+Each declaration carries the types its action will read. TypeScript removes a call as soon as using it could invalidate that contract. In particular, attaching a child fixes the Application’s global options, and registering an action fixes its inputs. An imported Command can still receive [extension values](extensions.md) and changes to its [result views](results.md) without changing its action.
 
-| Call         | Removed from the value it returns                                                                           |
-| ------------ | ----------------------------------------------------------------------------------------------------------- |
-| `argument()` | nothing; a Command with an action may declare arguments and hold children, in either order                 |
-| `command()`  | nothing; on Application, `globalOption()`                                                                  |
-| `globalOption()` | nothing; available on Application alone |
-| `option()`   | nothing                                                                                                     |
-| `options()`  | nothing; it declares an [option set](options.md#sharing-options)'s options and groups                        |
-| `alias()`    | nothing                                                                                                     |
-| `visibleAlias()` | nothing |
-| `passthrough()` | `passthrough()`, because a Command declares the [passthrough mode](options.md#passthrough) once |
-| `result()`   | `result()` and `rows()`; the value gains `views()`                                                          |
-| `rows()`     | `result()` and `rows()`; the value gains `views()`                                                          |
-| `views()`    | nothing; available on a declaration that carries a result, in every state                                   |
-| `action()`   | `argument()`, `option()`, `options()`, `globalOption()`, `alias()`, `visibleAlias()`, `passthrough()`, `result()`, `rows()`, `command()`, and `action()`; both declarations keep `extend()`, and `views()` on a declaration that carries a result |
+| Call | Effect on the calls available next |
+| --- | --- |
+| `argument()`, `option()`, [`options()`](options.md#sharing-options) | Keep the same calls. Arguments and children may be declared in either order. |
+| [`exclusive()`, `oneRequired()`, `requiredTogether()` and `requires()`](options.md#declared-option-groups) | Keep the same calls. The relationship names local options already declared. |
+| [`stdin()`](validation.md#content-inputs) | Keeps the same calls. Core checks for a second stdin claim when it is made. |
+| [`alias()` and `visibleAlias()`](commands.md#aliases) | Keep the same calls. Only a named Command has aliases. |
+| `globalOption()` | Keeps the same calls. Only an Application declares globals. |
+| `command()` | Closes `globalOption()` on an Application. |
+| [`needsTerminal()`](commands.md#a-command-that-needs-a-terminal) and [`passthrough()`](options.md#passthrough) | Each closes itself. |
+| `result()` and `rows()` | Either closes both and adds `views()`. |
+| `views()` and `extend()` | Keep the same calls, even after `action()`. |
+| `action()` | Closes the calls that change inputs, aliases, children, the result declaration and the action itself. Keeps `extend()` and any available `views()`. |
 
-`.argument('files', config).command(child)` and `.command(child).argument('files', config)` both compile, under [ADR-0160](../decisions/0160-a-command-with-an-action-may-declare-arguments-and-hold-children-and-an-exact-child-name-routes-first.md). A declaration that registers no action stays open, so a group keeps `option()` and `command()` available. Only an `Application` publishes `inspect()`, `check()`, `run()`, `invoke()`, and `name`, in every state; a named `Command` publishes its authoring calls alone. The type states do not read what a group holds, so attach rejects an argument, `.stdin()`, or the passthrough mode declared on a Command that registers no action, and build applies the rule to the root. A group's own option is accepted: [routing reads it](commands.md#global-consumption-and-routing), and it reaches no action, because a group's declarations never reach a child's action. A Command with children and no action is a group, and routing sends its invocations on to one of its children. A Command with neither children nor an action is a declaration error, from attach or, for the root, from build. `command()` accepts a Command in any state, because a child's own `action()` is the call that finished it.
+A Command with children and no action is a [group](commands.md#nested-commands-and-groups). It may still gain an action while being declared. Core checks the finished Command when it joins its parent, or at graph build for the root. Only a Command with an action can receive arguments, stdin, a passthrough tail or a terminal requirement. A Command with neither children nor an action fails that check.
 
 `Command` and `Application` take a fourth type parameter that lists the authoring calls a value still offers. It defaults to `never`, so `Command<Args, Options, Globals>` and `Application<Args, Options, Globals>` accept a declaration in any state, one that registered its action included. Write the parameter only to require a state. The fresh states are the exported `CommandMethod` and `ApplicationMethod` unions, which also let a consumer emit declarations for a value that has not registered its action. An explicit `any` in that position removes the lock, as `any` does anywhere else.
 
-A value that bypasses these types, from JavaScript or through `any`, gets no rule of Loom's: the platform's own error reports it, under [ADR-0093](../decisions/0093-a-value-that-bypasses-the-types-gets-no-rule.md). [Declaration faults](declaration-faults.md) names the moment of every rule a type cannot express. A plugin's [Commands](plugin-contract.md#plugin-commands) join the root when the Application is constructed, outside the authoring types, so a root that declares arguments holds them like any other children.
+A value that bypasses these types, from JavaScript or through `any`, gets no rule of Loom's: the platform's own error reports it. [Declaration faults](declaration-faults.md) names the moment of every rule a type cannot express. A plugin's [Commands](plugin-contract.md#plugin-commands) join the root when the Application is constructed, outside the authoring types, so a root that declares arguments holds them like any other children.
 
 TypeScript requires one statically known name for each `argument()`, `option()`, and `globalOption()` declaration, and for each key of an [`optionSet()`](options.md#sharing-options) record, so a computed key typed `string` is rejected. Literal-typed constants such as `const name = 'metric'` are valid. Widened `string` types, unions such as `'left' | 'right'`, and open template types are rejected. One declaration creates one handler key, so its type cannot promise several possible keys at once. A rejected name reports the missing property `'Declaration names must be one literal string'`. A JavaScript declaration's name is checked at the call instead.
 
@@ -87,12 +85,12 @@ The Command's plain words fill its arguments: those before the first bare `--` a
 
 Application methods apply the same declaration transitions as a Command to the unnamed root's state. Build produces a graph with that root, and routing selects the Command for normal validation and dispatch. There is no separate root action runner. An action is lazy by definition: registering it runs nothing, and core calls it only when routing selects its Command and the invocation reaches the dispatch boundary, whether the application or a [plugin](plugin-contract.md#plugin-commands) attached that Command.
 
-`argument()` rejects an invalid or repeated argument name, an argument after a variadic argument that is not a `required: true` scalar argument or that is a content argument, and, up to and including a variadic argument, a required argument that follows an optional one; optional arguments may follow each other, and bare words fill them left to right. The types close every declaration call after `action()`. Attach rejects a Command with neither children nor an action, and graph build applies the same rule to the root. [Declaration faults](declaration-faults.md) names the moment of every rule. No action runs after a declaration or input failure.
+For invalid names, repeated declarations and argument ordering, see [declaration faults](declaration-faults.md#at-the-call).
 
 ## The post-install declaration
 
-The Application declares no installation step. The [post-install command and message](../toolchain/install.md#the-post-install-command) the installer script runs and prints live in the `postInstall` key of the package's [toolchain configuration file](../toolchain/build.md#the-configuration-file), because only `loom init` reads them. [ADR-0131](../decisions/0131-the-post-install-declaration-moves-from-the-application-into-loom-config-json.md) records the decision.
+The Application declares no installation step. The [post-install command and message](../toolchain/install.md#the-post-install-command) the installer script runs and prints live in the `postInstall` key of the package's [toolchain configuration file](../toolchain/build.md#the-configuration-file), because only `loom init` reads them.
 
 ## When author code fails
 
-An action that throws or rejects takes the [ordinary failure path](failures.md#the-ordinary-failure-path), and an author's catch is final, under [ADR-0097](../decisions/0097-one-ordinary-failure-path-where-an-authors-catch-is-final.md). Registering an action runs nothing, so a mistake in a declaration surfaces as a [declaration fault](declaration-faults.md) before any action runs.
+An action that throws or rejects takes the [ordinary failure path](failures.md#the-ordinary-failure-path), and an author's catch is final. Registering an action runs nothing, so a mistake in a declaration surfaces as a [declaration fault](declaration-faults.md) before any action runs.

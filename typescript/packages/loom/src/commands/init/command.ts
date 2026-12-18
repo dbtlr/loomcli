@@ -38,7 +38,7 @@ function choiceOption<const Value extends string>(values: readonly Value[], mess
   });
 }
 
-/** The languages init scaffolds, the TypeScript one by default, under ADR-0223. */
+/** The languages init scaffolds, the TypeScript one by default. */
 const languages = ['typescript', 'rust'] as const;
 
 /** One `--language` value. */

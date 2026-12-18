@@ -104,7 +104,7 @@ type CargoSite =
   | { readonly inherits: false; readonly keys: readonly string[]; readonly text: string };
 
 /**
- * Where a listed `Cargo.toml` holds the version a cut sets, under ADR-0230: its own
+ * Where a listed `Cargo.toml` holds the version a cut sets: its own
  * `[package] version` when it sets one, else, as a workspace root, its `[workspace.package]
  * version`. A root that sets both has its `[package] version` set alone. A member that inherits its
  * version sets none and is judged against the roots the cut versions.

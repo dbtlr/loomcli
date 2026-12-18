@@ -6,7 +6,7 @@ import { formatPhrase } from './phrases.js';
 /** The unadvertised alias `--format` accepts for `jsonl`, unless a record names it directly. */
 const ndjsonAlias = 'ndjson';
 
-/** The separator `--fields` splits each of its values at, as ADR-0127's delimiter splits. */
+/** The separator `--fields` splits each of its values at. */
 const fieldSeparator = ',';
 
 /**

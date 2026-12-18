@@ -4,7 +4,7 @@ description: Conventions for changes under typescript/, the reference implementa
 
 # Loom CLI for TypeScript
 
-This workspace is the TypeScript implementation of Loom CLI, the reference implementation that [ADR-0217](../docs/decisions/0217-parity-between-looms-implementations-is-the-operators-experience.md) names. The repository's [AGENTS.md](../AGENTS.md) holds the rules that bind every language, [docs/principles.md](../docs/principles.md) holds the shared principles, and [docs/principles.md](docs/principles.md) applies them to TypeScript; this file holds the conventions of this workspace. Paths below are relative to `typescript/`.
+TypeScript is Loom's reference implementation. Follow the repository's [AGENTS.md](../AGENTS.md), the [shared principles](../docs/principles.md) and their [TypeScript application](docs/principles.md). Read the [architecture](../docs/core/architecture.md) and the reference for the concept you are changing. Paths below are relative to `typescript/`.
 
 ## Running tools
 
@@ -24,11 +24,17 @@ For changes to Loom's operator surface or a conformance input (including `jsonki
 - Each `//` line gains a capital first letter, so a sentence wrapped across two `//` lines comes back with a capital mid-sentence. Write each `//` line as a whole sentence, or use a `/** */` block for longer prose, and reread wrapped comments in the diff after a fix run.
 - `await null` becomes a bare `null;`, which removes the wait and then fails `no-unused-expressions`. A test that needs a microtask tick writes `await Promise.resolve()`.
 
+## Documentation and the public API
+
+Check [public exports](docs/reference/public-exports.md) before changing a published entry point. An export used by another package is public, even when both packages ship together. After a surface or doc-comment change, update the API reports with `pnpm check:api --update` and inspect the diff.
+
+Write complete examples in `ts` fences in the shared core, plugin, library and toolchain references, in `docs/reference/` and in `packages/loom/skills/loom-typescript/`. `pnpm check:types` compiles them against the packed libraries. Import from published specifiers. To show several files in one block, start each file with a path comment such as `// src/main.ts`. Reserve `ts sketch` for signatures and excerpts that cannot stand alone. The API check verifies the presence and fence of doc-comment examples without compiling them.
+
 ## Operator messages
 
 A sentence Loom says to an operator goes in the internal `messages.ts` beside the code that raises or writes it, or in the `loom` bin, beside the command whose work it serves: a failure's sentence, a hint line under a failure, a `-v` or `-vv` line, a log call's message template, which `-v` shows, and a plugin's or the `loom` bin's notice, warning, or confirmation. Write it as a named export, a function of the values it repeats or a constant, and have the raising or writing code call it. Escape every value it repeats with `quoted` or `escapeControlCharacters`, and never read an error's `message`, `stack`, or `cause` in it. Developer Diagnostics stay where they are. Core renders no fixed label; another package's fixed labels, such as help headings, stay with the view that prints them until the package joins localization.
 
-A package that joins localization under [ADR-0200](../docs/decisions/0200-loom-says-its-own-sentences-in-the-operators-language-through-phrasebooks-the-localization-plugin-installs.md), as core has, follows four more rules, because each export of its message modules is an entry a phrasebook may hold:
+In a package that supports [localization](../docs/core/localization.md), each message module export is a potential phrasebook entry. Follow these rules.
 
 - A message module exports sentences alone: functions that declare the return type `string` and string or template constants, with no overload. Phrasing that other sentences or Developer Diagnostics compose, such as core's `quoted` and Command subjects, goes in the concept module's `wording.ts`, a wording module, which the voice test reads as a message module and no phrasebook covers. A log template is a constant, and the code that logs it builds its fields.
 - Code says a sentence through a phrase, not by calling the export: `failurePhrase('unknownOption', spelling)`, from the concept module's `phrases.ts` maker. A failure of several lines takes a list of lines. An issue is built with `phrasedIssue`, and a copy of an issue core makes carries its phrase through `carriedIssue`. A sentence that repeats an issue passes `issuePhrase(issue) ?? issue.message`.
@@ -45,8 +51,6 @@ The `loom` bin may relay what another program or the author's code said, and its
 - `unloadedApplication` repeats, escaped, the first line of the sentence the read of an author's application module failed with, which carries the error the module threw.
 
 The bin's own sentences never quote a Node.js or engine reason. A sentence about a file the bin cannot write, remove, or read, a program it cannot start, or a request that gets no response takes the system error's code from the code that caught it and names the cause in Loom's words, with a step, as in `Cannot write .changes/README.md, because .changes is a file. Remove or rename it, then run loom init again.` One table in `packages/loom/src/helpers/messages.ts`, `systemCause`, words each cause, so a new site words its cause through it. `report()` names the path, the call, and the cause of any other system error from its facts, or prints a general sentence that names the code when it carries no path. Every failure sentence states a step or what is accepted, under voice rule 2.
-
-[ADR-0164](../docs/decisions/0164-looms-operator-messages-live-in-message-modules-and-a-voice-test-per-package-reads-them.md) records the decision.
 
 ## Tests stay inside their sandbox
 

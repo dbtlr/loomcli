@@ -5,7 +5,7 @@ binds: typescript
 
 # ESLint plugin reference
 
-`@loomcli/eslint-plugin` ships the [lint rules](../../../docs/glossary.md) for Loom applications. A lint rule guides an author where a type cannot express the guidance, and it reports in the editor and in CI before anything runs. [ADR-0098](../../../docs/decisions/0098-lint-is-the-author-guidance-lane.md) records the decision. The plugin is ESLint-compatible, so oxlint loads it through its `jsPlugins` setting and ESLint loads it as a flat-config plugin. Both tools run the same rules.
+`@loomcli/eslint-plugin` ships the [lint rules](../../../docs/glossary.md) for Loom applications. A lint rule guides an author where a type cannot express the guidance, and it reports in the editor and in CI before anything runs. The plugin is ESLint-compatible, so oxlint loads it through its `jsPlugins` setting and ESLint loads it as a flat-config plugin. Both tools run the same rules.
 
 The package has a peer dependency on `@loomcli/core`, because the `name-shape` rule calls the same name predicates core does. It needs no type information, so it runs under oxlint, which provides none.
 
@@ -164,7 +164,7 @@ The rule judges a string literal and a template literal with no substitution. It
 
 ### `host-bypass`
 
-Reports code that reaches the process around the run's [host](../../../docs/core/host.md). A run reads every process fact and starts every child program through its [process handle](../../../docs/core/host.md#the-process-handle), which a test replaces with a [mock](testing.md#mockprocess). Code that reads the global `process`, asks `node:os` for the user's folders, or starts a child through `node:child_process` reads the machine the test runs on instead, so its result changes from one machine to the next. [ADR-0107](../../../docs/decisions/0107-a-run-reads-the-process-through-one-process-handle.md) records the decision.
+Reports code that reaches the process around the run's [host](../../../docs/core/host.md). A run reads every process fact and starts every child program through its [process handle](../../../docs/core/host.md#the-process-handle), which a test replaces with a [mock](testing.md#mockprocess). Code that reads the global `process`, asks `node:os` for the user's folders, or starts a child through `node:child_process` reads the machine the test runs on instead, so its result changes from one machine to the next.
 
 ```ts
 import { homedir } from 'node:os';
@@ -210,7 +210,7 @@ Each message names what the code reached and the member to use instead:
 
 ### `strict-configuration-schema`
 
-Reports a zod strict object in the schema an application gives the [configuration plugin](../../../docs/plugins/config.md). zod reports an unknown key in a strict object as an issue on the object itself, so the plugin drops the whole object, and a key an operator added for a newer version of the application would empty the section it sits in, or the whole file at the top level. `z.object`, which strips unknown keys, lets the plugin ignore them, as configuration files do. valibot and ArkType report the unknown key itself, so the plugin drops that key alone and a strict object there behaves as a loose one; the rule leaves them alone, because a false report is worse than a missed one. Standard Schema's types cannot tell a strict object from a loose one, so a lint rule carries the advice. [ADR-0118](../../../docs/decisions/0118-the-configuration-plugin-reads-one-schema-described-file-through-a-provider-and-drops-what-the-schema-rejects.md) records the decision.
+Reports a zod strict object in the schema an application gives the [configuration plugin](../../../docs/plugins/config.md). zod reports an unknown key in a strict object as an issue on the object itself, so the plugin drops the whole object, and a key an operator added for a newer version of the application would empty the section it sits in, or the whole file at the top level. `z.object`, which strips unknown keys, lets the plugin ignore them, as configuration files do. valibot and ArkType report the unknown key itself, so the plugin drops that key alone and a strict object there behaves as a loose one; the rule leaves them alone, because a false report is worse than a missed one. Standard Schema's types cannot tell a strict object from a loose one, so a lint rule carries the advice.
 
 ```ts
 import { configuration } from '@loomcli/plugins/config';
@@ -235,7 +235,7 @@ export const { plugin: configPlugin, values: config } = configuration({
 
 ### `unrooted-configuration`
 
-Reports a call to the [configuration plugin](../../../docs/plugins/config.md) that reads the project scope and names no root marker. The project scope walks up from the start directory, and with no marker the walk climbs past the project to the directory below home or to the filesystem root, so a file in an enclosing project, such as a monorepo's root, answers for this one. Most projects have an entry that marks their root, such as `package.json` or `.git`, but not every project has an obvious one, so the rule is advice. [ADR-0129](../../../docs/decisions/0129-an-author-chooses-the-configuration-scopes-an-application-reads-and-a-root-marker-where-the-project-walk-stops.md) records the decision.
+Reports a call to the [configuration plugin](../../../docs/plugins/config.md) that reads the project scope and names no root marker. The project scope walks up from the start directory, and with no marker the walk climbs past the project to the directory below home or to the filesystem root, so a file in an enclosing project, such as a monorepo's root, answers for this one. Most projects have an entry that marks their root, such as `package.json` or `.git`, but not every project has an obvious one, so the rule is advice.
 
 ```ts
 import { configuration } from '@loomcli/plugins/config';

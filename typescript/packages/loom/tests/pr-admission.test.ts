@@ -5,13 +5,8 @@ import { afterEach, expect, test } from 'vite-plus/test';
 
 import { commit, git, put, removeRoots } from './fixture.js';
 import {
-  acceptedFirst,
-  acceptedFirstIndex,
   check,
-  decisionCut,
-  decisionIndex,
   narrativeProse,
-  proposedRecord,
   releaseCheck,
   repository,
   writeInitialRelease,
@@ -20,115 +15,6 @@ import { run } from './run.js';
 
 afterEach(() => {
   removeRoots();
-});
-
-test('a release cut replaces the whole Status section, subsections included', async () => {
-  const evidence = '\n### Evidence\n\nThe acceptance run.\n';
-  const { base, root } = await decisionCut(
-    proposedRecord('0001').replace('ships it.\n', `ships it.\n${evidence}`),
-  );
-  put(
-    root,
-    'docs/decisions/0001-first.md',
-    acceptedFirst.replace('Accepted in 0.4.8.\n', `Accepted in 0.4.8.\n${evidence}`),
-  );
-  put(root, 'docs/decisions/README.md', acceptedFirstIndex);
-  commit(root);
-  const runResult = await releaseCheck(root, base, '0.4.8');
-  expect(runResult.stderr).toContain(
-    'docs/decisions/0001-first.md: a release cut changes a decision record only',
-  );
-  put(root, 'docs/decisions/0001-first.md', acceptedFirst);
-  commit(root);
-  const runResult2 = await releaseCheck(root, base, '0.4.8');
-  expect(runResult2.status).toBe(0);
-});
-
-test('a record with two Status sections cannot be accepted', async () => {
-  const { base, root } = await decisionCut(
-    proposedRecord('0001').replace('## Changelog', '## Status\n\nAgain.\n\n## Changelog'),
-  );
-  put(
-    root,
-    'docs/decisions/0001-first.md',
-    acceptedFirst.replace('## Changelog', '## Status\n\nAgain.\n\n## Changelog'),
-  );
-  put(root, 'docs/decisions/README.md', acceptedFirstIndex);
-  commit(root);
-  const runResult = await releaseCheck(root, base, '0.4.8');
-  expect(runResult.stderr).toContain(
-    'docs/decisions/0001-first.md: a release cut changes a decision record only',
-  );
-});
-
-test.each([
-  {
-    index: decisionIndex.replace(
-      '| [ADR-0002]',
-      '| [ADR-0001](0001-first.md)    | The first one. | proposed |\n| [ADR-0002]',
-    ),
-    shape: 'two rows',
-  },
-  { index: acceptedFirstIndex, shape: 'a row that already reads accepted' },
-])('a record whose index has $shape cannot be accepted', async ({ index }) => {
-  const { base, root } = await decisionCut(proposedRecord('0001'), index);
-  put(root, 'docs/decisions/0001-first.md', acceptedFirst);
-  put(
-    root,
-    'docs/decisions/README.md',
-    index.replace('| The first one. | proposed |', '| The first one. | accepted |'),
-  );
-  commit(root);
-  const runResult = await releaseCheck(root, base, '0.4.8');
-  expect(runResult.stderr).toContain(
-    'docs/decisions/README.md: a release cut changes the decision index only',
-  );
-});
-
-test('a release cut that deletes a record fails naming the record', async () => {
-  const { base, root } = await decisionCut();
-  rmSync(join(root, 'docs/decisions/0002-second.md'));
-  commit(root);
-  const runResult = await releaseCheck(root, base, '0.4.8');
-  expect(runResult.stderr).toContain(
-    'docs/decisions/0002-second.md: a release cut changes a decision record only',
-  );
-});
-
-test.each([
-  { edit: 'leaves the accepted row proposed', index: decisionIndex },
-  {
-    edit: 'marks a row it does not accept',
-    index: acceptedFirstIndex.replace(
-      '| The second.    | proposed |',
-      '| The second.    | accepted |',
-    ),
-  },
-  {
-    edit: 'edits the index prose',
-    index: acceptedFirstIndex.replace('ADR-0002 narrows', 'ADR-0002, proposed, narrows'),
-  },
-])('a release cut that $edit fails naming the index', async ({ index }) => {
-  const { base, root } = await decisionCut();
-  put(root, 'docs/decisions/0001-first.md', acceptedFirst);
-  put(root, 'docs/decisions/README.md', index);
-  commit(root);
-  await expect(releaseCheck(root, base, '0.4.8')).resolves.toMatchObject({
-    status: 1,
-    stderr: expect.stringContaining(
-      'docs/decisions/README.md: a release cut changes the decision index only',
-    ),
-  });
-});
-
-test('a release cut that changes only the index fails naming the index', async () => {
-  const { base, root } = await decisionCut();
-  put(root, 'docs/decisions/README.md', acceptedFirstIndex);
-  commit(root);
-  const runResult = await releaseCheck(root, base, '0.4.8');
-  expect(runResult.stderr).toContain(
-    'docs/decisions/README.md: a release cut changes the decision index only',
-  );
 });
 
 test('build-affecting PRs require a changed fragment or skip label', async () => {

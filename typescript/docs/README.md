@@ -1,16 +1,11 @@
 ---
-description: The map of TypeScript-specific documentation for Loom CLI: principles, authoring, testing, lint, public exports, decisions, and workspace maintenance.
+description: TypeScript principles, authoring, testing, lint, public exports and workspace maintenance for Loom CLI.
 binds: typescript
 ---
 
 # TypeScript documentation
 
-These pages bind the TypeScript implementation under `typescript/` alone. The repository's shared documentation under [docs/](../../docs/README.md) holds the operator contract, [principles](../../docs/principles.md), [glossary](../../docs/glossary.md), and shared [decision records](../../docs/decisions/README.md) that bind every implementation.
-
-## Principles and decisions
-
-- [Principles in TypeScript](principles.md): how the eight shared principles apply to TypeScript, Node, Bun, Standard Schema, and ESLint/oxlint.
-- [Decision records (TypeScript)](decisions/README.md): the architecture decision records that bind the TypeScript implementation alone.
+Start with the [shared principles](../../docs/principles.md), [architecture](../../docs/core/architecture.md) and [operator contract](../../docs/README.md). [Principles in TypeScript](principles.md) explains how Loom applies them to the type system, runtime and package boundaries. These pages cover the TypeScript implementation alone.
 
 ## Authoring and libraries
 

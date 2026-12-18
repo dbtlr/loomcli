@@ -1,6 +1,6 @@
 // @module-tag docs
 /*
- * The plugin pack's voice test, under ADR-0164. Every sentence a plugin says to an operator lives
+ * The plugin pack's voice test. Every sentence a plugin says to an operator lives
  * in the `messages.ts` of its folder, and the files at the top of `src`, which several plugins
  * share, keep theirs in `src/messages.ts`. This test holds those modules to the banned words of the
  * voice page and rule 5's escaping, the rest of the pack's sources to gathering, and every source
@@ -126,7 +126,7 @@ const exceptions: VoiceExceptions = {
       '`The request for ${escapeControlCharacters(url)} failed: ${escapeControlCharacters(kind)}.`':
         {
           reason:
-            "The text is the message of the internal `RequestError`, which the operator never reads: the action catches it and says `requestFailed`. It is an error's own text, which ADR-0200 keeps English.",
+            "The text is the message of the internal `RequestError`, which the operator never reads: the action catches it and says `requestFailed`. It is an error's own text and stays in English.",
           sites: 1,
         },
     },
@@ -165,7 +165,7 @@ const exceptions: VoiceExceptions = {
     'logging/record.ts': {
       'event.message': {
         reason:
-          "A log event's template, written unchanged into its log record; core renders it at -v under ADR-0174.",
+          "A log event's template, written unchanged into its log record; core renders it at -v.",
         sites: 1,
       },
     },
@@ -177,14 +177,14 @@ const exceptions: VoiceExceptions = {
     'refresh.ts': {
       'error.message': {
         reason:
-          "The error's message is a field of the refresh's warn log event, recorded and shown at -v under ADR-0174's narrowing of ADR-0047.",
+          "The error's message is a field of the refresh's warn log event, recorded and shown at -v.",
         sites: 1,
       },
     },
     'self-update/attestation/trust-root.ts': {
       'error.cause': {
         reason:
-          "A TUFError's cause is read to test what it is, by its class and its statusCode, code, and path, which tell the trust-root faults apart under ADR-0212; no sentence quotes it.",
+          "A TUFError's cause is read to test what it is, by its class and its statusCode, code, and path, which tell the trust-root faults apart; no sentence quotes it.",
         sites: 1,
       },
     },

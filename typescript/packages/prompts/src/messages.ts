@@ -1,5 +1,5 @@
 /*
- * The operator sentences of the questions and the progress lines, under ADR-0164. Each is a
+ * The operator sentences of the questions and the progress lines. Each is a
  * function of the values it repeats, or a constant. `tests/message-voice.test.ts` holds this module
  * to the failure message voice.
  */

@@ -1,5 +1,5 @@
 /*
- * The error text the MCP server returns to its client, under ADR-0164. It repeats only the server's
+ * The error text the MCP server returns to its client. It repeats only the server's
  * own revisions, keys, and methods, and a request id as JSON, so it needs no escaping helper.
  * `tests/message-voice.test.ts` holds this module to the failure message voice.
  */

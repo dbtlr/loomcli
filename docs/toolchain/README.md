@@ -1,17 +1,39 @@
 ---
-description: The router into the loom toolchain. What @loomcli/loom is, then one page per command, each listed with the moment to open it.
+description: How one Loom toolchain serves TypeScript and Rust packages and which command to use for each job.
 binds: mixed
 ---
 
 # Toolchain reference
 
-`@loomcli/loom` is the Loom toolchain. An application installs it as a development dependency, and its `loom` bin builds, versions, and scaffolds that application, and the installer script rendered by `loom init` installs its release binary. The runtime the application ships depends on `@loomcli/core` alone. The `loom` bin is one bundle that loads each command's code only when that command runs, so installing `@loomcli/loom` installs no runtime dependency beyond its optional peers, pnpm and TypeScript. [ADR-0099](../decisions/0099-an-assembly-check-from-loomcli-testing-replaces-loom-check.md), [ADR-0067](../decisions/0067-a-packages-changelog-cuts-its-version-from-three-fragment-kinds.md), [ADR-0132](../decisions/0132-a-packages-changelog-cut-may-choose-its-version-cut-a-prerelease-and-set-a-shared-version.md), [ADR-0068](../decisions/0068-init-writes-scaffold-files-once-and-owns-managed-files.md), and [ADR-0072](../decisions/0072-init-renders-an-installer-script-that-installs-a-verified-release-binary-and-records-it.md) record the decisions, and the [release facts](../core/release-facts.md) a build bakes in are core's contract.
+`loom` builds, versions, scaffolds and documents [one package](build.md#one-package-directory) at a time. TypeScript applications typically install `@loomcli/loom` as a development dependency. The [standalone binary](install.md#the-loom-binary) lets Rust authors use the same tool without installing Node or Bun.
 
-`loom` serves TypeScript and Rust packages through a [language adapter](../glossary.md#toolchain) each: the adapter builds the binary, scaffolds the application, writes the version into the package's manifest, and reads the application's command graph, and every other job, such as the changelog, the installer script, and the release shape, is the same in every language. The manifest that depends on Loom's core decides which adapter serves a package, under [One package directory](build.md#one-package-directory). The Rust adapter reads the command graph for [loom docs](docs.md) and [loom skills export](skills.md) through a reader crate it builds with cargo. Besides the npm package, `loom` ships as a compiled binary per platform, so a Rust author needs no Node or Bun, under [The loom binary](install.md#the-loom-binary). The compiled binary is proposed in [ADR-0223](../decisions/0223-loom-serves-each-language-through-a-language-adapter.md) and ships with the Rust adapter.
+The `loom` bin ships as one bundle with no runtime dependencies. Its optional peers are pnpm and TypeScript. It loads the work of each command only when that command runs, so asking for help needs only the declarations.
 
-Author tooling lives in the toolchain. A tool that writes files into the author's repository, generates sources, or runs checks is a `loom` command, even when `loom` must load or assemble the author's application to do it; it is never a hidden plugin Command inside the application. A [hidden Command](../glossary.md#names-and-routing) is a full operator Command kept off the listings. Operator-facing plugin Commands, such as `skills install`, stay in the application.
+## Language adapters
 
-The toolchain has no `check` command: the assembly check from [`@loomcli/testing`](../../typescript/docs/reference/testing.md), which `loom init` wires into a test, replaces it under [ADR-0099](../decisions/0099-an-assembly-check-from-loomcli-testing-replaces-loom-check.md). `loom build` offers no `bun-windows-*` target, under [ADR-0100](../decisions/0100-acceptance-plans-live-beside-the-tests.md).
+Each [language adapter](../glossary.md#toolchain) handles the parts that depend on the package's language. The package manifests determine which adapter runs. If both manifests are present and their core dependencies leave the choice ambiguous, set `language` in [loom.config.json](build.md#the-configuration-file).
+
+| Job | TypeScript | Rust |
+| --- | --- | --- |
+| Build the application | Bun produces a bundle or a compiled binary. | Cargo builds the package's binary. |
+| Scaffold the package | Write the modules, tests, tool settings and missing package keys. | Follow Cargo target paths and use `cargo add` for missing dependencies. |
+| Write the version | Update `package.json`. | Update `Cargo.toml` where the version is declared, including an inherited workspace version. |
+| Read the command graph | Import the Application module in a Bun process. | Build a reader crate against the application's library target. |
+
+Both adapters use the same change fragments, version rules, release asset names, checksums and installer script. A build supplies [release facts](../core/release-facts.md) to the running application. The author’s repository decides when and where to publish.
+
+## Reading the application
+
+[loom docs](docs.md) and [loom skills export](skills.md) read the application through its own dependencies. Each reader inspects the Application and renders the requested projection in a separate process. It returns JSON through a result file so that output from the application cannot be mistaken for the result. Loading the application executes author code, but the reader never dispatches a Command.
+
+- **TypeScript.** The reader runs under Bun with `--no-install` so it uses the dependencies the package installed. It reads `--application` relative to the working directory, otherwise `paths.application` relative to the package directory, otherwise `<source>/application.ts` with `src` as the default source directory.
+- **Rust.** Cargo metadata identifies the library target, target directory and Loom dependencies. The reader crate lives under that target directory and depends on the library by path. It uses the package’s Loom sources and versions, including workspace patches, and enables the `skills` feature of `loomcli-plugins`. The library exports `application()`, as [loom init](init.md#a-rust-package) scaffolds. The reader adds nothing to the binary an operator runs.
+
+## Author and operator commands
+
+A command that generates sources or writes into the author's repository belongs in the toolchain. For example, `loom skills export` prepares files for a commit. The application itself provides [skills install](../plugins/skills.md), which an operator runs against the installed version. Hiding author tooling in a [hidden Command](../glossary.md#names-and-routing) would still ship it with the application and leave it callable by an operator.
+
+The assembly check in [TypeScript](../../typescript/docs/reference/testing.md) or [Rust](../../rust/docs/guide/application.md#testing) runs in the application's own test suite. `loom init` scaffolds the test so the author can run it with the language's normal tools.
 
 ## Commands
 

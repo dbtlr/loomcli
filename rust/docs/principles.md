@@ -5,33 +5,38 @@ binds: rust
 
 # Principles in Rust
 
-This page applies Loom's [eight shared principles](../../docs/principles.md) to the Rust implementation under `rust/`. The shared principles rank above this page and bind every implementation; this page states how they read in Rust's ownership model, type system, and ecosystem. See [core API design](design/core-api.md) and the port's [decision records](decisions/README.md) for the concrete API shapes.
+The [shared principles](../../docs/principles.md) and [architecture](../../docs/core/architecture.md) govern the operator experience. The [core API design](design/core-api.md) explains how the Rust implementation delivers it.
 
 ## Composition and typing
 
-`Application<I, R, S>` and `Command<I, R, S>` are typed builders that consume `self` and return the next state (`Configuring`, `Fresh`, `Group`, `Done`), paired with `#[derive(Inputs)]` and `#[derive(GlobalInputs)]` to carry typed input structs into actions. Output types Loom produces are `#[non_exhaustive]`; types the author constructs use builders.
+`Application<I, R, S>` and `Command<I, R, S>` are typed builders that consume `self` and return the next state (`Configuring`, `Fresh`, `Group`, `Done`), paired with `#[derive(Inputs)]` to carry typed input structs into actions. The derive also implements `GlobalInputs` when every field is eligible as a global option. Output types Loom produces are `#[non_exhaustive]`; types the author constructs use builders.
 
 ## 1. Own what Loom ships; trust the author
 
 - **`std` and `tokio` are underneath.** An author who needs a timeout, concurrency primitive, or platform facility Loom does not offer uses `std` and `tokio` directly.
 - **What Loom ships here** is the library crates under `rust/crates/` and the files they write. Author code is trusted. `Result` is the ordinary failure path for actions, views, encoders, and hooks; a panic in author code is Rust's own report of a broken invariant and core does not catch unwinds around author futures.
-- **No `unsafe` outside one audited core module.** Workspace crates forbid `unsafe` except for the audited OS calls recorded in [port ADR-0008](decisions/0008-unsafe-is-forbidden-outside-one-audited-module-of-core.md).
+
+### System calls
+
+Use safe functions from the standard library and workspace dependencies first. A system call belongs in core’s private Unix [`host::sys`](../crates/loomcli-core/src/host/sys.rs) module only when an operator-facing requirement needs it, no existing dependency provides a safe path, and the soundness of each `unsafe` block can be explained in full. Review additions explicitly. Process environment writes cannot meet that test when other threads may read the environment. Use the run’s `host.env` instead.
 
 ## 2. Preserve the operator’s input
 
-**Keep native paths intact and reject invalid text.** A Unix filename can contain bytes outside UTF-8. Keep the original OS words through argument parsing and pass native paths to the file system. When a declaration requires text, reject invalid UTF-8 with a usage error before dispatch. Never substitute a replacement character to make an input fit. A literal U+FFFD is valid text. The encoding of a file’s contents is independent of its name.
+**Keep native paths intact and reject invalid text.** A Unix filename can contain bytes outside UTF-8. Keep the original OS words through argument parsing and pass native paths to the file system. When a declaration requires text, reject invalid UTF-8 with a usage error before dispatch. Never substitute a replacement character to make an input fit. A literal U+FFFD is valid text. The encoding of a file’s contents is independent of its name. Use [`path()`](guide/application.md#native-paths) for filenames and opt into `Passthrough::new().native()` for a tail of native words.
 
 ## 5. One system per concept
 
-- **One builder and one mechanism per concept.** One dynamic builder (`Application`, `Command`) serves both dynamic declarations and the derive macros that expand to it ([port ADR-0004](decisions/0004-one-dynamic-builder-and-a-derive-that-expands-to-it.md)). One `IntoList<T>` pattern accepts single items, arrays, slices, `Vec`, and heterogeneous tuples.
+Derives expand to public builder calls. A hand-written declaration and one generated from a struct therefore run the same checks and produce the same graph. Cargo features decide which first-party plugins are available to compile. The Application chooses which to install, using the same [plugin builder](guide/writing-a-plugin.md) as any crate.
+
+Core owns the parser because routing, completion and middleware need the same grammar. For example, an operator can ask for help before supplying a required argument. A parser that exits on the missing argument would prevent the help plugin from answering. Keeping a second command model in sync just to bypass its parsing and rendering would defeat that purpose.
 
 ## 6. Ecosystem standards
 
-Beyond the shared command-line standards in [principle 6](../../docs/principles.md#6-standards-before-inventions), the Rust implementation follows Rust's ecosystem standards:
+Follow the conventions of the Rust ecosystem.
 
 - **Errors:** `std::error::Error` chains (`source()`) and `std::backtrace::Backtrace`, with typed `Result` returns and explicit translators.
 - **Serialization and schemas:** `serde` (`Serialize`, `DeserializeOwned`) for results, rows, and configuration files, with `serde_json` preserving declaration order.
-- **Async runtime:** `tokio`, with `Send + Sync + 'static` handlers returning `Send` futures ([port ADR-0003](decisions/0003-a-run-is-asynchronous-on-tokio.md)).
+- **Async runtime.** Tokio supplies child programs, waits and cancellation. Asynchronous handlers return `Send` futures so independent invocations can run on separate tasks. An embedding application supplies its runtime. `Application::main` builds one for a standalone executable.
 - **Linting and testing:** `rustc` (`#[must_use]`, `const` assertions, `#[diagnostic::on_unimplemented]`), `clippy`, `rustdoc`, and `cargo test` (with `loomcli-testing`).
 
 ## 7. Guide with types, then `#[must_use]` and clippy, then diagnostics

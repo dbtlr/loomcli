@@ -1,4 +1,4 @@
-//! Piped views (ADR-0226), the port of `piped-views.test.ts`: a declared result may name a piped
+//! Piped views, the port of `piped-views.test.ts`: a declared result may name a piped
 //! view that renders when stdout is not a terminal. Every case runs an Application in process on a
 //! mock process whose stdout is, or is not, a terminal, with the formatter appending the piped
 //! name `json` after the declaration. The MCP plugin's choice is in `mcp_calls.rs`.

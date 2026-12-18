@@ -22,7 +22,7 @@ const directory = join(repositoryRoot, 'packages/loom');
 
 /*
  * The Rust authoring skill's source is under the Rust root, so the package's `skills` folder gets a
- * copy of it, which `files` publishes and the compiled binary carries (ADR-0232). The copy is not
+ * copy of it, which `files` publishes and the compiled binary carries. The copy is not
  * committed, and an earlier one goes first so a file the source dropped does not stay.
  */
 const rustSkillSource = join(repositoryRoot, '../rust/skills/loom-rust');

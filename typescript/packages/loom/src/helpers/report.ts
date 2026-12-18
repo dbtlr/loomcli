@@ -15,7 +15,7 @@ interface Reporting {
  * worded from its facts: the path, what the call was doing to it, and the cause, or the general
  * sentence with its code when it carries no path. Any other throw prints its own message, which is
  * the bin's sentence for every failure the bin raises, and a runtime's text only for a defect of the
- * bin's own inputs, which ADR-0164 lists.
+ * bin's own inputs.
  */
 function failureSentence(error: unknown): string {
   const facts = systemErrorFacts(error);

@@ -8,7 +8,7 @@ interface SystemErrorFacts {
 /**
  * The code a system error carries, such as `EACCES`, or `undefined` for a throw that carries no
  * string `code`, as the bin's own failures do not. A sentence names the cause from this fact, never
- * from the error's text, under ADR-0164.
+ * from the error's text.
  *
  * @example
  * ```ts

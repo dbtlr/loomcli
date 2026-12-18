@@ -5,72 +5,7 @@ binds: mixed
 
 # Background
 
-This page states the core rule for the run's terminal background: how core settles it once, from the operator's choice through the terminal's own answer, and how an adaptive theme entry resolves to it. The [background plugin](../plugins/background.md) documents the option that gives the operator that choice.
-
-```ts sketch
-import type { ConcreteStyle, ExtensionValue, InputTerminal, OutputTerminal, StandardSchemaV1, Style } from '@loomcli/core';
-
-type Background = 'dark' | 'light';
-
-interface AdaptiveStyle { // a theme entry holding one concrete style per background, opaque and branded
-  readonly [adaptiveStyle]: true; // adaptiveStyle is an unexported unique symbol
-}
-declare const style: Style & { // the exported style carries one member; a chain and the contextual style do not
-  readonly adaptive: (sides: { readonly dark: ConcreteStyle; readonly light: ConcreteStyle }) => AdaptiveStyle;
-};
-type ThemeMapping = Readonly<Record<string, ConcreteStyle | AdaptiveStyle | undefined>>;
-
-interface RenderingPolicy {
-  color?: 'auto' | 'always' | 'never' | undefined;
-  modifiers?: 'auto' | 'always' | 'never' | undefined;
-  hyperlinks?: 'auto' | 'always' | 'never' | undefined;
-  terminalControls?: 'strip' | 'preserve' | undefined;
-  background?: 'auto' | Background | undefined;
-}
-
-interface ViewContext {
-  // columns, expandTabs, plain, style, width, and wrap are unchanged
-  readonly background: Background | undefined; // undefined when nothing settled it
-}
-
-interface HostTerminal { // the type of Host['terminal']
-  stdin: InputTerminal;
-  stdout: OutputTerminal;
-  stderr: OutputTerminal;
-  readonly background: Background | undefined; // undefined when nothing settled it
-}
-
-interface Unmarked { interaction?: never; color?: never; verbose?: never; quiet?: never; background?: never } // content and unmarked string options, and option()
-type BooleanFacts = /* the existing facts */ & { background?: never };
-// CountOption declares background?: never beside its interaction?: never and color?: never.
-
-type StringOption =
-  | (UnmarkedStringOption & { background?: never }) // the existing shapes, unchanged
-  | {
-      type: 'string';
-      background: true; // the background mark
-      aliases?: readonly string[];
-      validate?: StandardSchemaV1;
-      description?: string;
-      hidden?: boolean;
-      deprecated?: string;
-      control?: boolean;
-      extensions?: readonly ExtensionValue<'option'>[];
-      short?: never;
-      shortOnly?: never;
-      env?: never;
-      default?: never;
-      implied?: never;
-      multiple?: false;
-      required?: never;
-      validateOmitted?: never;
-      polarity?: never;
-      interaction?: never;
-      color?: never;
-      verbose?: never;
-      quiet?: never;
-    };
-```
+An adaptive theme needs the terminal background before it can draw its first message. Core settles the background once per run and shares it with the host and view contexts. The [background plugin](../plugins/background.md) gives the operator an explicit choice.
 
 ```ts
 import { Application, style } from '@loomcli/core';
@@ -105,7 +40,7 @@ const app = configured.action(({ host, out, style }) => {
 });
 ```
 
-A themed color that reads well on a dark terminal can vanish on a light one. Core settles each run's background once, right after the [color choice](color.md) and before graph build, so the first themed byte already knows it, and a theme entry declared with `style.adaptive` resolves to the side that matches. [ADR-0092](../decisions/0092-core-settles-each-runs-background-once-and-a-theme-entry-may-adapt-to-it.md) records the decision.
+A themed color that reads well on a dark terminal can vanish on a light one. Core settles each run's background once, right after the [color choice](color.md) and before graph build, so the first themed byte already knows it, and a theme entry declared with `style.adaptive` resolves to the side that matches.
 
 - **Adaptive entries.** `style.adaptive({ dark, light })` returns an adaptive style, a theme entry that holds one style for each background. Each side follows the rule of a plain [theme entry](styles.md#theme-plugins-and-typed-names), an unapplied concrete chain with no semantic token, with its own [fallbacks](styles.md#explicit-color-fallbacks), so the light side carries its own hex value and its own 256- and 16-color fallbacks. Each time core emits the token, it resolves the side that matches the run's background, at every depth: the light side when the background is `'light'`, and the dark side when it is `'dark'` or `undefined`. A plain entry looks the same on both backgrounds. An adaptive style is not a chain: it styles no text and chains no further, so it belongs in a theme mapping alone, and a custom key that maps to one still adds its name to the Application vocabulary. Only the exported `style` carries `adaptive`; a chain such as `style.bold` and the contextual `style` carry none, so a theme may still name a token `adaptive`.
 - **Checked at the call.** `style.adaptive` checks its argument when it is called, as the color helpers do, and keeps a copy, so a later change to the object changes nothing. A value that is not a plain object, a key other than `dark` and `light`, a missing side, and a side that is not an unapplied concrete chain without semantic tokens each throw `TypeError('Adaptive styles take an unapplied concrete style chain for dark and for light.')`. The types reject a semantic chain, an adaptive style, or `undefined` as a side.
@@ -124,7 +59,7 @@ A themed color that reads well on a dark terminal can vanish on a light one. Cor
 - **The answer.** An OSC 11 reply, `ESC ] 11 ; rgb:R/G/B` ended by BEL or by `ESC \`, with 1 to 4 hex digits in each component, each scaled by its own width, answers light when the color's relative luminance, as WCAG 2 computes it from sRGB, is above 0.5, and dark otherwise, so exactly 0.5 answers dark. When no OSC 11 reply parses, a color-scheme reply answers: `ESC [ ? 997 ; 1 n` dark, and `ESC [ ? 997 ; 2 n` light. With neither, the query has no answer, and settlement continues at step 7.
 - **The read.** Core puts `host.stdin` in raw mode and reads until the DA1 reply. It removes every OSC 11 reply, every `ESC [ ? 997 ; <n> n` reply, and the DA1 reply from what it read, and pushes every other byte back onto the front of `host.stdin` in arrival order, unless an interrupt key raised its signal, below, so keys the operator typed before, between, or after the replies reach the action's own stdin read. Core reads through a `data` listener and `resume()`. In a `finally`, core restores the mode it found, removes every listener it added, and pauses the flowing stream, which emits `pause`, the event on which the runtime stops a terminal's handle reading, so stdin keeps no run alive and an action that never reads stdin ends without a key pressed. `pause()` leaves the flowing state `false`, so core then sets `readableFlowing` back to the state it found, so an action's own `data` listener starts the stream flowing as it would on a stream core never touched.
 - **Interrupt keys.** Raw mode turns `Ctrl-C`, `Ctrl-\`, and `Ctrl-Z` into the bytes 0x03, 0x1c, and 0x1a instead of signals. Once it has restored the mode, core passes the typeahead to [`raiseInterruptKeys`](signals.md#raw-mode-readers), which removes each one and raises SIGINT, SIGQUIT, or SIGTSTP for it on its process handle's signal source, in arrival order, so the run behaves as if the key came a moment later. Several Ctrl-Z keys raise one SIGTSTP, as a cooked terminal suspends once. Once a signal is raised, core pushes no typeahead back, as a cooked terminal discards the input still unread, so a key typed with Ctrl-Z never reaches the action after `fg`. While its read is open, the query restores raw mode through an [`onShutdown`](signals.md#onshutdown) handler, so a signal that ends the process during the wait leaves the terminal cooked, under [Raw-mode readers](signals.md#raw-mode-readers). An interrupt key ends the wait at once, as an abort does, so Ctrl-C never waits on the deadline below. The query runs only inside `run()`, while core listens, so SIGINT starts [the shutdown](signals.md#the-shutdown), SIGQUIT ends the process without a budget, and SIGTSTP is a [suspend](signals.md#suspend-and-resume). When `host.stdin` is not its signal source's own terminal, such as a scripted stream given to `processHandle`, core raises no signal: Ctrl-C and Ctrl-\ cancel the run as the action's `cancel()` does, so it resolves 130, and Ctrl-Z is dropped.
-- **The deadline.** One unref'd timer of 1 second backs the read, for a pseudo-terminal with no emulator behind it, a stalled SSH link, or a terminal without DA1. Core clears it as soon as the DA1 reply arrives. When it fires, core restores the mode and reads the replies that arrived before it as the answer above states, so an OSC 11 reply counts even when the DA1 reply never came. With no reply before it, the query has no answer, and settlement continues at step 7. An abort of the run signal ends the wait at once in the same way. The timer never keeps the process alive. It bounds core's own wait for the reply to a query core wrote, before any author code runs, and cancels and limits no work, so it keeps the timer rule [ADR-0091](../decisions/0091-live-regions-stack-at-the-bottom-of-stderr-and-progress-reaches-invoke-callers-and-mcp-clients-as-typed-events.md) states: "Core never uses a timer to cancel or limit work because it has run too long; that is the author's job, in the author's own action." A reply that arrives after the deadline is not read.
+- **The deadline.** One unref'd timer of 1 second backs the read, for a pseudo-terminal with no emulator behind it, a stalled SSH link, or a terminal without DA1. Core clears it as soon as the DA1 reply arrives. When it fires, core restores the mode and reads the replies that arrived before it as the answer above states, so an OSC 11 reply counts even when the DA1 reply never came. With no reply before it, the query has no answer, and settlement continues at step 7. An abort of the run signal ends the wait at once in the same way. The timer never keeps the process alive. The deadline bounds the terminal query alone. The author decides how long an action can run. A reply that arrives after the deadline is not read.
 - **Skipped.** At step 6, core writes no byte and reads none when the run signal is already aborted; when `host.stdin` has no `setRawMode`, or its `setRawMode(true)` throws; when `TERM` is unset, empty, or `dumb`; when `STY` or `INSIDE_EMACS` is set and nonempty, because GNU screen and Emacs do not pass the query through; when the run is under [CI](interaction.md), because a CI terminal feeds a build log that never answers; and when `host.stdin` is a real terminal stream and the process is not in that terminal's foreground job. Settlement then continues at step 7. A run that settles at steps 1 through 5, and a run that detects nothing because no theme entry is adaptive and no option carries the background mark, writes no query either. A completion request a shell's completion script makes settles at step 4 and writes no query, because every script the [completion plugin](../plugins/completion.md) prints captures the request's stdout and discards its stderr, so neither is a terminal. Core sees no route before settlement, so a `__complete` request typed by hand at a terminal settles as any other run does.
 - **The foreground check.** A background job that switches its terminal to raw mode is stopped by SIGTTOU, and one that reads it by SIGTTIN, under Node and Bun alike. So before the query core compares its process group with its terminal's foreground process group, read from `/proc/self/stat` where it exists and otherwise from `ps -o tpgid=,pgid=` for its own process id, and skips the query unless the two match. A check that cannot tell skips the query. A `host.stdin` that is not a real terminal stream, such as a test's scripted one, is under no job control, so core skips the check for it.
 - **Where it reads.** `host.terminal.background` holds the settled background for the action, middleware, validators, and every hook that reads the host. The view context's `background` holds it for every view: core reads it just before each render call, as it reads `columns`, and it holds one value for the whole run. Both read `undefined` when no source settled the background, and until it settles, as in the report of a failed host capture, so an author's code can tell an unknown background from a dark one. `background` is the one terminal fact core settles rather than captures: a process handle whose `terminal` states it supplies step 3, and the field reads the settled background either way. A handle's `terminal` that omits it leaves the run to settle as above.

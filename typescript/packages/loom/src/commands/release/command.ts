@@ -36,7 +36,7 @@ const httpUrl = createValidator({
   parse: (raw) => (isHttpUrl(raw) ? { value: raw } : { issues: [{ message: useHttpUrl }] }),
 });
 
-/** This repository's synchronized cut under ADR-0012. */
+/** This repository's synchronized cut. */
 export const releaseCut = new Command('cut', {
   description:
     'Cut the next synchronized release: update the changelog, versions, and lockfile, and consume the fragments.',

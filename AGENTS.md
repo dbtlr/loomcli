@@ -1,5 +1,5 @@
 ---
-description: Where each language lives, the project principles, and the rules every language follows - the domain glossary, decision records, pull request changelog decisions, and judging review findings.
+description: Where each language lives, the project principles, and the rules every language follows - the domain glossary, architecture, pull request changelog decisions, and judging review findings.
 ---
 
 # Loom CLI
@@ -13,24 +13,17 @@ Each language is a root of its own, with its own conventions. Before you change 
 
 The shared documentation (`docs/`), the conformance cases both languages check (`conformance/`), the GitHub workflows (`.github/`), and the agent skills stay at the repository root, and bind every language.
 
-## Principles
+## Principles and architecture
 
-Loom is a toolkit, not the application: the author ships the application. Read the
-[principles](docs/principles.md) before you design a change, write a test, or judge a review
-finding. They rank above the decision records and the core reference, and they set how deep a
-solution goes by its reach.
+Read [Loom’s principles](docs/principles.md) before designing a change, writing a test or judging a finding. They apply to every implementation and take precedence over the references. Use the [glossary](docs/glossary.md) for names and update it when a term changes.
 
-## Glossary and decision records
+**Do not create architecture decision records (ADRs) anywhere in this repository.** Keep the current design in the [architecture](docs/core/architecture.md) and the [reference for the concept](docs/README.md). Explain a non-obvious constraint and the reason for it where a maintainer would change the behavior. Put language-specific choices in that language’s guide. Git preserves past designs and rejected alternatives. They have no authority over current work.
 
-The [glossary](docs/glossary.md) is the domain model. Use its terms in code, documentation, operator messages, diagnostics, and reviews, and update it in the same change that sharpens or adds a term.
-
-The [decision records](docs/decisions/README.md) are constraints on the work, not an archive. Check a plan against the index before building, and open the records that govern the area under change. An `accepted` record is load-bearing: a change that conflicts with it supersedes it with a new record rather than editing it.
-
-A record that rejected an approach, such as ADR-0066's rejection of a configuration file, which ADR-0099 carried forward and the proposed ADR-0130 supersedes, still leaves that approach open. When it is the best design, present it on its merits and name the record a new one would supersede, rather than steering to a weaker design the record allows.
+Before changing a contract, compare the relevant page with the implementation and public tests. Resolve any disagreement explicitly. A passing test can preserve a bug, and a stale sentence can misdescribe a working feature. Update the specification, examples and affected tests in the same change. Keep each rule in one place and link to it from other pages.
 
 ## Lessons and acceptance evidence
 
-Choose by what the change needs to show, under [ADR-0231](docs/decisions/0231-lessons-teach-one-technique-and-packages-prove-loom-behavior.md).
+Choose evidence by what the change needs to show. A lesson should be free to change without losing the only proof of a behavior.
 
 | Goal | Where it belongs | Example |
 | --- | --- | --- |
@@ -43,6 +36,8 @@ capability, unit tests, output snapshots, runtime matrices, and conformance. The
 a lesson about testing, which also runs the tests it teaches. Keep package fixtures and conformance
 inputs independent of lessons. During migration, `jsonkit`, `textstat`, and their plugins `doctor`
 and `explain` remain conformance inputs in both workspaces, under each root's `conformance/apps/`.
+
+Keep the acceptance plan beside the tests in the owning package. Exercise the public API in-process with a mock process handle unless only a real process can demonstrate the behavior, such as a shell loading a completion script or the exit status after a signal. Review the authoring syntax as well as the test results. Ship platform-specific code only with CI evidence on that platform. A simulated platform cannot establish support.
 
 ## Multi-agent caches and gate slots
 

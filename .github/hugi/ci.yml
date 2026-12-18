@@ -4,7 +4,7 @@ name: CI (Hugi)
 # for each, `hugi / node_macos` and `hugi / bun_macos`, which branch protection requires. GitHub runs
 # only the files directly in .github/workflows/, so it never runs this one. The jobs declare no needs,
 # because Hugi runs a job only when it has none, so they run for every change, a documentation-only
-# one and one that changes only rust/ included. See dbtlr/hugi, ADR-0004.
+# one and one that changes only rust/ included. See dbtlr/hugi.
 on:
   push:
     branches: [main]

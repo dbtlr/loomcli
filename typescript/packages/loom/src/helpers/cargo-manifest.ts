@@ -19,7 +19,7 @@ import {
 import { readWorkingFile } from './repository.js';
 
 /*
- * The reader of a Rust package's `Cargo.toml`, under ADR-0223. Every command in a Rust package reads
+ * The reader of a Rust package's `Cargo.toml`. Every command in a Rust package reads
  * the manifest through it: the binary targets as cargo finds them, the version and the repository,
  * each in `[package]` or inherited from the workspace root's `[workspace.package]`, and whether the
  * package depends on Loom's core. A cut sets the version through `withCargoVersion`, which changes
@@ -169,7 +169,7 @@ function rootOf(manifest: CargoManifest, packageDirectory: string) {
 }
 
 /**
- * The workspace root of the package whose manifest this is, the one cargo finds under ADR-0230: the
+ * The workspace root of the package whose manifest this is, the one cargo finds: the
  * walk reads the package's manifest and then the `Cargo.toml` in each directory above it, nearest
  * first, and stops at the first that names a root, through a `[package] workspace` key or a
  * `[workspace]` table that does not leave the package out. It is `undefined` when none does.

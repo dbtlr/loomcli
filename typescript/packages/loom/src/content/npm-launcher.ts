@@ -250,7 +250,7 @@ launch();
 /**
  * The launcher package's bin, `bin/<name>`: a CommonJS file for Node that finds the platform
  * package for the host and replaces itself with its binary, or runs the binary as a child on a Node
- * without `process.execve`, under ADR-0213. Its sentences come from `loom build`'s messages
+ * without `process.execve`. Its sentences come from `loom build`'s messages
  * module, rendered with the values the build knows, and its causes from `systemCause`.
  */
 function npmLauncher({ name, pkg, platforms, version }: LauncherFacts): string {

@@ -1,5 +1,5 @@
 /*
- * Acceptance plan for a streamed message (docs/core/output.md#a-streamed-message, ADR-0163).
+ * Acceptance plan for a streamed message (docs/core/output.md#a-streamed-message).
  *
  * Each semantic method takes an async iterable of its text. Each case runs an Application through
  * public APIs on a mock process in the test's own process, under Node and Bun:

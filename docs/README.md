@@ -5,20 +5,20 @@ binds: all
 
 # Loom documentation
 
-Loom is a toolkit for command-line applications implemented natively in several programming languages, held to one operator experience under [ADR-0217](decisions/0217-parity-between-looms-implementations-is-the-operators-experience.md). The author ships the application, and Loom ships the typed lanes it is built from.
+Loom is a toolkit for building and shipping typed command-line applications. Its native implementations share [one operator experience](core/architecture.md#what-implementations-share).
 
-This root `docs/` tree holds the shared principles, glossary, decision records, and behavioral contracts that bind every implementation (each page's `binds:` frontmatter states whether it is purely shared (`all`) or carries TypeScript reference signatures and limits (`mixed`) beside the shared contract). Documentation that binds one language alone lives under that language's root:
+The shared principles, glossary and behavioral references live here. A page marked `binds: all` applies to every implementation. A page marked `binds: mixed` also includes TypeScript signatures or language limits specific to the reference implementation. Each language documents its own authoring API and conventions.
 
-- [TypeScript documentation](../typescript/docs/README.md): principles in TypeScript, modular authoring, `@loomcli/testing`, `@loomcli/eslint-plugin`, `patch-console`, public exports, TypeScript-only ADRs, and workspace maintenance.
-- [Rust documentation](../rust/README.md): [principles in Rust](../rust/docs/principles.md), [core API design](../rust/docs/design/core-api.md), [author guides](../rust/docs/guide/application.md), [deviations](../rust/docs/deviations.md), and [Rust decision records](../rust/docs/decisions/README.md).
+- [TypeScript documentation](../typescript/docs/README.md) covers TypeScript principles, authoring, testing, lint, public exports and workspace maintenance.
+- [Rust documentation](../rust/README.md) covers Rust principles, [core API design](../rust/docs/design/core-api.md), author guides and [deviations](../rust/docs/deviations.md).
 
 ## Start here
 
 - [Principles](principles.md) state what Loom is for and how deep a solution goes. They rank above every other page.
 - [Glossary](glossary.md) defines the domain terms every page uses.
-- [Decision records](decisions/README.md) record why the contract is what it is. An accepted record constrains later work.
+- [Architecture](core/architecture.md) explains how the graph, plugins and host serve the terminal, automation and embedded callers.
 
-These pages are references, not tutorials. Tutorials and learning paths for people belong on a website, which Loom does not have yet. A lesson, in [TypeScript](../typescript/examples/README.md) or [Rust](../rust/examples/README.md), is a small application that teaches one technique. Teaching aimed at agents that build with Loom belongs in the repository as a skill for those agents, which Loom does not ship yet. Such a skill states the invariants an agent cannot infer from the code and the types.
+Use a [TypeScript](../typescript/examples/README.md) or [Rust](../rust/examples/README.md) lesson to try one technique. For coding agents, [loom init](toolchain/init.md) installs an authoring skill for the package’s language.
 
 New to Loom? Start with the Hello world lesson in the [TypeScript lessons](../typescript/examples/README.md) or the [Rust lessons](../rust/examples/README.md), then read [Application declarations](core/application.md), [Commands and global options](core/commands.md), [Invocation](core/invocation.md), and [Output](core/output.md), and scaffold your own application with [loom init](toolchain/init.md).
 

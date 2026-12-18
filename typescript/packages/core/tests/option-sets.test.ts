@@ -1,5 +1,5 @@
 /*
- * Acceptance plan for option sets (docs/core/options.md#sharing-options, ADR-0166).
+ * Acceptance plan for option sets (docs/core/options.md#sharing-options).
  *
  * Every case runs an Application in process on a mock process, or reads the fault a declaring call
  * throws.

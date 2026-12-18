@@ -686,8 +686,7 @@ An opener reads settings from global options through `context.globals::<G>()` ra
 - The mock ends each wait a run makes through `Host::wait`, such as the service plugin's three-second
   start window, once it has yielded one turn to the Tokio scheduler, and records its length, so `MockProcess::waited()`
   reads `[3s]` after an install. To make the mock wait for real, set `MockFields::waits(Waits::Real)`.
-  Deadlines, such as a bounded read's limit, stay on Tokio's timer
-  ([ADR-0237](../../../docs/decisions/0237-a-wait-goes-through-the-process-handle-and-a-mock-ends-it-at-once.md)).
+  [Deadlines](../../../docs/core/host.md#waits), such as a bounded read’s limit, stay on Tokio’s timer.
 - The mock sets its configuration ceiling to its working directory. To let the project walk reach
   a parent inside the test's workspace, set `MockFields::ceiling(path)`. A relative path resolves
   against the working directory.

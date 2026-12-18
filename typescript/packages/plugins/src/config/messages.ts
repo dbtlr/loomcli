@@ -1,5 +1,5 @@
 /*
- * The operator sentences of the configuration plugin, under ADR-0164. A clause that says why a file
+ * The operator sentences of the configuration plugin. A clause that says why a file
  * cannot be used is one of the `Clause` codes the readers return, or names the format of a
  * file the application passes no reader for. `tests/message-
  * voice.test.ts` holds this module to the failure message voice.

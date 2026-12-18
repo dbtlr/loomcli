@@ -4,7 +4,7 @@ import { driftedManagedFile } from '../commands/init/messages.js';
 
 /**
  * The header line of a managed Markdown file, which records the checksum of the file's content. A
- * skill file's header also names the version of the `loom` that wrote it, under ADR-0228, as in
+ * skill file's header also names the version of the `loom` that wrote it, as in
  * `<!-- Managed by loom init 0.21.0. sha256:… -->`.
  */
 const markdownHeader =

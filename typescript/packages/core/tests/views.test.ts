@@ -14,8 +14,7 @@ import { expect, test } from 'vite-plus/test';
  *   for a view no plugin declares is inert.
  * - Result views. A declared view named in a value result's views renders its default, the
  *   application's override, or a plugin's override, and a declared row view in a rows result
- *   renders the application's override; a bare view beside an override renders its own function
- *   (ADR-0238).
+ *   renders the application's override; a bare view beside an override renders its own function.
  * - Lanes. An override of `lanes.warn` is observed through `out.warn` with one newline.
  * - Bare views. A hand-built object with an `identity` field renders as a bare view.
  * - Markers. A help page and a version line whose graph facts carry marker characters print them

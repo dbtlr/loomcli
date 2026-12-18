@@ -18,7 +18,7 @@ const app = new Application('app', {
 });
 ```
 
-`dotenv()` takes no required setting. `dotenv({ only: ['API_TOKEN'] })` is an allow list that imports only the names it lists, and `dotenv({ except: ['PATH'] })` is a deny list that imports every name but the ones it lists, under [ADR-0102](../decisions/0102-dotenv-imports-every-variable-the-process-has-not-set.md). The settings type is a union, so one call that gives both lists is a compile error.
+`dotenv()` takes no required setting. `dotenv({ only: ['API_TOKEN'] })` is an allow list that imports only the names it lists, and `dotenv({ except: ['PATH'] })` is a deny list that imports every name but the ones it lists. The settings type is a union, so one call that gives both lists is a compile error.
 Names are case-sensitive and match `[A-Za-z_][A-Za-z0-9_]*`. A listed name of another form throws a `DeclarationError` at the call, because no assignment could match it: [`@loomcli/plugins/dotenv/variable-name`](../core/diagnostics.md#loomclipluginsdotenvvariable-name). A name listed twice is listed once. A name the plugin does not import never appears in a warning.
 The lists govern imports by this plugin. A runtime or launcher that loads `.env` before application startup has already populated `process.env`.
 
@@ -35,7 +35,7 @@ Process additions persist after the run. The snapshot is case-sensitive.
 
 ## Which files it reads
 
-The plugin reads up to four files in `host.cwd`, under [ADR-0125](../decisions/0125-dotenv-layers-mode-and-local-files-in-buns-order-expands-references-and-ends-an-unquoted-value-at-any-hash.md). Listed from least to most specific, they are the order Bun and Next.js load them in:
+The plugin reads up to four files in `host.cwd`. Listed from least to most specific, they are the order Bun and Next.js load them in:
 
 | File | Read when |
 | --- | --- |
@@ -75,7 +75,7 @@ The last valid duplicate assignment wins within a file. A malformed assignment l
 
 ## References
 
-An unquoted or double-quoted value expands `$NAME`, `${NAME}`, and `${NAME:-default}`, under [ADR-0125](../decisions/0125-dotenv-layers-mode-and-local-files-in-buns-order-expands-references-and-ends-an-unquoted-value-at-any-hash.md):
+An unquoted or double-quoted value expands `$NAME`, `${NAME}`, and `${NAME:-default}`:
 
 ```sh
 HOST=localhost
@@ -99,16 +99,15 @@ The plugin keeps `${}` and `${:-default}` as literal text, where Bun reads them 
 
 ## Warnings
 
-A malformed assignment whose name the plugin would import warns once with its name, its starting line, and its file, without printing file text or values:
+A malformed assignment whose name passes the plugin’s import settings warns once with its name, starting line and file. The value stays private.
 
 ```text
 Skipped API_TOKEN on line 4 of .env.production: the line is not a valid assignment. Correct the line, or remove it.
 ```
 
-A malformed assignment the plugin would not import stays silent. Quoted regions are consumed for every name.
-An unterminated quote of either kind consumes the rest of its file and warns once for its starting line.
-Warnings come in the order the plugin reads the files, the most specific first.
-These rules and the exact warning-name boundaries are specified in [ADR-0084](../decisions/0084-dotenv-prepares-an-allowlisted-environment-before-inputs.md), [ADR-0102](../decisions/0102-dotenv-imports-every-variable-the-process-has-not-set.md) carries them forward, and [ADR-0125](../decisions/0125-dotenv-layers-mode-and-local-files-in-buns-order-expands-references-and-ends-an-unquoted-value-at-any-hash.md) adds the file to each warning.
+After whitespace and an optional `export`, a name must end at a space, tab, `=`, or the end of the line. For example, `API_TOKEN broken` warns about `API_TOKEN`, but `API_TOKEN-broken` does not match the name. A name excluded by `only` or `except` stays silent. An existing value in the environment does not suppress the warning.
+
+The parser consumes a quoted value even for a name it skips, so lines inside it cannot become assignments. An unterminated quote consumes the rest of the file. If the name qualifies for a warning, the warning gives the starting line. Warnings follow file read order, most specific first.
 Warnings do not change the exit code and are captured in a named invocation's `messages`.
 
 ## At -v and in the log
@@ -121,7 +120,7 @@ Warnings do not change the exit code and are captured in a named invocation's `m
 | `-vv` | `Skipped <name> from <file>: already set.` | A name the hook's environment already defines, an empty value included, which core keeps. |
 | `-vv` | `Skipped <name> from <file>: already set from <specific>.` | A name a more specific file, `<specific>`, already supplied. |
 
-`<file>` is the file's name, as the warnings name it. A line names variables and counts them, and never holds a value. Each name passed over writes one line, after its file's `-v` line, in the order the file first assigns the names, with the first reason that holds, in the table's order. A name on a malformed line keeps its warning or its silence, under **Warnings**, and gets no line. A missing file writes nothing, and a file that imports no name writes no `-v` line while its names still write theirs. The lines go through the hook's `out`, whose `debug` and `trace` follow the run's verbosity, settled before [environment preparation](../core/plugin-contract.md#environment-preparation), so they appear once per outer run.
+`<file>` is the file's name, as the warnings name it. A line names variables and counts them, and never holds a value. Each name passed over writes one line, after its file's `-v` line, in the order the file first assigns the names, with the first reason that holds, in the table's order. A name on a malformed line keeps its warning or its silence, under **Warnings**, and gets no line. A missing file writes nothing, and a file that imports no name writes no `-v` line while its names still write theirs. The hook logs these events once per outer run during [environment preparation](../core/plugin-contract.md#environment-preparation). Core has already settled the verbosity that determines which lines appear.
 
 ```text
 $ NODE_ENV=development API_TOKEN=set notes sync -vv
@@ -132,4 +131,4 @@ $ NODE_ENV=development API_TOKEN=set notes sync -vv
 ```
 
 - **Log events.** Core merges the variables into the run's environment, inside the process, so the plugin records no [change event](../core/logging.md#change-events).
-- **Log lines.** Each `-v` line is one `log.debug` call and each `-vv` line one `log.trace` call, whose message is a constant [message template](../core/logging.md#message-templates) with the values the line shows in the event's fields, so the screen reads the sentence the table shows and a record keeps the template. Core shows each through its [log-line view](../core/logging.md#at--v) under the run's [verbosity](../core/verbosity.md): `-v -q` shows none, the lines go to stderr whether or not it is a terminal, an [`app.invoke`](../core/invocation.md#invocation-by-name) shows them in its `messages` when its values ask for them, and under an action's `invoke` or an [MCP](mcp.md) tool call they follow the outermost run's verbosity. Every value a line shows passes through [`escapeControlCharacters`](../core/styles.md#strings-and-composition). Each line is a log event, so an installed [logging plugin](logging.md) records it at its level, and each change event the plugin records shows at `-v` too, as every `info` event does. [ADR-0165](../decisions/0165-first-party-plugins-say-what-they-did-at-v-and-record-each-change-they-make-as-a-log-event.md) records the lines and the events, and [ADR-0174](../decisions/0174-v-shows-the-log-through-message-templates-and-out-keeps-what-the-operator-is-told.md) moves the lines onto `log`.
+- **Log lines.** Each `-v` line is one `log.debug` call and each `-vv` line one `log.trace` call, whose message is a constant [message template](../core/logging.md#message-templates) with the values the line shows in the event's fields, so the screen reads the sentence the table shows and a record keeps the template. Core shows each through its [log-line view](../core/logging.md#at--v) under the run's [verbosity](../core/verbosity.md): `-v -q` shows none, the lines go to stderr whether or not it is a terminal, an [`app.invoke`](../core/invocation.md#invocation-by-name) shows them in its `messages` when its values ask for them, and under an action's `invoke` or an [MCP](mcp.md) tool call they follow the outermost run's verbosity. Every value a line shows passes through [`escapeControlCharacters`](../core/styles.md#strings-and-composition). Each line is a log event, so an installed [logging plugin](logging.md) records it at its level, and each change event the plugin records shows at `-v` too, as every `info` event does.

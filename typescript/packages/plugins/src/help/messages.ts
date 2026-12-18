@@ -1,6 +1,6 @@
 /*
- * The operator sentences of the help plugin, under ADR-0164: the hint under a usage error, and the
- * fixed labels of a help page, which help says through `ViewContext.localize` under ADR-0200. The
+ * The operator sentences of the help plugin: the hint under a usage error, and the
+ * fixed labels of a help page, which help says through `ViewContext.localize`. The
  * man page and a skill's command reference print the same labels in English from their own code.
  * `tests/message-voice.test.ts` holds this module to the failure message voice.
  */

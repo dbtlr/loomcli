@@ -11,14 +11,14 @@ The output on this page is captured from jsonkit, a private conformance applicat
 
 ## The manifest
 
-`--manifest` prints the routed Command's machine-readable description as one JSON document and exits 0, without validating the Command's other inputs. At the root it describes the application and the root Command with its children; after a path it describes that Command. The document holds:
+`--manifest` prints a [machine-readable description](../../../docs/plugins/manifest.md) of the routed Command without running its action. Once the plugin takes over, a missing operand cannot prevent it from showing how to call that Command. The root document includes the visible child Commands. Naming a path requests just that Command’s part of the tree. Each Command or option lists its visible aliases in its own `aliases` field.
 
 - `name`, `version`, and `description` of the application, and `tokens`, a sentence that states how an input's schema reads.
 - `exitCodes`: every exit code the Command can end with and what it means, the failure codes of declared failures included.
 - `encodings`: what `json` and `jsonl` output holds, when the formatter is installed.
-- `globals`: every global option, the plugins' included.
+- `globals`: the visible global options, including those supplied by plugins.
 - `configuration`: the configuration file's JSON Schema, or `null`.
-- `command`: the Command's name, path, description, details, examples, deprecation, result (kind, views, default view, piped view, media types), declared failures, arguments, option groups, options, and children. Each input lists its spellings, environment variables, default, and the JSON Schema one token must satisfy.
+- `command`: the Command's name, path, description, details, examples, deprecation, result (kind, views, default view, piped view, media types), declared failures, arguments, option groups, options, and visible children. The manifest omits hidden options. Each input lists its spellings, environment variables, default, and the JSON Schema one token must satisfy.
 
 jsonkit's root declares the failures its document Commands raise, so its exit codes read:
 

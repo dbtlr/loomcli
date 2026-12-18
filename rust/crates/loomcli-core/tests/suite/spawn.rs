@@ -615,7 +615,7 @@ async fn abandoning_settles_every_waiter_without_ending_the_child() {
     }
 }
 
-// ADR-0227: a child under `process_group` leads a session and process group of its own and every
+// A child under `process_group` leads a session and process group of its own and every
 // signal reaches the group, `exited` names the signal that ended the child, and a piped stdin
 // takes writes while the child runs. A case that starts a grandchild ends it itself.
 

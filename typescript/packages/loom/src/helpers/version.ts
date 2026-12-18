@@ -107,7 +107,7 @@ export function compareSemVer(left: SemVer, right: SemVer) {
 }
 
 /**
- * The next version under ADR-0145. `0.0.0` cuts `0.1.0`. From `1.0.0`, breaking advances the major,
+ * The next version. `0.0.0` cuts `0.1.0`. From `1.0.0`, breaking advances the major,
  * feature the minor, and fix the patch. Below `1.0.0`, breaking and feature advance the minor and
  * fix the patch.
  */

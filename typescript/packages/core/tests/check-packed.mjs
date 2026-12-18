@@ -270,7 +270,7 @@ const rustSkillSource = join(root, '../rust/skills/loom-rust');
 const rustReferences = await readdir(join(rustSkillSource, 'references'));
 const rustSkillFiles = ['SKILL.md', ...rustReferences.map((name) => `references/${name}`)];
 
-/** The Rust release the source reviewed, which its links name under ADR-0232. */
+/** The Rust release the source reviewed, which its links name. */
 const rustSkillFrontmatter =
   /^---\n(?<yaml>[\s\S]*?)\n---\n/u.exec(await readFile(join(rustSkillSource, 'SKILL.md'), 'utf8'))
     ?.groups?.yaml ?? '';
@@ -353,15 +353,15 @@ async function filesUnder(folder, prefix = '') {
 }
 
 /**
- * ADR-0228's test 11: the skill files the packed `loom init` writes, run over by the last released
- * `@loomcli/loom`, the registry's `latest`, are left byte for byte. A `loom` released before the
- * record reads the versioned header as no managed header, so it treats each file as the author's;
- * it may add its own earlier `loom` folder beside them, which a later run of this `loom` removes.
- * The rule protects only a newer writer: between releases a development build carries the last
- * release's version, so the released `loom` is not older and may re-render a skill file whose
- * content changed since the release, and a released `loom` newer than this build rewrites it as
- * its own. The test compares only when this `loom` is newer and otherwise reports that it
- * compared nothing. Returns the released version and whether it compared.
+ * Skill root test 11 checks that an older release leaves files written by the packed
+ * `loom init` byte for byte intact. Releases that predate the versioned skill header
+ * treat those files as the author's. They may add the earlier `loom` folder beside
+ * them, which a later run of this `loom` removes.
+ *
+ * Compare only when the packed version is newer than the registry's `latest`.
+ * Between releases a development build can share the released version, in which
+ * case the released tool can legitimately refresh a managed file. Return the
+ * released version and whether the comparison ran.
  */
 async function checkReleasedLoom(temporary) {
   const directory = join(temporary, 'released', 'notes');

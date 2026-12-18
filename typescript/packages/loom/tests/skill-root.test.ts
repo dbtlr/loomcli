@@ -1,9 +1,8 @@
 /*
- * Acceptance plan for the skill root of `loom init` (docs/toolchain/init.md#the-skill-root,
- * ADR-0228). Each case runs `loom init` in-process on a mock process, in a sandbox whose root is the
+ * Acceptance plan for the skill root of `loom init` (docs/toolchain/init.md#the-skill-root).
+ * Each case runs `loom init` in-process on a mock process, in a sandbox whose root is the
  * ceiling, with a mock home directory outside it; the terminal cases use a mock terminal, and the
- * version cases write fixture files whose header names another version. The numbers are the
- * record's acceptance tests. Test 11, an older released `loom` run over these files, runs in
+ * version cases write fixture files whose header names another version. Test 11, an older released `loom` run over these files, runs in
  * `packages/core/tests/check-packed.mjs`, and test 17 is evidence in the pull request.
  *
  * 1. A confirmed root writes both skills and their links there and the key in a new

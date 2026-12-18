@@ -44,7 +44,7 @@ interface FormulaRequest {
   readonly checksums: { readonly path: string; readonly text: string };
   readonly output: string;
   readonly package: FormulaPackage;
-  /** The text before `v<version>` in the release's tag, from `loom.config.json`, under ADR-0223. */
+  /** The text before `v<version>` in the release's tag, from `loom.config.json`. */
   readonly tagPrefix?: string | undefined;
 }
 
@@ -215,7 +215,7 @@ export function npmFormulaPackage(
 }
 
 /**
- * A Rust package's formula facts, from its `Cargo.toml`, under ADR-0223: the name is the option,
+ * A Rust package's formula facts, from its `Cargo.toml`: the name is the option,
  * else the package's one binary target, and the version, the repository, and the metadata are
  * `[package]` fields, each read through the workspace root when the package inherits it.
  */

@@ -1,4 +1,4 @@
-//! The port of `self-update-attestation.test.ts`: self-update's attestation (ADR-0212) against
+//! The port of `self-update-attestation.test.ts`: self-update's attestation against
 //! recorded GitHub, bundle-host, and Sigstore TUF fixtures, with the run host's clock at the TUF
 //! recording's time, so no run reaches the network.
 

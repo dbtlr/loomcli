@@ -252,7 +252,7 @@ class ApplicationBuilder<
   /**
    * The graph the first successful graph build of each build produced, development or distributed,
    * which a later `run()`, `invoke()`, or `inspect()` in that build reuses, so no build hook runs
-   * again (ADR-0191). The declarations it was built from never change on this value, because every
+   * again. The declarations it was built from never change on this value, because every
    * authoring call returns a new Application, and a kept graph holds nothing of one run.
    */
   readonly #kept: { development?: KeptGraph; distributed?: KeptGraph } = {};

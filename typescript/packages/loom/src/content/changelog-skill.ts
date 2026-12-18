@@ -2,7 +2,7 @@
  * The changelog skill `loom init` manages at `.agents/skills/loom-changelog/SKILL.md` under the
  * skill root, without its header. It names no package's paths and no package's language, so the
  * TypeScript and the Rust adapter render the same bytes and one copy serves every package that
- * shares the skill root, under ADR-0228: it tells the agent to read the package's own paths from
+ * shares the skill root: it tells the agent to read the package's own paths from
  * its `loom.config.json`. Two blank lines follow the frontmatter: init puts the header between
  * them, so one blank line separates the header from the frontmatter and one from the title, as a
  * Markdown formatter writes them.

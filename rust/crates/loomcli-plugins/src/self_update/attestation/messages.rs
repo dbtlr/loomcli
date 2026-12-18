@@ -1,4 +1,4 @@
-//! The attestation's sentences, under ADR-0212: the Command's refusal before any request and every
+//! The attestation's sentences: the Command's refusal before any request and every
 //! fault of verifying an attestation of the release asset.
 
 use super::wording::{answered, attested_release};

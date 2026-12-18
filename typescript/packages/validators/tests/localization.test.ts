@@ -1,5 +1,5 @@
 /*
- * Acceptance plan for the validators package's localization (ADR-0200), through public APIs, a
+ * Acceptance plan for the validators package's localization, through public APIs, a
  * fixture Application, and `mockProcess`:
  *
  * - A run under `LANG=de` with a phrasebook for `@loomcli/validators` renders the rejected value's

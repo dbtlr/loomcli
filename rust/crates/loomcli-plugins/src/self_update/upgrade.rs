@@ -67,7 +67,7 @@ impl UpgradeCommand {
     }
 }
 
-/// Homebrew's allow-list from ADR-0211. The command presents the formula as an unquoted word.
+/// Homebrew's formula name allow-list. The command presents the formula as an unquoted word.
 fn is_formula_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     let alphanumeric = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();

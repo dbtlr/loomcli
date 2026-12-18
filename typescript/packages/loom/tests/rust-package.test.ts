@@ -1,6 +1,6 @@
 /*
  * Acceptance plan for a Rust package (docs/toolchain/build.md#one-package-directory,
- * docs/toolchain/changelog.md, docs/toolchain/install.md, ADR-0223). Each case runs in-process on
+ * docs/toolchain/changelog.md, docs/toolchain/install.md). Each case runs in-process on
  * a mock process:
  *
  * - The package directory is the nearest directory holding a `package.json` or a `Cargo.toml`, and

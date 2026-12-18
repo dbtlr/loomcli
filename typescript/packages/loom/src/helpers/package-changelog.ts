@@ -125,7 +125,7 @@ interface CargoFile {
 }
 
 /**
- * A Rust package's version files, under ADR-0230. The cut reads the package's `Cargo.toml`, its
+ * A Rust package's version files. The cut reads the package's `Cargo.toml`, its
  * workspace root's, and each listed `Cargo.toml`. It sets the version at each site that holds one,
  * the package's own or its root's and each listed file's, and the requirement of each path
  * dependency on a package it versions in any of them. Every edit to one file is made in one

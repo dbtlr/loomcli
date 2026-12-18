@@ -1,5 +1,5 @@
 /*
- * The operator sentences of `loom build` and the helpers that serve it, under ADR-0164. `loom init`
+ * The operator sentences of `loom build` and the helpers that serve it. `loom init`
  * loads this module too. A launch never does. Every value is escaped, except `output`.
  * `tests/message-voice.test.ts` holds this module to the failure message voice.
  */
@@ -125,7 +125,7 @@ function series(items: readonly string[]): string {
 }
 
 /*
- * The launcher's sentences, which the build renders into it under ADR-0213. Each starts with the
+ * The launcher's sentences, which the build renders into it. Each starts with the
  * application's name, and `{platform}`, `{path}`, and `{cause}` are what only the launcher's run
  * knows: it fills them with the host's platform, the binary's path, each escaped, and the cause.
  */
@@ -142,7 +142,7 @@ function launcherCannotStart(name: string, pkg: string, version: string): string
   return `${escaped(name)}: Cannot start {path} from ${escaped(pkg)}-{platform}{cause}. Install ${escaped(pkg)}-{platform}@${escaped(version)} again so its binary is an executable file on disk.`;
 }
 
-// A Rust package, under ADR-0223.
+// A Rust package.
 
 function typeScriptOption(spelling: string): string {
   return `${escaped(spelling)} applies to a TypeScript package, and this package is a Rust package, so build it without ${escaped(spelling)}.`;

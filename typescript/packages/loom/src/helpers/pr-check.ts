@@ -66,7 +66,7 @@ export async function checkPullRequest(
     if (fragments.length > 0) {
       throw new Error(fragmentsAfterCut);
     }
-    await checkRelease(checkout, base, head, version, { changed, placement });
+    await checkRelease(checkout, base, head, version, changed);
     return;
   }
   const libraries = await readLibraries(checkout, head);

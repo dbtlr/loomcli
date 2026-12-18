@@ -1,4 +1,4 @@
-//! The one module of the workspace where `unsafe` code is allowed, under the port's ADR-0008. It
+//! The one module of the workspace where `unsafe` code is allowed. It
 //! holds the system facilities the operator contract needs that no workspace dependency reaches
 //! through safe functions alone, two of them:
 //!
@@ -10,7 +10,7 @@
 //!   re-raise does: `signal-hook` keeps its handler registered and emulates a stop with `SIGSTOP`,
 //!   and giving a signal back its default disposition takes `sigaction`, which is `unsafe`.
 //!
-//! A third function enters this module only by amending ADR-0008, and each `unsafe` block states
+//! Review additions against the system call rules in rust/docs/principles.md. Each `unsafe` block states
 //! its soundness in full in the `SAFETY` comment above it.
 #![allow(unsafe_code)]
 

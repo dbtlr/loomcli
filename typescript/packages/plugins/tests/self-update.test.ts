@@ -52,7 +52,7 @@
  * - The hook. An `afterReplace` that throws exits 1 through the ordinary failure path after the
  *   update line, with the new binary and record in place, and the hook reads the run's host and
  *   signal.
- * - Tag prefixes (ADR-0229). In `acme/tools`, whose latest release is `notes/v1.5.1`, `notes` built
+ * - Tag prefixes. In `acme/tools`, whose latest release is `notes/v1.5.1`, `notes` built
  *   with the prefix `notes/` resolves it through `releases/latest` alone, and `sync`, built with
  *   `sync/`, reads the feed, passes over `notes%2F` links and a bare `v9.0.0`, and installs from
  *   `releases/download/sync/v1.5.1/`, every sentence and `-v` line naming `sync/v1.5.1`. A first page
@@ -1137,7 +1137,7 @@ test('versions compare by SemVer precedence, and a version reads its channel', (
 });
 
 /*
- * Tag prefixes, under ADR-0229. One repository, `acme/tools`, releases two applications: `notes`,
+ * Tag prefixes. One repository, `acme/tools`, releases two applications: `notes`,
  * tagged `notes/v<version>`, whose releases GitHub marks latest, and `sync`, tagged
  * `sync/v<version>`. The feed writes each tag's `/` as `%2F`, as GitHub's does.
  */

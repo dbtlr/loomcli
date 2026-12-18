@@ -1,5 +1,5 @@
 /*
- * The operator sentences of the external-commands plugin, under ADR-0164.
+ * The operator sentences of the external-commands plugin.
  * `tests/message-voice.test.ts` holds this module to the failure message voice.
  */
 import { escapeControlCharacters } from '@loomcli/core';

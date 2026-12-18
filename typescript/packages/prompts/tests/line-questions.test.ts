@@ -1,6 +1,6 @@
 /*
- * Acceptance plan for questions asked line by line (docs/libs/prompts.md#asking-line-by-line,
- * ADR-0169). Each case runs an Application on a mock process in the test's own process, under Node
+ * Acceptance plan for questions asked line by line (docs/libs/prompts.md#asking-line-by-line).
+ * Each case runs an Application on a mock process in the test's own process, under Node
  * and Bun, with `ACCESSIBLE` set unless the case names another switch. Every kind reads its keys in
  * raw mode through the run's one key reader, so the mock's keyboard hands over an entry at each
  * switch to raw mode, as it does for a question that redraws, and `mock.stderr.text` holds the

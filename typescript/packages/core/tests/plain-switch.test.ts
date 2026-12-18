@@ -1,5 +1,5 @@
 /*
- * Acceptance plan for the plain switch (docs/core/output.md#the-plain-switch, ADR-0169).
+ * Acceptance plan for the plain switch (docs/core/output.md#the-plain-switch).
  *
  * Each case runs an Application through public APIs on a mock process in the test's own process,
  * under Node and Bun:

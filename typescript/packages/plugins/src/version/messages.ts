@@ -1,5 +1,5 @@
 /*
- * The labels of the extended version block, under ADR-0164. Each is a constant, which a phrasebook
+ * The labels of the extended version block. Each is a constant, which a phrasebook
  * may replace. `tests/message-voice.test.ts` holds this module to the failure message voice.
  */
 

@@ -1,6 +1,6 @@
 /*
  * The service plugin's log line for a manager call, the template of `messages.ts` with the field
- * it reads, under ADR-0200's wording modules. `tests/message-voice.test.ts` reads this module as a
+ * it reads. `tests/message-voice.test.ts` reads this module as a
  * message module.
  */
 import type { Phrase } from '@loomcli/core';

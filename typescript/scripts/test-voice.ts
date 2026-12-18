@@ -1,8 +1,8 @@
 /*
- * The reader every package's voice test shares, under ADR-0164. It reads a package's message
+ * The reader every package's voice test shares. It reads a package's message
  * modules, the files named `messages.ts` under its `src`, and its wording modules, the files named
  * `wording.ts`, with a small scanner of its own, and scans the package's other source files for the
- * gathering and outside-text checks. For a package that joins localization under ADR-0200, the
+ * gathering and outside-text checks. For a package that joins localization, the
  * reader also checks the shape and registry entries of message modules and uses Rolldown's syntax
  * parser to find value imports outside phrase makers. It builds no type-checked program.
  */

@@ -1,11 +1,10 @@
 // @module-tag docs
 /*
- * The prompts package's voice test, under ADR-0164. Every sentence a question or a progress line
+ * The prompts package's voice test. Every sentence a question or a progress line
  * says to an operator lives in `src/messages.ts`: a failure's sentence, the line a question shows
  * under an answer it rejects, and the sentence a progress line opens its kept lines with. This test
- * checks the message module's registry key and export shape under ADR-0200. It also checks wording,
- * escaping, and the routes a sentence takes to the operator, including an issue line, under
- * ADR-0164.
+ * checks the message module's registry key and export shape. It also checks wording,
+ * escaping, and the routes a sentence takes to the operator, including an issue line.
  */
 import { expect, test } from 'vite-plus/test';
 

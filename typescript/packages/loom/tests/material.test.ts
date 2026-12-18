@@ -1,5 +1,5 @@
 /*
- * Acceptance plan for the paths that enter the `@loomcli/loom` build (ADR-0232). In a checkout
+ * Acceptance plan for the paths that enter the `@loomcli/loom` build. In a checkout
  * whose workspace sits below the top of the work tree, a path outside it is build-affecting only
  * under `.github/`, under `rust/skills/`, or as a top-level file that is not Markdown.
  */

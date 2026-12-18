@@ -1,5 +1,5 @@
 /*
- * The `loom` bin's operator sentences that every launch loads, under ADR-0164. Each command keeps its
+ * The `loom` bin's operator sentences that every launch loads. Each command keeps its
  * other sentences in its own module. `tests/message-voice.test.ts` holds this module to the voice.
  */
 import { escapeControlCharacters } from '@loomcli/core';
@@ -420,7 +420,7 @@ export function skillSourceVersionUnusable(path: string, reason: string): string
   return `${escaped(path)} ${escaped(reason)}, so loom init cannot name the release its links point to. Set metadata.version in that file to a quoted version, such as "0.21.0".`;
 }
 
-// The Rust adapter's read of an application through its reader crate, under ADR-0223.
+// The Rust adapter's read of an application through its reader crate.
 // `command` is the command that reads, loom docs or loom skills export.
 
 export const rustSkillsUnavailable =

@@ -160,7 +160,7 @@ async function prepare(
 }
 
 /**
- * This repository's synchronized cut under ADR-0012, which also writes every participating
+ * This repository's synchronized cut, which also writes every participating
  * library's version and the lockfile and reports material changes. `--dry-run` writes nothing.
  */
 export const cutRelease: ActionHandler<typeof releaseCut> = async ({

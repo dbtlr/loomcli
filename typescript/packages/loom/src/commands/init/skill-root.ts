@@ -24,7 +24,7 @@ import {
 } from './messages.js';
 
 /*
- * The skill root of one `loom init` run, under ADR-0228: the directory under which init writes the
+ * The skill root of one `loom init` run: the directory under which init writes the
  * skills it manages. `paths.skillRoot` names it. Without the key, init finds the nearest repository
  * root, or else workspace root, at or above the package directory, asks at a terminal, and writes
  * the answer as the key; off a terminal the skill root is the package directory, and init names the
@@ -85,7 +85,7 @@ function realOrResolved(path: string): string {
 /**
  * The directories the found-root walk looks in, nearest first: the package directory and each
  * directory above it, never the home directory or one above it, and never above the host's
- * ceiling, which bounds the walk as it bounds the configuration lookup under ADR-0153. Each
+ * ceiling, which bounds the walk as it bounds the configuration lookup. Each
  * directory is compared with the home directory and the ceiling by its real path.
  */
 function walkDirectories(start: string, host: PlanContext['host']): string[] {

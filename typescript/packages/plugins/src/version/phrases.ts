@@ -1,5 +1,5 @@
 /*
- * The phrases of the version plugin's labels, under ADR-0200: each names its export in
+ * The phrases of the version plugin's labels: each names its export in
  * `messages.ts`, so core renders it in the run's language.
  */
 import { phrases } from '@loomcli/core';

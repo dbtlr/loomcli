@@ -1,5 +1,5 @@
 /*
- * The phrases of core's plugin sentences, under ADR-0200: each names its export in `messages.ts`, so
+ * The phrases of core's plugin sentences: each names its export in `messages.ts`, so
  * core renders it in the run's language.
  */
 import { phrases } from '../localization/phrase.js';

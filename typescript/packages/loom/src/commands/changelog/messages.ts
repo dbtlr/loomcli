@@ -1,5 +1,5 @@
 /*
- * The operator sentences of `loom changelog` and the helpers that serve it, under ADR-0164. `loom pr
+ * The operator sentences of `loom changelog` and the helpers that serve it. `loom pr
  * check` and `loom release cut` load it too. A launch never does. `tests/message-voice.test.ts`
  * holds this module to the failure message voice.
  */

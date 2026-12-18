@@ -1,5 +1,5 @@
 /*
- * Acceptance plan for task groups (docs/libs/prompts.md#task-groups, ADR-0173). Each tree runs in
+ * Acceptance plan for task groups (docs/libs/prompts.md#task-groups). Each tree runs in
  * an application on a mock terminal 60 columns wide, or as wide as the test says, its clock and its
  * root's frame timer faked inside the action, so a frame draws only when the test moves the clock,
  * calls `update`, or ends a line. An override of the progress view notes each frame's data and the

@@ -1,7 +1,7 @@
 /*
  * Acceptance plan for the configuration file (docs/toolchain/build.md#the-configuration-file), as
- * `loom init` and `loom changelog check` read it. Each case runs in-process on a mock process,
- * under ADR-0103; `build.test.ts` and `changelog.test.ts` prove what `loom build` and `loom
+ * `loom init` and `loom changelog check` read it. Each case runs in-process on a mock process.
+ * `build.test.ts` and `changelog.test.ts` prove what `loom build` and `loom
  * changelog write` do with the paths, and this file proves that every command fails on a wrong
  * file.
  *
@@ -11,15 +11,15 @@
  *   import the application module by its relative path.
  * - `paths.out` names the entry's bundle in the scaffold's `bin`.
  * - `paths.changes` and `paths.changelog` move the fragment guide, and its text names the
- *   configured folder and changelog; the changelog skill names no package's paths (ADR-0228).
+ *   configured folder and changelog; the changelog skill names no package's paths.
  *   `changelog check` reads the configured folder.
  * - `paths.installer` renders `install.sh` at a monorepo's root and checks its drift there.
  * - A new application uses conventions whatever the configuration holds, a file `--config` names
  *   included. A broken file above it fails the scaffold, and `--no-config` scaffolds past it.
- * - The bin reads the file under `strict: true` (ADR-0158): a file that does not parse, and a value
+ * - The bin reads the file under `strict: true`: a file that does not parse, and a value
  *   the schema rejects, fail the command with code 2 instead of running on conventions, and a
  *   takeover such as `--help` reads no file. An unknown key stays ignored.
- * - The bin passes no TOML or YAML reader (ADR-0196): `--config` naming a `.toml`, `.yaml`, or
+ * - The bin passes no TOML or YAML reader: `--config` naming a `.toml`, `.yaml`, or
  *   `.yml` file fails with code 2, naming its format, and a file of any other name reads as JSON.
  */
 import { mkdirSync, readFileSync, statSync } from 'node:fs';

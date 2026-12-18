@@ -1,6 +1,5 @@
 /*
- * Acceptance plan for the npm launcher packages (ADR-0213's proof,
- * docs/toolchain/build.md#the-npm-launcher-packages).
+ * Acceptance plan for the npm launcher packages (docs/toolchain/build.md#the-npm-launcher-packages).
  *
  * One `loom build --target npm` runs in-process before the cases, in a fixture package named
  * `@acme/probe` whose file lists five platforms. The host's platform compiles a real release binary

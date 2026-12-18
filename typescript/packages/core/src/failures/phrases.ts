@@ -1,5 +1,5 @@
 /*
- * The phrases of core's failure sentences, under ADR-0200: each names its export in
+ * The phrases of core's failure sentences: each names its export in
  * `messages.ts` and carries its values, so core renders it in the run's language.
  */
 import { phrases } from '../localization/phrase.js';

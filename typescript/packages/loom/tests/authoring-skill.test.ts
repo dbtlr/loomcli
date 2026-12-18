@@ -1,6 +1,5 @@
 /*
- * Acceptance plan for the authoring skills' sources and the way init renders their links
- * (ADR-0149, ADR-0232).
+ * Acceptance plan for the authoring skills' sources and the way init renders their links.
  *
  * - Links. The Rust skill renders a link out of its folder as `blob/rust/v<metadata.version>/<path>`
  *   with its `#fragment`, where the version is the one in its own `SKILL.md` and never the running

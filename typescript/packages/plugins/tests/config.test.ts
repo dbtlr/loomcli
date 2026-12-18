@@ -74,7 +74,7 @@ import { settingsFault } from './fixtures/config-settings.ts';
 /**
  * The fixture for the two cases that keep a process: one proves the run never reads the process's
  * own working directory, and one proves the YAML reader leaves the real process's debug variables
- * alone. Every other case runs in this process on a mock process (ADR-0107).
+ * alone. Every other case runs in this process on a mock process.
  */
 const processFixture = new URL('fixtures/config-process.mjs', import.meta.url);
 

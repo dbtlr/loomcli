@@ -1,6 +1,6 @@
 /*
  * The external-commands plugin's log lines, each a template of `messages.ts` with the fields it
- * reads, under ADR-0200's wording modules. `tests/message-voice.test.ts` reads this module as a
+ * reads. `tests/message-voice.test.ts` reads this module as a
  * message module.
  */
 import { escapeControlCharacters } from '@loomcli/core';

@@ -1,5 +1,5 @@
 /*
- * Acceptance plan for option value arity (docs/core/options.md#option-value-arity, ADR-0161).
+ * Acceptance plan for option value arity (docs/core/options.md#option-value-arity).
  *
  * Every case runs an Application in process on a mock process.
  *

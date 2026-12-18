@@ -1,5 +1,5 @@
 /*
- * The self-update plugin's wording, under ADR-0200's wording modules: the command lines and manager
+ * The self-update plugin's wording: the command lines and manager
  * names that sentences of `messages.ts` repeat, which a translation does not rebuild.
  * `tests/message-voice.test.ts` reads this module as a message module.
  */

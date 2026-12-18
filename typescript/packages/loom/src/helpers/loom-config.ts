@@ -37,13 +37,13 @@ import {
 const pathValue = optional(pipe(string(), minLength(1)));
 
 /**
- * The application's release name, under ADR-0214: a portable name, because it becomes a file name,
+ * The application's release name: a portable name, because it becomes a file name,
  * a URL segment, a Ruby string, and a shell word. Any other value is an issue at `name`.
  */
 const releaseName = optional(pipe(string(), check(isPortableName, notPortableName)));
 
 /**
- * Whether a value is a tag prefix, under ADR-0223: one or more portable names, each followed by
+ * Whether a value is a tag prefix: one or more portable names, each followed by
  * `/`, such as `typescript/`, because it becomes part of a release URL and a shell word.
  */
 function isTagPrefix(value: string): boolean {
@@ -74,7 +74,7 @@ const postInstallWords = pipe(
 );
 
 /**
- * What the installer script does after it installs and records the binary, under ADR-0131:
+ * What the installer script does after it installs and records the binary:
  * `command` is the words it runs the installed binary with, and `message` the text it prints last.
  */
 const postInstall = object({
@@ -84,7 +84,7 @@ const postInstall = object({
 
 /**
  * The six release asset platforms, which name the platform packages `loom build --target npm`
- * writes, in the order the launcher package lists them, under ADR-0213.
+ * writes, in the order the launcher package lists them.
  */
 const npmPlatforms = [
   'darwin-arm64',
@@ -106,7 +106,7 @@ const platformList = pipe(
 const npmFields = object({ launcher: optional(boolean()), platforms: optional(platformList) });
 
 /**
- * The npm launcher packages' opt-in, under ADR-0213: `launcher` turns the mode on, and `platforms`
+ * The npm launcher packages' opt-in: `launcher` turns the mode on, and `platforms`
  * names the platform packages, each of the six once. A list without `launcher: true` is an issue at
  * `platforms`, so the run fails rather than ignore a list that turns nothing on.
  */
@@ -121,7 +121,7 @@ const npmSettings = pipe(
   ),
 );
 
-/** The languages a language adapter serves, under ADR-0223. */
+/** The languages a language adapter serves. */
 const packageLanguages = ['rust', 'typescript'] as const;
 
 /**
@@ -130,7 +130,7 @@ const packageLanguages = ['rust', 'typescript'] as const;
  * when its manifests cannot. `name` is the release name that `loom build`,
  * `loom release formula`, and `loom init` read, and `tagPrefix` the text before `v<version>` in a
  * release's tag, which `loom build --release`, `loom release formula`, and `loom init` read. `paths.skillRoot` names the
- * skill root, which only `loom init` reads, under ADR-0228. The file names no skills folder, which
+ * skill root, which only `loom init` reads. The file names no skills folder, which
  * the skills plugin's `folder` setting names. `sharedVersion` passes through as written, and
  * `loom changelog write` checks it as one value and fails on a malformed one.
  */
@@ -175,7 +175,7 @@ export type LoomConfig = InferOutput<typeof loomConfigSchema>;
  * reads `loom.config.json` from the working directory up to the package directory, the nearest one
  * holding a `package.json` or a `Cargo.toml`, and never above it, so a package in a monorepo never
  * reads the root's file as its own. It reads under
- * `strict: true`, under ADR-0158: a file that cannot be used, and a value the schema rejects, fail
+ * `strict: true`: a file that cannot be used, and a value the schema rejects, fail
  * the command with code 2, so neither leaves a CI run on conventions. An unknown key, such as a
  * misspelled one, is still ignored.
  */

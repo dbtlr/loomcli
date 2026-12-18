@@ -91,7 +91,7 @@ function packageJson(fields: readonly [string, unknown][]): string {
   return `${JSON.stringify(Object.fromEntries(fields), undefined, 2)}\n`;
 }
 
-/** The launcher package's `package.json`, under ADR-0213. */
+/** The launcher package's `package.json`. */
 function launcherManifest(plan: NpmPlan): string {
   const { manifest, name, pkg, version } = plan;
   return packageJson([
@@ -109,7 +109,7 @@ function launcherManifest(plan: NpmPlan): string {
 }
 
 /**
- * A platform package's `package.json`, under ADR-0213: its exact `os` and `cpu`, and on Linux its
+ * A platform package's `package.json`: its exact `os` and `cpu`, and on Linux its
  * `libc`, so a package manager installs only the one that matches the host.
  */
 function platformManifest(plan: NpmPlan, platform: NpmPlatform): string {
@@ -202,7 +202,7 @@ function writtenFolders(
 }
 
 /**
- * The first folder a build would write that it may not replace, under ADR-0213, so the build fails
+ * The first folder a build would write that it may not replace, so the build fails
  * before it compiles rather than replace a folder it did not write.
  */
 function unownedFolder(
@@ -249,8 +249,8 @@ function moveIntoPlace(plan: NpmPlan, staging: string) {
 }
 
 /**
- * Writes the launcher package and one platform package per binary into the plan's directory,
- * under ADR-0213. Every binary compiles in the temporary directory every build uses, each in a
+ * Writes the launcher package and one platform package per binary into the plan's directory.
+ * Every binary compiles in the temporary directory every build uses, each in a
  * working directory of its own, and every package is written there, so the set moves into place
  * only once all of it succeeded, and a failed or cancelled build leaves the earlier set as it was.
  */

@@ -1,6 +1,6 @@
 // @module-tag docs
 /*
- * The `loom` bin's voice test, under ADR-0164. Each command's sentences, with those of the helpers
+ * The `loom` bin's voice test. Each command's sentences, with those of the helpers
  * that serve it, live in `src/commands/<command>/messages.ts`, and the sentences every launch loads,
  * the declarations' issues and those of the helpers a declaration imports, in
  * `src/helpers/messages.ts`. This test holds those modules to the banned words of the voice page
@@ -144,14 +144,14 @@ const exceptions: VoiceExceptions = {
     'helpers/release-check.ts': {
       'error.message': {
         reason:
-          "skillMissing repeats git's report, or the bin's own sentence about the authoring skill, such as the one for a git that cannot start, which ADR-0164 states.",
+          "skillMissing repeats git's report, or the bin's own sentence about the authoring skill, such as the one for a git that cannot start.",
         sites: 1,
       },
     },
     'helpers/report.ts': {
       'error.message': {
         reason:
-          "report() prints the message of a throw that is no system error, which is the bin's own sentence for every failure the bin raises. A system error is worded from its code, call, and path instead. A defect of the bin's own inputs prints a runtime's text, as ADR-0164 lists: a runtime error with an internal ERR_ code, a Bun metafile or the application reader's result file that is not JSON, or a GitHub upload address that is not a URL.",
+          "report() prints the message of a throw that is no system error, which is the bin's own sentence for every failure the bin raises. A system error is worded from its code, call, and path instead. A defect of the bin's own inputs prints a runtime's text: a runtime error with an internal ERR_ code, a Bun metafile or the application reader's result file that is not JSON, or a GitHub upload address that is not a URL.",
         sites: 1,
       },
     },

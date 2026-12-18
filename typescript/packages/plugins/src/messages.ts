@@ -1,5 +1,5 @@
 /*
- * The operator sentences several plugins share, under ADR-0164. `tests/message-voice.test.ts` holds
+ * The operator sentences several plugins share. `tests/message-voice.test.ts` holds
  * this module to the failure message voice.
  */
 import { escapeControlCharacters } from '@loomcli/core';

@@ -1,5 +1,5 @@
 /*
- * A progress line's log, under ADR-0172: the lines `log()` adds, split at their line breaks, the
+ * A progress line's log: the lines `log()` adds, split at their line breaks, the
  * newest of them kept within the line's settings, and one unfinished line for each call still
  * reading its text. It draws nothing; the line reads its rows at each frame and its kept lines at
  * an end.
