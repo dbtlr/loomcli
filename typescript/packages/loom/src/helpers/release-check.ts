@@ -19,7 +19,6 @@ import { tagExists } from '../commands/release/messages.js';
 import { authoringSkillSource } from '../content/authoring-skill.js';
 import { placedSection, releaseDate, releaseInsertion } from './changelog.js';
 import { requireSafeCharacters } from './fragments.js';
-import { checkDecisions } from './release-decisions.js';
 import { prepareLockfile } from './release-files.js';
 import { releaseTag } from './release-tag.js';
 import { prepareRelease, requireReleaseNotes } from './release.js';
@@ -32,7 +31,7 @@ import {
   readRegularFileBytes,
   workspaceAt,
 } from './repository.js';
-import type { Checkout, Placement } from './repository.js';
+import type { Checkout } from './repository.js';
 import { skillVersion } from './skill-version.js';
 
 /** The TypeScript authoring skill `loom init` ships, whose version a release carries. */
@@ -86,9 +85,8 @@ export async function checkRelease(
   base: string,
   head: string,
   version: string,
-  diff: { changed: string[]; placement: Placement },
+  changed: readonly string[],
 ) {
-  const { changed } = diff;
   const previous = await readLibraries(checkout, base);
   const libraries = await readLibraries(checkout, head);
   const atBase = await workspaceAt(checkout, base);
@@ -143,19 +141,11 @@ export async function checkRelease(
       throw new Error(onlyVersionField(library.path));
     }
   }
-  const decisions = await checkDecisions(
-    checkout,
-    base,
-    head,
-    { date: options.date, version },
-    diff,
-  );
   const allowed = new Set([
     'CHANGELOG.md',
     'pnpm-lock.yaml',
     ...libraries.map((library) => library.path),
     ...release.fragments.map((fragment) => `.changes/${fragment.name}`),
-    ...decisions,
   ]);
   for (const path of changed) {
     if (!allowed.has(path)) {

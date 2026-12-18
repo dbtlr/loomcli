@@ -78,22 +78,12 @@ const sectionNotCompiled =
 
 const oneCompiledSection = 'CHANGELOG.md must contain exactly one compiled release section.';
 
-function decisionRecordChanged(path: string, date: string, version: string): string {
-  return `${escaped(path)}: a release cut changes a decision record only to mark a proposed decision accepted, with status accepted, modified ${escaped(date)}, and a Status section that reads "Accepted in ${escaped(version)}.". Make any other change in an ordinary PR.`;
-}
-
-function decisionIndexChanged(index: string): string {
-  return `${escaped(index)}: a release cut changes the decision index only to mark each decision it accepts from proposed to accepted. Make any other change in an ordinary PR.`;
-}
-
 // Commands: pull requests.
 
 const prChecksPassed = 'PR checks passed.';
 
 export {
   changelogRewritten,
-  decisionIndexChanged,
-  decisionRecordChanged,
   expectedReleaseTitle,
   fileModeChanged,
   fragmentRequired,

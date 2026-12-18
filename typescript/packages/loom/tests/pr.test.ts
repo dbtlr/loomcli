@@ -32,7 +32,7 @@ test('a compiler-written release passes and unrelated code cannot enter the rele
 });
 
 // The lockfile check copies every tracked file at the base, and a reference document can pass 1 MiB.
-test('a release check reads a tracked file larger than a mebibyte at the base', async () => {
+test('a release cut can read a large reference file but cannot change it', async () => {
   const { root } = repository();
   put(root, 'docs/reference.md', 'A line of reference prose.\n'.repeat(80_000));
   put(root, '.changes/fix.md', '- Fix output.\n');
@@ -44,6 +44,12 @@ test('a release check reads a tracked file larger than a mebibyte at the base', 
     status: 0,
     stderr: '',
     stdout: 'PR checks passed.\n',
+  });
+  put(root, 'docs/reference.md', 'Revised reference.\n');
+  commit(root);
+  await expect(releaseCheck(root, base, '0.4.8')).resolves.toMatchObject({
+    status: 1,
+    stderr: expect.stringContaining('docs/reference.md: outside the release cut'),
   });
 });
 
@@ -101,8 +107,6 @@ test('release admission rejects a target below the breaking-fragment minimum', a
     stderr: expect.stringContaining('at least 0.13.0'),
   });
 });
-
-// A proposed decision record as the decisions directory holds it ahead of the release that ships it.
 
 test('a release check derives the material baseline at the base without a tag', async () => {
   const { root } = repository('0.4.7', { skill: '0.5.1', tag: false });
