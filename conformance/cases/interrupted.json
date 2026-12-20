@@ -1,0 +1,11 @@
+{
+  "description": "A row source yields one item and then fails.",
+  "cases": [
+    {"id":"interrupted-piped","app":"interrupted","argv":["read"]},
+    {"id":"interrupted-list","app":"interrupted","argv":["read","--format","list"]},
+    {"id":"interrupted-list-color","app":"interrupted","argv":["read","--format","list"],"env":{"FORCE_COLOR":"1"}},
+    {"id":"interrupted-table","app":"interrupted","argv":["read","--format","table"]},
+    {"id":"interrupted-json","app":"interrupted","argv":["read","--format","json"]},
+    {"id":"interrupted-jsonl","app":"interrupted","argv":["read","--format","jsonl"]}
+  ]
+}

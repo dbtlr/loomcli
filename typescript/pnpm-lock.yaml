@@ -248,6 +248,19 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  conformance/apps/interrupted:
+    dependencies:
+      '@loomcli/core':
+        specifier: workspace:*
+        version: link:../../../packages/core
+      '@loomcli/plugins':
+        specifier: workspace:*
+        version: link:../../../packages/plugins
+    devDependencies:
+      '@loomcli/loom':
+        specifier: workspace:*
+        version: link:../../../packages/loom
+
   conformance/apps/jsonkit:
     dependencies:
       '@loom/doctor':

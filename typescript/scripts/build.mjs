@@ -241,6 +241,18 @@ const workspaceTargets = [
     outDirs: ['packages/loom/dist', 'packages/loom/skills/loom-rust'],
   },
   {
+    deps: ['bundle-libraries'],
+    inputs: [
+      'conformance/apps/interrupted/package.json',
+      'conformance/apps/interrupted/tsconfig.json',
+      'conformance/apps/interrupted/src',
+    ],
+    name: 'interrupted-check',
+    outDirs: [],
+    sourceMaps: false,
+    tsconfig: 'conformance/apps/interrupted/tsconfig.json',
+  },
+  {
     deps: ['bundle-libraries', 'explain'],
     inputs: [
       'conformance/apps/textstat/package.json',
@@ -269,6 +281,13 @@ const workspaceTargets = [
 const workspaceTargetsByName = new Map(workspaceTargets.map((target) => [target.name, target]));
 
 const conformanceTargets = [
+  {
+    cwd: 'conformance/apps/interrupted',
+    deps: ['build-loom', 'core', 'plugins'],
+    inputs: ['conformance/apps/interrupted/package.json', 'conformance/apps/interrupted/src'],
+    name: 'conformance:interrupted',
+    outDirs: ['conformance/apps/interrupted/dist'],
+  },
   {
     cwd: 'conformance/apps/textstat',
     deps: ['build-loom', 'core', 'plugins', 'validators', 'explain'],

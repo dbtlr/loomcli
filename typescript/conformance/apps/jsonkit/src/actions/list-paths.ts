@@ -1,4 +1,3 @@
-import { escapeControlCharacters, FatalError, style } from '@loomcli/core';
 import type { ActionHandler } from '@loomcli/core';
 
 import type { paths } from '../commands/paths.js';
@@ -8,9 +7,6 @@ import { readJson } from '../read-json.js';
 
 /** The path of the whole document, which resolves to the document itself. */
 const ROOT = '.';
-
-/** The key a walk refuses, so one document proves what a source that throws leaves behind. */
-const REFUSED = 'boom';
 
 /** The members of one value under the segment that reaches each, in document order. */
 function members(value: unknown): [string, unknown][] {
@@ -27,19 +23,12 @@ function join(parent: string, segment: string): string {
 
 /**
  * One entry per reachable path, the parent before its members. Each row waits on a microtask, so
- * the walk is a real asynchronous source and the writer requests one row at a time. A path is built
- * from the document's keys, so the failure escapes it where it enters the marked message.
+ * the walk is a real asynchronous source and the writer requests one row at a time.
  */
 async function* from(path: string, value: unknown): AsyncGenerator<Entry> {
   await Promise.resolve();
   yield { kind: describeKind(value), path };
   for (const [segment, member] of members(value)) {
-    if (segment === REFUSED) {
-      const refused = join(path, segment);
-      throw new FatalError(
-        `Cannot walk ${style.escape(escapeControlCharacters(refused))}. Remove the "${REFUSED}" key from the document.`,
-      );
-    }
     yield* from(join(path, segment), member);
   }
 }

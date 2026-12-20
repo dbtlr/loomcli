@@ -729,6 +729,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "interrupted"
+version = "0.0.0"
+dependencies = [
+ "loomcli-core",
+ "loomcli-plugins",
+ "serde",
+]
+
+[[package]]
 name = "ipnet"
 version = "2.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
