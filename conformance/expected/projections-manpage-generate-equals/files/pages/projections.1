@@ -1,0 +1,86 @@
+.TH "PROJECTIONS" "1" "" "projections 0.0.0" ""
+.SH "NAME"
+projections \- Project one command graph onto every surface.
+.SH "SYNOPSIS"
+.nf
+\fBprojections\fR [options]
+\fBprojections\fR <command> [options]
+.fi
+.SH "DESCRIPTION"
+With no subcommand, projections lists every entry as a record.
+.SH "ENTRY COMMANDS"
+.SS "READ"
+.TP
+\fBshow\fR
+Print one entry.
+.TP
+\fBlist\fR
+List the entry names.
+.TP
+\fBtree\fR <command>
+Hold a branch.
+.TP
+\fBread\fR
+Print one entry.  (deprecated: Use show instead.)
+.SS "CHANGE"
+.TP
+\fBpick\fR
+Print the named entries as one object.
+.SH "COMMANDS"
+.TP
+\fBhelp\fR
+Show help for a command.
+.TP
+\fBping\fR
+Answer with a short report.
+.TP
+\fBcompletion\fR <command>
+Print or install a shell completion script.
+.TP
+\fBmcp\fR [command]
+Serve this application\(aqs tools to an MCP client, over stdin and stdout or, with \-\-http, over HTTP.
+.TP
+\fBmanpage\fR <command>
+Write or install the man pages.
+.SH "OPTIONS"
+.TP
+\fB\-s\fR, \fB\-\-source\fR <\fIpath\fR>
+The text to read. Omit it to read piped text.  (file or piped stdin, \- selects stdin; required)
+.TP
+\fB\-o\fR, \fB\-\-format\fR <\fIformat\fR>
+Select the output format, records by default. One of: records, json, jsonl.
+.TP
+\fB\-\-fields\fR <\fIfields\fR>
+Select top\-level fields of json and jsonl output, as a comma list.  (repeatable)
+.SH "GLOBAL OPTIONS"
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Show this help.
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Print the version.
+.TP
+\fB\-M\fR, \fB\-\-manifest\fR
+Print this command\(aqs manifest as JSON.
+.TP
+\fB\-a\fR, \fB\-\-about\fR
+Describe the selected command and exit.
+.TP
+\fB\-\-[no\-]color\fR
+Turn color on or off, overriding NO_COLOR.
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR...
+Show more detail. Repeat it for more.
+.TP
+\fB\-q\fR, \fB\-\-quiet\fR
+Hide info and success messages.
+.SH "EXAMPLES"
+.nf
+\fB$ projections \-s notes.txt\fR
+.fi
+.PP
+.nf
+\fB$ projections show alpha\fR
+.fi
+.SH "SEE ALSO"
+\fBprojections\-show\fR(1), \fBprojections\-list\fR(1), \fBprojections\-tree\fR(1), \fBprojections\-read\fR(1), \fBprojections\-pick\fR(1), \fBprojections\-help\fR(1), \fBprojections\-ping\fR(1), \fBprojections\-completion\fR(1), \fBprojections\-mcp\fR(1), \fBprojections\-manpage\fR(1)

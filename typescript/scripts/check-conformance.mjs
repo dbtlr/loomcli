@@ -26,7 +26,15 @@ const casesDir = join(conformanceDir, 'cases');
 const fixturesDir = join(conformanceDir, 'fixtures');
 const expectedDir = join(conformanceDir, 'expected');
 const scratch = join(repo, '.scratch');
-const APPS = new Set(['agents', 'interrupted', 'jsonkit', 'sources', 'textstat']);
+const APPS = new Set([
+  'agents',
+  'interrupted',
+  'jsonkit',
+  'projections',
+  'projections-flat',
+  'sources',
+  'textstat',
+]);
 const TIMEOUT_MS = 30_000;
 const SANDBOX_TOKEN = '{sandbox}';
 

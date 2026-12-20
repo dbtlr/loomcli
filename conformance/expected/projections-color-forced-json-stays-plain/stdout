@@ -1,0 +1,10 @@
+[
+  {
+    "name": "alpha",
+    "type": "letter"
+  },
+  {
+    "name": "one",
+    "type": "number"
+  }
+]

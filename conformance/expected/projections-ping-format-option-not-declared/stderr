@@ -1,0 +1,3 @@
+projections: Unknown option "-o". Supply a declared option; prefix a hyphenated path with "./".
+Run "projections ping --help" to see the usage.
+Run "projections ping --about" to describe this command.

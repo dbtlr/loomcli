@@ -1,0 +1,31 @@
+{
+  "description": "FORCE_COLOR, NO_COLOR, CLICOLOR_FORCE, TERM, --color and --no-color over help, results, failures and log lines.",
+  "cases": [
+    {"id":"projections-color-forced-help","app":"projections","argv":["-h"],"env":{"FORCE_COLOR":"1"}},
+    {"id":"projections-color-forced-level2","app":"projections","argv":["-h"],"env":{"FORCE_COLOR":"2"}},
+    {"id":"projections-color-forced-level3","app":"projections","argv":["-h"],"env":{"FORCE_COLOR":"3"}},
+    {"id":"projections-color-forced-root","app":"projections","argv":[],"env":{"FORCE_COLOR":"1"}},
+    {"id":"projections-color-forced-records-format","app":"projections","argv":["-o","records"],"env":{"FORCE_COLOR":"1"}},
+    {"id":"projections-color-forced-json-stays-plain","app":"projections","argv":["-o","json"],"env":{"FORCE_COLOR":"1"}},
+    {"id":"projections-color-forced-peek-table","app":"projections","argv":["peek","-o","table"],"env":{"FORCE_COLOR":"1"}},
+    {"id":"projections-color-forced-usage-failure","app":"projections","argv":["typo"],"env":{"FORCE_COLOR":"1"}},
+    {"id":"projections-color-forced-fatal-failure","app":"projections","argv":["show","zeta"],"env":{"FORCE_COLOR":"1"}},
+    {"id":"projections-color-forced-warning","app":"projections","argv":["pick","-F","zeta"],"env":{"FORCE_COLOR":"1"}},
+    {"id":"projections-color-forced-verbose-line","app":"projections","argv":["-v","show","alpha"],"env":{"FORCE_COLOR":"1"}},
+    {"id":"projections-color-forced-control-chars-escaped","app":"projections","argv":["show","ctl\u001b[31mx"],"env":{"FORCE_COLOR":"1"},"note":"The operator's escape byte reaches the failure escaped, not as a style."},
+    {"id":"projections-color-forced-about","app":"projections","argv":["--about"],"env":{"FORCE_COLOR":"1"}},
+    {"id":"projections-color-no-color-root","app":"projections","argv":[],"env":{"NO_COLOR":"1"}},
+    {"id":"projections-color-force-beats-no-color","app":"projections","argv":[],"env":{"NO_COLOR":"1","FORCE_COLOR":"1"}},
+    {"id":"projections-color-flag-overrides-no-color-env","app":"projections","argv":["--color"],"env":{"NO_COLOR":"1"}},
+    {"id":"projections-color-flag-on","app":"projections","argv":["--color"]},
+    {"id":"projections-color-flag-off-beats-force","app":"projections","argv":["--no-color"],"env":{"FORCE_COLOR":"1"}},
+    {"id":"projections-color-flag-on-usage-failure","app":"projections","argv":["--color","typo"]},
+    {"id":"projections-color-flag-with-value","app":"projections","argv":["--color=always"]},
+    {"id":"projections-color-force-color-zero","app":"projections","argv":[],"env":{"FORCE_COLOR":"0"}},
+    {"id":"projections-color-term-dumb-with-force","app":"projections","argv":[],"env":{"FORCE_COLOR":"1","TERM":"dumb"}},
+    {"id":"projections-color-clicolor-force","app":"projections","argv":[],"env":{"CLICOLOR_FORCE":"1"}},
+    {"id":"projections-color-flag-then-no-color-flag","app":"projections","argv":["--color","--no-color"]},
+    {"id":"projections-color-no-color-flag-then-color-flag","app":"projections","argv":["--no-color","--color"]},
+    {"id":"projections-color-help-with-color-flag","app":"projections","argv":["--help","--color"]}
+  ]
+}

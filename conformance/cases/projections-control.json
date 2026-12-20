@@ -1,0 +1,26 @@
+{
+  "description": "Control options (--version, a plugin's --about), their precedence and held faults, and a plugin's Command.",
+  "cases": [
+    {"id":"projections-version-long","app":"projections","argv":["--version"]},
+    {"id":"projections-version-short","app":"projections","argv":["-V"]},
+    {"id":"projections-version-on-command","app":"projections","argv":["show","--version"]},
+    {"id":"projections-version-on-nested","app":"projections","argv":["tree","branch","leaf","-V"]},
+    {"id":"projections-version-held-fault","app":"projections","argv":["show","--bogus","--version"]},
+    {"id":"projections-about-root","app":"projections","argv":["--about"]},
+    {"id":"projections-about-root-short","app":"projections","argv":["-a"]},
+    {"id":"projections-about-show","app":"projections","argv":["show","--about"],"note":"The middleware reads the note the Command's extension declares."},
+    {"id":"projections-about-list","app":"projections","argv":["list","-a"],"note":"A Command with no extension value prints its path and description."},
+    {"id":"projections-about-tree-branch-leaf","app":"projections","argv":["tree","branch","leaf","--about"]},
+    {"id":"projections-about-read-deprecated","app":"projections","argv":["read","--about"]},
+    {"id":"projections-about-ping","app":"projections","argv":["ping","--about"]},
+    {"id":"projections-about-held-fault","app":"projections","argv":["show","--bogus","--about"]},
+    {"id":"projections-about-show-with-argument","app":"projections","argv":["show","zeta","--about"],"note":"The middleware takes the invocation over, so the action never fails on the unknown name."},
+    {"id":"projections-ping","app":"projections","argv":["ping"]},
+    {"id":"projections-ping-format-option-not-declared","app":"projections","argv":["ping","-o","json"],"note":"A Command with no result takes no --format, and the plugin's hint follows the usage hint."},
+    {"id":"projections-ping-color-forced","app":"projections","argv":["ping"],"env":{"FORCE_COLOR":"1"}},
+    {"id":"projections-control-version-then-help","app":"projections","argv":["--version","--help"]},
+    {"id":"projections-control-help-then-version","app":"projections","argv":["--help","--version"]},
+    {"id":"projections-control-about-then-manifest","app":"projections","argv":["--about","--manifest"]},
+    {"id":"projections-control-about-then-help","app":"projections","argv":["--about","--help"]}
+  ]
+}

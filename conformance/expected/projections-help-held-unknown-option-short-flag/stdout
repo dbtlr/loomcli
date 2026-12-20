@@ -1,0 +1,24 @@
+projections show · Print one entry.
+
+USAGE
+  projections show <name> [options]
+
+ARGUMENTS
+  name  The entry to print.
+
+OPTIONS
+      --compact          Print the JSON on one line.
+      --indent <spaces>  Indent nested JSON by this many spaces, from 0 to 8.  (default: 2)
+
+GLOBAL OPTIONS
+  -h, --help        Show this help.
+  -V, --version     Print the version.
+  -M, --manifest    Print this command's manifest as JSON.
+  -a, --about       Describe the selected command and exit.
+      --[no-]color  Turn color on or off, overriding NO_COLOR.
+  -v, --verbose...  Show more detail. Repeat it for more.
+  -q, --quiet       Hide info and success messages.
+
+  Use at most one of --compact and --indent.
+
+Run projections show --help for details and examples.

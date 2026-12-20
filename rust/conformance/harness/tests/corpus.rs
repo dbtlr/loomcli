@@ -1,6 +1,6 @@
 //! Runs the whole corpus against the built conformance application binaries.
 //!
-//! Ignored by default because it needs `cargo build -p agents -p interrupted -p jsonkit -p sources -p textstat` first:
+//! Ignored by default because it needs `cargo build -p agents -p interrupted -p jsonkit -p projections -p projections-flat -p sources -p textstat` first:
 //! `cargo test -p conformance-harness -- --ignored`.
 
 #![allow(clippy::expect_used)]

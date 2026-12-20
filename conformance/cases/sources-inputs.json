@@ -9,6 +9,8 @@
     {"id":"sources-file-unicode","app":"sources","argv":["-f","json","unicode.txt"],"fixtures":["unicode.txt"]},
     {"id":"sources-file-invalid-utf8","app":"sources","argv":["latin1.txt"],"fixtures":["latin1.txt"],"note":"latin1.txt is not valid UTF-8; text() reads the invalid byte as U+FFFD. A case's stdin cannot carry such bytes, so it is a fixture."},
     {"id":"sources-file-across-read-chunk","app":"sources","argv":["-f","jsonl","big.txt"],"fixtures":["big.txt"],"note":"big.txt has a two-byte character spanning byte 65536, across the 64 KiB read boundary."},
+    {"id":"sources-bytes-invalid-utf8","app":"sources","argv":["--bytes","latin1.txt"],"fixtures":["latin1.txt"],"note":"Proves raw bytes reach the action unchanged: latin1.txt is 13 bytes, which text() would change by replacing the invalid byte with U+FFFD."},
+    {"id":"sources-bytes-across-read-chunk","app":"sources","argv":["--bytes","big.txt"],"fixtures":["big.txt"],"note":"Proves raw bytes reach the action unchanged across the 64 KiB read boundary: big.txt is 65549 bytes."},
     {"id":"sources-stdin-only","app":"sources","argv":[],"stdin":"hello world\n"},
     {"id":"sources-stdin-dash","app":"sources","argv":["-"],"stdin":"hello world\n"},
     {"id":"sources-stdin-dash-empty","app":"sources","argv":["-"],"stdin":""},

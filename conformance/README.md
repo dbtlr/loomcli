@@ -1,6 +1,6 @@
 # Shared conformance cases
 
-The TypeScript and Rust runners share invocations of agents, interrupted, jsonkit, sources and textstat and compare their output with files captured from the TypeScript build. See [what implementations share](../docs/core/architecture.md#what-implementations-share) for the scope of parity.
+The TypeScript and Rust runners share invocations of agents, interrupted, jsonkit, projections, projections-flat, sources and textstat and compare their output with files captured from the TypeScript build. See [what implementations share](../docs/core/architecture.md#what-implementations-share) for the scope of parity.
 
 ```text
 conformance/
@@ -18,7 +18,7 @@ conformance/
 | Field      | Type                 | Meaning |
 | ---------- | -------------------- | ------- |
 | `id`       | string               | Unique, matching `[a-z0-9][a-z0-9-]*`. Starts with the application name. Names the folder under `expected/`. |
-| `app`      | `"agents"`, `"interrupted"`, `"jsonkit"`, `"sources"` or `"textstat"` | The application to run. |
+| `app`      | `"agents"`, `"interrupted"`, `"jsonkit"`, `"projections"`, `"projections-flat"`, `"sources"` or `"textstat"` | The application to run. |
 | `argv`     | string array         | The arguments after the program name. |
 | `stdin`    | string, optional     | Text written to stdin in one piece, then stdin is closed. Absent means stdin is an empty pipe. |
 | `session`  | array, optional      | An interactive stdin script, see below. Never combined with `stdin`. |
@@ -60,7 +60,7 @@ Styled output keeps its escape bytes (`\u001b[...m`) in the files. [.gitattribut
 
 ## Check the TypeScript applications
 
-The applications the cases run are private conformance inputs, not lessons: `typescript/conformance/apps/` and `rust/conformance/apps/` hold the agents, interrupted and sources fixtures, jsonkit, textstat and the doctor and explain plugins. Run these commands from `typescript/` on Linux to build them and check their output.
+The applications the cases run are private conformance inputs, not lessons: `typescript/conformance/apps/` and `rust/conformance/apps/` hold the agents, interrupted, projections and sources fixtures, jsonkit, textstat and the doctor and explain plugins. Run these commands from `typescript/` on Linux to build them and check their output.
 
 ```sh
 pnpm run build
@@ -76,32 +76,32 @@ The script uses the workspace's built applications and never rebuilds them. Repe
 
 ## Cases
 
-The shared set has 642 cases.
+The shared set has 623 cases.
 
 | Group file               | Cases | Covers |
 | ------------------------ | ----: | ------ |
 | `agents-manifest`        |    16 | `--manifest` at the root, at a value, rows, deprecated, hidden, nested, group and plugin Command, through an alias, under forced color, `--format`, held faults, and an unknown command |
 | `agents-mcp`             |    71 | Scripted sessions on all three protocol revisions: the handshake, the tool listing, calls and their inputs, failures and `structuredContent`, protocol errors, request ids, a subscription, and the `mcp` Command's own usage failures |
 | `interrupted`            |     6 | A source yields one row and fails under piped output, list with and without forced color, table, JSON and JSON Lines |
-| `jsonkit-help`           |    77 | Root, every command (nested, hidden, deprecated, plugin), `-h` and `--help`, the `help` command, held faults, color |
-| `jsonkit-meta`           |    23 | `--version`, `--explain`, `doctor` |
+| `projections-help`       |    71 | Root, every command (nested, aliased, hidden, deprecated, plugin, first-party), `-h` and `--help`, the `help` command, Markdown details, held faults, color |
+| `projections-control`    |    21 | `--version`, a plugin's control option and its precedence, held faults, a plugin's Command through four pack views |
+| `projections-color`      |    26 | `FORCE_COLOR`, `NO_COLOR`, `CLICOLOR_FORCE`, `TERM`, `--color`, `--no-color` over help, results, failures and log lines |
+| `projections-completion` |    64 | The four scripts, the hidden `completion __complete -- words...` protocol |
+| `projections-manpage`    |     8 | `manpage generate` into `{sandbox}` with the produced files |
+| `projections-flat`       |    13 | A root with arguments and no `help` command: help, held faults, the word `help`, `--manifest` |
 | `jsonkit-usage`          |   100 | Every usage failure class, validation issues, option value forms, `--`, plain words such as `-5`, the layout set's range and exclusivity |
 | `jsonkit-actions`        |    98 | Each command's results over fixtures and stdin, `--compact` and `--indent`, exit 65 failures, the translator, `-v`, `-vv`, `-q` |
 | `jsonkit-formats`        |    38 | `json`, `jsonl`, `ndjson`, `records`, `list`, `table`, failures under a format, a piped view and a failed piped run |
-| `jsonkit-completion`     |    66 | The four scripts, the hidden `completion __complete -- words...` protocol |
-| `jsonkit-manpage`        |     8 | `manpage generate` into `{sandbox}` with the produced files |
-| `jsonkit-color`          |    26 | `FORCE_COLOR`, `NO_COLOR`, `--color`, `--no-color` |
-| `sources-inputs`         |    42 | A native content argument beside the `completion` group: stdin placement, file checks, `--` before a hyphenated file or a command name, text decoding, completion, the table view, formats, forced color |
+| `sources-inputs`         |    44 | A native content argument beside the `completion` group: stdin placement, file checks, `--` before a hyphenated file or a command name, text decoding, completion, the table view, formats, forced color |
 | `sources-options`        |    47 | Catalog validators, short groups, an option alias, repeated flags, `SOURCES_LIMIT` and `SOURCES_MARK`, configuration files and discovery, precedence of flag, environment, file and default |
-| `textstat-help`          |    24 | Help, version, explain, manifest, the completion pages |
 
 The agents application serves a fixed roster of three agents, so its cases prove what the manifest and the MCP plugin produce and nothing about a document. `show` declares a value result and `list` a rows result, and each names the formatter's `json` view for its tool, so a completed call carries [`structuredContent`](../docs/plugins/mcp.md): an object and an array on `2026-07-28`, and on an initialize-era revision the object alone, while the array answers text alone.
 
 The [interrupted sequence](../docs/core/results.md#a-sequence-that-stops-early) cases check both streams and exit status 1. List and JSON Lines keep the first row. Table and JSON buffer the sequence and write nothing to stdout. With no explicit format, a pipe gets the same row as JSON Lines but the failure stays in text. Only explicit JSON and JSON Lines replace the incomplete line and text failure with [one encoded failure](../docs/plugins/format.md) on stderr.
 
-sources declares the content argument `files` and three options whose values each row repeats: `--level` (`oneOf`), `--limit` (`integer({ min: 0 })`, the alias `--max`, `SOURCES_LIMIT` and the configuration key `limit`), which also caps the rows, and `--mark` (`SOURCES_MARK` and the key `mark`), which styles a row in the `highlight` token. Its table quotes each source's text as a JSON string, so a line break or an empty source shows. It installs help, suggestions, the formatter, configuration, the Loom theme and `completion`, and no `--color` flag.
+`projections` declares the smallest command graph that each routing, help and shell projection needs: the groups `tree branch leaf`, the alias `ls`, the hidden `peek`, the deprecated `read`, and a private plugin that adds the Command `ping`, the control option `--about`, a Command extension and a failure hint. `projections-flat` takes its sources at the root and installs no `help` command.
 
-textstat installs `completion` and no `help` command; `textstat-help-no-help-command` records that absence.
+sources declares the content argument `files`, the option `--bytes`, which puts each source's raw byte count in the text cell so a case can prove the bytes reach the action unchanged, and three options whose values each row repeats: `--level` (`oneOf`), `--limit` (`integer({ min: 0 })`, the alias `--max`, `SOURCES_LIMIT` and the configuration key `limit`), which also caps the rows, and `--mark` (`SOURCES_MARK` and the key `mark`), which styles a row in the `highlight` token. Its table quotes each source's text as a JSON string, so a line break or an empty source shows. It installs help, suggestions, the formatter, configuration, the Loom theme and `completion`, and no `--color` flag.
 
 ## Behavior outside the shared cases
 
@@ -111,17 +111,17 @@ Capture runs on pipes, so these cannot be exercised:
 - The default view of a Command that names a piped view, such as `jsonkit paths`: off a terminal the piped view renders, so a case reaches the default only by selecting it, as the `paths` cases do with `-o list`.
 - Signals, cancellation exit codes (129, 130, 131, 143), and the closed-reader exit 141.
 - Machine-specific output, excluded rather than normalized: `mcp config` and `mcp install` (they embed the absolute path of the program), `manpage install`, `manpage update`, and `completion install` (they write into the home folder and print its path), and the textstat hidden `--timing` line (it prints elapsed milliseconds). The `logging` and `configuration` plugins' on-disk state under the sandbox home is not captured.
-- Output that depends on the platform: `jsonkit doctor` prints `Platform: linux`, so its expected files are the Linux capture (see `platform` in `META.json`).
+- Output that depends on the platform: no case prints one, and the expected files are the Linux capture (see `platform` in `META.json`).
 - MCP behavior that needs overlapping requests: cancellation (`notifications/cancelled`), progress notifications from a long call, and the in-flight duplicate-id error. A scripted session answers one request before sending the next.
 - Terminal-only content input: stdin is always a pipe, and an inherited empty pipe counts as a source, so almost every sources case that names files ends with an empty `stdin` row. A run with files alone, and the "Expected at least 1 readable source" failure, need a terminal stdin and appear in no case.
 - Self-update, services, and background plugins, which none of the applications install.
 
 ## Running the harness
 
-Run these commands from `rust/` to build the binaries of the applications under `rust/conformance/apps/` and check their output. On a shared machine, first set `TMPDIR` and keep the job cap, as the scratch rule in [rust/AGENTS.md](../rust/AGENTS.md#conventions) says. When run right after `cargo test --workspace --all-features` in the same target directory, `--workspace --all-features --tests` matches its feature unification so only the six binaries compile and link (on its own, `--tests` also builds workspace test targets; for a standalone run, use `cargo build -p agents -p interrupted -p jsonkit -p sources -p textstat -j 4` and `cargo run -p conformance-harness -j 4`):
+Run these commands from `rust/` to build the binaries of the applications under `rust/conformance/apps/` and check their output. On a shared machine, first set `TMPDIR` and keep the job cap, as the scratch rule in [rust/AGENTS.md](../rust/AGENTS.md#conventions) says. When run right after `cargo test --workspace --all-features` in the same target directory, `--workspace --all-features --tests` matches its feature unification so only the eight binaries compile and link (on its own, `--tests` also builds workspace test targets; for a standalone run, use `cargo build -p agents -p interrupted -p jsonkit -p projections -p projections-flat -p sources -p textstat -j 4` and `cargo run -p conformance-harness -j 4`):
 
 ```sh
-cargo build --workspace --all-features --tests --bin agents --bin interrupted --bin jsonkit --bin sources --bin textstat --bin conformance-harness -j 4
+cargo build --workspace --all-features --tests --bin agents --bin interrupted --bin jsonkit --bin projections --bin projections-flat --bin sources --bin textstat --bin conformance-harness -j 4
 "${CARGO_TARGET_DIR:-target}/debug/conformance-harness"
 ```
 

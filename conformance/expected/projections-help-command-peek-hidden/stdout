@@ -1,0 +1,17 @@
+projections peek · List the entries as rows.
+
+USAGE
+  projections peek [options]
+
+OPTIONS
+  -o, --format <format>  Select the output format, list on a terminal and jsonl otherwise. One of: list, table, json, jsonl.
+      --fields <fields>  Select top-level fields of json and jsonl output, as a comma list.  (repeatable)
+
+GLOBAL OPTIONS
+  -h, --help        Show this help.
+  -V, --version     Print the version.
+  -M, --manifest    Print this command's manifest as JSON.
+  -a, --about       Describe the selected command and exit.
+      --[no-]color  Turn color on or off, overriding NO_COLOR.
+  -v, --verbose...  Show more detail. Repeat it for more.
+  -q, --quiet       Hide info and success messages.

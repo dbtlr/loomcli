@@ -1,0 +1,24 @@
+.TH "PROJECTIONS\-MCP" "1" "" "projections 0.0.0" ""
+.SH "NAME"
+projections\-mcp \- Serve this application\(aqs tools to an MCP client, over stdin and stdout or, with \-\-http, over HTTP.
+.SH "SYNOPSIS"
+.nf
+\fBprojections mcp\fR [options]
+\fBprojections mcp\fR <command> [options]
+.fi
+.SH "COMMANDS"
+.TP
+\fBinstall\fR
+Register this application\(aqs MCP server with your coding agents.
+.TP
+\fBuninstall\fR
+Remove this application\(aqs MCP server from your coding agents.
+.TP
+\fBconfig\fR
+Print a client configuration that starts this application\(aqs MCP server.
+.SH "OPTIONS"
+.TP
+\fB\-\-http\fR <\fIhttp\fR>
+Serve over HTTP at this address instead of stdin and stdout: a port, or host:port. A port alone listens on 127.0.0.1, and port 0 takes any free port.
+.SH "SEE ALSO"
+\fBprojections\fR(1), \fBprojections\-mcp\-install\fR(1), \fBprojections\-mcp\-uninstall\fR(1), \fBprojections\-mcp\-config\fR(1)

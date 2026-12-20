@@ -143,7 +143,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.conformance == 'true'
     name: node / conformance
-    # jsonkit doctor prints the platform, and the shared expectations are captured on Linux.
+    # The shared expectations are captured on Linux.
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -418,11 +418,11 @@ jobs:
       - name: Run the tests
         run: cargo test --workspace --all-features
 
-      # The shared expected files are a Linux capture, because jsonkit doctor prints the platform,
-      # so the harness runs on Linux alone. Including --tests matches the dev-dependency feature
-      # unification of `cargo test --workspace --all-features` above so only the binaries link.
+      # The shared expected files are a Linux capture, so the harness runs on Linux alone. Including
+      # --tests matches the dev-dependency feature unification of `cargo test --workspace
+      # --all-features` above so only the binaries link.
       - name: Build the conformance applications and harness
-        run: cargo build --workspace --all-features --tests --bin agents --bin interrupted --bin jsonkit --bin sources --bin textstat --bin conformance-harness
+        run: cargo build --workspace --all-features --tests --bin agents --bin interrupted --bin jsonkit --bin projections --bin projections-flat --bin sources --bin textstat --bin conformance-harness
 
       - name: Run the conformance harness
         run: "${CARGO_TARGET_DIR:-target}/debug/conformance-harness"

@@ -18,9 +18,17 @@ const sourceDirectories = [
   'packages/plugins/src',
   'packages/prompts/src',
   'packages/loom/src',
-  ...['agents', 'doctor', 'explain', 'interrupted', 'jsonkit', 'sources', 'textstat'].map(
-    (name) => `conformance/apps/${name}/src`,
-  ),
+  ...[
+    'agents',
+    'doctor',
+    'explain',
+    'interrupted',
+    'jsonkit',
+    'projections',
+    'projections-flat',
+    'sources',
+    'textstat',
+  ].map((name) => `conformance/apps/${name}/src`),
 ];
 
 /** The TypeScript files under a source directory, relative to the repository root. */

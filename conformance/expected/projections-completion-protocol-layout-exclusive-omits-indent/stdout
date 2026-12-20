@@ -1,0 +1,9 @@
+--help	Show this help.
+--version	Print the version.
+--manifest	Print this command's manifest as JSON.
+--about	Describe the selected command and exit.
+--color	Turn color on or off, overriding NO_COLOR.
+--no-color	Turn color on or off, overriding NO_COLOR.
+--verbose	Show more detail. Repeat it for more.
+--quiet	Hide info and success messages.
+:4

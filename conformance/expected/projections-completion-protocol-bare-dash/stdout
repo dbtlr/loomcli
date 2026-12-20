@@ -1,0 +1,20 @@
+--help	Show this help.
+-h	Show this help.
+--version	Print the version.
+-V	Print the version.
+--manifest	Print this command's manifest as JSON.
+-M	Print this command's manifest as JSON.
+--about	Describe the selected command and exit.
+-a	Describe the selected command and exit.
+--color	Turn color on or off, overriding NO_COLOR.
+--no-color	Turn color on or off, overriding NO_COLOR.
+--verbose	Show more detail. Repeat it for more.
+-v	Show more detail. Repeat it for more.
+--quiet	Hide info and success messages.
+-q	Hide info and success messages.
+--source	The text to read. Omit it to read piped text.
+-s	The text to read. Omit it to read piped text.
+--format	Select the output format, records by default.
+-o	Select the output format, records by default.
+--fields	Select top-level fields of json and jsonl output, as a comma list.
+:4

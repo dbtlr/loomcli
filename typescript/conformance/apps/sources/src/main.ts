@@ -54,6 +54,20 @@ function quotedCell(value: string, row: Readonly<Row>, context: ViewContext): st
   return cell(JSON.stringify(value), row, context);
 }
 
+/** Counts the raw bytes of a stream, which text() would hide by replacing invalid bytes. */
+async function byteCount(stream: AsyncIterable<Uint8Array | string>): Promise<number> {
+  let total = 0;
+  for await (const chunk of stream) {
+    total += Buffer.byteLength(chunk);
+  }
+  return total;
+}
+
+/** The raw byte count of a stream, as the decimal string the text cell shows. */
+async function countedText(stream: AsyncIterable<Uint8Array | string>): Promise<string> {
+  return String(await byteCount(stream));
+}
+
 await new Application('sources', {
   description: 'Echo each source and the options the run resolved.',
   plugins: [help(), suggestions(), format({ short: 'f' }), configPlugin, loomTheme(), completion()],
@@ -64,6 +78,10 @@ await new Application('sources', {
     stdin: true,
     type: 'content',
     variadic: true,
+  })
+  .option('bytes', {
+    description: 'Show each source byte count, read raw, in the text cell.',
+    type: 'boolean',
   })
   .option('level', {
     default: 'low',
@@ -113,7 +131,7 @@ await new Application('sources', {
         limit: options.limit,
         mark: options.mark,
         source: source.name,
-        text: await source.text(),
+        text: options.bytes ? await countedText(source.stream()) : await source.text(),
       });
     }
     await out.results(rows);

@@ -1,0 +1,3 @@
+SOURCE   TEXT     LEVEL  LIMIT  MARK
+big.txt  "65549"  low       10  false
+stdin    "0"      low       10  false

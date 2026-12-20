@@ -1,0 +1,3 @@
+SOURCE      TEXT  LEVEL  LIMIT  MARK
+latin1.txt  "13"  low       10  false
+stdin       "0"   low       10  false

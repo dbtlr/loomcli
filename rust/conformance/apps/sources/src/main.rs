@@ -65,6 +65,9 @@ struct SourcesInputs {
     /// The files and piped text to read. Use - to place stdin.
     #[argument(stdin, required)]
     files: Vec<Content>,
+    /// Show each source byte count, read raw, in the text cell.
+    #[option]
+    bytes: bool,
     /// A level each row repeats.
     #[option(short = 'l', default = "low", validate = one_of(["low", "medium", "high"]))]
     level: String,
@@ -125,7 +128,11 @@ async fn echo(context: Context<SourcesInputs, RowsResult<Row>>) -> Outcome {
             limit: inputs.limit,
             mark: inputs.mark,
             source: source.name.clone(),
-            text: source.text().await?,
+            text: if inputs.bytes {
+                source.bytes().await?.len().to_string()
+            } else {
+                source.text().await?
+            },
         });
     }
     out.results(rows).await?;

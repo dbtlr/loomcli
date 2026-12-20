@@ -1,0 +1,26 @@
+projections-flat · Read text sources at the root.
+
+USAGE
+  projections-flat [sources...] [options]
+  projections-flat <command> [options]
+
+COMMANDS
+  completion <command>  Print or install a shell completion script.
+
+ARGUMENTS
+  sources  The files and piped text to read. Use - to place stdin.  (files and piped stdin, - places stdin)
+  --       Read every later word as an argument, even a command name.
+
+READING
+  SHAPE
+    -S, --shape <shape>  What to read the sources as. One of: lines, words.  (default: lines; env: PROJECTIONS_FLAT_SHAPE; config: shape)
+
+GLOBAL OPTIONS
+  -h, --help             Show this help.
+  -V, --version          Print the version.
+  -M, --manifest         Print this command's manifest as JSON.
+  -c, --config <config>  Read configuration from this file alone.
+      --no-config        Read no configuration file.
+
+Run projections-flat <command> -h for command details.
+Run projections-flat --help for details and examples.

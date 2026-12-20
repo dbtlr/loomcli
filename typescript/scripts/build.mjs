@@ -277,6 +277,30 @@ const workspaceTargets = [
     tsconfig: 'conformance/apps/sources/tsconfig.json',
   },
   {
+    deps: ['bundle-libraries'],
+    inputs: [
+      'conformance/apps/projections/package.json',
+      'conformance/apps/projections/tsconfig.json',
+      'conformance/apps/projections/src',
+    ],
+    name: 'projections-check',
+    outDirs: [],
+    sourceMaps: false,
+    tsconfig: 'conformance/apps/projections/tsconfig.json',
+  },
+  {
+    deps: ['bundle-libraries'],
+    inputs: [
+      'conformance/apps/projections-flat/package.json',
+      'conformance/apps/projections-flat/tsconfig.json',
+      'conformance/apps/projections-flat/src',
+    ],
+    name: 'projections-flat-check',
+    outDirs: [],
+    sourceMaps: false,
+    tsconfig: 'conformance/apps/projections-flat/tsconfig.json',
+  },
+  {
     deps: ['bundle-libraries', 'explain'],
     inputs: [
       'conformance/apps/textstat/package.json',
@@ -325,6 +349,23 @@ const conformanceTargets = [
     inputs: ['conformance/apps/sources/package.json', 'conformance/apps/sources/src'],
     name: 'conformance:sources',
     outDirs: ['conformance/apps/sources/dist'],
+  },
+  {
+    cwd: 'conformance/apps/projections',
+    deps: ['build-loom', 'core', 'plugins', 'validators'],
+    inputs: ['conformance/apps/projections/package.json', 'conformance/apps/projections/src'],
+    name: 'conformance:projections',
+    outDirs: ['conformance/apps/projections/dist'],
+  },
+  {
+    cwd: 'conformance/apps/projections-flat',
+    deps: ['build-loom', 'core', 'plugins', 'validators'],
+    inputs: [
+      'conformance/apps/projections-flat/package.json',
+      'conformance/apps/projections-flat/src',
+    ],
+    name: 'conformance:projections-flat',
+    outDirs: ['conformance/apps/projections-flat/dist'],
   },
   {
     cwd: 'conformance/apps/textstat',
