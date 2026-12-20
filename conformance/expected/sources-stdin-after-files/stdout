@@ -1,0 +1,3 @@
+SOURCE   TEXT            LEVEL  LIMIT  MARK
+one.txt  "one\n"         low       10  false
+stdin    "piped text\n"  low       10  false

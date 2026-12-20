@@ -1,0 +1,2 @@
+{"level":"low","limit":10,"mark":false,"source":"one.txt","text":"one\n"}
+{"level":"low","limit":10,"mark":false,"source":"stdin","text":"piped"}

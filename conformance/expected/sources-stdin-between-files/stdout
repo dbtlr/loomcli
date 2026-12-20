@@ -1,0 +1,4 @@
+SOURCE         TEXT                        LEVEL  LIMIT  MARK
+one.txt        "one\n"                     low       10  false
+stdin          "piped text\n"              low       10  false
+two words.txt  "two words\nsecond line\n"  low       10  false

@@ -15,7 +15,7 @@ use crate::exec::{Input, Spec, TIMEOUT, run_process};
 use crate::sandbox::{Layout, normalize, scrubbed_env, work_spellings};
 
 /// The applications the corpus runs.
-pub const APPS: [&str; 3] = ["interrupted", "jsonkit", "textstat"];
+pub const APPS: [&str; 4] = ["interrupted", "jsonkit", "sources", "textstat"];
 
 /// The Rust workspace that contains the harness.
 pub fn rust_workspace() -> PathBuf {

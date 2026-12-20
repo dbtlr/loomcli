@@ -1,0 +1,2 @@
+SOURCE  TEXT   LEVEL  LIMIT  MARK
+stdin   "abc"  low       10  false

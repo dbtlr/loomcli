@@ -1,0 +1,3 @@
+[90mSOURCE[39m   [90mTEXT[39m     [90mLEVEL[39m  [90mLIMIT[39m  [90mMARK[39m
+[33mone.txt[39m  [33m"one\n"[39m  [33mlow[39m       [33m10[39m  [33mtrue[39m
+[33mstdin[39m    [33m""[39m       [33mlow[39m       [33m10[39m  [33mtrue[39m

@@ -1,0 +1,26 @@
+[package]
+name = "sources"
+description = "Conformance fixture that echoes each content source and the option values a run resolved."
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+loomcli-core = { path = "../../../crates/loomcli-core" }
+loomcli-plugins = { path = "../../../crates/loomcli-plugins", features = [
+    "completion",
+    "config-toml",
+    "format",
+    "help",
+    "suggestions",
+    "table",
+    "theme",
+] }
+loomcli-validators = { path = "../../../crates/loomcli-validators" }
+serde = { workspace = true }
+serde_json = { workspace = true }

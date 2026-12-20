@@ -1,0 +1,2 @@
+sources: Command "completion" requires a subcommand. Use one of: bash, zsh, fish, nu, powershell, install, update, uninstall. To pass "completion" as an argument, write -- before it.
+Run "sources completion --help" to see the usage.

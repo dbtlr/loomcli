@@ -1,6 +1,6 @@
 # Shared conformance cases
 
-The TypeScript and Rust runners share invocations of interrupted, jsonkit and textstat and compare their output with files captured from the TypeScript build. See [what implementations share](../docs/core/architecture.md#what-implementations-share) for the scope of parity.
+The TypeScript and Rust runners share invocations of interrupted, jsonkit, sources and textstat and compare their output with files captured from the TypeScript build. See [what implementations share](../docs/core/architecture.md#what-implementations-share) for the scope of parity.
 
 ```text
 conformance/
@@ -18,7 +18,7 @@ conformance/
 | Field      | Type                 | Meaning |
 | ---------- | -------------------- | ------- |
 | `id`       | string               | Unique, matching `[a-z0-9][a-z0-9-]*`. Starts with the application name. Names the folder under `expected/`. |
-| `app`      | `"interrupted"`, `"jsonkit"` or `"textstat"` | The application to run. |
+| `app`      | `"interrupted"`, `"jsonkit"`, `"sources"` or `"textstat"` | The application to run. |
 | `argv`     | string array         | The arguments after the program name. |
 | `stdin`    | string, optional     | Text written to stdin in one piece, then stdin is closed. Absent means stdin is an empty pipe. |
 | `session`  | array, optional      | An interactive stdin script, see below. Never combined with `stdin`. |
@@ -39,7 +39,7 @@ An MCP server stops reading and drops calls in flight when stdin ends, so a scri
 
 - Program: `node typescript/conformance/apps/<app>/dist/main.js <argv...>`. The Rust harness runs the Rust binary built from `rust/conformance/apps/<app>` with the same `argv`.
 - Sandbox layout: each case gets a fresh folder `S` holding `S/home` (`HOME`), `S/work` (the `{sandbox}` folder), and `S/tmp` (`TMPDIR`). The harness copies `conformance/fixtures/` to `S/home/fixtures`.
-- Working directory: `S/home/fixtures/` joined with the case's `cwd`. It is inside `HOME` on purpose: textstat searches for `.textstat.json` and `.textstat.toml` from the working directory upward, and when the start folder is inside `HOME` the search stops at the folder just below `HOME`, so it never reads a file from an ancestor of the checkout. A harness that runs in the real `conformance/fixtures/` instead lets any stray configuration file above the checkout change nearly every textstat case. Cases read from the copy. Both runners fail if a case changes it.
+- Working directory: `S/home/fixtures/` joined with the case's `cwd`. It is inside `HOME` on purpose: sources searches for `.sources.json` and `.sources.toml` from the working directory upward, and textstat for `.textstat.json` and `.textstat.toml`. When the start folder is inside `HOME` the search stops at the folder just below `HOME`, so it never reads a file from an ancestor of the checkout. A harness that runs in the real `conformance/fixtures/` instead lets any stray configuration file above the checkout change nearly every sources case. Cases read from the copy. Both runners fail if a case changes it.
 - Environment: only `PATH`, the variables below, and the case's `env`. `HOME` is `S/home`; `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, and `XDG_STATE_HOME` are folders under it; `TMPDIR` is `S/tmp`. All are fresh and never the real home. A Rust harness must set the same variables to its own empty folders and remove every other variable, `TERM`, `COLUMNS`, `CI`, `NO_COLOR`, and `FORCE_COLOR` included.
 - Streams: pipes for stdin, stdout, and stderr. Nothing is a terminal.
 - Each case times out after 30 seconds.
@@ -60,7 +60,7 @@ Styled output keeps its escape bytes (`\u001b[...m`) in the files. [.gitattribut
 
 ## Check the TypeScript applications
 
-The applications the cases run are private conformance inputs, not lessons: `typescript/conformance/apps/` and `rust/conformance/apps/` hold the interrupted fixture, jsonkit, textstat and the doctor and explain plugins. Run these commands from `typescript/` on Linux to build them and check their output.
+The applications the cases run are private conformance inputs, not lessons: `typescript/conformance/apps/` and `rust/conformance/apps/` hold the interrupted and sources fixtures, jsonkit, textstat and the doctor and explain plugins. Run these commands from `typescript/` on Linux to build them and check their output.
 
 ```sh
 pnpm run build
@@ -76,7 +76,7 @@ The script uses the workspace's built applications and never rebuilds them. Repe
 
 ## Cases
 
-The shared set has 736 cases.
+The shared set has 660 cases.
 
 | Group file               | Cases | Covers |
 | ------------------------ | ----: | ------ |
@@ -91,13 +91,15 @@ The shared set has 736 cases.
 | `jsonkit-mcp`            |    79 | Scripted sessions on all three protocol revisions |
 | `jsonkit-manpage`        |     8 | `manpage generate` into `{sandbox}` with the produced files |
 | `jsonkit-color`          |    26 | `FORCE_COLOR`, `NO_COLOR`, `--color`, `--no-color` |
+| `sources-inputs`         |    42 | A native content argument beside the `completion` group: stdin placement, file checks, `--` before a hyphenated file or a command name, text decoding, completion, the table view, formats, forced color |
+| `sources-options`        |    47 | Catalog validators, short groups, an option alias, repeated flags, `SOURCES_LIMIT` and `SOURCES_MARK`, configuration files and discovery, precedence of flag, environment, file and default |
 | `textstat-help`          |    24 | Help, version, explain, manifest, the completion pages |
-| `textstat-usage`         |    63 | Usage failures and option forms, `--` before a hyphenated file or a command name |
-| `textstat-actions`       |   102 | Counting, stdin placement, `TEXTSTAT_MIN_BYTES` and `TEXTSTAT_TOTAL`, configuration files, formats, color, completion |
 
 The [interrupted sequence](../docs/core/results.md#a-sequence-that-stops-early) cases check both streams and exit status 1. List and JSON Lines keep the first row. Table and JSON buffer the sequence and write nothing to stdout. With no explicit format, a pipe gets the same row as JSON Lines but the failure stays in text. Only explicit JSON and JSON Lines replace the incomplete line and text failure with [one encoded failure](../docs/plugins/format.md) on stderr.
 
-textstat has no `-v` or `-q`, no `--color` flag, no `help` command, and no `mcp` or `manpage`; the cases record those absences as usage failures. It installs `completion`.
+sources declares the content argument `files` and three options whose values each row repeats: `--level` (`oneOf`), `--limit` (`integer({ min: 0 })`, the alias `--max`, `SOURCES_LIMIT` and the configuration key `limit`), which also caps the rows, and `--mark` (`SOURCES_MARK` and the key `mark`), which styles a row in the `highlight` token. Its table quotes each source's text as a JSON string, so a line break or an empty source shows. It installs help, suggestions, the formatter, configuration, the Loom theme and `completion`, and no `--color` flag.
+
+textstat installs `completion` and no `help` command; `textstat-help-no-help-command` records that absence.
 
 ## Behavior outside the shared cases
 
@@ -109,15 +111,15 @@ Capture runs on pipes, so these cannot be exercised:
 - Machine-specific output, excluded rather than normalized: `mcp config` and `mcp install` (they embed the absolute path of the program), `manpage install`, `manpage update`, and `completion install` (they write into the home folder and print its path), and the textstat hidden `--timing` line (it prints elapsed milliseconds). The `logging` and `configuration` plugins' on-disk state under the sandbox home is not captured.
 - Output that depends on the platform: `jsonkit doctor` prints `Platform: linux`, so its expected files are the Linux capture (see `platform` in `META.json`).
 - MCP behavior that needs overlapping requests: cancellation (`notifications/cancelled`), progress notifications from a long call, and the in-flight duplicate-id error. A scripted session answers one request before sending the next.
-- Terminal-only textstat input: stdin is always a pipe, and an inherited empty pipe counts as a source, so almost every textstat case that names files ends with a `0  stdin` row. The files-only table in the textstat README, and textstat's "Expected at least 1 readable source" failure, need a terminal stdin and appear in no case.
+- Terminal-only content input: stdin is always a pipe, and an inherited empty pipe counts as a source, so almost every sources case that names files ends with an empty `stdin` row. A run with files alone, and the "Expected at least 1 readable source" failure, need a terminal stdin and appear in no case.
 - Self-update, services, and background plugins, which none of the applications install.
 
 ## Running the harness
 
-Run these commands from `rust/` to build the binaries of the applications under `rust/conformance/apps/` and check their output. On a shared machine, first set `TMPDIR` and keep the job cap, as the scratch rule in [rust/AGENTS.md](../rust/AGENTS.md#conventions) says. When run right after `cargo test --workspace --all-features` in the same target directory, `--workspace --all-features --tests` matches its feature unification so only the four binaries compile and link (on its own, `--tests` also builds workspace test targets; for a standalone run, use `cargo build -p interrupted -p jsonkit -p textstat -j 4` and `cargo run -p conformance-harness -j 4`):
+Run these commands from `rust/` to build the binaries of the applications under `rust/conformance/apps/` and check their output. On a shared machine, first set `TMPDIR` and keep the job cap, as the scratch rule in [rust/AGENTS.md](../rust/AGENTS.md#conventions) says. When run right after `cargo test --workspace --all-features` in the same target directory, `--workspace --all-features --tests` matches its feature unification so only the five binaries compile and link (on its own, `--tests` also builds workspace test targets; for a standalone run, use `cargo build -p interrupted -p jsonkit -p sources -p textstat -j 4` and `cargo run -p conformance-harness -j 4`):
 
 ```sh
-cargo build --workspace --all-features --tests --bin interrupted --bin jsonkit --bin textstat --bin conformance-harness -j 4
+cargo build --workspace --all-features --tests --bin interrupted --bin jsonkit --bin sources --bin textstat --bin conformance-harness -j 4
 "${CARGO_TARGET_DIR:-target}/debug/conformance-harness"
 ```
 

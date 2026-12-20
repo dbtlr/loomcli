@@ -1,0 +1,2 @@
+sources: Option "--config": File "config/bad.toml" is not valid TOML at line 1, column 9. Correct its syntax, or supply another file.
+Run "sources --help" to see the usage.

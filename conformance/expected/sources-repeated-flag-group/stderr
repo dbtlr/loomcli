@@ -1,0 +1,2 @@
+sources: Option "-k" can be supplied only once. Remove the repeated option.
+Run "sources --help" to see the usage.

@@ -1,0 +1,2 @@
+sources: Option "--config": File "config/bad.json" is not valid JSON at line 1, column 3. Correct its syntax, or supply another file.
+Run "sources --help" to see the usage.

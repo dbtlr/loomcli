@@ -1,0 +1,2 @@
+SOURCE  TEXT     LEVEL  LIMIT  MARK
+stdin   "piped"  high      10  false

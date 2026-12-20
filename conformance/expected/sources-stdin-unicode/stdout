@@ -1,0 +1,2 @@
+SOURCE  TEXT               LEVEL  LIMIT  MARK
+stdin   "café naïve €5\n"  low       10  false

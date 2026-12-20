@@ -18,7 +18,7 @@ const sourceDirectories = [
   'packages/plugins/src',
   'packages/prompts/src',
   'packages/loom/src',
-  ...['doctor', 'explain', 'interrupted', 'jsonkit', 'textstat'].map(
+  ...['doctor', 'explain', 'interrupted', 'jsonkit', 'sources', 'textstat'].map(
     (name) => `conformance/apps/${name}/src`,
   ),
 ];
