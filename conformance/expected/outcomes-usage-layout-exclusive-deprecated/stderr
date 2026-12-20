@@ -1,0 +1,2 @@
+outcomes: Options "--compact" and "--indent" cannot be used together. Supply only one of them.
+Run "outcomes fetch --help" to see the usage.

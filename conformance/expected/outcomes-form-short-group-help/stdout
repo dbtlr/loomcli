@@ -1,0 +1,21 @@
+outcomes show · Print one name and its position.
+
+USAGE
+  outcomes show <name> [options]
+
+ARGUMENTS
+  name  The name to print.
+
+OPTIONS
+  -f, --file <file>      The names to read, as a JSON array. Omit it to read piped text.  (file or piped stdin, - selects stdin; required)
+      --compact          Print the JSON on one line.
+      --indent <indent>  Indent nested JSON by this many spaces, from 0 to 8.  (default: 2)
+
+GLOBAL OPTIONS
+  -h, --help        Show this help.
+      --manifest    Print this command's manifest as JSON.
+      --[no-]color  Turn color on or off, overriding NO_COLOR.
+  -v, --verbose...  Show more detail. Repeat it for more.
+  -q, --quiet       Hide info and success messages.
+
+  Use at most one of --compact and --indent.

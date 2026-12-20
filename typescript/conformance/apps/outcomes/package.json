@@ -1,0 +1,17 @@
+{
+  "name": "@loom/outcomes",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "loom build --target node"
+  },
+  "dependencies": {
+    "@loomcli/core": "workspace:*",
+    "@loomcli/plugins": "workspace:*",
+    "@loomcli/validators": "workspace:*"
+  },
+  "devDependencies": {
+    "@loomcli/loom": "workspace:*"
+  }
+}

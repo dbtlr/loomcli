@@ -1,2 +1,0 @@
-jsonkit: Option "--file" can be supplied only once. Remove the repeated option.
-Run "jsonkit get --help" to see the usage.

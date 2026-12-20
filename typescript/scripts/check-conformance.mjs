@@ -30,6 +30,7 @@ const APPS = new Set([
   'agents',
   'interrupted',
   'jsonkit',
+  'outcomes',
   'projections',
   'projections-flat',
   'sources',

@@ -299,6 +299,22 @@ importers:
         specifier: workspace:*
         version: link:../../../packages/loom
 
+  conformance/apps/outcomes:
+    dependencies:
+      '@loomcli/core':
+        specifier: workspace:*
+        version: link:../../../packages/core
+      '@loomcli/plugins':
+        specifier: workspace:*
+        version: link:../../../packages/plugins
+      '@loomcli/validators':
+        specifier: workspace:*
+        version: link:../../../packages/validators
+    devDependencies:
+      '@loomcli/loom':
+        specifier: workspace:*
+        version: link:../../../packages/loom
+
   conformance/apps/projections:
     dependencies:
       '@loomcli/core':

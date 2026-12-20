@@ -16,6 +16,7 @@
     {"id":"projections-about-held-fault","app":"projections","argv":["show","--bogus","--about"]},
     {"id":"projections-about-show-with-argument","app":"projections","argv":["show","zeta","--about"],"note":"The middleware takes the invocation over, so the action never fails on the unknown name."},
     {"id":"projections-ping","app":"projections","argv":["ping"]},
+    {"id":"projections-control-format-failure-two-hints-json","app":"projections","argv":["peek","-o","json","--bogus"],"note":"Every installed hook's hint reaches the JSON failure in installation order: help's first, then the plugin's."},
     {"id":"projections-ping-format-option-not-declared","app":"projections","argv":["ping","-o","json"],"note":"A Command with no result takes no --format, and the plugin's hint follows the usage hint."},
     {"id":"projections-ping-color-forced","app":"projections","argv":["ping"],"env":{"FORCE_COLOR":"1"}},
     {"id":"projections-control-version-then-help","app":"projections","argv":["--version","--help"]},

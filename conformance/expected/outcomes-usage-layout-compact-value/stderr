@@ -1,0 +1,2 @@
+outcomes: Boolean option "--compact" does not accept a value. Supply the flag alone.
+Run "outcomes show --help" to see the usage.

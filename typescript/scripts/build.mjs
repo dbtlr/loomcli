@@ -301,6 +301,18 @@ const workspaceTargets = [
     tsconfig: 'conformance/apps/projections-flat/tsconfig.json',
   },
   {
+    deps: ['bundle-libraries'],
+    inputs: [
+      'conformance/apps/outcomes/package.json',
+      'conformance/apps/outcomes/tsconfig.json',
+      'conformance/apps/outcomes/src',
+    ],
+    name: 'outcomes-check',
+    outDirs: [],
+    sourceMaps: false,
+    tsconfig: 'conformance/apps/outcomes/tsconfig.json',
+  },
+  {
     deps: ['bundle-libraries', 'explain'],
     inputs: [
       'conformance/apps/textstat/package.json',
@@ -366,6 +378,13 @@ const conformanceTargets = [
     ],
     name: 'conformance:projections-flat',
     outDirs: ['conformance/apps/projections-flat/dist'],
+  },
+  {
+    cwd: 'conformance/apps/outcomes',
+    deps: ['build-loom', 'core', 'plugins', 'validators'],
+    inputs: ['conformance/apps/outcomes/package.json', 'conformance/apps/outcomes/src'],
+    name: 'conformance:outcomes',
+    outDirs: ['conformance/apps/outcomes/dist'],
   },
   {
     cwd: 'conformance/apps/textstat',

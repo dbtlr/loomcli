@@ -24,6 +24,7 @@ const sourceDirectories = [
     'explain',
     'interrupted',
     'jsonkit',
+    'outcomes',
     'projections',
     'projections-flat',
     'sources',

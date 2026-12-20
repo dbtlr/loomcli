@@ -15,10 +15,11 @@ use crate::exec::{Input, Spec, TIMEOUT, run_process};
 use crate::sandbox::{Layout, normalize, scrubbed_env, work_spellings};
 
 /// The applications the corpus runs.
-pub const APPS: [&str; 7] = [
+pub const APPS: [&str; 8] = [
     "agents",
     "interrupted",
     "jsonkit",
+    "outcomes",
     "projections",
     "projections-flat",
     "sources",

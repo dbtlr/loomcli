@@ -1,0 +1,2 @@
+outcomes: Option "--format": Supply one of list, table, json, jsonl.
+Run "outcomes entries --help" to see the usage.

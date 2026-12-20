@@ -1135,6 +1135,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "outcomes"
+version = "0.0.0"
+dependencies = [
+ "loomcli-core",
+ "loomcli-plugins",
+ "loomcli-validators",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pem"
 version = "4.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
