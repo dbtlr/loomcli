@@ -13,7 +13,6 @@
     {"id":"jsonkit-color-forced-warning","app":"jsonkit","argv":["select","-F","zzz","-f","doc.json"],"env":{"FORCE_COLOR":"1"},"fixtures":["doc.json"]},
     {"id":"jsonkit-color-forced-verbose-line","app":"jsonkit","argv":["-v","get","name","-f","doc.json"],"env":{"FORCE_COLOR":"1"},"fixtures":["doc.json"]},
     {"id":"jsonkit-color-forced-control-chars-escaped","app":"jsonkit","argv":["keys","-f","control.json"],"env":{"FORCE_COLOR":"1"},"fixtures":["control.json"]},
-    {"id":"jsonkit-color-forced-incomplete","app":"jsonkit","argv":["paths","-f","boom.json","-o","list"],"env":{"FORCE_COLOR":"1"},"fixtures":["boom.json"]},
     {"id":"jsonkit-color-forced-explain","app":"jsonkit","argv":["--explain"],"env":{"FORCE_COLOR":"1"}},
     {"id":"jsonkit-color-no-color-summary","app":"jsonkit","argv":["-f","doc.json"],"env":{"NO_COLOR":"1"},"fixtures":["doc.json"]},
     {"id":"jsonkit-color-force-beats-no-color","app":"jsonkit","argv":["-f","doc.json"],"env":{"NO_COLOR":"1","FORCE_COLOR":"1"},"fixtures":["doc.json"]},

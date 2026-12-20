@@ -54,12 +54,7 @@ dropping target rustflags, run
 
 For runnable lessons, follow [Lessons and acceptance evidence](../AGENTS.md#lessons-and-acceptance-evidence). Run lesson tests only when they demonstrate how to test. Guide doctests still run under `docs/check`. A lesson is a `publish = false` crate under `examples/`, so the workspace checks above format, lint, and compile it, and it gets a link in [examples/README.md](examples/README.md).
 
-For changes to Loom's operator surface or a conformance input (including `jsonkit`, `textstat`, `doctor`, and `explain` under `conformance/apps/` during migration), also run the [conformance harness](../conformance/README.md#running-the-harness). Including `--workspace --all-features --tests` matches the feature unification of `cargo test --workspace --all-features` so only the conformance binaries link:
-
-```sh
-cargo build --workspace --all-features --tests --bin jsonkit --bin textstat --bin conformance-harness -j 4
-"${CARGO_TARGET_DIR:-target}/debug/conformance-harness"
-```
+For changes to Loom's operator surface or a conformance input, follow the [shared build and harness instructions](../conformance/README.md#running-the-harness) on Linux. Use the workspace build after the tests above to reuse the same feature set.
 
 ## Conventions
 

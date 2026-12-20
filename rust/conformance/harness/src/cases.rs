@@ -14,7 +14,7 @@ use crate::exec::SessionStep;
 pub struct Case {
     /// Unique id; names the folder under `expected/`.
     pub id: String,
-    /// `jsonkit` or `textstat`.
+    /// The application binary to run.
     pub app: String,
     /// Arguments after the program name; `{sandbox}` is substituted.
     pub argv: Vec<String>,

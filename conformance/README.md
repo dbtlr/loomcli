@@ -1,6 +1,6 @@
 # Shared conformance cases
 
-The TypeScript and Rust runners share invocations of jsonkit and textstat and compare their output with files captured from the TypeScript build. See [what implementations share](../docs/core/architecture.md#what-implementations-share) for the scope of parity.
+The TypeScript and Rust runners share invocations of interrupted, jsonkit and textstat and compare their output with files captured from the TypeScript build. See [what implementations share](../docs/core/architecture.md#what-implementations-share) for the scope of parity.
 
 ```text
 conformance/
@@ -18,7 +18,7 @@ conformance/
 | Field      | Type                 | Meaning |
 | ---------- | -------------------- | ------- |
 | `id`       | string               | Unique, matching `[a-z0-9][a-z0-9-]*`. Starts with the application name. Names the folder under `expected/`. |
-| `app`      | `"jsonkit"` or `"textstat"` | The application to run. |
+| `app`      | `"interrupted"`, `"jsonkit"` or `"textstat"` | The application to run. |
 | `argv`     | string array         | The arguments after the program name. |
 | `stdin`    | string, optional     | Text written to stdin in one piece, then stdin is closed. Absent means stdin is an empty pipe. |
 | `session`  | array, optional      | An interactive stdin script, see below. Never combined with `stdin`. |
@@ -60,7 +60,7 @@ Styled output keeps its escape bytes (`\u001b[...m`) in the files. [.gitattribut
 
 ## Check the TypeScript applications
 
-The applications the cases run are private conformance inputs, not lessons: `typescript/conformance/apps/` and `rust/conformance/apps/` hold jsonkit and textstat and the doctor and explain plugins they install. Run these commands from `typescript/` on Linux to build them and check their output.
+The applications the cases run are private conformance inputs, not lessons: `typescript/conformance/apps/` and `rust/conformance/apps/` hold the interrupted fixture, jsonkit, textstat and the doctor and explain plugins. Run these commands from `typescript/` on Linux to build them and check their output.
 
 ```sh
 pnpm run build
@@ -80,19 +80,22 @@ The shared set has 736 cases.
 
 | Group file               | Cases | Covers |
 | ------------------------ | ----: | ------ |
+| `interrupted`            |     6 | A source yields one row and fails under piped output, list with and without forced color, table, JSON and JSON Lines |
 | `jsonkit-help`           |    77 | Root, every command (nested, hidden, deprecated, plugin), `-h` and `--help`, the `help` command, held faults, color |
 | `jsonkit-meta`           |    23 | `--version`, `--explain`, `doctor` |
 | `jsonkit-usage`          |   100 | Every usage failure class, validation issues, option value forms, `--`, plain words such as `-5`, the layout set's range and exclusivity |
 | `jsonkit-actions`        |    98 | Each command's results over fixtures and stdin, `--compact` and `--indent`, exit 65 failures, the translator, `-v`, `-vv`, `-q` |
-| `jsonkit-formats`        |    43 | `json`, `jsonl`, `ndjson`, `records`, `list`, `table`, failures under a format, incomplete sequences, a piped view and a failed piped run |
+| `jsonkit-formats`        |    38 | `json`, `jsonl`, `ndjson`, `records`, `list`, `table`, failures under a format, a piped view and a failed piped run |
 | `jsonkit-manifest`       |    26 | `--manifest` at the root and at commands |
 | `jsonkit-completion`     |    66 | The four scripts, the hidden `completion __complete -- words...` protocol |
 | `jsonkit-mcp`            |    79 | Scripted sessions on all three protocol revisions |
 | `jsonkit-manpage`        |     8 | `manpage generate` into `{sandbox}` with the produced files |
-| `jsonkit-color`          |    27 | `FORCE_COLOR`, `NO_COLOR`, `--color`, `--no-color` |
+| `jsonkit-color`          |    26 | `FORCE_COLOR`, `NO_COLOR`, `--color`, `--no-color` |
 | `textstat-help`          |    24 | Help, version, explain, manifest, the completion pages |
 | `textstat-usage`         |    63 | Usage failures and option forms, `--` before a hyphenated file or a command name |
 | `textstat-actions`       |   102 | Counting, stdin placement, `TEXTSTAT_MIN_BYTES` and `TEXTSTAT_TOTAL`, configuration files, formats, color, completion |
+
+The [interrupted sequence](../docs/core/results.md#a-sequence-that-stops-early) cases check both streams and exit status 1. List and JSON Lines keep the first row. Table and JSON buffer the sequence and write nothing to stdout. With no explicit format, a pipe gets the same row as JSON Lines but the failure stays in text. Only explicit JSON and JSON Lines replace the incomplete line and text failure with [one encoded failure](../docs/plugins/format.md) on stderr.
 
 textstat has no `-v` or `-q`, no `--color` flag, no `help` command, and no `mcp` or `manpage`; the cases record those absences as usage failures. It installs `completion`.
 
@@ -107,14 +110,14 @@ Capture runs on pipes, so these cannot be exercised:
 - Output that depends on the platform: `jsonkit doctor` prints `Platform: linux`, so its expected files are the Linux capture (see `platform` in `META.json`).
 - MCP behavior that needs overlapping requests: cancellation (`notifications/cancelled`), progress notifications from a long call, and the in-flight duplicate-id error. A scripted session answers one request before sending the next.
 - Terminal-only textstat input: stdin is always a pipe, and an inherited empty pipe counts as a source, so almost every textstat case that names files ends with a `0  stdin` row. The files-only table in the textstat README, and textstat's "Expected at least 1 readable source" failure, need a terminal stdin and appear in no case.
-- Self-update, services, and background plugins, which neither example installs.
+- Self-update, services, and background plugins, which none of the applications install.
 
 ## Running the harness
 
-Run these commands from `rust/` to build the binaries of the applications under `rust/conformance/apps/` and check their output. On a shared machine, first set `TMPDIR` and keep the job cap, as the scratch rule in [rust/AGENTS.md](../rust/AGENTS.md#conventions) says. When run right after `cargo test --workspace --all-features` in the same target directory, `--workspace --all-features --tests` matches its feature unification so only the three binaries compile and link (on its own, `--tests` also builds workspace test targets; for a standalone run, use `cargo build -p jsonkit -p textstat -j 4` and `cargo run -p conformance-harness -j 4`):
+Run these commands from `rust/` to build the binaries of the applications under `rust/conformance/apps/` and check their output. On a shared machine, first set `TMPDIR` and keep the job cap, as the scratch rule in [rust/AGENTS.md](../rust/AGENTS.md#conventions) says. When run right after `cargo test --workspace --all-features` in the same target directory, `--workspace --all-features --tests` matches its feature unification so only the four binaries compile and link (on its own, `--tests` also builds workspace test targets; for a standalone run, use `cargo build -p interrupted -p jsonkit -p textstat -j 4` and `cargo run -p conformance-harness -j 4`):
 
 ```sh
-cargo build --workspace --all-features --tests --bin jsonkit --bin textstat --bin conformance-harness -j 4
+cargo build --workspace --all-features --tests --bin interrupted --bin jsonkit --bin textstat --bin conformance-harness -j 4
 "${CARGO_TARGET_DIR:-target}/debug/conformance-harness"
 ```
 

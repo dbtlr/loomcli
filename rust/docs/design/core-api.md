@@ -1999,7 +1999,7 @@ its stream tasks finish normally while the runtime is active.
 | `loomcli-style` | the style module: marked strings, rendering, color depth, glyphs, width, wrap, pad, and themes; see its crate rustdoc |
 | `loomcli-mcp` | the MCP server over stdio and streamable HTTP: framing, protocol revisions, the connection state both transports share, the HTTP transport, and tool dispatch through a `ToolSource`; see its crate rustdoc and [MCP over HTTP](#mcp-over-http) |
 | `examples/*` | The lessons, each a `publish = false` application that teaches one technique |
-| `conformance/apps/*` | `jsonkit` and `textstat`, applications, and `explain` and `doctor`, plugin crates, each ported declaration for declaration from the reference's private conformance inputs |
+| `conformance/apps/*` | The applications `interrupted`, `jsonkit` and `textstat` and the plugins `explain` and `doctor` mirror the reference's private conformance inputs |
 
 **The style re-export.** `loomcli_core::style` re-exports `loomcli-style` whole, and the crate root re-exports `style`, `width`, `pad`, `nowrap`, `escape`, `adaptive`, `Glyph`, `Style`, `Switch`, `RenderingPolicy`, `BackgroundPolicy`, `TerminalControls`, `ColorChoice`, and the theme types. `ContextualStyle` is `Style`, the chain a context hands out (`ctx.style.escape(text)`, `ctx.style.token(name).apply(text)`); the reference types its token names, which Rust cannot, and a name no theme declares stays literal when it resolves, as the reference's does at run time. `marks::Background` is `loomcli-style`'s `Background`, and `escape_control_characters` and `split_lines` in `support` are its functions.
 

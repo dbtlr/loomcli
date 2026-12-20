@@ -1,6 +1,6 @@
 //! Runs the whole corpus against the built conformance application binaries.
 //!
-//! Ignored by default because it needs `cargo build -p jsonkit -p textstat` first:
+//! Ignored by default because it needs `cargo build -p interrupted -p jsonkit -p textstat` first:
 //! `cargo test -p conformance-harness -- --ignored`.
 
 #![allow(clippy::expect_used)]
@@ -48,7 +48,7 @@ fn a_run_rejects_unexpected_entries_in_the_folders_it_checks() {
 }
 
 #[test]
-#[ignore = "needs the built jsonkit and textstat binaries"]
+#[ignore = "needs the built conformance application binaries"]
 fn the_shared_cases_pass_are_accepted_or_are_behind() {
     let harness = Path::new(env!("CARGO_BIN_EXE_conformance-harness"));
     let bin_dir = harness

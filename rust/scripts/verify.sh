@@ -283,8 +283,8 @@ fi
 if [ "$run_conformance" -eq 1 ]; then
   if ! receipt_check "rust:conformance"; then
     conf_start_s=$SECONDS
-    run_step "cargo build --workspace --all-features --tests --bin jsonkit --bin textstat --bin conformance-harness -j $jobs" \
-      cargo build --workspace --all-features --tests --bin jsonkit --bin textstat --bin conformance-harness -j "$jobs"
+    run_step "cargo build --workspace --all-features --tests --bin interrupted --bin jsonkit --bin textstat --bin conformance-harness -j $jobs" \
+      cargo build --workspace --all-features --tests --bin interrupted --bin jsonkit --bin textstat --bin conformance-harness -j "$jobs"
 
     run_step "conformance-harness" \
       "$target_dir/debug/conformance-harness"
