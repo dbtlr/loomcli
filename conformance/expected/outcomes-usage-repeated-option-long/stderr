@@ -1,0 +1,2 @@
+outcomes: Option "--file" can be supplied only once. Remove the repeated option.
+Run "outcomes show --help" to see the usage.

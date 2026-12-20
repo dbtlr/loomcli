@@ -1,0 +1,30 @@
+{
+  "description": "Output formats and views, and failures under a format.",
+  "cases": [
+    {"id":"outcomes-format-root-records","app":"outcomes","argv":["-f","names.json","-o","records"],"cwd":"outcomes","fixtures":["outcomes/names.json"]},
+    {"id":"outcomes-format-root-json","app":"outcomes","argv":["-f","names.json","-o","json"],"cwd":"outcomes","fixtures":["outcomes/names.json"]},
+    {"id":"outcomes-format-root-json-long","app":"outcomes","argv":["-f","names.json","--format","json"],"cwd":"outcomes","fixtures":["outcomes/names.json"]},
+    {"id":"outcomes-format-root-jsonl","app":"outcomes","argv":["-f","names.json","-o","jsonl"],"cwd":"outcomes","fixtures":["outcomes/names.json"]},
+    {"id":"outcomes-format-root-ndjson","app":"outcomes","argv":["-f","names.json","-o","ndjson"],"cwd":"outcomes","fixtures":["outcomes/names.json"]},
+    {"id":"outcomes-format-root-json-empty","app":"outcomes","argv":["-f","empty.json","-o","json"],"cwd":"outcomes","fixtures":["outcomes/empty.json"]},
+    {"id":"outcomes-format-root-jsonl-empty","app":"outcomes","argv":["-f","empty.json","-o","jsonl"],"cwd":"outcomes","fixtures":["outcomes/empty.json"]},
+    {"id":"outcomes-format-root-records-empty","app":"outcomes","argv":["-f","empty.json"],"cwd":"outcomes","fixtures":["outcomes/empty.json"]},
+    {"id":"outcomes-format-root-json-control-chars","app":"outcomes","argv":["-f","control.json","-o","json"],"cwd":"outcomes","fixtures":["outcomes/control.json"]},
+    {"id":"outcomes-format-entries-piped","app":"outcomes","argv":["entries","-f","names.json"],"cwd":"outcomes","fixtures":["outcomes/names.json"],"note":"Off a terminal with no --format, the piped jsonl view renders."},
+    {"id":"outcomes-format-entries-piped-fields","app":"outcomes","argv":["entries","-f","names.json","--fields","name"],"cwd":"outcomes","fixtures":["outcomes/names.json"],"note":"A piped jsonl view takes --fields off a terminal without --format."},
+    {"id":"outcomes-format-entries-terminal-view-fields","app":"outcomes","argv":["entries","-f","names.json","-o","list","--fields","name"],"cwd":"outcomes","fixtures":["outcomes/names.json"],"note":"A selected view that is not json or jsonl refuses --fields."},
+    {"id":"outcomes-format-entries-list","app":"outcomes","argv":["entries","-f","names.json","-o","list"],"cwd":"outcomes","fixtures":["outcomes/names.json"]},
+    {"id":"outcomes-format-entries-table","app":"outcomes","argv":["entries","-f","names.json","-o","table"],"cwd":"outcomes","fixtures":["outcomes/names.json"]},
+    {"id":"outcomes-format-entries-json","app":"outcomes","argv":["entries","-f","names.json","-o","json"],"cwd":"outcomes","fixtures":["outcomes/names.json"]},
+    {"id":"outcomes-format-entries-jsonl","app":"outcomes","argv":["entries","-f","names.json","-o","jsonl"],"cwd":"outcomes","fixtures":["outcomes/names.json"]},
+    {"id":"outcomes-format-entries-ndjson","app":"outcomes","argv":["entries","-f","names.json","--format","ndjson"],"cwd":"outcomes","fixtures":["outcomes/names.json"]},
+    {"id":"outcomes-format-entries-table-control-chars","app":"outcomes","argv":["entries","-f","control.json","-o","table"],"cwd":"outcomes","fixtures":["outcomes/control.json"]},
+    {"id":"outcomes-format-entries-unknown-view","app":"outcomes","argv":["entries","-f","names.json","-o","records"],"cwd":"outcomes","fixtures":["outcomes/names.json"]},
+    {"id":"outcomes-format-failure-root-json","app":"outcomes","argv":["-f","broken.json","-o","json"],"cwd":"outcomes","fixtures":["outcomes/broken.json"]},
+    {"id":"outcomes-format-failure-root-jsonl","app":"outcomes","argv":["-f","broken.json","-o","jsonl"],"cwd":"outcomes","fixtures":["outcomes/broken.json"]},
+    {"id":"outcomes-format-failure-usage-json","app":"outcomes","argv":["-f","names.json","-o","json","--bogus"],"cwd":"outcomes","fixtures":["outcomes/names.json"]},
+    {"id":"outcomes-format-failure-missing-file-json","app":"outcomes","argv":["-f","nope.json","-o","json"],"cwd":"outcomes"},
+    {"id":"outcomes-format-failure-entries-piped","app":"outcomes","argv":["entries","-f","broken.json"],"cwd":"outcomes","fixtures":["outcomes/broken.json"],"note":"A piped run fails with the text report on stderr, not the JSON line."},
+    {"id":"outcomes-format-flag-before-unknown-command","app":"outcomes","argv":["-o","json","typo"],"cwd":"outcomes"}
+  ]
+}

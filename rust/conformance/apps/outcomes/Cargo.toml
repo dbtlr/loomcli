@@ -1,0 +1,28 @@
+[package]
+name = "outcomes"
+description = "Conformance fixture for usage failures, validation, results, output formats and failure outcomes."
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+loomcli-core = { path = "../../../crates/loomcli-core" }
+loomcli-plugins = { path = "../../../crates/loomcli-plugins", features = [
+    "color",
+    "format",
+    "help",
+    "manifest",
+    "records",
+    "suggestions",
+    "table",
+    "theme",
+    "verbose",
+] }
+loomcli-validators = { path = "../../../crates/loomcli-validators" }
+serde = { workspace = true }
+serde_json = { workspace = true }

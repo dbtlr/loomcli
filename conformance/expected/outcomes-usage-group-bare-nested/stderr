@@ -1,0 +1,2 @@
+outcomes: Command "length" requires a subcommand. Use one of: max.
+Run "outcomes stats length --help" to see the usage.

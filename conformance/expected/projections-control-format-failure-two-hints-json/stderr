@@ -1,0 +1,1 @@
+{"error":{"code":"unknown-option","exitCode":2,"message":"Unknown option \"--bogus\". Supply a declared option; prefix a hyphenated path with \"./\".","hints":["Run \"projections peek --help\" to see the usage.","Run \"projections peek --about\" to describe this command."]}}

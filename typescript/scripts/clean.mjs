@@ -17,6 +17,7 @@ await Promise.all(
     'conformance/apps/textstat/dist',
     'conformance/apps/agents/dist',
     'conformance/apps/interrupted/dist',
+    'conformance/apps/outcomes/dist',
     'conformance/apps/projections/dist',
     'conformance/apps/projections-flat/dist',
     'conformance/apps/sources/dist',

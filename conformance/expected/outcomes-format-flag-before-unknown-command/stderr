@@ -1,0 +1,1 @@
+{"error":{"code":"unknown-command","exitCode":2,"message":"Unknown command \"typo\". Use one of: show, list, pick, stats, entries.","hints":["Run \"outcomes --help\" to see the usage."]}}

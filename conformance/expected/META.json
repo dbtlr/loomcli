@@ -1,8 +1,8 @@
 {
-  "cases": 623,
+  "cases": 543,
   "node_version": "v24.24.0",
   "platform": "linux",
   "reference_build": "workspace dist",
-  "reference_had_uncommitted_changes": true,
-  "reference_revision": "11a1d77dc88fa17cc0ed7bad14b513b6ecc78670"
+  "reference_had_uncommitted_changes": false,
+  "reference_revision": "7d74f565af00abaad477bdb46e9ef93cc101cc45"
 }

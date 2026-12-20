@@ -1,0 +1,2 @@
+outcomes: Option "-o" can be supplied only once. Remove the repeated option.
+Run "outcomes --help" to see the usage.

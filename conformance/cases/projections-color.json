@@ -13,6 +13,7 @@
     {"id":"projections-color-forced-warning","app":"projections","argv":["pick","-F","zeta"],"env":{"FORCE_COLOR":"1"}},
     {"id":"projections-color-forced-verbose-line","app":"projections","argv":["-v","show","alpha"],"env":{"FORCE_COLOR":"1"}},
     {"id":"projections-color-forced-control-chars-escaped","app":"projections","argv":["show","ctl\u001b[31mx"],"env":{"FORCE_COLOR":"1"},"note":"The operator's escape byte reaches the failure escaped, not as a style."},
+    {"id":"projections-color-forced-raw-sgr-printed","app":"projections","argv":["tree","branch","leaf","ctl\u001b[31mx"],"env":{"FORCE_COLOR":"1"},"note":"A raw SGR in printed output is kept as style state and closed at the end of the line under forced color."},
     {"id":"projections-color-forced-about","app":"projections","argv":["--about"],"env":{"FORCE_COLOR":"1"}},
     {"id":"projections-color-no-color-root","app":"projections","argv":[],"env":{"NO_COLOR":"1"}},
     {"id":"projections-color-force-beats-no-color","app":"projections","argv":[],"env":{"NO_COLOR":"1","FORCE_COLOR":"1"}},

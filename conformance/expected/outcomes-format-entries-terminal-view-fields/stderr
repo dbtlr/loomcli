@@ -1,0 +1,2 @@
+outcomes: Option "--fields" applies only to the json and jsonl output the formatter provides. Remove the option, or select json or jsonl with "--format".
+Run "outcomes entries --help" to see the usage.
