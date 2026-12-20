@@ -12,6 +12,7 @@ ARGUMENTS
   --     Read every later word as an argument, even a command name.
 
 OPTIONS
+      --bytes            Show each source byte count, read raw, in the text cell.
   -l, --level <level>    A level each row repeats. One of: low, medium, high.  (default: low)
   -m, --limit <limit>    Show at most this many rows.  (default: 10; env: SOURCES_LIMIT; config: limit)
   -k, --mark             Mark every row.  (env: SOURCES_MARK; config: mark)

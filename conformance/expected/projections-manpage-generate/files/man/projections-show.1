@@ -1,0 +1,38 @@
+.TH "PROJECTIONS\-SHOW" "1" "" "projections 0.0.0" ""
+.SH "NAME"
+projections\-show \- Print one entry.
+.SH "SYNOPSIS"
+.nf
+\fBprojections show\fR <name> [options]
+.fi
+.SH "DESCRIPTION"
+Show prints one entry as JSON.
+.IP \(bu 2
+A \fBname\fR selects an entry, such as \fBalpha\fR.
+.IP \(bu 2
+An unknown name fails, such as \fBzeta\fR.
+.PP
+Each entry is \fIJSON\fR; see the format <https://www.json.org/json\-en.html>.
+.SH "ARGUMENTS"
+.TP
+\fIname\fR
+The entry to print.
+.SH "OPTIONS"
+.TP
+\fB\-\-compact\fR
+Print the JSON on one line.
+.TP
+\fB\-\-indent\fR <\fIspaces\fR>
+Indent nested JSON by this many spaces, from 0 to 8.  (default: 2)
+.PP
+Use at most one of \-\-compact and \-\-indent.
+.SH "EXAMPLES"
+.nf
+\fB$ projections show alpha\fR
+.fi
+.PP
+.nf
+\fB$ projections show alpha \-\-compact\fR
+.fi
+.SH "SEE ALSO"
+\fBprojections\fR(1)

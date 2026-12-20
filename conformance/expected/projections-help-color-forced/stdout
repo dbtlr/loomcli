@@ -1,0 +1,43 @@
+[33;1mprojections[39;22m [90m·[39m Project one command graph onto every surface.
+
+  With no subcommand, projections lists every entry as a record.
+
+[90mUSAGE[39m
+  [33mprojections[39m [90;3m[options][39;23m
+  [33mprojections[39m [90;3m<command>[39;23m [90;3m[options][39;23m
+
+[90mENTRY COMMANDS[39m
+  [90mREAD[39m
+    [33mshow[39m            Print one entry.
+    [33mlist[39m            List the entry names.
+    [33mtree[39m [90;3m<command>[39;23m  Hold a branch.
+    [33mread[39m            Print one entry.  [90m([93mdeprecated: Use show instead.[90m)[39m
+  [90mCHANGE[39m
+    [33mpick[39m  Print the named entries as one object.
+
+[90mCOMMANDS[39m
+  [33mhelp[39m                  Show help for a command.
+  [33mping[39m                  Answer with a short report.
+  [33mcompletion[39m [90;3m<command>[39;23m  Print or install a shell completion script.
+  [33mmcp[39m [90;3m[command][39;23m         Serve this application's tools to an MCP client, over stdin and stdout or, with --http, over HTTP.
+  [33mmanpage[39m [90;3m<command>[39;23m     Write or install the man pages.
+
+[90mOPTIONS[39m
+  [33m-s[90m,[39m [33m--source[39m [90;3m<path>[39;23m    The text to read. Omit it to read piped text.  [90m(file or piped stdin, - selects stdin;[39m [90mrequired)[39m
+  [33m-o[90m,[39m [33m--format[39m [90;3m<format>[39;23m  Select the output format, records by default. One of: records, json, jsonl.
+      [33m--fields[39m [90;3m<fields>[39;23m  Select top-level fields of json and jsonl output, as a comma list.  [90m(repeatable)[39m
+
+[90mGLOBAL OPTIONS[39m
+  [33m-h[90m,[39m [33m--help[39m        Show this help.
+  [33m-V[90m,[39m [33m--version[39m     Print the version.
+  [33m-M[90m,[39m [33m--manifest[39m    Print this command's manifest as JSON.
+  [33m-a[90m,[39m [33m--about[39m       Describe the selected command and exit.
+      [33m--[no-]color[39m  Turn color on or off, overriding NO_COLOR.
+  [33m-v[90m,[39m [33m--verbose[90;3m...[39;23m  Show more detail. Repeat it for more.
+  [33m-q[90m,[39m [33m--quiet[39m       Hide info and success messages.
+
+[90mEXAMPLES[39m
+  [90m$[39m [33mprojections[39m -s notes.txt
+  [90m$[39m [33mprojections[39m show alpha
+
+[90mRun[39m [33mprojections[39m [90;3m<command>[39;23m [33m--help[39m [90mfor command details.[39m

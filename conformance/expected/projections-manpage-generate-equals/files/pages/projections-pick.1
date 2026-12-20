@@ -1,0 +1,21 @@
+.TH "PROJECTIONS\-PICK" "1" "" "projections 0.0.0" ""
+.SH "NAME"
+projections\-pick \- Print the named entries as one object.
+.SH "SYNOPSIS"
+.nf
+\fBprojections pick\fR \-\-field <field>... [options]
+.fi
+.SH "OPTIONS"
+.TP
+\fB\-F\fR, \fB\-\-field\fR <\fIfield\fR>
+An entry to keep. Repeat it for several.  (required; repeatable)
+.TP
+\fB\-\-compact\fR
+Print the JSON on one line.
+.TP
+\fB\-\-indent\fR <\fIspaces\fR>
+Indent nested JSON by this many spaces, from 0 to 8.  (default: 2)
+.PP
+Use at most one of \-\-compact and \-\-indent.
+.SH "SEE ALSO"
+\fBprojections\fR(1)

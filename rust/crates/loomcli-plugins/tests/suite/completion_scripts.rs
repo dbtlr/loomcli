@@ -40,9 +40,9 @@ fn the_printed_scripts_match_shared_expectations_outside_listed_differences() {
         ("powershell", powershell_script),
     ];
     for (shell, script) in scripts {
-        let id = format!("jsonkit-completion-script-{shell}");
+        let id = format!("projections-completion-script-{shell}");
         let expected = fs::read_to_string(corpus.join(&id).join("stdout")).unwrap();
-        assert_part(&id, Part::Stdout, &script("jsonkit"), &expected);
+        assert_part(&id, Part::Stdout, &script("projections"), &expected);
     }
 }
 

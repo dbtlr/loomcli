@@ -1,0 +1,10 @@
+help	Show help for a command.
+ping	Answer with a short report.
+completion	Print or install a shell completion script.
+mcp	Serve this application's tools to an MCP client, over stdin and stdout or, with --http, over HTTP.
+manpage	Write or install the man pages.
+show	Print one entry.
+list	List the entry names.
+pick	Print the named entries as one object.
+tree	Hold a branch.
+:4

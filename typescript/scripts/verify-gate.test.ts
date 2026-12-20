@@ -308,7 +308,7 @@ describe('verify-gate receipts', () => {
 
     // --only filters a subset of cases (with or without `--`) and must NOT write a full receipt.
     const subset = runNodeScript(
-      ['run', 'ts:conformance', '--', '--only', 'jsonkit-help-root-long'],
+      ['run', 'ts:conformance', '--', '--only', 'projections-help-root-long'],
       {
         cwd: join(repoRoot, 'typescript'),
         env: baseEnv,

@@ -17,6 +17,8 @@ await Promise.all(
     'conformance/apps/textstat/dist',
     'conformance/apps/agents/dist',
     'conformance/apps/interrupted/dist',
+    'conformance/apps/projections/dist',
+    'conformance/apps/projections-flat/dist',
     'conformance/apps/sources/dist',
     'conformance/apps/jsonkit/dist',
   ].map((path) => rm(new URL(`../${path}`, import.meta.url), { force: true, recursive: true })),

@@ -1,0 +1,18 @@
+projections tree · Hold a branch.
+
+USAGE
+  projections tree <command> [options]
+
+COMMANDS
+  branch <command>  Hold the leaf.
+
+GLOBAL OPTIONS
+  -h, --help        Show this help.
+  -V, --version     Print the version.
+  -M, --manifest    Print this command's manifest as JSON.
+  -a, --about       Describe the selected command and exit.
+      --[no-]color  Turn color on or off, overriding NO_COLOR.
+  -v, --verbose...  Show more detail. Repeat it for more.
+  -q, --quiet       Hide info and success messages.
+
+Run projections tree <command> --help for command details.

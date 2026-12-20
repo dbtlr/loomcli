@@ -1,0 +1,13 @@
+{
+  "description": "manpage generate into {sandbox} with the produced files, and its usage failures.",
+  "cases": [
+    {"id":"projections-manpage-generate","app":"projections","argv":["manpage","generate","--out","{sandbox}/man"]},
+    {"id":"projections-manpage-generate-equals","app":"projections","argv":["manpage","generate","--out={sandbox}/pages"]},
+    {"id":"projections-manpage-generate-quiet","app":"projections","argv":["manpage","generate","-q","--out","{sandbox}/man"]},
+    {"id":"projections-manpage-generate-missing-out","app":"projections","argv":["manpage","generate"]},
+    {"id":"projections-manpage-generate-out-without-value","app":"projections","argv":["manpage","generate","--out"]},
+    {"id":"projections-manpage-unknown-child","app":"projections","argv":["manpage","gen"]},
+    {"id":"projections-manpage-unknown-child-far","app":"projections","argv":["manpage","xyz"]},
+    {"id":"projections-manpage-generate-extra-argument","app":"projections","argv":["manpage","generate","x","--out","{sandbox}/man"]}
+  ]
+}

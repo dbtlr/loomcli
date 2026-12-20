@@ -1,0 +1,33 @@
+[33;1mprojections show[39;22m [90m·[39m Print one entry.
+
+  Show prints one entry as JSON.
+
+  [90m●[39m A [1mname[22m selects an entry, such as [33m`alpha`[39m.
+  [90m●[39m An unknown name fails, such as [33m`zeta`[39m.
+
+  Each entry is [3mJSON[23m; see the format [90m(https://www.json.org/json-en.html)[39m.
+
+[90mUSAGE[39m
+  [33mprojections show[39m [90;3m<name>[39;23m [90;3m[options][39;23m
+
+[90mARGUMENTS[39m
+  [90;3mname[39;23m  The entry to print.
+
+[90mOPTIONS[39m
+      [33m--compact[39m          Print the JSON on one line.
+      [33m--indent[39m [90;3m<spaces>[39;23m  Indent nested JSON by this many spaces, from 0 to 8.  [90m(default: 2)[39m
+
+[90mGLOBAL OPTIONS[39m
+  [33m-h[90m,[39m [33m--help[39m        Show this help.
+  [33m-V[90m,[39m [33m--version[39m     Print the version.
+  [33m-M[90m,[39m [33m--manifest[39m    Print this command's manifest as JSON.
+  [33m-a[90m,[39m [33m--about[39m       Describe the selected command and exit.
+      [33m--[no-]color[39m  Turn color on or off, overriding NO_COLOR.
+  [33m-v[90m,[39m [33m--verbose[90;3m...[39;23m  Show more detail. Repeat it for more.
+  [33m-q[90m,[39m [33m--quiet[39m       Hide info and success messages.
+
+  Use at most one of --compact and --indent.
+
+[90mEXAMPLES[39m
+  [90m$[39m [33mprojections[39m show alpha
+  [90m$[39m [33mprojections[39m show alpha --compact

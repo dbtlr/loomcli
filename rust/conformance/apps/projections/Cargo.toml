@@ -1,0 +1,36 @@
+[package]
+name = "projections"
+description = "Conformance fixture: one command graph that routing, help, completion and man pages project."
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+loomcli-core = { path = "../../../crates/loomcli-core" }
+loomcli-plugins = { path = "../../../crates/loomcli-plugins", features = [
+    "box",
+    "color",
+    "completion",
+    "format",
+    "heading",
+    "help",
+    "list",
+    "manifest",
+    "manpage",
+    "mcp",
+    "records",
+    "rule",
+    "suggestions",
+    "table",
+    "theme",
+    "verbose",
+    "version",
+] }
+loomcli-validators = { path = "../../../crates/loomcli-validators" }
+serde = { workspace = true }
+serde_json = { workspace = true }

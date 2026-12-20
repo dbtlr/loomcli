@@ -1,0 +1,18 @@
+{
+  "description": "A root that takes arguments and installs no help Command: help, held faults, the word help, manifest.",
+  "cases": [
+    {"id":"projections-flat-help-long","app":"projections-flat","argv":["--help"]},
+    {"id":"projections-flat-help-short","app":"projections-flat","argv":["-h"]},
+    {"id":"projections-flat-help-before-sources","app":"projections-flat","argv":["--help","one.txt"],"fixtures":["one.txt"]},
+    {"id":"projections-flat-help-held-missing-file","app":"projections-flat","argv":["--help","nope.txt"]},
+    {"id":"projections-flat-help-held-unknown-option","app":"projections-flat","argv":["--bogus","--help"]},
+    {"id":"projections-flat-help-held-validation","app":"projections-flat","argv":["--shape","chars","--help"]},
+    {"id":"projections-flat-no-help-command","app":"projections-flat","argv":["help"],"note":"With no help Command, the word help is a source."},
+    {"id":"projections-flat-help-color-forced","app":"projections-flat","argv":["--help"],"env":{"FORCE_COLOR":"1"}},
+    {"id":"projections-flat-manifest-root","app":"projections-flat","argv":["--manifest"]},
+    {"id":"projections-flat-manifest-short","app":"projections-flat","argv":["-M"]},
+    {"id":"projections-flat-manifest-with-sources","app":"projections-flat","argv":["one.txt","-M"],"fixtures":["one.txt"]},
+    {"id":"projections-flat-manifest-held-fault","app":"projections-flat","argv":["--bogus","--manifest"]},
+    {"id":"projections-flat-manifest-completion","app":"projections-flat","argv":["completion","--manifest"]}
+  ]
+}

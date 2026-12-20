@@ -1,0 +1,30 @@
+[1mprojections-flat[22m · Read text sources at the root.
+
+  Use - to place stdin among the sources.
+
+USAGE
+  projections-flat [3m[sources...][23m [3m[options][23m
+  projections-flat [3m<command>[23m [3m[options][23m
+
+COMMANDS
+  completion [3m<command>[23m  Print or install a shell completion script.
+
+ARGUMENTS
+  [3msources[23m  The files and piped text to read. Use - to place stdin.  (files and piped stdin, - places stdin)
+  --       Read every later word as an argument, even a command name.
+
+READING
+  SHAPE
+    -S, --shape [3m<shape>[23m  What to read the sources as. One of: lines, words.  (default: lines; env: PROJECTIONS_FLAT_SHAPE; config: shape)
+
+GLOBAL OPTIONS
+  -h, --help             Show this help.
+  -V, --version          Print the version.
+  -M, --manifest         Print this command's manifest as JSON.
+  -c, --config [3m<config>[23m  Read configuration from this file alone.
+      --no-config        Read no configuration file.
+
+EXAMPLES
+  $ projections-flat one.txt -
+
+Run projections-flat [3m<command>[23m --help for command details.

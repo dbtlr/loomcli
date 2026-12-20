@@ -16,7 +16,7 @@
  *   parent's page.
  * - Version. `--version` prints the application name and its declared version, an Application that
  *   omits `version` prints the unversioned sentinel (packages/plugins/tests/version.test.ts), and
- *   `--help --version` prints help (shared conformance case `jsonkit-control-help-then-version`).
+ *   `--help --version` prints help (shared conformance case `projections-control-help-then-version`).
  */
 
 import { Application, Command, plugin } from '@loomcli/core';

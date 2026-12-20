@@ -1,0 +1,19 @@
+projections tree branch leaf · Print the leaf of the tree.
+
+USAGE
+  projections tree branch leaf [name] [options]
+
+ARGUMENTS
+  name  A name to print instead.
+
+GLOBAL OPTIONS
+  -h, --help        Show this help.
+  -V, --version     Print the version.
+  -M, --manifest    Print this command's manifest as JSON.
+  -a, --about       Describe the selected command and exit.
+      --[no-]color  Turn color on or off, overriding NO_COLOR.
+  -v, --verbose...  Show more detail. Repeat it for more.
+  -q, --quiet       Hide info and success messages.
+
+EXAMPLES
+  $ projections tree branch leaf alpha

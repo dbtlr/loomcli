@@ -29,7 +29,7 @@ Choose evidence by what the change needs to show. A lesson should be free to cha
 | --- | --- | --- |
 | Teach an author one technique | A runnable lesson in the language's `examples/` | Show how to install the help plugin. |
 | Prove behavior Loom ships | A public-API fixture in the owning package's tests | Check how [the help plugin prints a required argument](typescript/packages/plugins/tests/help-page.test.ts) in the usage line. |
-| Check parity between implementations | A [shared conformance case](conformance/README.md) | Compare the help page, stderr, and exit code for [`jsonkit get --help`](conformance/cases/jsonkit-help.json) in both languages. |
+| Check parity between implementations | A [shared conformance case](conformance/README.md) | Compare the help page, stderr, and exit code for [`projections show --help`](conformance/cases/projections-help.json) in both languages. |
 
 Check formatting, lint, typecheck, and compile each lesson. Skip assembly checks, tests per README
 capability, unit tests, output snapshots, runtime matrices, and conformance. The sole exception is
