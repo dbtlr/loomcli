@@ -56,7 +56,7 @@ export interface ServiceInstall {
 export type ServiceInstallExtras = { readonly [Key in keyof ServiceInstall]?: never } & Readonly<Record<string, unknown>>;
 export type ServiceInstallResult = ServiceInstall & Readonly<Record<string, unknown>>;
 export interface InstalledContext {
-  readonly result: ServiceInstall; // what Loom installed and how it started it
+  readonly result: ServiceInstall; // what Loom installed and how it starts
   readonly host: Host; // the run's host
   readonly invoke: ActionContext<unknown>['invoke']; // the install action's invoke
   readonly signal: AbortSignal; // the run signal
@@ -315,4 +315,4 @@ An accepted call that changes the unit records `Program run.` instead, so it sho
 
 ## When author code fails
 
-An `environment` callback that throws, a `probe` that throws or rejects, or an `installed` callback that throws or rejects takes the [ordinary failure path](../core/failures.md#the-ordinary-failure-path), and an author's catch is final. A failed `installed` sends no result, and the unit stays installed and started as `install` left it, with the lines already printed standing. The plugin does not judge the rows a probe returns, so a row the text view cannot print is the author's defect and fails the same way.
+An `environment` callback that throws, a `probe` that throws or rejects, or an `installed` callback that throws or rejects takes the [ordinary failure path](../core/failures.md#the-ordinary-failure-path), and an author's catch is final. A failed `installed` sends no result, and the unit stays as `install` left it, started or waiting for the next login, with the lines already printed standing. The plugin does not judge the rows a probe returns, so a row the text view cannot print is the author's defect and fails the same way.

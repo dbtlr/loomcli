@@ -380,7 +380,7 @@ function giveUnitMode(service: Service): void {
   }
 }
 
-/** What `install` did: the checks' findings, whether it wrote the unit, and how it started it. */
+/** What `install` did: the checks' findings, whether it wrote the unit, and how it starts. */
 interface Installed {
   readonly prepared: Prepared;
   readonly written: boolean;

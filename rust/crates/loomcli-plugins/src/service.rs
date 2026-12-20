@@ -125,7 +125,7 @@ type InstalledCallback =
 /// What the `installed` callback receives from `install`.
 #[non_exhaustive]
 pub struct InstalledContext<'a> {
-    /// What Loom installed and how it started it.
+    /// What Loom installed and how it starts.
     pub result: &'a ServiceInstall,
     /// The run's host.
     pub host: Arc<Host>,

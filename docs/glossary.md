@@ -1209,7 +1209,7 @@ The three seconds between the service plugin's two readings of a unit when it co
 _Avoid_: Observation window, startup timeout, grace period, health check
 
 **Install start**:
-How `install` started a service unit: `now`, after a start window that passed, or `at-login`, for a launchd agent installed with no login session, which starts at the user's next login. It is the `start` member of the install result.
+When a service unit that `install` put in place starts: `now`, after a start window that passed, or `at-login`, for a launchd agent installed with no login session, which starts at the user's next login. It is the `start` member of the install result.
 _Avoid_: Activation (that is a middleware's condition)
 
 **Agent skill**:

@@ -317,7 +317,7 @@ fn unit_mode_failure(unit: &Path, name: &str, another: bool, error: std::io::Err
     }
 }
 
-/// What `install` did: the checks' findings, whether it wrote the unit, and how it started it.
+/// What `install` did: the checks' findings, whether it wrote the unit, and how it starts.
 pub(super) struct Installed<'a> {
     pub(super) prepared: Prepared<'a>,
     pub(super) written: bool,

@@ -116,7 +116,7 @@ export type ServiceInstallResult = ServiceInstall & Readonly<Record<string, unkn
  * @sealed
  */
 export interface InstalledContext {
-  /** What Loom installed and how it started. */
+  /** What Loom installed and how it starts. */
   readonly result: ServiceInstall;
   /** The run's host. */
   readonly host: Host;

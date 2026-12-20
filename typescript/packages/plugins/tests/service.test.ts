@@ -52,7 +52,7 @@
  *   the call and the limit, and exit 0; a session read that never exits adds no note. A probe's rows print under
  *   `unit`, and the probe receives the state and an `invoke` that runs the application's own
  *   Command; a probe that throws exits 1.
- * - Stability. Both managers distinguish a start from a pending restart and expose the last
+ * - Stability. Both managers distinguish the `activating` state from a pending restart and expose the last
  *   exit and restart count. A start or `status --check` compares after the fixed window. A change
  *   of pid or restart count fails, and status gives one final report before the failure. Bootstrap
  *   can wait for launchd's first process. Each bounded read has its own limit.

@@ -36,7 +36,7 @@ pub enum ServiceStart {
     AtLogin,
 }
 
-/// What `install` installed and how it started it: Loom's members of the install result, in the
+/// What `install` installed and how it starts: Loom's members of the install result, in the
 /// order its JSON lists them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
