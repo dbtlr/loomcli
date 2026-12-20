@@ -1,0 +1,2 @@
+agents: Unknown command "serve". Use one of: install, uninstall, config.
+Run "agents mcp --help" to see the usage.

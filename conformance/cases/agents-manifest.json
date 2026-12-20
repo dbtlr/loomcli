@@ -1,0 +1,21 @@
+{
+  "description": "Manifest JSON at the root and at commands of the agents application.",
+  "cases": [
+    {"id":"agents-manifest-root","app":"agents","argv":["--manifest"]},
+    {"id":"agents-manifest-root-short","app":"agents","argv":["-M"]},
+    {"id":"agents-manifest-root-color-forced","app":"agents","argv":["--manifest"],"env":{"FORCE_COLOR":"1"},"note":"The document is written with no style under every capability."},
+    {"id":"agents-manifest-show","app":"agents","argv":["show","--manifest"],"note":"A value result, an author's details and failures, and help's details and examples. The required argument is absent, and the manifest still prints."},
+    {"id":"agents-manifest-list","app":"agents","argv":["list","--manifest"],"note":"A rows result whose piped view differs from its default, and an optional argument."},
+    {"id":"agents-manifest-alias-ls","app":"agents","argv":["ls","--manifest"]},
+    {"id":"agents-manifest-roster-deprecated","app":"agents","argv":["roster","--manifest"]},
+    {"id":"agents-manifest-assign","app":"agents","argv":["assign","--manifest"],"note":"A multiple option, validator schemas, an exclusive group, and an option excluded from MCP alone."},
+    {"id":"agents-manifest-team","app":"agents","argv":["team","--manifest"],"note":"A group prints its own slice with its descendants."},
+    {"id":"agents-manifest-team-role-count","app":"agents","argv":["team","role","count","--manifest"]},
+    {"id":"agents-manifest-dump-hidden","app":"agents","argv":["dump","--manifest"],"note":"A hidden Command routed to directly prints its own slice."},
+    {"id":"agents-manifest-mcp","app":"agents","argv":["mcp","--manifest"],"note":"A plugin Command's slice."},
+    {"id":"agents-manifest-held-fault","app":"agents","argv":["show","--bogus","--manifest"]},
+    {"id":"agents-manifest-held-validation-fault","app":"agents","argv":["assign","--priority","9","--manifest"]},
+    {"id":"agents-manifest-with-format-json","app":"agents","argv":["show","--manifest","--format","json"]},
+    {"id":"agents-manifest-unknown-command","app":"agents","argv":["typo","--manifest"]}
+  ]
+}

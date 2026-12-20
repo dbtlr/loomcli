@@ -1,0 +1,2 @@
+agents: Option "--agent": Expected one of: claude, codex.
+Run "agents mcp install --help" to see the usage.

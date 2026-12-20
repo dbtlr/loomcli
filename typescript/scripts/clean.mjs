@@ -15,6 +15,7 @@ await Promise.all(
     'conformance/apps/doctor/dist',
     'conformance/apps/explain/dist',
     'conformance/apps/textstat/dist',
+    'conformance/apps/agents/dist',
     'conformance/apps/interrupted/dist',
     'conformance/apps/sources/dist',
     'conformance/apps/jsonkit/dist',

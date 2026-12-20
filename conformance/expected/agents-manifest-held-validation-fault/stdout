@@ -1,0 +1,250 @@
+{
+  "name": "agents",
+  "version": "0.0.0",
+  "description": "Assign work to a small roster of agents.",
+  "tokens": "Every input is a string token. An input's schema describes the value one token must satisfy, and each token of a multiple option or a variadic argument, and each word of an arity option, satisfies it alone. The configuration schema describes the configuration the application reads, not a token. A null schema means the accepted shape is unknown, not that every token is accepted. An example's command holds the tokens after the application name.",
+  "exitCodes": {
+    "0": "Successful execution and core output",
+    "1": "Expected action failure, internal failure, or invalid declarations",
+    "2": "Invalid invocation inputs",
+    "65": "Declared failures: unknown-agent",
+    "129": "Cancelled by SIGHUP",
+    "130": "Cancelled by SIGINT, a caller-supplied abort, or the action's cancel()",
+    "131": "Cancelled by SIGQUIT",
+    "141": "Stopped because the reader of stdout closed the pipe",
+    "143": "Cancelled by SIGTERM"
+  },
+  "encodings": {
+    "json": "The output is one JSON document. Unless the Command's view reshapes it, a value result is the value and a rows result is the array of its rows.",
+    "jsonl": "Each line is one JSON document: one line per element when the printed value is an array, nothing for an empty array, and one line otherwise. Unless the view reshapes it, a rows result prints one line per row."
+  },
+  "globals": [
+    {
+      "type": "boolean",
+      "name": "help",
+      "description": "Show this help.",
+      "deprecated": null,
+      "control": true,
+      "long": "--help",
+      "short": "-h",
+      "negative": null,
+      "aliases": [],
+      "polarity": "positive",
+      "interaction": false,
+      "color": false,
+      "plain": false,
+      "schema": null,
+      "env": []
+    },
+    {
+      "type": "boolean",
+      "name": "manifest",
+      "description": "Print this command's manifest as JSON.",
+      "deprecated": null,
+      "control": true,
+      "long": "--manifest",
+      "short": "-M",
+      "negative": null,
+      "aliases": [],
+      "polarity": "positive",
+      "interaction": false,
+      "color": false,
+      "plain": false,
+      "schema": null,
+      "env": []
+    },
+    {
+      "type": "boolean",
+      "name": "color",
+      "description": "Turn color on or off, overriding NO_COLOR.",
+      "deprecated": null,
+      "control": true,
+      "long": "--color",
+      "short": null,
+      "negative": "--no-color",
+      "aliases": [],
+      "polarity": "both",
+      "interaction": false,
+      "color": true,
+      "plain": false,
+      "schema": null,
+      "env": []
+    },
+    {
+      "type": "count",
+      "name": "verbose",
+      "description": "Show more detail. Repeat it for more.",
+      "deprecated": null,
+      "control": true,
+      "long": "--verbose",
+      "short": "-v",
+      "aliases": [],
+      "verbose": true,
+      "quiet": false,
+      "schema": null,
+      "env": []
+    },
+    {
+      "type": "count",
+      "name": "quiet",
+      "description": "Hide info and success messages.",
+      "deprecated": null,
+      "control": true,
+      "long": "--quiet",
+      "short": "-q",
+      "aliases": [],
+      "verbose": false,
+      "quiet": true,
+      "schema": null,
+      "env": []
+    }
+  ],
+  "configuration": null,
+  "command": {
+    "stdin": null,
+    "passthrough": null,
+    "name": "assign",
+    "aliases": [],
+    "path": [
+      "assign"
+    ],
+    "description": "Assign tasks to an agent.",
+    "details": [],
+    "examples": [],
+    "deprecated": null,
+    "hasAction": true,
+    "needsTerminal": false,
+    "result": null,
+    "failures": [
+      {
+        "code": "unknown-agent",
+        "exitCode": 65,
+        "meaning": "The roster holds no agent by that name."
+      }
+    ],
+    "arguments": [],
+    "optionGroups": [
+      {
+        "kind": "exclusive",
+        "options": [
+          "urgent",
+          "priority"
+        ]
+      }
+    ],
+    "options": [
+      {
+        "type": "string",
+        "name": "agent",
+        "description": "The agent who takes the tasks.",
+        "deprecated": null,
+        "control": false,
+        "long": "--agent",
+        "short": null,
+        "aliases": [],
+        "required": true,
+        "requiredWhen": null,
+        "multiple": false,
+        "arity": null,
+        "lastWins": false,
+        "schema": null,
+        "env": [],
+        "envDelimiter": null,
+        "envAllowEmpty": false,
+        "default": null,
+        "implied": null,
+        "background": false
+      },
+      {
+        "type": "string",
+        "name": "task",
+        "description": "A task to assign. Repeat it for several.",
+        "deprecated": null,
+        "control": false,
+        "long": "--task",
+        "short": null,
+        "aliases": [],
+        "required": true,
+        "requiredWhen": null,
+        "multiple": true,
+        "arity": null,
+        "lastWins": false,
+        "schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "string",
+          "minLength": 1
+        },
+        "env": [],
+        "envDelimiter": null,
+        "envAllowEmpty": false,
+        "default": null,
+        "implied": null,
+        "background": false
+      },
+      {
+        "type": "string",
+        "name": "priority",
+        "description": "Set the priority, from 0 to 8.",
+        "deprecated": null,
+        "control": false,
+        "long": "--priority",
+        "short": null,
+        "aliases": [],
+        "required": false,
+        "requiredWhen": null,
+        "multiple": false,
+        "arity": null,
+        "lastWins": false,
+        "schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8
+        },
+        "env": [],
+        "envDelimiter": null,
+        "envAllowEmpty": false,
+        "default": {
+          "value": "2"
+        },
+        "implied": null,
+        "background": false
+      },
+      {
+        "type": "boolean",
+        "name": "urgent",
+        "description": "Mark the tasks urgent.",
+        "deprecated": null,
+        "control": false,
+        "long": "--urgent",
+        "short": null,
+        "negative": null,
+        "aliases": [],
+        "polarity": "positive",
+        "interaction": false,
+        "color": false,
+        "plain": false,
+        "schema": null,
+        "env": []
+      },
+      {
+        "type": "boolean",
+        "name": "notify",
+        "description": "Announce the assignment on stderr.",
+        "deprecated": null,
+        "control": false,
+        "long": "--notify",
+        "short": null,
+        "negative": null,
+        "aliases": [],
+        "polarity": "positive",
+        "interaction": false,
+        "color": false,
+        "plain": false,
+        "schema": null,
+        "env": []
+      }
+    ],
+    "children": []
+  }
+}
