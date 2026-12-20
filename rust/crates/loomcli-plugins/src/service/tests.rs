@@ -406,14 +406,14 @@ fn status_localizes_the_output_label_and_the_missing_file_text() {
 
 #[test]
 fn the_reserved_member_names_are_every_member_of_the_install_result_in_its_order() {
-    use super::install::{RESERVED_MEMBERS, ServiceActivation, ServiceInstall, ServiceManager};
+    use super::install::{RESERVED_MEMBERS, ServiceInstall, ServiceManager, ServiceStart};
     use super::status::ServiceSession;
     let install = ServiceInstall {
         label: "com.acme.notes".to_owned(),
         unit: "/u".to_owned(),
         manager: ServiceManager::Launchd,
         written: true,
-        activation: ServiceActivation::Started,
+        start: ServiceStart::Now,
         running: true,
         pid: Some(4120),
         session: Some(ServiceSession::new(true, Some(false))),

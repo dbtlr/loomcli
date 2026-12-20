@@ -16,7 +16,6 @@ import type { ServiceInstall, ServiceInstallResult, ServiceStatus } from './type
  * the type gains and this list misses a compile error.
  */
 const reservedMembers: Readonly<Record<keyof ServiceInstall, true>> = {
-  activation: true,
   label: true,
   logs: true,
   manager: true,
@@ -25,6 +24,7 @@ const reservedMembers: Readonly<Record<keyof ServiceInstall, true>> = {
   pid: true,
   running: true,
   session: true,
+  start: true,
   statusCommand: true,
   unit: true,
   written: true,
@@ -36,7 +36,7 @@ function installOf(
   destinations: { readonly logs: ServiceStatus['logs']; readonly output: ServiceStatus['output'] },
   command: string,
 ): ServiceInstall {
-  const { activation, prepared, reading, session, written } = installed;
+  const { prepared, reading, session, start, written } = installed;
   const { label, unit } = prepared.service;
   const { logs, output } = destinations;
   return {
@@ -44,7 +44,7 @@ function installOf(
     unit,
     manager: prepared.backend.name,
     written,
-    activation,
+    start,
     running: reading?.running ?? false,
     ...(reading?.pid === undefined ? {} : { pid: reading.pid }),
     ...(session.session === undefined ? {} : { session: session.session }),
@@ -103,7 +103,7 @@ function extraRows(result: ServiceInstallResult): (readonly [string, string])[] 
 function installText(result: Readonly<ServiceInstallResult>, context: ViewContext): string {
   const { localize, style } = context;
   const quoted = (text: string) => style.escape(escapeControlCharacters(text));
-  const atLogin = result.activation === 'at-login';
+  const atLogin = result.start === 'at-login';
   const headline = atLogin
     ? servicePhrase('installedAtLogin', result.label)
     : servicePhrase('installedStarted', result.label, result.pid);

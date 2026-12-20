@@ -100,7 +100,7 @@ use crate::PACKAGE_NAME;
 use crate::format::json;
 use crate::installation::exists;
 
-pub use self::install::{ServiceActivation, ServiceInstall, ServiceInstallResult, ServiceManager};
+pub use self::install::{ServiceInstall, ServiceInstallResult, ServiceManager, ServiceStart};
 pub use self::status::{
     ServiceConsoleCapture, ServiceDetail, ServiceFile, ServiceLogs, ServiceSession, ServiceState,
     ServiceStatus,
@@ -125,7 +125,7 @@ type InstalledCallback =
 /// What the `installed` callback receives from `install`.
 #[non_exhaustive]
 pub struct InstalledContext<'a> {
-    /// What Loom installed and how it activated it.
+    /// What Loom installed and how it started it.
     pub result: &'a ServiceInstall,
     /// The run's host.
     pub host: Arc<Host>,
@@ -261,7 +261,7 @@ impl Service {
         self
     }
 
-    /// Members `install` adds to its result after Loom's own, under either activation. The
+    /// Members `install` adds to its result after Loom's own, under either start. The
     /// callback is called once, after Loom builds the result and before it sends it, and returns a
     /// JSON map, written `|installed| Box::pin(async move { … })`. Its members follow Loom's in the
     /// map's order; a string, number, or boolean prints as a row of the text view, and any other
@@ -367,7 +367,7 @@ struct StatusInputs {
     check: bool,
 }
 
-/// `install`: the checks, the unit written, recorded, and activated, then one result: Loom's
+/// `install`: the checks, the unit written, recorded, and started, then one result: Loom's
 /// members read once the unit is in place, with the author's members merged after them.
 fn install_command(
     settings: &Arc<Service>,

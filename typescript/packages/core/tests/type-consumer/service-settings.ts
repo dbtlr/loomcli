@@ -8,7 +8,7 @@ import type { ServiceInstallResult } from '@loomcli/plugins/service/views';
 const extended = service({
   installed: ({ result }: InstalledContext) => ({
     listen: '127.0.0.1:8080',
-    started: result.activation === 'started',
+    started: result.start === 'now',
   }),
   label: 'com.acme.notes',
   run: ['serve'],
@@ -25,16 +25,16 @@ const label: ServiceInstallExtras = { label: 'com.acme.other' };
 // @ts-expect-error TS2322: pid is reserved even when Loom omits it.
 const pid: ServiceInstallExtras = { pid: 1 };
 const collides = service({
-  // @ts-expect-error TS2322: activation is a member Loom's result declares.
-  installed: () => ({ activation: 'now' }),
+  // @ts-expect-error TS2322: start is a member Loom's result declares.
+  installed: () => ({ start: 'now' }),
   label: 'com.acme.notes',
   run: ['serve'],
 });
 
 // An override reads Loom's members typed and the author's as unknown.
 const branded = override(serviceInstall, {
-  render: ({ activation, label: name, listen }: ServiceInstallResult) =>
-    `${name} ${activation} ${String(listen)}\n`,
+  render: ({ label: name, listen, start }: ServiceInstallResult) =>
+    `${name} ${start} ${String(listen)}\n`,
 });
 const wrongData = override(serviceInstall, {
   // @ts-expect-error TS2322: the install view's data is the install result, not a string.

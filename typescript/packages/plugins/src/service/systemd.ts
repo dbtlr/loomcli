@@ -173,7 +173,7 @@ const systemd: Backend = {
       await reload(service);
     }
     await unitCall(service, 'enable');
-    return { kind: 'started', method: await startUnit(service, 'restart') };
+    return { kind: 'now', method: await startUnit(service, 'restart') };
   },
   name: 'systemd',
   readSession,

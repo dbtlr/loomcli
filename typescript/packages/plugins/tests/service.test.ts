@@ -52,13 +52,13 @@
  *   the call and the limit, and exit 0; a session read that never exits adds no note. A probe's rows print under
  *   `unit`, and the probe receives the state and an `invoke` that runs the application's own
  *   Command; a probe that throws exits 1.
- * - Stability. Both managers distinguish activation from a pending restart and expose the last
+ * - Stability. Both managers distinguish a start from a pending restart and expose the last
  *   exit and restart count. A start or `status --check` compares after the fixed window. A change
  *   of pid or restart count fails, and status gives one final report before the failure. Bootstrap
  *   can wait for launchd's first process. Each bounded read has its own limit.
  * - No login session. On `darwin`, a `print gui/<uid>` that exits 112, 113, or 125 makes `install`
  *   write and record the plist, call nothing more, and send the at-login result in text and JSON; a
- *   second install finds it unchanged and still activates nothing; any other code and a read that
+ *   second install finds it unchanged and still starts nothing; any other code and a read that
  *   runs out fail install. `start` and `restart` fail with the plain sentence, `stop` and
  *   `uninstall` succeed on 112 and 125, and status reads 112 and 125 as not loaded, waiting for the
  *   next login, with `--check` naming the missing session.
@@ -433,7 +433,7 @@ function startedText(unit: string, written: boolean, pid?: number): string {
 /** The session read install makes on systemd once the start window passed. */
 const lingerRead = `loginctl show-user ${uid} --property=State,Linger`;
 
-/** The session check install, start, and restart make on launchd before they activate the agent. */
+/** The session check install, start, and restart make on launchd before they start the agent. */
 const domainRead = `launchctl print ${domain}`;
 
 /** The answers that report a launchd agent is not loaded. */
@@ -2290,7 +2290,7 @@ const noSessionNote = 'There is no login session, so com.acme.notes starts when 
 
 describe('no login session', () => {
   it.each([112, 113, 125])(
-    'an install on darwin whose domain read exits %i writes and records the agent, activates nothing, and reports at-login',
+    'an install on darwin whose domain read exits %i writes and records the agent, starts nothing, and reports at-login',
     async (code) => {
       const box = sandbox();
       const plist = launchdPath(box);
@@ -2307,7 +2307,7 @@ describe('no login session', () => {
     },
   );
 
-  it('the JSON view reports the at-login activation, the session, and the note', async () => {
+  it('the JSON view reports the at-login start, the session, and the note', async () => {
     const box = sandbox();
     const result = await run(box, ['install', '--format', 'json'], {
       answers: noSession(125),
@@ -2319,7 +2319,7 @@ describe('no login session', () => {
       unit: launchdPath(box),
       manager: 'launchd',
       written: true,
-      activation: 'at-login',
+      start: 'at-login',
       running: false,
       session: { loggedIn: false },
       notes: [noSessionNote],
@@ -2330,7 +2330,7 @@ describe('no login session', () => {
       'unit',
       'manager',
       'written',
-      'activation',
+      'start',
       'running',
       'session',
       'notes',
@@ -2338,7 +2338,7 @@ describe('no login session', () => {
     ]);
   });
 
-  it('a second install with no session finds the agent unchanged and still activates nothing', async () => {
+  it('a second install with no session finds the agent unchanged and still starts nothing', async () => {
     const box = sandbox();
     const first = await run(box, ['install'], { answers: noSession(125), platform: 'darwin' });
     expect(first.status).toBe(0);
@@ -2508,7 +2508,7 @@ describe('the install result', () => {
       unit: systemdPath(box),
       manager: 'systemd',
       written: true,
-      activation: 'started',
+      start: 'now',
       running: true,
       pid: 4120,
       session: { loggedIn: true, lingering: false },
@@ -2565,7 +2565,7 @@ describe('the install result', () => {
         unit: systemdPath(box),
         manager: 'systemd',
         written: true,
-        activation: 'started',
+        start: 'now',
         running: true,
         pid: 4120,
         notes: [],
@@ -2579,7 +2579,7 @@ describe('the install result', () => {
       'unit',
       'manager',
       'written',
-      'activation',
+      'start',
       'running',
       'pid',
       'notes',
@@ -2637,7 +2637,7 @@ describe('the install result', () => {
     expect(text.stdout).toBe('com.acme.notes is waiting for a login on 127.0.0.1:8080.\n');
     const json = await run(box, ['install', '--format', 'json'], scenario);
     expect(JSON.parse(json.stdout)).toMatchObject({
-      activation: 'at-login',
+      start: 'at-login',
       listen: '127.0.0.1:8080',
     });
   });

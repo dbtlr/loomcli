@@ -21,8 +21,8 @@ import type { ServiceInstallResult } from './types.js';
  *   plugins: [service({ label: 'com.acme.notes', run: ['serve'] })],
  *   views: [
  *     override(serviceInstall, {
- *       render: ({ activation, label }, { style }) =>
- *         `${style.escape(label)} ${activation === 'started' ? 'is running' : 'starts when you log in'}.\n`,
+ *       render: ({ label, start }, { style }) =>
+ *         `${style.escape(label)} ${start === 'now' ? 'is running' : 'starts when you log in'}.\n`,
  *     }),
  *   ],
  * });

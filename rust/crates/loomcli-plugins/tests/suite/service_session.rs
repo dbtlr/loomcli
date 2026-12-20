@@ -54,7 +54,7 @@ fn shown(stdout: &str) -> crate::service_support::Answers {
 // no login session
 
 #[tokio::test(start_paused = true)]
-async fn an_install_on_darwin_with_no_session_writes_and_records_the_agent_activates_nothing_and_reports_at_login()
+async fn an_install_on_darwin_with_no_session_writes_and_records_the_agent_starts_nothing_and_reports_at_login()
  {
     for code in [112, 113, 125] {
         let box_ = sandbox();
@@ -83,7 +83,7 @@ async fn an_install_on_darwin_with_no_session_writes_and_records_the_agent_activ
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_json_view_reports_the_at_login_activation_the_session_and_the_note() {
+async fn the_json_view_reports_the_at_login_start_the_session_and_the_note() {
     let box_ = sandbox();
     let scenario = Scenario::darwin().answers(no_session(125));
     let (status, document) = json_of(&box_, &["service", "install"], &scenario).await;
@@ -96,7 +96,7 @@ async fn the_json_view_reports_the_at_login_activation_the_session_and_the_note(
             "unit": box_.launchd_path("com.acme.notes"),
             "manager": "launchd",
             "written": true,
-            "activation": "at-login",
+            "start": "at-login",
             "running": false,
             "session": { "loggedIn": false },
             "notes": [NO_SESSION_NOTE],
@@ -110,7 +110,7 @@ async fn the_json_view_reports_the_at_login_activation_the_session_and_the_note(
             "unit",
             "manager",
             "written",
-            "activation",
+            "start",
             "running",
             "session",
             "notes",
@@ -120,7 +120,7 @@ async fn the_json_view_reports_the_at_login_activation_the_session_and_the_note(
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_second_install_with_no_session_finds_the_agent_unchanged_and_still_activates_nothing() {
+async fn a_second_install_with_no_session_finds_the_agent_unchanged_and_still_starts_nothing() {
     let box_ = sandbox();
     let scenario = Scenario::darwin().answers(no_session(125));
     let first = run(&box_, &["service", "install"], &scenario).await;
@@ -342,7 +342,7 @@ async fn an_install_on_linux_reads_the_session_after_the_start_window_and_report
             "unit": box_.systemd_path("com.acme.notes"),
             "manager": "systemd",
             "written": true,
-            "activation": "started",
+            "start": "now",
             "running": true,
             "pid": 4120,
             "session": { "loggedIn": true, "lingering": false },
@@ -409,7 +409,7 @@ async fn the_authors_members_follow_looms_scalars_print_as_rows_and_the_callback
             "unit": unit,
             "manager": "systemd",
             "written": true,
-            "activation": "started",
+            "start": "now",
             "running": true,
             "pid": 4120,
             "notes": [],
@@ -426,7 +426,7 @@ async fn the_authors_members_follow_looms_scalars_print_as_rows_and_the_callback
             "unit",
             "manager",
             "written",
-            "activation",
+            "start",
             "running",
             "pid",
             "notes",
@@ -493,7 +493,7 @@ async fn an_applications_override_of_the_install_view_replaces_the_text_and_leav
     let (status, document) = json_of(&box_, &["service", "install"], &scenario).await;
     assert_eq!(status, 0);
     let document = document.unwrap();
-    assert_eq!(document["activation"], "at-login");
+    assert_eq!(document["start"], "at-login");
     assert_eq!(document["listen"], "127.0.0.1:8080");
 }
 
