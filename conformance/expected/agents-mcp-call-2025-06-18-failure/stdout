@@ -1,0 +1,2 @@
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"agents","version":"0.0.0"}}}
+{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"No agent is named \"nobody\". Run agents list to see the roster.\n"}],"isError":true,"structuredContent":{"exitCode":65,"failure":{"code":"unknown-agent","exitCode":65,"message":"No agent is named \"nobody\". Run agents list to see the roster.","hints":[]}}}}

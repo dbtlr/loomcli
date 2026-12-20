@@ -1,0 +1,2 @@
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"agents","version":"0.0.0"}}}
+{"jsonrpc":"2.0","id":2,"result":{"resultType":"complete","content":[{"type":"text","text":"{\n  \"name\": \"ada\",\n  \"role\": \"reviewer\",\n  \"tasks\": 2\n}\n"}],"isError":false,"structuredContent":{"name":"ada","role":"reviewer","tasks":2},"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"agents","version":"0.0.0","description":"Assign work to a small roster of agents."}}}}

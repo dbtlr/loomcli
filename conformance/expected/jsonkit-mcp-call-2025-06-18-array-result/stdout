@@ -1,2 +1,0 @@
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"jsonkit","version":"0.0.0"}}}
-{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"key   name\nkind  string\n\nkey   version\nkind  string\n\nkey   private\nkind  boolean\n\nkey   count\nkind  number\n\nkey   nothing\nkind  null\n\nkey   tags\nkind  array with 3 items\n\nkey   user\nkind  object with 3 keys\n\nkey   items\nkind  array with 2 items\n\n8 records\n"},{"type":"text","text":"ℹ object with 8 keys\n"}],"isError":false}}

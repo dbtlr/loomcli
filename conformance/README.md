@@ -1,6 +1,6 @@
 # Shared conformance cases
 
-The TypeScript and Rust runners share invocations of interrupted, jsonkit, sources and textstat and compare their output with files captured from the TypeScript build. See [what implementations share](../docs/core/architecture.md#what-implementations-share) for the scope of parity.
+The TypeScript and Rust runners share invocations of agents, interrupted, jsonkit, sources and textstat and compare their output with files captured from the TypeScript build. See [what implementations share](../docs/core/architecture.md#what-implementations-share) for the scope of parity.
 
 ```text
 conformance/
@@ -18,7 +18,7 @@ conformance/
 | Field      | Type                 | Meaning |
 | ---------- | -------------------- | ------- |
 | `id`       | string               | Unique, matching `[a-z0-9][a-z0-9-]*`. Starts with the application name. Names the folder under `expected/`. |
-| `app`      | `"interrupted"`, `"jsonkit"`, `"sources"` or `"textstat"` | The application to run. |
+| `app`      | `"agents"`, `"interrupted"`, `"jsonkit"`, `"sources"` or `"textstat"` | The application to run. |
 | `argv`     | string array         | The arguments after the program name. |
 | `stdin`    | string, optional     | Text written to stdin in one piece, then stdin is closed. Absent means stdin is an empty pipe. |
 | `session`  | array, optional      | An interactive stdin script, see below. Never combined with `stdin`. |
@@ -33,7 +33,7 @@ conformance/
 
 ### Sessions
 
-An MCP server stops reading and drops calls in flight when stdin ends, so a scripted MCP session must wait for each answer. A `session` array holds one stdin line per element. A string element is sent as a raw line; any other element is sent as `JSON.stringify` text. The harness sends elements one at a time, in order. Call an element *answered* when it is a raw non-blank string, or an object that has an `"id"` and neither `"result"` nor `"error"`. The harness keeps N, the number of answered elements sent so far. After it sends each answered element it waits until the process's stdout holds at least N line feeds, counted from process start. It never matches on response ids: a request that makes the server write several lines (`jsonkit-mcp-subscriptions-listen`) would otherwise stall a harness that waits for one specific response, and the extra lines of that case arrive after stdin closes. Other elements (notifications, client responses, blank lines) are sent without waiting. After the last element the harness closes stdin and waits for exit. The exact bytes sent are saved as `expected/<id>/stdin`, so a harness can feed that file's lines directly instead of re-serializing JSON.
+An MCP server stops reading and drops calls in flight when stdin ends, so a scripted MCP session must wait for each answer. A `session` array holds one stdin line per element. A string element is sent as a raw line; any other element is sent as `JSON.stringify` text. The harness sends elements one at a time, in order. Call an element *answered* when it is a raw non-blank string, or an object that has an `"id"` and neither `"result"` nor `"error"`. The harness keeps N, the number of answered elements sent so far. After it sends each answered element it waits until the process's stdout holds at least N line feeds, counted from process start. It never matches on response ids: a request that makes the server write several lines (`agents-mcp-subscriptions-listen`) would otherwise stall a harness that waits for one specific response, and the extra lines of that case arrive after stdin closes. Other elements (notifications, client responses, blank lines) are sent without waiting. After the last element the harness closes stdin and waits for exit. The exact bytes sent are saved as `expected/<id>/stdin`, so a harness can feed that file's lines directly instead of re-serializing JSON.
 
 ## The environment every case runs in
 
@@ -60,7 +60,7 @@ Styled output keeps its escape bytes (`\u001b[...m`) in the files. [.gitattribut
 
 ## Check the TypeScript applications
 
-The applications the cases run are private conformance inputs, not lessons: `typescript/conformance/apps/` and `rust/conformance/apps/` hold the interrupted and sources fixtures, jsonkit, textstat and the doctor and explain plugins. Run these commands from `typescript/` on Linux to build them and check their output.
+The applications the cases run are private conformance inputs, not lessons: `typescript/conformance/apps/` and `rust/conformance/apps/` hold the agents, interrupted and sources fixtures, jsonkit, textstat and the doctor and explain plugins. Run these commands from `typescript/` on Linux to build them and check their output.
 
 ```sh
 pnpm run build
@@ -76,24 +76,26 @@ The script uses the workspace's built applications and never rebuilds them. Repe
 
 ## Cases
 
-The shared set has 660 cases.
+The shared set has 642 cases.
 
 | Group file               | Cases | Covers |
 | ------------------------ | ----: | ------ |
+| `agents-manifest`        |    16 | `--manifest` at the root, at a value, rows, deprecated, hidden, nested, group and plugin Command, through an alias, under forced color, `--format`, held faults, and an unknown command |
+| `agents-mcp`             |    71 | Scripted sessions on all three protocol revisions: the handshake, the tool listing, calls and their inputs, failures and `structuredContent`, protocol errors, request ids, a subscription, and the `mcp` Command's own usage failures |
 | `interrupted`            |     6 | A source yields one row and fails under piped output, list with and without forced color, table, JSON and JSON Lines |
 | `jsonkit-help`           |    77 | Root, every command (nested, hidden, deprecated, plugin), `-h` and `--help`, the `help` command, held faults, color |
 | `jsonkit-meta`           |    23 | `--version`, `--explain`, `doctor` |
 | `jsonkit-usage`          |   100 | Every usage failure class, validation issues, option value forms, `--`, plain words such as `-5`, the layout set's range and exclusivity |
 | `jsonkit-actions`        |    98 | Each command's results over fixtures and stdin, `--compact` and `--indent`, exit 65 failures, the translator, `-v`, `-vv`, `-q` |
 | `jsonkit-formats`        |    38 | `json`, `jsonl`, `ndjson`, `records`, `list`, `table`, failures under a format, a piped view and a failed piped run |
-| `jsonkit-manifest`       |    26 | `--manifest` at the root and at commands |
 | `jsonkit-completion`     |    66 | The four scripts, the hidden `completion __complete -- words...` protocol |
-| `jsonkit-mcp`            |    79 | Scripted sessions on all three protocol revisions |
 | `jsonkit-manpage`        |     8 | `manpage generate` into `{sandbox}` with the produced files |
 | `jsonkit-color`          |    26 | `FORCE_COLOR`, `NO_COLOR`, `--color`, `--no-color` |
 | `sources-inputs`         |    42 | A native content argument beside the `completion` group: stdin placement, file checks, `--` before a hyphenated file or a command name, text decoding, completion, the table view, formats, forced color |
 | `sources-options`        |    47 | Catalog validators, short groups, an option alias, repeated flags, `SOURCES_LIMIT` and `SOURCES_MARK`, configuration files and discovery, precedence of flag, environment, file and default |
 | `textstat-help`          |    24 | Help, version, explain, manifest, the completion pages |
+
+The agents application serves a fixed roster of three agents, so its cases prove what the manifest and the MCP plugin produce and nothing about a document. `show` declares a value result and `list` a rows result, and each names the formatter's `json` view for its tool, so a completed call carries [`structuredContent`](../docs/plugins/mcp.md): an object and an array on `2026-07-28`, and on an initialize-era revision the object alone, while the array answers text alone.
 
 The [interrupted sequence](../docs/core/results.md#a-sequence-that-stops-early) cases check both streams and exit status 1. List and JSON Lines keep the first row. Table and JSON buffer the sequence and write nothing to stdout. With no explicit format, a pipe gets the same row as JSON Lines but the failure stays in text. Only explicit JSON and JSON Lines replace the incomplete line and text failure with [one encoded failure](../docs/plugins/format.md) on stderr.
 
@@ -116,10 +118,10 @@ Capture runs on pipes, so these cannot be exercised:
 
 ## Running the harness
 
-Run these commands from `rust/` to build the binaries of the applications under `rust/conformance/apps/` and check their output. On a shared machine, first set `TMPDIR` and keep the job cap, as the scratch rule in [rust/AGENTS.md](../rust/AGENTS.md#conventions) says. When run right after `cargo test --workspace --all-features` in the same target directory, `--workspace --all-features --tests` matches its feature unification so only the five binaries compile and link (on its own, `--tests` also builds workspace test targets; for a standalone run, use `cargo build -p interrupted -p jsonkit -p sources -p textstat -j 4` and `cargo run -p conformance-harness -j 4`):
+Run these commands from `rust/` to build the binaries of the applications under `rust/conformance/apps/` and check their output. On a shared machine, first set `TMPDIR` and keep the job cap, as the scratch rule in [rust/AGENTS.md](../rust/AGENTS.md#conventions) says. When run right after `cargo test --workspace --all-features` in the same target directory, `--workspace --all-features --tests` matches its feature unification so only the six binaries compile and link (on its own, `--tests` also builds workspace test targets; for a standalone run, use `cargo build -p agents -p interrupted -p jsonkit -p sources -p textstat -j 4` and `cargo run -p conformance-harness -j 4`):
 
 ```sh
-cargo build --workspace --all-features --tests --bin interrupted --bin jsonkit --bin sources --bin textstat --bin conformance-harness -j 4
+cargo build --workspace --all-features --tests --bin agents --bin interrupted --bin jsonkit --bin sources --bin textstat --bin conformance-harness -j 4
 "${CARGO_TARGET_DIR:-target}/debug/conformance-harness"
 ```
 

@@ -243,6 +243,18 @@ const workspaceTargets = [
   {
     deps: ['bundle-libraries'],
     inputs: [
+      'conformance/apps/agents/package.json',
+      'conformance/apps/agents/tsconfig.json',
+      'conformance/apps/agents/src',
+    ],
+    name: 'agents-check',
+    outDirs: [],
+    sourceMaps: false,
+    tsconfig: 'conformance/apps/agents/tsconfig.json',
+  },
+  {
+    deps: ['bundle-libraries'],
+    inputs: [
       'conformance/apps/interrupted/package.json',
       'conformance/apps/interrupted/tsconfig.json',
       'conformance/apps/interrupted/src',
@@ -293,6 +305,13 @@ const workspaceTargets = [
 const workspaceTargetsByName = new Map(workspaceTargets.map((target) => [target.name, target]));
 
 const conformanceTargets = [
+  {
+    cwd: 'conformance/apps/agents',
+    deps: ['build-loom', 'core', 'plugins', 'validators'],
+    inputs: ['conformance/apps/agents/package.json', 'conformance/apps/agents/src'],
+    name: 'conformance:agents',
+    outDirs: ['conformance/apps/agents/dist'],
+  },
   {
     cwd: 'conformance/apps/interrupted',
     deps: ['build-loom', 'core', 'plugins'],
