@@ -1,0 +1,2 @@
+sources: Options "--config" and "--no-config" cannot be used together. Supply only one of them.
+Run "sources --help" to see the usage.

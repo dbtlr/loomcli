@@ -1,0 +1,16 @@
+[
+  {
+    "level": "low",
+    "limit": 10,
+    "mark": false,
+    "source": "unicode.txt",
+    "text": "café naïve €5\n"
+  },
+  {
+    "level": "low",
+    "limit": 10,
+    "mark": false,
+    "source": "stdin",
+    "text": ""
+  }
+]

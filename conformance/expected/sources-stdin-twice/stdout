@@ -1,0 +1,3 @@
+SOURCE  TEXT      LEVEL  LIMIT  MARK
+stdin   "once\n"  low       10  false
+stdin   ""        low       10  false

@@ -1,0 +1,3 @@
+sources: Argument "files" at 1: Expected a readable file that exists.
+sources: Argument "files" at 2: Expected a readable file that exists.
+Run "sources --help" to see the usage.

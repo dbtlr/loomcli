@@ -253,6 +253,18 @@ const workspaceTargets = [
     tsconfig: 'conformance/apps/interrupted/tsconfig.json',
   },
   {
+    deps: ['bundle-libraries'],
+    inputs: [
+      'conformance/apps/sources/package.json',
+      'conformance/apps/sources/tsconfig.json',
+      'conformance/apps/sources/src',
+    ],
+    name: 'sources-check',
+    outDirs: [],
+    sourceMaps: false,
+    tsconfig: 'conformance/apps/sources/tsconfig.json',
+  },
+  {
     deps: ['bundle-libraries', 'explain'],
     inputs: [
       'conformance/apps/textstat/package.json',
@@ -287,6 +299,13 @@ const conformanceTargets = [
     inputs: ['conformance/apps/interrupted/package.json', 'conformance/apps/interrupted/src'],
     name: 'conformance:interrupted',
     outDirs: ['conformance/apps/interrupted/dist'],
+  },
+  {
+    cwd: 'conformance/apps/sources',
+    deps: ['build-loom', 'core', 'plugins', 'validators'],
+    inputs: ['conformance/apps/sources/package.json', 'conformance/apps/sources/src'],
+    name: 'conformance:sources',
+    outDirs: ['conformance/apps/sources/dist'],
   },
   {
     cwd: 'conformance/apps/textstat',

@@ -1,0 +1,26 @@
+sources · Echo each source and the options the run resolved.
+
+USAGE
+  sources [files...] [options]
+  sources <command> [options]
+
+COMMANDS
+  completion <command>  Print or install a shell completion script.
+
+ARGUMENTS
+  files  The files and piped text to read. Use - to place stdin.  (files and piped stdin, - places stdin)
+  --     Read every later word as an argument, even a command name.
+
+OPTIONS
+  -l, --level <level>    A level each row repeats. One of: low, medium, high.  (default: low)
+  -m, --limit <limit>    Show at most this many rows.  (default: 10; env: SOURCES_LIMIT; config: limit)
+  -k, --mark             Mark every row.  (env: SOURCES_MARK; config: mark)
+  -f, --format <format>  Select the output format, table by default. One of: table, json, jsonl.
+      --fields <fields>  Select top-level fields of json and jsonl output, as a comma list.  (repeatable)
+
+GLOBAL OPTIONS
+  -h, --help             Show this help.
+  -c, --config <config>  Read configuration from this file alone.
+      --no-config        Read no configuration file.
+
+Run sources <command> --help for command details.
