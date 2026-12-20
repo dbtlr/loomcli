@@ -18,6 +18,7 @@ struct Item {
 
 fn main() -> std::process::ExitCode {
     let read = Command::new("read")
+        .description("Read rows until the source fails.")
         .rows(
             RowViews::new()
                 .view("list", records(RecordsConfig::new("name")))
@@ -33,6 +34,7 @@ fn main() -> std::process::ExitCode {
         });
 
     Application::new("interrupted")
+        .description("Fail after one row.")
         .plugins((format(), loom_theme(ThemeMapping::default()), color()))
         .command(read)
         .main()
