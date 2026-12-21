@@ -10,7 +10,7 @@
 //! use loomcli_core::{Application, View, ViewContext, override_view};
 //! use loomcli_plugins::service::service;
 //! use loomcli_plugins::service::views::{
-//!     ServiceActivation, ServiceInstallResult, service_install,
+//!     ServiceStart, ServiceInstallResult, service_install,
 //! };
 //!
 //! let application = Application::new("notes")
@@ -19,8 +19,8 @@
 //!         service_install(),
 //!         View::new(|result: &ServiceInstallResult, context: &ViewContext| {
 //!             let label = context.style.escape(&result.install.label);
-//!             match result.install.activation {
-//!                 ServiceActivation::Started => format!("{label} is running.\n"),
+//!             match result.install.start {
+//!                 ServiceStart::Now => format!("{label} is running.\n"),
 //!                 _ => format!("{label} starts when you log in.\n"),
 //!             }
 //!         }),
@@ -33,7 +33,7 @@ use loomcli_core::{DeclaredView, View, view};
 use super::install::install_text;
 use crate::PACKAGE_NAME;
 
-pub use super::install::{ServiceActivation, ServiceInstall, ServiceInstallResult, ServiceManager};
+pub use super::install::{ServiceInstall, ServiceInstallResult, ServiceManager, ServiceStart};
 pub use super::status::{ServiceLogs, ServiceSession};
 
 /// The install view, `@loomcli/plugins/service/install`: a headline that says whether the service

@@ -67,10 +67,10 @@ pub(super) struct SessionReading {
     pub(super) notes: Vec<MessageText>,
 }
 
-/// How `install` activated the unit: started by a call the start window confirms, with the session
+/// How `install` started the unit: now, by a call the start window confirms, with the session
 /// when the manager read it first, or left for the next login with the session that showed none.
-pub(super) enum Activation {
-    Started {
+pub(super) enum InstallStart {
+    Now {
         method: StartMethod,
         session: Option<SessionReading>,
     },
@@ -121,16 +121,18 @@ impl Backend {
 
     /// Loads and starts the unit once its file is in place, `written` when the file changed, or
     /// leaves it for the next login when the manager has no session to load it in.
-    pub(super) async fn install(self, unit: &Unit<'_>, written: bool) -> Result<Activation, Error> {
+    pub(super) async fn install(
+        self,
+        unit: &Unit<'_>,
+        written: bool,
+    ) -> Result<InstallStart, Error> {
         match self {
-            Backend::Systemd => {
-                systemd::install(unit, written)
-                    .await
-                    .map(|()| Activation::Started {
-                        method: StartMethod::Start,
-                        session: None,
-                    })
-            }
+            Backend::Systemd => systemd::install(unit, written)
+                .await
+                .map(|()| InstallStart::Now {
+                    method: StartMethod::Start,
+                    session: None,
+                }),
             Backend::Launchd => launchd::install(unit).await,
         }
     }

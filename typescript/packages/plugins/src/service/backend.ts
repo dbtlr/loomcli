@@ -41,11 +41,11 @@ interface SessionReading {
 }
 
 /**
- * How install activated the unit: started by a call the start window confirms, with the session
+ * How install started the unit: now, by a call the start window confirms, with the session
  * when the manager read it first, or left for the next login with the session that showed none.
  */
-type Activation =
-  | { readonly kind: 'started'; readonly method: StartMethod; readonly session?: SessionReading }
+type InstallStart =
+  | { readonly kind: 'now'; readonly method: StartMethod; readonly session?: SessionReading }
   | { readonly kind: 'at-login'; readonly session: SessionReading };
 
 /** What one platform's manager does for each child. The plugin exports no such seam. */
@@ -58,7 +58,7 @@ interface Backend {
    * Loads and starts the unit once its file is in place, `written` when the file changed, or
    * leaves it for the next login when the manager has no session to load it in.
    */
-  readonly install: (service: Service, written: boolean) => Promise<Activation>;
+  readonly install: (service: Service, written: boolean) => Promise<InstallStart>;
   /** Stops a recorded unit, and disables it where the manager does, before its file is removed. */
   readonly retire: (service: Service, path: string) => Promise<void>;
   /** What the manager needs once recorded files are removed. */
@@ -118,7 +118,7 @@ function signalExitCode(signal: number | undefined): number | undefined {
 }
 
 export type {
-  Activation,
+  InstallStart,
   Backend,
   ManagedUnit,
   Reading,

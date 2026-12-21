@@ -1208,6 +1208,10 @@ _Avoid_: Daemon (for the file), job, supervisor config
 The three seconds between the service plugin's two readings of a unit when it confirms a start or checks a running service with `status --check`. The plugin compares the process ids and restart counts the manager reports.
 _Avoid_: Observation window, startup timeout, grace period, health check
 
+**Install start**:
+When a service unit that `install` put in place starts: `now`, after a start window that passed, or `at-login`, for a launchd agent installed with no login session, which starts at the user's next login. It is the `start` member of the install result.
+_Avoid_: Activation (that is a middleware's condition)
+
 **Agent skill**:
 A folder of instructions a coding agent loads to use the application, holding `SKILL.md` and any reference files beside it, named by a skill name of lowercase letters, digits, and hyphens. The application ships its skills inside itself, and the skills plugin writes each one where agents read it as a whole folder, with a command reference for each Command the skill selects, so an installed skill speaks the surface of the binary that installed it.
 _Avoid_: Prompt, plugin (for the folder), instructions file

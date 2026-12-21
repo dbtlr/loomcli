@@ -69,7 +69,7 @@ async function detailsOf(
 }
 
 /**
- * `install`: the checks, the unit written, recorded, and activated, then one result: Loom's members
+ * `install`: the checks, the unit written, recorded, and started, then one result: Loom's members
  * read once the unit is in place, with the author's members merged after them.
  */
 function installCommand(settings: ServiceSettings) {

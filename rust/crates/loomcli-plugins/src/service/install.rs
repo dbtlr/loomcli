@@ -25,18 +25,18 @@ pub enum ServiceManager {
     Launchd,
 }
 
-/// How `install` activated the unit.
+/// How `install` started the unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 #[non_exhaustive]
-pub enum ServiceActivation {
+pub enum ServiceStart {
     /// Started now, after a start window that passed.
-    Started,
+    Now,
     /// A launchd agent installed with no login session: it starts at the user's next login.
     AtLogin,
 }
 
-/// What `install` installed and how it activated it: Loom's members of the install result, in the
+/// What `install` installed and how it starts: Loom's members of the install result, in the
 /// order its JSON lists them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
@@ -50,7 +50,7 @@ pub struct ServiceInstall {
     /// Whether this run wrote the unit file, `false` when it was unchanged.
     pub written: bool,
     /// Started now, or starts at the user's next login.
-    pub activation: ServiceActivation,
+    pub start: ServiceStart,
     /// Whether the start window ended with a running process; `false` for `at-login`.
     pub running: bool,
     /// The final reading's process, when the manager reports one.
@@ -94,7 +94,7 @@ pub(super) const RESERVED_MEMBERS: [&str; 12] = [
     "unit",
     "manager",
     "written",
-    "activation",
+    "start",
     "running",
     "pid",
     "session",
@@ -123,10 +123,10 @@ impl ServiceInstall {
                 Backend::Launchd => ServiceManager::Launchd,
             },
             written: installed.written,
-            activation: if reading.is_some() {
-                ServiceActivation::Started
+            start: if reading.is_some() {
+                ServiceStart::Now
             } else {
-                ServiceActivation::AtLogin
+                ServiceStart::AtLogin
             },
             running: reading.is_some_and(|reading| reading.running),
             pid: reading.and_then(|reading| reading.pid),
@@ -165,7 +165,7 @@ fn scalar_text(value: &Value) -> Option<String> {
 /// printed as the author gives them, as a probe's rows are.
 pub(super) fn install_text(result: &ServiceInstallResult, context: &ViewContext) -> String {
     let install = &result.install;
-    let at_login = install.activation == ServiceActivation::AtLogin;
+    let at_login = install.start == ServiceStart::AtLogin;
     let headline = if at_login {
         messages::installed_at_login(&install.label)
     } else {

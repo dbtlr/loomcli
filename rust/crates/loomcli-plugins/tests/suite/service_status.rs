@@ -224,7 +224,7 @@ async fn check_reports_the_missing_or_stopped_service_without_comparing() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn activation_and_pending_restart_keep_their_own_exit_facts() {
+async fn activating_and_pending_restart_keep_their_own_exit_facts() {
     let cases = [
         (
             "linux",

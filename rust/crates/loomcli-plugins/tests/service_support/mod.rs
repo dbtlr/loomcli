@@ -682,13 +682,13 @@ pub fn application(sandbox: &Sandbox, scenario: &Scenario) -> App {
     let mut app = Application::new("notes").plugins(plugins);
     if scenario.override_install {
         use loomcli_plugins::service::views::{
-            ServiceActivation, ServiceInstallResult, service_install,
+            ServiceInstallResult, ServiceStart, service_install,
         };
         app = app.overrides([loomcli_core::override_view(
             service_install(),
             loomcli_core::View::new(
                 |result: &ServiceInstallResult, _: &loomcli_core::ViewContext| {
-                    let how = if result.install.activation == ServiceActivation::Started {
+                    let how = if result.install.start == ServiceStart::Now {
                         "up"
                     } else {
                         "waiting for a login"
@@ -1017,7 +1017,7 @@ pub fn linger_read() -> String {
     format!("loginctl show-user {UID} --property=State,Linger")
 }
 
-/// The session check install, start, and restart make on launchd before they activate the agent.
+/// The session check install, start, and restart make on launchd before they start the agent.
 pub fn domain_read() -> String {
     format!("launchctl print {}", domain())
 }

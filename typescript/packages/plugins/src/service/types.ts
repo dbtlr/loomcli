@@ -69,8 +69,8 @@ export interface ServiceInstall {
   readonly manager: 'systemd' | 'launchd';
   /** Whether this run wrote the unit file; `false` when it was unchanged. */
   readonly written: boolean;
-  /** `started` after a start window that passed, or `at-login` for a launchd agent installed with no login session. */
-  readonly activation: 'started' | 'at-login';
+  /** `now` after a start window that passed, or `at-login` for a launchd agent installed with no login session. */
+  readonly start: 'now' | 'at-login';
   /** Whether the start window ended with a running process. */
   readonly running: boolean;
   /** The running process, when the manager reports one. */
@@ -116,7 +116,7 @@ export type ServiceInstallResult = ServiceInstall & Readonly<Record<string, unkn
  * @sealed
  */
 export interface InstalledContext {
-  /** What Loom installed and how it activated. */
+  /** What Loom installed and how it starts. */
   readonly result: ServiceInstall;
   /** The run's host. */
   readonly host: Host;
@@ -223,7 +223,7 @@ export interface ServiceSettings {
     context: ProbeContext,
   ) => Promise<readonly ServiceDetail[]> | readonly ServiceDetail[];
   /**
-   * Members install adds to its result after Loom's own, under either activation. A string,
+   * Members install adds to its result after Loom's own, under either start. A string,
    * number, or boolean member prints as a row of the text view; every member appears in JSON.
    *
    * @example

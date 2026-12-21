@@ -9,7 +9,7 @@ use loomcli_core::Error;
 use loomcli_core::FatalError;
 
 use super::backend::{
-    Activation, Reading, SessionReading, StartMethod, StateCall, Unit, Unreadable, decimal,
+    InstallStart, Reading, SessionReading, StartMethod, StateCall, Unit, Unreadable, decimal,
     normalized,
 };
 use super::manager::{Answer, Call, READ_LIMIT, Read, SUCCEEDED};
@@ -152,7 +152,7 @@ pub(super) async fn read_session(unit: &Unit<'_>) -> Result<SessionReading, Erro
     })
 }
 
-/// The session check `install`, `start`, and `restart` make before they activate the agent: a
+/// The session check `install`, `start`, and `restart` make before they start the agent: a
 /// bounded domain read whose every answer but a session or none fails the child, with the
 /// sentences a state read after a start fails with.
 async fn require_session_read(unit: &Unit<'_>, verb: StartVerb) -> Result<SessionReading, Error> {
@@ -197,17 +197,17 @@ pub(super) fn unit_path(label: &str, home: &Path) -> PathBuf {
 
 /// Checks for a login session, then enables the agent, unloads it, and loads it again, changed or
 /// not, so launchd always runs the plist on disk. An earlier install that stopped between its write
-/// and its bootstrap is finished this way. With no login session it activates nothing: launchd
+/// and its bootstrap is finished this way. With no login session it starts nothing: launchd
 /// loads the plist at the next login, and `RunAtLoad` starts it.
-pub(super) async fn install(unit: &Unit<'_>) -> Result<Activation, Error> {
+pub(super) async fn install(unit: &Unit<'_>) -> Result<InstallStart, Error> {
     let session = require_session_read(unit, StartVerb::Install).await?;
     if !session.session.is_some_and(|session| session.logged_in) {
-        return Ok(Activation::AtLogin { session });
+        return Ok(InstallStart::AtLogin { session });
     }
     let call = launchctl(unit, unit.label, &["enable", &target(unit, unit.label)]);
     unit.manager.expect_change(&call, &[SUCCEEDED]).await?;
     unload(unit, unit.label).await?;
-    Ok(Activation::Started {
+    Ok(InstallStart::Now {
         method: bootstrap(unit).await?,
         session: Some(session),
     })

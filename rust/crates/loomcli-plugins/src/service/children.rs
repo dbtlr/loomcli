@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use loomcli_core::{Build, Env, Error, FatalError, Host, Log, Out, RunSignal};
 
 use super::Service;
-use super::backend::{Activation, Backend, Reading, SessionReading, Unit, normalized};
+use super::backend::{Backend, InstallStart, Reading, SessionReading, Unit, normalized};
 use super::manager::{Manager, OnShutdown};
 use super::stability::{StartVerb, confirm_start, start_line};
 use super::unit::UnitValues;
@@ -317,7 +317,7 @@ fn unit_mode_failure(unit: &Path, name: &str, another: bool, error: std::io::Err
     }
 }
 
-/// What `install` did: the checks' findings, whether it wrote the unit, and how it activated it.
+/// What `install` did: the checks' findings, whether it wrote the unit, and how it starts.
 pub(super) struct Installed<'a> {
     pub(super) prepared: Prepared<'a>,
     pub(super) written: bool,
@@ -333,7 +333,7 @@ pub(super) struct Installed<'a> {
 /// Checks writes before creating the output folder. A pending record takes the install path even
 /// when the unit matches, so the record is committed and the manager reloads. Setting the mode
 /// also tightens an unchanged unit an earlier release wrote with a wider mode. The session is the
-/// one the manager read before it activated the unit, or, on systemd, the one read once the start
+/// one the manager read before it started the unit, or, on systemd, the one read once the start
 /// window passed.
 pub(super) async fn install_child<'a, R>(
     run: &'a ChildRun<'a>,
@@ -363,7 +363,7 @@ pub(super) async fn install_child<'a, R>(
         write_unit(&prepared, out, &files, &record, &request).await?;
     }
     give_unit_mode(unit)?;
-    let (reading, session) = activate(&prepared, !unchanged).await?;
+    let (reading, session) = start_unit(&prepared, !unchanged).await?;
     Ok(Installed {
         prepared,
         written: !unchanged,
@@ -372,17 +372,17 @@ pub(super) async fn install_child<'a, R>(
     })
 }
 
-/// Activates an installed unit, or leaves it for the next login, and reads the session: the one the
-/// manager read before it activated the unit, or, on systemd, the one read once the start window
+/// Starts an installed unit, or leaves it for the next login, and reads the session: the one the
+/// manager read before it started the unit, or, on systemd, the one read once the start window
 /// passed.
-async fn activate(
+async fn start_unit(
     prepared: &Prepared<'_>,
     written: bool,
 ) -> Result<(Option<Reading>, SessionReading), Error> {
     let (backend, unit) = (prepared.backend, &prepared.unit);
     match backend.install(unit, written).await? {
-        Activation::AtLogin { session } => Ok((None, session)),
-        Activation::Started { method, session } => {
+        InstallStart::AtLogin { session } => Ok((None, session)),
+        InstallStart::Now { method, session } => {
             let reading = confirm_start(backend, unit, StartVerb::Install, method).await?;
             let session = match session {
                 Some(session) => session,

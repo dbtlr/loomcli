@@ -4,7 +4,7 @@ import { FatalError } from '@loomcli/core';
 
 import { decimal, processId, signalExitCode } from './backend.js';
 import type {
-  Activation,
+  InstallStart,
   Backend,
   Service,
   SessionReading,
@@ -140,7 +140,7 @@ async function readSession(service: Service): Promise<SessionReading> {
 }
 
 /**
- * The session check `install`, `start`, and `restart` make before they activate the agent: a
+ * The session check `install`, `start`, and `restart` make before they start the agent: a
  * bounded domain read whose every answer but a session or none fails the child.
  */
 async function requireSessionRead(
@@ -275,7 +275,7 @@ const launchd: Backend = {
   // Changed or not, the agent is unloaded and loaded again, so launchd always runs the plist on disk.
   // An earlier install that stopped between its write and its bootstrap is finished this way.
   // With no login session, launchd loads the plist at the next login and RunAtLoad starts it.
-  install: async (service): Promise<Activation> => {
+  install: async (service): Promise<InstallStart> => {
     const session = await requireSessionRead(service, 'install');
     if (session.session?.loggedIn !== true) {
       return { kind: 'at-login', session };
@@ -283,7 +283,7 @@ const launchd: Backend = {
     const call = launchctl(service, service.label, 'enable', target(service, service.label));
     await expectChange(service.manager, call);
     await unload(service, service.label);
-    return { kind: 'started', method: await bootstrap(service), session };
+    return { kind: 'now', method: await bootstrap(service), session };
   },
   name: 'launchd',
   notLoadedCodes,

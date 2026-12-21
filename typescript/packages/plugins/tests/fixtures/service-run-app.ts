@@ -170,8 +170,8 @@ function serviceApplication(scenario: Scenario) {
       ? {
           views: [
             override(serviceInstall, {
-              render: ({ activation, label, listen }) =>
-                `${label} is ${activation === 'started' ? 'up' : 'waiting for a login'} on ${String(listen)}.\n`,
+              render: ({ label, listen, start }) =>
+                `${label} is ${start === 'now' ? 'up' : 'waiting for a login'} on ${String(listen)}.\n`,
             }),
           ],
         }

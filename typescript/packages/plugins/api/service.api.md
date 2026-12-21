@@ -38,7 +38,6 @@ export interface ServiceDetail {
 
 // @public @sealed
 export interface ServiceInstall {
-    readonly activation: 'started' | 'at-login';
     readonly label: string;
     readonly logs?: ServiceLogs;
     readonly manager: 'systemd' | 'launchd';
@@ -50,6 +49,7 @@ export interface ServiceInstall {
     readonly pid?: number;
     readonly running: boolean;
     readonly session?: ServiceSession;
+    readonly start: 'now' | 'at-login';
     readonly statusCommand: string;
     readonly unit: string;
     readonly written: boolean;

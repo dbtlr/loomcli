@@ -380,11 +380,11 @@ function giveUnitMode(service: Service): void {
   }
 }
 
-/** What `install` did: the checks' findings, whether it wrote the unit, and how it activated it. */
+/** What `install` did: the checks' findings, whether it wrote the unit, and how it starts. */
 interface Installed {
   readonly prepared: Prepared;
   readonly written: boolean;
-  readonly activation: 'started' | 'at-login';
+  readonly start: 'now' | 'at-login';
   /** The start window's final reading, which is running, for a unit install started. */
   readonly reading?: Reading;
   readonly session: SessionReading;
@@ -394,7 +394,7 @@ interface Installed {
  * `install`: what `readyInstall` does, then the unit written unless unchanged, given the unit's mode
  * either way, loaded, and started, or on launchd with no login session left for the next login.
  * An unchanged unit is not rewritten, so setting the mode here tightens one an earlier release
- * wrote with a wider mode. The session is the one the manager read before it activated the unit,
+ * wrote with a wider mode. The session is the one the manager read before it started the unit,
  * or, on systemd, the one it reads once the start window passed.
  */
 async function installChild(run: ChildRun, settings: ServiceSettings): Promise<Installed> {
@@ -404,25 +404,25 @@ async function installChild(run: ChildRun, settings: ServiceSettings): Promise<I
     ? run.info(servicePhrase('unitUnchanged', service.unit))
     : writeUnit(prepared, request, files));
   giveUnitMode(service);
-  return { prepared, written: !unchanged, ...(await activate(prepared, !unchanged)) };
+  return { prepared, written: !unchanged, ...(await startUnit(prepared, !unchanged)) };
 }
 
 /**
- * Activates an installed unit, or leaves it for the next login, and reads the session: the one the
- * manager read before it activated the unit, or, on systemd, the one read once the start window passed.
+ * Starts an installed unit, or leaves it for the next login, and reads the session: the one the
+ * manager read before it started the unit, or, on systemd, the one read once the start window passed.
  */
-async function activate(
+async function startUnit(
   prepared: Prepared,
   written: boolean,
-): Promise<Pick<Installed, 'activation' | 'reading' | 'session'>> {
+): Promise<Pick<Installed, 'start' | 'reading' | 'session'>> {
   const { backend, service } = prepared;
-  const activation = await backend.install(service, written);
-  if (activation.kind === 'at-login') {
-    return { activation: 'at-login', session: activation.session };
+  const began = await backend.install(service, written);
+  if (began.kind === 'at-login') {
+    return { session: began.session, start: 'at-login' };
   }
-  const reading = await confirmStart(prepared, 'install', activation.method);
-  const session = activation.session ?? (await backend.readSession(service));
-  return { activation: 'started', reading, session };
+  const reading = await confirmStart(prepared, 'install', began.method);
+  const session = began.session ?? (await backend.readSession(service));
+  return { reading, session, start: 'now' };
 }
 
 /** The line one recorded file's removal states: removed, kept because it changed, or already gone. */
