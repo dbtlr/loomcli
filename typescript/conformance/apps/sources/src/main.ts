@@ -6,6 +6,7 @@ import { configInput } from '@loomcli/plugins/config/extension';
 import { toml } from '@loomcli/plugins/config/toml';
 import { format } from '@loomcli/plugins/format';
 import { help } from '@loomcli/plugins/help';
+import { logging } from '@loomcli/plugins/logging';
 import { suggestions } from '@loomcli/plugins/suggestions';
 import { table } from '@loomcli/plugins/table';
 import { loomTheme } from '@loomcli/plugins/theme';
@@ -70,7 +71,15 @@ async function countedText(stream: AsyncIterable<Uint8Array | string>): Promise<
 
 await new Application('sources', {
   description: 'Echo each source and the options the run resolved.',
-  plugins: [help(), suggestions(), format({ short: 'f' }), configPlugin, loomTheme(), completion()],
+  plugins: [
+    help(),
+    suggestions(),
+    format({ short: 'f' }),
+    configPlugin,
+    logging(),
+    loomTheme(),
+    completion(),
+  ],
 })
   .argument('files', {
     description: 'The files and piped text to read. Use - to place stdin.',

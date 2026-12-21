@@ -1,6 +1,6 @@
 # Shared conformance cases
 
-The TypeScript and Rust runners share invocations of agents, interrupted, jsonkit, outcomes, projections, projections-flat, sources and textstat and compare their output with files captured from the TypeScript build. See [what implementations share](../docs/core/architecture.md#what-implementations-share) for the scope of parity.
+The TypeScript and Rust runners share invocations of agents, interrupted, outcomes, projections, projections-flat and sources and compare their output with files captured from the TypeScript build. See [what implementations share](../docs/core/architecture.md#what-implementations-share) for the scope of parity.
 
 ```text
 conformance/
@@ -18,7 +18,7 @@ conformance/
 | Field      | Type                 | Meaning |
 | ---------- | -------------------- | ------- |
 | `id`       | string               | Unique, matching `[a-z0-9][a-z0-9-]*`. Starts with the application name. Names the folder under `expected/`. |
-| `app`      | `"agents"`, `"interrupted"`, `"jsonkit"`, `"outcomes"`, `"projections"`, `"projections-flat"`, `"sources"` or `"textstat"` | The application to run. |
+| `app`      | `"agents"`, `"interrupted"`, `"outcomes"`, `"projections"`, `"projections-flat"` or `"sources"` | The application to run. |
 | `argv`     | string array         | The arguments after the program name. |
 | `stdin`    | string, optional     | Text written to stdin in one piece, then stdin is closed. Absent means stdin is an empty pipe. |
 | `session`  | array, optional      | An interactive stdin script, see below. Never combined with `stdin`. |
@@ -39,7 +39,7 @@ An MCP server stops reading and drops calls in flight when stdin ends, so a scri
 
 - Program: `node typescript/conformance/apps/<app>/dist/main.js <argv...>`. The Rust harness runs the Rust binary built from `rust/conformance/apps/<app>` with the same `argv`.
 - Sandbox layout: each case gets a fresh folder `S` holding `S/home` (`HOME`), `S/work` (the `{sandbox}` folder), and `S/tmp` (`TMPDIR`). The harness copies `conformance/fixtures/` to `S/home/fixtures`.
-- Working directory: `S/home/fixtures/` joined with the case's `cwd`. It is inside `HOME` on purpose: sources searches for `.sources.json` and `.sources.toml` from the working directory upward, and textstat for `.textstat.json` and `.textstat.toml`. When the start folder is inside `HOME` the search stops at the folder just below `HOME`, so it never reads a file from an ancestor of the checkout. A harness that runs in the real `conformance/fixtures/` instead lets any stray configuration file above the checkout change nearly every sources case. Cases read from the copy. Both runners fail if a case changes it.
+- Working directory: `S/home/fixtures/` joined with the case's `cwd`. It is inside `HOME` on purpose: sources searches for `.sources.json` and `.sources.toml` from the working directory upward. When the start folder is inside `HOME` the search stops at the folder just below `HOME`, so it never reads a file from an ancestor of the checkout. A harness that runs in the real `conformance/fixtures/` instead lets any stray configuration file above the checkout change nearly every sources case. Cases read from the copy. Both runners fail if a case changes it.
 - Environment: only `PATH`, the variables below, and the case's `env`. `HOME` is `S/home`; `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, and `XDG_STATE_HOME` are folders under it; `TMPDIR` is `S/tmp`. All are fresh and never the real home. A Rust harness must set the same variables to its own empty folders and remove every other variable, `TERM`, `COLUMNS`, `CI`, `NO_COLOR`, and `FORCE_COLOR` included.
 - Streams: pipes for stdin, stdout, and stderr. Nothing is a terminal.
 - Each case times out after 30 seconds.
@@ -60,7 +60,7 @@ Styled output keeps its escape bytes (`\u001b[...m`) in the files. [.gitattribut
 
 ## Check the TypeScript applications
 
-The applications the cases run are private conformance inputs, not lessons: `typescript/conformance/apps/` and `rust/conformance/apps/` hold the agents, interrupted, outcomes, projections and sources fixtures, jsonkit, textstat and the doctor and explain plugins. Run these commands from `typescript/` on Linux to build them and check their output.
+The applications the cases run are private conformance inputs, not lessons: `typescript/conformance/apps/` and `rust/conformance/apps/` hold the agents, interrupted, outcomes, projections, projections-flat and sources fixtures. Run these commands from `typescript/` on Linux to build them and check their output.
 
 ```sh
 pnpm run build
@@ -103,7 +103,7 @@ outcomes reads a JSON array of names from `-f` or stdin, so a real parse error d
 
 `projections` declares the smallest command graph that each routing, help and shell projection needs: the groups `tree branch leaf`, the alias `ls`, the hidden `peek`, the deprecated `read`, and a private plugin that adds the Command `ping`, the control option `--about`, a Command extension and a failure hint. `projections-flat` takes its sources at the root and installs no `help` command.
 
-sources declares the content argument `files`, the option `--bytes`, which puts each source's raw byte count in the text cell so a case can prove the bytes reach the action unchanged, and three options whose values each row repeats: `--level` (`oneOf`), `--limit` (`integer({ min: 0 })`, the alias `--max`, `SOURCES_LIMIT` and the configuration key `limit`), which also caps the rows, and `--mark` (`SOURCES_MARK` and the key `mark`), which styles a row in the `highlight` token. Its table quotes each source's text as a JSON string, so a line break or an empty source shows. It installs help, suggestions, the formatter, configuration, the Loom theme and `completion`, and no `--color` flag.
+sources declares the content argument `files`, the option `--bytes`, which puts each source's raw byte count in the text cell so a case can prove the bytes reach the action unchanged, and three options whose values each row repeats: `--level` (`oneOf`), `--limit` (`integer({ min: 0 })`, the alias `--max`, `SOURCES_LIMIT` and the configuration key `limit`), which also caps the rows, and `--mark` (`SOURCES_MARK` and the key `mark`), which styles a row in the `highlight` token. Its table quotes each source's text as a JSON string, so a line break or an empty source shows. It installs help, suggestions, the formatter, configuration, logging, the Loom theme and `completion`, and no `--color` flag. Logging writes each run's records to a file under the sandbox home and hints that file on a runtime failure, never on a usage failure, so a hinted failure would embed a machine path and no case may reach one; the usage failures prove the plugin by staying unhinted.
 
 ## Behavior outside the shared cases
 
@@ -112,7 +112,7 @@ Capture runs on pipes, so these cannot be exercised:
 - Terminal-only behavior: wrapping at a live terminal width (pipes print unwrapped), paging, live regions and progress rendering, spinners, and every question or prompt. The "missing required input" failure that appears when `--file` is absent at a terminal never occurs, because an empty stdin pipe counts as an available source (the case `outcomes-usage-missing-document-empty-stdin` records what happens instead).
 - The default view of a Command that names a piped view, such as `outcomes entries`: off a terminal the piped view renders, so a case reaches the default only by selecting it, as `outcomes-format-entries-list` does with `-o list`.
 - Signals, cancellation exit codes (129, 130, 131, 143), and the closed-reader exit 141.
-- Machine-specific output, excluded rather than normalized: `mcp config` and `mcp install` (they embed the absolute path of the program), `manpage install`, `manpage update`, and `completion install` (they write into the home folder and print its path), and the textstat hidden `--timing` line (it prints elapsed milliseconds). The `logging` and `configuration` plugins' on-disk state under the sandbox home is not captured.
+- Machine-specific output, excluded rather than normalized: `mcp config` and `mcp install` (they embed the absolute path of the program), `manpage install`, `manpage update`, and `completion install` (they write into the home folder and print its path). The `configuration` plugin's on-disk state under the sandbox home is not captured.
 - Output that depends on the platform: no case prints one, and the expected files are the Linux capture (see `platform` in `META.json`).
 - MCP behavior that needs overlapping requests: cancellation (`notifications/cancelled`), progress notifications from a long call, and the in-flight duplicate-id error. A scripted session answers one request before sending the next.
 - Terminal-only content input: stdin is always a pipe, and an inherited empty pipe counts as a source, so almost every sources case that names files ends with an empty `stdin` row. A run with files alone, and the "Expected at least 1 readable source" failure, need a terminal stdin and appear in no case.
@@ -120,10 +120,10 @@ Capture runs on pipes, so these cannot be exercised:
 
 ## Running the harness
 
-Run these commands from `rust/` to build the binaries of the applications under `rust/conformance/apps/` and check their output. On a shared machine, first set `TMPDIR` and keep the job cap, as the scratch rule in [rust/AGENTS.md](../rust/AGENTS.md#conventions) says. When run right after `cargo test --workspace --all-features` in the same target directory, `--workspace --all-features --tests` matches its feature unification so only the nine binaries compile and link (on its own, `--tests` also builds workspace test targets; for a standalone run, use `cargo build -p agents -p interrupted -p jsonkit -p outcomes -p projections -p projections-flat -p sources -p textstat -j 4` and `cargo run -p conformance-harness -j 4`):
+Run these commands from `rust/` to build the binaries of the applications under `rust/conformance/apps/` and check their output. On a shared machine, first set `TMPDIR` and keep the job cap, as the scratch rule in [rust/AGENTS.md](../rust/AGENTS.md#conventions) says. When run right after `cargo test --workspace --all-features` in the same target directory, `--workspace --all-features --tests` matches its feature unification so only the seven binaries compile and link (on its own, `--tests` also builds workspace test targets; for a standalone run, use `cargo build -p agents -p interrupted -p outcomes -p projections -p projections-flat -p sources -j 4` and `cargo run -p conformance-harness -j 4`):
 
 ```sh
-cargo build --workspace --all-features --tests --bin agents --bin interrupted --bin jsonkit --bin outcomes --bin projections --bin projections-flat --bin sources --bin textstat --bin conformance-harness -j 4
+cargo build --workspace --all-features --tests --bin agents --bin interrupted --bin outcomes --bin projections --bin projections-flat --bin sources --bin conformance-harness -j 4
 "${CARGO_TARGET_DIR:-target}/debug/conformance-harness"
 ```
 
@@ -141,7 +141,7 @@ The table reports passed, failed, accepted, behind, and stale cases. The harness
 
 [accepted.json](../rust/conformance/accepted.json) lists intentional Rust differences. Each entry gives the case id, the differing parts, a snippet from its row in [the deviation register](../rust/docs/deviations.md), and a reason.
 
-[behind.json](../rust/conformance/behind.json) lists cases where Rust has yet to match the shared expectations. Each entry gives the case id and the exact set of differing parts. Rust work only shrinks the list. Remove the parts that now match, or remove the entry once every part matches. A TypeScript change that intentionally alters expected output adds the new differences in the same change. On a pull request, the `rust_linux` CI job runs `--check-growth` against the base branch, so a case can join the list or gain a part only in the change that alters its expected files, or move there with the parts the base's `accepted.json` lists for it. Run with `--write-behind` to generate a candidate list with the exact differing parts for each case outside `accepted.json`. It refuses to run while either list names a case that no longer exists, so a change that renames or removes a case edits that entry by hand first. Rust's plugin tests under `rust/crates/loomcli-plugins/tests` declare their own copies of the applications' Commands, so a Rust fix to an application's declaration updates those copies too, or `cargo test` fails on the cases it fixed.
+[behind.json](../rust/conformance/behind.json) lists cases where Rust has yet to match the shared expectations. Each entry gives the case id and the exact set of differing parts. Rust work only shrinks the list. Remove the parts that now match, or remove the entry once every part matches. A TypeScript change that intentionally alters expected output adds the new differences in the same change. On a pull request, the `rust_linux` CI job runs `--check-growth` against the base branch, so a case can join the list or gain a part only in the change that alters its expected files, or move there with the parts the base's `accepted.json` lists for it. Run with `--write-behind` to generate a candidate list with the exact differing parts for each case outside `accepted.json`. It refuses to run while either list names a case that no longer exists, so a change that renames or removes a case edits that entry by hand first. Rust's plugin test `rust/crates/loomcli-plugins/tests/suite/completion_scripts.rs` also compares each printed completion script with the expected stdout of its `projections-completion-script-*` case, outside the parts the two lists name, so `cargo test` fails when a script and its case disagree.
 
 Both lists use the part names `stdout`, `stderr`, `exit`, and `files`. In either list, any difference outside the listed parts fails the case. A case counts as accepted while it differs in one or more parts listed in `accepted.json`. An accepted case that matches in full is stale. A case counts as behind when its differing parts are exactly the parts listed in `behind.json`. If the remaining differences cover fewer parts than the entry lists, the entry is stale.
 

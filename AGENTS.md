@@ -34,8 +34,7 @@ Choose evidence by what the change needs to show. A lesson should be free to cha
 Check formatting, lint, typecheck, and compile each lesson. Skip assembly checks, tests per README
 capability, unit tests, output snapshots, runtime matrices, and conformance. The sole exception is
 a lesson about testing, which also runs the tests it teaches. Keep package fixtures and conformance
-inputs independent of lessons. During migration, `jsonkit`, `textstat`, and their plugins `doctor`
-and `explain` remain conformance inputs in both workspaces, under each root's `conformance/apps/`.
+inputs independent of lessons.
 
 Keep the acceptance plan beside the tests in the owning package. Exercise the public API in-process with a mock process handle unless only a real process can demonstrate the behavior, such as a shell loading a completion script or the exit status after a signal. Review the authoring syntax as well as the test results. Ship platform-specific code only with CI evidence on that platform. A simulated platform cannot establish support.
 

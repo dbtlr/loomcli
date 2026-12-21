@@ -14,14 +14,14 @@ use serde_json::{Value, json};
 /// The head list every library scenario checks: two cases, one owing two parts.
 fn head() -> Value {
     json!({ "behind": [
-        { "id": "jsonkit-a", "parts": ["stdout"] },
-        { "id": "textstat-b", "parts": ["stderr", "exit"] },
+        { "id": "outcomes-a", "parts": ["stdout"] },
+        { "id": "sources-b", "parts": ["stderr", "exit"] },
     ] })
 }
 
-/// The head list without `jsonkit-a`, the base most scenarios start from.
+/// The head list without `outcomes-a`, the base most scenarios start from.
 fn base_without_a() -> Value {
-    json!({ "behind": [{ "id": "textstat-b", "parts": ["stderr", "exit"] }] })
+    json!({ "behind": [{ "id": "sources-b", "parts": ["stderr", "exit"] }] })
 }
 
 fn none_accepted() -> Value {
@@ -85,7 +85,7 @@ fn a_list_that_shrinks_passes() {
     wider["behind"]
         .as_array_mut()
         .expect("a behind array")
-        .push(json!({ "id": "jsonkit-zz-fixed", "parts": ["stdout"] }));
+        .push(json!({ "id": "outcomes-zz-fixed", "parts": ["stdout"] }));
     assert!(verdict(&scenario("shrinks", &wider, &none_accepted(), &[])).0);
 }
 
@@ -101,7 +101,7 @@ fn growth_with_no_expected_change_fails_naming_the_case_and_part() {
         ],
     ));
     assert!(!passed, "{text}");
-    assert!(text.contains("\n  jsonkit-a: stdout\n"), "{text}");
+    assert!(text.contains("\n  outcomes-a: stdout\n"), "{text}");
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn growth_explained_by_the_cases_expected_files_passes_even_for_a_quoted_path() 
         &none_accepted(),
         &[
             "rust/conformance/behind.json",
-            "conformance/expected/jsonkit-a/files/r\u{e9}sum\u{e9} \"1\".txt",
+            "conformance/expected/outcomes-a/files/r\u{e9}sum\u{e9} \"1\".txt",
         ],
     ));
     assert!(passed, "{text}");
@@ -120,7 +120,7 @@ fn growth_explained_by_the_cases_expected_files_passes_even_for_a_quoted_path() 
 
 #[test]
 fn a_case_the_base_accepted_may_move_to_the_behind_list_with_its_accepted_parts() {
-    let accepted = accepting("jsonkit-a", &["stdout"]);
+    let accepted = accepting("outcomes-a", &["stdout"]);
     let (passed, text) = verdict(&scenario(
         "from-accepted",
         &base_without_a(),
@@ -132,7 +132,7 @@ fn a_case_the_base_accepted_may_move_to_the_behind_list_with_its_accepted_parts(
 
 #[test]
 fn a_case_the_base_accepted_may_not_gain_a_part_it_never_accepted_on_the_move() {
-    let accepted = accepting("jsonkit-a", &["exit"]);
+    let accepted = accepting("outcomes-a", &["exit"]);
     let (passed, text) = verdict(&scenario(
         "from-accepted-wider",
         &base_without_a(),
@@ -140,14 +140,14 @@ fn a_case_the_base_accepted_may_not_gain_a_part_it_never_accepted_on_the_move() 
         &[],
     ));
     assert!(!passed, "{text}");
-    assert!(text.contains("\n  jsonkit-a: stdout\n"), "{text}");
+    assert!(text.contains("\n  outcomes-a: stdout\n"), "{text}");
 }
 
 #[test]
 fn the_first_accepted_entry_for_a_case_decides_as_the_runner_reads_it() {
     let accepted = json!({ "accepted": [
-        { "id": "jsonkit-a", "parts": ["exit"], "row": "r", "reason": "x" },
-        { "id": "jsonkit-a", "parts": ["stdout"], "row": "r", "reason": "x" },
+        { "id": "outcomes-a", "parts": ["exit"], "row": "r", "reason": "x" },
+        { "id": "outcomes-a", "parts": ["stdout"], "row": "r", "reason": "x" },
     ] });
     let (passed, text) = verdict(&scenario(
         "duplicate-accepted",
@@ -236,7 +236,7 @@ fn check_growth_with_a_selection_exits_2() {
         "--changed".as_ref(),
         s.changed.as_os_str(),
         "--only".as_ref(),
-        "jsonkit".as_ref(),
+        "outcomes".as_ref(),
     ]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "{stderr}");

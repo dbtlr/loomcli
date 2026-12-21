@@ -152,30 +152,6 @@ const workspaceTargets = [
     outDirs: [],
   },
   {
-    deps: ['bundle-libraries'],
-    inputs: [
-      'conformance/apps/explain/package.json',
-      'conformance/apps/explain/tsconfig.json',
-      'conformance/apps/explain/src',
-    ],
-    name: 'explain',
-    outDirs: ['conformance/apps/explain/dist'],
-    sourceMaps: false,
-    tsconfig: 'conformance/apps/explain/tsconfig.json',
-  },
-  {
-    deps: ['bundle-libraries'],
-    inputs: [
-      'conformance/apps/doctor/package.json',
-      'conformance/apps/doctor/tsconfig.json',
-      'conformance/apps/doctor/src',
-    ],
-    name: 'doctor',
-    outDirs: ['conformance/apps/doctor/dist'],
-    sourceMaps: false,
-    tsconfig: 'conformance/apps/doctor/tsconfig.json',
-  },
-  {
     deps: ['bundle-libraries', 'json'],
     inputs: ['packages/loom/package.json', 'packages/loom/tsconfig.json', 'packages/loom/src'],
     name: 'loom-check',
@@ -312,30 +288,6 @@ const workspaceTargets = [
     sourceMaps: false,
     tsconfig: 'conformance/apps/outcomes/tsconfig.json',
   },
-  {
-    deps: ['bundle-libraries', 'explain'],
-    inputs: [
-      'conformance/apps/textstat/package.json',
-      'conformance/apps/textstat/tsconfig.json',
-      'conformance/apps/textstat/src',
-    ],
-    name: 'textstat-check',
-    outDirs: [],
-    sourceMaps: false,
-    tsconfig: 'conformance/apps/textstat/tsconfig.json',
-  },
-  {
-    deps: ['bundle-libraries', 'explain', 'doctor'],
-    inputs: [
-      'conformance/apps/jsonkit/package.json',
-      'conformance/apps/jsonkit/tsconfig.json',
-      'conformance/apps/jsonkit/src',
-    ],
-    name: 'jsonkit-check',
-    outDirs: [],
-    sourceMaps: false,
-    tsconfig: 'conformance/apps/jsonkit/tsconfig.json',
-  },
 ];
 
 const workspaceTargetsByName = new Map(workspaceTargets.map((target) => [target.name, target]));
@@ -385,20 +337,6 @@ const conformanceTargets = [
     inputs: ['conformance/apps/outcomes/package.json', 'conformance/apps/outcomes/src'],
     name: 'conformance:outcomes',
     outDirs: ['conformance/apps/outcomes/dist'],
-  },
-  {
-    cwd: 'conformance/apps/textstat',
-    deps: ['build-loom', 'core', 'plugins', 'validators', 'explain'],
-    inputs: ['conformance/apps/textstat/package.json', 'conformance/apps/textstat/src'],
-    name: 'conformance:textstat',
-    outDirs: ['conformance/apps/textstat/dist'],
-  },
-  {
-    cwd: 'conformance/apps/jsonkit',
-    deps: ['build-loom', 'core', 'plugins', 'validators', 'explain', 'doctor'],
-    inputs: ['conformance/apps/jsonkit/package.json', 'conformance/apps/jsonkit/src'],
-    name: 'conformance:jsonkit',
-    outDirs: ['conformance/apps/jsonkit/dist'],
   },
 ];
 

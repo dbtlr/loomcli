@@ -29,12 +29,10 @@ const scratch = join(repo, '.scratch');
 const APPS = new Set([
   'agents',
   'interrupted',
-  'jsonkit',
   'outcomes',
   'projections',
   'projections-flat',
   'sources',
-  'textstat',
 ]);
 const TIMEOUT_MS = 30_000;
 const SANDBOX_TOKEN = '{sandbox}';

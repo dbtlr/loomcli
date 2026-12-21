@@ -17,6 +17,7 @@ loomcli-plugins = { path = "../../../crates/loomcli-plugins", features = [
     "config-toml",
     "format",
     "help",
+    "logging",
     "suggestions",
     "table",
     "theme",

@@ -82,7 +82,7 @@ declare module '@loomcli/core' {
 }
 ```
 
-`ActionHandler<typeof declaration>` works for a Command and for the root alike. `ActionArgs<typeof declaration>` and `ActionOptions<typeof declaration>` derive the same two objects for a handler that names its parameters separately, as `textstat` does. A handler written inline in `action()` needs no helper, because it infers its context from the declaration it receives. An extracted handler is also what a unit test calls, with the context `@loomcli/testing`'s [`actionContext`](testing.md#actioncontext) builds for it; an inline handler has no public way to reach it.
+`ActionHandler<typeof declaration>` works for a Command and for the root alike. `ActionArgs<typeof declaration>` and `ActionOptions<typeof declaration>` derive the same two objects for a handler that names its parameters separately. A handler written inline in `action()` needs no helper, because it infers its context from the declaration it receives. An extracted handler is also what a unit test calls, with the context `@loomcli/testing`'s [`actionContext`](testing.md#actioncontext) builds for it; an inline handler has no public way to reach it.
 
 ### Loading an action's work when it runs
 

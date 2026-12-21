@@ -1,6 +1,6 @@
 // Measures editor responsiveness at an ActionHandler site by driving the TypeScript LSP server.
 // Usage: node scripts/measure-editor-latency.mjs [file] [needle]
-// The file defaults to textstat's extracted action.
+// The file defaults to the outcomes fixture's extracted `show` action.
 // The needle is the text whose position the server is asked about.
 // The report lists cold and warm hover, completion, and diagnostic times in milliseconds.
 // It ends with the type and instantiation counts and the check time of the file's project.
@@ -14,8 +14,8 @@ const { default: executable } = await import(
   pathToFileURL(join(root, 'node_modules/typescript/lib/getExePath.js')).href
 );
 const compiler = executable();
-const file = resolvePath(root, process.argv[2] ?? 'conformance/apps/textstat/src/count-files.ts');
-const needle = process.argv[3] ?? 'out.results(';
+const file = resolvePath(root, process.argv[2] ?? 'conformance/apps/outcomes/src/commands.ts');
+const needle = process.argv[3] ?? 'out.print(';
 const project = nearestProject(dirname(file));
 const uri = pathToFileURL(file).href;
 

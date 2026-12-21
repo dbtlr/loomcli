@@ -14,8 +14,6 @@ import { basename, join } from 'node:path';
 const fixtureNames: ReadonlySet<string> = new Set([
   'app',
   'copyit',
-  'doctor',
-  'explain',
   'fetchit',
   'heimdall',
   'jsonkit',

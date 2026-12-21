@@ -173,7 +173,7 @@ Help, version, and verbose have fixed short spellings. Configuration, the format
 | Configuration | `--no-config` | None | Fixed; long-only. |
 | Formatter | `--format` | None by default; textstat chooses `-f`, jsonkit chooses `-o`. | Keeps jsonkit's `-f` for its document. |
 | Manifest | `--manifest` | None by default; both examples choose `-M`. | Keeps textstat's `-m` for its metric. |
-| Private example plugin | `--explain` | `-e` | Fixed in the example plugin. |
+| Example `explain` plugin | `--explain` | `-e` | Fixed in the example plugin. |
 | Verbose | `--verbose` | `-v` | Fixed; jsonkit installs it. |
 | Verbose | `--quiet` | `-q` | Fixed; jsonkit installs it. |
 | textstat | `--metric` | `-m` | Selects bytes, words, or lines. |
