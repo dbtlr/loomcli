@@ -52,7 +52,7 @@ export const reader = new Application('reader', {
 });
 ```
 
-Core's default text for `FatalError` already prints `message`, then each hint. This override prints the sentence alone, without hints, as jsonkit and textstat do. A `FatalError` view that escapes the whole message, `style.escape(failure.message)`, shows each frame's delimiters as text, so a completion install that cannot reach its folder prints `Cannot reach ["nowrap"]/…` with the delimiters visible. Under a phrasebook it also prints English, because `failure.message` is the English sentence. Jsonkit and textstat print `message` and escape each operator value where they raise.
+Core's default text for `FatalError` already prints `message`, then each hint. This override prints the sentence alone, without hints. A `FatalError` view that escapes the whole message, `style.escape(failure.message)`, shows each frame's delimiters as text, so a completion install that cannot reach its folder prints `Cannot reach ["nowrap"]/…` with the delimiters visible. Under a phrasebook it also prints English, because `failure.message` is the English sentence. An application that prints `message` this way escapes each operator value where it raises the failure.
 
 ### Failure view context
 

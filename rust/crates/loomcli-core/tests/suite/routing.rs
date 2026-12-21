@@ -632,12 +632,11 @@ async fn a_receiver_keeps_only_the_declarations_made_on_it() {
     );
 }
 
-/// The structural shape of the conformance corpus' `jsonkit`: global help, verbosity, and format
-/// options, a root with an action and its own `--file`, and leaves and a nested group that each
-/// declare `--file`. The plugins' Commands and hints belong to a later stage.
-fn jsonkit() -> App {
+/// A document reader's command shape: global help, verbosity, and format options, a root with an
+/// action and its own `--file`, and leaves and a nested group that each declare `--file`.
+fn reader() -> App {
     let leaf = |name: &str| Command::new(name).option("file", Opt::string().short('f'));
-    Application::new("jsonkit")
+    Application::new("reader")
         .global_option("help", Opt::boolean().short('h'))
         .global_option("verbose", Opt::count().short('v'))
         .global_option("format", Opt::string().short('o'))
@@ -661,8 +660,8 @@ fn jsonkit() -> App {
 }
 
 #[tokio::test]
-async fn mirrors_the_first_line_of_the_jsonkit_usage_corpus() {
-    let app = jsonkit();
+async fn each_usage_failure_of_the_reader_shape_names_its_fault_on_the_first_line() {
+    let app = reader();
     let unknown = "Supply a declared option; prefix a hyphenated path with \"./\".";
     let argument_correction = "Supply a declared option, or pass it as an argument after \"--\".";
     let cases: &[(&[&str], String)] = &[
@@ -764,7 +763,7 @@ async fn mirrors_the_first_line_of_the_jsonkit_usage_corpus() {
         assert_eq!(ran.stdout, "", "{argv:?}");
         assert_eq!(
             ran.stderr.lines().next(),
-            Some(format!("jsonkit: {line}").as_str()),
+            Some(format!("reader: {line}").as_str()),
             "{argv:?}"
         );
     }

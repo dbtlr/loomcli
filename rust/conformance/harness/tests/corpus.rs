@@ -1,6 +1,6 @@
 //! Runs the whole corpus against the built conformance application binaries.
 //!
-//! Ignored by default because it needs `cargo build -p agents -p interrupted -p jsonkit -p outcomes -p projections -p projections-flat -p sources -p textstat` first:
+//! Ignored by default because it needs `cargo build -p agents -p interrupted -p outcomes -p projections -p projections-flat -p sources` first:
 //! `cargo test -p conformance-harness -- --ignored`.
 
 #![allow(clippy::expect_used)]
@@ -14,12 +14,12 @@ fn a_run_rejects_unexpected_entries_in_the_folders_it_checks() {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("orphan-expectations");
     let expected = root.join("expected");
     fs::create_dir_all(root.join("cases")).expect("create the case folder");
-    for name in ["jsonkit-known", "textstat-old", "jsonkit-old"] {
+    for name in ["outcomes-known", "sources-old", "outcomes-old"] {
         fs::create_dir_all(expected.join(name)).expect("create an expected folder");
     }
     fs::write(
-        root.join("cases/jsonkit.json"),
-        r#"{"cases":[{"app":"jsonkit","argv":[],"id":"jsonkit-known"}]}"#,
+        root.join("cases/outcomes.json"),
+        r#"{"cases":[{"app":"outcomes","argv":[],"id":"outcomes-known"}]}"#,
     )
     .expect("write the case");
     fs::write(expected.join("META.json"), "{}").expect("write the metadata file");
@@ -29,21 +29,21 @@ fn a_run_rejects_unexpected_entries_in_the_folders_it_checks() {
     let selected: Vec<_> = cases.iter().collect();
     let full = check_expected_entries(&root, &selected, true);
     let filtered = check_expected_entries(&root, &selected, false);
-    fs::write(expected.join("jsonkit-known/extra"), "unexpected file")
+    fs::write(expected.join("outcomes-known/extra"), "unexpected file")
         .expect("write an extra file");
-    fs::write(expected.join("jsonkit-known/stdin"), "unexpected stdin")
+    fs::write(expected.join("outcomes-known/stdin"), "unexpected stdin")
         .expect("write unexpected stdin");
     let unexpected = check_expected_entries(&root, &selected, false);
     fs::remove_dir_all(&root).expect("remove the test corpus");
 
     assert_eq!(
         full.expect_err("a full run rejects orphan expectations"),
-        "expected/NOTES: no case owns this entry\nexpected/jsonkit-old: no case owns this entry\nexpected/textstat-old: no case owns this entry"
+        "expected/NOTES: no case owns this entry\nexpected/outcomes-old: no case owns this entry\nexpected/sources-old: no case owns this entry"
     );
     filtered.expect("a filtered run ignores orphan expectations");
     assert_eq!(
         unexpected.expect_err("a filtered run rejects unexpected case entries"),
-        "expected/jsonkit-known/extra: unexpected entry\nexpected/jsonkit-known/stdin: unexpected entry"
+        "expected/outcomes-known/extra: unexpected entry\nexpected/outcomes-known/stdin: unexpected entry"
     );
 }
 

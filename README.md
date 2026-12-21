@@ -24,7 +24,7 @@ Use a [table](docs/plugins/pack-views.md#table) to compare rows and [records](do
 
 <img src="brand/table.png" width="388" alt="textstat counts words in seven Markdown files. The counts line up on the right and the total of 21,600 is highlighted in copper."> <img src="brand/records.png" width="388" alt="jsonkit shows two records. The name key holds a string and plugins holds an array with two items. The keys are highlighted and the labels are dimmed.">
 
-The screenshots come from two small applications that Loom's [shared tests](conformance/README.md) run. `textstat` counts words in [the toolchain docs](docs/toolchain/README.md), and `jsonkit` describes the two keys of `{"name":"Loom","plugins":["help","mcp"]}`.
+The screenshots show two small sample applications built on Loom. `textstat` counts words in [the toolchain docs](docs/toolchain/README.md), and `jsonkit` describes the two keys of `{"name":"Loom","plugins":["help","mcp"]}`.
 
 ### The same rows as JSON Lines
 

@@ -10,6 +10,7 @@ use loomcli_plugins::config::toml::TOML;
 use loomcli_plugins::config::{ConfigurationSettings, Scope, configuration};
 use loomcli_plugins::format::format;
 use loomcli_plugins::help::help;
+use loomcli_plugins::logging::logging;
 use loomcli_plugins::suggestions::suggestions;
 use loomcli_plugins::table::{Alignment, Column, TableConfig, table};
 use loomcli_plugins::theme::loom_theme;
@@ -154,6 +155,7 @@ fn main() -> std::process::ExitCode {
             suggestions(),
             format().short('f'),
             config.plugin,
+            logging(),
             loom_theme(ThemeMapping::default()),
             completion(),
         ))

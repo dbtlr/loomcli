@@ -127,111 +127,111 @@ mod tests {
     #[test]
     fn a_list_that_only_shrinks_has_no_growth() {
         let base = list(&[
-            ("jsonkit-a", &[Part::Stdout, Part::Stderr]),
-            ("jsonkit-b", &[Part::Exit]),
+            ("outcomes-a", &[Part::Stdout, Part::Stderr]),
+            ("outcomes-b", &[Part::Exit]),
         ]);
-        let head = list(&[("jsonkit-a", &[Part::Stdout])]);
+        let head = list(&[("outcomes-a", &[Part::Stdout])]);
         assert_eq!(grown(&base, &head), []);
         assert_eq!(grown(&base, &base), []);
     }
 
     #[test]
     fn a_new_entry_grows_by_every_part_it_lists() {
-        let base = list(&[("jsonkit-a", &[Part::Stdout])]);
+        let base = list(&[("outcomes-a", &[Part::Stdout])]);
         let head = list(&[
-            ("jsonkit-a", &[Part::Stdout]),
-            ("textstat-b", &[Part::Stderr, Part::Files]),
+            ("outcomes-a", &[Part::Stdout]),
+            ("sources-b", &[Part::Stderr, Part::Files]),
         ]);
         assert_eq!(
             grown(&base, &head),
-            [growth("textstat-b", &[Part::Stderr, Part::Files])]
+            [growth("sources-b", &[Part::Stderr, Part::Files])]
         );
     }
 
     #[test]
     fn a_widened_entry_grows_by_the_parts_the_base_lacked_even_when_it_drops_others() {
-        let base = list(&[("jsonkit-a", &[Part::Stdout, Part::Exit])]);
-        let head = list(&[("jsonkit-a", &[Part::Stderr, Part::Exit])]);
-        assert_eq!(grown(&base, &head), [growth("jsonkit-a", &[Part::Stderr])]);
+        let base = list(&[("outcomes-a", &[Part::Stdout, Part::Exit])]);
+        let head = list(&[("outcomes-a", &[Part::Stderr, Part::Exit])]);
+        assert_eq!(grown(&base, &head), [growth("outcomes-a", &[Part::Stderr])]);
     }
 
     #[test]
     fn growth_comes_sorted_by_case_id() {
-        let head = list(&[("textstat-z", &[Part::Exit]), ("jsonkit-a", &[Part::Exit])]);
+        let head = list(&[("sources-z", &[Part::Exit]), ("outcomes-a", &[Part::Exit])]);
         let ids: Vec<_> = grown(&Behind::new(), &head)
             .into_iter()
             .map(|g| g.id)
             .collect();
-        assert_eq!(ids, ["jsonkit-a", "textstat-z"]);
+        assert_eq!(ids, ["outcomes-a", "sources-z"]);
     }
 
     #[test]
     fn a_changed_expected_file_explains_only_its_own_cases_growth() {
         let found = vec![
-            growth("jsonkit-a", &[Part::Stdout]),
-            growth("jsonkit-b", &[Part::Stderr]),
+            growth("outcomes-a", &[Part::Stdout]),
+            growth("outcomes-b", &[Part::Stderr]),
         ];
         let changed = paths(&[
-            "conformance/expected/jsonkit-a/stdout",
+            "conformance/expected/outcomes-a/stdout",
             "rust/crates/loomcli-core/src/lib.rs",
             "rust/conformance/behind.json",
         ]);
         assert_eq!(
             unexplained(found, &changed, &Behind::new()),
-            [growth("jsonkit-b", &[Part::Stderr])]
+            [growth("outcomes-b", &[Part::Stderr])]
         );
     }
 
     #[test]
     fn a_case_id_that_prefixes_another_explains_neither_the_other_nor_itself() {
-        let found = vec![growth("jsonkit-a", &[Part::Stdout])];
+        let found = vec![growth("outcomes-a", &[Part::Stdout])];
         let changed = paths(&[
-            "conformance/expected/jsonkit-ab/stdout",
+            "conformance/expected/outcomes-ab/stdout",
             "conformance/expected/META.json",
-            "conformance/cases/jsonkit.json",
-            "rust/conformance/expected/jsonkit-a/stdout",
+            "conformance/cases/outcomes.json",
+            "rust/conformance/expected/outcomes-a/stdout",
         ]);
         assert_eq!(
             unexplained(found.clone(), &changed, &Behind::new()),
             found,
-            "only a file under conformance/expected/jsonkit-a/ explains jsonkit-a"
+            "only a file under conformance/expected/outcomes-a/ explains outcomes-a"
         );
     }
 
     #[test]
     fn the_base_accepted_explains_only_the_parts_it_accepted_for_its_own_case() {
         let found = vec![
-            growth("jsonkit-a", &[Part::Stdout, Part::Exit]),
-            growth("jsonkit-b", &[Part::Stdout]),
+            growth("outcomes-a", &[Part::Stdout, Part::Exit]),
+            growth("outcomes-b", &[Part::Stdout]),
         ];
-        let accepted = list(&[("jsonkit-a", &[Part::Stdout])]);
+        let accepted = list(&[("outcomes-a", &[Part::Stdout])]);
         assert_eq!(
             unexplained(found, &[], &accepted),
             [
-                growth("jsonkit-a", &[Part::Exit]),
-                growth("jsonkit-b", &[Part::Stdout])
+                growth("outcomes-a", &[Part::Exit]),
+                growth("outcomes-b", &[Part::Stdout])
             ]
         );
     }
 
     #[test]
     fn a_files_part_is_explained_by_a_changed_file_under_the_cases_files_folder() {
-        let found = vec![growth("jsonkit-a", &[Part::Files])];
-        let changed = paths(&["conformance/expected/jsonkit-a/files/out/report.json"]);
+        let found = vec![growth("outcomes-a", &[Part::Files])];
+        let changed = paths(&["conformance/expected/outcomes-a/files/out/report.json"]);
         assert_eq!(unexplained(found, &changed, &Behind::new()), []);
     }
 
     #[test]
     fn the_report_names_each_case_and_part_and_the_rule() {
         let text = render(&[
-            growth("jsonkit-a", &[Part::Stdout, Part::Exit]),
-            growth("textstat-b", &[Part::Files]),
+            growth("outcomes-a", &[Part::Stdout, Part::Exit]),
+            growth("sources-b", &[Part::Files]),
         ]);
         assert_eq!(
             text,
             "behind.json grows for cases whose expected output this change leaves unchanged:\n  \
-             jsonkit-a: stdout, exit\n  \
-             textstat-b: files\n\
+             outcomes-a: stdout, exit\n  \
+             sources-b: files\n\
              Rust work only shrinks behind.json, so a new difference here is a regression \
              to fix. A case may be added or widened only in the change that alters its files under \
              conformance/expected/, or that moves the parts accepted.json listed for it.\n"

@@ -19,14 +19,7 @@
     "exactOptionalPropertyTypes": true,
     "types": ["node"]
   },
-  "include": [
-    "vite.config.ts",
-    "packages/**/*.ts",
-    "conformance/apps/doctor/**/*.ts",
-    "conformance/apps/explain/**/*.ts",
-    "conformance/apps/textstat/**/*.ts",
-    "scripts/**/*.ts"
-  ],
+  "include": ["vite.config.ts", "packages/**/*.ts", "scripts/**/*.ts"],
   "exclude": [
     "**/dist/**",
     "node_modules",

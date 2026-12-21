@@ -57,7 +57,7 @@ loomcli_testing::assert_assembles(&notes());
 - `alias(name)` adds an unadvertised name the operator may type. `visible_alias(name)` advertises the alias beside the Command's own name.
 - `hidden()` keeps a Command off help and completion while it still runs.
 - `deprecated(message)` keeps a Command working and prints the message wherever it is listed.
-- Core sets no depth limit. jsonkit's `stats depth max` routes three levels below the root.
+- Core sets no depth limit. A Command such as `stats depth max` routes three levels below the root.
 
 `GroupApplication` and `GroupCommand` name a declaration that has children and no action. One that ends in `action()` is `Application<I, R>` or `Command<I, R>`, where `I` is its inputs type and `R` its result.
 
@@ -639,7 +639,7 @@ let app = Application::new("jq-lite")
     });
 ```
 
-`override_view(failure::<F>(), FailureView::new(...))` in `Application::overrides` replaces how a class renders. jsonkit and textstat print a `FatalError` without the application-name prefix this way.
+`override_view(failure::<F>(), FailureView::new(...))` in `Application::overrides` replaces how a class renders, such as printing a `FatalError` without the application-name prefix.
 
 ## Providers
 

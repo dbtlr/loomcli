@@ -246,24 +246,6 @@ importers:
         specifier: workspace:*
         version: link:../../../packages/loom
 
-  conformance/apps/doctor:
-    dependencies:
-      '@loomcli/core':
-        specifier: workspace:*
-        version: link:../../../packages/core
-      '@loomcli/plugins':
-        specifier: workspace:*
-        version: link:../../../packages/plugins
-
-  conformance/apps/explain:
-    dependencies:
-      '@loomcli/core':
-        specifier: workspace:*
-        version: link:../../../packages/core
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
-
   conformance/apps/interrupted:
     dependencies:
       '@loomcli/core':
@@ -272,28 +254,6 @@ importers:
       '@loomcli/plugins':
         specifier: workspace:*
         version: link:../../../packages/plugins
-    devDependencies:
-      '@loomcli/loom':
-        specifier: workspace:*
-        version: link:../../../packages/loom
-
-  conformance/apps/jsonkit:
-    dependencies:
-      '@loom/doctor':
-        specifier: workspace:*
-        version: link:../doctor
-      '@loom/explain':
-        specifier: workspace:*
-        version: link:../explain
-      '@loomcli/core':
-        specifier: workspace:*
-        version: link:../../../packages/core
-      '@loomcli/plugins':
-        specifier: workspace:*
-        version: link:../../../packages/plugins
-      '@loomcli/validators':
-        specifier: workspace:*
-        version: link:../../../packages/validators
     devDependencies:
       '@loomcli/loom':
         specifier: workspace:*
@@ -355,28 +315,6 @@ importers:
 
   conformance/apps/sources:
     dependencies:
-      '@loomcli/core':
-        specifier: workspace:*
-        version: link:../../../packages/core
-      '@loomcli/plugins':
-        specifier: workspace:*
-        version: link:../../../packages/plugins
-      '@loomcli/validators':
-        specifier: workspace:*
-        version: link:../../../packages/validators
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
-    devDependencies:
-      '@loomcli/loom':
-        specifier: workspace:*
-        version: link:../../../packages/loom
-
-  conformance/apps/textstat:
-    dependencies:
-      '@loom/explain':
-        specifier: workspace:*
-        version: link:../explain
       '@loomcli/core':
         specifier: workspace:*
         version: link:../../../packages/core

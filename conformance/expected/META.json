@@ -3,6 +3,6 @@
   "node_version": "v24.24.0",
   "platform": "linux",
   "reference_build": "workspace dist",
-  "reference_had_uncommitted_changes": false,
-  "reference_revision": "7d74f565af00abaad477bdb46e9ef93cc101cc45"
+  "reference_had_uncommitted_changes": true,
+  "reference_revision": "1a100df51eb549e2f15519fec0f31c65bb0d1e4e"
 }

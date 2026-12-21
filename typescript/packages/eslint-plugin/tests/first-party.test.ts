@@ -18,18 +18,9 @@ const sourceDirectories = [
   'packages/plugins/src',
   'packages/prompts/src',
   'packages/loom/src',
-  ...[
-    'agents',
-    'doctor',
-    'explain',
-    'interrupted',
-    'jsonkit',
-    'outcomes',
-    'projections',
-    'projections-flat',
-    'sources',
-    'textstat',
-  ].map((name) => `conformance/apps/${name}/src`),
+  ...['agents', 'interrupted', 'outcomes', 'projections', 'projections-flat', 'sources'].map(
+    (name) => `conformance/apps/${name}/src`,
+  ),
 ];
 
 /** The TypeScript files under a source directory, relative to the repository root. */
@@ -61,7 +52,7 @@ const config: Linter.Config[] = [
 ];
 
 test('the declarations Loom ships in its own packages and conformance inputs pass every rule', () => {
-  expect(sourceDirectories).toContain('conformance/apps/textstat/src');
+  expect(sourceDirectories).toContain('conformance/apps/sources/src');
   const files = sourceDirectories.flatMap((directory) => sourceFiles(directory));
   expect(files.length).toBeGreaterThan(50);
   const reports = files.flatMap((path) =>

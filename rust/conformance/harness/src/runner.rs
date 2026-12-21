@@ -15,15 +15,13 @@ use crate::exec::{Input, Spec, TIMEOUT, run_process};
 use crate::sandbox::{Layout, normalize, scrubbed_env, work_spellings};
 
 /// The applications the corpus runs.
-pub const APPS: [&str; 8] = [
+pub const APPS: [&str; 6] = [
     "agents",
     "interrupted",
-    "jsonkit",
     "outcomes",
     "projections",
     "projections-flat",
     "sources",
-    "textstat",
 ];
 
 /// The Rust workspace that contains the harness.
@@ -327,7 +325,7 @@ mod tests {
     #[test]
     fn a_listed_case_that_matches_fails_as_stale() {
         let differences = sample_differences();
-        let status = differences.classify("jsonkit-example", &[]);
+        let status = differences.classify("outcomes-example", &[]);
         assert_eq!(status, Status::StaleBehind);
         assert!(!crate::report::succeeded(&[case_result(status)]));
     }
@@ -337,8 +335,8 @@ mod tests {
         let mut differences = sample_differences();
         differences
             .behind
-            .insert("jsonkit-example".into(), vec![Part::Stdout, Part::Exit]);
-        let status = differences.classify("jsonkit-example", &[Part::Stdout]);
+            .insert("outcomes-example".into(), vec![Part::Stdout, Part::Exit]);
+        let status = differences.classify("outcomes-example", &[Part::Stdout]);
         assert_eq!(status, Status::StaleBehind);
         let mut result = case_result(status);
         result.parts.push(Part::Stdout);
@@ -355,11 +353,11 @@ mod tests {
         let mut differences = sample_differences();
         let parts = [Part::Stdout];
         assert_eq!(
-            differences.classify("jsonkit-example", &parts),
+            differences.classify("outcomes-example", &parts),
             Status::Behind
         );
-        differences.behind.remove("jsonkit-example");
-        let status = differences.classify("jsonkit-example", &parts);
+        differences.behind.remove("outcomes-example");
+        let status = differences.classify("outcomes-example", &parts);
         assert_eq!(status, Status::Failed);
         assert!(!crate::report::succeeded(&[case_result(status)]));
     }
@@ -367,29 +365,29 @@ mod tests {
     #[test]
     fn a_list_entry_allows_only_the_parts_it_names() {
         let mut differences = sample_differences();
-        assert!(differences.allows("jsonkit-example", Part::Stdout));
-        assert!(!differences.allows("jsonkit-example", Part::Stderr));
-        assert!(!differences.allows("jsonkit-other", Part::Stdout));
+        assert!(differences.allows("outcomes-example", Part::Stdout));
+        assert!(!differences.allows("outcomes-example", Part::Stderr));
+        assert!(!differences.allows("outcomes-other", Part::Stdout));
         differences.behind.clear();
         differences.accepted.push(Accepted {
-            id: "jsonkit-example".into(),
+            id: "outcomes-example".into(),
             ..entry(&["stdout"])
         });
-        assert!(differences.allows("jsonkit-example", Part::Stdout));
-        assert!(!differences.allows("jsonkit-example", Part::Exit));
+        assert!(differences.allows("outcomes-example", Part::Stdout));
+        assert!(!differences.allows("outcomes-example", Part::Exit));
     }
 
     fn sample_differences() -> KnownDifferences {
         KnownDifferences {
             accepted: Vec::new(),
-            behind: Behind::from([("jsonkit-example".into(), vec![Part::Stdout])]),
+            behind: Behind::from([("outcomes-example".into(), vec![Part::Stdout])]),
         }
     }
 
     fn case_result(status: Status) -> CaseResult {
         CaseResult {
-            id: "jsonkit-example".into(),
-            group: "jsonkit".into(),
+            id: "outcomes-example".into(),
+            group: "outcomes".into(),
             status,
             parts: Vec::new(),
             expected: Observed::default(),
@@ -400,7 +398,7 @@ mod tests {
 
     #[test]
     fn a_missing_binary_names_the_cargo_command() {
-        let message = check_binaries(Path::new("/nonexistent-bin-dir"), &["textstat"]).unwrap_err();
-        assert!(message.contains("cargo build -p textstat"), "{message}");
+        let message = check_binaries(Path::new("/nonexistent-bin-dir"), &["sources"]).unwrap_err();
+        assert!(message.contains("cargo build -p sources"), "{message}");
     }
 }

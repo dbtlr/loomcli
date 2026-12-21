@@ -422,7 +422,7 @@ jobs:
       # --tests matches the dev-dependency feature unification of `cargo test --workspace
       # --all-features` above so only the binaries link.
       - name: Build the conformance applications and harness
-        run: cargo build --workspace --all-features --tests --bin agents --bin interrupted --bin jsonkit --bin outcomes --bin projections --bin projections-flat --bin sources --bin textstat --bin conformance-harness
+        run: cargo build --workspace --all-features --tests --bin agents --bin interrupted --bin outcomes --bin projections --bin projections-flat --bin sources --bin conformance-harness
 
       - name: Run the conformance harness
         run: "${CARGO_TARGET_DIR:-target}/debug/conformance-harness"
