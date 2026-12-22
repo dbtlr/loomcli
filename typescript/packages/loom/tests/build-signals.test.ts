@@ -7,7 +7,6 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  watch as watchDirectory,
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
@@ -54,104 +53,72 @@ test('a failed first build leaves no dist directory behind', async () => {
   expect(readdirSync(root).toSorted()).toEqual(['node_modules', 'package.json', 'src']);
 });
 
-test.each(['SIGINT', 'SIGTERM'] as const)(
-  'a %s to loom alone while Bun compiles stops Bun, removes the staging directory, and leaves the earlier output',
-  async (signal) => {
-    const root = probePackage({ bin: { probe: 'dist/main.js' } });
-    put(root, 'dist/probe', 'An earlier binary.\n');
-    put(root, 'dist/notes.txt', 'Not the build’s.\n');
-    const before = snapshot(join(root, 'dist'));
-    const received = await signalWhenWritten(
-      root,
-      signal,
-      root,
-      (name) => name.endsWith('.bun-build'),
-      ['--target', hostTarget()],
-      true,
-    );
-    // A process that ends on the signal it received reads 128 plus the signal's number to its shell.
-    expect(received).toBe(signal);
-    expect(snapshot(join(root, 'dist'))).toEqual(before);
-    expect(temporaryLeftovers(root)).toEqual([]);
-    // Loom stops the Bun it runs, so no process still names the package.
-    await until(() => spawnSync('pgrep', ['-f', root]).status === 1);
-  },
-  slow,
+/**
+ * Where a held Bun leaves the temporary file of a binary's compile: in its working directory, as a
+ * Bun before 1.5 writes it, or beside the binary, as a Bun from 1.5 does.
+ */
+const compileFiles = ['in its working directory', 'beside the binary'] as const;
+
+/** Each ending signal a test sends, with each place a held Bun leaves a compile's temporary file. */
+const signalledCompiles = (['SIGINT', 'SIGTERM'] as const).flatMap((signal) =>
+  compileFiles.map((compileFile) => ({ compileFile, signal })),
 );
 
 /**
- * Runs `loom build` with the arguments in the package as its own process group and sends the
- * signal once the watcher reports an entry the predicate names anywhere under the watched
- * directory, by its path relative to that directory. The signal goes to the group, as a terminal's
- * Ctrl-C sends it, or with `loomAlone` to `loom` alone, as `kill` or a task runner sends it. It
- * resolves to the signal the build ended by. A watcher's report can come late, as macOS's file
- * events do under load, so a build that ends before the signal was sent fails here and says so,
- * rather than reading the build's own exit as the signal's. Only a window as long as a binary's
- * compile suits it; a shorter one holds Bun instead, as `signalWhileBunBuilds` does.
+ * What the stand-in for Bun runs for a `bun build`, as a Bun stopped partway: for a bundle it
+ * writes part of one into its working directory, and for a compile it writes a `.bun-build` file
+ * where its second argument names. It then records the directory it ran in and waits to be stopped.
+ * Its command line holds the build's arguments, so a process search for the package finds it.
  */
-async function signalWhenWritten(
-  root: string,
-  signal: NodeJS.Signals,
-  watched: string,
-  written: (name: string) => boolean,
-  args: readonly string[],
-  loomAlone = false,
-): Promise<NodeJS.Signals | null> {
-  const runtime = process.env.LOOM_TEST_RUNTIME ?? 'node';
-  const watcher = watchDirectory(watched, { recursive: true });
-  const child = spawn(runtime, [cli, 'build', ...args], {
-    cwd: root,
-    detached: true,
-    env: childEnvironment(undefined),
-    stdio: 'ignore',
-  });
-  const ended = new Promise<NodeJS.Signals | null>((resolve) => {
-    child.on('close', (_status, received) => {
-      resolve(received);
-    });
-  });
-  let sent = false;
-  watcher.on('change', (_event, name) => {
-    if (typeof name === 'string' && written(name)) {
-      watcher.close();
-      sent = true;
-      process.kill(loomAlone ? (child.pid ?? 0) : -(child.pid ?? 0), signal);
-    }
-  });
-  try {
-    const received = await ended;
-    if (!sent) {
-      throw new Error(
-        `The build ended before the watcher reported its entry, so no ${signal} was sent.`,
-      );
-    }
-    return received;
-  } finally {
-    watcher.close();
-  }
+const heldBuild = `import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
+const [ranIn, compileFile, ...args] = process.argv.slice(2);
+if (args.includes('--compile')) {
+  const beside = dirname(args[args.indexOf('--outfile') + 1]);
+  const directory = compileFile === 'beside the binary' ? beside : process.cwd();
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, '.held-00000000.bun-build'), 'A partial binary.\\n');
+} else {
+  writeFileSync('main.js', 'A partial main.js.\\n');
 }
+writeFileSync(ranIn + '.partial', process.cwd());
+renameSync(ranIn + '.partial', ranIn);
+setInterval(() => undefined, 60_000);
+`;
 
 /**
- * Runs `loom build --target node` in the package as its own process group, with a stand-in for Bun
- * first on the PATH, and sends the signal to the group, as a terminal's Ctrl-C sends it, once the
- * stand-in runs. A build runs `bun build` only in its staging directory, so the signal lands while
- * the build is under way, whatever the machine's speed. The stand-in writes part of a bundle there,
- * as a Bun stopped partway leaves one, records the directory, and waits to be stopped. It resolves
- * to that directory and the signal the build ended by. Any other Bun run goes to the real Bun, such
- * as the read of the skills declaration a build makes when a `node_modules` above the sandbox
- * resolves `@loomcli/plugins`.
+ * Runs `loom build` with the arguments in the package as its own process group, with a stand-in
+ * for Bun first on the PATH, and sends the signal once the stand-in runs: to the group, as a
+ * terminal's Ctrl-C sends it, or with `loomAlone` to `loom` alone, as `kill` or a task runner sends
+ * it. A build runs `bun build` only in its staging directory, and a watch in the package, so the
+ * signal lands while the build is under way, whatever the machine's speed and however fast the
+ * installed Bun compiles. The stand-in runs `heldBuild`, which leaves a binary's temporary file
+ * where `compileFile` names. It resolves to the directory the stand-in ran in and the signal the
+ * build ended by. Any other Bun run goes to the real Bun, such as the read of the skills
+ * declaration a build makes when a `node_modules` above the sandbox resolves `@loomcli/plugins`.
  */
-async function signalWhileBunBuilds(root: string, signal: NodeJS.Signals) {
+async function signalWhileBunBuilds(
+  root: string,
+  signal: NodeJS.Signals,
+  options: {
+    args?: readonly string[];
+    compileFile?: (typeof compileFiles)[number];
+    loomAlone?: boolean;
+  } = {},
+) {
+  const { args = ['--target', 'node'], compileFile = compileFiles[0], loomAlone = false } = options;
   const bin = temporaryRoot('loom-held-bun-');
   const ranIn = join(bin, 'ran-in');
+  writeFileSync(join(bin, 'held-build.mjs'), heldBuild);
   writeFileSync(
     join(bin, 'bun'),
-    `#!/bin/sh\n[ "$1" = build ] || PATH='${process.env.PATH ?? ''}' exec bun "$@"\nprintf 'A partial main.js.\\n' > main.js\npwd -P > "${ranIn}.partial" && mv "${ranIn}.partial" "${ranIn}"\nexec sleep 60\n`,
+    `#!/bin/sh\n[ "$1" = build ] || PATH='${process.env.PATH ?? ''}' exec bun "$@"\nexec '${executableOf('node')}' '${join(bin, 'held-build.mjs')}' '${ranIn}' '${compileFile}' "$@"\n`,
   );
   chmodSync(join(bin, 'bun'), 0o755);
   // The runtime by its own path, because the stand-in answers to `bun` on the PATH loom runs with.
   const runtime = executableOf(process.env.LOOM_TEST_RUNTIME ?? 'node');
-  const child = spawn(runtime, [cli, 'build', '--target', 'node'], {
+  const child = spawn(runtime, [cli, 'build', ...args], {
     cwd: root,
     detached: true,
     env: childEnvironment({ PATH: `${bin}:${process.env.PATH ?? ''}` }),
@@ -168,9 +135,38 @@ async function signalWhileBunBuilds(root: string, signal: NodeJS.Signals) {
   if (!existsSync(ranIn)) {
     throw new Error('The build ended before it ran Bun.');
   }
-  process.kill(-(child.pid ?? 0), signal);
-  return { ranIn: readFileSync(ranIn, 'utf8').trim(), received: await ended };
+  process.kill(loomAlone ? (child.pid ?? 0) : -(child.pid ?? 0), signal);
+  return { ranIn: readFileSync(ranIn, 'utf8'), received: await ended };
 }
+
+/** Checks that a held Bun ran in a staging directory in the package's `dist`. */
+function expectStaging(root: string, ranIn: string) {
+  expect(relative(root, dirname(ranIn))).toBe('dist');
+  expect(basename(ranIn)).toMatch(/^\.loom-build-/u);
+}
+
+test.each(signalledCompiles)(
+  'a $signal to loom alone while Bun compiles, its compile file $compileFile, stops Bun, removes the staging directory, and leaves the earlier output',
+  async ({ compileFile, signal }) => {
+    const root = probePackage({ bin: { probe: 'dist/main.js' } });
+    put(root, 'dist/probe', 'An earlier binary.\n');
+    put(root, 'dist/notes.txt', 'Not the build’s.\n');
+    const before = snapshot(join(root, 'dist'));
+    const { ranIn, received } = await signalWhileBunBuilds(root, signal, {
+      args: ['--target', hostTarget()],
+      compileFile,
+      loomAlone: true,
+    });
+    expectStaging(root, ranIn);
+    // A process that ends on the signal it received reads 128 plus the signal's number to its shell.
+    expect(received).toBe(signal);
+    expect(snapshot(join(root, 'dist'))).toEqual(before);
+    expect(temporaryLeftovers(root)).toEqual([]);
+    // Loom stops the Bun it runs, so no process still names the package.
+    await until(() => spawnSync('pgrep', ['-f', root]).status === 1);
+  },
+  slow,
+);
 
 /**
  * Every path under the package outside `node_modules`, files and directories alike, relative to
@@ -196,12 +192,6 @@ test('undoing a build removes only the directories it created that nothing else 
   removeCreatedDirectories(join(root, 'out/dist/bin'), created);
   expect(readdirSync(join(root, 'out/dist'))).toEqual(['other.js']);
 });
-
-/** Checks that a held Bun ran in a staging directory in the package's `dist`. */
-function expectStaging(root: string, ranIn: string) {
-  expect(relative(root, dirname(ranIn))).toBe('dist');
-  expect(basename(ranIn)).toMatch(/^\.loom-build-/u);
-}
 
 test.each(['SIGINT', 'SIGTERM'] as const)(
   'a %s while Bun builds a first build in its staging directory removes the dist directory the build created',
@@ -236,21 +226,19 @@ test.each(['SIGINT', 'SIGTERM'] as const)(
   slow,
 );
 
-test.each(['SIGINT', 'SIGTERM'] as const)(
-  'a %s while Bun writes its compile file leaves no .bun-build file in the package and the earlier binary whole',
-  async (signal) => {
+test.each(signalledCompiles)(
+  'a $signal while Bun writes its compile file $compileFile leaves no .bun-build file in the package and the earlier binary whole',
+  async ({ compileFile, signal }) => {
     const root = probePackage({ bin: { probe: 'dist/main.js' } });
     put(root, 'dist/probe', 'An earlier binary.\n');
     put(root, 'unrelated.bun-build', 'Not the build’s.\n');
     const before = snapshot(join(root, 'dist'));
     for (let round = 0; round < 2; round += 1) {
-      const received = await signalWhenWritten(
-        root,
-        signal,
-        root,
-        (name) => name.endsWith('.bun-build') && name !== 'unrelated.bun-build',
-        ['--target', hostTarget()],
-      );
+      const { ranIn, received } = await signalWhileBunBuilds(root, signal, {
+        args: ['--target', hostTarget()],
+        compileFile,
+      });
+      expectStaging(root, ranIn);
       expect(received).toBe(signal);
       expect(snapshot(join(root, 'dist'))).toEqual(before);
       expect(temporaryLeftovers(root)).toEqual([]);
@@ -267,22 +255,21 @@ test.each(['SIGINT', 'SIGTERM'] as const)(
   slow,
 );
 
-test.each(['SIGINT', 'SIGTERM'] as const)(
-  'a %s while a --watch compile writes its compile file leaves no .bun-build file and no watch directory in the package',
-  async (signal) => {
+test.each(signalledCompiles)(
+  'a $signal while a --watch compile writes its compile file $compileFile leaves no .bun-build file and no watch directory in the package',
+  async ({ compileFile, signal }) => {
     const root = probePackage({ bin: { probe: 'dist/main.js' } });
     put(root, 'unrelated.bun-build', 'Not the build’s.\n');
     for (let round = 0; round < 2; round += 1) {
-      const received = await signalWhenWritten(
-        root,
-        signal,
-        root,
-        (name) => name.endsWith('.bun-build') && name !== 'unrelated.bun-build',
-        ['--watch', '--target', hostTarget()],
-      );
+      const { ranIn, received } = await signalWhileBunBuilds(root, signal, {
+        args: ['--watch', '--target', hostTarget()],
+        compileFile,
+      });
+      // A watch runs Bun in the package directory.
+      expect(ranIn).toBe(root);
       expect(received).toBe(signal);
       expect(temporaryLeftovers(root)).toEqual([]);
-      // The watch wrote nothing before the signal, so the dist directory it created goes too.
+      // The watch wrote nothing but its compile file, so the dist directory it created goes too.
       expect(readdirSync(root).toSorted()).toEqual([
         'node_modules',
         'package.json',
