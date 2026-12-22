@@ -1195,3 +1195,22 @@ fn an_associated_call_can_read_a_failure_method() {
         ],
     );
 }
+
+#[test]
+fn a_guarded_match_arm_keeps_the_matched_binding() {
+    assert_eq!(
+        wording(
+            Check::Escaping,
+            r#"
+        fn counted(count: u64) -> String {
+            match count { many if many > 1 => format!("{many} files."), one => format!("{one} file.") }
+        }
+        fn labelled(count: u64) -> String {
+            let text = match count { many if many > 1 => many, one => one };
+            format!("{text} files.")
+        }
+    "#
+        ),
+        Vec::<String>::new()
+    );
+}

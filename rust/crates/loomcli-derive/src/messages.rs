@@ -121,7 +121,7 @@ pub(crate) fn expand(attr: TokenStream, mut module: ItemMod) -> syn::Result<Toke
                     || !signature.generics.params.is_empty()
                     || signature.generics.where_clause.is_some()
                     || signature.asyncness.is_some()
-                    || signature.unsafety.is_some()
+                    || !matches!(signature.safety, syn::Safety::Default)
                     || signature.abi.is_some()
                     || signature.variadic.is_some()
                     || signature.constness.is_some()

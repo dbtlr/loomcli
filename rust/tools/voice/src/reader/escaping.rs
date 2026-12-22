@@ -85,6 +85,9 @@ pub(super) fn bind(
             }
         }
         (Pat::Paren(pat), _) => bind(scope, &pat.pat, ty, fallback),
+        // A match arm's guard wraps its pattern. The reader binds the arm's own pattern alone
+        // and does not track the names a `let` guard binds.
+        (Pat::Guard(pat), _) => bind(scope, &pat.pat, ty, fallback),
         (Pat::TupleStruct(pat), _)
             if fallback == Binding::OptionalNumber
                 && pat
