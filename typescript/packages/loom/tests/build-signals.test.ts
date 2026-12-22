@@ -361,49 +361,82 @@ process.stdout.write(\`\${mode} \${process.env.NODE_ENV}\\n\`);
   });
 }
 
-test('a distributed bundle reads production code from its dependencies, whatever NODE_ENV the build ran under', async () => {
-  const root = modesPackage();
-  const result = await loom(root, ['build', '--target', 'node'], {
-    env: { NODE_ENV: 'development' },
-  });
-  expect(result.stderr).toBe('');
-  expect(result.status).toBe(0);
-  const run = execute(join(root, 'dist/main.js'), [], {
-    env: childEnvironment({ NODE_ENV: undefined }),
-    runtime: 'node',
-  });
-  expect(run.stdout).toBe('production production\n');
-});
+/**
+ * The variables a shell may hold that a Bun reads its build mode from: a Bun before 1.5 reads
+ * `BUN_ENV`, then `NODE_ENV`, and a Bun from 1.5 reads neither.
+ */
+function shellMode(mode: 'development' | 'production' | undefined) {
+  return { BUN_ENV: mode, NODE_ENV: mode };
+}
 
-test('a development bundle reads the development code its dependencies ship', async () => {
-  const root = modesPackage();
-  const built = await loom(root, ['build', '--target', 'node', '--build', 'development'], {
-    env: { NODE_ENV: undefined },
-  });
-  expect(built.status).toBe(0);
-  const run = execute(join(root, 'dist/main.js'), [], {
-    env: childEnvironment({ NODE_ENV: undefined }),
-    runtime: 'node',
-  });
-  expect(run.stdout).toBe('development development\n');
-});
+/** What the built entry prints, run with no mode in its environment. */
+function modesOf(file: string, runtime?: string) {
+  return execute(file, [], {
+    env: childEnvironment(shellMode(undefined)),
+    ...(runtime === undefined ? {} : { runtime }),
+  }).stdout;
+}
+
+test.each([undefined, 'development'] as const)(
+  'a distributed bundle reads production code from its dependencies, with the mode %s in the shell',
+  async (mode) => {
+    const root = modesPackage();
+    const result = await loom(root, ['build', '--target', 'node'], { env: shellMode(mode) });
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+    expect(modesOf(join(root, 'dist/main.js'), 'node')).toBe('production production\n');
+  },
+);
+
+test.each([undefined, 'production'] as const)(
+  'a development bundle reads the development code its dependencies ship, with the mode %s in the shell',
+  async (mode) => {
+    const root = modesPackage();
+    const built = await loom(root, ['build', '--target', 'node', '--build', 'development'], {
+      env: shellMode(mode),
+    });
+    expect(built.stderr).toBe('');
+    expect(built.status).toBe(0);
+    expect(modesOf(join(root, 'dist/main.js'), 'node')).toBe('development development\n');
+  },
+);
 
 test(
-  'a compiled binary reads production code from its dependencies in a distributed build and development code in a development one',
+  'a compiled binary reads production code from its dependencies in a distributed build and development code in a development one, whatever mode the shell holds',
   async () => {
     const root = modesPackage();
-    const shell = { NODE_ENV: undefined };
-    for (const [build, expected] of [
-      ['distributed', 'production production\n'],
-      ['development', 'development development\n'],
+    for (const [build, mode, expected] of [
+      ['distributed', undefined, 'production production\n'],
+      ['distributed', 'development', 'production production\n'],
+      ['development', undefined, 'development development\n'],
+      ['development', 'production', 'development development\n'],
     ] as const) {
       const built = await loom(root, ['build', '--name', 'modes', '--build', build], {
-        env: shell,
+        env: shellMode(mode),
       });
       expect(built.status).toBe(0);
-      const run = execute(join(root, 'dist/modes'), [], { env: childEnvironment(shell) });
-      expect(run.stdout).toBe(expected);
+      expect(modesOf(join(root, 'dist/modes'))).toBe(expected);
     }
+  },
+  slow,
+);
+
+test(
+  'a --watch bundle reads the development code its dependencies ship, with the mode production in the shell',
+  async () => {
+    const root = modesPackage();
+    const main = join(root, 'dist/main.js');
+    const watcher = start(pathToFileURL(cli), ['build', '--watch', '--target', 'node'], {
+      cwd: root,
+      env: shellMode('production'),
+    });
+    try {
+      await until(() => existsSync(main) && modesOf(main, 'node') !== '');
+    } finally {
+      watcher.child.kill('SIGTERM');
+      await watcher.exit;
+    }
+    expect(modesOf(main, 'node')).toBe('development development\n');
   },
   slow,
 );

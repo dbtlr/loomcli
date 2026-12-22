@@ -97,10 +97,17 @@ function carriesCopy(plan: BuildPlan): boolean {
  * lazily loaded middleware stays in a chunk of its own, and its chunks are named as `Bun.build`
  * names them. Each bundle entry point is named for its module alone, whatever directory it lives
  * in, so the entry writes `main.js` beside `application.js`. A binary compiles the entry alone. The
- * release facts and the skills folder each pass through a define of their own.
+ * release facts and the skills folder each pass through a define of their own, and a development
+ * build names its mode, as `developmentMode` explains.
  */
 function bunArguments(plan: BuildPlan, out: string, extra: readonly string[] = []): string[] {
-  const define = ['--define', definePair(plan.facts), '--define', skillsDefine(plan)];
+  const define = [
+    '--define',
+    definePair(plan.facts),
+    '--define',
+    skillsDefine(plan),
+    ...developmentMode(plan),
+  ];
   const config = configArguments(plan.directory);
   if (plan.target.kind === 'compile') {
     return [
@@ -136,13 +143,25 @@ function bunArguments(plan: BuildPlan, out: string, extra: readonly string[] = [
 }
 
 /**
- * The environment Bun builds the plan under. A distributed build sets `NODE_ENV` to `production`,
- * so Bun resolves each dependency's production export and inlines `production` for
- * `process.env.NODE_ENV`, whatever the shell holds. A development build keeps the run's
- * environment, under which Bun resolves development exports unless `NODE_ENV` says otherwise.
+ * The option that has a Bun from 1.5 build for development. Such a Bun builds for production unless
+ * it is told otherwise and reads no variable for it, so a development build passes the option, and
+ * a distributed build passes none. A Bun before 1.5 takes the option and reads its mode from
+ * `bunEnvironment`.
+ */
+function developmentMode(plan: BuildPlan): string[] {
+  return plan.facts.build === 'development' ? ['--development'] : [];
+}
+
+/**
+ * The environment Bun builds the plan under, which names the build's mode whatever the shell holds:
+ * `production` for a distributed build and `development` for a development one. A Bun before 1.5
+ * reads its mode from `BUN_ENV`, then `NODE_ENV`, so both are set, and under the mode it resolves
+ * each dependency's export of that name and inlines it for `process.env.NODE_ENV`. A Bun from 1.5
+ * reads `developmentMode` instead.
  */
 function bunEnvironment(plan: BuildPlan, env: Readonly<Record<string, string | undefined>>) {
-  return plan.facts.build === 'distributed' ? { ...env, NODE_ENV: 'production' } : env;
+  const mode = plan.facts.build === 'distributed' ? 'production' : 'development';
+  return { ...env, BUN_ENV: mode, NODE_ENV: mode };
 }
 
 /** Every file under a directory, by its path relative to that directory. */
@@ -471,6 +490,7 @@ async function watch(plan: BuildPlan, run: RunHost): Promise<void> {
     plan.directory,
     'inherit',
     run,
+    bunEnvironment(plan, run.host.env),
   ).finally(() => {
     removeTidy();
     tidy();
