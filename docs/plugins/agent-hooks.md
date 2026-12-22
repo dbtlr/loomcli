@@ -67,8 +67,7 @@ export interface AgentHookChange {
 import { Application } from '@loomcli/core';
 import { agentHooks } from '@loomcli/plugins/agent-hooks';
 
-export const notes = new Application({
-  name: 'notes',
+export const notes = new Application('notes', {
   plugins: [agentHooks({ hooks: [{ event: 'SessionStart', matcher: 'startup', run: ['guide', '--hook'] }] })],
 });
 ```
@@ -126,7 +125,7 @@ The twelve events are the ones both agents name. What a matcher filters is each 
 - **A hook.** An [agent hook](../glossary.md#product-surface) names an event, the argument words to run, and optionally a matcher, a time limit, and a status message. `agentHooks` takes the list, and an application installs the plugin once.
 - **The event.** One of the twelve names above, written as the agents write it. An event only one agent has is not in the type.
 - **The matcher.** The plugin writes the matcher to both agents as the author gave it, and reads none of it. Its values are each agent's own, in the table above, so one matcher can filter differently in each. The type takes no matcher for `UserPromptSubmit` or `Stop`, which neither agent filters. A hook with no matcher runs at every occurrence of its event.
-- **The command.** The command is [`host.program`](../core/host.md#host-facts)'s words followed by the hook's `run` words, the words that run this application again, joined by single spaces into one string, because both agents hand the string to a shell. Each word is written as it is when it is not empty and holds only ASCII letters, digits, `_`, `.`, `/`, `:`, and `-`, and otherwise in single quotes, each `'` written `'\''`, so a program under `/home/me/my tools` reads `'/home/me/my tools/notes' guide --hook`. Codex hands the string to the operator's own shell, and Fish reads such a word as the path unless it also holds two backslashes in a row.
+- **The command.** The command is [`host.program`](../core/host.md#host-facts)'s words followed by the hook's `run` words, the words that run this application again, joined by single spaces into one string, because both agents hand the string to a shell. Each word is written as it is when it is not empty and holds only ASCII letters, digits, `_`, `.`, `/`, `:`, and `-`, and otherwise in single quotes, each `'` written `'\''`, so a program under `/home/me/my tools` reads `'/home/me/my tools/notes' guide --hook`. Codex hands the string to the operator's own shell, and Fish reads such a word as the path unless a backslash in it stands before a `'` or another backslash, or ends the word.
 - **What the command does.** The plugin adds the command to the agent's file and takes no part when an agent runs it. What the Command prints, and the JSON form an agent expects in answer at an event such as `PreToolUse`, are the author's, and each agent's own reference states them. At `SessionStart` both agents add what the command prints to standard output to the session's context.
 - **The time limit.** `timeoutSeconds` is written as the handler's `timeout`, which both agents read in seconds. With none, each agent applies its own default.
 - **The status message.** `statusMessage` is written as the handler's `statusMessage`, which each agent shows while the command runs.
@@ -181,10 +180,10 @@ An `--agent` value outside the set is core's usage error for that input, with ex
 
 Each child reads an entry's state at one agent from three things: this version's entry, which the declaration above builds; the recorded entry, which that agent's plugin's file lists for the same file, event, and matcher, when it lists one; and the agent's file, as [The Commands](#the-commands) computes it for this run.
 
-- **A recorded entry this version does not write.** A recorded entry whose event and matcher no declared hook has, or whose file is not the agent's file as this run computes it, as after `CLAUDE_CONFIG_DIR` or `CODEX_HOME` changed. It stands for no declared entry, so it has no state. Each child reads it in the file the record names, never in the agent's file, and `install` and `uninstall` treat it alike, under An entry this version does not write. The plugin's file holds one agent's entries for one file at a time, so an operator who keeps two directories for one agent has the hooks in the one `install` last ran for.
+- **A recorded entry this version does not write.** A recorded entry whose event and matcher no declared hook has, or whose file is not the agent's file as this run computes it, as after `CLAUDE_CONFIG_DIR` or `CODEX_HOME` changed. The two files are compared by their real paths, each resolved through the nearest ancestor that exists, so a recorded file that the agent's file reaches through a symbolic link, or that reaches it through one, is the agent's file, and its entries are read and recorded there. It stands for no declared entry, so it has no state. Each child reads it in the file the record names, never in the agent's file, and `install` and `uninstall` treat it alike, under An entry this version does not write. The plugin's file holds one agent's entries for one file at a time, so an operator who keeps two directories for one agent has the hooks in the one `install` last ran for.
 
 - **Equal.** Two entries are equal when their JSON values are: objects by their members whatever the order, arrays item by item, and numbers by value. Whitespace and the order of an object's members never make an entry differ.
-- **A changed copy.** The file holds a changed copy of a recorded entry when the event's array holds no item equal to it, and holds a matcher group with the same matcher, or likewise none, one of whose handlers has a `command` equal to one of the recorded entry's.
+- **A changed copy.** The file holds a changed copy of a recorded entry when the event's array holds no item equal to it, and holds a matcher group with the same matcher, or likewise none, that is not equal to this version's entry and one of whose handlers has a `command` that contains one of the recorded entry's commands, or that contains this application's program, the words of `host.program` as The command writes them. So the plugin still knows its entry after an operator puts words before or after the command, or changes a word after the program.
 
 | State | When, the first that applies |
 | --- | --- |
@@ -193,7 +192,7 @@ Each child reads an entry's state at one agent from three things: this version's
 | `current` | The file holds an item equal to this version's entry. |
 | `missing` | Otherwise. |
 
-So an operator who edits the entry, by changing its time limit or adding a handler to its group, makes it `modified`; an application that moved, or whose new version declares other words for the same event and matcher, makes it `stale`; and an operator who deletes the entry, or rewrites its command, makes it `missing`.
+So an operator who edits the entry, by changing its time limit or the words of its command, or by adding a handler to its group, makes it `modified`; an application that moved, or whose new version declares other words for the same event and matcher, makes it `stale`; and an operator who deletes the entry, changes its matcher, or rewrites its command to run another program, makes it `missing`.
 
 ## Install
 
