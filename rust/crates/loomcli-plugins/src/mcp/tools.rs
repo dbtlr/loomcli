@@ -287,8 +287,19 @@ fn numeric_default(value: &Value, kind: &str) -> Option<Value> {
     number.is_finite().then(|| Value::from(number))
 }
 
+/// The default a property publishes.
+enum Published {
+    /// The declared default, in the type the tool advertises.
+    Declared(Value),
+    /// A declared default with a word that does not read as the advertised numeric type, so the
+    /// property publishes none.
+    Unrepresentable,
+    /// No declared default, so a default the converter wrote stays.
+    Converter,
+}
+
 /// The input's declared default in the type the tool advertises.
-fn property_default(property: &Property, word: &mut Schema) -> Option<Value> {
+fn property_default(property: &Property, word: &Schema) -> Published {
     let declared = match property {
         Property::Argument(node) => node.default.as_ref(),
         Property::Option { node, .. } => match node.as_ref() {
@@ -296,20 +307,21 @@ fn property_default(property: &Property, word: &mut Schema) -> Option<Value> {
             OptionNode::Content(node) => node.default.as_ref(),
             _ => None,
         },
-    }?;
+    };
+    let Some(declared) = declared else {
+        return Published::Converter;
+    };
     let Some(kind @ ("integer" | "number")) = word.get("type").and_then(Value::as_str) else {
-        return Some(declared.value.clone());
+        return Published::Declared(declared.value.clone());
     };
     let Some(value) = numeric_default(&declared.value, kind) else {
-        // A converter's default cannot stand in for the unrepresentable declared value.
-        word.shift_remove("default");
-        return None;
+        return Published::Unrepresentable;
     };
     // Rust also accepts a single word as the default of a multiple option or variadic argument.
     if takes_several(property) && !value.is_array() {
-        return Some(Value::Array(vec![value]));
+        return Published::Declared(Value::Array(vec![value]));
     }
-    Some(value)
+    Published::Declared(value)
 }
 
 /// The bounds of a content input: whether it is required, and its declared minimum and maximum.
@@ -348,7 +360,7 @@ fn list_bounds(property: &Property, schema: &mut Schema) {
 /// plugin sets in place of any the converter wrote.
 fn property_schema(property: &Property) -> Result<Schema, Error> {
     let mut value = value_schema(property);
-    let default = property_default(property, &mut value);
+    let default = property_default(property, &value);
     if let Property::Option { node, .. } = property
         && let Some(arity) = node.arity()
     {
@@ -371,8 +383,16 @@ fn property_schema(property: &Property) -> Result<Schema, Error> {
     if let Some(description) = property_description(property)? {
         schema.insert("description".into(), Value::String(description));
     }
-    if let Some(default) = default {
-        schema.insert("default".into(), default);
+    match default {
+        Published::Declared(default) => {
+            schema.insert("default".into(), default);
+        }
+        // A converter's default cannot stand in for the declared value on the property itself.
+        // One on a list's items describes each item, and stays.
+        Published::Unrepresentable => {
+            schema.shift_remove("default");
+        }
+        Published::Converter => {}
     }
     Ok(schema)
 }

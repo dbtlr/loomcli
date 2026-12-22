@@ -386,6 +386,54 @@ async fn numeric_defaults_keep_their_shape_and_one_bad_word_omits_the_whole_defa
 }
 
 #[tokio::test]
+async fn a_default_that_cannot_be_converted_leaves_the_validators_own_default_on_each_item() {
+    let sized = || Shaped(json!({"type": "integer", "minimum": 0, "default": 1024}));
+    let app = Application::new("store")
+        .plugins([mcp()])
+        .extend([opted()])
+        .argument(
+            "extra",
+            Arg::string().variadic().default(["1k"]).validate(sized()),
+        )
+        .option(
+            "limit",
+            Opt::string().multiple().default(["1k"]).validate(sized()),
+        )
+        .option(
+            "range",
+            Opt::string()
+                .arity(2)
+                .default(["1k", "2k"])
+                .validate(sized()),
+        )
+        .option(
+            "window",
+            Opt::string()
+                .arity(2)
+                .multiple()
+                .default([["1k", "2k"]])
+                .validate(sized()),
+        )
+        .option("quota", Opt::string().default("1k").validate(sized()))
+        .action(dispatch);
+    let tools = tools_of(&app).await;
+    let properties = &tool_named(&tools, "store").unwrap()["inputSchema"]["properties"];
+    let item = json!({"type": "integer", "minimum": 0, "default": 1024});
+    assert_eq!(properties["extra"], json!({"type": "array", "items": item}));
+    assert_eq!(properties["limit"], json!({"type": "array", "items": item}));
+    let pair = json!({"type": "array", "items": item, "minItems": 2, "maxItems": 2});
+    assert_eq!(properties["range"], pair);
+    assert_eq!(
+        properties["window"],
+        json!({"type": "array", "items": pair})
+    );
+    assert_eq!(
+        properties["quota"],
+        json!({"type": "integer", "minimum": 0})
+    );
+}
+
+#[tokio::test]
 async fn the_properties_keep_declaration_order_arguments_local_options_then_globals() {
     let tools = tools_of(&listing()).await;
     let read = tool_named(&tools, "read").unwrap();

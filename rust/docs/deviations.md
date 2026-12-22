@@ -328,9 +328,7 @@ A difference that exists only at a limit of the programming language has no row:
 
 Each row here changes what an operator gets, and a Rust author would not be surprised to see it done the reference's way, so it is a defect, not a deviation. The fix removes the row.
 
-| Area | What differs | Fix |
-| --- | --- | --- |
-| MCP | When a declared integer or number default on a multiple option, a variadic argument, or an option with an arity cannot be converted, `tools/list` drops the validator's own published `default` from the property's `items` as well as the property's default. A custom validator whose input schema is `{"type":"integer","minimum":0,"default":1024}` on `.multiple().default(["1k"])` lists `{"type":"array","items":{"type":"integer","minimum":0}}`, where the reference lists `{"type":"array","items":{"type":"integer","minimum":0,"default":1024}}`. | LM-798: remove only the property's top-level `default` when the conversion fails. |
+No defect is listed now. A new row names the area, what differs from the reference, and the task that fixes it, under the columns `Area`, `What differs`, and `Fix`.
 
 ## Toolchain (`loom` in a Rust package)
 
