@@ -418,12 +418,16 @@ The release fact that says how the running application was installed and who own
 _Avoid_: Installer, install source, distribution channel
 
 **Installation record**:
-The directory, one per application and per user in the platform's state directory, that says how the application was installed and which files its installers wrote. Its `install.json` holds the installation, which an installer script and self-update write and core reads into the release facts when its path is the running executable; each first-party plugin that installs files keeps what it installed, files with their digests, whole folders with the digest of each file inside, or startup lines, in files of its own there. A file the application writes there under a name no first-party writer uses is the application's own.
+The directory, one per application and per user in the platform's state directory, that says how the application was installed and which files its installers wrote. Its `install.json` holds the installation, which an installer script and self-update write and core reads into the release facts when its path is the running executable; each first-party plugin that installs files keeps what it installed, files with their digests, whole folders with the digest of each file inside, startup lines, or JSON entries, in files of its own there. A file the application writes there under a name no first-party writer uses is the application's own.
 _Avoid_: Receipt, installation receipt, journal, ledger, manifest
 
 **Startup line**:
 The one line an installer adds to a shell's startup file, such as `.zshrc` or the PowerShell profile, that loads a completion script it installed and names the Command that added it. The installer writes the line into a file it may change, and prints it for the operator to add to one it may not. The installation record holds the text of a line the installer wrote, rather than the file's digest, because the startup file is the operator's, and it never holds a line the operator added by hand.
 _Avoid_: Shell hook, rc line, profile snippet, init block
+
+**JSON entry**:
+One value an installer adds to an array in a JSON file the operator owns, such as an agent's settings file, named by the file's path and the member names that lead to the array. The installation record holds the value an installer added, rather than the file's digest, because the file is the operator's, and it never holds a value the operator added by hand. The installer adds, replaces, or removes only that item, creating a member the array needs when the file lacks it, and keeps every byte of the file outside the array it changes.
+_Avoid_: Settings patch, JSON patch, merge
 
 **Development build**:
 An application whose release facts read `source` or `development`: the source run while the author works, an artifact built with no facts, or an artifact built for development. A defect or declaration fault shows the author its Developer Diagnostic, and checks that only development runs report author mistakes a distributed build tolerates.
@@ -874,6 +878,14 @@ _Avoid_: Endpoint, function, MCP command, tool (for a Command that has not opted
 **MCP registration**:
 An entry in one coding agent's own MCP configuration that names the application and the command line that starts its MCP server, made and removed through that agent's own command-line interface. The MCP plugin replaces or removes only the registrations the installation record lists, unless the operator forces an install.
 _Avoid_: Installation (for the registration), host configuration, agent target (the agent is one program, not a folder layout), MCP install
+
+**Agent hook**:
+A command a coding agent runs at one of its own events, such as the start of a session, which an application declares to the agent hooks plugin as an event, an optional matcher, and the argument words to run the application with. What the command prints or answers when the agent runs it is the author's. A plugin's lifecycle hook is a different thing: it takes part in the application's own run.
+_Avoid_: Hook (alone, in author-facing text), agent lifecycle hook, session hook, MCP registration
+
+**Agent hook entry**:
+The matcher group the agent hooks plugin writes into one agent's own file for one event and matcher, holding one command handler for each agent hook that declares that pair. The plugin adds it through the installation record as a JSON entry at the agent's user level, in Claude Code's `settings.json` and Codex's `hooks.json`, and replaces or removes only an entry the record lists.
+_Avoid_: Registration (the agent has no command that registers a hook), hook install, settings patch
 
 **MCP endpoint**:
 The one URL where the MCP plugin's HTTP server answers, `http://<host>:<port>/mcp`, when `mcp --http <address>` starts it, written as the run's one stdout line. It serves the same tools as the stdio server, refuses any request that carries an `Origin` header, and lets an author's `authorize` hook judge each request from its headers. A loopback endpoint is reachable by every user and process on the machine.
