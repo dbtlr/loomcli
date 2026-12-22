@@ -14,16 +14,6 @@ use crate::compare::{Observed, Part, differing_parts, list_files, load_expected}
 use crate::exec::{Input, Spec, TIMEOUT, run_process};
 use crate::sandbox::{Layout, normalize, scrubbed_env, work_spellings};
 
-/// The applications the corpus runs.
-pub const APPS: [&str; 6] = [
-    "agents",
-    "interrupted",
-    "outcomes",
-    "projections",
-    "projections-flat",
-    "sources",
-];
-
 /// The Rust workspace that contains the harness.
 pub fn rust_workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")

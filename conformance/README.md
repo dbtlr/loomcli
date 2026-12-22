@@ -1,6 +1,6 @@
 # Shared conformance cases
 
-The TypeScript and Rust runners share invocations of agents, interrupted, outcomes, projections, projections-flat and sources and compare their output with files captured from the TypeScript build. See [what implementations share](../docs/core/architecture.md#what-implementations-share) for the scope of parity.
+The TypeScript and Rust runners share invocations of a few small [applications](#the-applications) and compare their output with files captured from the TypeScript build. See [what implementations share](../docs/core/architecture.md#what-implementations-share) for the scope of parity.
 
 ```text
 conformance/
@@ -18,7 +18,7 @@ conformance/
 | Field      | Type                 | Meaning |
 | ---------- | -------------------- | ------- |
 | `id`       | string               | Unique, matching `[a-z0-9][a-z0-9-]*`. Starts with the application name. Names the folder under `expected/`. |
-| `app`      | `"agents"`, `"interrupted"`, `"outcomes"`, `"projections"`, `"projections-flat"` or `"sources"` | The application to run. |
+| `app`      | string               | The [application](#the-applications) to run, by its folder name. |
 | `argv`     | string array         | The arguments after the program name. |
 | `stdin`    | string, optional     | Text written to stdin in one piece, then stdin is closed. Absent means stdin is an empty pipe. |
 | `session`  | array, optional      | An interactive stdin script, see below. Never combined with `stdin`. |
@@ -58,9 +58,15 @@ An MCP server stops reading and drops calls in flight when stdin ends, so a scri
 
 Styled output keeps its escape bytes (`\u001b[...m`) in the files. [.gitattributes](.gitattributes) turns off Git's line-ending conversion under `expected/` and `fixtures/`, so a carriage return a case reads or writes is stored as captured. Compare whole files, not trimmed lines.
 
+## The applications
+
+The applications the cases run are private conformance inputs, not lessons. Each is a folder of the same name under `typescript/conformance/apps/` and `rust/conformance/apps/`, and [Cases](#cases) says what each one declares.
+
+The folder is the only place an application is registered. A folder that holds a `package.json` is a TypeScript application, and one that holds a `Cargo.toml` is a Rust application whose binary takes the folder's name. The builds, the checks and CI read the folders, so a new application adds its two folders and its cases and changes no script, workflow or list.
+
 ## Check the TypeScript applications
 
-The applications the cases run are private conformance inputs, not lessons: `typescript/conformance/apps/` and `rust/conformance/apps/` hold the agents, interrupted, outcomes, projections, projections-flat and sources fixtures. Run these commands from `typescript/` on Linux to build them and check their output.
+Run these commands from `typescript/` on Linux to build the applications and check their output.
 
 ```sh
 pnpm run build
@@ -120,10 +126,10 @@ Capture runs on pipes, so these cannot be exercised:
 
 ## Running the harness
 
-Run these commands from `rust/` to build the binaries of the applications under `rust/conformance/apps/` and check their output. On a shared machine, first set `TMPDIR` and keep the job cap, as the scratch rule in [rust/AGENTS.md](../rust/AGENTS.md#conventions) says. When run right after `cargo test --workspace --all-features` in the same target directory, `--workspace --all-features --tests` matches its feature unification so only the seven binaries compile and link (on its own, `--tests` also builds workspace test targets; for a standalone run, use `cargo build -p agents -p interrupted -p outcomes -p projections -p projections-flat -p sources -j 4` and `cargo run -p conformance-harness -j 4`):
+Run these commands from `rust/` to build the binaries of the applications under `rust/conformance/apps/` and check their output. On a shared machine, first set `TMPDIR` and keep the job cap, as the scratch rule in [rust/AGENTS.md](../rust/AGENTS.md#conventions) says. The script builds one binary for each folder under `rust/conformance/apps/`, and the harness, and passes its other arguments to Cargo. Right after `cargo test --workspace --all-features` in the same target directory, its build matches that command's feature unification, so only the application and harness binaries compile and link. On its own it also builds the workspace's test targets, so a standalone run passes `--standalone`, which builds the application and harness packages alone:
 
 ```sh
-cargo build --workspace --all-features --tests --bin agents --bin interrupted --bin outcomes --bin projections --bin projections-flat --bin sources --bin conformance-harness -j 4
+./scripts/build-conformance.sh -j 4
 "${CARGO_TARGET_DIR:-target}/debug/conformance-harness"
 ```
 

@@ -1,5 +1,7 @@
 import { rm } from 'node:fs/promises';
 
+import { conformanceApps } from './conformance-apps.mjs';
+
 await Promise.all(
   [
     'packages/core/dist',
@@ -12,11 +14,6 @@ await Promise.all(
     'packages/prompts/dist',
     'packages/testing/dist',
     'packages/validators/dist',
-    'conformance/apps/agents/dist',
-    'conformance/apps/interrupted/dist',
-    'conformance/apps/outcomes/dist',
-    'conformance/apps/projections/dist',
-    'conformance/apps/projections-flat/dist',
-    'conformance/apps/sources/dist',
+    ...conformanceApps().map((name) => `conformance/apps/${name}/dist`),
   ].map((path) => rm(new URL(`../${path}`, import.meta.url), { force: true, recursive: true })),
 );

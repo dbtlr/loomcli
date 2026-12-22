@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use conformance_harness::runner::{
-    APPS, Context, KnownDifferences, check_binaries, run_cases, rust_workspace,
+    Context, KnownDifferences, check_binaries, run_cases, rust_workspace,
 };
 use conformance_harness::{behind, cases, growth, report};
 
@@ -133,10 +133,9 @@ fn run() -> Result<bool, String> {
             .map_err(|e| format!("cannot resolve --bin-dir {}: {e}", dir.display()))?,
         None => default_bin_dir(&rust_dir),
     };
-    let mut needed: Vec<&str> = APPS
-        .into_iter()
-        .filter(|a| selected.iter().any(|c| c.app == *a))
-        .collect();
+    // A case names its application by the folder under conformance/apps/ that builds its binary.
+    let mut needed: Vec<&str> = selected.iter().map(|c| c.app.as_str()).collect();
+    needed.sort_unstable();
     needed.dedup();
     check_binaries(&bin_dir, &needed)?;
     let ctx = Context {

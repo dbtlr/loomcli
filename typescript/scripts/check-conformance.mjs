@@ -19,6 +19,8 @@ import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
+import { conformanceApps } from './conformance-apps.mjs';
+
 const workspace = fileURLToPath(new URL('../', import.meta.url));
 const repo = resolvePath(workspace, '..');
 const conformanceDir = join(repo, 'conformance');
@@ -26,14 +28,7 @@ const casesDir = join(conformanceDir, 'cases');
 const fixturesDir = join(conformanceDir, 'fixtures');
 const expectedDir = join(conformanceDir, 'expected');
 const scratch = join(repo, '.scratch');
-const APPS = new Set([
-  'agents',
-  'interrupted',
-  'outcomes',
-  'projections',
-  'projections-flat',
-  'sources',
-]);
+const APPS = new Set(conformanceApps());
 const TIMEOUT_MS = 30_000;
 const SANDBOX_TOKEN = '{sandbox}';
 
