@@ -426,7 +426,7 @@ The one line an installer adds to a shell's startup file, such as `.zshrc` or th
 _Avoid_: Shell hook, rc line, profile snippet, init block
 
 **JSON entry**:
-One value an installer adds to an array in a JSON file the operator owns, such as an agent's settings file, named by the file's path and the member names that lead to the array. The installation record holds the value an installer added, rather than the file's digest, because the file is the operator's, and it never holds a value the operator added by hand. The installer changes only that item and keeps every other byte of the file.
+One value an installer adds to an array in a JSON file the operator owns, such as an agent's settings file, named by the file's path and the member names that lead to the array. The installation record holds the value an installer added, rather than the file's digest, because the file is the operator's, and it never holds a value the operator added by hand. The installer adds, replaces, or removes only that item, creating a member the array needs when the file lacks it, and keeps every byte of the file outside the array it changes.
 _Avoid_: Settings patch, JSON patch, merge
 
 **Development build**:

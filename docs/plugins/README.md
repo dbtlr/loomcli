@@ -70,10 +70,10 @@ export const hello = new Application('hello', {
 - [Completion](completion.md): open it when an application offers shell completion, or installs it.
 - [Man pages](manpage.md): open it when an application writes or installs man pages.
 - [Skills](skills.md): open it when an application installs its agent skills, reports whether they are current, or generates a reference for the Commands a skill selects.
-- [Agent hooks](agent-hooks.md): open it when an application has a coding agent run one of its Commands at the agent's own events, such as the start of a session.
 
 ### Lifecycle
 
 - [Logging](logging.md): open it when an application writes log events to JSONL files, the console, or an OpenTelemetry logger, each with its own level.
 - [Self-update](self-update.md): open it when an installed application updates itself or notices a new release.
 - [Service](service.md): open it when an application runs as a user service.
+- [Agent hooks](agent-hooks.md): open it when an application has a coding agent run one of its Commands at the agent's own events, such as the start of a session.
