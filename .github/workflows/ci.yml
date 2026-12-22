@@ -228,11 +228,12 @@ jobs:
         run: pnpm check:packed
 
   # Every other job pins Bun to the oldest version the packages support, the `engines` floor. This
-  # job runs the same build, checks, and tests as bun_linux on the newest Bun minor checked here,
-  # because loom build depends on behavior a Bun minor has changed: the build's default mode, where a
-  # compile writes its temporary file, and how the runtime ends an unsettled top-level await. The
-  # version is pinned, so a new Bun release does not fail an unrelated change, and it is raised by
-  # hand. No required job needs this one.
+  # job runs the build, checks, and tests of `pnpm verify:bun`, as bun_linux does, on the newest Bun
+  # minor checked here, because loom build and Loom's tests depend on behavior a Bun minor has
+  # changed: the build's default mode and where a compile writes its temporary file, in loom build,
+  # and how the runtime ends an unsettled top-level await, in a test fixture. It does not run the
+  # packed consumer. The version is pinned, so a new Bun release does not fail an unrelated change,
+  # and it is raised by hand. No required job needs this one.
   bun_newer_linux:
     needs: changes
     if: needs.changes.outputs.typescript == 'code'

@@ -15,9 +15,9 @@
  *   that does not exist exits 1 and names it.
  * - The build. `--build development` writes an artifact that reads `development`, and `--watch`
  *   rebuilds after a source change into an artifact that reads `development`. A distributed bundle
- *   and binary read the production code a dependency ships, and a development bundle, a development
- *   binary, and a `--watch` bundle read its development code, each with no mode and with the other
- *   mode in the shell's `NODE_ENV` and `BUN_ENV`.
+ *   and binary read the production code a dependency ships, and a development bundle and binary
+ *   read its development code, each with no mode and with the other mode in the shell's `NODE_ENV`
+ *   and `BUN_ENV`. A `--watch` bundle reads its development code with `production` in both.
  * - A release. `--release` in a package at `1.1.0-next.3` whose `repository` is the `git+https://`
  *   form reads version `1.1.0-next.3`, channel `next`, and repository `owner/name`, with an asset
  *   only for a compile target. `--repository` overrides the field. A package with no `repository`
