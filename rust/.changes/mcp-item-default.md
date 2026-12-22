@@ -1,0 +1,1 @@
+- Fix the MCP plugin's `tools/list`, which dropped a validator's own published `default` from each item of a multiple option, a variadic argument, or an option with an arity when the declared integer or number default could not be converted. The property still publishes no default of its own, and each item keeps the validator's.
