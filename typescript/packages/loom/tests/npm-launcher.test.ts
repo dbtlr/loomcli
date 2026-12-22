@@ -8,8 +8,9 @@
  * runtimes and costs gigabytes of memory, and the layout does not depend on what a binary holds.
  * The launcher runs through the `node` on the PATH, with a preload that ceils its walk up to
  * `node_modules` at the sandbox and, for the spawn path, removes `process.execve` before it loads.
- * A case about the launcher alone installs a copy of `/bin/sh` as the binary, which runs on every
- * host and ends as its script asks.
+ * A case about the launcher alone installs a symbolic link to `/bin/sh` as the binary, which runs on
+ * every host and ends as its script asks. It is a link because macOS 27 kills a copy of a system
+ * binary as it starts.
  *
  * - The packages (proof 1). The build writes the launcher package and one platform package per
  *   listed platform into `dist/npm`, each `package.json` equal to its golden file, a scoped name
@@ -51,12 +52,12 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
-  copyFileSync,
   cpSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { constants } from 'node:os';
@@ -490,7 +491,7 @@ test.skipIf(!hostListed).each(['SIGINT', 'SIGTERM', 'SIGHUP'] as const)(
   runTimeout,
 );
 
-/** A copy of the system shell, a binary every host runs, which ends as its script asks. */
+/** The system shell, a binary every host runs, which ends as its script asks. */
 const shell = '/bin/sh';
 
 /**
@@ -513,7 +514,8 @@ function putLauncher(modules: string, platforms: readonly string[] = [host]): st
 
 /**
  * Writes a platform package under `modules`, the host's at 1.2.3 unless the options say otherwise,
- * whose `bin/probe` is a copy of the shell, mode 755, unless `write` puts something else there.
+ * whose `bin/probe` is a symbolic link to the shell, unless `write` puts something else there. The
+ * launcher follows the link, so it reads and runs the shell as it would a binary installed there.
  */
 function putPlatform(
   modules: string,
@@ -536,8 +538,7 @@ function putPlatform(
   const write =
     options.write ??
     ((path: string) => {
-      copyFileSync(shell, path);
-      chmodSync(path, 0o755);
+      symlinkSync(shell, path);
     });
   write(binary);
   return binary;
