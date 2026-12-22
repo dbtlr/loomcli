@@ -179,9 +179,13 @@ export const probe = new Application('probe', { description: 'Probe the npm laun
           for (const [name, listener] of listeners) {
             process.on(name, listener);
           }
+          // A signal listener does not keep a runtime running, and a runtime that has nothing left
+          // to wait for ends an unsettled top-level await with exit code 13, so the wait holds a timer.
+          const held = setInterval(() => undefined, 60_000);
           signal.addEventListener(
             'abort',
             () => {
+              clearInterval(held);
               for (const [name, listener] of listeners) {
                 process.off(name, listener);
               }
