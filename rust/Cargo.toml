@@ -50,7 +50,7 @@ tokio-util = { version = "0.7", default-features = false }
 futures-core = { version = "0.3", default-features = false, features = ["std"] }
 proc-macro2 = "1"
 quote = "1"
-syn = { version = "2", features = ["full"] }
+syn = { version = "3", features = ["full"] }
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 url = "2"
 rustix = { version = "1", default-features = false, features = ["std", "termios", "process", "net"] }

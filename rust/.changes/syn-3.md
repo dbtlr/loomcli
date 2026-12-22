@@ -1,0 +1,1 @@
+- Change `loomcli-derive` to build on syn 3, so a workspace that depends on it no longer compiles syn 2 for it.
