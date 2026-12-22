@@ -70,6 +70,7 @@ export const hello = new Application('hello', {
 - [Completion](completion.md): open it when an application offers shell completion, or installs it.
 - [Man pages](manpage.md): open it when an application writes or installs man pages.
 - [Skills](skills.md): open it when an application installs its agent skills, reports whether they are current, or generates a reference for the Commands a skill selects.
+- [Agent hooks](agent-hooks.md): open it when an application has a coding agent run one of its Commands at the agent's own events, such as the start of a session.
 
 ### Lifecycle
 
