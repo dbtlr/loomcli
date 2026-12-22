@@ -6,6 +6,7 @@ import tsParser from '@typescript-eslint/parser';
 import { Linter } from 'eslint';
 import { expect, test } from 'vite-plus/test';
 
+import { conformanceApps } from '../../../scripts/conformance-apps.mjs';
 import plugin from '../src/index.js';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
@@ -18,9 +19,7 @@ const sourceDirectories = [
   'packages/plugins/src',
   'packages/prompts/src',
   'packages/loom/src',
-  ...['agents', 'interrupted', 'outcomes', 'projections', 'projections-flat', 'sources'].map(
-    (name) => `conformance/apps/${name}/src`,
-  ),
+  ...conformanceApps().map((name) => `conformance/apps/${name}/src`),
 ];
 
 /** The TypeScript files under a source directory, relative to the repository root. */

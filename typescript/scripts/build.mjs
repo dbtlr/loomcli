@@ -28,6 +28,8 @@ import {
 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { conformanceApps } from './conformance-apps.mjs';
+
 const require = createRequire(import.meta.url);
 const root = fileURLToPath(new URL('../', import.meta.url));
 const typescript = require('typescript/package.json');
@@ -46,6 +48,7 @@ const sharedInputs = [
   'scripts/bundle-libraries.mjs',
   'scripts/bundle-notices.mjs',
   'scripts/build-loom.mjs',
+  'scripts/conformance-apps.mjs',
 ];
 
 /**
@@ -216,129 +219,40 @@ const workspaceTargets = [
     name: 'build-loom',
     outDirs: ['packages/loom/dist', 'packages/loom/skills/loom-rust'],
   },
-  {
+  ...conformanceApps().map((app) => ({
     deps: ['bundle-libraries'],
     inputs: [
-      'conformance/apps/agents/package.json',
-      'conformance/apps/agents/tsconfig.json',
-      'conformance/apps/agents/src',
+      `conformance/apps/${app}/package.json`,
+      `conformance/apps/${app}/tsconfig.json`,
+      `conformance/apps/${app}/src`,
     ],
-    name: 'agents-check',
+    name: `${app}-check`,
     outDirs: [],
     sourceMaps: false,
-    tsconfig: 'conformance/apps/agents/tsconfig.json',
-  },
-  {
-    deps: ['bundle-libraries'],
-    inputs: [
-      'conformance/apps/interrupted/package.json',
-      'conformance/apps/interrupted/tsconfig.json',
-      'conformance/apps/interrupted/src',
-    ],
-    name: 'interrupted-check',
-    outDirs: [],
-    sourceMaps: false,
-    tsconfig: 'conformance/apps/interrupted/tsconfig.json',
-  },
-  {
-    deps: ['bundle-libraries'],
-    inputs: [
-      'conformance/apps/sources/package.json',
-      'conformance/apps/sources/tsconfig.json',
-      'conformance/apps/sources/src',
-    ],
-    name: 'sources-check',
-    outDirs: [],
-    sourceMaps: false,
-    tsconfig: 'conformance/apps/sources/tsconfig.json',
-  },
-  {
-    deps: ['bundle-libraries'],
-    inputs: [
-      'conformance/apps/projections/package.json',
-      'conformance/apps/projections/tsconfig.json',
-      'conformance/apps/projections/src',
-    ],
-    name: 'projections-check',
-    outDirs: [],
-    sourceMaps: false,
-    tsconfig: 'conformance/apps/projections/tsconfig.json',
-  },
-  {
-    deps: ['bundle-libraries'],
-    inputs: [
-      'conformance/apps/projections-flat/package.json',
-      'conformance/apps/projections-flat/tsconfig.json',
-      'conformance/apps/projections-flat/src',
-    ],
-    name: 'projections-flat-check',
-    outDirs: [],
-    sourceMaps: false,
-    tsconfig: 'conformance/apps/projections-flat/tsconfig.json',
-  },
-  {
-    deps: ['bundle-libraries'],
-    inputs: [
-      'conformance/apps/outcomes/package.json',
-      'conformance/apps/outcomes/tsconfig.json',
-      'conformance/apps/outcomes/src',
-    ],
-    name: 'outcomes-check',
-    outDirs: [],
-    sourceMaps: false,
-    tsconfig: 'conformance/apps/outcomes/tsconfig.json',
-  },
+    tsconfig: `conformance/apps/${app}/tsconfig.json`,
+  })),
 ];
 
 const workspaceTargetsByName = new Map(workspaceTargets.map((target) => [target.name, target]));
 
-const conformanceTargets = [
-  {
-    cwd: 'conformance/apps/agents',
-    deps: ['build-loom', 'core', 'plugins', 'validators'],
-    inputs: ['conformance/apps/agents/package.json', 'conformance/apps/agents/src'],
-    name: 'conformance:agents',
-    outDirs: ['conformance/apps/agents/dist'],
-  },
-  {
-    cwd: 'conformance/apps/interrupted',
-    deps: ['build-loom', 'core', 'plugins'],
-    inputs: ['conformance/apps/interrupted/package.json', 'conformance/apps/interrupted/src'],
-    name: 'conformance:interrupted',
-    outDirs: ['conformance/apps/interrupted/dist'],
-  },
-  {
-    cwd: 'conformance/apps/sources',
-    deps: ['build-loom', 'core', 'plugins', 'validators'],
-    inputs: ['conformance/apps/sources/package.json', 'conformance/apps/sources/src'],
-    name: 'conformance:sources',
-    outDirs: ['conformance/apps/sources/dist'],
-  },
-  {
-    cwd: 'conformance/apps/projections',
-    deps: ['build-loom', 'core', 'plugins', 'validators'],
-    inputs: ['conformance/apps/projections/package.json', 'conformance/apps/projections/src'],
-    name: 'conformance:projections',
-    outDirs: ['conformance/apps/projections/dist'],
-  },
-  {
-    cwd: 'conformance/apps/projections-flat',
-    deps: ['build-loom', 'core', 'plugins', 'validators'],
-    inputs: [
-      'conformance/apps/projections-flat/package.json',
-      'conformance/apps/projections-flat/src',
-    ],
-    name: 'conformance:projections-flat',
-    outDirs: ['conformance/apps/projections-flat/dist'],
-  },
-  {
-    cwd: 'conformance/apps/outcomes',
-    deps: ['build-loom', 'core', 'plugins', 'validators'],
-    inputs: ['conformance/apps/outcomes/package.json', 'conformance/apps/outcomes/src'],
-    name: 'conformance:outcomes',
-    outDirs: ['conformance/apps/outcomes/dist'],
-  },
-];
+/** The build targets a conformance application waits on: the `loom` bin and each `@loomcli` library its package depends on. */
+function conformanceDeps(app) {
+  const manifest = JSON.parse(
+    readFileSync(join(root, 'conformance/apps', app, 'package.json'), 'utf8'),
+  );
+  const libraries = Object.keys(manifest.dependencies ?? {})
+    .filter((name) => name.startsWith('@loomcli/'))
+    .map((name) => name.slice('@loomcli/'.length));
+  return ['build-loom', ...libraries.toSorted()];
+}
+
+const conformanceTargets = conformanceApps().map((app) => ({
+  cwd: `conformance/apps/${app}`,
+  deps: conformanceDeps(app),
+  inputs: [`conformance/apps/${app}/package.json`, `conformance/apps/${app}/src`],
+  name: `conformance:${app}`,
+  outDirs: [`conformance/apps/${app}/dist`],
+}));
 
 function portable(path) {
   return path.split(sep).join('/');

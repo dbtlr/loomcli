@@ -1,6 +1,6 @@
 //! Runs the whole corpus against the built conformance application binaries.
 //!
-//! Ignored by default because it needs `cargo build -p agents -p interrupted -p outcomes -p projections -p projections-flat -p sources` first:
+//! Ignored by default because it needs `scripts/build-conformance.sh` first:
 //! `cargo test -p conformance-harness -- --ignored`.
 
 #![allow(clippy::expect_used)]
