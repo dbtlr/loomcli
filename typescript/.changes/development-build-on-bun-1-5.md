@@ -1,0 +1,4 @@
+- Fix `loom build --build development` and `loom build --watch` under Bun 1.5, which built their dependencies' production code and inlined `production` for `process.env.NODE_ENV`. A development build now names its mode to Bun, so it builds development code on Bun 1.4.4 and Bun 1.5.
+- Change a development build to build development code whatever the shell holds. An earlier release built production code when the shell held `NODE_ENV=production`. See [the build](../docs/toolchain/build.md#loom-build).
+- Fix a distributed build that built development code under a Bun before 1.5 when the shell held `BUN_ENV=development`.
+- Fix `loom build --watch` on a compile target under Bun 1.5, where a stopped watch could leave Bun's `.bun-build` file in the output directory.

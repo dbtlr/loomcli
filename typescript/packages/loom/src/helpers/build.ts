@@ -97,10 +97,17 @@ function carriesCopy(plan: BuildPlan): boolean {
  * lazily loaded middleware stays in a chunk of its own, and its chunks are named as `Bun.build`
  * names them. Each bundle entry point is named for its module alone, whatever directory it lives
  * in, so the entry writes `main.js` beside `application.js`. A binary compiles the entry alone. The
- * release facts and the skills folder each pass through a define of their own.
+ * release facts and the skills folder each pass through a define of their own, and a development
+ * build names its mode, as `developmentMode` explains.
  */
 function bunArguments(plan: BuildPlan, out: string, extra: readonly string[] = []): string[] {
-  const define = ['--define', definePair(plan.facts), '--define', skillsDefine(plan)];
+  const define = [
+    '--define',
+    definePair(plan.facts),
+    '--define',
+    skillsDefine(plan),
+    ...developmentMode(plan),
+  ];
   const config = configArguments(plan.directory);
   if (plan.target.kind === 'compile') {
     return [
@@ -136,13 +143,25 @@ function bunArguments(plan: BuildPlan, out: string, extra: readonly string[] = [
 }
 
 /**
- * The environment Bun builds the plan under. A distributed build sets `NODE_ENV` to `production`,
- * so Bun resolves each dependency's production export and inlines `production` for
- * `process.env.NODE_ENV`, whatever the shell holds. A development build keeps the run's
- * environment, under which Bun resolves development exports unless `NODE_ENV` says otherwise.
+ * The option that has a Bun from 1.5 build for development. Such a Bun builds for production unless
+ * it is told otherwise and reads no variable for it, so a development build passes the option, and
+ * a distributed build passes none. A Bun before 1.5 takes the option and reads its mode from
+ * `bunEnvironment`.
+ */
+function developmentMode(plan: BuildPlan): string[] {
+  return plan.facts.build === 'development' ? ['--development'] : [];
+}
+
+/**
+ * The environment Bun builds the plan under, which names the build's mode whatever the shell holds:
+ * `production` for a distributed build and `development` for a development one. A Bun before 1.5
+ * reads its mode from `BUN_ENV`, then `NODE_ENV`, so both are set, and under the mode it resolves
+ * each dependency's export of that name and inlines it for `process.env.NODE_ENV`. A Bun from 1.5
+ * reads `developmentMode` instead.
  */
 function bunEnvironment(plan: BuildPlan, env: Readonly<Record<string, string | undefined>>) {
-  return plan.facts.build === 'distributed' ? { ...env, NODE_ENV: 'production' } : env;
+  const mode = plan.facts.build === 'distributed' ? 'production' : 'development';
+  return { ...env, BUN_ENV: mode, NODE_ENV: mode };
 }
 
 /** Every file under a directory, by its path relative to that directory. */
@@ -152,9 +171,26 @@ function filesUnder(directory: string): string[] {
     .map((entry) => relative(directory, join(entry.parentPath, entry.name)));
 }
 
-/** The `.bun-build` files a compile has written into a directory, by name. */
+/**
+ * The `.bun-build` files a compile has written into a directory, by name, or none for a directory
+ * that is gone, as an output directory is once something removed it during a watch.
+ */
 function bunBuildFiles(directory: string): Set<string> {
+  if (!existsSync(directory)) {
+    return new Set();
+  }
   return new Set(readdirSync(directory).filter((name) => name.endsWith('.bun-build')));
+}
+
+/**
+ * The directories a compile's `.bun-build` file can appear in while a watch runs: the package
+ * directory, Bun's working directory, where a Bun before 1.5 writes it, and the binary's directory,
+ * where a Bun from 1.5 does. A bundle's watch writes none, so it names no directory.
+ */
+function compileFileDirectories(plan: BuildPlan): string[] {
+  return plan.target.kind === 'compile'
+    ? [...new Set([plan.directory, outputDirectory(plan)])]
+    : [];
 }
 
 /** The directory a plan's output lives in: a binary's parent directory, or a bundle's directory. */
@@ -415,9 +451,10 @@ async function staged<Result>(
 /**
  * Builds the plan's artifact into a temporary directory beside the output, on the same file
  * system, and moves each file it wrote into place only once the whole build succeeded, replacing
- * the file of the same name. Bun runs in that temporary directory, so the temporary file a binary's
- * compile writes into Bun's working directory lands there too, and builds that run at once in one
- * package never share one. Bun writes its output into `out/` there, and only that moves. A node
+ * the file of the same name. Bun runs in that temporary directory and writes its output into
+ * `out/` there, so the temporary file a binary's compile writes, into Bun's working directory or
+ * beside the binary, lands there too, and builds that run at once in one package never share one.
+ * Only what Bun wrote into `out/` moves. A node
  * bundle's entry then turns on Node's compile cache. A failed or cancelled build is undone as
  * `staged` undoes it, so earlier output and every file the build does not write stay as they were.
  * The moves are synchronous, so a signal that arrives during them is handled once they complete,
@@ -444,23 +481,26 @@ async function build(plan: BuildPlan, run: RunHost): Promise<BuildOutcome> {
  * Runs `bun build --watch` for the plan, writing straight to the output as Bun writes, until it is
  * stopped. Bun runs in the package directory, because it follows a source file that an atomic save
  * or a checkout replaces only under its working directory. A binary's compile writes a temporary
- * file into that directory, so when a compile target's watch ends the `.bun-build` files that were
- * not there before it began are removed. A bundle's watch writes none and removes none. Either way,
- * each output directory the watch created that nothing has filled is removed. A build never writes
- * a `.bun-build` file there, because it runs Bun in its own temporary directory. A cancelled run
+ * file into that directory or beside the binary, as `compileFileDirectories` explains, so when a
+ * compile target's watch ends the `.bun-build` files that were in neither before it began are
+ * removed. A bundle's watch writes none and removes none. Either way, each output directory the
+ * watch created that nothing has filled is removed. A build never writes a `.bun-build` file into
+ * either, because it runs Bun, and has Bun write, in its own temporary directory. A cancelled run
  * stops Bun and the watch removes what it left, synchronously at a shutdown's end when that comes
  * first. A watcher Bun ends with a failure fails the command, and one a signal ended was stopped.
  */
 async function watch(plan: BuildPlan, run: RunHost): Promise<void> {
   const outDirectory = outputDirectory(plan);
   const created = mkdirSync(outDirectory, { recursive: true });
-  const compiles = plan.target.kind === 'compile';
-  const earlier = compiles ? bunBuildFiles(plan.directory) : new Set<string>();
+  const earlier = compileFileDirectories(plan).map(
+    (directory) => [directory, bunBuildFiles(directory)] as const,
+  );
   const tidy = () => {
-    const left = compiles ? bunBuildFiles(plan.directory) : new Set<string>();
-    for (const name of left) {
-      if (!earlier.has(name)) {
-        rmSync(join(plan.directory, name), { force: true });
+    for (const [directory, before] of earlier) {
+      for (const name of bunBuildFiles(directory)) {
+        if (!before.has(name)) {
+          rmSync(join(directory, name), { force: true });
+        }
       }
     }
     removeCreatedDirectories(outDirectory, created);
@@ -471,6 +511,7 @@ async function watch(plan: BuildPlan, run: RunHost): Promise<void> {
     plan.directory,
     'inherit',
     run,
+    bunEnvironment(plan, run.host.env),
   ).finally(() => {
     removeTidy();
     tidy();

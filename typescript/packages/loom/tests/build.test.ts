@@ -14,7 +14,10 @@
  *   build baked, and a package without it writes the entry alone. `--application` naming a module
  *   that does not exist exits 1 and names it.
  * - The build. `--build development` writes an artifact that reads `development`, and `--watch`
- *   rebuilds after a source change into an artifact that reads `development`.
+ *   rebuilds after a source change into an artifact that reads `development`. A distributed bundle
+ *   and binary read the production code a dependency ships, and a development bundle and binary
+ *   read its development code, each with no mode and with the other mode in the shell's `NODE_ENV`
+ *   and `BUN_ENV`. A `--watch` bundle reads its development code with `production` in both.
  * - A release. `--release` in a package at `1.1.0-next.3` whose `repository` is the `git+https://`
  *   form reads version `1.1.0-next.3`, channel `next`, and repository `owner/name`, with an asset
  *   only for a compile target. `--repository` overrides the field. A package with no `repository`
@@ -32,7 +35,12 @@
  *   A `bun build --define` with the printed pair, and a `Bun.build` call with the printed facts,
  *   each write an artifact that reads the same facts `loom build` bakes.
  * - A failed build. A syntax error in the entry exits 1, and the earlier output is byte-identical
- *   afterward.
+ *   afterward. A signal while Bun builds, sent to the process group and to `loom` alone, ends `loom`
+ *   by that signal, stops Bun, and leaves the earlier output whole and no staging directory. These
+ *   cases run a stand-in for Bun that stops partway, so they do not depend on how fast the installed
+ *   Bun builds, and for a binary it leaves the compile's `.bun-build` file in its working directory
+ *   and beside the binary in turn, the places a Bun before 1.5 and a Bun from 1.5 write it. A
+ *   stopped `--watch` compile leaves neither file and no directory it created.
  *
  * Acceptance plan for one package directory (docs/toolchain/build.md#one-package-directory).
  *
