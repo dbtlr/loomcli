@@ -192,11 +192,8 @@ receipt_record() {
   if [ "$use_receipts" -eq 0 ] || [ -z "$start_tree_sha" ]; then
     return 0
   fi
-  local current_sha
-  current_sha=$(node "$verify_gate" tree-sha 2>/dev/null || true)
-  if [ "$current_sha" = "$start_tree_sha" ]; then
-    node "$verify_gate" record "$gate" --duration-ms "$duration_ms" --command "$command_label" || true
-  fi
+  node "$verify_gate" record "$gate" --expected-tree-sha "$start_tree_sha" \
+    --duration-ms "$duration_ms" --command "$command_label" || true
 }
 
 gate_start_s=$SECONDS

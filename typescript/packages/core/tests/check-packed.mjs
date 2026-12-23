@@ -407,6 +407,10 @@ async function checkScaffold(temporary, { args, label, linter }) {
     directory,
   );
   assert.equal(initialized.status, 0, `${label}: ${initialized.output}`);
+  // Without a Git root here, oxlint obeys the .gitignore of a checkout that holds the temporary
+  // Directory, and finds no files to lint. It follows init, which scaffolds only an empty directory.
+  const repository = await run('git', ['init', '--quiet'], directory);
+  assert.equal(repository.status, 0, `${label}: ${repository.output}`);
   await checkAuthoringSkill(directory, label);
   // The scaffold pins the synchronized version, so each first-party package installs from its tarball.
   const manifestPath = join(directory, 'package.json');
