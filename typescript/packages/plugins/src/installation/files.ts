@@ -32,6 +32,19 @@ import {
 } from './disk.js';
 import type { Observed } from './disk.js';
 import {
+  applyEntries,
+  checkEntryLeftovers,
+  committedEntryOf,
+  entryOutcomesOf,
+  heldEntry,
+  pendingEntryOf,
+  planEntries,
+  unlistedEntryActions,
+  removeEntryLeftovers,
+  writtenEntryFiles,
+} from './entries.js';
+import type { EntryAction, EntryListing, EntryOutcome, InstalledEntry } from './entries.js';
+import {
   changedReferences,
   folderDigests,
   recoveredFolder,
@@ -58,6 +71,7 @@ import { nothingRecorded, pluginFilePath, readPluginFile, writePluginFile } from
 import type {
   Committed,
   CommittedFile,
+  JsonEntry,
   Pending,
   PendingFile,
   PendingFolder,
@@ -134,6 +148,8 @@ type InstallOutcome =
       readonly replaced?: readonly string[];
       /** What happened to each startup line listed, recorded, or released; absent when there was none. */
       readonly lines?: StartupLinesOutcome;
+      /** What happened to each JSON entry, in the order the run acted; absent when there was none. */
+      readonly entries?: readonly EntryOutcome[];
     };
 
 /** What happened to each recorded startup line in an uninstall: removed, no longer held, or released. */
@@ -147,6 +163,8 @@ type UninstallOutcome =
       readonly kept: readonly string[];
       /** What happened to each recorded startup line; absent when the plugin's file records none. */
       readonly lines?: UninstalledLines;
+      /** What happened to each recorded JSON entry; absent when the plugin's file records none. */
+      readonly entries?: readonly EntryOutcome[];
     };
 
 const EMPTY = 0;
@@ -173,6 +191,8 @@ interface RecordChange extends RecordRequest {
 interface UninstallRequest extends RecordChange {
   readonly signal: AbortSignal;
   readonly release?: readonly string[];
+  /** The recorded JSON entries the run drops from the plugin's file, reading no file for them. */
+  readonly releaseEntries?: readonly JsonEntry[];
 }
 
 /** Writes the plugin's file and records the write. */
@@ -209,6 +229,9 @@ interface InstallRequest extends UninstallRequest {
   readonly lines?: readonly InstalledLine[];
   readonly update?: boolean;
   readonly directoryMode?: number;
+  readonly entries?: readonly InstalledEntry[];
+  /** The recorded JSON entries that stay recorded as they are, whose files are not read. */
+  readonly holdEntries?: readonly JsonEntry[];
 }
 
 /**
@@ -222,6 +245,7 @@ interface InstallRequest extends UninstallRequest {
 function recoveredOf(pending: Pending): Committed {
   return {
     directories: pending.directories.filter((directory) => observe(directory).kind === 'directory'),
+    entries: pending.entries.flatMap(heldEntry),
     files: pending.files.flatMap(recoveredFile),
     folders: pending.folders.flatMap(recoveredFolder),
     lines: pending.lines.flatMap(heldLine),
@@ -245,6 +269,9 @@ function removeRecoveryLeftovers(pending: Pending, log: Log): void {
   for (const entry of pending.lines) {
     removeLineLeftovers(entry, log);
   }
+  for (const entry of pending.entries) {
+    removeEntryLeftovers(entry, log);
+  }
 }
 
 /**
@@ -262,6 +289,9 @@ function checkRecoveryLeftovers(pending: Pending): void {
   }
   for (const entry of pending.lines) {
     checkLineLeftovers(entry);
+  }
+  for (const entry of pending.entries) {
+    checkEntryLeftovers(entry);
   }
 }
 
@@ -485,6 +515,7 @@ interface InstallPlan {
   readonly folderRemovals: readonly RecordedFolder[];
   readonly replaced: readonly string[];
   readonly lines: readonly LineAction[];
+  readonly entries: readonly EntryAction[];
   readonly committed: Committed;
 }
 
@@ -535,6 +566,7 @@ function planInstall(
   return {
     committed: {
       directories,
+      entries: [],
       files: written.map(({ intended, path }) => ({ digest: intended, path })),
       folders: folders.map(({ path, files }) => ({ files: folderDigests(files), path })),
       lines: [],
@@ -542,10 +574,12 @@ function planInstall(
       state: 'committed',
     },
     created,
+    entries: [],
     folderRemovals,
     lines: [],
     pending: {
       directories,
+      entries: [],
       files: pendingFiles,
       folders: everyFolder,
       lines: [],
@@ -576,15 +610,26 @@ function withLines(plan: InstallPlan, actions: readonly LineAction[]): InstallPl
   };
 }
 
+/** The plan with the JSON entries' actions added, each pending and committed entry. */
+function withEntries(plan: InstallPlan, actions: readonly EntryAction[]): InstallPlan {
+  return {
+    ...plan,
+    committed: { ...plan.committed, entries: actions.flatMap(committedEntryOf) },
+    entries: actions,
+    pending: { ...plan.pending, entries: actions.flatMap(pendingEntryOf) },
+  };
+}
+
 /**
  * What an install lists: its files, its folders, whether it may take over an unrecorded folder, its
- * startup lines with the releases and the update mark, and the mode of the directories it creates.
+ * startup lines with the releases and the update mark, its JSON entries, and the mode of the directories it creates.
  */
 interface Listed {
   readonly files: readonly InstalledFile[];
   readonly folders: readonly InstalledFolder[];
   readonly force: boolean;
   readonly lines: LineListing;
+  readonly entries: EntryListing;
   readonly directoryMode: number | undefined;
 }
 
@@ -640,6 +685,11 @@ function checkInstall(request: Omit<InstallRequest, 'log' | 'signal'>): void {
 function listedOf(request: Omit<InstallRequest, 'log' | 'signal'>): Listed {
   return {
     directoryMode: request.directoryMode,
+    entries: {
+      entries: request.entries ?? [],
+      hold: request.holdEntries ?? [],
+      release: request.releaseEntries ?? [],
+    },
     files: request.files,
     folders: request.folders ?? [],
     force: request.force === true,
@@ -682,12 +732,15 @@ function readTargets(listed: Listed, committed: Committed) {
     committed.folders,
   );
   const lines = planLines(listed.lines, committed.lines);
+  const entries = planEntries(listed.entries, committed.entries);
   const refused = [
     ...fileRefusals(observed, committed),
     ...(listed.force ? [] : unrecorded),
     ...lines.refused,
+    ...entries.refused,
   ];
   return {
+    entries: entries.actions,
     lines: lines.actions,
     observed,
     refused,
@@ -703,13 +756,22 @@ function readTargets(listed: Listed, committed: Committed) {
 function checkInstallWrites(
   path: string,
   listed: Listed,
-  { removals, unchanged }: { readonly removals: Removals; readonly unchanged: ReadonlySet<string> },
+  {
+    entries,
+    removals,
+    unchanged,
+  }: {
+    readonly entries: readonly EntryAction[];
+    readonly removals: Removals;
+    readonly unchanged: ReadonlySet<string>;
+  },
 ): void {
   const folders = listed.folders.map((folder) => folder.path);
   checkWritable([
     path,
     ...listed.files.map((file) => file.path).filter((target) => !unchanged.has(target)),
     ...folders,
+    ...writtenEntryFiles(entries),
     ...removals.files,
     ...removals.folders,
   ]);
@@ -740,10 +802,17 @@ function prepareInstall(
   }
   const plan = planInstall(withPriors(targets.observed), listed.folders, found.committed);
   const removals = judgeRemovals(plan.removals, plan.folderRemovals);
-  checkInstallWrites(path, listed, { removals, unchanged: plan.unchanged });
+  checkInstallWrites(path, listed, {
+    entries: targets.entries,
+    removals,
+    unchanged: plan.unchanged,
+  });
   return {
     found,
-    plan: withLines({ ...plan, replaced: targets.replaced }, targets.lines),
+    plan: withEntries(
+      withLines({ ...plan, replaced: targets.replaced }, targets.lines),
+      targets.entries,
+    ),
     removals,
   };
 }
@@ -771,6 +840,7 @@ function writeTargets(plan: InstallPlan, { listed, log }: Carrying): void {
     fileWritten(log, { path: folder.path });
   }
   applyLines(plan.lines, log);
+  writeEntries(plan.entries, log);
 }
 
 /** Carries out each startup line's action, recording each startup file it changed. */
@@ -781,6 +851,20 @@ function applyLines(actions: readonly LineAction[], log: Log): void {
       fileWritten(log, { path: changed });
     }
   }
+}
+
+/** Carries out each JSON entry's action, recording each file it changed. */
+function writeEntries(actions: readonly EntryAction[], log: Log): void {
+  applyEntries(actions, (path) => {
+    fileWritten(log, { path });
+  });
+}
+
+/** The JSON entries' outcome member, absent when no entry was listed or recorded. */
+function entriesMember(actions: readonly EntryAction[]): {
+  readonly entries?: readonly EntryOutcome[];
+} {
+  return actions.length === EMPTY ? {} : { entries: entryOutcomesOf(actions) };
 }
 
 /**
@@ -812,6 +896,7 @@ function carryOut(path: string, plan: InstallPlan, carrying: Carrying): InstallO
     written: [...listed.files, ...listed.folders].map((target) => target.path),
     ...(plan.replaced.length === EMPTY ? {} : { replaced: plan.replaced }),
     ...linesMember(plan.lines),
+    ...entriesMember(plan.entries),
   };
 }
 
@@ -841,7 +926,7 @@ function removeDirectories(directories: readonly string[]): void {
  */
 function uninstall(request: UninstallRequest): UninstallOutcome {
   const path = pluginFilePath(request.record, request.plugin);
-  const prepared = prepareUninstall(path, new Set(request.release));
+  const prepared = prepareUninstall(path, request);
   if ('refused' in prepared) {
     return { refused: [prepared.refused], status: 'refused' };
   }
@@ -858,8 +943,10 @@ function uninstall(request: UninstallRequest): UninstallOutcome {
  * target cannot reach or remove fails the run with nothing removed. A refusal is left to the
  * uninstall, which reports it.
  */
-function checkUninstall(request: RecordRequest & { readonly release?: readonly string[] }): void {
-  prepareUninstall(pluginFilePath(request.record, request.plugin), new Set(request.release));
+function checkUninstall(
+  request: RecordRequest & Pick<UninstallRequest, 'release' | 'releaseEntries'>,
+): void {
+  prepareUninstall(pluginFilePath(request.record, request.plugin), request);
 }
 
 /** What an uninstall read before it removes anything: the plugin's file, its removals, and its lines. */
@@ -867,6 +954,7 @@ interface UninstallPlan {
   readonly found: Found;
   readonly removals: Removals;
   readonly lines: readonly LineAction[];
+  readonly entries: readonly EntryAction[];
 }
 
 /**
@@ -878,7 +966,7 @@ interface UninstallPlan {
  */
 function prepareUninstall(
   path: string,
-  release: ReadonlySet<string>,
+  { release, releaseEntries }: Pick<UninstallRequest, 'release' | 'releaseEntries'>,
 ): UninstallPlan | { readonly refused: Refusal<RecordRefusalReason> } {
   const found = examine(path);
   if ('refused' in found) {
@@ -886,16 +974,29 @@ function prepareUninstall(
   }
   checkSettle(found);
   const { committed } = found;
-  const lines = unlistedActions(committed.lines, release);
-  const removals = judgeRemovals(committed.files, committed.folders);
+  const plan = {
+    entries: unlistedEntryActions(committed.entries, releaseEntries ?? []),
+    found,
+    lines: unlistedActions(committed.lines, new Set(release)),
+    removals: judgeRemovals(committed.files, committed.folders),
+  };
+  checkUninstallWrites(path, plan);
+  return plan;
+}
+
+/**
+ * Checks that an uninstall may remove each file, folder, and directory it removes and the plugin's
+ * file at `path`, write each JSON file it takes an entry from, and empty each folder it removes.
+ */
+function checkUninstallWrites(path: string, { entries, found, removals }: UninstallPlan): void {
   checkWritable([
     ...removals.files,
     ...removals.folders,
-    ...committed.directories.filter((directory) => exists(directory)),
+    ...writtenEntryFiles(entries),
+    ...found.committed.directories.filter((directory) => exists(directory)),
     ...(found.read.kind === 'read' ? [path] : []),
   ]);
   checkEmptiable(removals.folders);
-  return { found, lines, removals };
 }
 
 /**
@@ -903,17 +1004,19 @@ function prepareUninstall(
  * startup line as its action says, and each recorded directory that is then empty.
  */
 function removeEverything(
-  { found, lines, removals }: UninstallPlan,
+  { entries, found, lines, removals }: UninstallPlan,
   log: Log,
 ): UninstallOutcome & { readonly status: 'uninstalled' } {
   const { kept, removed } = applyRemovals(removals, log);
   applyLines(lines, log);
+  writeEntries(entries, log);
   removeDirectories(found.committed.directories);
   return {
     kept,
     removed,
     status: 'uninstalled',
     ...uninstalledLinesMember(lines),
+    ...entriesMember(entries),
   };
 }
 
@@ -939,6 +1042,7 @@ type RecordedRead =
       readonly files: readonly CommittedFile[];
       readonly folders?: readonly RecordedFolder[];
       readonly lines?: readonly StartupLine[];
+      readonly entries?: readonly JsonEntry[];
     };
 
 /**
@@ -958,6 +1062,7 @@ function readRecorded(request: RecordRequest): RecordedRead {
   }
   const { file } = read;
   const lines = file.state === 'pending' ? file.lines.flatMap(heldLine) : file.lines;
+  const entries = file.state === 'pending' ? file.entries.flatMap(heldEntry) : file.entries;
   return {
     files: file.state === 'pending' ? file.files.flatMap(recoveredFile) : file.files,
     ...(file.folders.length === EMPTY
@@ -966,6 +1071,7 @@ function readRecorded(request: RecordRequest): RecordedRead {
           folders: file.state === 'pending' ? file.folders.flatMap(recoveredFolder) : file.folders,
         }),
     ...(lines.length === EMPTY ? {} : { lines }),
+    ...(entries.length === EMPTY ? {} : { entries }),
     status: 'read',
   };
 }
@@ -1091,6 +1197,7 @@ function writePendingRegistration(request: PendingRegistrationRequest): void {
   const intended = request.intended ?? null;
   const file: Pending = {
     directories: [],
+    entries: [],
     files: [],
     folders: [],
     lines: [],
@@ -1113,6 +1220,7 @@ function writeCommittedRegistration(request: RecordChange & RecordedRegistration
   const { command, log, name, plugin, record } = request;
   const file: Committed = {
     directories: [],
+    entries: [],
     files: [],
     folders: [],
     lines: [],
@@ -1144,8 +1252,10 @@ export type {
   UninstallOutcome,
   UninstallRequest,
 };
+export type { EntryChange, EntryOutcome, InstalledEntry } from './entries.js';
+export { readJsonFile } from './entries.js';
 export type { InstalledLine, StartupLinesOutcome } from './lines.js';
-export type { StartupLine } from './record.js';
+export type { JsonEntry, StartupLine } from './record.js';
 export type { StartupEncoding, StartupFileState } from './startup.js';
 export { inspectStartupFile } from './startup.js';
 export {

@@ -328,5 +328,5 @@ function scanJson(text: string, mode: JsonMode): Scan {
     : { expected: scanner.needed, offset: text.length };
 }
 
-export { scanJson };
-export type { JsonMode, Scan };
+export { scanJson, tokenAt };
+export type { JsonMode, Scan, Token };

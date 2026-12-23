@@ -34,4 +34,16 @@ function folderChangedMeanwhile(path: string): string {
   return `Cannot write ${shownPath(path)} because another run changed the folder at the same time. Wait for that run to finish, then run the command again.`;
 }
 
-export { folderChangedMeanwhile, pathBlocked, pathDangling, readUnreadable, writeUnwritable };
+/** A JSON file the operator owns whose bytes are not those the run read. */
+function jsonFileChanged(path: string): string {
+  return `Cannot change ${shownPath(path)} because it changed while it was being read. Run the command again.`;
+}
+
+export {
+  folderChangedMeanwhile,
+  jsonFileChanged,
+  pathBlocked,
+  pathDangling,
+  readUnreadable,
+  writeUnwritable,
+};

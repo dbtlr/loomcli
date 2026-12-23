@@ -141,12 +141,14 @@ function retiredPath(path: string): string {
 
 /**
  * How a replacement writes its staging file: the permission bits it takes whatever the umask, whether
- * it is flushed to disk before the rename, and the signal read just before the rename.
+ * it is flushed to disk before the rename, the signal read just before the rename, and a last check
+ * made there, whose throw stops it.
  */
 interface ReplaceOptions {
   readonly mode?: number;
   readonly durable?: boolean;
   readonly signal?: AbortSignal;
+  readonly beforeRename?: () => void;
 }
 
 /** Writes every byte of `content` to the descriptor, however many writes it takes. */
@@ -187,6 +189,7 @@ function replaceFile(
   try {
     fill(openSync(staging, 'wx', options.mode ?? defaultMode), bytes, options);
     options.signal?.throwIfAborted();
+    options.beforeRename?.();
     renameSync(staging, path);
   } catch (error) {
     removeStaging(staging);
