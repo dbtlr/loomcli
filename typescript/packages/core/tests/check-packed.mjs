@@ -429,9 +429,14 @@ async function checkScaffold(temporary, { args, label, linter }) {
   await writeFile(join(directory, 'pnpm-workspace.yaml'), workspaceOverrides(temporary));
   await pnpm(['install', '--prefer-offline', '--ignore-scripts', '--lockfile=false'], directory);
   // The compiler the scaffold's `tsc` runs is TypeScript 7 beside an ESLint scaffold's TypeScript 6.
+  /*
+   * Bun runs the script with `bash -c`. When SHLVL is unset or 0, and stdin is a socket or SSH_CLIENT
+   * is set, bash takes itself for a remote login's shell and reads ~/.bashrc, which can replace the
+   * PATH Bun built and lose node_modules/.bin. An SHLVL of 1 makes it a nested shell, which does not.
+   */
   const [version7, checked] = await Promise.all([
     run(join(directory, 'node_modules/.bin/tsc'), ['--version'], directory),
-    run('bun', ['run', 'check'], directory),
+    run('bun', ['run', 'check'], directory, { SHLVL: '1' }),
   ]);
   assert.match(version7.stdout, /^Version 7\./u, `${label}: tsc is not TypeScript 7`);
   assert.equal(
