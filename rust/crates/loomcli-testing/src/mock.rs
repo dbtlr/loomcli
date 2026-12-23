@@ -12,9 +12,9 @@ use std::time::{Duration, SystemTime};
 
 use loomcli_core::{
     Background, BoxFuture, Build, Child, ChildExit, ChildOutput, ChildProcess, ChildStream, Env,
-    ExitCode, InputStream, InputTerminal, KillSignal, Libc, OutputStream, OutputTerminal,
-    ProcessHandle, ProcessSignal, ProcessTerminal, ReleaseFacts, SignalEvent, SignalListener,
-    SignalSource, SpawnRequest,
+    ExitCode, InputStream, InputTerminal, KillSignal, Libc, NativeEnv, OutputStream,
+    OutputTerminal, ProcessHandle, ProcessSignal, ProcessTerminal, ReleaseFacts, SignalEvent,
+    SignalListener, SignalSource, SpawnRequest,
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{Notify, watch};
@@ -522,6 +522,7 @@ pub enum Waits {
 pub struct MockFields {
     pub(crate) argv: Vec<OsString>,
     pub(crate) env: Env,
+    native_env: NativeEnv,
     cwd: Option<MockCwd>,
     ceiling: Option<PathBuf>,
     pub(crate) home: Option<PathBuf>,
@@ -560,6 +561,19 @@ impl MockFields {
     /// Sets one environment variable of the environment, which is empty by default.
     pub fn env(mut self, name: &str, value: &str) -> Self {
         self.env.insert(name.to_owned(), value.to_owned());
+        self.native_env.remove(name);
+        self
+    }
+
+    /// Sets one environment variable to a native value, such as a path outside UTF-8. As in the
+    /// real process, `env` holds such a value with replacement characters and
+    /// [`Host::env_os`](loomcli_core::Host::env_os) its exact bytes.
+    pub fn env_os(mut self, name: &str, value: impl Into<OsString>) -> Self {
+        let value = value.into();
+        self = self.env(name, &value.to_string_lossy());
+        if value.to_str().is_none() {
+            self.native_env.insert(name.to_owned(), value);
+        }
         self
     }
 
@@ -759,6 +773,7 @@ struct Record {
 pub struct MockProcess {
     argv: Vec<OsString>,
     env: Env,
+    native_env: NativeEnv,
     cwd: MockCwd,
     ceiling: Option<PathBuf>,
     home: PathBuf,
@@ -879,6 +894,7 @@ pub fn mock_process(fields: MockFields) -> Arc<MockProcess> {
         platform,
         argv: fields.argv,
         env: fields.env,
+        native_env: fields.native_env,
         ceiling: fields.ceiling,
         cwd: fields
             .cwd
@@ -1010,6 +1026,9 @@ impl ProcessHandle for MockProcess {
     }
     fn env(&self) -> Env {
         self.env.clone()
+    }
+    fn native_env(&self) -> NativeEnv {
+        self.native_env.clone()
     }
     fn cwd(&self) -> io::Result<PathBuf> {
         match &self.cwd {

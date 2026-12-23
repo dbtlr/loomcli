@@ -1,6 +1,7 @@
 //! The operator overrides and failure hints from `logging.test.ts`.
 
 use crate::logging_support;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Barrier, Mutex};
@@ -19,6 +20,14 @@ use loomcli_testing::{MockFields, MockProcess, mock_process};
 use serde_json::{Value, json};
 
 fn sandbox_mock(sandbox: &Sandbox, argv: &[&str], variables: &[(&str, &str)]) -> Arc<MockProcess> {
+    let variables: Vec<(&str, &OsStr)> = variables
+        .iter()
+        .map(|&(name, value)| (name, OsStr::new(value)))
+        .collect();
+    native_mock(sandbox, argv, &variables)
+}
+
+fn native_mock(sandbox: &Sandbox, argv: &[&str], variables: &[(&str, &OsStr)]) -> Arc<MockProcess> {
     let mut fields = MockFields::new()
         .argv(argv.iter().copied())
         .cwd(sandbox.work.clone())
@@ -27,7 +36,7 @@ fn sandbox_mock(sandbox: &Sandbox, argv: &[&str], variables: &[(&str, &str)]) ->
         .env("HOME", sandbox.home.to_str().unwrap())
         .env("XDG_STATE_HOME", sandbox.state.to_str().unwrap());
     for &(name, value) in variables {
-        fields = fields.env(name, value);
+        fields = fields.env_os(name, value);
     }
     mock_process(fields)
 }
@@ -1042,4 +1051,175 @@ async fn a_rejected_level_is_repeated_as_the_variable_holds_it_with_its_padding(
         mock.stderr_text(),
         "⚠ Cannot use HEIMDALL_LOG_LEVEL= loud\\u000a as a log level. Use trace, debug, info, warn, or error; using the application's log levels for this run.\n"
     );
+}
+
+#[cfg(unix)]
+fn native(path: &Path, name: &[u8]) -> OsString {
+    use std::os::unix::ffi::OsStrExt;
+    path.join(OsStr::from_bytes(name)).into_os_string()
+}
+
+// Linux stores a name outside UTF-8 beside the literal U+FFFD spelling.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_file_variable_appends_to_the_file_its_native_bytes_name() {
+    let sandbox = Sandbox::new();
+    let target = native(&sandbox.root, b"bad\xff.jsonl");
+    let literal = sandbox.root.join("bad\u{fffd}.jsonl");
+    fs::write(&literal, "").unwrap();
+    let shown = format!(r"{}/bad\xFF.jsonl", sandbox.root.display());
+    let paths = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&paths);
+    let observer = Plugin::new("observer").on_log(move |event: &loomcli_core::LogEvent, _: &_| {
+        if event.message == "Logging to {path}." {
+            let fields = serde_json::to_value(&event.fields).unwrap();
+            seen.lock().unwrap().push(fields["path"].clone());
+        }
+    });
+    let app = Application::new("heimdall")
+        .plugins([logging().plugin(), observer])
+        .command(Command::new("fail").action(|ctx: Context| async move {
+            ctx.log.info("Before the failure.", ());
+            Err::<(), _>(FatalError::new("The run failed.").into())
+        }));
+    let mock = native_mock(&sandbox, &["fail"], &[("HEIMDALL_LOG_FILE", &target)]);
+    let code = app.run(RunOptions::new().process(mock.clone())).await;
+    assert_eq!(code.get(), 1);
+    assert_eq!(fs::read_to_string(&literal).unwrap(), "");
+    assert!(!sandbox.file.exists());
+    let records = records(Path::new(&target));
+    assert_eq!(records.len(), 2);
+    assert_eq!(
+        mock.stderr_text(),
+        format!(
+            "The run failed.\nRead the log of this run in {shown} (run {}).\n",
+            records[0]["run"].as_str().unwrap()
+        )
+    );
+    assert_eq!(*paths.lock().unwrap(), [json!(shown)]);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_native_log_file_rotates_to_native_copies() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.root.join("logs");
+    let mut names = Vec::new();
+    for name in [&b"bad\xff.js\xfeonl"[..], b"bad\xfe"] {
+        let target = native(&folder, name);
+        for _ in 0..3 {
+            let mock = native_mock(
+                &sandbox,
+                &["burst", "1", "10", "r"],
+                &[("HEIMDALL_LOG_FILE", &target)],
+            );
+            let app = logging_application(logging().max_bytes(1).keep(2));
+            assert_eq!(app.run(RunOptions::new().process(mock)).await.get(), 0);
+        }
+    }
+    for entry in fs::read_dir(&folder).unwrap() {
+        let name = entry.unwrap().file_name();
+        names.push(name.as_encoded_bytes().escape_ascii().to_string());
+    }
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            r"bad\xfe",
+            r"bad\xfe.1",
+            r"bad\xfe.2",
+            r"bad\xff.1.js\xfeonl",
+            r"bad\xff.2.js\xfeonl",
+            r"bad\xff.js\xfeonl",
+        ]
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_native_file_variable_resolves_as_a_file_setting_does() {
+    let sandbox = Sandbox::new();
+    for (value, folder) in [
+        (&b"~//logs/bad\xff"[..], sandbox.home.join("logs")),
+        (b"bad\xff", sandbox.directory()),
+    ] {
+        let value = native(Path::new(""), value);
+        let mock = native_mock(&sandbox, &["log"], &[("HEIMDALL_LOG_FILE", &value)]);
+        let code = logging_application(logging())
+            .run(RunOptions::new().process(mock.clone()))
+            .await;
+        assert_eq!((code.get(), mock.stderr_text().as_str()), (0, ""));
+        let target = native(&folder, b"bad\xff");
+        assert_eq!(levels(Path::new(&target)), ["info", "warn", "error"]);
+    }
+}
+
+// A rejected value reaches no file system, so this holds where no such name can be stored.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_rejected_native_value_shows_each_byte_outside_utf8() {
+    let sandbox = Sandbox::new();
+    let level = native(Path::new(""), b"debug\xff");
+    let file = native(&sandbox.root, b"bad\xff/");
+    let mock = native_mock(
+        &sandbox,
+        &["log"],
+        &[("HEIMDALL_LOG_LEVEL", &level), ("HEIMDALL_LOG_FILE", &file)],
+    );
+    let code = logging_application(logging())
+        .run(RunOptions::new().process(mock.clone()))
+        .await;
+    assert_eq!(code.get(), 0);
+    assert_eq!(
+        mock.stderr_text(),
+        format!(
+            "⚠ Cannot use HEIMDALL_LOG_LEVEL=debug\\xFF as a log level. Use trace, debug, info, warn, or error; using the application's log levels for this run.\n{}",
+            bad_file(&format!(r"{}/bad\xFF/", sandbox.root.display()))
+        )
+    );
+    assert_eq!(levels(&sandbox.file), ["info", "warn", "error"]);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_append_failure_shows_each_byte_outside_utf8_of_its_path() {
+    let sandbox = Sandbox::new();
+    // A home that is a file, so no log file can be made under it.
+    let home = native(&sandbox.root, b"home\xff");
+    fs::write(&home, "").unwrap();
+    let errors = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&errors);
+    let app = logging_application(logging().on_error(move |error| {
+        seen.lock().unwrap().push(error.to_string());
+    }));
+    let mock = mock_process(MockFields::new().argv(["burst", "1", "1", "r"]).home(home));
+    assert_eq!(app.run(RunOptions::new().process(mock)).await.get(), 0);
+    assert_eq!(
+        *errors.lock().unwrap(),
+        [format!(
+            r#"Cannot append to the log file "{}/home\xFF/.local/state/heimdall/heimdall.jsonl"."#,
+            sandbox.root.display()
+        )]
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_resolver_reads_the_native_values_an_author_gives_the_facts() {
+    let sandbox = Sandbox::new();
+    let graph = logging_application(logging()).inspect().unwrap();
+    let facts = read_extension(&graph.root, &LOGGING_FILES)
+        .unwrap()
+        .unwrap();
+    let target = native(&sandbox.root, b"bad\xff.jsonl");
+    let name = "HEIMDALL_LOG_FILE".to_owned();
+    let host = DirectoryFacts::new(
+        Env::from([(name.clone(), target.to_string_lossy().into_owned())]),
+        &sandbox.home,
+        "linux",
+    )
+    .with_native_env(loomcli_core::NativeEnv::from([(name, target.clone())]));
+    let resolved = resolve_logging_files(&facts, "heimdall", &host);
+    assert_eq!(resolved.files[0].path.as_ref().unwrap(), Path::new(&target));
+    assert!(resolved.rejected.file.is_none());
 }

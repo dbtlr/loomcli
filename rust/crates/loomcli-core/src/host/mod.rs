@@ -15,7 +15,7 @@ mod sys;
 pub(crate) mod tests;
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -53,6 +53,22 @@ pub(crate) use real::{ShutdownOutput, process_exiting};
 
 /// The environment: variable names and their values.
 pub type Env = BTreeMap<String, String>;
+
+/// The exact values of the variables an [`Env`] cannot hold as they are: those outside UTF-8, by
+/// name. [`Host::env_os`] reads them.
+pub type NativeEnv = BTreeMap<String, OsString>;
+
+/// The exact value of one variable: its own bytes when `native` holds them, or its text in `env`.
+pub(crate) fn exact_value<'a>(
+    native: &'a NativeEnv,
+    env: &'a Env,
+    name: &str,
+) -> Option<&'a OsStr> {
+    native
+        .get(name)
+        .map(OsString::as_os_str)
+        .or_else(|| env.get(name).map(OsStr::new))
+}
 
 pub use locale::resolve_locale;
 pub(crate) mod locale;
@@ -773,8 +789,16 @@ pub trait ProcessHandle: Send + Sync + 'static {
     fn argv(&self) -> Vec<OsString>;
     /// The program words argv omits.
     fn program(&self) -> Vec<String>;
-    /// The environment.
+    /// The environment. A value outside UTF-8 holds replacement characters here, and its own bytes
+    /// in [`native_env`](Self::native_env).
     fn env(&self) -> Env;
+    /// The exact value of each variable in `env` whose value is outside UTF-8. Core reads it beside
+    /// `env` at capture, so a bound path opens the file its bytes name and a bound text option
+    /// rejects them. The default holds none: a handle that wraps another and passes on its `env`
+    /// passes this on too.
+    fn native_env(&self) -> NativeEnv {
+        NativeEnv::new()
+    }
 
     /// The locale supplied by an embedding host. An empty value defers to the environment.
     fn locale(&self) -> Option<&str> {
@@ -857,7 +881,7 @@ pub trait ProcessHandle: Send + Sync + 'static {
 
 /// Fields that replace the real process's own in [`process_handle`]: every member of the handle but
 /// the signal source, `spawn`, the exit code, and `publish_env`, as the reference's `ProcessFields`
-/// allows.
+/// allows, and `native_env`, which is empty when `env` is replaced.
 #[derive(Clone, Default)]
 #[must_use]
 pub struct ProcessFields {
@@ -1203,8 +1227,10 @@ pub struct Host {
     pub cwd: PathBuf,
     /// The ceiling the handle supplied for the project configuration walk.
     pub ceiling: Option<PathBuf>,
-    /// The environment, with environment hooks' additions merged.
+    /// The environment, with environment hooks' additions merged. A value outside UTF-8 holds
+    /// replacement characters here; read a path through [`Host::env_os`].
     pub env: Env,
+    pub(crate) native_env: NativeEnv,
     /// The home folder.
     pub home: PathBuf,
     /// The temporary folder.
@@ -1268,6 +1294,14 @@ impl Host {
             }
         }
         signal.throw_if_cancelled()
+    }
+
+    /// The exact value of one variable, as [`std::env::var_os`] answers it for the process: the
+    /// original bytes of a value outside UTF-8, and otherwise the text `env` holds. Read a path
+    /// through it, because the replacement characters in `env` can name another file.
+    #[must_use]
+    pub fn env_os(&self, name: &str) -> Option<&OsStr> {
+        exact_value(&self.native_env, &self.env, name)
     }
 
     /// The run's effective IANA time zone. Inherited hosts share the handle's first read.

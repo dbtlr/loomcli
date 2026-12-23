@@ -62,6 +62,7 @@ pub(crate) fn capture_parts(
     own: OwnStreams,
 ) -> HostCapture {
     let env = handle.env();
+    let native_env = handle.native_env();
     let locale = super::locale::handle_locale(handle.locale(), &env);
     let home = handle.home();
     let platform = handle.platform();
@@ -72,7 +73,8 @@ pub(crate) fn capture_parts(
         Ok((cwd, ceiling)) => (cwd, ceiling, None),
         Err(error) => (PathBuf::new(), None, Some(error)),
     };
-    let directories = DirectoryFacts::new(env.clone(), home.clone(), platform.clone());
+    let directories = DirectoryFacts::new(env.clone(), home.clone(), platform.clone())
+        .with_native_env(native_env.clone());
     let release = handle.release_for(application, &directories);
     let host = Host {
         argv,
@@ -81,6 +83,7 @@ pub(crate) fn capture_parts(
         cwd,
         ceiling,
         env,
+        native_env,
         home,
         tmpdir: handle.tmpdir(),
         platform,

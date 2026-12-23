@@ -1,5 +1,6 @@
 //! Only a fresh process exercises the OS boundary. Run the same executable as the
-//! fixture so libtest never decodes the child's argv before Loom sees it.
+//! fixture so libtest never decodes the child's argv before Loom sees it. The child's own
+//! environment carries the same bytes, which only the real process handle reads.
 
 #![allow(clippy::unwrap_used)]
 
@@ -16,7 +17,13 @@ use loomcli_validators::path;
 
 fn probe() -> ExitCode {
     Application::new("probe")
-        .global_option("config", Opt::string().short('c').validate(path()))
+        .global_option(
+            "config",
+            Opt::string()
+                .short('c')
+                .env(["NOTES_CONFIG"])
+                .validate(path()),
+        )
         .command(
             Command::new("serve")
                 .argument("file", Arg::string().validate(path()))
@@ -40,17 +47,23 @@ fn probe() -> ExitCode {
                     ctx.out.print(content.text().await?).await
                 }),
         )
-        .command(Command::new("label").option("title", Opt::string()).action(
-            |ctx: Context| async move {
-                ctx.out
-                    .print(ctx.option::<Option<String>>("title")?.unwrap())
-                    .await
-            },
-        ))
+        .command(
+            Command::new("label")
+                .option("title", Opt::string().env(["NOTES_TITLE"]))
+                .action(|ctx: Context| async move {
+                    ctx.out
+                        .print(ctx.option::<Option<String>>("title")?.unwrap())
+                        .await
+                }),
+        )
         .main()
 }
 
 fn run(dir: &Path, words: &[&OsStr], bytes: bool) -> Output {
+    run_with(dir, words, &[], bytes)
+}
+
+fn run_with(dir: &Path, words: &[&OsStr], variables: &[(&str, &OsStr)], bytes: bool) -> Output {
     let mut child = Process::new(std::env::current_exe().unwrap());
     child.env_clear();
     if bytes {
@@ -58,6 +71,7 @@ fn run(dir: &Path, words: &[&OsStr], bytes: bool) -> Output {
     }
     child
         .env("LOOM_TEST_PATH_CHILD", "1")
+        .envs(variables.iter().copied())
         .current_dir(dir)
         .args(words)
         .output()
@@ -116,6 +130,9 @@ fn main() -> ExitCode {
             assert!(output.status.success(), "{argv:?}: {output:?}");
             assert_eq!(output.stdout, expected.as_bytes(), "{argv:?}");
         }
+        let bound = run_with(dir.path(), &[serve], &[("NOTES_CONFIG", name)], bytes);
+        assert!(bound.status.success(), "{name:?}: {bound:?}");
+        assert_eq!(bound.stdout, expected.as_bytes(), "NOTES_CONFIG={name:?}");
         if !bytes {
             let output = run(dir.path(), &[OsStr::new("read"), name], false);
             assert!(output.status.success(), "{output:?}");
@@ -145,6 +162,13 @@ fn main() -> ExitCode {
     assert_eq!(
         diagnostic,
         "probe: Option \"--title\": Supply valid UTF-8 text.\n"
+    );
+    let bound = run_with(dir.path(), &[label], &[("NOTES_TITLE", &files[0].0)], false);
+    assert_eq!(bound.status.code(), Some(2));
+    assert!(bound.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(bound.stderr).unwrap(),
+        "probe: Option \"--title\" (from NOTES_TITLE): Supply valid UTF-8 text.\n"
     );
     let text = run(dir.path(), &[label, title, OsStr::new("München �")], false);
     assert!(text.status.success());

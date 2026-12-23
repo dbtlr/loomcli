@@ -1440,3 +1440,105 @@ async fn a_local_structure_fault_outranks_the_input_error_a_missing_config_file_
         ran.stderr
     );
 }
+
+// Linux lets the fixture store a name outside UTF-8 beside the literal U+FFFD spelling.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn config_opens_the_file_its_native_bytes_name() {
+    let space = Workspace::new();
+    for (name, title) in native_names() {
+        space.write_native(&name, &json!({ "title": title }).to_string());
+    }
+    for (name, title) in native_names() {
+        let mut attached = std::ffi::OsString::from("--config=");
+        attached.push(&name);
+        for words in [vec!["--config".into(), name.clone()], vec![attached]] {
+            let ran = space.run().native_arg(&words).ran().await;
+            assert_eq!((ran.status, ran.stderr.as_str()), (0, ""), "{words:?}");
+            assert_eq!(ran.received()["title"], json!(title), "{words:?}");
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_variable_opens_the_file_its_native_bytes_name() {
+    let space = Workspace::new();
+    let named = Settings::default().with_env("APP_CONFIG");
+    for (name, title) in native_names() {
+        space.write_native(&name, &json!({ "title": title }).to_string());
+    }
+    for (name, title) in native_names() {
+        let ran = space
+            .run()
+            .settings(named.clone())
+            .native_env("APP_CONFIG", &name)
+            .ran()
+            .await;
+        assert_eq!((ran.status, ran.stderr.as_str()), (0, ""), "{name:?}");
+        assert_eq!(ran.received()["title"], json!(title), "{name:?}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_directory_option_starts_the_walk_in_the_directory_its_native_bytes_name() {
+    let space = Workspace::new();
+    let named = Settings::default().with_directory("project");
+    for (name, title) in native_names() {
+        space.write_native(
+            std::path::Path::new(&name).join(".app.json").as_os_str(),
+            &json!({ "title": title }).to_string(),
+        );
+    }
+    for (name, title) in native_names() {
+        let ran = space
+            .run()
+            .native_arg(&["--project".into(), name.clone()])
+            .settings(named.clone())
+            .ran()
+            .await;
+        assert_eq!((ran.status, ran.stderr.as_str()), (0, ""), "{name:?}");
+        assert_eq!(ran.received()["title"], json!(title), "{name:?}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_message_shows_each_byte_outside_utf8_of_a_native_path() {
+    use std::os::unix::ffi::OsStringExt;
+
+    let space = Workspace::new();
+    let native = |bytes: &[u8]| std::ffi::OsString::from_vec(bytes.to_vec());
+    // The literal spelling exists, so a lookup that decoded the name would read it.
+    space.write("caf\u{fffd}.json", "{}");
+    let missing = space
+        .run()
+        .native_arg(&["--config".into(), native(b"caf\xe9.json")])
+        .ran()
+        .await;
+    assert_eq!(
+        missing,
+        Ran {
+            status: 2,
+            stdout: String::new(),
+            stderr: named_failure(
+                r"caf\xE9.json",
+                "does not exist. Supply the path of an existing file."
+            ),
+        }
+    );
+    // A warning is marked text, and a name that looks like a tag prints as it is there too.
+    space.write_native(&native(b"<b>\xe9.json"), "{");
+    let broken = space
+        .run()
+        .settings(Settings::default().with_env("APP_CONFIG"))
+        .native_env("APP_CONFIG", &native(b"<b>\xe9.json"))
+        .ran()
+        .await;
+    assert_eq!(broken.status, 0);
+    assert_eq!(
+        broken.stderr,
+        skipped(r"<b>\xE9.json", &invalid_json("line 1, column 2"))
+    );
+}

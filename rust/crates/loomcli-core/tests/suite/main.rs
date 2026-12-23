@@ -21,6 +21,8 @@ mod inspect;
 mod invoke;
 mod message_voice;
 mod middleware;
+#[cfg(unix)]
+mod native_env;
 mod output;
 mod parse;
 mod plugins;

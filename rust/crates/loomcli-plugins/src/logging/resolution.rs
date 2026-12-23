@@ -1,11 +1,13 @@
 //! Applies the operator's overrides to the logging file fact.
 
+use std::ffi::OsStr;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf, is_separator};
 
+use loomcli_core::inputs::display_word;
 use loomcli_core::{DirectoryFacts, LogLevel};
 
-use super::directory::resolve_log_file;
+use super::directory::{resolve_log_file, resolve_native_log_file};
 use super::error::LoggingError;
 use super::extension::{LogVariable, LoggingFilesFacts};
 
@@ -25,7 +27,7 @@ pub struct ResolvedLogFile {
 pub struct RejectedLogVariable {
     /// The name of the variable.
     pub variable: String,
-    /// The value as supplied by the host.
+    /// The value as supplied by the host, with each byte outside UTF-8 as `\xFF`.
     pub value: String,
 }
 
@@ -65,13 +67,10 @@ pub fn resolve_logging_files(
             rejected: RejectedLogVariables::default(),
         };
     }
-    let (level, rejected_level) = read_override(
-        &facts.level_env,
-        "LOG_LEVEL",
-        application,
-        host,
-        written_level,
-    );
+    let (level, rejected_level) =
+        read_override(&facts.level_env, "LOG_LEVEL", application, host, |value| {
+            value.to_str().and_then(written_level)
+        });
     let (mut first_path, rejected_file) =
         read_override(&facts.file_env, "LOG_FILE", application, host, |value| {
             operator_path(value, application, host)
@@ -97,7 +96,7 @@ fn read_override<T>(
     suffix: &str,
     application: &str,
     host: &DirectoryFacts,
-    parse: impl FnOnce(&str) -> Option<T>,
+    parse: impl FnOnce(&OsStr) -> Option<T>,
 ) -> (Option<T>, Option<RejectedLogVariable>) {
     let derived;
     let variable = match binding {
@@ -119,10 +118,10 @@ fn read_override<T>(
         LogVariable::Named(name) => name,
         LogVariable::Disabled => return (None, None),
     };
+    // A value outside UTF-8 is never blank.
     let Some(value) = host
-        .env()
-        .get(variable)
-        .filter(|value| !trim_env(value).is_empty())
+        .env_os(variable)
+        .filter(|value| value.to_str().is_none_or(|text| !trim_env(text).is_empty()))
     else {
         return (None, None);
     };
@@ -132,7 +131,7 @@ fn read_override<T>(
             None,
             Some(RejectedLogVariable {
                 variable: variable.to_owned(),
-                value: value.clone(),
+                value: display_word(value),
             }),
         ),
     }
@@ -154,11 +153,15 @@ fn written_level(value: &str) -> Option<LogLevel> {
     }
 }
 
-fn operator_path(value: &str, application: &str, host: &DirectoryFacts) -> Option<PathBuf> {
-    if value.ends_with(is_separator) || value.contains('\0') {
+fn operator_path(value: &OsStr, application: &str, host: &DirectoryFacts) -> Option<PathBuf> {
+    let bytes = value.as_encoded_bytes();
+    let names_directory = bytes
+        .last()
+        .is_some_and(|byte| is_separator(char::from(*byte)));
+    if names_directory || bytes.contains(&0) {
         return None;
     }
-    let path = resolve_log_file(Some(value), application, host).ok()?;
+    let path = resolve_native_log_file(Some(value), application, host).ok()?;
     appendable(&path).then_some(path)
 }
 

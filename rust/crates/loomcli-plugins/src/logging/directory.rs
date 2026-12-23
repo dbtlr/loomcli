@@ -1,12 +1,13 @@
 //! Where the log file is: the default directory per platform, and how a `file` setting resolves.
 
+use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
 use loomcli_core::{ApplicationDirectory, DirectoryFacts, DirectoryLookup, application_directory};
 
 use super::error::LoggingError;
 
-const HOME_PREFIX: &str = "~/";
+const HOME_PREFIX: &[u8] = b"~/";
 
 /// `path` with `.` and `..` segments and repeated separators resolved lexically, as the
 /// reference's `path.join` normalizes its result.
@@ -38,18 +39,32 @@ pub fn resolve_log_file(
     application: &str,
     facts: &DirectoryFacts,
 ) -> Result<PathBuf, LoggingError> {
-    if let Some(rest) = file.and_then(|file| file.strip_prefix(HOME_PREFIX)) {
+    resolve_native_log_file(file.map(OsStr::new), application, facts)
+}
+
+/// The log file of a `file` in its native bytes, such as the operator's variable, under the rules
+/// of [`resolve_log_file`].
+pub(super) fn resolve_native_log_file(
+    file: Option<&OsStr>,
+    application: &str,
+    facts: &DirectoryFacts,
+) -> Result<PathBuf, LoggingError> {
+    let under_home = file
+        .filter(|file| file.as_encoded_bytes().starts_with(HOME_PREFIX))
+        .and_then(|file| Path::new(file).strip_prefix("~").ok());
+    if let Some(rest) = under_home {
         if !facts.home().is_absolute() {
             return Err(LoggingError::unresolved("HOME"));
         }
-        return Ok(normalized(&facts.home().join(rest.trim_start_matches('/'))));
+        return Ok(normalized(&facts.home().join(rest)));
     }
     if let Some(file) = file.filter(|file| Path::new(file).is_absolute()) {
         return Ok(PathBuf::from(file));
     }
     match application_directory(ApplicationDirectory::Logs, application, facts) {
         DirectoryLookup::Path(directory) => {
-            let name = file.map_or_else(|| format!("{application}.jsonl"), str::to_owned);
+            let default = format!("{application}.jsonl");
+            let name = file.unwrap_or(OsStr::new(&default));
             Ok(normalized(&directory.join(name)))
         }
         DirectoryLookup::Variable(variable) => Err(LoggingError::unresolved(&variable)),

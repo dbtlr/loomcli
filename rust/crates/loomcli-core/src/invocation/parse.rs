@@ -319,9 +319,9 @@ fn get<'m, T>(map: &'m [(String, T)], name: &str) -> Option<&'m T> {
 /// One value an input source fills, in the shape its option keeps it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Fill {
-    Text(String),
-    List(Vec<String>),
-    Tuples(Vec<Vec<String>>),
+    Text(OsString),
+    List(Vec<OsString>),
+    Tuples(Vec<Vec<OsString>>),
     Flag(bool),
     Count(u32),
 }
@@ -369,20 +369,9 @@ impl OptionValues {
     /// Writes one value an input source filled, where its shape keeps it.
     pub(crate) fn fill(&mut self, name: &str, value: Fill) {
         match value {
-            Fill::Text(text) => set(&mut self.strings, name, text.into()),
-            Fill::List(list) => set(
-                &mut self.lists,
-                name,
-                list.into_iter().map(Into::into).collect(),
-            ),
-            Fill::Tuples(tuples) => set(
-                &mut self.tuples,
-                name,
-                tuples
-                    .into_iter()
-                    .map(|words| words.into_iter().map(Into::into).collect())
-                    .collect(),
-            ),
+            Fill::Text(text) => set(&mut self.strings, name, text),
+            Fill::List(list) => set(&mut self.lists, name, list),
+            Fill::Tuples(tuples) => set(&mut self.tuples, name, tuples),
             Fill::Flag(flag) => set(&mut self.booleans, name, flag),
             Fill::Count(count) => set(&mut self.counts, name, count),
         }

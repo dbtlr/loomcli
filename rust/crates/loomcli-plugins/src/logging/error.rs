@@ -3,6 +3,8 @@
 use std::fmt;
 use std::path::PathBuf;
 
+use loomcli_core::inputs::display_word;
+
 use super::messages;
 
 /// The step of writing a record that failed.
@@ -74,7 +76,7 @@ impl fmt::Display for LoggingError {
         let path = self
             .path
             .as_ref()
-            .map(|path| path.display().to_string())
+            .map(|path| display_word(path.as_os_str()))
             .unwrap_or_default();
         let sentence = match self.kind {
             LoggingErrorKind::UnresolvedDirectory => {

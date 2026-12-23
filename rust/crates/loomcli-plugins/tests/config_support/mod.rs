@@ -10,6 +10,7 @@
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -370,9 +371,12 @@ fn options_json(context: &Context) -> Value {
             options.insert(name.to_owned(), json!(value));
         }
     };
-    for name in ["config", "level", "project"] {
-        text(name, &mut options);
+    for name in ["config", "project"] {
+        if let Some(Some(value)) = read::<Option<PathBuf>>(context, name) {
+            options.insert(name.to_owned(), json!(shown(&value)));
+        }
     }
+    text("level", &mut options);
     for name in ["no-config", "help", "total", "quiet"] {
         if let Some(value) = read::<bool>(context, name) {
             options.insert(name.to_owned(), json!(value));
@@ -702,19 +706,24 @@ pub fn json_text(value: &Value) -> String {
 /// One run's facts beyond the declared application.
 #[derive(Clone, Debug)]
 pub struct Run {
-    pub argv: Vec<String>,
+    pub argv: Vec<OsString>,
     pub cwd: PathBuf,
     pub ceiling: PathBuf,
     /// The home folder, or `None` for one that is unset, empty, or relative.
     pub home: Option<PathBuf>,
-    pub env: Vec<(String, String)>,
+    pub env: Vec<(String, OsString)>,
     pub columns: Option<u16>,
     pub declared: Declared,
 }
 
 impl Run {
     pub fn arg(mut self, words: &[&str]) -> Self {
-        self.argv = words.iter().map(|word| (*word).to_owned()).collect();
+        self.argv = words.iter().map(Into::into).collect();
+        self
+    }
+
+    pub fn native_arg(mut self, words: &[OsString]) -> Self {
+        self.argv = words.to_vec();
         self
     }
 
@@ -728,7 +737,11 @@ impl Run {
         self
     }
 
-    pub fn env(mut self, name: &str, value: &str) -> Self {
+    pub fn env(self, name: &str, value: &str) -> Self {
+        self.native_env(name, OsStr::new(value))
+    }
+
+    pub fn native_env(mut self, name: &str, value: &OsStr) -> Self {
         self.env.push((name.to_owned(), value.to_owned()));
         self
     }
@@ -783,7 +796,7 @@ impl Run {
             .ceiling(&self.ceiling)
             .home(self.home.clone().unwrap_or_default());
         for (name, value) in &self.env {
-            fields = fields.env(name, value);
+            fields = fields.env_os(name, value);
         }
         if let Some(columns) = self.columns {
             fields = fields.terminal(MockTerminal::new(columns, 24));
@@ -930,6 +943,14 @@ impl Workspace {
         path
     }
 
+    /// Writes one file under the project by its native name, and answers its path.
+    pub fn write_native(&self, name: &OsStr, content: &str) -> PathBuf {
+        let path = self.project.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, content).unwrap();
+        path
+    }
+
     /// A nested directory under a base, created.
     pub fn nest(&self, base: &Path, segments: &[&str]) -> PathBuf {
         let directory = segments
@@ -944,6 +965,19 @@ impl Drop for Workspace {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.root);
     }
+}
+
+/// Three names that replacement characters would make one, and what each file's test calls it: two
+/// outside UTF-8 and the literal U+FFFD spelling both decode to.
+#[cfg(unix)]
+pub fn native_names() -> [(OsString, &'static str); 3] {
+    use std::os::unix::ffi::OsStringExt;
+
+    [
+        (OsString::from_vec(b"bad\xff".to_vec()), "first"),
+        (OsString::from_vec(b"bad\xfe".to_vec()), "second"),
+        (OsString::from("bad\u{fffd}"), "literal"),
+    ]
 }
 
 /// A path as a message shows it.

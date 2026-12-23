@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
+use loomcli_core::inputs::display_word;
 use loomcli_core::{
     AnyPlugin, DeclarationError, DirectoryFacts, Error, Failure, InternalError, IntoList,
     IntoOutcome, LogDestination, LogEvent, LogFields, LogLevel, Outcome, Plugin, UsageError,
@@ -142,7 +143,7 @@ impl FileDestination {
             stat: &stat,
         };
         let written = write_record(&sink, record())?;
-        let fields = || LogFields::new().field("path", path.to_string_lossy());
+        let fields = || LogFields::new().field("path", display_word(path.as_os_str()));
         if written.rotated {
             destination.log.trace(messages::ROTATED, fields());
         }
@@ -480,7 +481,7 @@ fn build_plugin(
                 }
                 paths
                     .into_iter()
-                    .map(|path| messages::failure_log(path.to_string_lossy(), &context.run))
+                    .map(|path| messages::failure_log(display_word(path.as_os_str()), &context.run))
                     .collect()
             }
         })
@@ -500,11 +501,7 @@ fn write_event(
     let mut files = if facts.files.is_empty() {
         Vec::new().into_iter()
     } else {
-        let host = DirectoryFacts::new(
-            destination.env.clone(),
-            &destination.home,
-            &destination.platform,
-        );
+        let host = DirectoryFacts::from(destination);
         let resolved = resolve_logging_files(facts, &event.application.name, &host);
         warn_rejected(records, destination, resolved.rejected);
         resolved.files.into_iter()
