@@ -14,7 +14,7 @@ Tests read built `dist`. `pnpm test` builds first, and `pnpm verify` builds on a
 
 `pnpm run build` and `pnpm run build:conformance` share a content-addressed `dist/` cache across worktrees under `${LOOM_BUILD_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/loomcli/ts-build}` (off on `CI` unless `LOOM_BUILD_CACHE_DIR` is set; disable with `--no-cache` or `LOOM_BUILD_CACHE=0`, rebuild with `--force`). `pnpm verify`, `pnpm verify:bun`, `pnpm run check:conformance` (except `--update`/`--only`), and `pnpm run check:packed` check and record git-tree receipts through `../scripts/verify-gate.mjs` and honor `LOOM_BUILD_SLOTS` alongside `pnpm test`.
 
-`pnpm verify` runs the tests under Node alone. A change to timers, the mock process handle, fake-timer tests, or other runtime-specific code also runs `pnpm verify:bun` before its PR opens, and a builder's brief for such a change names it as a proving check.
+`pnpm verify` runs the test workers under Node. A change to timers, the mock process handle, fake-timer tests, or other runtime-specific code also runs `pnpm verify:bun` before its PR opens, and a builder's brief for such a change names it as a proving check.
 
 For runnable lessons, follow [Lessons and acceptance evidence](../AGENTS.md#lessons-and-acceptance-evidence). Run lesson tests only when they demonstrate how to test. A lesson's `tsconfig.json` extends `examples/tsconfig.lesson.json`, and the lesson adds its folder to the references in `examples/tsconfig.json`, which `check:types` checks with `tsc -b`, one program per lesson; `scripts/check-lessons.mjs` fails on a lesson left out. The lesson then gets a link in [examples/README.md](examples/README.md).
 
