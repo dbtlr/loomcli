@@ -8,7 +8,7 @@ import { serviceApplication } from './service-run-app.ts';
 /**
  * One run of an application that installs `service()`, against fake service managers the test puts
  * first on `PATH`. The scenario file names the platform, the program, the release facts, the label
- * and run words, the probe, and the marker file whose appearance aborts the run.
+ * and run words, the callbacks, and the marker file whose appearance aborts the run.
  */
 const [scenarioPath, ...argv] = process.argv.slice(2);
 const scenario = JSON.parse(readFileSync(scenarioPath, 'utf8'));
