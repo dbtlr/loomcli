@@ -2,7 +2,7 @@ import type { Phrase } from '@loomcli/core';
 
 import { readCall, succeeded } from './manager.js';
 import type { Call, Manager, Read } from './manager.js';
-import type { ServiceSession, ServiceState } from './types.js';
+import type { ServiceSession, ServiceStatus } from './types.js';
 import type { UnitValues } from './unit.js';
 
 /** One run's service: who runs it, its label, where its unit lives, and how its calls run. */
@@ -18,7 +18,7 @@ interface Service {
 }
 
 /** What a manager reports about the unit, before status adds the probe's rows. */
-type State = Pick<ServiceState, 'state' | 'running' | 'pid' | 'restarts' | 'lastExitCode'>;
+type State = Pick<ServiceStatus, 'state' | 'running' | 'pid' | 'restarts' | 'lastExitCode'>;
 type Reading = State &
   (
     | { readonly kind: 'state'; readonly firstLaunchPending?: true }

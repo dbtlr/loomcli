@@ -1,24 +1,13 @@
 import type { ActionContext, Host, Log } from '@loomcli/core';
 
 /**
- * One row status adds under the unit, from the author's probe.
- *
- * @public
- */
-export interface ServiceDetail {
-  /** The row's name, such as health. */
-  readonly name: string;
-  /** The row's text, written as the author gives it. */
-  readonly value: string;
-}
-
-/**
- * What status read from the service manager and the file system.
+ * What status read from the service manager and the file system: Loom's members of the status
+ * result, in the order they print.
  *
  * @public
  * @sealed
  */
-export interface ServiceState {
+export interface ServiceStatus {
   /** The settings' label. */
   readonly label: string;
   /** The unit file's path. */
@@ -39,6 +28,54 @@ export interface ServiceState {
   readonly session?: ServiceSession;
   /** Sentences about the user's session and an unreadable state. */
   readonly notes: readonly string[];
+  /** The configured stdout and stderr file's absolute path and whether a regular file is at the path. */
+  readonly output?: { readonly path: string; readonly exists: boolean };
+  /**
+   * Logging destinations for the status host, absent without the logging plugin. Status reports
+   * manager capture only when the logging plugin has no files and `output` is unset.
+   */
+  readonly logs?: ServiceLogs;
+}
+
+/**
+ * The members an author's `status` callback adds to the status result. Every member name
+ * `ServiceStatus` declares is reserved, so returning one is a compile error.
+ *
+ * @example
+ * ```ts
+ * status: ({ result }) => ({ health: result.running ? 'ok' : 'down' })
+ * ```
+ *
+ * @public
+ */
+export type ServiceStatusExtras = { readonly [Key in keyof ServiceStatus]?: never } & Readonly<
+  Record<string, unknown>
+>;
+
+/**
+ * The result `service status` sends: Loom's members, then the author's, which read as `unknown`.
+ *
+ * @public
+ */
+export type ServiceStatusResult = ServiceStatus & Readonly<Record<string, unknown>>;
+
+/**
+ * What the `status` callback receives from status.
+ *
+ * @public
+ * @sealed
+ */
+export interface StatusContext {
+  /** What status read. */
+  readonly result: ServiceStatus;
+  /** The run's host. */
+  readonly host: Host;
+  /** The status action's invoke. */
+  readonly invoke: ActionContext<unknown>['invoke'];
+  /** The run signal. */
+  readonly signal: AbortSignal;
+  /** The run's log. */
+  readonly log: Log;
 }
 
 /**
@@ -129,24 +166,6 @@ export interface InstalledContext {
 }
 
 /**
- * The result status sends: the state, the probe's rows, and any logging destinations.
- *
- * @public
- * @sealed
- */
-export interface ServiceStatus extends ServiceState {
-  /** The probe's rows, or none. */
-  readonly details: readonly ServiceDetail[];
-  /** The configured stdout and stderr file's absolute path and whether a regular file is at the path. */
-  readonly output?: { readonly path: string; readonly exists: boolean };
-  /**
-   * Logging destinations for the status host, absent without the logging plugin. Status reports
-   * manager capture only when the logging plugin has no files and `output` is unset.
-   */
-  readonly logs?: ServiceLogs;
-}
-
-/**
  * Where the application's log records go: the logging plugin's files, each with whether it exists,
  * or the manager's console capture when the logging plugin declares no files.
  *
@@ -158,25 +177,6 @@ export type ServiceLogs =
       readonly files: readonly { readonly path: string; readonly exists: boolean }[];
     }
   | { readonly kind: 'manager'; readonly capture: 'journald' | 'none' };
-
-/**
- * What the probe receives from status.
- *
- * @public
- * @sealed
- */
-export interface ProbeContext {
-  /** What status read from the manager. */
-  readonly state: ServiceState;
-  /** The run's host. */
-  readonly host: Host;
-  /** The status action's invoke. */
-  readonly invoke: ActionContext<unknown>['invoke'];
-  /** The run signal. */
-  readonly signal: AbortSignal;
-  /** The run's log. */
-  readonly log: Log;
-}
 
 /**
  * What the application tells the service plugin.
@@ -218,10 +218,6 @@ export interface ServiceSettings {
    * ```
    */
   readonly stopTimeout?: number;
-  /** Rows status adds under the unit, once the unit is installed. */
-  readonly probe?: (
-    context: ProbeContext,
-  ) => Promise<readonly ServiceDetail[]> | readonly ServiceDetail[];
   /**
    * Members install adds to its result after Loom's own, under either start. A string,
    * number, or boolean member prints as a row of the text view; every member appears in JSON.
@@ -234,4 +230,14 @@ export interface ServiceSettings {
   readonly installed?: (
     context: InstalledContext,
   ) => Promise<ServiceInstallExtras> | ServiceInstallExtras;
+  /**
+   * Members status adds to its result after Loom's own, once the unit is installed. A string,
+   * number, or boolean member prints as a row of the text view; every member appears in JSON.
+   *
+   * @example
+   * ```ts
+   * status: ({ result }) => ({ health: result.running ? 'ok' : 'down' })
+   * ```
+   */
+  readonly status?: (context: StatusContext) => Promise<ServiceStatusExtras> | ServiceStatusExtras;
 }

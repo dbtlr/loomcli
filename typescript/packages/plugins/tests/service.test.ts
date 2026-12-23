@@ -49,9 +49,11 @@
  *   that state and its pid. A `show` that exits 1 gives `unknown` with its note and exits 0.
  *   `Linger=no` and a `print gui/<uid>` that exits 113 add their notes. A state read that never
  *   exits, and one that ignores SIGTERM, each end at 5 seconds and give `unknown` with a note naming
- *   the call and the limit, and exit 0; a session read that never exits adds no note. A probe's rows print under
- *   `unit`, and the probe receives the state and an `invoke` that runs the application's own
- *   Command; a probe that throws exits 1.
+ *   the call and the limit, and exit 0; a session read that never exits adds no note. The `status`
+ *   callback receives Loom's result and an `invoke` that runs the application's own Command; its
+ *   members follow Loom's, scalars print as rows under the notes, a reserved key is dropped, and
+ *   one that throws exits 1 with no report. It is not called for a unit that is not installed. An
+ *   application's override of `serviceStatus` replaces the text and leaves the JSON.
  * - Stability. Both managers distinguish the `activating` state from a pending restart and expose the last
  *   exit and restart count. A start or `status --check` compares after the fixed window. A change
  *   of pid or restart count fails, and status gives one final report before the failure. Bootstrap
@@ -146,7 +148,7 @@ function sandbox() {
     config: join(root, 'config'),
     home: join(root, 'home'),
     marker: join(root, 'abort'),
-    probeLog: join(root, 'probe.json'),
+    callbackLog: join(root, 'callback.json'),
     root,
     state: join(root, 'state'),
   };
@@ -199,7 +201,8 @@ interface Scenario {
   readonly label?: string;
   readonly run?: readonly string[];
   readonly description?: string | null;
-  readonly probe?: 'rows' | 'throw';
+  readonly status?: 'extras' | 'reserved' | 'throw';
+  readonly overrideStatus?: boolean;
   readonly installed?: 'extras' | 'reserved' | 'throw';
   readonly overrideInstall?: boolean;
   readonly answers?: Answers;
@@ -253,10 +256,11 @@ async function run(box: Box, argv: string[], scenario: Scenario = {}) {
     logFiles: scenario.logFiles,
     label: scenario.label,
     platform: scenario.platform ?? 'linux',
-    probe: scenario.probe,
+    status: scenario.status,
+    overrideStatus: scenario.overrideStatus,
     installed: scenario.installed,
     overrideInstall: scenario.overrideInstall,
-    probeLog: box.probeLog,
+    callbackLog: box.callbackLog,
     program: scenario.program ?? program,
     release: scenario.release ?? { build: 'distributed' },
     run: scenario.run ?? runWords,
@@ -1333,7 +1337,6 @@ function statusJson(
     ...(lastExitCode === undefined ? {} : { lastExitCode }),
     ...(session === undefined ? {} : { session }),
     notes: [],
-    details: [],
   };
   return `${JSON.stringify(document, undefined, 2)}\n`;
 }
@@ -1604,7 +1607,6 @@ describe('status', () => {
     });
     expect(missing.status).toBe(0);
     expect(JSON.parse(missing.stdout)).toEqual({
-      details: [],
       installed: false,
       label: 'com.acme.notes',
       notes: [],
@@ -1707,51 +1709,113 @@ describe('status', () => {
     ]);
   });
 
-  it("a probe's rows print under unit, and the probe receives the state and an invoke that runs the application's own Command", async () => {
+  it("the author's members follow Loom's in status, scalars print as rows under the notes, and the callback receives Loom's result", async () => {
     const box = sandbox();
     const fixtureResult31 = await run(box, ['install']);
     expect(fixtureResult31.status).toBe(0);
-    const answers = {
-      ...shown('active', 4120),
-      [`loginctl show-user ${uid} --property=State,Linger`]: { stdout: 'Linger=no\n' },
-    };
-    const result = await run(box, ['status'], { answers, probe: 'rows' });
-    expect(result).toEqual({
+    const note =
+      'Lingering is off, so com.acme.notes stops when you log out. Run loginctl enable-linger to keep it running.';
+    const output = join(box.home, 'logs/notes.log');
+    const scenario = {
+      answers: {
+        ...shown('active', 4120),
+        [`loginctl show-user ${uid} --property=State,Linger`]: {
+          stdout: 'State=active\nLinger=no\n',
+        },
+      },
+      output: 'logs/notes.log',
+      status: 'extras',
+    } satisfies Scenario;
+    const text = await run(box, ['status'], scenario);
+    expect(text).toEqual({
       status: 0,
       stderr: '',
-      stdout: `com.acme.notes: running (pid 4120)\n  unit    ${systemdPath(box)}\n  health  ok, v1.5.0\n  note    Lingering is off, so com.acme.notes stops when you log out. Run loginctl enable-linger to keep it running.\n`,
+      stdout: `com.acme.notes: running (pid 4120)\n  unit    ${systemdPath(box)}\n  output  ${output} (file missing)\n  note    ${note}\n  health  ok, v1.5.0\n  listen  127.0.0.1:8080\n  port    8080\n  secure  false\n`,
     });
-    expect(JSON.parse(readFileSync(box.probeLog, 'utf8'))).toEqual({
+    expect(JSON.parse(readFileSync(box.callbackLog, 'utf8'))).toEqual({
       aborted: false,
       log: 'function',
       platform: 'linux',
-      state: {
-        installed: true,
+      result: {
         label: 'com.acme.notes',
-        notes: [
-          'Lingering is off, so com.acme.notes stops when you log out. Run loginctl enable-linger to keep it running.',
-        ],
-        pid: 4120,
+        unit: systemdPath(box),
+        installed: true,
         running: true,
         state: 'active',
-        unit: systemdPath(box),
+        pid: 4120,
+        session: { loggedIn: true, lingering: false },
+        notes: [note],
+        output: { path: output, exists: false },
       },
     });
-    const json = await run(box, ['status', '--format', 'json'], { answers, probe: 'rows' });
-    expect(JSON.parse(json.stdout).details).toEqual([{ name: 'health', value: 'ok, v1.5.0' }]);
+    const json = await run(box, ['status', '--format', 'json'], scenario);
+    const parsed = JSON.parse(json.stdout);
+    expect(Object.keys(parsed)).toEqual([
+      'label',
+      'unit',
+      'installed',
+      'running',
+      'state',
+      'pid',
+      'session',
+      'notes',
+      'output',
+      'health',
+      'listen',
+      'nothing',
+      'port',
+      'routes',
+      'secure',
+      'tls',
+    ]);
+    expect(parsed).toMatchObject({
+      nothing: null,
+      routes: ['/', '/notes'],
+      tls: { enabled: false },
+    });
   });
 
-  it('a probe is not called for a unit that is not installed, and a probe that throws exits 1', async () => {
+  it("a reserved key the status callback returns is dropped and Loom's value stands, even where Loom omits it", async () => {
     const box = sandbox();
-    const missing = await run(box, ['status'], { answers: shown('inactive', 0), probe: 'throw' });
-    expect(missing.status).toBe(0);
-    expect(existsSync(box.probeLog)).toBe(false);
     const fixtureResult32 = await run(box, ['install']);
     expect(fixtureResult32.status).toBe(0);
-    const thrown = await run(box, ['status'], { answers: shown('active', 1), probe: 'throw' });
+    const result = await run(box, ['status', '--format', 'json'], {
+      answers: shown('failed', 0),
+      status: 'reserved',
+    });
+    expect(result.status).toBe(0);
+    const parsed = JSON.parse(result.stdout);
+    expect(parsed.label).toBe('com.acme.notes');
+    expect('pid' in parsed).toBe(false);
+    expect(parsed.listen).toBe('127.0.0.1:8080');
+  });
+
+  it('the status callback is not called for a unit that is not installed, and one that throws exits 1 with no report', async () => {
+    const box = sandbox();
+    const missing = await run(box, ['status'], { answers: shown('inactive', 0), status: 'throw' });
+    expect(missing.status).toBe(0);
+    expect(existsSync(box.callbackLog)).toBe(false);
+    const fixtureResult33 = await run(box, ['install']);
+    expect(fixtureResult33.status).toBe(0);
+    const thrown = await run(box, ['status'], { answers: shown('active', 1), status: 'throw' });
     expect(thrown.status).toBe(1);
     expect(thrown.stdout).toBe('');
-    expect(existsSync(box.probeLog)).toBe(true);
+    expect(existsSync(box.callbackLog)).toBe(true);
+  });
+
+  it("an application's override of serviceStatus receives the merged result and leaves the JSON", async () => {
+    const box = sandbox();
+    const fixtureResult34 = await run(box, ['install']);
+    expect(fixtureResult34.status).toBe(0);
+    const scenario = {
+      answers: shown('active', 4120),
+      overrideStatus: true,
+      status: 'extras',
+    } satisfies Scenario;
+    const text = await run(box, ['status'], scenario);
+    expect(text.stdout).toBe('com.acme.notes is active on 127.0.0.1:8080.\n');
+    const json = await run(box, ['status', '--format', 'json'], scenario);
+    expect(JSON.parse(json.stdout)).toMatchObject({ listen: '127.0.0.1:8080', state: 'active' });
   });
 });
 
@@ -1879,18 +1943,18 @@ describe('service stability', () => {
         const pending = run(box, ['status', '--check'], {
           answers: { [status]: [{ ...running(4120, 3), delay: 1250 }, running(4120, 3)] },
           platform,
-          probe: 'rows',
+          status: 'extras',
           waits: 'real',
         });
         await waitForStateRead(box, status);
         await vi.advanceTimersByTimeAsync(4249);
         expect(calls(box)).toEqual([status]);
-        expect(existsSync(box.probeLog)).toBe(false);
+        expect(existsSync(box.callbackLog)).toBe(false);
         await vi.advanceTimersByTimeAsync(1);
         await expect(pending).resolves.toEqual({
           status: 0,
           stderr: '',
-          stdout: `com.acme.notes: running (pid 4120)\n  unit    ${path}\n  health  ok, v1.5.0\n`,
+          stdout: `com.acme.notes: running (pid 4120)\n  unit    ${path}\n  health  ok, v1.5.0\n  listen  127.0.0.1:8080\n  port    8080\n  secure  false\n`,
         });
         expect(calls(box)).toEqual([status, status, session]);
       } finally {
@@ -1936,7 +2000,7 @@ describe('service stability', () => {
       const restarted = await run(box, ['restart'], {
         answers: linux ? answers : { [status]: [running(4120, 3), ...readings] },
         platform,
-        probe: 'throw',
+        status: 'throw',
       });
       expect(restarted).toEqual({ status: 1, stderr: `${failure}\n`, stdout: '' });
       // On launchd the session check precedes the restart; the start window itself reads no session.
@@ -1944,7 +2008,7 @@ describe('service stability', () => {
       expect(calls(box)[0]).toBe(
         linux ? 'systemctl --user restart com.acme.notes.service' : session,
       );
-      expect(existsSync(box.probeLog)).toBe(false);
+      expect(existsSync(box.callbackLog)).toBe(false);
     },
   );
 
@@ -2570,7 +2634,7 @@ describe('the install result', () => {
     expect(text.stdout).toBe(
       `Installed com.acme.notes and started it (pid 4120).\n  unit    ${systemdPath(box)} (written)\n  health  ok, v1.5.0\n  listen  127.0.0.1:8080\n  port    8080\n  secure  false\n  next    Run notes service status to check on it.\n`,
     );
-    const received = JSON.parse(readFileSync(box.probeLog, 'utf8'));
+    const received = JSON.parse(readFileSync(box.callbackLog, 'utf8'));
     expect(received).toEqual({
       aborted: false,
       log: 'function',
@@ -2659,6 +2723,21 @@ describe('the install result', () => {
 });
 
 describe('settings and the graph', () => {
+  it('the types reject a leftover probe and a key either callback reserves', () => {
+    const base = { label: 'com.acme.notes', run: ['serve'] };
+    const settings: ServiceSettings[] = [
+      // @ts-expect-error The status callback replaced probe.
+      { ...base, probe: () => [{ name: 'health', value: 'ok' }] },
+      // @ts-expect-error Loom's status result declares pid.
+      { ...base, status: () => ({ pid: 1 }) },
+      // @ts-expect-error Loom's install result declares label.
+      { ...base, installed: () => ({ label: 'com.evil.notes' }) },
+      { ...base, status: () => ({ details: [{ name: 'health', value: 'ok' }] }) },
+    ];
+    // The rejections are the compiler's alone: at run time a leftover probe is ignored.
+    expect(() => settings.map((each) => service(each))).not.toThrow();
+  });
+
   it.each<[Partial<ServiceSettings>, string]>([
     [{ output: '' }, 'output'],
     ...[0, -1, 1.5, NaN, Infinity].map((stopTimeout): [Partial<ServiceSettings>, string] => [
