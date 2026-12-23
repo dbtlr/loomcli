@@ -13,6 +13,8 @@
     {"id":"outcomes-format-entries-piped","app":"outcomes","argv":["entries","-f","names.json"],"cwd":"outcomes","fixtures":["outcomes/names.json"],"note":"Off a terminal with no --format, the piped jsonl view renders."},
     {"id":"outcomes-format-entries-piped-fields","app":"outcomes","argv":["entries","-f","names.json","--fields","name"],"cwd":"outcomes","fixtures":["outcomes/names.json"],"note":"A piped jsonl view takes --fields off a terminal without --format."},
     {"id":"outcomes-format-entries-terminal-view-fields","app":"outcomes","argv":["entries","-f","names.json","-o","list","--fields","name"],"cwd":"outcomes","fixtures":["outcomes/names.json"],"note":"A selected view that is not json or jsonl refuses --fields."},
+    {"id":"outcomes-format-entries-unknown-field","app":"outcomes","argv":["entries","-f","names.json","-o","jsonl","--fields","name,age"],"cwd":"outcomes","fixtures":["outcomes/names.json"],"note":"A field the first row does not hold is a warning, and the run exits 0."},
+    {"id":"outcomes-format-root-json-unknown-field","app":"outcomes","argv":["-f","names.json","-o","json","--fields","age"],"cwd":"outcomes","fixtures":["outcomes/names.json"],"note":"A whole view over rows prints an empty object for each row that holds no named field."},
     {"id":"outcomes-format-entries-list","app":"outcomes","argv":["entries","-f","names.json","-o","list"],"cwd":"outcomes","fixtures":["outcomes/names.json"]},
     {"id":"outcomes-format-entries-table","app":"outcomes","argv":["entries","-f","names.json","-o","table"],"cwd":"outcomes","fixtures":["outcomes/names.json"]},
     {"id":"outcomes-format-entries-json","app":"outcomes","argv":["entries","-f","names.json","-o","json"],"cwd":"outcomes","fixtures":["outcomes/names.json"]},

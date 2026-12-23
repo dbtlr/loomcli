@@ -14,14 +14,17 @@ pub mod views;
 
 #[cfg(feature = "format")]
 mod plugin {
+    use std::pin::pin;
+
     use loomcli_core::{
         Activation, AnyPlugin, AttachedCommand, AttachedViews, Error, FailureForm,
         MiddlewareContext, Next, NoOptions, Opt, Outcome, Plugin, ResultKindName, ResultNode,
         encode_failure,
     };
     use serde::Serialize;
+    use tokio::sync::mpsc::unbounded_channel;
 
-    use super::fields::{FieldList, PROVIDED_VIEWS, select_fields};
+    use super::fields::{FieldList, PROVIDED_VIEWS, WarningWrites, select_fields};
     use super::name::FormatName;
     use super::views::{json, jsonl, jsonl_rows};
     use crate::PACKAGE_NAME;
@@ -192,9 +195,29 @@ mod plugin {
         }
         // With both views already declared, a local `fields` belongs to the author.
         if context.own_options.validated("fields") {
-            select_fields(&context)?;
+            let (sender, warnings) = unbounded_channel();
+            select_fields(&context, sender)?;
+            return run_with_warnings(next, warnings).await;
         }
         next.run().await?;
+        Ok(())
+    }
+
+    /// Continues the run and finishes each warning whose write the field selection started and
+    /// could not complete, so a waiting warning never holds up the writes queued behind it.
+    async fn run_with_warnings(next: Next, mut warnings: WarningWrites) -> Outcome {
+        let mut rest = pin!(next.run());
+        let settled = loop {
+            tokio::select! {
+                biased;
+                Some(write) = warnings.recv() => write.await,
+                settled = &mut rest => break settled,
+            }
+        };
+        while let Ok(write) = warnings.try_recv() {
+            write.await;
+        }
+        settled?;
         Ok(())
     }
 }

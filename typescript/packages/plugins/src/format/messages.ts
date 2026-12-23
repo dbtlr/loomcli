@@ -4,6 +4,8 @@
  */
 import { escapeControlCharacters } from '@loomcli/core';
 
+import { shown } from '../wording.js';
+
 const shownNames = (names: readonly string[]): string =>
   names.map(escapeControlCharacters).join(', ');
 
@@ -13,11 +15,6 @@ function formatIssue(names: readonly string[]): string {
 
 /** The issue `--fields` reports for a value with an empty name, such as `name,` or `,`. */
 const fieldsIssue = 'Supply field names separated by commas, such as name,size.';
-
-/** The fields an operator named, each quoted and escaped, joined as a list. */
-function shownFields(fields: readonly string[]): string {
-  return fields.map((field) => `"${escapeControlCharacters(field)}"`).join(', ');
-}
 
 /**
  * An option as a sentence names it, quoted and escaped: `spelling` is its spelling, such as
@@ -48,23 +45,50 @@ function fieldsNeedEncoding(spelling: string, format: string, views: readonly st
   return `Option ${shownOption(spelling)} applies only to the ${viewsAnd(views)} output the formatter provides. Remove the option, or select ${viewsOr(views)} with ${shownOption(format)}.`;
 }
 
-/** The opening of the sentence below, naming the fields the output does not hold. */
-function namedFields(spelling: string, unknown: readonly string[]): string {
-  return `Option ${shownOption(spelling)} names ${shownFields(unknown)}`;
+/** The fields an operator named, each quoted, joined as a list. */
+function shownFields(fields: readonly string[]): string {
+  return fields.map((field) => `"${shown(field)}"`).join(', ');
 }
 
-/** `--fields` naming keys the output does not hold, with the keys it does hold. */
+/** The opening of the warnings below, naming the fields the output or the first row lacks. */
+function namedFields(spelling: string, unknown: readonly string[]): string {
+  return `Option "${shown(spelling)}" names ${shownFields(unknown)}`;
+}
+
+/** The keys an output or a row holds, as the warnings below list them. */
+function heldNames(available: readonly string[]): string {
+  return available.map(shown).join(', ');
+}
+
+/**
+ * The warning for `--fields` naming keys the output does not hold, with the keys it does hold. The
+ * action has already run, so it asks for no correction, which would invite a repeat of the effect.
+ */
 function unknownFields(
   spelling: string,
   unknown: readonly string[],
   available: readonly string[],
 ): string {
-  return `${namedFields(spelling, unknown)}, which the output does not hold. Supply fields from ${shownNames(available)}.`;
+  return `${namedFields(spelling, unknown)}, which the output does not hold. The output holds ${heldNames(available)}.`;
 }
 
-/** `--fields` naming keys of an output that holds no keys at all. */
+/** The warning for `--fields` naming keys of an output that holds no keys at all. */
 function noFieldsHeld(spelling: string, unknown: readonly string[]): string {
-  return `${namedFields(spelling, unknown)}, but the output holds no fields. Remove the option.`;
+  return `${namedFields(spelling, unknown)}, but the output holds no fields.`;
+}
+
+/** The `unknownFields` warning under rows, where the first row alone is judged. */
+function unknownRowFields(
+  spelling: string,
+  unknown: readonly string[],
+  available: readonly string[],
+): string {
+  return `${namedFields(spelling, unknown)}, which the first row does not hold. The first row holds ${heldNames(available)}.`;
+}
+
+/** The `noFieldsHeld` warning under rows, where the first row alone is judged. */
+function noRowFieldsHeld(spelling: string, unknown: readonly string[]): string {
+  return `${namedFields(spelling, unknown)}, but the first row holds no fields.`;
 }
 
 /** The kinds of JSON value that hold no fields, as the sentence below names them. */
@@ -94,9 +118,9 @@ function fieldlessKind(kind: FieldlessKind): string {
   }
 }
 
-/** `--fields` over a value, an element, or a row that is not an object. */
+/** The warning for `--fields` over a value, an element, or a row that is not an object. */
 function fieldsNeedObjects(spelling: string, kind: FieldlessKind): string {
-  return `Option ${shownOption(spelling)} selects fields of objects, but the output holds ${fieldlessKind(kind)}. Remove the option.`;
+  return `Option "${shown(spelling)}" selects fields of objects, but the output holds ${fieldlessKind(kind)}, which is printed unchanged.`;
 }
 
 export {
@@ -105,6 +129,8 @@ export {
   fieldsNeedObjects,
   formatIssue,
   noFieldsHeld,
+  noRowFieldsHeld,
   unknownFields,
+  unknownRowFields,
 };
 export type { FieldlessKind };

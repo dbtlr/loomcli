@@ -237,7 +237,14 @@ const plain: PlainText = {
     valueLine: inputFailure,
   },
   'external-commands/wording.ts': 'A field of a log event, which the log line escapes whole.',
-  'format/messages.ts': inputFailure,
+  'format/messages.ts': {
+    fieldsNeedEncoding: inputFailure,
+    formatIssue: inputFailure,
+    shownNames: inputFailure,
+    shownOption: inputFailure,
+    viewsAnd: inputFailure,
+    viewsOr: inputFailure,
+  },
   'manpage/messages.ts': { manpagesNotRefreshed: refreshLine },
   'mcp/messages.ts': {
     argumentsNotObject: protocol,

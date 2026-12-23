@@ -43,7 +43,11 @@ const PLAIN: &[Plain<'_>] = &[
         "config/wording.rs",
         "The label and the issue text are parts of an input failure, a diagnostic, or a log field.",
     ),
-    Plain::file("format/messages.rs", INPUT_FAILURE),
+    Plain::new(
+        "format/messages.rs",
+        &["fields_need_encoding", "format_issue", "joined", "quoted"],
+        INPUT_FAILURE,
+    ),
     Plain::new("help/messages.rs", &["stdin_example"], PAGE_LINE),
     Plain::new(
         "installation/messages.rs",

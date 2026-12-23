@@ -75,6 +75,8 @@ mod dotenv_plugin;
 ))]
 mod external_commands;
 #[cfg(feature = "format")]
+mod format_fields;
+#[cfg(feature = "format")]
 mod format_plugin;
 #[cfg(feature = "format-views")]
 mod format_views;

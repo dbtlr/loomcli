@@ -149,6 +149,7 @@ pub mod version;
     feature = "config",
     feature = "dotenv",
     feature = "external-commands",
+    feature = "format",
     feature = "help",
     feature = "help-views",
     feature = "installation",

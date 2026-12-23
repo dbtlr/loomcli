@@ -82,7 +82,7 @@ The script uses the workspace's built applications and never rebuilds them. Repe
 
 ## Cases
 
-The shared set has 543 cases.
+The shared set has 545 cases.
 
 | Group file               | Cases | Covers |
 | ------------------------ | ----: | ------ |
@@ -91,7 +91,7 @@ The shared set has 543 cases.
 | `interrupted`            |     6 | A source yields one row and fails under piped output, list with and without forced color, table, JSON and JSON Lines |
 | `outcomes-usage`         |    95 | Every usage failure class, validation issues, option value forms, `--`, plain words such as `-5`, the layout set's range and exclusivity |
 | `outcomes-actions`       |    34 | Results over fixtures and stdin, `--compact` and `--indent`, exit 1 and exit 65 failures, the translator, `-v`, `-vv`, `-q` |
-| `outcomes-formats`       |    25 | `json`, `jsonl`, `ndjson`, `records`, `list`, `table`, failures under a format, a piped view and a failed piped run |
+| `outcomes-formats`       |    27 | `json`, `jsonl`, `ndjson`, `records`, `list`, `table`, a field the rows do not hold, failures under a format, a piped view and a failed piped run |
 | `projections-help`       |    71 | Root, every command (nested, aliased, hidden, deprecated, plugin, first-party), `-h` and `--help`, the `help` command, Markdown details, held faults, color |
 | `projections-control`    |    22 | `--version`, a plugin's control option and its precedence, held faults, a plugin's Command through four pack views |
 | `projections-color`      |    27 | `FORCE_COLOR`, `NO_COLOR`, `CLICOLOR_FORCE`, `TERM`, `--color`, `--no-color` over help, results, failures and log lines |

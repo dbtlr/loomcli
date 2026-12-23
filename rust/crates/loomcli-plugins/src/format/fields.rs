@@ -1,18 +1,23 @@
 //! The formatter's field list validator and its transforms for values and rows.
 
 use std::collections::HashSet;
+use std::task::{Context, Waker};
 
 use loomcli_core::{
-    CommandTarget, Error, Extension, InputError, InputIdentity, InputKind, InputProblem,
-    InputSchema, InvokedBy, Issue, MiddlewareContext, NoOptions, ResultKindName, ResultTransform,
-    ValidationContext, Validator, read_extension, with_schema_dialect,
+    BoxFuture, CommandTarget, Error, Extension, InputError, InputIdentity, InputKind, InputProblem,
+    InputSchema, InvokedBy, Issue, MiddlewareContext, NoOptions, Out, Phrase, ResultKindName,
+    ResultTransform, ValidationContext, Validator, read_extension, with_schema_dialect,
 };
 use serde_json::{Map, Value};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use super::messages;
 
 pub(super) const PROVIDED_VIEWS: Extension<CommandTarget, Vec<String>> =
     Extension::new("@loomcli/plugins/format/provided-views");
+
+/// The warnings whose writes started and have to wait, for the middleware to finish.
+pub(super) type WarningWrites = UnboundedReceiver<BoxFuture<'static, ()>>;
 
 /// Reads one comma list without changing the literal spelling of each field.
 pub(super) struct FieldList;
@@ -36,8 +41,12 @@ impl Validator for FieldList {
 }
 
 /// Assigns the transform after the formatter selected the view. Only an appended view
-/// accepts field selection, and a held fault takes precedence over the refusal.
-pub(super) fn select_fields(context: &MiddlewareContext<NoOptions>) -> Result<(), Error> {
+/// accepts field selection, and a held fault takes precedence over the refusal. The transform
+/// starts each warning's write and sends one that has to wait to `waiting`.
+pub(super) fn select_fields(
+    context: &MiddlewareContext<NoOptions>,
+    waiting: UnboundedSender<BoxFuture<'static, ()>>,
+) -> Result<(), Error> {
     let Some(result) = context
         .command
         .result
@@ -61,66 +70,98 @@ pub(super) fn select_fields(context: &MiddlewareContext<NoOptions>) -> Result<()
         InvokedBy::Argv => ("--fields", "--format"),
         InvokedBy::Name => ("fields", "format"),
     };
-    let fields = Fields { names, spelling };
     let appended = read_extension(&context.command, &PROVIDED_VIEWS)?.unwrap_or_default();
     if !context.view().is_some_and(|name| appended.contains(&name)) {
-        return Err(fields.failure(messages::fields_need_encoding(spelling, format, &appended)));
+        return Err(refusal(
+            spelling,
+            messages::fields_need_encoding(spelling, format, &appended),
+        ));
     }
+    let mut fields = Fields {
+        names,
+        spelling,
+        out: context.out.clone(),
+        waiting,
+        warned: false,
+    };
     let transform = match result.kind {
         ResultKindName::Rows => {
             let mut first = true;
-            ResultTransform::json(move |value| {
-                let object = fields.object(value)?;
-                if first {
-                    fields.judge(object.keys())?;
-                    first = false;
+            ResultTransform::json(move |row| {
+                if std::mem::take(&mut first)
+                    && let Value::Object(object) = &row
+                {
+                    fields.judge(object.keys(), &ROW_JUDGMENT);
                 }
-                Ok(fields.pick(object))
+                Ok(fields.keep(row))
             })
         }
-        ResultKindName::Value => ResultTransform::json(move |value| fields.value(value)),
+        ResultKindName::Value => ResultTransform::json(move |value| Ok(fields.value(value))),
     };
     context.set_transform(transform);
     Ok(())
 }
 
+/// The usage failure `--fields` raises before the action runs, with the sentence as the option's
+/// one issue.
+fn refusal(spelling: &str, sentence: Phrase) -> Error {
+    let issue = Issue::new(sentence.clone());
+    InputError::new(
+        sentence,
+        vec![InputProblem::Invalid {
+            input: InputIdentity::new(false, InputKind::Option, "fields"),
+            spelling: spelling.to_owned(),
+            issues: vec![issue],
+        }],
+    )
+    .into()
+}
+
+/// The warnings about the keys the named fields are judged against, for a value or a first row.
+struct Judgment {
+    none: fn(&'static str, &[&str]) -> Phrase,
+    unknown: fn(&'static str, &[&str], &[&str]) -> Phrase,
+}
+
+const VALUE_JUDGMENT: Judgment = Judgment {
+    none: messages::no_fields_held,
+    unknown: messages::unknown_fields,
+};
+
+const ROW_JUDGMENT: Judgment = Judgment {
+    none: messages::no_row_fields_held,
+    unknown: messages::unknown_row_fields,
+};
+
+/// One run's selection. The action has already run when it sees a result, so a field the output
+/// does not hold and a value that holds no fields are each a warning and never a failure.
 struct Fields {
     names: Vec<String>,
     spelling: &'static str,
+    out: Out,
+    waiting: UnboundedSender<BoxFuture<'static, ()>>,
+    /// Whether a value that is not an object has been warned about.
+    warned: bool,
 }
 
 impl Fields {
-    fn failure(&self, sentence: loomcli_core::Phrase) -> Error {
-        let issue = Issue::new(sentence.clone());
-        InputError::new(
-            sentence,
-            vec![InputProblem::Invalid {
-                input: InputIdentity::new(false, InputKind::Option, "fields"),
-                spelling: self.spelling.to_owned(),
-                issues: vec![issue],
-            }],
-        )
-        .into()
-    }
-
-    fn object(&self, value: Value) -> Result<Map<String, Value>, Error> {
-        match value {
-            Value::Object(object) => Ok(object),
-            other => {
-                let kind = match other {
-                    Value::Array(_) => "an array",
-                    Value::Bool(_) => "a Boolean",
-                    Value::Null => "null",
-                    Value::Number(_) => "a number",
-                    Value::String(_) => "a string",
-                    Value::Object(_) => "a value that is not an object",
-                };
-                Err(self.failure(messages::fields_need_objects(self.spelling, kind)))
-            }
+    /// Starts the warning's write at once, which takes its place in stderr's order ahead of what
+    /// the action writes next. A transform cannot wait, so the middleware finishes a write that is
+    /// still pending. A failed write is let go here, and the run reports the stream that refused it.
+    fn warn(&self, sentence: Phrase) {
+        let out = self.out.clone();
+        let mut write: BoxFuture<'static, ()> = Box::pin(async move {
+            let _ = out.warn(sentence).await;
+        });
+        let started = write.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        if started.is_pending() {
+            // The middleware receives until the rest of the chain settles.
+            let _ = self.waiting.send(write);
         }
     }
 
-    fn judge<'a>(&self, keys: impl Iterator<Item = &'a String>) -> Result<(), Error> {
+    /// Warns when a named field is in none of `keys`, listing them.
+    fn judge<'a>(&self, keys: impl Iterator<Item = &'a String>, judgment: &Judgment) {
         let mut seen = HashSet::new();
         let available: Vec<&str> = keys
             .map(String::as_str)
@@ -133,46 +174,55 @@ impl Fields {
             .filter(|name| !seen.contains(name))
             .collect();
         if unknown.is_empty() {
-            return Ok(());
+            return;
         }
-        Err(self.failure(messages::unknown_fields(
-            self.spelling,
-            &unknown,
-            &available,
-        )))
+        self.warn(if available.is_empty() {
+            (judgment.none)(self.spelling, &unknown)
+        } else {
+            (judgment.unknown)(self.spelling, &unknown, &available)
+        });
     }
 
-    fn pick(&self, mut object: Map<String, Value>) -> Value {
-        Value::Object(
-            self.names
-                .iter()
-                .filter_map(|key| object.swap_remove(key).map(|value| (key.clone(), value)))
-                .collect(),
-        )
-    }
-
-    fn value(&self, value: Value) -> Result<Value, Error> {
-        match value {
-            Value::Array(values) => {
-                let records = values
-                    .into_iter()
-                    .map(|value| self.object(value))
-                    .collect::<Result<Vec<_>, _>>()?;
-                if !records.is_empty() {
-                    self.judge(records.iter().flat_map(Map::keys))?;
-                }
-                Ok(Value::Array(
-                    records
-                        .into_iter()
-                        .map(|object| self.pick(object))
+    /// The named fields of an object, in the order named, and any other value as it is, with one
+    /// warning for the first such value a run meets.
+    fn keep(&mut self, value: Value) -> Value {
+        let kind = match value {
+            Value::Object(mut object) => {
+                return Value::Object(
+                    self.names
+                        .iter()
+                        .filter_map(|key| object.swap_remove(key).map(|value| (key.clone(), value)))
                         .collect(),
-                ))
+                );
             }
-            value => {
-                let object = self.object(value)?;
-                self.judge(object.keys())?;
-                Ok(self.pick(object))
+            Value::Array(_) => "an array",
+            Value::Bool(_) => "a Boolean",
+            Value::Null => "null",
+            Value::Number(_) => "a number",
+            Value::String(_) => "a string",
+        };
+        if !std::mem::replace(&mut self.warned, true) {
+            self.warn(messages::fields_need_objects(self.spelling, kind));
+        }
+        value
+    }
+
+    /// An object is judged by its own keys, and an array by the keys any element holds. An array
+    /// that holds no object, an empty one included, has no keys to judge.
+    fn value(&mut self, value: Value) -> Value {
+        let elements = match &value {
+            Value::Array(elements) => elements.as_slice(),
+            other => std::slice::from_ref(other),
+        };
+        let mut objects = elements.iter().filter_map(Value::as_object).peekable();
+        if objects.peek().is_some() {
+            self.judge(objects.flat_map(Map::keys), &VALUE_JUDGMENT);
+        }
+        match value {
+            Value::Array(elements) => {
+                Value::Array(elements.into_iter().map(|each| self.keep(each)).collect())
             }
+            other => self.keep(other),
         }
     }
 }
