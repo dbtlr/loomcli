@@ -29,10 +29,11 @@ service("com.acme.notes", ["serve"]).status(|status| {
 
 **Steps.**
 
-1. Rename each `.probe(…)` on the service settings to `.status(…)`.
-2. Read `result` in place of `state`. It holds the same members, and `output` and `logs`.
-3. Return a `serde_json::Map` in place of the rows, one member per row. Rename a row that takes a name the status JSON already uses, such as `state`. Give rows that share a name one key each.
-4. Replace `ProbeContext` with `StatusContext`, `ProbeRows` with `StatusMembers`, and `ServiceState` with `ServiceStatus`.
-5. Change each script that reads `details` from the JSON to read the member by its key. To keep the old list for such a script, also return it as `details`, a name Loom does not reserve: `("details".to_owned(), json!([{ "name": "health", "value": "ok" }]))`.
+1. Add `serde_json = "1"` to the application's dependencies when it is not there, because the callback returns a `serde_json::Map`.
+2. Rename each `.probe(…)` on the service settings to `.status(…)`.
+3. Read `result` in place of `state`. It holds the same members, and `output` and `logs`.
+4. Return a `serde_json::Map` in place of the rows, one member per row. Rename a row that takes a name the status JSON already uses, such as `state`. Give rows that share a name one key each.
+5. Replace `ProbeContext` with `StatusContext`, `ProbeRows` with `StatusMembers`, and `ServiceState` with `ServiceStatus`.
+6. Change each script that reads `details` from the JSON to read the member by its key. To keep the old list for such a script, also return it as `details`, a name Loom does not reserve: `("details".to_owned(), json!([{ "name": "health", "value": "ok" }]))`. Status does not call the callback for a unit that is not installed, so there the script finds no `details`, where it found an empty list before.
 
 **Validation.** Run `cargo check --all-targets`, then `service status` and `service status --format json` with the service installed, and check that each former row appears.

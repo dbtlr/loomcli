@@ -2,7 +2,7 @@ import type { ActionContext, Host, Log } from '@loomcli/core';
 
 /**
  * What status read from the service manager and the file system: Loom's members of the status
- * result, in the order they print.
+ * result, in the order its JSON lists them.
  *
  * @public
  * @sealed
@@ -92,7 +92,7 @@ export interface ServiceSession {
 }
 
 /**
- * What `service install` did: Loom's members of the install result, in the order they print.
+ * What `service install` did: Loom's members of the install result, in the order its JSON lists them.
  *
  * @public
  * @sealed

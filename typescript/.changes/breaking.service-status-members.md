@@ -3,7 +3,7 @@
 
 ### Migration
 
-**Affected surface.** The type checker reports a `probe` written in the call `service({ … })`, each import of `ProbeContext`, `ServiceDetail`, or `ServiceState`, and each read of `details` on a `ServiceStatus`. It reports nothing in two cases. A `probe` in a settings object built elsewhere, then spread or passed by name, compiles and is ignored, so its rows disappear. A script that reads `details` from `service status --format json` finds no such member.
+**Affected surface.** The type checker reports a `probe` written in the call `service({ … })`, each import of `ProbeContext`, `ServiceDetail`, or `ServiceState`, and each read of `details` on a `ServiceStatus`. It reports nothing in three cases. A `probe` in a settings object built elsewhere, then spread or passed by name, compiles and is ignored, so its rows disappear. A callback that builds its object from computed keys, such as with `Object.fromEntries`, compiles, and status drops a key `ServiceStatus` declares. A script that reads `details` from `service status --format json` finds no such member.
 
 **Why.** `probe` returned rows, and `installed` returns an object. One shape now serves both results, and a member can hold any JSON value instead of text alone.
 
@@ -31,6 +31,6 @@ service({
 2. Read `result` in place of `state`. It holds the same members, and `output` and `logs`.
 3. Return an object in place of the rows, one member per row. Quote a key that is not an identifier, such as `'last sync'`. Rename a row that takes a name `ServiceStatus` declares, such as `state`. Give rows that share a name one key each.
 4. Replace `ProbeContext` with `StatusContext`, `readonly ServiceDetail[]` with `ServiceStatusExtras`, and `ServiceState` with `ServiceStatus`.
-5. Change each script that reads `details` from the JSON to read the member by its key. To keep the old list for such a script, also return it as `details`, a name Loom does not reserve: `details: [{ name: 'health', value: 'ok' }]`.
+5. Change each script that reads `details` from the JSON to read the member by its key. To keep the old list for such a script, also return it as `details`, a name Loom does not reserve: `details: [{ name: 'health', value: 'ok' }]`. Status does not call the callback for a unit that is not installed, so there the script finds no `details`, where it found an empty list before.
 
 **Validation.** Run the application's type check, then `service status` and `service status --format json` with the service installed, and check that each former row appears.

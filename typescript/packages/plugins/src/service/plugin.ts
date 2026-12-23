@@ -138,8 +138,9 @@ function serviceCommand(settings: ServiceSettings) {
 /**
  * A plugin that installs one of the application's own Commands as a per-user service the platform
  * supervises, a systemd user unit on Linux and a launchd user agent on macOS, and starts, stops,
- * restarts, reports, and removes it. Its whole contribution is the `service` group and the graph
- * check that the run words route to a Command with an action.
+ * restarts, reports, and removes it. Its whole contribution is the `service` group, the graph check
+ * that the run words route to a Command with an action, and the declared views of the `install` and
+ * `status` results.
  *
  * @example
  * ```ts

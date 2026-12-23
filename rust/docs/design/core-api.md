@@ -2164,7 +2164,7 @@ Command with an action. The builder has three optional unit settings.
 
 | Setter | Contract |
 | --- | --- |
-| `.environment(callback)` | Install calls `Fn(&Host) -> Result<Env, Error>` with the install run's host. The unit stores the returned names and values in name order. Use values safe to include in a unit file that other local users can read. A callback error takes the ordinary failure path. |
+| `.environment(callback)` | Install calls `Fn(&Host) -> Result<Env, Error>` with the install run's host. The unit stores the returned names and values in name order. The unit file has mode `600`, so only the account that installs the service, and root, can read them. A callback error takes the ordinary failure path. |
 | `.output(path)` | The manager appends stdout and stderr to the same file. A relative path resolves against the host's home. Install creates the parent folder before calling the manager. Uninstall keeps the output file and folder. |
 | `.stop_timeout(milliseconds)` | A positive `u64` in milliseconds. Set it above the Application's shutdown timeout. Loom writes systemd's `TimeoutStopSec` in milliseconds and launchd's `ExitTimeOut` in whole seconds rounded up. On macOS 26.4 and later, launchd caps the effective timeout at 60 seconds. |
 
