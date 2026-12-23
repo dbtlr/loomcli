@@ -6,7 +6,7 @@
 use std::fs;
 
 use crate::service_support::{
-    Answer, Installed, NO_SESSION_NOTE, SHOW, Sandbox, Scenario, UID, agent, bootstrapping, both,
+    Answer, Callback, NO_SESSION_NOTE, SHOW, Sandbox, Scenario, UID, agent, bootstrapping, both,
     domain, domain_read, lines, linger_read, loaded, no_session, not_loaded, one, run, sandbox,
     turns,
 };
@@ -413,7 +413,7 @@ async fn the_authors_members_follow_looms_scalars_print_as_rows_and_the_callback
     let box_ = sandbox();
     let scenario = Scenario::default()
         .answers(shown("Linger=yes\n"))
-        .installed(Installed::Extras);
+        .installed(Callback::Extras);
     let text = run(&box_, &["service", "install"], &scenario).await;
     assert_eq!(text.status, 0, "{}", text.stderr);
     let unit = box_.systemd_path("com.acme.notes");
@@ -424,11 +424,11 @@ async fn the_authors_members_follow_looms_scalars_print_as_rows_and_the_callback
             unit.display()
         )
     );
-    let received = box_.installed_log.lock().unwrap().clone().unwrap();
+    let received = box_.callback_log.lock().unwrap().clone().unwrap();
     assert!(!received.aborted);
     assert_eq!(received.platform, "linux");
     assert_eq!(
-        received.state,
+        received.result,
         json!({
             "label": "com.acme.notes",
             "unit": unit,
@@ -476,7 +476,7 @@ async fn a_reserved_name_the_author_returns_is_dropped_and_looms_value_stands_ev
     let box_ = sandbox();
     let scenario = Scenario::darwin()
         .answers(no_session(125))
-        .installed(Installed::Reserved);
+        .installed(Callback::Reserved);
     let (status, document) = json_of(&box_, &["service", "install"], &scenario).await;
     assert_eq!(status, 0);
     let document = document.unwrap();
@@ -490,7 +490,7 @@ async fn a_callback_that_fails_fails_the_run_sends_no_result_and_leaves_the_unit
     let box_ = sandbox();
     let scenario = Scenario::default()
         .answers(shown("Linger=yes\n"))
-        .installed(Installed::Throw);
+        .installed(Callback::Throw);
     let result = run(&box_, &["service", "install"], &scenario).await;
     assert_eq!(result.status, 1);
     assert_eq!(result.stdout, "");
@@ -507,7 +507,7 @@ async fn an_applications_override_of_the_install_view_replaces_the_text_and_leav
     let box_ = sandbox();
     let scenario = Scenario::darwin()
         .answers(no_session(125))
-        .installed(Installed::Extras)
+        .installed(Callback::Extras)
         .override_install();
     let text = run(&box_, &["service", "install"], &scenario).await;
     assert_eq!(text.status, 0, "{}", text.stderr);

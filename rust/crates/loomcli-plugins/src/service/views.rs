@@ -27,14 +27,18 @@
 //!     )]);
 //! # let _ = application;
 //! ```
+//!
+//! `service status` sends a [`ServiceStatusResult`] through the declared view [`service_status`],
+//! `@loomcli/plugins/service/status`, which an application replaces the same way.
 
 use loomcli_core::{DeclaredView, View, view};
 
 use super::install::install_text;
+use super::status::status_text;
 use crate::PACKAGE_NAME;
 
 pub use super::install::{ServiceInstall, ServiceInstallResult, ServiceManager, ServiceStart};
-pub use super::status::{ServiceLogs, ServiceSession};
+pub use super::status::{ServiceLogs, ServiceSession, ServiceStatus, ServiceStatusResult};
 
 /// The install view, `@loomcli/plugins/service/install`: a headline that says whether the service
 /// started or starts at the next login, then the rows `unit`, `output`, `log`, `note`, each string,
@@ -43,5 +47,14 @@ pub fn service_install() -> DeclaredView<ServiceInstallResult> {
     view(
         &format!("{PACKAGE_NAME}/service/install"),
         View::new(install_text),
+    )
+}
+
+/// The status view, `@loomcli/plugins/service/status`: `<label>: <summary>`, then the rows `unit`,
+/// `output`, `log`, `note`, and each string, number, or boolean member the `status` callback added.
+pub fn service_status() -> DeclaredView<ServiceStatusResult> {
+    view(
+        &format!("{PACKAGE_NAME}/service/status"),
+        View::new(status_text),
     )
 }

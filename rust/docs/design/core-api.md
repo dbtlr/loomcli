@@ -2182,7 +2182,7 @@ write. If the fact declares no files and `output` is unset, `status` reports `Se
 with `ServiceConsoleCapture::Journald` or `ServiceConsoleCapture::None`. The `service` feature can
 read the file fact with the logging writers disabled.
 
-`ServiceState` and `ServiceStatus` carry `session: Option<ServiceSession>` after
+`ServiceStatus` carries `session: Option<ServiceSession>` after
 `last_exit_code`; the JSON spells its members `loggedIn` and `lingering`. On launchd, `install`,
 `start`, and `restart` read `launchctl print gui/<uid>` before they activate the agent, under the
 five-second read limit, and with no login session `install` leaves the agent for the next login.
@@ -2197,10 +2197,13 @@ log, and `invoke` method, and returns `InstalledMembers`, a JSON map, from a box
 `ServiceInstall` member takes is dropped at run time; an `Err` takes the ordinary failure path with
 the unit left installed and no result sent.
 
-The `ServiceStatus` JSON adds `output` then `logs` after `details` when present. The text view
-shows `output` and `log` rows below the unit path and above the probe's rows. `.probe(callback)`
-is called once for an installed unit and returns `ProbeRows` from a boxed future. It receives
-the state the manager reported and the status run's host, signal, log, and `invoke` method.
+`status` sends a `ServiceStatusResult` built the same way: a flattened `status: ServiceStatus`, with
+`output` then `logs` after `notes` when present, then `extras`. Its `text` view is the declared view
+`views::service_status()`, identity `@loomcli/plugins/service/status`, and shows the `output`,
+`log`, and `note` rows below the unit path and the author's rows after them. `.status(callback)` is
+called once for an installed unit with a `StatusContext`, which holds the result and the status
+run's host, signal, log, and `invoke` method, and returns `StatusMembers`. A name a `ServiceStatus`
+member takes is dropped at run time, and an `Err` takes the ordinary failure path with no report.
 
 ### Skills
 

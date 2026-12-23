@@ -1,5 +1,5 @@
-//! What `status` reports: the state the manager and the file system gave, the probe's rows, and
-//! the text view that prints them.
+//! What `status` reports: Loom's members, the author's members merged after them, and the status
+//! text view.
 
 use std::fs;
 use std::path::PathBuf;
@@ -7,41 +7,16 @@ use std::path::PathBuf;
 use loomcli_core::inputs::display_word;
 use loomcli_core::{
     CommandGraph, DirectoryFacts, Error, Host, MessageText, ViewContext, nowrap, read_extension,
-    width,
 };
 use serde::Serialize;
+use serde_json::{Map, Value};
 
 use super::backend::{Reading, SessionReading};
+use super::members::{aligned_rows, member_rows, unreserved};
 use super::messages;
 use crate::logging::extension::{LOGGING_FILES, resolve_logging_files};
 use crate::wording::shown;
 use loomcli_core::Phrase;
-
-/// The spaces between the longest row name and every row's value.
-const GUTTER: usize = 2;
-
-/// The rows' indent under the first line.
-const INDENT: &str = "  ";
-
-/// One row `status` adds under the unit, from the author's probe.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[non_exhaustive]
-pub struct ServiceDetail {
-    /// The row's name, such as `health`.
-    pub name: String,
-    /// The row's text, written as the author gives it.
-    pub value: String,
-}
-
-impl ServiceDetail {
-    /// A row.
-    pub fn new(name: impl Into<String>, value: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            value: value.into(),
-        }
-    }
-}
 
 /// The user's login session, as the session read reported it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -63,38 +38,6 @@ impl ServiceSession {
             lingering,
         }
     }
-}
-
-/// What `status` read from the service manager and the file system.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[non_exhaustive]
-pub struct ServiceState {
-    /// The settings' label.
-    pub label: String,
-    /// The unit file's path.
-    pub unit: String,
-    /// Whether a file is at the unit's path.
-    pub installed: bool,
-    /// Whether the manager reports a running process.
-    pub running: bool,
-    /// The manager's state word, `activating`, `restarting`, `not installed`, `not loaded`, or `unknown`.
-    pub state: String,
-    /// The running process, when the manager reports one.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pid: Option<u64>,
-    /// How often the manager started the process again, when it reports a count.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub restarts: Option<u64>,
-    /// The code the last process exited with, when the manager reports one.
-    #[serde(rename = "lastExitCode", skip_serializing_if = "Option::is_none")]
-    pub last_exit_code: Option<u64>,
-    /// The user's login session, when the session read answered for an installed unit.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub session: Option<ServiceSession>,
-    /// Sentences about the user's session and an unreadable state.
-    pub notes: Vec<String>,
-    #[serde(skip)]
-    pub(super) note_phrases: NotePhrases,
 }
 
 /// A file destination `status` inspected before calling the service manager.
@@ -135,7 +78,8 @@ pub enum ServiceLogs {
     },
 }
 
-/// The result `status` sends: the state, the probe's rows, and configured destinations.
+/// What `status` read from the service manager and the file system: Loom's members of the status
+/// result, in the order its JSON lists them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct ServiceStatus {
@@ -165,8 +109,6 @@ pub struct ServiceStatus {
     pub notes: Vec<String>,
     #[serde(skip)]
     pub(super) note_phrases: NotePhrases,
-    /// The probe's rows, or none.
-    pub details: Vec<ServiceDetail>,
     /// The configured stdout and stderr file, when set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<ServiceFile>,
@@ -175,6 +117,36 @@ pub struct ServiceStatus {
     pub logs: Option<ServiceLogs>,
 }
 
+/// The result `status` sends: Loom's members, then the members the `status` callback added, in the
+/// order its map holds them. Its JSON is one object, the author's members after Loom's.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct ServiceStatusResult {
+    /// Loom's members.
+    #[serde(flatten)]
+    pub status: ServiceStatus,
+    /// The author's members, with every name a member of [`ServiceStatus`] takes dropped.
+    #[serde(flatten)]
+    pub extras: Map<String, Value>,
+}
+
+/// Every member name [`ServiceStatus`] declares, present or omitted. A unit test serializes a
+/// result with every member present and compares its keys with this list.
+pub(super) const RESERVED_MEMBERS: [&str; 12] = [
+    "label",
+    "unit",
+    "installed",
+    "running",
+    "state",
+    "pid",
+    "restarts",
+    "lastExitCode",
+    "session",
+    "notes",
+    "output",
+    "logs",
+];
+
 /// Where `status` read the state: the label, the unit's path, and whether a file is there.
 pub(super) struct Subject<'a> {
     pub(super) label: &'a str,
@@ -182,9 +154,16 @@ pub(super) struct Subject<'a> {
     pub(super) installed: bool,
 }
 
-impl ServiceState {
-    /// The state `status` reports for what the manager answered and the session read found.
-    pub(super) fn of(subject: &Subject<'_>, reading: &Reading, session: &SessionReading) -> Self {
+impl ServiceStatus {
+    /// Loom's status result, from what the manager answered, what the session read found, and the
+    /// destinations read before either.
+    pub(super) fn of(
+        subject: &Subject<'_>,
+        reading: &Reading,
+        session: &SessionReading,
+        output: Option<ServiceFile>,
+        logs: Option<ServiceLogs>,
+    ) -> Self {
         let (notes, note_phrases) = notes_of(&session.notes);
         Self {
             label: subject.label.to_owned(),
@@ -198,29 +177,17 @@ impl ServiceState {
             session: session.session,
             notes,
             note_phrases,
+            output,
+            logs,
         }
     }
 }
 
-impl ServiceStatus {
-    /// The result `status` sends: the state, then the probe's rows.
-    pub(super) fn of(state: &ServiceState, details: Vec<ServiceDetail>) -> Self {
-        Self {
-            label: state.label.clone(),
-            unit: state.unit.clone(),
-            installed: state.installed,
-            running: state.running,
-            state: state.state.clone(),
-            pid: state.pid,
-            restarts: state.restarts,
-            last_exit_code: state.last_exit_code,
-            session: state.session,
-            notes: state.notes.clone(),
-            note_phrases: state.note_phrases.clone(),
-            details,
-            output: None,
-            logs: None,
-        }
+impl ServiceStatusResult {
+    /// Loom's result with the author's members after it, the reserved names dropped.
+    pub(super) fn merged(status: ServiceStatus, extras: Map<String, Value>) -> Self {
+        let extras = unreserved(extras, &RESERVED_MEMBERS);
+        Self { status, extras }
     }
 }
 
@@ -352,32 +319,18 @@ pub(super) fn note_rows(
         .collect()
 }
 
-/// The rows under a headline, each name padded to the longest name plus two spaces.
-pub(super) fn aligned_rows(rows: &[(String, String)]) -> String {
-    let column = rows.iter().map(|(name, _)| width(name)).max().unwrap_or(0) + GUTTER;
-    let mut text = String::new();
-    for (name, value) in rows {
-        let padding = " ".repeat(column - width(name));
-        text.push_str(&format!("{INDENT}{name}{padding}{value}\n"));
-    }
-    text
-}
-
-/// Renders the summary and aligned rows. File paths stay whole and the probe rows appear as given.
-pub(super) fn status_text(status: &ServiceStatus, context: &ViewContext) -> String {
+/// The status text view: `<label>: <summary>`, then `unit`, `output`, each `log`, each `note`, and
+/// each scalar member the author added. Manager words and paths are escaped and paths kept whole.
+pub(super) fn status_text(result: &ServiceStatusResult, context: &ViewContext) -> String {
+    let status = &result.status;
     let mut rows: Vec<(String, String)> = vec![(
         context.localize(&messages::UNIT_LABEL),
         nowrap(&shown(&status.unit)),
     )];
     rows.extend(output_rows(status.output.as_ref(), context));
     rows.extend(log_rows(status.logs.as_ref(), context));
-    rows.extend(
-        status
-            .details
-            .iter()
-            .map(|detail| (detail.name.clone(), detail.value.clone())),
-    );
     rows.extend(note_rows(&status.notes, &status.note_phrases, context));
+    rows.extend(member_rows(&result.extras));
     format!(
         "{}: {}\n{}",
         shown(&status.label),

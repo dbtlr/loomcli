@@ -193,8 +193,8 @@ Feature `service`. `service(label, run)` runs one of the application's own Comma
 - `service install` writes the unit, records it in the installation record, loads it, and starts it. It is refused for a source or development build, which the service would outlive. On macOS with no login session, such as over SSH, it writes and records the agent and leaves it to start at the next login. It sends a `ServiceInstallResult` on stdout with `text` and `json` views; `.installed(callback)` adds the application's own members, and `override_view(views::service_install(), …)` replaces the text.
 - `service uninstall`, `start`, `stop`, and `restart` act on the installed unit. On macOS, `start` and `restart` fail with no login session.
 - After the manager accepts an `install`, `start`, or `restart` start call, the plugin checks that the process stays running across two readings three seconds apart. `start` and `restart` report the process ID when known, and `install` reports it in its result. A failed check leaves the unit installed.
-- `service status` reports the unit's state as a result with `text` and `json` views. The text view shows an `output` row when the unit has an output file and one `log` row per file the logging plugin writes. When the logging plugin is installed but writes to no file, and the unit has no output file, one `log` row says where the service manager sends the console output: to journald under systemd, and nowhere under launchd. `.probe(probe)` adds rows to the result.
-- `service status --check` reports the final state once and exits 1 unless the process passes the same stability check. Ordinary status exits 0 whenever it reports. The typed status and probe state expose `restarts` and `last_exit_code` when available. The JSON view spells the second field `lastExitCode`.
+- `service status` reports the unit's state as a result with `text` and `json` views. The text view shows an `output` row when the unit has an output file and one `log` row per file the logging plugin writes. When the logging plugin is installed but writes to no file, and the unit has no output file, one `log` row says where the service manager sends the console output: to journald under systemd, and nowhere under launchd. `.status(callback)` adds the application's own members, and `override_view(views::service_status(), …)` replaces the text.
+- `service status --check` reports the final state once and exits 1 unless the process passes the same stability check. Ordinary status exits 0 whenever it reports. The typed status exposes `restarts` and `last_exit_code` when available. The JSON view spells the second field `lastExitCode`.
 
 `.environment(callback)` writes the environment values returned by the callback to the unit file only. `.output(path)` sets the unit's stdout and stderr destinations to the same file. `.stop_timeout(milliseconds)` writes the manager's stop timeout as `TimeoutStopSec` on systemd or `ExitTimeOut` on launchd, which takes whole seconds rounded up.
 
@@ -202,15 +202,15 @@ The plugin never touches a file it did not record, and every graph build checks 
 
 ```rust
 use loomcli_core::{Application, Command, Context, GroupApplication, RunOptions};
-use loomcli_plugins::service::{ServiceDetail, service};
+use loomcli_plugins::service::service;
 use loomcli_testing::{MockFields, mock_process};
 
 fn notes() -> GroupApplication {
     Application::new("notes")
-        .plugins((service("com.acme.notes", ["serve"]).probe(|probe| {
+        .plugins((service("com.acme.notes", ["serve"]).status(|status| {
             Box::pin(async move {
-                let health = if probe.state.running { "ok" } else { "down" };
-                Ok(vec![ServiceDetail::new("health", health)])
+                let health = if status.result.running { "ok" } else { "down" };
+                Ok(serde_json::Map::from_iter([("health".to_owned(), health.into())]))
             })
         }),))
         .description("Keep notes in sync.")

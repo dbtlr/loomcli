@@ -7,12 +7,12 @@ use serde_json::{Map, Value};
 
 use super::backend::Backend;
 use super::children::Installed;
+use super::members::{aligned_rows, member_rows, unreserved};
 use super::messages;
 use super::status::{
-    NotePhrases, ServiceFile, ServiceLogs, ServiceSession, aligned_rows, log_rows, note_rows,
-    notes_of, output_rows,
+    NotePhrases, ServiceFile, ServiceLogs, ServiceSession, log_rows, note_rows, notes_of,
+    output_rows,
 };
-use crate::encode::stringify;
 
 /// The manager that supervises the unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -141,28 +141,15 @@ impl ServiceInstall {
 }
 
 impl ServiceInstallResult {
-    /// Loom's result with the author's members after it. A reserved name the author returns is
-    /// dropped, so Loom's value stands even where Loom omits the member.
-    pub(super) fn merged(install: ServiceInstall, mut extras: Map<String, Value>) -> Self {
-        extras.retain(|key, _| !RESERVED_MEMBERS.contains(&key.as_str()));
+    /// Loom's result with the author's members after it, the reserved names dropped.
+    pub(super) fn merged(install: ServiceInstall, extras: Map<String, Value>) -> Self {
+        let extras = unreserved(extras, &RESERVED_MEMBERS);
         Self { install, extras }
     }
 }
 
-/// An author's member that prints as a text row: a string as it is, and a number or a boolean as
-/// JavaScript's `String()` writes it.
-fn scalar_text(value: &Value) -> Option<String> {
-    match value {
-        Value::String(text) => Some(text.clone()),
-        Value::Number(_) | Value::Bool(_) => stringify(value, false).ok(),
-        _ => None,
-    }
-}
-
 /// The install text view: the headline, then `unit`, `output`, each `log`, each `note`, each scalar
-/// member the author added, and `next`, the names padded to the longest name plus two spaces.
-/// Loom's words and paths are escaped and paths kept whole; the author's names and values are
-/// printed as the author gives them, as a probe's rows are.
+/// member the author added, and `next`. Loom's words and paths are escaped and paths kept whole.
 pub(super) fn install_text(result: &ServiceInstallResult, context: &ViewContext) -> String {
     let install = &result.install;
     let at_login = install.start == ServiceStart::AtLogin;
@@ -179,12 +166,7 @@ pub(super) fn install_text(result: &ServiceInstallResult, context: &ViewContext)
     rows.extend(output_rows(install.output.as_ref(), context));
     rows.extend(log_rows(install.logs.as_ref(), context));
     rows.extend(note_rows(&install.notes, &install.note_phrases, context));
-    rows.extend(
-        result
-            .extras
-            .iter()
-            .filter_map(|(key, value)| Some((key.clone(), scalar_text(value)?))),
-    );
+    rows.extend(member_rows(&result.extras));
     let next = messages::installed_next(&install.status_command, at_login);
     rows.push((
         context.localize(&messages::NEXT_LABEL),

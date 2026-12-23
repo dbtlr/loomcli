@@ -17,7 +17,7 @@ interface Service {
   readonly manager: Manager;
 }
 
-/** What a manager reports about the unit, before status adds the probe's rows. */
+/** What a manager reports about the unit, before status reads the session. */
 type State = Pick<ServiceStatus, 'state' | 'running' | 'pid' | 'restarts' | 'lastExitCode'>;
 type Reading = State &
   (
