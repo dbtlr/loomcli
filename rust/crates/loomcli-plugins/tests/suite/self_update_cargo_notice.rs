@@ -22,6 +22,7 @@ use crate::self_update_support::{Ran, Sandbox, sandbox_with};
 const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 const INDEX_FILE: &str = "https://index.crates.io/no/te/notes-cli";
 const ADDED: &str = "✔ Added note 12.\n";
+const NOTICE: &str = "ℹ notes 1.5.1 is available on the stable channel. Run cargo install notes-cli@1.5.1 to update from 1.5.0.\n";
 
 /// The crates.io index as the plugin's transport: one answer for every URL, each one recorded.
 #[derive(Clone)]
@@ -112,11 +113,12 @@ async fn refresh(sandbox: &Sandbox, index: &Index, facts: ReleaseFacts) -> Ran {
         .0
 }
 
-fn silent() -> Ran {
+/// A run that exits with `status`, writes `stderr`, and leaves stdout empty.
+fn wrote(status: u8, stderr: &str) -> Ran {
     Ran {
-        status: 0,
+        status,
         stdout: String::new(),
-        stderr: String::new(),
+        stderr: stderr.to_owned(),
     }
 }
 
@@ -131,7 +133,7 @@ async fn a_cargo_installed_source_build_learns_of_a_newer_version_from_the_index
 
     assert_eq!(
         refresh(&sandbox, &index, installed("1.5.0")).await,
-        silent()
+        wrote(0, "")
     );
     assert_eq!(index.requests(), [INDEX_FILE]);
     let written = cache(&sandbox);
@@ -141,13 +143,7 @@ async fn a_cargo_installed_source_build_learns_of_a_newer_version_from_the_index
     assert_eq!(written.get("repository"), None);
 
     let (ran, refreshes) = run(&sandbox, &index, installed("1.5.0"), &["add"]).await;
-    assert_eq!(ran.status, 0);
-    assert_eq!(
-        ran.stderr,
-        format!(
-            "{ADDED}ℹ notes 1.5.1 is available on the stable channel. Run cargo install notes-cli@1.5.1 to update from 1.5.0.\n"
-        )
-    );
+    assert_eq!(ran, wrote(0, &format!("{ADDED}{NOTICE}")));
     assert_eq!(refreshes, 0);
 }
 
@@ -166,17 +162,12 @@ async fn a_release_build_cargo_installed_reads_the_index_and_ignores_its_tag_pre
             ))
     };
 
-    assert_eq!(refresh(&sandbox, &index, facts()).await, silent());
+    assert_eq!(refresh(&sandbox, &index, facts()).await, wrote(0, ""));
     assert_eq!(index.requests(), [INDEX_FILE]);
     assert_eq!(cache(&sandbox).get("tagPrefix"), None);
 
     let (ran, refreshes) = run(&sandbox, &index, facts(), &["add"]).await;
-    assert!(
-        ran.stderr
-            .contains("Run cargo install notes-cli@1.5.1 to update from 1.5.0."),
-        "{}",
-        ran.stderr
-    );
+    assert_eq!(ran, wrote(0, &format!("{ADDED}{NOTICE}")));
     assert_eq!(refreshes, 0, "the cache is fresh for this copy");
 }
 
@@ -200,7 +191,7 @@ async fn the_refresh_takes_the_highest_version_on_the_channel_that_is_not_yanked
         let index = Index::listing(listed);
         assert_eq!(
             refresh(&sandbox, &index, installed(running)).await,
-            silent()
+            wrote(0, "")
         );
         assert_eq!(cache(&sandbox)["latest"], latest, "{running}");
     }
@@ -215,10 +206,10 @@ async fn no_newer_version_and_no_crate_print_nothing() {
         let sandbox = sandbox_with("notes");
         assert_eq!(
             refresh(&sandbox, &index, installed("1.5.0")).await,
-            silent()
+            wrote(0, "")
         );
         let (ran, refreshes) = run(&sandbox, &index, installed("1.5.0"), &["add"]).await;
-        assert_eq!((ran.status, ran.stderr.as_str()), (0, ADDED));
+        assert_eq!(ran, wrote(0, ADDED));
         assert_eq!(refreshes, 0);
     }
 }
@@ -230,20 +221,18 @@ async fn a_failed_lookup_leaves_the_cache_and_the_next_run_alone() {
 
     // The run starts one refresh and writes `checked` first, so a failing index costs one lookup.
     let (ran, refreshes) = run(&sandbox, &index, installed("1.5.0"), &["add"]).await;
-    assert_eq!((ran.status, ran.stderr.as_str()), (0, ADDED));
+    assert_eq!(ran, wrote(0, ADDED));
     assert_eq!(refreshes, 1);
     let before = fs::read_to_string(&sandbox.file).unwrap();
 
     let failed = refresh(&sandbox, &index, installed("1.5.0")).await;
-    assert_eq!(failed.status, 1);
-    assert_eq!(
-        failed.stderr,
-        format!("notes could not download {INDEX_FILE} (503). Run self-update again later.\n")
-    );
+    let sentence =
+        format!("notes could not download {INDEX_FILE} (503). Run self-update again later.\n");
+    assert_eq!(failed, wrote(1, &sentence));
     assert_eq!(fs::read_to_string(&sandbox.file).unwrap(), before);
 
     let (ran, refreshes) = run(&sandbox, &index, installed("1.5.0"), &["add"]).await;
-    assert_eq!((ran.status, ran.stderr.as_str()), (0, ADDED));
+    assert_eq!(ran, wrote(0, ADDED));
     assert_eq!(refreshes, 0);
 }
 
@@ -265,13 +254,15 @@ async fn a_source_build_from_git_a_path_or_another_registry_makes_no_lookup() {
             ))
         };
         let (ran, refreshes) = run(&sandbox, &index, facts(), &["add"]).await;
-        assert_eq!((ran.status, ran.stderr.as_str()), (0, ADDED), "{source}");
+        assert_eq!(ran, wrote(0, ADDED), "{source}");
         assert_eq!(refreshes, 0, "{source}");
         let typed = refresh(&sandbox, &index, facts()).await;
-        assert_eq!(typed.status, 1);
         assert_eq!(
-            typed.stderr,
-            "notes has no release facts, so it cannot check for updates. Install a release build of notes, then try again.\n"
+            typed,
+            wrote(
+                1,
+                "notes has no release facts, so it cannot check for updates. Install a release build of notes, then try again.\n"
+            )
         );
         assert!(index.requests().is_empty(), "{source}");
         assert!(!sandbox.file.exists(), "{source}");
