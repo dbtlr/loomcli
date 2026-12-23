@@ -2130,7 +2130,7 @@ the corresponding member. A stated destination stream is shared through its `Arc
 | `saphyr-parser` | plugins (`config-yaml`) | YAML 1.2 configuration files. |
 | `unicode-general-category` | plugins (`config`) | Classifies the Unicode characters that the unknown-key diagnostic makes visible. |
 | `sha2` | plugins (the installation record) | SHA-256 digests of installed files. |
-| `reqwest` (rustls) | plugins (`self-update`) | HTTPS requests to GitHub with the platform's certificate verifier and no OpenSSL. |
+| `reqwest` (rustls) | plugins (`self-update`) | HTTPS requests to GitHub and the crates.io index with the platform's certificate verifier and no OpenSSL. |
 | `sigstore-verify`, `sigstore-trust-root`, `sigstore-tuf`, `sigstore-types`, `sigstore-bundle` (`=0.18.0`, `aws-lc-rs`, no HTTP client) | plugins (`self-update-attestation`) | The Sigstore project's Rust verifier: the Fulcio chain, the SCT, Rekor inclusion and its signed entry timestamp, the verified timestamp, and the DSSE signature, the TUF client core whose transport, store, and clock the plugin supplies, and the bundle's structure check. A hand-written verifier would be a large body of unaudited security code. Pinned exactly, because its 0.x releases change their interfaces. |
 | `unicode-normalization` | plugins (`suggestions`) | Comparing names under the normalization the reference's suggestions apply. |
 | `dns-lookup` | plugins (`mcp`) | Preserves the `getaddrinfo` status so MCP can distinguish `EAI_AGAIN` from `ENOTFOUND`. The standard library and Tokio's `lookup_host` lose that status, and calling `getaddrinfo` directly requires `unsafe`. |
