@@ -2,11 +2,11 @@
  * The operator sentences of the MCP plugin, including the error text its server
  * returns. `tests/message-voice.test.ts` holds this module to the failure message voice.
  */
-import { escapeControlCharacters, nowrap } from '@loomcli/core';
+import { escapeControlCharacters } from '@loomcli/core';
+
+import { shownPath } from '../wording.js';
 
 const shown = escapeControlCharacters;
-
-const shownPath = (path: string): string => nowrap(shown(path));
 
 const shownCommand = (command: readonly string[]): string => command.map(shown).join(' ');
 

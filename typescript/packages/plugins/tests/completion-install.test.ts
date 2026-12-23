@@ -25,6 +25,7 @@ import {
   nowrap,
   override,
   phrasebook,
+  plugin,
   style,
 } from '@loomcli/core';
 import { completion } from '@loomcli/plugins/completion';
@@ -257,6 +258,35 @@ describe('installing Bash and Zsh', () => {
       stderr: `Pfad gesperrt: ${script}.\nCannot reach ${script} because a file sits where one of its folders is needed. Remove or rename that file, then run the command again.\n`,
       stdout: '',
     });
+  });
+
+  // U+E002 closes a frame in Loom's marked text, so an unescaped one moves within the line.
+  it('prints a path that holds a style delimiter as it is, and keeps it in the failure form', async () => {
+    const box = sandbox();
+    const data = join(box.root, 'my\uE002data');
+    writeFileSync(data, '');
+    const messages: string[] = [];
+    const app = new Application('notes', {
+      plugins: [
+        completion(),
+        plugin('test/failures', {
+          onLog: ({ failure }) => {
+            if (failure !== undefined) {
+              messages.push(failure.message);
+            }
+          },
+        }),
+      ],
+    });
+    const sentence = `Cannot reach ${join(data, 'notes/completion/notes.bash')} because a file sits where one of its folders is needed. Remove or rename that file, then run the command again.`;
+    await expect(
+      runOnMock(app, {
+        argv: ['completion', 'install', 'bash'],
+        cwd: box.work,
+        env: { HOME: box.home, XDG_DATA_HOME: data, XDG_STATE_HOME: box.state },
+      }),
+    ).resolves.toEqual({ status: 1, stderr: `${sentence}\n`, stdout: '' });
+    expect(messages).toEqual([sentence]);
   });
 
   it('keeps a startup file whose path holds spaces on one line at a narrow width', async () => {

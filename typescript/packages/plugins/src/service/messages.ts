@@ -2,11 +2,11 @@
  * The operator sentences of the service plugin. `tests/message-voice.test.ts` holds
  * this module to the failure message voice.
  */
-import { escapeControlCharacters, nowrap } from '@loomcli/core';
+import { escapeControlCharacters } from '@loomcli/core';
+
+import { shownPath } from '../wording.js';
 
 const shown = escapeControlCharacters;
-
-const shownPath = (path: string): string => nowrap(shown(path));
 
 /** A call's words joined by single spaces, each escaped and kept whole. */
 

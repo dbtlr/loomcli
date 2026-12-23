@@ -1,28 +1,28 @@
 /*
- * The operator sentences of the self-update plugin. It imports only core's escaping
- * and text helpers, so the update notice's hook loads no request code. `tests/message-voice.test.ts`
- * holds this module to the failure message voice.
+ * The operator sentences of the self-update plugin. It imports only core's escaping helper and the
+ * plugins' shared wording, so the update notice's hook loads no request code.
+ * `tests/message-voice.test.ts` holds this module to the failure message voice.
  */
-import { escapeControlCharacters, nowrap } from '@loomcli/core';
+import { escapeControlCharacters } from '@loomcli/core';
+
+import { shownPath } from '../wording.js';
 
 const shown = escapeControlCharacters;
-
-const shownPlace = (place: string): string => nowrap(shown(place));
 
 function cacheNotAbsolute(name: string, variable: string): string {
   return `${shown(name)} cannot find its cache directory because ${shown(variable)} is not an absolute path. Set ${shown(variable)} to an absolute path.`;
 }
 
 function binaryChanged(name: string, path: string): string {
-  return `${shown(name)} at ${shownPlace(path)} changed since it was installed, so self-update will not replace it. Install it again with install.sh.`;
+  return `${shown(name)} at ${shownPath(path)} changed since it was installed, so self-update will not replace it. Install it again with install.sh.`;
 }
 
 function binaryIsLink(name: string, path: string): string {
-  return `${shown(name)} at ${shownPlace(path)} is a symbolic link, so self-update will not replace what it points to. Install it again with install.sh.`;
+  return `${shown(name)} at ${shownPath(path)} is a symbolic link, so self-update will not replace what it points to. Install it again with install.sh.`;
 }
 
 function binaryMissing(name: string, path: string): string {
-  return `${shown(name)} cannot find its binary at ${shownPlace(path)}. Install it again with install.sh.`;
+  return `${shown(name)} cannot find its binary at ${shownPath(path)}. Install it again with install.sh.`;
 }
 
 function notReleaseBinary(name: string): string {
@@ -38,7 +38,7 @@ function recordNotAbsolute(name: string, variable: string): string {
 }
 
 function directoryUnwritable(name: string, directory: string): string {
-  return `${shown(name)} cannot write to ${shownPlace(directory)}. Run self-update as the user who installed ${shown(name)}.`;
+  return `${shown(name)} cannot write to ${shownPath(directory)}. Run self-update as the user who installed ${shown(name)}.`;
 }
 
 interface FailedRequest {
@@ -70,16 +70,16 @@ function requestFailed(
   missingRelease: string | undefined,
 ): string {
   if (kind === 'insecure') {
-    return `${shown(name)} was redirected away from HTTPS while downloading ${shownPlace(url)}. Run self-update again later.`;
+    return `${shown(name)} was redirected away from HTTPS while downloading ${shownPath(url)}. Run self-update again later.`;
   }
   if (kind === 'too-many') {
-    return `${shown(name)} was redirected too many times while downloading ${shownPlace(url)}. Run self-update again later.`;
+    return `${shown(name)} was redirected too many times while downloading ${shownPath(url)}. Run self-update again later.`;
   }
-  return `${shown(name)} could not download ${shownPlace(url)} (${answered(status)}). ${downloadCorrection(missingRelease)}`;
+  return `${shown(name)} could not download ${shownPath(url)} (${answered(status)}). ${downloadCorrection(missingRelease)}`;
 }
 
 function cacheUnwritable(name: string, directory: string): string {
-  return `${shown(name)} could not write its update cache to ${shownPlace(directory)}. Free space there or check its permissions, then run self-update --refresh-notice again.`;
+  return `${shown(name)} could not write its update cache to ${shownPath(directory)}. Free space there or check its permissions, then run self-update --refresh-notice again.`;
 }
 
 function digestConflict(asset: string, tag: string, repository: string): string {
@@ -103,7 +103,7 @@ function recordUnwritable(name: string, version: string): string {
 }
 
 function binaryUnwritable(name: string, directory: string): string {
-  return `${shown(name)} could not write the new binary to ${shownPlace(directory)}. Free space there or check its permissions, then run self-update again.`;
+  return `${shown(name)} could not write the new binary to ${shownPath(directory)}. Free space there or check its permissions, then run self-update again.`;
 }
 
 const versionIssue = 'Supply a semantic version, such as 1.4.0.';
@@ -292,15 +292,15 @@ function trustRootUnreachable(name: string, status: number | undefined): string 
 }
 
 function trustRootFolderUnusable(name: string, folder: string): string {
-  return `${shown(name)} could not use ${shownPlace(folder)}, where it keeps Sigstore's trust root. Free space there, check its permissions, or remove it, then run self-update again.`;
+  return `${shown(name)} could not use ${shownPath(folder)}, where it keeps Sigstore's trust root. Free space there, check its permissions, or remove it, then run self-update again.`;
 }
 
 function trustRootStagingUnusable(name: string, temporary: string): string {
-  return `${shown(name)} could not use the temporary folder ${shownPlace(temporary)} to download Sigstore's trust root. Free space there or check its permissions, then run self-update again.`;
+  return `${shown(name)} could not use the temporary folder ${shownPath(temporary)} to download Sigstore's trust root. Free space there or check its permissions, then run self-update again.`;
 }
 
 function trustRootNotCurrent(name: string, folder: string, temporary: string): string {
-  return `${shown(name)} could not bring Sigstore's trust root current from tuf-repo-cdn.sigstore.dev. Check that this computer's clock is right and that ${shownPlace(folder)} and the temporary folder ${shownPlace(temporary)} have free space and can be written, then run self-update again later.`;
+  return `${shown(name)} could not bring Sigstore's trust root current from tuf-repo-cdn.sigstore.dev. Check that this computer's clock is right and that ${shownPath(folder)} and the temporary folder ${shownPath(temporary)} have free space and can be written, then run self-update again later.`;
 }
 
 function attestationUnreadable(release: AttestedRelease, name: string): string {
