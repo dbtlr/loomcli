@@ -407,9 +407,12 @@ async function checkScaffold(temporary, { args, label, linter }) {
     directory,
   );
   assert.equal(initialized.status, 0, `${label}: ${initialized.output}`);
-  // Without a Git root here, oxlint obeys the .gitignore of a checkout that holds the temporary
-  // Directory, and finds no files to lint. It follows init, which scaffolds only an empty directory.
-  const repository = await run('git', ['init', '--quiet'], directory);
+  /*
+   * Without a Git root here, oxlint obeys the .gitignore of a checkout that holds the temporary
+   * directory, and finds no files to lint. It follows init, which scaffolds only an empty directory.
+   * An inherited GIT_DIR, which git rebase --exec sets, would aim it at the caller's repository.
+   */
+  const repository = await run('git', ['init', '--quiet'], directory, { GIT_DIR: undefined });
   assert.equal(repository.status, 0, `${label}: ${repository.output}`);
   await checkAuthoringSkill(directory, label);
   // The scaffold pins the synchronized version, so each first-party package installs from its tarball.
