@@ -296,6 +296,31 @@ describe('install', () => {
     ]);
   });
 
+  it('removes the outdated entry where the operator already added the new one, which stays theirs', async () => {
+    const on = machine(['codex']);
+    const old = { hooks: [handler(`${program} old`)] };
+    const theirs = { hooks: [handler(`${program} new`)] };
+    const next: Options = { hooks: [{ event: 'Stop', run: ['new'] }] };
+    await run(on, ['install'], { hooks: [{ event: 'Stop', run: ['old'] }] });
+    write(on.codex, { hooks: { Stop: [theirs, old] } });
+    await expect(run(on, ['status', '--agent', 'codex'], next)).resolves.toMatchObject({
+      said: [
+        `notes hooks install added a Stop hook to ${on.codex} that this version does not write. Run notes hooks install --agent codex to remove it.`,
+      ],
+      stdout: expect.stringContaining(
+        'notes hooks install did not add it, so notes hooks uninstall will leave it in place.',
+      ),
+    });
+    await expect(run(on, ['install', '--agent', 'codex'], next)).resolves.toEqual({
+      code: 0,
+      said: [removedLine],
+      stdout: `${on.codex} already holds the Stop hook, which notes hooks install did not add, so it is left as it is.\nRemoved the Stop hook from ${on.codex}.\n`,
+    });
+    expect(read(on.codex)).toEqual({ hooks: { Stop: [theirs] } });
+    await run(on, ['uninstall'], next);
+    expect(read(on.codex)).toEqual({ hooks: { Stop: [theirs] } });
+  });
+
   it('leaves an entry the operator added and records nothing', async () => {
     const on = machine(['claude']);
     write(on.claude, { hooks: { SessionStart: [guideEntry] } });

@@ -173,6 +173,25 @@ function readFiles(
 }
 
 /**
+ * The recorded entry a declared one stands for: the one of its name in the agent's own file. When
+ * that file holds both the recorded entry and this version's, which differs, the operator added this
+ * version's, so it stands for none and the recorded one is an entry this version does not write.
+ */
+function recordedFor(
+  entry: HookEntry,
+  recorded: readonly RecordedEntry[],
+  items: readonly unknown[],
+): RecordedEntry | undefined {
+  const named = recorded.find((one) => sameName(one, entry));
+  const isTheirs =
+    named !== undefined &&
+    !holdsEqual([entry.value], named) &&
+    holdsEqual(items, named) &&
+    holdsEqual(items, entry);
+  return isTheirs ? undefined : named;
+}
+
+/**
  * One agent's entries: each this version writes with its state in the agent's file, and each
  * recorded one it does not write, read in the file the record names. A recorded file is the
  * agent's own when both resolve to one real path.
@@ -180,27 +199,29 @@ function readFiles(
 function surveyAgent(prepared: Prepared, { agent, recorded }: Recorded): Survey {
   const { run } = prepared;
   const own = realPath(agent.file);
-  const isHere = ({ recorded: { path } }: RecordedEntry) => realPath(path) === own;
+  const here = recorded.filter(({ recorded: { path } }) => realPath(path) === own);
   const entries = declaredEntries(run.host, run.hooks);
-  const pairs = entries.map((entry) => ({
-    entry,
-    recorded: recorded.find((one) => isHere(one) && sameName(one, entry)),
-  }));
-  const paired = new Set(pairs.map((pair) => pair.recorded));
-  const unwritten = recorded.filter((one) => !paired.has(one));
   const files = eventsByFile([
     ...entries.map(({ event }) => ({ event, path: agent.file })),
-    ...unwritten.map(({ event, recorded: { path } }) => ({ event, path })),
+    ...recorded.map(({ event, recorded: { path } }) => ({ event, path })),
   ]);
-  const itemsOf = readFiles(prepared, new Map([[agent.file, new Set()], ...files]), agent.file);
+  const itemsOf = readFiles(
+    prepared,
+    new Map([[agent.file, new Set<string>()], ...files]),
+    agent.file,
+  );
+  const declared = entries.map((entry) => {
+    const items = itemsOf(agent.file)(entry.event);
+    const held = recordedFor(entry, here, items);
+    return { entry, recorded: held, state: stateOf(entry, held, { items, run }) };
+  });
+  const paired = new Set(declared.map((one) => one.recorded));
   return {
     agent,
-    declared: pairs.map(({ entry, recorded: held }) => ({
-      entry,
-      recorded: held,
-      state: stateOf(entry, held, { items: itemsOf(agent.file)(entry.event), run }),
-    })),
-    unwritten: unwritten.map((one) => unwrittenIn(prepared, one, itemsOf)),
+    declared,
+    unwritten: recorded
+      .filter((one) => !paired.has(one))
+      .map((one) => unwrittenIn(prepared, one, itemsOf)),
   };
 }
 
