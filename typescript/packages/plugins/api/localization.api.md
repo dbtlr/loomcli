@@ -18,6 +18,7 @@ export interface LocalizationSettings {
 
 // @public @sealed
 export interface PluginMessageModules {
+    readonly 'agent-hooks': typeof agentHooks;
     readonly 'external-commands': typeof externalCommands;
     readonly 'self-update': typeof selfUpdate;
     readonly background: typeof background;

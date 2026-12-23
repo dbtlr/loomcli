@@ -368,6 +368,16 @@ export default defineConfig({
         },
       },
       {
+        files: [
+          'packages/plugins/src/agent-hooks/**',
+          'packages/plugins/tests/agent-hooks.test.ts',
+        ],
+        rules: {
+          // An agent's hook entry and each row keep the member order the contract writes them in.
+          'eslint/sort-keys': 'off',
+        },
+      },
+      {
         files: ['packages/testing/src/hook-values.ts'],
         rules: {
           // The log contract spells a missing plugin and a missing stderr `null`, as core's log does.

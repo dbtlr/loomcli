@@ -1,7 +1,8 @@
 /**
  * A first-party plugin's file in the installation record, `<plugin>.json`: the directories the
  * installed-files module created, each file it installed with its digest, each installed folder with
- * its per-file digests, each startup line by its startup file's path and its text, and each agent
+ * its per-file digests, each startup line by its startup file's path and its text, each JSON entry by
+ * its file's path, its pointer, and its value, and each agent
  * registration by its name and command line. Only the module
  * reads or writes it, and it replaces the file whole, through a staging file and a rename.
  */
@@ -68,6 +69,28 @@ interface PendingLine {
   readonly intended: string | null;
 }
 
+/**
+ * A value in an array of a JSON file the operator owns, recorded by the file's path, the member
+ * names that lead to the array, and the value, never the file's digest.
+ */
+interface JsonEntry {
+  readonly path: string;
+  readonly pointer: readonly string[];
+  /** A JSON value other than `null`, which a pending entry reads as none. */
+  readonly value: unknown;
+}
+
+/**
+ * A JSON entry an install or uninstall under way touches: the value recorded before, `null` for
+ * none, and the one it will hold, `null` when the entry is being removed.
+ */
+interface PendingEntry {
+  readonly path: string;
+  readonly pointer: readonly string[];
+  readonly prior: unknown;
+  readonly intended: unknown;
+}
+
 /** A registration an agent holds, recorded by its name and the command line it starts. */
 interface RecordedRegistration {
   readonly name: string;
@@ -91,6 +114,7 @@ interface Committed {
   readonly files: readonly CommittedFile[];
   readonly folders: readonly RecordedFolder[];
   readonly lines: readonly StartupLine[];
+  readonly entries: readonly JsonEntry[];
   readonly registrations: readonly RecordedRegistration[];
 }
 
@@ -101,6 +125,7 @@ interface Pending {
   readonly files: readonly PendingFile[];
   readonly folders: readonly PendingFolder[];
   readonly lines: readonly PendingLine[];
+  readonly entries: readonly PendingEntry[];
   readonly registrations: readonly PendingRegistration[];
 }
 
@@ -123,6 +148,7 @@ const folderFormat = 2;
 /** The record of a plugin that has installed nothing. */
 const nothingRecorded: Committed = {
   directories: [],
+  entries: [],
   files: [],
   folders: [],
   lines: [],
@@ -256,6 +282,32 @@ function pendingLineOf(value: unknown): PendingLine | undefined {
     : { intended, path: value.path, prior };
 }
 
+/** The member names of a pointer, at least one, or `undefined` for anything else. */
+function pointerOf(value: unknown): readonly string[] | undefined {
+  const names = everyOf(value, (name) => (typeof name === 'string' ? name : undefined));
+  return names === undefined || names.length === none ? undefined : names;
+}
+
+function jsonEntryOf(value: unknown): JsonEntry | undefined {
+  if (!isRecord(value) || !isAbsolutePath(value.path)) {
+    return undefined;
+  }
+  const pointer = pointerOf(value.pointer);
+  return pointer === undefined || value.value === undefined || value.value === null
+    ? undefined
+    : { path: value.path, pointer, value: value.value };
+}
+
+function pendingEntryOf(value: unknown): PendingEntry | undefined {
+  if (!isRecord(value) || !isAbsolutePath(value.path)) {
+    return undefined;
+  }
+  const pointer = pointerOf(value.pointer);
+  return pointer === undefined || value.prior === undefined || value.intended === undefined
+    ? undefined
+    : { intended: value.intended, path: value.path, pointer, prior: value.prior };
+}
+
 /** A command line, a nonempty list of words, or `undefined` for anything else. */
 function commandLineOf(value: unknown): readonly string[] | undefined {
   const words = everyOf(value, (word) => (typeof word === 'string' ? word : undefined));
@@ -321,8 +373,8 @@ function pluginFileOf(value: Record<string, unknown>): PluginFile | undefined {
 }
 
 /**
- * The plugin's file with its files and startup lines read by its state, or `undefined` for a state,
- * files, or lines not that shape.
+ * The plugin's file with its files, startup lines, and JSON entries read by its state, or
+ * `undefined` for a state, files, lines, or entries not that shape.
  */
 function recordedEntriesOf(
   value: Record<string, unknown>,
@@ -334,30 +386,38 @@ function recordedEntriesOf(
   return value.state === 'pending' ? pendingEntriesOf(value, rest) : undefined;
 }
 
-/** The committed plugin's file, or `undefined` for files, lines, or registrations not that shape. */
+/** The committed plugin's file, or `undefined` for files, lines, entries, or registrations not that shape. */
 function committedEntriesOf(
   value: Record<string, unknown>,
   rest: { directories: readonly string[]; folders: readonly PendingFolder[] },
 ): Committed | undefined {
   const files = everyOf(value.files, committedFileOf);
   const lines = optionalOf(value.lines, startupLineOf);
+  const entries = optionalOf(value.entries, jsonEntryOf);
   const registrations = optionalOf(value.registrations, recordedRegistrationOf);
-  return files === undefined || lines === undefined || registrations === undefined
+  return files === undefined ||
+    lines === undefined ||
+    entries === undefined ||
+    registrations === undefined
     ? undefined
-    : { ...rest, files, lines, registrations, state: 'committed' };
+    : { ...rest, entries, files, lines, registrations, state: 'committed' };
 }
 
-/** The pending plugin's file, or `undefined` for files, lines, or registrations not that shape. */
+/** The pending plugin's file, or `undefined` for files, lines, entries, or registrations not that shape. */
 function pendingEntriesOf(
   value: Record<string, unknown>,
   rest: { directories: readonly string[]; folders: readonly PendingFolder[] },
 ): Pending | undefined {
   const files = everyOf(value.files, pendingFileOf);
   const lines = optionalOf(value.lines, pendingLineOf);
+  const entries = optionalOf(value.entries, pendingEntryOf);
   const registrations = optionalOf(value.registrations, pendingRegistrationOf);
-  return files === undefined || lines === undefined || registrations === undefined
+  return files === undefined ||
+    lines === undefined ||
+    entries === undefined ||
+    registrations === undefined
     ? undefined
-    : { ...rest, files, lines, registrations, state: 'pending' };
+    : { ...rest, entries, files, lines, registrations, state: 'pending' };
 }
 
 /**
@@ -405,18 +465,26 @@ function readPluginFile(path: string): PluginFileRead {
 function entryMembers(file: PluginFile): {
   files: object[];
   lines: object[];
+  entries: object[];
   registrations: object[];
 } {
   if (file.state === 'committed') {
     return {
       files: file.files.map(({ path, digest }) => ({ path, digest })),
       lines: file.lines.map(({ path, line }) => ({ path, line })),
+      entries: file.entries.map(({ path, pointer, value }) => ({ path, pointer, value })),
       registrations: file.registrations.map(({ name, command }) => ({ name, command })),
     };
   }
   return {
     files: file.files.map(({ path, prior, intended }) => ({ path, prior, intended })),
     lines: file.lines.map(({ path, prior, intended }) => ({ path, prior, intended })),
+    entries: file.entries.map(({ path, pointer, prior, intended }) => ({
+      path,
+      pointer,
+      prior,
+      intended,
+    })),
     registrations: file.registrations.map(({ name, prior, intended }) => ({
       name,
       prior,
@@ -436,7 +504,7 @@ function folderMembers(files: readonly FolderDigest[]): object[] {
 
 /** The plugin's file as one JSON line, omitting empty optional collections. */
 function serialize(file: PluginFile): string {
-  const { files, lines, registrations } = entryMembers(file);
+  const { files, lines, entries, registrations } = entryMembers(file);
   const { state, directories } = file;
   const folders =
     file.state === 'committed'
@@ -460,6 +528,7 @@ function serialize(file: PluginFile): string {
     files,
     ...(folders.length === none ? {} : { folders }),
     ...(lines.length === none ? {} : { lines }),
+    ...(entries.length === none ? {} : { entries }),
     ...(registrations.length === none ? {} : { registrations }),
   };
   return `${JSON.stringify(members)}\n`;
@@ -475,6 +544,8 @@ function writePluginFile(path: string, file: PluginFile): void {
 
 export type {
   FolderDigest,
+  JsonEntry,
+  PendingEntry,
   PendingFolder,
   Committed,
   CommittedFile,

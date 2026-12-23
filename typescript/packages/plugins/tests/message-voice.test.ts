@@ -54,6 +54,19 @@ const oneLined =
  */
 const exceptions: VoiceExceptions = {
   escaping: {
+    'agent-hooks/messages.ts': {
+      '${String(file.column)}': {
+        reason: 'A column number the scan of the file counts.',
+        sites: 1,
+      },
+      '${String(file.line)}': { reason: 'A line number the scan of the file counts.', sites: 1 },
+    },
+    'agent-hooks/wording.ts': {
+      '${child}': {
+        reason: "One of the three fixed names of the group's children.",
+        sites: 2,
+      },
+    },
     'config/messages.ts': {
       '${issueSentence}': { reason: issue, sites: 1 },
       '${noFileFound}': {
@@ -222,6 +235,13 @@ const note = 'The JSON view prints the note as it is, and the text view escapes 
  * `managerMissing` is a status note too, and repeats only names the author or Loom chose.
  */
 const plain: PlainText = {
+  'agent-hooks/messages.ts': {
+    missingHookNote: note,
+    modifiedHookNote: note,
+    staleHookNote: note,
+    unrecordedHookNote: note,
+  },
+  'agent-hooks/wording.ts': { plainChildWords: note },
   'completion/messages.ts': { completionNotRefreshed: refreshLine, shellUnknown: inputFailure },
   'config/messages.ts': {
     brokenFileLine: inputFailure,

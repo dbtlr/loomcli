@@ -120,6 +120,12 @@ export const surfacePackages = [
   {
     directory: 'packages/plugins',
     entries: {
+      './agent-hooks': {
+        forgottenExports: {
+          MatchedAgentHook: 'Variant of the exported `AgentHook`; the author names `AgentHook`.',
+          UnmatchedAgentHook: 'Variant of the exported `AgentHook`; the author names `AgentHook`.',
+        },
+      },
       './background': {
         forgottenExports: {
           options:
@@ -154,6 +160,8 @@ export const surfacePackages = [
       },
       './localization': {
         forgottenExports: {
+          agentHooks:
+            "One message module of the pack's member of `MessagePackages`, read whole so the listed file shows every sentence's name and parameters; the author names `PhrasebookSentences<'@loomcli/plugins'>`.",
           background:
             "One message module of the pack's member of `MessagePackages`, read whole so the listed file shows every sentence's name and parameters; the author names `PhrasebookSentences<'@loomcli/plugins'>`.",
           common:

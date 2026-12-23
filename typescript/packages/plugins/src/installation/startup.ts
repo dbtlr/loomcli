@@ -275,6 +275,7 @@ export type { StartupEncoding, StartupFileState, StartupRead, StartupText };
 export {
   appendLine,
   createStartupFile,
+  encode,
   holdsLine,
   inspectStartupFile,
   readStartup,

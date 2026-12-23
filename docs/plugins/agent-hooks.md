@@ -63,13 +63,24 @@ export interface AgentHookChange {
 }
 ```
 
-```ts sketch
-import { Application } from '@loomcli/core';
+```ts
+import { Application, Command } from '@loomcli/core';
 import { agentHooks } from '@loomcli/plugins/agent-hooks';
 
+// What guide prints at the start of a session, the agent adds to the session's context.
+const guide = new Command('guide', { description: 'Print how to use notes.' })
+  .option('hook', { description: 'Print the short form a session starts with.', type: 'boolean' })
+  .action(({ options, out }) =>
+    out.print(options.hook ? 'Run notes list first.' : 'Run notes list, then notes show <id>.'),
+  );
+
 export const notes = new Application('notes', {
-  plugins: [agentHooks({ hooks: [{ event: 'SessionStart', matcher: 'startup', run: ['guide', '--hook'] }] })],
-});
+  plugins: [
+    agentHooks({
+      hooks: [{ event: 'SessionStart', matcher: 'startup', run: ['guide', '--hook'] }],
+    }),
+  ],
+}).command(guide);
 ```
 
 ```text
@@ -94,7 +105,7 @@ The examples omit the glyph each lane view adds.
 
 Neither agent has a command that adds, lists, or removes a hook, as each has for an MCP server, so the plugin edits the agent's own file. That differs from the [MCP plugin](mcp.md#registering-with-an-agent), which never reads or writes an agent's configuration file. The plugin edits the file as the [completion plugin](completion.md#installing-completion) edits a shell's startup file: it changes only the entry it added, records that entry and never the file's digest, and never takes the file over.
 
-The plugin relies on these facts about the agents. A maintainer who changes a rule below checks its fact first. Each was read on 2026-12-22, from Claude Code's [hooks reference](https://code.claude.com/docs/en/hooks) and Codex's [hooks page](https://developers.openai.com/codex/hooks), the facts marked observed were seen with Claude Code 2.1.355 or Codex 0.179.0, and the fact marked source was read in Codex's source at the tag `rust-v0.179.0`.
+The plugin relies on these facts about the agents. A maintainer who changes a rule below checks its fact first. Each was read on 2026-12-22, from Claude Code's [hooks reference](https://code.claude.com/docs/en/hooks) and Codex's [hooks page](https://developers.openai.com/codex/hooks), the facts marked observed were seen with Claude Code 2.1.355 or Codex 0.179.0, and the fact marked source was read in Codex's source at the tags `rust-v0.179.0` and `rust-v0.180.0`. How Codex runs the command and where it keeps an approval were observed again with Codex 0.180.0 on 2026-12-23, and Claude Code 2.1.357 was seen to refuse a whole `settings.json` that holds a comment.
 
 | Fact | Claude Code | Codex |
 | --- | --- | --- |
@@ -102,7 +113,7 @@ The plugin relies on these facts about the agents. A maintainer who changes a ru
 | The file's shape | A JSON object whose `hooks` member maps an event name to an array of matcher groups | The same, in a JSON object that holds `hooks` and an optional `description` |
 | A matcher group | `{ "matcher": <string>, "hooks": [<handler>] }`, the matcher optional | The same |
 | A command handler | `{ "type": "command", "command": <string>, "timeout": <seconds>, "statusMessage": <string> }`, the last two optional | The same |
-| How the command runs | The string goes to `sh -c` when the handler has no `args` | The string goes to `$SHELL -lc`, or to `/bin/sh -lc` when `SHELL` is unset (source) |
+| How the command runs | The string goes to `sh -c` when the handler has no `args` | The string goes to `<shell> -c`, where `<shell>` is the account's login shell when that is Zsh, Bash, or `sh`, and otherwise the first of Bash and Zsh found, Zsh first on macOS (source; Bash observed) |
 | A command for adding or removing a hook | None (observed: `claude --help`) | None (observed: `codex --help`) |
 | Hooks from several files | All run; the same handler in two settings files runs once | All run; the same command in two files can run twice |
 | A review before a hook runs | None stated for a hook in the user-level file | A new or changed hook is skipped until the operator reviews it, at startup or under `/hooks`; `codex exec` skips it without a message (observed) |
@@ -125,7 +136,7 @@ The twelve events are the ones both agents name. What a matcher filters is each 
 - **A hook.** An [agent hook](../glossary.md#product-surface) names an event, the argument words to run, and optionally a matcher, a time limit, and a status message. `agentHooks` takes the list, and an application installs the plugin once.
 - **The event.** One of the twelve names above, written as the agents write it. An event only one agent has is not in the type.
 - **The matcher.** The plugin writes the matcher to both agents as the author gave it, and reads none of it. Its values are each agent's own, in the table above, so one matcher can filter differently in each. The type takes no matcher for `UserPromptSubmit` or `Stop`, which neither agent filters. A hook with no matcher runs at every occurrence of its event.
-- **The command.** The command is [`host.program`](../core/host.md#host-facts)'s words followed by the hook's `run` words, the words that run this application again, joined by single spaces into one string, because both agents hand the string to a shell. Each word is written as it is when it is not empty and holds only ASCII letters, digits, `_`, `.`, `/`, `:`, and `-`, and otherwise in single quotes, each `'` written `'\''`, so a program under `/home/me/my tools` reads `'/home/me/my tools/notes' guide --hook`. Codex hands the string to the operator's own shell, and Fish reads such a word as the path unless a backslash in it stands before a `'` or another backslash, or ends the word.
+- **The command.** The command is [`host.program`](../core/host.md#host-facts)'s words followed by the hook's `run` words, the words that run this application again, joined by single spaces into one string, because both agents hand the string to a shell. Each word is written as it is when it is not empty and holds only ASCII letters, digits, `_`, `.`, `/`, `:`, and `-`, and otherwise in single quotes, each `'` written `'\''`, so a program under `/home/me/my tools` reads `'/home/me/my tools/notes' guide --hook`. Each shell an agent hands the string to reads such a word as it was given.
 - **What the command does.** The plugin adds the command to the agent's file and takes no part when an agent runs it. What the Command prints, and the JSON form an agent expects in answer at an event such as `PreToolUse`, are the author's, and each agent's own reference states them. At `SessionStart` both agents add what the command prints to standard output to the session's context.
 - **The time limit.** `timeoutSeconds` is written as the handler's `timeout`, which both agents read in seconds. With none, each agent applies its own default.
 - **The status message.** `statusMessage` is written as the handler's `statusMessage`, which each agent shows while the command runs.
@@ -134,7 +145,7 @@ The twelve events are the ones both agents name. What a matcher filters is each 
 
 ## The Commands
 
-`hooks` is a group with three children, each visible with no arguments:
+`hooks`, `Manage this application's hooks in your coding agents.`, is a group with three children, each visible with no arguments:
 
 - `install`, `Add this application's hooks to your coding agents.`, with the string option `--agent`, `The agent to add them to: claude or codex. Every agent found when left out.`, validated to `claude` or `codex`.
 - `status`, `Report whether this application's hooks are in your coding agents' settings.`, with `--agent`, `The agent to report on: claude or codex. Every agent found when left out.`, validated the same way.
@@ -163,27 +174,28 @@ An `--agent` value outside the set is core's usage error for that input, with ex
 - **The record's directory.** `applicationDirectory('installation', name, host)`, which answering `{ variable }` fails: `notes cannot find its installation record because XDG_STATE_HOME is not an absolute path. Set XDG_STATE_HOME to an absolute path, then run the command again.`, naming the variable the lookup answers.
 - **The record.** The plugin's file of every agent the child may act on, the one `--agent` names or both. One that is damaged or holds an unknown `format` fails with `<record> cannot be read, so notes will not change the entries it lists. Remove it, then run notes hooks install again.`, with `uninstall` in place of `install` for that child, and for `status` with `<record> cannot be read, so notes cannot tell which entries it added. Remove it, then run notes hooks install again.`
 - **The agents.** For `install`, under [Install](#install).
-- **Each agent's file.** The file of every agent the child acts on, and each other file that agent's plugin's file records an entry in, under [The states](#the-states), each before any is written, so a refusal changes no agent's file. The module's own failures apply to a path that cannot be reached, read, or written. Beyond them, a file the plugin cannot use fails with one of these, where `<purpose>` is `change its agent hooks` for `install` and `uninstall` and `report on its agent hooks` for `status`:
+- **Each agent's file.** For `install` and `status`, the file of every agent the child acts on, and each other file that agent's plugin's file records an entry in, under [The states](#the-states); for `uninstall`, each file an agent's plugin's file records an entry in, and no other. Each is checked before any is written, so a refusal changes no agent's file. The module's own failures apply to a path that cannot be reached, read, or written. Beyond them, a file the plugin cannot use fails with one of these, where `<purpose>` is `change its agent hooks` for `install` and `uninstall` and `report on its agent hooks` for `status`:
 
   | The file | The failure |
   | --- | --- |
-  | Is a directory or another thing that is not a regular file | `<file> is not a file, so notes cannot <purpose>. Remove it, then run <command> again.` |
+  | Is a directory, a link to nothing, or another thing that is not a regular file | `<file> is not a file, so notes cannot <purpose>. Remove it, then run <command> again.` |
   | Is not UTF-8 | `<file> is not UTF-8, so notes cannot <purpose>. Save it as UTF-8, then run <command> again.` |
   | Is not valid JSON | `<file> is not valid JSON at line <line>, column <column>, so notes cannot <purpose>. Correct its syntax, then run <command> again.` |
   | Does not hold an object | `<file> does not hold a JSON object, so notes cannot <purpose>. Write its settings as one JSON object, then run <command> again.` |
   | Holds a `hooks` member that is not an object | `The hooks member of <file> is not a JSON object, so notes cannot <purpose>. Correct it, then run <command> again.` |
   | Holds, for an event the child reads, a member that is not an array | `The hooks.<event> member of <file> is not an array, so notes cannot <purpose>. Correct it, then run <command> again.` |
 
-  The file is strict JSON, as each agent reads it: a comment, a trailing comma, and a file with no text are not valid JSON. Lines and columns count as the [configuration plugin](config.md#missing-and-broken-files) counts them. A file that does not exist passes. An array item the plugin did not write is never judged, whatever it holds.
+  The file is strict JSON, as each agent reads it: a comment, a trailing comma, and a file with no text are not valid JSON. Lines and columns count as the [configuration plugin](config.md#missing-and-broken-files) counts them. A file that does not exist passes, and so does a link whose file is gone when the child reads it for recorded entries alone: each of those entries reads as gone. An array item the plugin did not write is never judged, whatever it holds.
 
 ## The states
 
-Each child reads an entry's state at one agent from three things: this version's entry, which the declaration above builds; the recorded entry, which that agent's plugin's file lists for the same file, event, and matcher, when it lists one; and the agent's file, as [The Commands](#the-commands) computes it for this run.
+Each child reads an entry's state at one agent from three things: this version's entry, which the declaration above builds; the recorded entry, which that agent's plugin's file lists for the same file, event, and matcher, when it lists one and the operator did not add this version's first, as below; and the agent's file, as [The Commands](#the-commands) computes it for this run.
 
-- **A recorded entry this version does not write.** A recorded entry whose event and matcher no declared hook has, or whose file is not the agent's file as this run computes it, as after `CLAUDE_CONFIG_DIR` or `CODEX_HOME` changed. The two files are compared by their real paths, each resolved through the nearest ancestor that exists, so a recorded file that the agent's file reaches through a symbolic link, or that reaches it through one, is the agent's file, and its entries are read and recorded there. It stands for no declared entry, so it has no state. Each child reads it in the file the record names, never in the agent's file, and `install` and `uninstall` treat it alike, under An entry this version does not write. The plugin's file holds one agent's entries for one file at a time, so an operator who keeps two directories for one agent has the hooks in the one `install` last ran for.
+- **A recorded entry this version does not write.** A recorded entry whose event and matcher no declared hook has, whose file is not the agent's file as this run computes it, as after `CLAUDE_CONFIG_DIR` or `CODEX_HOME` changed, or which stands beside this version's entry that the operator added first, as below. The two files are compared by their real paths, each resolved through the nearest ancestor that exists, so a recorded file that the agent's file reaches through a symbolic link, or that reaches it through one, is the agent's file, and its entries are read and recorded there. It stands for no declared entry, so it has no state. Each child reads it in the file the record names, never in the agent's file, and `install` and `uninstall` treat it alike, under An entry this version does not write. The plugin's file holds one agent's entries for one file at a time, so an operator who keeps two directories for one agent has the hooks in the one `install` last ran for.
 
+- **An entry the operator added first.** When the agent's file holds an item equal to a recorded entry and one equal to this version's entry for the same event and matcher, and the two differ, the operator added this version's by hand. That entry then reads as `current` with none recorded, and the recorded one is an entry this version does not write. So `install` removes the outdated hook and leaves the operator's as the only copy, and `uninstall` never removes it.
 - **Equal.** Two entries are equal when their JSON values are: objects by their members whatever the order, arrays item by item, and numbers by value. Whitespace and the order of an object's members never make an entry differ.
-- **A changed copy.** The file holds a changed copy of a recorded entry when the event's array holds no item equal to it, and holds a matcher group with the same matcher, or likewise none, that is not equal to this version's entry and one of whose handlers has a `command` that contains one of the recorded entry's commands, that contains this application's program, the words of `host.program` as The command writes them, or one of whose words, split at spaces and with each `'` and `"` taken out, is the name of the program's file or a path that ends with `/` and that name. The name is the last segment of the last word of `host.program`, `notes` for `/home/me/.local/bin/notes`. So the plugin still knows its entry after an operator puts words before or after the command, changes a word after the program, or writes the program's path another way, such as `$HOME/.local/bin/notes` or `"$HOME/.local/bin/notes"`. The plugin reads the command as text and never evaluates it.
+- **A changed copy.** The file holds a changed copy of a recorded entry when the event's array holds no item equal to it, and holds a matcher group with the same matcher, or likewise none, one of whose handlers has a `command` that contains one of the recorded entry's commands, that contains this application's program, the words of `host.program` as The command writes them, or one of whose words, split at spaces and with each `'` and `"` taken out, is the name of the program's file or a path that ends with `/` and that name. For a recorded entry that stands for a declared one at `install` and `status`, a group equal to this version's entry is not a changed copy, because it is `current`; at `uninstall` it is one, because the hook is still there. The name is the last segment of the last word of `host.program`, `notes` for `/home/me/.local/bin/notes`. So the plugin still knows its entry after an operator puts words before or after the command, changes a word after the program, or writes the program's path another way, such as `$HOME/.local/bin/notes` or `"$HOME/.local/bin/notes"`. The plugin reads the command as text and never evaluates it.
 
 | State | When, the first that applies |
 | --- | --- |
@@ -235,7 +247,7 @@ So an operator who edits the entry, by changing its time limit or the words of i
   - `modified` has `It changed since notes hooks install added it, so notes hooks install will leave it as it is. Remove it from the file, then run notes hooks install --agent codex to add this version's.`
   - `current` with no entry recorded has `notes hooks install did not add it, so notes hooks uninstall will leave it in place.`
   - Every `codex` row that is not `missing` then has `Codex runs a new or changed hook only after you review it. If this one has not run, start codex and open /hooks to review it.`
-- **An entry this version does not write.** After the rows, `status` prints one line through `out.info` for each recorded entry this version does not write that the file the record names still holds, in table order and then the record's order. One the file holds an equal item for prints `notes hooks install added a SessionEnd hook to /home/me/.claude/settings.json that this version does not write. Run notes hooks install --agent claude to remove it.`, and one the file holds a changed copy of prints `notes hooks install added a SessionEnd hook to /home/me/.claude/settings.json that this version does not write, and it changed since, so notes hooks install will leave it in place. Remove it from the file yourself.` One the file no longer holds prints nothing.
+- **An entry this version does not write.** After the rows, `status` prints one line through `out.info` for each recorded entry this version does not write that the file the record names still holds, in table order and then the record's order. The line writes `an` before `Interrupt` and `a` before every other event. One the file holds an equal item for prints `notes hooks install added a SessionEnd hook to /home/me/.claude/settings.json that this version does not write. Run notes hooks install --agent claude to remove it.`, and one the file holds a changed copy of prints `notes hooks install added a SessionEnd hook to /home/me/.claude/settings.json that this version does not write, and it changed since, so notes hooks install will leave it in place. Remove it from the file yourself.` One the file no longer holds prints nothing.
 - **What it does not report.** `status` reports what is in the file. It does not report whether the agent will run the hook: an agent can hold a hook back, for a folder it does not trust, a setting or a policy that turns hooks off, or, in Codex, a review the operator has not made.
 - **Exit code.** `status` exits 0 whenever it produced a report, whatever the states.
 
