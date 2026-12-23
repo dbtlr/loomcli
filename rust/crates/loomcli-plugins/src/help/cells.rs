@@ -537,8 +537,9 @@ fn value_facts(facts: ValueFacts<'_>) -> Vec<Fact> {
     list
 }
 
-/// The facts one option's kind contributes ahead of its bindings and its deprecation. A counted
-/// option's `...` already says it repeats, and a count has no presence rule or default.
+/// The facts one option's kind contributes ahead of its bindings and its deprecation. A Boolean
+/// option has none. A counted option's `...` already says it repeats, and a count has no presence
+/// rule or default.
 fn kind_facts(option: &OptionNode) -> Vec<Fact> {
     match option {
         OptionNode::String(node) => value_facts(ValueFacts {
@@ -557,10 +558,6 @@ fn kind_facts(option: &OptionNode) -> Vec<Fact> {
             default: node.default.as_ref(),
             implied: node.implied.as_deref(),
         }),
-        // A negative polarity means the absent value is `true`.
-        OptionNode::Boolean(node) if node.polarity == Polarity::Negative => {
-            vec![dim_fact(messages::default_fact("true"))]
-        }
         _ => Vec::new(),
     }
 }

@@ -112,7 +112,7 @@ test('an option row spells each polarity and placeholder, and folds in the globa
       '      --explain      Explain the selected command and exit.',
       '  -m <metric>        What each row counts.  (default: bytes)',
       '  -t, --total        Add a total row.',
-      '      --no-quiet     Print nothing.  (default: true)',
+      '      --no-quiet     Print nothing.',
       '      --[no-]cache   Use the cache.',
       '      --verbose      Say more.',
       '  -h, --help         Show this help.',
@@ -146,7 +146,7 @@ test('a right cell carries the description, then the facts that apply, in one pa
       '      --note <note>                  A note.',
       '      --source <source>              (required)',
       '      --plain',
-      '      --no-legacy-quiet              Print nothing, the old way.  (default: true; deprecated: Use --quiet instead.)',
+      '      --no-legacy-quiet              Print nothing, the old way.  (deprecated: Use --quiet instead.)',
       '  -h, --help                         Show this help.',
       '  -V, --version                      Print the version.',
     ),
@@ -359,6 +359,31 @@ test('a Command that needs a terminal says so under its masthead, and help print
       '',
     ].join('\n'),
   );
+});
+
+test('a negative-only option prints no default fact on either page, and keeps its bindings', async () => {
+  const app = new Application('app', { plugins: [help()] })
+    .option('input', {
+      description: 'Ask no questions.',
+      env: 'APP_INPUT',
+      polarity: 'negative',
+      type: 'boolean',
+    })
+    .option('cache', { description: 'Skip the cache.', polarity: 'negative', type: 'boolean' })
+    .action(() => undefined);
+  const expected = page(
+    'app',
+    '',
+    'USAGE',
+    '  app [options]',
+    '',
+    'OPTIONS',
+    '      --no-input  Ask no questions.  (env: APP_INPUT)',
+    '      --no-cache  Skip the cache.',
+    '  -h, --help      Show this help.',
+  );
+  await expect(runOnMock(app, { argv: ['--help'] })).resolves.toMatchObject(expected);
+  await expect(runOnMock(app, { argv: ['-h'] })).resolves.toMatchObject(expected);
 });
 
 test('a line break in a description or a deprecation message prints as one space', async () => {

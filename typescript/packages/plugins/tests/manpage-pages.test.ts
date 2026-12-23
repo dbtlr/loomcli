@@ -215,7 +215,7 @@ describe('sections', () => {
         '.SH "OPTIONS"',
         '.TP',
         String.raw`\fB\-\-no\-pager\fR`,
-        'Use the pager.  (default: true)',
+        'Use the pager.',
         '.br',
         String.raw`Environment: \fBKIT_PAGER\fR`,
         '.TP',
