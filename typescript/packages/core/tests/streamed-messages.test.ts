@@ -1489,27 +1489,39 @@ test.each([{ warns: true }, { warns: false }])(
   async ({ warns }) => {
     const mock = terminal(40);
     const gate = Promise.withResolvers<void>();
+    const rowWritten = Promise.withResolvers<void>();
     async function* sources(out: Out): AsyncGenerator<string> {
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      // A timer fires after the answer's first chunk has been taken, so the warning finds it unfinished.
+      await new Promise((resolve) => setTimeout(resolve, 0));
       if (warns) {
         await out.warn('One source was skipped.');
       }
       yield 'source one';
+      // Core asks for the next row only once it has written this one.
+      rowWritten.resolve();
       await gate.promise;
       yield 'source two';
     }
+    // The answer's line ends after the first row, so the two lines have one order on the screen.
+    async function* answer(): AsyncGenerator<string> {
+      yield 'The answer is';
+      await rowWritten.promise;
+      yield ' forty-two.\n';
+    }
     let during: readonly string[] = [];
-    // The screen is read once the answer's line has ended and before the sequence ends.
+    // The screen is read once stderr holds the answer's line, with the sequence still open.
+    // The wait is bounded so a line core holds back releases the sequence and fails the assertion.
     const watch = async (): Promise<void> => {
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      await vi
+        .waitUntil(() => mock.stderr.text.includes('forty-two.\n'), { timeout: 10_000 })
+        .catch(() => undefined);
       during = await shown(mock, 40);
       gate.resolve();
     };
     const app = new Application('ask')
       .rows<string>({ views: { list: { row: (row) => `${row}\n` } } })
       .action(async ({ out }) => {
-        const answer = slow('The answer is', ' forty-two.\n');
-        await Promise.all([out.print(answer), out.results(sources(out)), watch()]);
+        await Promise.all([out.print(answer()), out.results(sources(out)), watch()]);
       });
     await expect(app.run({ process: mock })).resolves.toBe(0);
     const warning = warns ? ['⚠ One source was skipped.'] : [];
