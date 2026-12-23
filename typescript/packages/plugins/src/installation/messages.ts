@@ -3,11 +3,7 @@
  * command, so a step names no command. `tests/message-voice.test.ts` holds this module to the
  * failure message voice.
  */
-import { escapeControlCharacters, nowrap } from '@loomcli/core';
-
-const shown = escapeControlCharacters;
-
-const shownPath = (path: string): string => nowrap(shown(path));
+import { shownPath } from '../wording.js';
 
 /** A read, a write, or a removal at a path one of whose folders is a file. */
 function pathBlocked(path: string): string {
