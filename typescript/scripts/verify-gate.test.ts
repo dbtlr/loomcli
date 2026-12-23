@@ -295,6 +295,35 @@ describe('verify-gate receipts', () => {
     expect(readFileSync(counterFile, 'utf8')).toBe('7');
   });
 
+  it('records a pass only for the tree the caller checked when record receives --expected-tree-sha', () => {
+    const repo = initTempGitRepo();
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      CI: '',
+      LOOM_VERIFY_CACHE_DIR: createTempDir('loom-verify-expected-cache-'),
+      LOOM_VERIFY_RECEIPTS: '',
+    };
+    const checkedSha = runNodeScript(['tree-sha'], { cwd: repo, env }).stdout.trim();
+    const record = (...args: string[]) =>
+      runNodeScript(['record', 'rust:test', ...args], { cwd: repo, env });
+    const check = () => runNodeScript(['check', 'rust:test'], { cwd: repo, env }).status;
+
+    // An edit saved after the check ran gets no receipt, and the caller's gate still passes.
+    writeFileSync(join(repo, 'hello.txt'), 'saved during the gate\n');
+    expect(record('--expected-tree-sha', checkedSha).status).toBe(0);
+    expect(check()).toBe(1);
+
+    // A missing or empty SHA is a usage error, never an unchecked pass.
+    expect(record('--expected-tree-sha').status).toBe(2);
+    expect(record('--expected-tree-sha', '').status).toBe(2);
+    expect(check()).toBe(1);
+
+    // The tree the caller checked gets its receipt.
+    writeFileSync(join(repo, 'hello.txt'), 'v1\n');
+    expect(record('--expected-tree-sha', checkedSha).status).toBe(0);
+    expect(check()).toBe(0);
+  });
+
   it('bypasses receipts when ts:conformance receives --only or --update flags', () => {
     const cacheDir = createTempDir('loom-verify-conf-cache-');
     const baseEnv: NodeJS.ProcessEnv = {

@@ -592,6 +592,7 @@ function handleRecord(rawArgs) {
   let gate = undefined;
   let durationMs = 0;
   let command = '';
+  let expectedTreeSha = undefined;
   for (let index = 0; index < rawArgs.length; index += 1) {
     const arg = rawArgs[index];
     if (arg === '--duration-ms' && index + 1 < rawArgs.length) {
@@ -600,19 +601,26 @@ function handleRecord(rawArgs) {
     } else if (arg === '--command' && index + 1 < rawArgs.length) {
       command = rawArgs[index + 1];
       index += 1;
+    } else if (arg === '--expected-tree-sha') {
+      expectedTreeSha = rawArgs[index + 1] ?? '';
+      index += 1;
     } else if (gate === undefined && !arg.startsWith('-')) {
       gate = arg;
     }
   }
-  if (!gate) {
+  if (!gate || expectedTreeSha === '') {
     process.stderr.write(
-      'Usage: scripts/verify-gate.mjs record <gate> [--duration-ms <ms>] [--command <cmd>]\n',
+      'Usage: scripts/verify-gate.mjs record <gate> [--expected-tree-sha <sha>] [--duration-ms <ms>] [--command <cmd>]\n',
     );
     return 2;
   }
   const cacheDir = resolveVerifyCacheDir(process.env);
   const treeInfo = computeWorkingTreeSha(process.cwd());
   if (!cacheDir || !treeInfo) {
+    return 0;
+  }
+  // The receipt is written under this same snapshot, so an edit saved during the gate gets no pass.
+  if (expectedTreeSha !== undefined && treeInfo.treeSha !== expectedTreeSha) {
     return 0;
   }
   const toolchain = detectToolchain(gate, treeInfo.repoRoot, process.env);
@@ -743,7 +751,8 @@ function printHelp() {
       'Subcommands:',
       '  run <gate> [--force] [--no-receipts] [-- <cmd...>]   Run gate with receipt + slot support',
       '  check <gate> [--json] [--quiet]                      Exit 0 if a valid receipt exists',
-      '  record <gate> [--duration-ms <n>] [--command <str>]  Record a passing receipt',
+      '  record <gate> [--expected-tree-sha <sha>]            Record a passing receipt, only for that tree when given',
+      '         [--duration-ms <n>] [--command <str>]',
       '  status [--json]                                      List receipts for the current tree',
       '  tree-sha [--json]                                    Print the working-tree git tree SHA',
       '  slot -- <cmd...>                                     Run command inside LOOM_BUILD_SLOTS cap',

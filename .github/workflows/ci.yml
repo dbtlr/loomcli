@@ -505,12 +505,19 @@ jobs:
 
   # GitHub cancels a hosted macOS arm64 job that no runner acquires within 15 minutes, annotated
   # "The job was not acquired by Runner of type hosted even after multiple attempts", and a second
-  # request usually gets a machine. The run itself is not cancelled then, so this job runs the
-  # same steps once more. A cancelled run, such as a newer push to the same pull request, skips it.
+  # request usually gets a machine. The jobs API reports that job as cancelled, but its result here
+  # reads `abandoned`, which GitHub does not document. This job then runs the same steps once more.
+  # A re-run of the failed jobs starts the first macOS job again, and this one follows only if that
+  # job is abandoned or cancelled in its turn. It also runs after a timeout, which reads `cancelled`.
+  # A cancelled run, such as a newer push to the same pull request, reads `cancelled` too and skips
+  # it. always() keeps the abandoned case from depending on what cancelled() returns, at the cost
+  # that a newer push waits for a retry of an abandoned job that is queued or running.
   # Rust / verify accepts the macOS tests only from a job that ran them and passed.
   rust_macos_retry:
     needs: [changes, rust_macos]
-    if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' && needs.rust_macos.result == 'cancelled' }}
+    if: >-
+      ${{ always() && needs.changes.outputs.rust == 'true' && (needs.rust_macos.result == 'abandoned'
+      || (needs.rust_macos.result == 'cancelled' && !cancelled())) }}
     name: rust / macos-latest (retry)
     runs-on: macos-latest
     defaults:
@@ -604,8 +611,9 @@ jobs:
     needs: [changes, rust_lint, rust_linux, rust_macos, rust_macos_retry]
     runs-on: ubuntu-latest
     steps:
-      # The macOS tests pass when the first macOS job passed, or when it was cancelled, by a missing
-      # runner or a timeout, and the retry passed. A failed or skipped retry leaves them failing.
+      # The macOS tests pass when the first macOS job passed, or when it was abandoned for want of a
+      # runner or cancelled by a timeout, and the retry passed. A failed or skipped retry leaves them
+      # failing.
       - name: Require every Rust job when the change touches Rust, and none otherwise
         env:
           CHANGES: ${{ needs.changes.result }}
@@ -622,7 +630,7 @@ jobs:
             test "$LINT" = success
             test "$LINUX" = success
             if [ "$MACOS" != success ]; then
-              test "$MACOS" = cancelled
+              test "$MACOS" = abandoned || test "$MACOS" = cancelled
               test "$MACOS_RETRY" = success
             fi
           else
