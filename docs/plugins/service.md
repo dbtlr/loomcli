@@ -96,10 +96,15 @@ export type {
 ```
 
 ```ts
-import { Application } from '@loomcli/core';
+import { Application, Command } from '@loomcli/core';
 import type { InvocationOutcome } from '@loomcli/core';
 import { help } from '@loomcli/plugins/help';
 import { service } from '@loomcli/plugins/service';
+
+const serve = new Command('serve')
+  .option('port', { type: 'string' })
+  .action(async () => {});
+const health = new Command('health').action(async ({ out }) => await out.print('ok, v1.5.0'));
 
 export const notes = (healthOf: (outcome: InvocationOutcome) => string) => new Application('notes', {
   description: 'Keep notes in sync.',
@@ -115,7 +120,7 @@ export const notes = (healthOf: (outcome: InvocationOutcome) => string) => new A
       status: async ({ result, invoke }) => (result.running ? { health: healthOf(await invoke(['health'], {})) } : {}),
     }),
   ],
-});
+}).command(serve).command(health);
 ```
 
 ```text
@@ -298,11 +303,12 @@ An author adds members to the results of `install` and `status` through one call
 ### Replacing a text view
 
 ```ts
-import { Application, override } from '@loomcli/core';
+import { Application, Command, override } from '@loomcli/core';
 import { service } from '@loomcli/plugins/service';
 import { serviceInstall, serviceStatus } from '@loomcli/plugins/service/views';
 
 const listen = '127.0.0.1:8080';
+const serve = new Command('serve').action(async () => {});
 
 export const notes = new Application('notes', {
   plugins: [
@@ -332,7 +338,7 @@ export const notes = new Application('notes', {
       },
     }),
   ],
-});
+}).command(serve);
 ```
 
 An application replaces either view with `override` under [Views](../core/views.md). A replacement receives the merged result, including the author's members typed as `unknown`. It changes the text presentation alone. The bare `json()` view continues to render the same data independently.

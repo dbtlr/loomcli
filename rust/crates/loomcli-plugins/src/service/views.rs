@@ -7,12 +7,15 @@
 //! escaping, layout, and final newline. The `json` view is unchanged.
 //!
 //! ```
-//! use loomcli_core::{Application, View, ViewContext, override_view};
+//! use loomcli_core::{Application, Command, Context, View, ViewContext, override_view};
 //! use loomcli_plugins::service::service;
 //! use loomcli_plugins::service::views::{
 //!     ServiceStart, ServiceInstallResult, service_install,
 //! };
 //!
+//! let serve = Command::new("serve").action(|context: Context| async move {
+//!     context.out.print("serving").await
+//! });
 //! let application = Application::new("notes")
 //!     .plugins((service("com.acme.notes", ["serve"]),))
 //!     .overrides([override_view(
@@ -24,7 +27,8 @@
 //!                 _ => format!("{label} starts when you log in.\n"),
 //!             }
 //!         }),
-//!     )]);
+//!     )])
+//!     .command(serve);
 //! # let _ = application;
 //! ```
 //!

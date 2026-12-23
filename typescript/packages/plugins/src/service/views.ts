@@ -14,9 +14,11 @@ import type { ServiceInstallResult, ServiceStatusResult } from './types.js';
  *
  * @example
  * ```ts
- * import { Application, override } from '@loomcli/core';
+ * import { Application, Command, override } from '@loomcli/core';
  * import { service } from '@loomcli/plugins/service';
  * import { serviceInstall } from '@loomcli/plugins/service/views';
+ *
+ * const serve = new Command('serve').action(async () => {});
  *
  * export const app = new Application('notes', {
  *   plugins: [service({ label: 'com.acme.notes', run: ['serve'] })],
@@ -26,7 +28,7 @@ import type { ServiceInstallResult, ServiceStatusResult } from './types.js';
  *         `${style.escape(label)} ${start === 'now' ? 'is running' : 'starts when you log in'}.\n`,
  *     }),
  *   ],
- * });
+ * }).command(serve);
  * ```
  *
  * @see https://github.com/dbtlr/loomcli/blob/main/docs/plugins/service.md#the-install-result
@@ -45,9 +47,11 @@ export const serviceInstall = view<ServiceInstallResult>(`${packageName}/service
  *
  * @example
  * ```ts
- * import { Application, override } from '@loomcli/core';
+ * import { Application, Command, override } from '@loomcli/core';
  * import { service } from '@loomcli/plugins/service';
  * import { serviceStatus } from '@loomcli/plugins/service/views';
+ *
+ * const serve = new Command('serve').action(async () => {});
  *
  * export const app = new Application('notes', {
  *   plugins: [service({ label: 'com.acme.notes', run: ['serve'] })],
@@ -57,7 +61,7 @@ export const serviceInstall = view<ServiceInstallResult>(`${packageName}/service
  *         `${style.escape(label)} is ${style.escape(state)}.\n`,
  *     }),
  *   ],
- * });
+ * }).command(serve);
  * ```
  *
  * @see https://github.com/dbtlr/loomcli/blob/main/docs/plugins/service.md#status
