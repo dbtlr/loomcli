@@ -1,6 +1,7 @@
 //! The size-rotated log file: one append per record, rotation before a write that would pass the
 //! size, and a failed step reported to the author.
 
+use std::ffi::OsString;
 use std::fs::OpenOptions;
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -38,14 +39,12 @@ pub(super) struct FileSink<'a> {
 /// The name of the `number`th rotated copy: the number goes before the file's last extension,
 /// `collector.1.jsonl`, or after a name that has none, `hub.1`.
 fn copy_name(path: &Path, number: usize) -> PathBuf {
-    let stem = path
-        .file_stem()
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let name = match path.extension() {
-        Some(extension) => format!("{stem}.{number}.{}", extension.to_string_lossy()),
-        None => format!("{stem}.{number}"),
-    };
+    let mut name = path.file_stem().map(OsString::from).unwrap_or_default();
+    name.push(format!(".{number}"));
+    if let Some(extension) = path.extension() {
+        name.push(".");
+        name.push(extension);
+    }
     path.with_file_name(name)
 }
 

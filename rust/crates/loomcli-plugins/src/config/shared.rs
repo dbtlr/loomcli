@@ -137,9 +137,9 @@ pub(crate) struct Scene<'a> {
     pub(crate) invoked_by: InvokedBy,
     pub(crate) out: &'a Out,
     pub(crate) log: &'a Log,
-    pub(crate) config: Option<&'a str>,
+    pub(crate) config: Option<&'a Path>,
     pub(crate) no_config: bool,
-    pub(crate) directory: Option<&'a str>,
+    pub(crate) directory: Option<&'a Path>,
 }
 
 impl<T: DeserializeOwned + Send + Sync + 'static> Shared<T> {
@@ -168,11 +168,7 @@ impl<T: DeserializeOwned + Send + Sync + 'static> Shared<T> {
         let mut lines = Vec::new();
         let default_candidates = [format!(".{}.json", scene.graph.name)];
         let candidates = self.candidates.as_deref().unwrap_or(&default_candidates);
-        let from_variable = self
-            .env
-            .as_deref()
-            .and_then(|name| scene.host.env.get(name))
-            .map(String::as_str);
+        let from_variable = self.env.as_deref().and_then(|name| scene.host.env_os(name));
         let lookup = Lookup {
             candidates,
             readers: &self.readers,

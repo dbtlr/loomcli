@@ -6,6 +6,8 @@
 //! that marks an option configuration-bound, the claiming plugin's own options, and the resolver.
 
 use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStrExt;
 use std::sync::Arc;
 
 use crate::__private::{RawValue, RunState};
@@ -13,7 +15,7 @@ use crate::commands::declaration::OptionInput;
 use crate::diagnostics::{DiagnosticParts, rules};
 use crate::failures::wording::{as_sentence, quoted, reason_of};
 use crate::failures::{Error, InternalError};
-use crate::host::{Env, Host};
+use crate::host::Host;
 use crate::inspection::{CommandGraph, OptionGroup, OptionNode};
 use crate::invocation::InvokedBy;
 use crate::invocation::parse::{Fill, OptionValues};
@@ -88,21 +90,22 @@ enum Reading {
 
 /// Reads one option's bound variables in list order. The first variable holding a non-empty value
 /// supplies the option, and an empty one is unset, unless a string option's binding lets an empty
-/// value supply it. A string option receives the raw string, never its implied value, and a
-/// multiple option the list its delimiter splits the value into, every item kept. A Boolean option
-/// reads the whole value through the grammar, and a counted option reads it as ASCII digits. A
-/// value outside the grammar stops at its variable and never falls through.
-fn read_variable(decl: &OptionDecl, env: &Env) -> Option<(Reading, String)> {
+/// value supply it. A string option receives the raw value in its original bytes, never its implied
+/// value, and a multiple option the list its delimiter splits the value into, every item kept, so
+/// validation judges each word as it judges one from argv. A Boolean option reads the whole value
+/// through the grammar, and a counted option reads it as ASCII digits. A value outside the grammar
+/// stops at its variable and never falls through.
+fn read_variable(decl: &OptionDecl, host: &Host) -> Option<(Reading, String)> {
     let allow_empty = matches!(decl, OptionDecl::String(option) if option.env_allow_empty);
     let variable = decl.facts().env.iter().find(|name| {
-        env.get(name.as_str())
+        host.env_os(name)
             .is_some_and(|value| allow_empty || !value.is_empty())
     })?;
-    let raw = env.get(variable.as_str())?;
+    let raw = host.env_os(variable)?;
     let reading = match decl {
         OptionDecl::String(option) if let Some(arity) = option.arity => {
             let words = match option.env_delimiter.as_deref() {
-                Some(delimiter) => raw.split(delimiter).map(str::to_owned).collect::<Vec<_>>(),
+                Some(delimiter) => split_words(raw, delimiter),
                 None => vec![raw.to_owned()],
             };
             if words.len() == arity {
@@ -118,29 +121,50 @@ fn read_variable(decl: &OptionDecl, env: &Env) -> Option<(Reading, String)> {
             Reading::Fill(split(raw, option.multiple, option.env_delimiter.as_deref()))
         }
         OptionDecl::Count(_) => {
-            if !raw.is_empty() && raw.bytes().all(|byte| byte.is_ascii_digit()) {
+            let digits = raw
+                .to_str()
+                .filter(|text| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()));
+            digits.map_or(Reading::Rejected, |digits| {
                 // A count beyond the largest the run holds reads as that largest count.
-                Reading::Fill(Fill::Count(raw.parse().unwrap_or(u32::MAX)))
-            } else {
-                Reading::Rejected
-            }
+                Reading::Fill(Fill::Count(digits.parse().unwrap_or(u32::MAX)))
+            })
         }
-        OptionDecl::Boolean(_) => {
-            truth(raw).map_or(Reading::Rejected, |value| Reading::Fill(Fill::Flag(value)))
-        }
+        OptionDecl::Boolean(_) => raw
+            .to_str()
+            .and_then(truth)
+            .map_or(Reading::Rejected, |value| Reading::Fill(Fill::Flag(value))),
     };
     Some((reading, variable.clone()))
 }
 
 /// A string variable's fill: the list its delimiter splits it into on a multiple option, else
-/// the raw string.
-fn split(raw: &str, multiple: bool, delimiter: Option<&str>) -> Fill {
+/// the raw value.
+fn split(raw: &OsStr, multiple: bool, delimiter: Option<&str>) -> Fill {
     match delimiter {
-        Some(delimiter) if multiple => {
-            Fill::List(raw.split(delimiter).map(str::to_owned).collect())
-        }
+        Some(delimiter) if multiple => Fill::List(split_words(raw, delimiter)),
         _ => Fill::Text(raw.to_owned()),
     }
+}
+
+/// The words `delimiter` separates in `raw`, in order, each in its original bytes. A match never
+/// starts inside a character, because the delimiter opens with a whole character of its own. The
+/// declaration rejects an empty delimiter.
+fn split_words(raw: &OsStr, delimiter: &str) -> Vec<OsString> {
+    let (bytes, delimiter) = (raw.as_bytes(), delimiter.as_bytes());
+    let mut words = Vec::new();
+    let mut start = 0;
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at..].starts_with(delimiter) {
+            words.push(OsStr::from_bytes(&bytes[start..at]).to_owned());
+            at += delimiter.len();
+            start = at;
+        } else {
+            at += 1;
+        }
+    }
+    words.push(OsStr::from_bytes(&bytes[start..]).to_owned());
+    words
 }
 
 /// The environment tier: each option in scope that argv left unfilled reads its bound variable.
@@ -148,7 +172,7 @@ fn split(raw: &str, multiple: bool, delimiter: Option<&str>) -> Fill {
 /// grammar is recorded as rejected, which fills nothing.
 fn fill_from_environment(
     scopes: &mut [&mut StageScope<'_>],
-    env: &Env,
+    host: &Host,
     provenance: &mut Provenance,
 ) {
     for scope in scopes.iter_mut() {
@@ -156,7 +180,7 @@ fn fill_from_environment(
             if scope.values.is_supplied(&option.name) {
                 continue;
             }
-            match read_variable(&option.decl, env) {
+            match read_variable(&option.decl, host) {
                 Some((Reading::Fill(fill), variable)) => {
                     scope.values.fill(&option.name, fill);
                     provenance.labels.push((option.name.clone(), variable));
@@ -212,16 +236,17 @@ impl RawKind {
 
     /// The answered value as the raw type its option takes, or `None` when it holds another.
     fn fill(self, value: &SourceValue) -> Option<Fill> {
+        let native = |words: &Vec<String>| words.iter().map(OsString::from).collect();
         match (self, value) {
             (RawKind::Tuple(arity), SourceValue::List(words)) if words.len() == arity => {
-                Some(Fill::Tuples(vec![words.clone()]))
+                Some(Fill::Tuples(vec![native(words)]))
             }
             (RawKind::Tuples(arity), SourceValue::Tuples(tuples))
                 if tuples.iter().all(|words| words.len() == arity) =>
             {
-                Some(Fill::Tuples(tuples.clone()))
+                Some(Fill::Tuples(tuples.iter().map(native).collect()))
             }
-            (RawKind::List, SourceValue::List(list)) => Some(Fill::List(list.clone())),
+            (RawKind::List, SourceValue::List(list)) => Some(Fill::List(native(list))),
             (RawKind::Boolean, SourceValue::Bool(flag)) => Some(Fill::Flag(*flag)),
             (RawKind::Count, SourceValue::Number(number))
                 if number.is_finite() && number.fract() == 0.0 && *number >= 0.0 =>
@@ -231,7 +256,7 @@ impl RawKind {
                 let count = number.min(f64::from(u32::MAX)) as u32;
                 Some(Fill::Count(count))
             }
-            (RawKind::String, SourceValue::String(text)) => Some(Fill::Text(text.clone())),
+            (RawKind::String, SourceValue::String(text)) => Some(Fill::Text(text.into())),
             _ => None,
         }
     }
@@ -370,7 +395,7 @@ async fn fill_tiers<'a>(
         if let Some(locals) = locals.as_deref_mut() {
             scopes.push(locals);
         }
-        fill_from_environment(&mut scopes, &facts.host.env, &mut provenance);
+        fill_from_environment(&mut scopes, facts.host, &mut provenance);
     }
     let Some(source) = facts.source else {
         return SourceOutcome {

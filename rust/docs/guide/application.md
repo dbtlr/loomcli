@@ -420,7 +420,7 @@ use loomcli_core::{Application, Arg, Command, Context, Opt};
 use loomcli_validators::path;
 
 let app = Application::new("notes")
-    .global_option("config", Opt::string().validate(path()))
+    .global_option("config", Opt::string().env(["NOTES_CONFIG"]).validate(path()))
     .command(
         Command::new("serve")
             .argument("folder", Arg::string().validate(path()))
@@ -441,16 +441,23 @@ let app = Application::new("notes")
 loomcli_testing::assert_assembles(&app);
 ```
 
-`notes --config file serve` and `notes serve --config=file` select the same file.
+`notes --config file serve`, `notes serve --config=file`, and
+`NOTES_CONFIG=file notes serve` select the same file.
 Use `--config=-settings.toml` for an option-like filename. The validator resolves
 relative paths against the run's working directory and normalizes dot components
 without following symbolic links. To read a file as content, `Arg::content()` and
 `Opt::content()` open the native path and let the action choose bytes or text.
 
-A plain string input requires valid UTF-8. Invalid text gives a usage error (exit 2)
-before the action runs. A literal `�` is valid. For a custom validator that accepts
+A plain string input requires valid UTF-8, from argv or from its bound variable. Invalid text
+gives a usage error (exit 2) before the action runs. A literal `�` is valid. For a custom validator that accepts
 native words, implement `Validator::validate_os`. The default checks UTF-8 before
-calling `validate`. Use `MockFields::argv` with `OsString` values to test native paths.
+calling `validate`.
+
+`context.host.env` holds text, so a value outside UTF-8 has replacement characters there and can
+name another file. When an action reads a path from a variable itself, use
+`context.host.env_os("NOTES_HOME")`, which returns the exact value as `std::env::var_os` does.
+
+Use `MockFields::argv` and `MockFields::env_os` with `OsString` values to test native paths.
 
 ## Output, results, and views
 

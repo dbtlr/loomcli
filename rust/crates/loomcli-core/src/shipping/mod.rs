@@ -11,12 +11,14 @@ mod installation;
 
 pub use installation::package_manager_installation;
 
+use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::host::{Env, Host, normalized};
+use crate::host::{Env, Host, NativeEnv, exact_value, normalized};
+use crate::output::LogDestination;
 
 /// How the running copy was built. `Source` and `Development` are development builds, which render
 /// a defect as its Developer Diagnostic; `Distributed` renders the generic defect message.
@@ -377,6 +379,7 @@ pub enum ApplicationDirectory {
 #[must_use]
 pub struct DirectoryFacts {
     pub(crate) env: Env,
+    pub(crate) native_env: NativeEnv,
     pub(crate) home: PathBuf,
     pub(crate) platform: String,
 }
@@ -386,15 +389,29 @@ impl DirectoryFacts {
     pub fn new(env: Env, home: impl Into<PathBuf>, platform: impl Into<String>) -> Self {
         Self {
             env,
+            native_env: NativeEnv::new(),
             home: home.into(),
             platform: platform.into(),
         }
+    }
+
+    /// Adds the exact values of the variables in `env` whose values are outside UTF-8, as a
+    /// [`ProcessHandle`](crate::ProcessHandle) reports them. `new` holds none.
+    pub fn with_native_env(self, native_env: NativeEnv) -> Self {
+        Self { native_env, ..self }
     }
 
     /// The environment a directory lookup uses.
     #[must_use]
     pub fn env(&self) -> &Env {
         &self.env
+    }
+
+    /// The exact value of one variable, as [`Host::env_os`] answers it for a run. Read a path
+    /// through it, because the replacement characters in `env` can name another file.
+    #[must_use]
+    pub fn env_os(&self, name: &str) -> Option<&OsStr> {
+        exact_value(&self.native_env, &self.env, name)
     }
 
     /// The captured home directory, which can be unset or relative.
@@ -405,9 +422,23 @@ impl DirectoryFacts {
 }
 
 impl From<&Host> for DirectoryFacts {
-    /// A run's facts: its `env`, `home`, and `platform`, as the reference passes the host itself.
+    /// A run's facts: its environment, `home`, and `platform`, as the reference passes the host
+    /// itself.
     fn from(host: &Host) -> Self {
         Self::new(host.env.clone(), host.home.clone(), host.platform.clone())
+            .with_native_env(host.native_env.clone())
+    }
+}
+
+impl From<&LogDestination> for DirectoryFacts {
+    /// The outermost run's facts, as a log hook receives them.
+    fn from(destination: &LogDestination) -> Self {
+        Self::new(
+            destination.env.clone(),
+            destination.home.clone(),
+            destination.platform.clone(),
+        )
+        .with_native_env(destination.native_env.clone())
     }
 }
 

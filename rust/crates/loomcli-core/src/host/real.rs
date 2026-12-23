@@ -15,9 +15,9 @@ use tokio_util::sync::CancellationToken;
 use super::messages;
 use super::{
     Child, ChildExit, ChildOutput, ChildProcess, ChildStream, CwdField, Env, InputStream,
-    InputTerminal, KillSignal, Libc, OutputStream, OutputTerminal, ProcessFields, ProcessHandle,
-    ProcessSignal, ProcessTerminal, SignalEvent, SignalListener, SignalSource, SpawnOptions,
-    SpawnRequest, resolved, same_stream,
+    InputTerminal, KillSignal, Libc, NativeEnv, OutputStream, OutputTerminal, ProcessFields,
+    ProcessHandle, ProcessSignal, ProcessTerminal, SignalEvent, SignalListener, SignalSource,
+    SpawnOptions, SpawnRequest, resolved, same_stream,
 };
 use crate::failures::ExitCode;
 use crate::shipping::{DirectoryFacts, ReleaseFacts, absolute_variable, read_small_file};
@@ -93,6 +93,13 @@ impl ProcessHandle for RealProcess {
         match &self.fields.env {
             Some(env) => env.clone(),
             None => process_env(),
+        }
+    }
+
+    fn native_env(&self) -> NativeEnv {
+        match &self.fields.env {
+            Some(_) => NativeEnv::new(),
+            None => process_native_env(),
         }
     }
 
@@ -293,6 +300,15 @@ fn process_env() -> Env {
         env.entry(name.clone()).or_insert_with(|| value.clone());
     }
     env
+}
+
+/// The process's variables whose values are outside UTF-8, which `process_env` cannot hold as they
+/// are. An addition never replaces one, because `publish` keeps every variable the process holds.
+fn process_native_env() -> NativeEnv {
+    std::env::vars_os()
+        .filter(|(_, value)| value.to_str().is_none())
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value)))
+        .collect()
 }
 
 /// The process's platform in the reference's spelling.

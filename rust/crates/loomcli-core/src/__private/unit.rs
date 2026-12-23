@@ -180,6 +180,7 @@ pub fn set_log_defect(
 pub fn log_destination(home: std::path::PathBuf, platform: String) -> crate::LogDestination {
     crate::LogDestination {
         env: crate::Env::new(),
+        native_env: crate::NativeEnv::new(),
         home,
         platform,
         stderr: None,

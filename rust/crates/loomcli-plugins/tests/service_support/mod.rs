@@ -345,6 +345,8 @@ pub struct Scenario {
     pub override_install: bool,
     pub answers: Answers,
     pub env: Vec<(String, Option<String>)>,
+    /// Variables whose values are outside UTF-8.
+    pub native_env: Vec<(String, std::ffi::OsString)>,
     pub home: Option<String>,
     pub missing: Vec<String>,
     pub narrow_terminal: bool,
@@ -380,6 +382,7 @@ impl Default for Scenario {
             override_install: false,
             answers: Vec::new(),
             env: Vec::new(),
+            native_env: Vec::new(),
             home: None,
             missing: Vec::new(),
             narrow_terminal: false,
@@ -503,6 +506,11 @@ impl Scenario {
 
     pub fn with_env(mut self, name: &str, value: &str) -> Self {
         self.env.push((name.to_owned(), Some(value.to_owned())));
+        self
+    }
+
+    pub fn with_native_env(mut self, name: &str, value: &std::ffi::OsStr) -> Self {
+        self.native_env.push((name.to_owned(), value.to_owned()));
         self
     }
 
@@ -852,6 +860,9 @@ fn fields_of(
         .home(home);
     for (name, value) in &env {
         fields = fields.env(name, value);
+    }
+    for (name, value) in &scenario.native_env {
+        fields = fields.env_os(name, value);
     }
     if scenario.narrow_terminal {
         fields = fields

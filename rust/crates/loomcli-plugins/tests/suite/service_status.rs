@@ -510,6 +510,39 @@ async fn status_resolves_the_first_file_override_and_other_files_from_its_own_ho
     }
 }
 
+// Linux stores a name outside UTF-8 beside the literal U+FFFD spelling.
+#[cfg(all(feature = "logging", target_os = "linux"))]
+#[tokio::test(start_paused = true)]
+async fn status_looks_for_the_native_file_the_log_variable_names() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let box_ = sandbox();
+    let target = box_
+        .root
+        .join(std::ffi::OsStr::from_bytes(b"operator\xff.jsonl"));
+    let shown = format!(r"{}/operator\xFF.jsonl", box_.root.display());
+    fs::write(box_.root.join("operator\u{fffd}.jsonl"), "").unwrap();
+    let scenario = status_scenario("linux")
+        .log_files(["declared.jsonl"])
+        .with_native_env("NOTES_LOG_FILE", target.as_os_str());
+    for exists in [false, true] {
+        if exists {
+            fs::write(&target, "").unwrap();
+        }
+        let report = read_status(&box_, &scenario).await;
+        assert_eq!(
+            report["logs"]["files"],
+            json!([{"path": shown, "exists": exists}])
+        );
+    }
+    let text = run(&box_, &["service", "status"], &scenario).await;
+    assert!(
+        text.stdout.contains(&format!("  log   {shown}\n")),
+        "{}",
+        text.stdout
+    );
+}
+
 #[cfg(feature = "logging")]
 #[tokio::test(start_paused = true)]
 async fn status_escapes_controls_in_text_log_paths_and_keeps_them_in_json() {

@@ -7,12 +7,13 @@
 //! The lookup is synchronous: it reads the file system and returns the lines the run writes, in
 //! order, so the caller writes them once whichever reader asked first.
 
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use loomcli_core::{
     Host, InputError, InputIdentity, InputKind, InputProblem, InvokedBy, Issue, LogFields,
-    OptionGroupKind, Phrase,
+    OptionGroupKind, Phrase, inputs::display_word,
 };
 
 use super::document::Value;
@@ -32,7 +33,8 @@ pub(crate) enum Line {
     Trace((Phrase, LogFields)),
 }
 
-/// One file the lookup reads: where it is and the name its labels and messages use.
+/// One file the lookup reads: where it is, in its native bytes, and the name its labels and messages
+/// use.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ConfigFile {
     pub(crate) path: PathBuf,
@@ -70,16 +72,16 @@ pub(crate) struct Lookup<'a> {
     pub(crate) readers: &'a [ConfigurationReader],
     pub(crate) strict: bool,
     /// The directory option's value, which replaces `host.cwd` as the walk's start.
-    pub(crate) directory: Option<&'a str>,
-    /// The value of the author-named variable, empty or unset when it names nothing.
-    pub(crate) from_variable: Option<&'a str>,
+    pub(crate) directory: Option<&'a Path>,
+    /// The exact value of the author-named variable, empty or unset when it names nothing.
+    pub(crate) from_variable: Option<&'a OsStr>,
     pub(crate) host: &'a Host,
     /// The application's name, which the user folder and the notice use.
     pub(crate) app: &'a str,
     pub(crate) notice: bool,
     pub(crate) reach: &'a Reach,
     /// The file `--config` named.
-    pub(crate) named: Option<&'a str>,
+    pub(crate) named: Option<&'a Path>,
     /// Whether `--no-config` asked the run to read no file.
     pub(crate) ignored: bool,
 }
@@ -103,9 +105,10 @@ pub(crate) fn resolve(base: &Path, path: &Path) -> PathBuf {
     resolved
 }
 
-/// A path as a message shows it.
+/// A path as a message shows it, each byte outside UTF-8 as `\xFF`, so names that differ only
+/// in those bytes read apart. The message that repeats it escapes it for the text it enters.
 fn shown(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
+    display_word(path.as_os_str())
 }
 
 /// Whether a failure means nothing is at the path, a missing directory or a file in its place
@@ -323,7 +326,7 @@ impl Lookup<'_> {
 
     /// The directory the walk starts in: the directory option's value, or else `host.cwd`.
     fn start(&self) -> PathBuf {
-        resolve(&self.cwd(), Path::new(self.directory.unwrap_or(".")))
+        resolve(&self.cwd(), self.directory.unwrap_or(Path::new(".")))
     }
 
     /// The candidates in one directory, in candidate order. A file the walk finds in the working
@@ -496,7 +499,7 @@ impl Lookup<'_> {
             };
         }
         if let Some(named) = self.named {
-            let file = ConfigFile::new(resolve(&self.cwd(), Path::new(named)), named);
+            let file = ConfigFile::new(resolve(&self.cwd(), named), &shown(named));
             return match read(&file, self.readers) {
                 Reading::Usable(object) => {
                     lines.push(Line::Debug((
@@ -512,13 +515,15 @@ impl Lookup<'_> {
         }
         let outcome = match self.from_variable.filter(|value| !value.is_empty()) {
             Some(value) => {
-                let file = ConfigFile::new(resolve(&self.cwd(), Path::new(value)), value);
+                let value = Path::new(value);
+                let name = shown(value);
+                let file = ConfigFile::new(resolve(&self.cwd(), value), &name);
                 // The variable's file always ends the lookup, so only a search is noticed.
                 let outcome = self.discovered(file, lines);
                 if outcome.is_none() {
                     lines.push(Line::Trace((
                         messages::LOOKED_FOR,
-                        LogFields::new().field("file", value),
+                        LogFields::new().field("file", name),
                     )));
                 }
                 outcome

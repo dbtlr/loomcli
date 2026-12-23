@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use loomcli_core::inputs::display_word;
 use loomcli_core::{
     CommandGraph, DirectoryFacts, Error, Host, MessageText, ViewContext, nowrap, read_extension,
     width,
@@ -249,7 +250,7 @@ pub(super) fn logs_of(
             },
         }));
     }
-    let directories = DirectoryFacts::new(host.env.clone(), &host.home, &host.platform);
+    let directories = DirectoryFacts::from(host);
     let resolved = resolve_logging_files(&facts, &graph.name, &directories);
     let mut files = Vec::with_capacity(resolved.files.len());
     for file in resolved.files {
@@ -258,7 +259,7 @@ pub(super) fn logs_of(
         let path = file.path?;
         files.push(ServiceFile {
             exists: path.exists(),
-            path: path.to_string_lossy().into_owned(),
+            path: display_word(path.as_os_str()),
         });
     }
     Ok(Some(ServiceLogs::Files { files }))

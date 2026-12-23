@@ -90,12 +90,14 @@ const IDENTITY: &str = "@loomcli/plugins/config";
 
 #[cfg(feature = "config")]
 mod plugin {
+    use std::ffi::OsStr;
     use std::marker::PhantomData;
+    use std::path::PathBuf;
     use std::sync::Arc;
 
     use loomcli_core::{
         ConfigurationSource, Declarations, Error, GlobalInputs, InputSchema, InputValues, Inputs,
-        Opt, Plugin, Provider, ProviderContext, SourceContext,
+        Issue, Opt, Plugin, Provider, ProviderContext, SourceContext, ValidationContext, Validator,
     };
     use serde::de::DeserializeOwned;
 
@@ -113,12 +115,29 @@ mod plugin {
     /// The directory option's description when the settings give none.
     const DIRECTORY_DESCRIPTION: &str = "Look for the configuration file from this directory.";
 
+    /// Keeps a path as the operator wrote it, in its native bytes. The lookup resolves it, and its
+    /// messages show it as written, so it judges nothing and publishes no schema.
+    struct WrittenPath;
+
+    impl Validator for WrittenPath {
+        type Output = PathBuf;
+
+        fn validate(&self, input: &str, _: &ValidationContext) -> Result<PathBuf, Vec<Issue>> {
+            Ok(input.into())
+        }
+
+        fn validate_os(&self, input: &OsStr, _: &ValidationContext) -> Result<PathBuf, Vec<Issue>> {
+            Ok(input.into())
+        }
+    }
+
     /// The configuration plugin's options: `--config` and `--no-config`, each marked `control`,
     /// and the directory option when the settings declare one, which the plugin reads by name.
     #[non_exhaustive]
     pub struct ConfigOptions {
-        /// Read configuration from this file alone.
-        pub config: Option<String>,
+        /// Read configuration from this file alone: the path as the operator wrote it, in its
+        /// native bytes. A relative one resolves against `host.cwd`.
+        pub config: Option<PathBuf>,
         /// Read no configuration file.
         pub no_config: bool,
         /// Every value of the plugin's own options, the directory option's included.
@@ -126,8 +145,8 @@ mod plugin {
     }
 
     impl ConfigOptions {
-        /// The value of the plugin's option `name`, such as the directory option.
-        fn text(&self, name: &str) -> Result<Option<String>, Error> {
+        /// The path the plugin's option `name`, such as the directory option, was given.
+        fn path(&self, name: &str) -> Result<Option<PathBuf>, Error> {
             self.values.option(name)
         }
     }
@@ -137,7 +156,10 @@ mod plugin {
             declarations
                 .option(
                     "config",
-                    Opt::string().description(CONFIG_DESCRIPTION).control(),
+                    Opt::string()
+                        .description(CONFIG_DESCRIPTION)
+                        .control()
+                        .validate(WrittenPath),
                 )
                 .option(
                     "no-config",
@@ -181,7 +203,8 @@ mod plugin {
         User,
     }
 
-    /// A global option whose value is where the lookup's walk starts.
+    /// A global option whose value is where the lookup's walk starts. An action reads it as a
+    /// `PathBuf`, the path as the operator wrote it.
     #[derive(Clone, Debug)]
     #[must_use]
     pub struct DirectoryOption {
@@ -347,7 +370,7 @@ mod plugin {
             }
         }
 
-        /// Declares a global string option whose value replaces `host.cwd` as the walk's start.
+        /// Declares a global path option whose value replaces `host.cwd` as the walk's start.
         pub fn directory(self, option: DirectoryOption) -> Self {
             Self {
                 directory: Some(option),
@@ -433,12 +456,14 @@ mod plugin {
             plugin = plugin.short("config", letter);
         }
         if let Some(option) = &settings.directory {
-            let declared = Opt::string().description(
-                option
-                    .description
-                    .as_deref()
-                    .unwrap_or(DIRECTORY_DESCRIPTION),
-            );
+            let declared = Opt::string()
+                .description(
+                    option
+                        .description
+                        .as_deref()
+                        .unwrap_or(DIRECTORY_DESCRIPTION),
+                )
+                .validate(WrittenPath);
             let declared = match option.short {
                 Some(letter) => declared.short(letter),
                 None => declared,
@@ -454,7 +479,7 @@ mod plugin {
                 let directory = directory.clone();
                 async move {
                     let directory = match &directory {
-                        Some(name) => context.options.text(name)?,
+                        Some(name) => context.options.path(name)?,
                         None => None,
                     };
                     let scene = Scene {
@@ -484,9 +509,9 @@ mod plugin {
             let shared = Arc::clone(&shared);
             let directory = directory_name.clone();
             async move {
-                let config: Option<String> = context.options.option("config")?;
+                let config: Option<PathBuf> = context.options.option("config")?;
                 let no_config: bool = context.options.option("no-config")?;
-                let directory: Option<String> = match &directory {
+                let directory: Option<PathBuf> = match &directory {
                     Some(name) => context.options.option(name)?,
                     None => None,
                 };

@@ -224,6 +224,9 @@ fn capture_copies_each_fact_from_the_handle() {
     assert_eq!(host.program, ["/bin/notes"]);
     assert_eq!(host.cwd, PathBuf::from("/work"));
     assert_eq!(host.env.get("PATH").map(String::as_str), Some("/bin"));
+    // This handle states no native environment, so the exact value is the text of `env`.
+    assert_eq!(host.env_os("PATH"), Some(std::ffi::OsStr::new("/bin")));
+    assert_eq!(host.env_os("HOME"), None);
     assert_eq!(
         (host.home.as_path(), host.tmpdir.as_path()),
         (Path::new("/home/notes"), Path::new("/tmp"))

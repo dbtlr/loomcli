@@ -18,7 +18,7 @@ use crate::application::declaration::ApplicationDeclaration;
 use crate::diagnostics::defect::defect_detail;
 use crate::failures::wording::{failure_reason, is_author_fault};
 use crate::failures::{Error, Failure, FailureFacts, FailureForm};
-use crate::host::{Env, Host, OutputStream};
+use crate::host::{Env, Host, NativeEnv, OutputStream};
 use crate::invocation::Outcome;
 use crate::support::BoxFuture;
 use crate::{MessageText, Phrase, localization::Localizer};
@@ -231,8 +231,11 @@ pub struct LogEvent {
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct LogDestination {
-    /// The outermost run's environment.
+    /// The outermost run's environment. A value outside UTF-8 holds replacement characters here;
+    /// read a path through [`DirectoryFacts::env_os`](crate::DirectoryFacts::env_os), on the facts
+    /// `DirectoryFacts::from` builds from this destination.
     pub env: Env,
+    pub(crate) native_env: NativeEnv,
     /// The outermost run's home folder.
     pub home: PathBuf,
     /// The outermost run's platform.
@@ -553,6 +556,7 @@ impl RunLog {
                     hook,
                     destination: LogDestination {
                         env: host.env.clone(),
+                        native_env: host.native_env.clone(),
                         home: host.home.clone(),
                         platform: host.platform.clone(),
                         stderr: stderr.clone(),
