@@ -22,12 +22,13 @@
 //!   named Cargo version adds `@<version>`.
 //! - **Update notices.** After the action of a run at a terminal, the middleware reads
 //!   `update.json` in the application's cache directory and prints one `info` line when it names a
-//!   newer release on the running binary's channel. The build's release facts supply the repository
-//!   and version. It names `self-update` for an installer script,
-//!   `brew upgrade <formula>` for Homebrew, or `cargo install <crate>@<version>` for a release
-//!   binary Cargo recorded with a crates.io source, such as one installed through `cargo-binstall`.
-//!   Builds without release facts and Cargo installs from Git or a local path skip the notice and
-//!   cache refresh. A detached copy of the application refreshes a cache older than a day using
+//!   newer version on the running binary's channel. For an installer script it names `self-update`,
+//!   and for Homebrew `brew upgrade <formula>`; both look at GitHub releases, and the build's
+//!   release facts supply the repository and version. For a binary Cargo recorded with a crates.io
+//!   source, a source build included, it names `cargo install <crate>@<version>`, looks in the
+//!   crates.io index, and reads the crate and version from Cargo's record. Any other build without
+//!   release facts, and any other Cargo installation, skips the notice and the cache refresh. A
+//!   detached copy of the application refreshes a cache older than a day using
 //!   `[...host.program, "self-update", "--refresh-notice"]`,
 //!   which the run never waits for. `NO_UPDATE_NOTIFIER`, the author's [`SelfUpdate::notice_env`]
 //!   variable, `CI`, and a stream that is not a terminal each leave the notice and the refresh out.
@@ -36,13 +37,14 @@
 //!   a run that would replace the binary verify a GitHub artifact attestation of the asset first,
 //!   signed by the pinned workflow on the release's tag, and never fall back to the digest alone.
 //!
-//! Every request starts at `https://github.com/` and calls no API, unless the author sets an
-//! attestation. Each request follows each redirect itself, at most 20, only to an `https:` URL,
-//! sends no credential, and has no time limit; the run's signal cancels it. An attestation adds
-//! requests to GitHub's attestations API, to the bundle URLs it answers with, and to Sigstore's
-//! TUF repository, under the same rules. The requests go through a [`Transport`],
-//! [`HttpsTransport`] unless [`SelfUpdate::transport`] names another: `reqwest` over rustls, with
-//! the platform's certificate verifier, so the plugin links no OpenSSL.
+//! Every request starts at `https://github.com/`, or at `https://index.crates.io/` for the notice
+//! of a Cargo installation, and calls no API, unless the author sets an attestation. Each request
+//! follows each redirect itself, at most 20, only to an `https:` URL, sends no credential, and has
+//! no time limit; the run's signal cancels it. An attestation adds requests to GitHub's
+//! attestations API, to the bundle URLs it answers with, and to Sigstore's TUF repository, under
+//! the same rules. The requests go through a [`Transport`], [`HttpsTransport`] unless
+//! [`SelfUpdate::transport`] names another: `reqwest` over rustls, with the platform's certificate
+//! verifier, so the plugin links no OpenSSL.
 //!
 //! ```
 //! use loomcli_core::Application;
@@ -75,6 +77,8 @@
 #[cfg(feature = "self-update-attestation")]
 pub(crate) mod attestation;
 mod cache;
+mod index;
+mod lookup;
 pub(crate) mod messages;
 mod notices;
 mod refresh;

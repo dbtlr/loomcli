@@ -84,12 +84,17 @@ fn cargo_at(root: &Path, running: &Path) -> Option<Installation> {
     if owners.next().is_some() {
         return None;
     }
-    let (name, source) = cargo_package(owner)?;
-    Some(Installation::cargo(running.to_str()?, name, source))
+    let (name, version, source) = cargo_package(owner)?;
+    Some(Installation::cargo(
+        running.to_str()?,
+        name,
+        version,
+        source,
+    ))
 }
 
-fn cargo_package(package: &str) -> Option<(&str, &str)> {
+fn cargo_package(package: &str) -> Option<(&str, &str, &str)> {
     let (name_and_version, source) = package.split_once(" (")?;
-    let (name, _) = name_and_version.split_once(' ')?;
-    Some((name, source.strip_suffix(')')?))
+    let (name, version) = name_and_version.split_once(' ')?;
+    Some((name, version, source.strip_suffix(')')?))
 }

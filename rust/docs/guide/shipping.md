@@ -118,13 +118,27 @@ Feature `self-update`. `self_update()` adds the `self-update` Command and update
 - `app self-update` replaces the running binary with the newest release on its channel, or `app self-update <version>` with a named one, and `--check` reports what an update would do and downloads nothing. It acts only on a binary the installer script placed, still at the recorded path and with the recorded digest. It verifies the asset against the release's `SHA256SUMS`, renames it over the binary, rewrites `install.json`, and then calls the author's `after_replace` hook. In a repository that releases several packages, set `tagPrefix` in `loom.config.json`: a release build bakes it, and the Command reads only releases tagged `<tagPrefix>v<version>`, under [The release's tag](../../../docs/plugins/self-update.md#self-update-plugin).
 - After a run at a terminal, a notice names a newer release when the cache in the application's cache directory knows of one. A cache older than a day is refreshed by a detached copy of the application that the run never waits for. `NO_UPDATE_NOTIFIER`, the variable `notice_env` names, `CI`, and a stream that is not a terminal each turn the notice off, and `.notices(false)` turns it off for good.
 
-Notices need the repository and version from the build's release facts. The installer script gives `app self-update`. A Homebrew Cellar gives `brew upgrade <formula>`. A release binary that Cargo recorded with a crates.io source, such as one installed through `cargo-binstall`, gives `cargo install <crate>@<version>` for the version the notice announces. A plain `cargo install` compiles from source without release facts, so it gets no notice. The lookup uses GitHub releases and can announce a release before its package is available.
+How the application was installed decides where the notice looks and which command it names:
+
+| Installation | Running version | Where it looks | Command |
+| --- | --- | --- | --- |
+| The installer script | The release facts | GitHub releases | `app self-update` |
+| A Homebrew Cellar | The release facts | GitHub releases | `brew upgrade <formula>` |
+| Cargo, from crates.io | Cargo's installation record | The crates.io index | `cargo install <crate>@<version>` |
+
+A notice from GitHub needs a release build, and it can announce a release before Homebrew has it. A notice from crates.io needs no release facts, so an application installed with a plain `cargo install` gets one, and the author passes nothing to Loom. `cargo-binstall` writes the same record, so an application it installed from crates.io follows the same row.
+
+```text
+notes 1.5.1 is available on the stable channel. Run cargo install notes-cli@1.5.1 to update from 1.5.0.
+```
+
+For a Cargo installation, the refresh reads the crate's file in the crates.io index, `https://index.crates.io/<path>`, where `<path>` is the [index path](https://doc.rust-lang.org/cargo/reference/registry-index.html#index-files) of the crate's name. It takes the highest version by SemVer precedence that is not yanked and is on the running version's channel or `stable`. A crate the index does not have, or one with no such version, gives no notice. `update.json` holds the crate's name in a `crate` member in place of `repository`, so a cache written for one kind of installation is stale for the other. A `tagPrefix` the build baked plays no part in it. The notice does not compare the new version's `rust-version` with the operator's compiler. When the compiler is too old, `cargo install` says which version the crate needs.
 
 On every platform, core matches the running binary's real path against the Cargo installation root or Cargo home, including for source builds. It reads `CARGO_INSTALL_ROOT` and `CARGO_HOME` from the run's environment. With no absolute `CARGO_HOME`, it looks in `.cargo` under the run's absolute home folder. The matching `.crates2.json` must list the binary in `bins`. A matching `install.json` supplies the host's installation facts. The notice and the command refusal also check whether the recorded path resolves into a Homebrew or Cargo installation.
 
 `self-update` and `--check` refuse to replace a Homebrew or Cargo installation. Homebrew uses the same command as the notice. For any binary Cargo recorded with a crates.io source, including a source build from `cargo install`, a named version gives `cargo install <crate>@<version>`, and the stable channel without a named version gives `cargo install <crate>`. Other channels without a version, Git or path installs, and package names that cannot form a command give `Update it with Cargo.` An installation without an upgrade command skips the notice and its cache refresh.
 
-Requests go to `https://github.com/` alone, with no credential and no API call, through `reqwest` over rustls, unless the author sets an [attestation](#attestation). An application that installs completion, man pages, or skills passes their refresh to `after_replace`, so the new binary rewrites what the old one installed:
+Each request starts at `https://github.com/`, or at `https://index.crates.io/` for a Cargo installation's notice, with no credential and no API call, through `reqwest` over rustls. An [attestation](#attestation) adds the requests its section names. An application that installs completion, man pages, or skills passes their refresh to `after_replace`, so the new binary rewrites what the old one installed:
 
 ```rust
 use loomcli_core::{Application, Context};

@@ -9,7 +9,9 @@ use std::io;
 use url::Url;
 
 use super::request::{Client, Followed, GITHUB, NOT_FOUND, OK, RequestError, Stop, is_github};
-use super::version::{STABLE, Version, channel_of, compare_versions, tag_of, version_of_tag};
+use super::version::{
+    STABLE, Version, channel_of, compare_versions, follows, tag_of, version_of_tag,
+};
 
 /// A release the Command found: its repository after any rename, its version, its tag,
 /// `<tagPrefix>v<version>`, and its `SHA256SUMS` when finding the release already downloaded it.
@@ -70,7 +72,7 @@ fn encoded_query(text: &str) -> String {
 
 /// The URL a string names, or the foreign error the reference's `new URL` throws for one it cannot
 /// parse.
-fn parsed(text: &str) -> Result<Url, Stop> {
+pub(crate) fn parsed(text: &str) -> Result<Url, Stop> {
     Url::parse(text).map_err(|error| {
         Stop::from(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -210,10 +212,7 @@ fn candidates(tags: &[String], tag_prefix: &str, channel: &str) -> Vec<Version> 
     let mut versions: Vec<Version> = tags
         .iter()
         .filter_map(|tag| version_of_tag(tag, tag_prefix))
-        .filter(|version| {
-            let derived = channel_of(version);
-            derived == channel || derived == STABLE
-        })
+        .filter(|version| follows(version, channel))
         .collect();
     versions.sort_by(|left, right| compare_versions(right, left));
     versions

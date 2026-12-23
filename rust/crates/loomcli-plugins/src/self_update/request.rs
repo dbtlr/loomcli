@@ -23,10 +23,11 @@ const REDIRECT_STATUSES: [u16; 5] = [301, 302, 303, 307, 308];
 /// The status of a response that has what was asked for.
 pub(crate) const OK: u16 = 200;
 
-/// The status of a release or tag that does not exist.
+/// The status of a release, a tag, or a crate that does not exist.
 pub(crate) const NOT_FOUND: u16 = 404;
 
-/// The origin every request starts on, and the one a renamed repository's redirect names.
+/// The origin every request for a GitHub release starts on, and the one a renamed repository's
+/// redirect names.
 pub(crate) const GITHUB: &str = "https://github.com";
 
 /// Why a request failed before the Command could read what it asked for, named by the URL it

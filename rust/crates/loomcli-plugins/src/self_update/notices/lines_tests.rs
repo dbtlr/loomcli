@@ -185,15 +185,18 @@ async fn an_assetless_homebrew_release_uses_its_formula_in_the_notice() {
 }
 
 #[tokio::test]
-async fn a_cargo_notice_uses_the_crate_name_and_the_exact_github_release() {
+async fn a_cargo_notice_uses_the_crate_and_version_cargo_recorded() {
     let box_ = Sandbox::new();
-    let line = cache_line(1, "next").replace("1.5.1", "1.6.0-next.2");
+    let line = cache_line(1, "next")
+        .replace("1.5.1", "1.6.0-next.2")
+        .replace(r#""repository":"acme/notes""#, r#""crate":"notes-cli""#);
     cache_file(&box_.file, &line);
     let facts = ReleaseFacts::new(Build::Distributed)
-        .release(Release::new("1.6.0-next.1", "acme/notes"))
+        .release(Release::new("1.4.0", "acme/notes"))
         .installation(Installation::cargo(
             "/fixture/notes",
             "notes-cli",
+            "1.6.0-next.1",
             "registry+https://github.com/rust-lang/crates.io-index",
         ));
     let ran = run(fields(&box_, &["add"]).release(facts), false).await;
@@ -216,11 +219,16 @@ async fn an_installation_without_an_upgrade_command_skips_a_stale_check() {
         (Installation::brew(path, "-rf"), "brew"),
         (Installation::brew(path, "notes\n"), "brew"),
         (
-            Installation::cargo(path, "notes-cli", "git+https://example.com/notes#123abc"),
+            Installation::cargo(
+                path,
+                "notes-cli",
+                "1.5.0",
+                "git+https://example.com/notes#123abc",
+            ),
             "cargo",
         ),
         (
-            Installation::cargo(path, "notes-cli", "path+file:///src/notes"),
+            Installation::cargo(path, "notes-cli", "1.5.0", "path+file:///src/notes"),
             "cargo",
         ),
     ] {

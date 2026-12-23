@@ -15,8 +15,9 @@ use loomcli_core::{
 };
 
 use super::cache::{
-    CACHE_FILE, CacheEntry, CacheFound, CacheReading, Lookup, STALE, read_cache, write_cache,
+    CACHE_FILE, CacheEntry, CacheFound, CacheReading, STALE, read_cache, write_cache,
 };
+use super::lookup::{Lookup, lookup_of};
 use super::messages;
 use super::upgrade::{UpgradeCommand, effective_installation};
 use super::version::{Version, compare_versions, parse_version};
@@ -108,28 +109,16 @@ fn ineligibility<'a>(
     }
 }
 
-/// A run that may show a notice, with its upgrade command, release, and cache directory.
+/// A run that may show a notice, with its lookup, version, upgrade command, and cache directory.
 struct Qualified {
     name: String,
-    repository: String,
-    channel: String,
-    tag_prefix: String,
+    lookup: Lookup,
     running: Version,
     command: UpgradeCommand,
     directory: PathBuf,
 }
 
-impl Qualified {
-    fn lookup(&self) -> Lookup<'_> {
-        Lookup {
-            repository: &self.repository,
-            channel: &self.channel,
-            tag_prefix: &self.tag_prefix,
-        }
-    }
-}
-
-/// The release, upgrade command, and cache directory, or the first reason to skip the check.
+/// The lookup, upgrade command, and cache directory, or the first reason to skip the check.
 fn qualified<'a>(
     host: &Host,
     name: &'a str,
@@ -139,19 +128,21 @@ fn qualified<'a>(
     if let Some(reason) = ineligibility(host, opt_out, routed) {
         return Err(reason);
     }
-    let release = host
-        .release
-        .release
-        .as_ref()
-        .ok_or(UpdateCheckSkip::NotRelease(name))?;
-    let installation = effective_installation(host).ok_or(UpdateCheckSkip::NotInstalled(name))?;
+    let installation = effective_installation(host);
+    let (lookup, version) =
+        lookup_of(host, installation.as_deref()).ok_or(UpdateCheckSkip::NotRelease(name))?;
+    let installation = installation
+        .as_deref()
+        .ok_or(UpdateCheckSkip::NotInstalled(name))?;
     let no_command = || UpdateCheckSkip::NoCommand {
         name,
         method: installation.method.clone(),
     };
-    let command = UpgradeCommand::for_notice(name, &installation, release.asset.is_some())
-        .ok_or_else(no_command)?;
-    let running = parse_version(&release.version).ok_or_else(no_command)?;
+    let release = host.release.release.as_ref();
+    let has_asset = release.is_some_and(|release| release.asset.is_some());
+    let command =
+        UpgradeCommand::for_notice(name, installation, has_asset).ok_or_else(no_command)?;
+    let running = parse_version(version).ok_or_else(no_command)?;
     let directory = match application_directory(
         ApplicationDirectory::Cache,
         name,
@@ -163,9 +154,7 @@ fn qualified<'a>(
     };
     Ok(Qualified {
         name: name.to_owned(),
-        repository: release.repository.clone(),
-        channel: release.channel.clone(),
-        tag_prefix: release.tag_prefix.clone().unwrap_or_default(),
+        lookup,
         running,
         command,
         directory,
@@ -183,7 +172,7 @@ fn notice_line(run: &Qualified, newer: &Version) -> loomcli_core::Phrase {
     messages::notice_line(
         &run.name,
         &newer.text,
-        &run.channel,
+        &run.lookup.channel,
         &run.running.text,
         upgrade_command_line(&run.command, Some(&newer.text)),
     )
@@ -215,7 +204,7 @@ fn start_refresh(host: &Host, run: &Qualified) -> bool {
 async fn notify(run: &Qualified, context: &MiddlewareContext<NoOptions>, now: i64) {
     let log = &context.log;
     let path = run.directory.join(CACHE_FILE);
-    let reading = match read_cache(&path, run.lookup(), now) {
+    let reading = match read_cache(&path, &run.lookup, now) {
         CacheFound::Read(reading) => {
             log.debug(
                 messages::READ_UPDATE_CHECK,
@@ -240,7 +229,7 @@ async fn notify(run: &Qualified, context: &MiddlewareContext<NoOptions>, now: i6
         return;
     }
     let entry = CacheEntry {
-        lookup: run.lookup(),
+        lookup: &run.lookup,
         checked: now,
         latest: reading.latest.flatten(),
     };
