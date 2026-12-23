@@ -7,7 +7,7 @@ import { execFileSync, spawn as startProcess } from 'node:child_process';
 import type { ChildProcess, StdioOptions } from 'node:child_process';
 import { fstatSync, readFileSync, realpathSync } from 'node:fs';
 import type { BigIntStats } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { open as openFile, stat } from 'node:fs/promises';
 import { constants, userInfo } from 'node:os';
 import { isAbsolute, relative, resolve as resolvePath, sep } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
@@ -1018,40 +1018,91 @@ function inBackgroundJob(stdin: Readable): boolean {
   return ids === undefined || ids.group !== ids.foreground;
 }
 
-/** Errors that mean a path cannot be a source, which the alias check reads as no alias. */
-const absent = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP', 'ENAMETOOLONG', 'EINVAL']);
+/** The low bits of a pipe's inode, the part Darwin's descriptor path and `fstat` both report. */
+const pipeInodeBits = 32;
 
-function sameSource(left: BigIntStats, right: BigIntStats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
+/** Whether a stat found a type a path can have by itself: a file, a directory, a pipe, or a device. */
+function isOrdinary(found: BigIntStats): boolean {
+  return (
+    found.isFile() ||
+    found.isDirectory() ||
+    found.isFIFO() ||
+    found.isCharacterDevice() ||
+    found.isBlockDevice()
+  );
 }
 
-/** Darwin's fd-path stat can report a pipe inode differently from descriptor stat. */
-async function aliasesDarwinStdin(source: BigIntStats): Promise<boolean> {
-  if (process.platform !== 'darwin') {
-    return false;
-  }
+/** The metadata of the file a path opens, or `undefined` for a path that does not open. */
+async function openedStats(path: string): Promise<BigIntStats | undefined> {
   try {
-    return sameSource(source, await stat('/dev/fd/0', { bigint: true }));
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      'code' in error &&
-      typeof error.code === 'string' &&
-      (error.code === 'EBADF' || absent.has(error.code))
-    ) {
-      return false;
+    const file = await openFile(path, 'r');
+    try {
+      return await file.stat({ bigint: true });
+    } finally {
+      await file.close();
     }
-    throw error;
+  } catch {
+    return undefined;
   }
 }
 
 /**
- * Whether a source a named call's content input names is the real process's own stdin, reached
- * through a filesystem alias, so the call cannot reopen the process stream.
+ * A path's metadata, read through the open file where a concurrent lookup disturbed the path's own.
+ *
+ * Darwin keeps one vnode for each descriptor number under `/dev/fd`, shared by every process, and
+ * each lookup clears the file type that a `stat` in progress reads back from it. That `stat` then
+ * fails with `EBADF`, or mixes in the type of another process's descriptor, although the path names
+ * an open descriptor. Mixing takes the bitwise or of the two types: a pipe or a device never becomes
+ * a file that way, but a file can become a link, a socket, or a type with no name. Only a path under
+ * `/dev/fd` answers so, and opening one duplicates its descriptor, which neither waits nor reads and
+ * whose metadata no other process can disturb. A path that does not open, such as a closed
+ * descriptor or a real socket, keeps its first answer.
  */
-async function aliasesProcessStdin(source: BigIntStats): Promise<boolean> {
+async function sourceStats(path: string): Promise<BigIntStats> {
   try {
-    return sameSource(source, fstatSync(0, { bigint: true })) || (await aliasesDarwinStdin(source));
+    const found = await stat(path, { bigint: true });
+    return process.platform !== 'darwin' || isOrdinary(found)
+      ? found
+      : ((await openedStats(path)) ?? found);
+  } catch (error) {
+    const disturbed =
+      process.platform === 'darwin' &&
+      error instanceof Error &&
+      'code' in error &&
+      error.code === 'EBADF';
+    const own = disturbed ? await openedStats(path) : undefined;
+    if (own === undefined) {
+      throw error;
+    }
+    return own;
+  }
+}
+
+/**
+ * Whether two sources are the same: one device and inode, or, for two pipes on Darwin, whose
+ * descriptor path reports another device, the same low bits of the inode.
+ */
+function sameSource(source: BigIntStats, own: BigIntStats): boolean {
+  if (source.dev === own.dev && source.ino === own.ino) {
+    return true;
+  }
+  return (
+    process.platform === 'darwin' &&
+    source.isFIFO() &&
+    own.isFIFO() &&
+    BigInt.asUintN(pipeInodeBits, source.ino) === BigInt.asUintN(pipeInodeBits, own.ino)
+  );
+}
+
+/**
+ * Whether a source a named call's content input names is the real process's own stdin, reached
+ * through a filesystem alias, so the call cannot reopen the process stream. The answer comes from
+ * descriptor 0 alone, which no other process's lookup disturbs, and takes no descriptor of its own.
+ * A process with no descriptor 0 has no stdin to alias.
+ */
+function aliasesProcessStdin(source: BigIntStats): boolean {
+  try {
+    return sameSource(source, fstatSync(0, { bigint: true }));
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'EBADF') {
       return false;
@@ -1067,5 +1118,6 @@ export {
   laneOf,
   processHandle,
   processLane,
+  sourceStats,
   userDatabaseHome,
 };

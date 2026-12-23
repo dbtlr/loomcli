@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
 import { closeSync } from 'node:fs';
 import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
+import { Worker } from 'node:worker_threads';
 
-import { processHandle } from '@loomcli/core';
+import { Application, processHandle } from '@loomcli/core';
 
 import { fixtureHome } from '../../../../scripts/fixture-home.mjs';
 import { fileApplication, scalarApplication } from './content.mjs';
@@ -11,7 +13,33 @@ import { fileApplication, scalarApplication } from './content.mjs';
 const [scenario, ...argv] = process.argv.slice(2);
 const [path] = argv;
 
-if (scenario === 'named-pipe') {
+/**
+ * Runs `probes` while another thread looks up descriptor 0's path. Every process on macOS shares
+ * one vnode per descriptor number, and a lookup of it disturbs a `stat` in progress.
+ */
+async function whileLookedUp(probes) {
+  const done = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+  const worker = new Worker(new URL('lookup-worker.mjs', import.meta.url), {
+    workerData: { done, path: '/dev/fd/0' },
+  });
+  const exited = once(worker, 'exit');
+  await once(worker, 'online');
+  try {
+    return await probes();
+  } finally {
+    Atomics.store(done, 0, 1);
+    await exited;
+  }
+}
+
+/** The scenario each case below runs again as a child whose stdin is a pipe. */
+const piped = {
+  'argv-pipe-contended': 'argv-contended',
+  'named-pipe': 'named-file-unread',
+  'named-pipe-contended': 'named-contended',
+};
+
+if (Object.hasOwn(piped, scenario)) {
   process.stdout.write(
     execFileSync(
       'sh',
@@ -21,7 +49,7 @@ if (scenario === 'named-pipe') {
         'content-input',
         process.execPath,
         fileURLToPath(import.meta.url),
-        'named-file-unread',
+        piped[scenario],
         path,
       ],
       { encoding: 'utf8', timeout: 5000 },
@@ -67,6 +95,42 @@ if (['named-file-unread', 'file-closed-stdin'].includes(scenario)) {
         ? { outcome, remaining: await text(process.stdin) }
         : outcome,
     ),
+  );
+}
+
+if (scenario === 'named-contended') {
+  const app = fileApplication();
+  const outcomes = new Set();
+  await whileLookedUp(async () => {
+    for (let index = 0; index < 500; index++) {
+      const { exitCode, messages, output, status } = await app.invoke([], { args: { file: path } });
+      outcomes.add(JSON.stringify({ exitCode, messages, output, status }));
+    }
+  });
+  process.stdout.write(
+    JSON.stringify({
+      outcomes: [...outcomes].map((outcome) => JSON.parse(outcome)),
+      remaining: await text(process.stdin),
+    }),
+  );
+}
+
+if (scenario === 'argv-contended') {
+  const app = new Application('content', { description: 'Count the sources.' })
+    .argument('files', {
+      description: 'The sources.',
+      required: true,
+      type: 'content',
+      variadic: true,
+    })
+    .action(async ({ args, out }) => out.print(String(args.files.length)));
+  await whileLookedUp(() =>
+    app.run({
+      process: processHandle({
+        argv: Array.from({ length: 2000 }, () => path),
+        home: fixtureHome(),
+      }),
+    }),
   );
 }
 
