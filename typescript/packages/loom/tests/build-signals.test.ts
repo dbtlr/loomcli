@@ -447,6 +447,104 @@ process.stdout.write(greeting);
   );
 });
 
+/** A package whose entry prints two names its `bunfig.toml` defines, and `process.env.NODE_ENV`. */
+function definesPackage(bunfig: string) {
+  return fixturePackage({
+    'bunfig.toml': bunfig,
+    'package.json': '{"name":"defines","type":"module","version":"1.0.0"}\n',
+    'src/main.ts': `declare const GREETING: string | undefined;
+declare const globalThis: { FROM_BUNFIG?: string };
+
+const greeting = typeof GREETING === 'undefined' ? 'none' : GREETING;
+process.stdout.write(\`\${greeting} \${globalThis.FROM_BUNFIG ?? 'none'} \${process.env.NODE_ENV}\\n\`);
+`,
+  });
+}
+
+const defines = `[define]
+GREETING = "'hello'"
+"globalThis.FROM_BUNFIG" = '"yes"'
+`;
+
+test.each([
+  ['distributed', 'production'],
+  ['development', 'development'],
+] as const)(
+  "a %s bundle applies the define table of the package's bunfig.toml",
+  async (build, mode) => {
+    const root = definesPackage(defines);
+    const result = await loom(root, ['build', '--target', 'node', '--build', build]);
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+    expect(modesOf(join(root, 'dist/main.js'), 'node')).toBe(`hello yes ${mode}\n`);
+  },
+);
+
+test.each(['distributed', 'development'] as const)(
+  'a %s bundle takes the process.env.NODE_ENV that bunfig.toml defines, as bun build does',
+  async (build) => {
+    const root = definesPackage(`[define]\n"process.env.NODE_ENV" = '"custom"'\n`);
+    const result = await loom(root, ['build', '--target', 'node', '--build', build]);
+    expect(result.status).toBe(0);
+    expect(modesOf(join(root, 'dist/main.js'), 'node')).toBe('none none custom\n');
+  },
+);
+
+test("loom's own defines win over the same names in bunfig.toml", async () => {
+  const root = probePackage(
+    {},
+    { 'bunfig.toml': `[define]\n__LOOM_RELEASE__ = '{}'\n__LOOM_SKILLS__ = '{}'\n` },
+  );
+  const result = await loom(root, ['build', '--target', 'node']);
+  expect(result.status).toBe(0);
+  expect(factsOf(join(root, 'dist/main.js'), 'node')).toEqual({ build: 'distributed' });
+});
+
+test('a define in bunfig.toml that is not a string is ignored, as bun build ignores it', async () => {
+  const root = definesPackage(`[define]\nGREETING = 5\n"globalThis.FROM_BUNFIG" = '"yes"'\n`);
+  const result = await loom(root, ['build', '--target', 'node']);
+  expect(result.stderr).toBe('');
+  expect(result.status).toBe(0);
+  expect(modesOf(join(root, 'dist/main.js'), 'node')).toBe('none yes production\n');
+});
+
+test("a bunfig.toml that is not TOML fails the build with Bun's report", async () => {
+  const root = definesPackage('[define\n');
+  const result = await loom(root, ['build', '--target', 'node']);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('failed to load bunfig');
+});
+
+test(
+  "a compiled binary applies the define table of the package's bunfig.toml",
+  async () => {
+    const root = definesPackage(defines);
+    const result = await loom(root, ['build', '--name', 'defines']);
+    expect(result.status).toBe(0);
+    expect(modesOf(join(root, 'dist/defines'))).toBe('hello yes production\n');
+  },
+  slow,
+);
+
+test(
+  "a --watch bundle applies the define table of the package's bunfig.toml",
+  async () => {
+    const root = definesPackage(defines);
+    const main = join(root, 'dist/main.js');
+    const watcher = start(pathToFileURL(cli), ['build', '--watch', '--target', 'node'], {
+      cwd: root,
+    });
+    try {
+      await until(() => existsSync(main) && modesOf(main, 'node') !== '');
+    } finally {
+      watcher.child.kill('SIGTERM');
+      await watcher.exit;
+    }
+    expect(modesOf(main, 'node')).toBe('hello yes development\n');
+  },
+  slow,
+);
+
 test('a rebuild replaces the files it writes and leaves every other file alone', async () => {
   const root = probePackage();
   put(root, 'dist/notes.txt', 'Not the build’s.\n');

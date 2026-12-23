@@ -18,6 +18,10 @@
  *   and binary read the production code a dependency ships, and a development bundle and binary
  *   read its development code, each with no mode and with the other mode in the shell's `NODE_ENV`
  *   and `BUN_ENV`. A `--watch` bundle reads its development code with `production` in both.
+ * - The `bunfig.toml` define table. A distributed and a development bundle, a binary, and a
+ *   `--watch` bundle read the names it defines, and its `process.env.NODE_ENV` as `bun build` does.
+ *   Loom's own names win over the same names there, a value that is not a string is ignored, and a
+ *   file that is not TOML fails the build with Bun's report.
  * - A release. `--release` in a package at `1.1.0-next.3` whose `repository` is the `git+https://`
  *   form reads version `1.1.0-next.3`, channel `next`, and repository `owner/name`, with an asset
  *   only for a compile target. `--repository` overrides the field. A package with no `repository`

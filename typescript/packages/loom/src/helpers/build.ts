@@ -15,13 +15,15 @@ import {
 } from 'node:fs';
 import { basename, dirname, join, parse, relative, resolve, sep } from 'node:path';
 
-import { object, record, string, unknown } from 'valibot';
+import { parse as parseToml } from 'smol-toml';
+import { object, record, safeParse, string, unknown } from 'valibot';
 
 import { bunBuildFailed, watchExited } from '../commands/build/messages.js';
 import { definePair } from './build-facts.js';
 import type { BuildFacts } from './build-facts.js';
 import type { BuildTarget } from './build-target.js';
 import { superviseBun } from './bun.js';
+import { withoutByteOrderMark } from './byte-order-mark.js';
 import { parseJsonFile } from './manifest.js';
 import { parseOrThrow } from './parse-or-throw.js';
 import type { RunHost } from './run-host.js';
@@ -42,6 +44,37 @@ const signalBase = 128;
 function configArguments(directory: string): string[] {
   const bunfig = join(directory, 'bunfig.toml');
   return existsSync(bunfig) ? [`--config=${bunfig}`] : [];
+}
+
+/** A `bunfig.toml`'s `define` table, whose values Bun reads when they are strings. */
+const bunfigDefines = object({ define: record(string(), unknown()) });
+
+/** The `define` table of the package's `bunfig.toml`, empty when there is none to read. */
+function bunfigDefineTable(directory: string): Record<string, unknown> {
+  try {
+    const source = readFileSync(join(directory, 'bunfig.toml'), 'utf8');
+    const read = safeParse(bunfigDefines, parseToml(withoutByteOrderMark(source)));
+    return read.success ? read.output.define : {};
+  } catch {
+    // The package holds no `bunfig.toml`, or one Bun cannot load, which Bun reports itself.
+    return {};
+  }
+}
+
+/**
+ * The `--define` arguments for loom's own pairs and for those of the package's `bunfig.toml`. A Bun
+ * given any `--define` drops the whole table of the `bunfig.toml`, so its pairs are passed again.
+ * As Bun does, only a string value counts. A name that holds `=` is left out, because Bun would
+ * split the pair there, and a name loom defines is left out, so loom's value stands.
+ */
+function defineArguments(directory: string, own: readonly string[]): string[] {
+  const taken = new Set(own.map((pair) => pair.slice(0, pair.indexOf('='))));
+  const theirs = Object.entries(bunfigDefineTable(directory)).flatMap(([name, value]) =>
+    typeof value === 'string' && !name.includes('=') && !taken.has(name)
+      ? [`${name}=${value}`]
+      : [],
+  );
+  return [...theirs, ...own].flatMap((pair) => ['--define', pair]);
 }
 
 /** The folder a distributed artifact carries its skills in, beside its chunks or its program. */
@@ -97,15 +130,12 @@ function carriesCopy(plan: BuildPlan): boolean {
  * lazily loaded middleware stays in a chunk of its own, and its chunks are named as `Bun.build`
  * names them. Each bundle entry point is named for its module alone, whatever directory it lives
  * in, so the entry writes `main.js` beside `application.js`. A binary compiles the entry alone. The
- * release facts and the skills folder each pass through a define of their own, and a development
- * build names its mode, as `developmentMode` explains.
+ * release facts and the skills folder each pass through a define of their own, beside those of the
+ * package's `bunfig.toml`, and a development build names its mode, as `developmentMode` explains.
  */
 function bunArguments(plan: BuildPlan, out: string, extra: readonly string[] = []): string[] {
   const define = [
-    '--define',
-    definePair(plan.facts),
-    '--define',
-    skillsDefine(plan),
+    ...defineArguments(plan.directory, [definePair(plan.facts), skillsDefine(plan)]),
     ...developmentMode(plan),
   ];
   const config = configArguments(plan.directory);
