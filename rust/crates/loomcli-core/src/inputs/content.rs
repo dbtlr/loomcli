@@ -35,7 +35,7 @@ pub(crate) enum ContentSource {
 }
 
 /// A source an action reads: a file or piped stdin. Reading is deferred to the action, so a run
-/// that never reads it opens nothing.
+/// that never uses it reads nothing.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct Content {
@@ -217,7 +217,8 @@ fn absolute_source(name: &OsStr, host: &Host) -> PathBuf {
 }
 
 /// Whether a probe's error is a verdict on the path, which rejects it, rather than a failure of
-/// the probe itself.
+/// the probe itself. Darwin reports `EBADF` for a `/dev/fd` path whose descriptor is closed, where
+/// Linux reports `ENOENT`.
 #[cfg(unix)]
 fn is_verdict(error: &io::Error) -> bool {
     use rustix::io::Errno;
@@ -230,6 +231,7 @@ fn is_verdict(error: &io::Error) -> bool {
         Errno::LOOP,
         Errno::NAMETOOLONG,
         Errno::INVAL,
+        Errno::BADF,
     ]
     .into_iter()
     .any(|verdict| errno == Some(verdict))
@@ -241,6 +243,49 @@ fn is_verdict(error: &io::Error) -> bool {
         error.kind(),
         io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidInput
     )
+}
+
+/// A path's metadata, read through the open file where a concurrent lookup disturbed the path's own.
+///
+/// Darwin keeps one vnode for each descriptor number under `/dev/fd`, shared by every process, and
+/// each lookup clears the file type that a `stat` in progress reads back from it. That `stat` then
+/// fails with `EBADF`, or mixes in the type of another process's descriptor, although the path
+/// names an open descriptor. Only a path under `/dev/fd` answers so, and opening one duplicates its
+/// descriptor, which neither waits nor reads and whose metadata no other process can disturb. A
+/// path that does not open, such as a closed descriptor or a real socket, keeps its first answer.
+fn source_metadata(path: &Path) -> io::Result<std::fs::Metadata> {
+    let found = std::fs::metadata(path);
+    if cfg!(target_os = "macos")
+        && disturbed(&found)
+        && let Ok(own) = std::fs::File::open(path).and_then(|file| file.metadata())
+    {
+        return Ok(own);
+    }
+    found
+}
+
+/// Whether a `stat` may have met another process's lookup. Mixing takes the bitwise or of the two
+/// types: a pipe or a device never becomes a file that way, but a file can become a link, a socket,
+/// or a type with no name.
+#[cfg(unix)]
+fn disturbed(found: &io::Result<std::fs::Metadata>) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    match found {
+        Ok(metadata) => {
+            let kind = metadata.file_type();
+            !(kind.is_file()
+                || kind.is_dir()
+                || kind.is_fifo()
+                || kind.is_char_device()
+                || kind.is_block_device())
+        }
+        Err(error) => rustix::io::Errno::from_io_error(error) == Some(rustix::io::Errno::BADF),
+    }
+}
+
+#[cfg(not(unix))]
+fn disturbed(_found: &io::Result<std::fs::Metadata>) -> bool {
+    false
 }
 
 /// Whether a source is one a content input reads: a file, or a pipe or a device that is not, in an
@@ -260,31 +305,34 @@ fn accepts_source(metadata: &std::fs::Metadata, _named: bool) -> bool {
     metadata.file_type().is_file()
 }
 
-/// Whether a source is the process's own stdin: the same device and inode as descriptor 0. A
-/// process with no descriptor 0 has no stdin to alias.
+/// Whether a source is the process's own stdin: the same device and inode as descriptor 0, or, for
+/// two pipes on Darwin, the same low 32 bits of the inode. A process with no descriptor 0 has no
+/// stdin to alias.
 #[cfg(unix)]
 fn aliases_process_stdin(metadata: &std::fs::Metadata) -> bool {
-    use std::os::fd::AsFd;
-    use std::os::unix::fs::MetadataExt;
-    let stdin = io::stdin();
-    // Std's metadata, read through a duplicate of descriptor 0, because the raw `st_dev` differs
-    // in type between platforms (`i32` on Darwin) while `MetadataExt::dev` is `u64` on every Unix.
-    let descriptor = stdin
-        .as_fd()
-        .try_clone_to_owned()
-        .and_then(|own| std::fs::File::from(own).metadata())
-        .is_ok_and(|own| own.dev() == metadata.dev() && own.ino() == metadata.ino());
-    // Darwin's file-descriptor path can report a pipe's inode apart from the descriptor's own.
-    let darwin = cfg!(target_os = "macos")
-        && std::fs::metadata("/dev/fd/0")
-            .is_ok_and(|own| own.dev() == metadata.dev() && own.ino() == metadata.ino());
-    descriptor || darwin
+    use rustix::fs::{FileType, fstat};
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    // `fstat` takes no descriptor of its own. A duplicate of descriptor 0 fails at the process's
+    // descriptor limit, and the source would then pass as another one.
+    fstat(io::stdin()).is_ok_and(|own| {
+        // The raw fields differ in type between platforms (`st_dev` is `i32` on Darwin), and
+        // `MetadataExt` widens them the same way.
+        #[allow(clippy::unnecessary_cast)]
+        let (device, inode) = (own.st_dev as u64, own.st_ino as u64);
+        // Darwin's file-descriptor path reports a pipe with another device and the low 32 bits of
+        // the descriptor's own inode.
+        let darwin_pipe = cfg!(target_os = "macos")
+            && FileType::from_raw_mode(own.st_mode).is_fifo()
+            && metadata.file_type().is_fifo()
+            && inode & 0xffff_ffff == metadata.ino() & 0xffff_ffff;
+        darwin_pipe || (device == metadata.dev() && inode == metadata.ino())
+    })
 }
 
-/// Whether the path may be read: a metadata and access probe, which never opens a pipe or consumes
+/// Whether the path may be read: a metadata and access probe, which never waits on a pipe or consumes
 /// a stream. An error that is no verdict on the path is the probe's own failure.
 fn readable_source(path: &Path, named: bool) -> Result<bool, Error> {
-    let metadata = match std::fs::metadata(path) {
+    let metadata = match source_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if is_verdict(&error) => return Ok(false),
         Err(error) => return Err(error.into()),
@@ -319,7 +367,7 @@ fn readable(path: &Path) -> Result<bool, Error> {
     }
 }
 
-/// A successful probe leaves opening the file to the action's first read.
+/// A successful probe reads nothing: the action's first read opens the file afresh.
 fn file_content(name: &OsStr, scope: &ContentScope<'_>) -> Result<Result<Content, Issue>, Error> {
     if name.is_empty() || name.as_encoded_bytes().contains(&0) {
         return Ok(Err(Issue::new(messages::UNREADABLE_FILE)));

@@ -519,3 +519,164 @@ async fn stdin_problems_retain_their_declaration_position_among_other_input_prob
         ])
     );
 }
+
+/// Runs `probes` while another thread looks up the same descriptor path. Every process on Darwin
+/// shares one vnode per descriptor number, and a lookup of it disturbs a `stat` in progress.
+#[cfg(unix)]
+async fn while_looked_up<T>(path: &str, probes: impl Future<Output = T>) -> T {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let done = Arc::new(AtomicBool::new(false));
+    let lookups = std::thread::spawn({
+        let (done, path) = (Arc::clone(&done), path.to_owned());
+        move || {
+            while !done.load(Ordering::Relaxed) {
+                let _ = std::fs::metadata(&path);
+            }
+        }
+    });
+    let result = probes.await;
+    done.store(true, Ordering::Relaxed);
+    lookups.join().unwrap();
+    result
+}
+
+/// One call names the same pipe many times, so its probes meet a lookup in progress.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_content_path_accepts_an_open_descriptor_while_others_look_it_up() {
+    use std::os::fd::AsRawFd;
+    let (reader, _writer) = std::io::pipe().unwrap();
+    let path = format!("/dev/fd/{}", reader.as_raw_fd());
+    let app = Application::new("content")
+        .argument("files", Arg::content().variadic().required())
+        .action(|ctx: Context| async move {
+            let files: Vec<Content> = ctx.argument("files")?;
+            ctx.out.print(&files.len().to_string()).await
+        });
+    let fields = MockFields::new().argv(std::iter::repeat_n(path.as_str(), 10_000));
+    let ran = while_looked_up(&path, run_with(&app, fields)).await;
+    assert_eq!(
+        ran,
+        Ran {
+            status: 0,
+            stdout: "10000\n".to_owned(),
+            stderr: String::new(),
+        }
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_content_path_to_a_closed_descriptor_is_an_input_error() {
+    let ran = run_with(
+        &file_application(),
+        MockFields::new().argv(["/dev/fd/1000000"]),
+    )
+    .await;
+    assert_eq!(
+        ran,
+        Ran {
+            status: 2,
+            stdout: String::new(),
+            stderr: "content: Argument \"file\": Expected a readable file that exists.\n"
+                .to_owned(),
+        }
+    );
+}
+
+/// Names the path the child process below reads as a content input.
+#[cfg(unix)]
+const CHILD_PATH: &str = "LOOM_CONTENT_CHILD_PATH";
+
+/// Set when the child process holds every descriptor its limit allows while it invokes.
+#[cfg(unix)]
+const CHILD_FULL: &str = "LOOM_CONTENT_CHILD_FULL";
+
+/// The child process of the cases below, and nothing in an ordinary run. It invokes by name on the
+/// real process, whose stdin the shell piped, and prints each distinct outcome as its exit code,
+/// stdout, and stderr, then what stdin still holds.
+#[cfg(unix)]
+#[tokio::test]
+async fn named_content_child() {
+    let Ok(path) = std::env::var(CHILD_PATH) else {
+        return;
+    };
+    let _held: Vec<std::fs::File> = if std::env::var_os(CHILD_FULL).is_some() {
+        std::iter::from_fn(|| std::fs::File::open("/dev/null").ok()).collect()
+    } else {
+        Vec::new()
+    };
+    let mut outcomes = Vec::new();
+    while_looked_up("/dev/fd/0", async {
+        for _ in 0..200 {
+            let outcome = file_application()
+                .invoke(
+                    &[],
+                    loomcli_core::InvocationValues::new().arg("file", path.as_str()),
+                    loomcli_core::InvokeOptions::<loomcli_core::Error>::new(),
+                    None,
+                )
+                .await;
+            let outcome = match outcome {
+                loomcli_core::InvocationOutcome::Completed {
+                    output, messages, ..
+                } => json!([0, output, messages]),
+                loomcli_core::InvocationOutcome::Failed {
+                    exit_code,
+                    output,
+                    messages,
+                    ..
+                } => json!([exit_code.get(), output, messages]),
+                _ => panic!("nothing cancels the call"),
+            };
+            if !outcomes.contains(&outcome) {
+                outcomes.push(outcome);
+            }
+        }
+    })
+    .await;
+    let remaining = std::io::read_to_string(std::io::stdin()).unwrap();
+    println!("RESULT:{}", json!([outcomes, remaining]));
+}
+
+/// Requires every call by name on `path` to be rejected with stdin left unread. The case needs a
+/// real descriptor 0, so this test binary starts again under `script`, with a pipe as its stdin.
+#[cfg(unix)]
+fn rejects_process_stdin(path: &std::path::Path, script: &str, env: &[(&str, &str)]) {
+    let child = std::process::Command::new("/bin/sh")
+        .args(["-c", script, "sh"])
+        .arg(std::env::current_exe().unwrap())
+        .args(["--exact", "content::named_content_child", "--nocapture"])
+        .env(CHILD_PATH, path)
+        .envs(env.iter().copied())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    let (_, report) = stdout
+        .split_once("RESULT:")
+        .unwrap_or_else(|| panic!("the child reports: {child:?}"));
+    let report: Value = serde_json::from_str(report.lines().next().unwrap()).unwrap();
+    let rejected = "content: Argument \"file\": Expected a readable file that exists.\n";
+    assert_eq!(report, json!([[[2, "", rejected]], "transport sentinel\n"]));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_named_content_path_cannot_read_process_stdin_through_a_symlink() {
+    let link = directory("by-name-stdin-link").join("input");
+    std::os::unix::fs::symlink("/dev/stdin", &link).unwrap();
+    rejects_process_stdin(&link, r#"printf "transport sentinel\n" | "$@""#, &[]);
+}
+
+/// A server reaches its descriptor limit under load. The case runs on Linux alone, because
+/// `Application::invoke` resolves the working directory on each call, which takes a descriptor on
+/// Darwin and fails before the path is probed. A server's own calls do reach the probe there.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_named_content_path_cannot_read_process_stdin_at_the_descriptor_limit() {
+    rejects_process_stdin(
+        std::path::Path::new("/dev/stdin"),
+        r#"ulimit -n 64; printf "transport sentinel\n" | "$@""#,
+        &[(CHILD_FULL, "1")],
+    );
+}
