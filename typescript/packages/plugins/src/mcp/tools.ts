@@ -155,6 +155,18 @@ function takesSeveral(property: Property): boolean {
 }
 
 /**
+ * An option's core description on one line. An author describes a negative-only option for the
+ * `--no-` spelling an operator types, and a call sends the declared name, so the value that spelling
+ * gives opens the description. Without it, "Skip hooks." beside `hooks` reads as what `true` does.
+ */
+function optionDescription(node: OptionNode): string | undefined {
+  const description = singleLineOf(node.description);
+  return description !== undefined && node.type === 'boolean' && node.polarity === 'negative'
+    ? `Send false for this: ${description}`
+    : description;
+}
+
+/**
  * The input's description for an agent: its extension value's as written, or else its core
  * description on one line, a line break the author wrote read as a space.
  */
@@ -167,7 +179,7 @@ function propertyDescription(property: Property): string | undefined {
   }
   const { node } = property;
   return described(
-    readExtension(node, mcpInput)?.description ?? singleLineOf(node.description),
+    readExtension(node, mcpInput)?.description ?? optionDescription(node),
     node.deprecated,
   );
 }

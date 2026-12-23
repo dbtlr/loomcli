@@ -242,21 +242,33 @@ fn property_description(property: &Property) -> Result<Option<String>, Error> {
             .or_else(|| node.description.as_deref().map(single_line))),
         Property::Option { node, .. } => {
             let own = read_extension(node, &MCP_INPUT)?.and_then(|facts| facts.description);
-            let core = || option_description(node).map(single_line);
-            Ok(described(own.or_else(core), node.deprecated()))
+            Ok(described(
+                own.or_else(|| option_description(node)),
+                node.deprecated(),
+            ))
         }
     }
 }
 
-/// An option's core description.
-fn option_description(node: &OptionNode) -> Option<&str> {
-    match node {
+/// An option's core description on one line. An author describes a negative-only option for the
+/// `--no-` spelling an operator types, and a call sends the declared name, so the value that
+/// spelling gives opens the description. Without it, "Skip hooks." beside `hooks` reads as what
+/// `true` does.
+fn option_description(node: &OptionNode) -> Option<String> {
+    let description = match node {
         OptionNode::String(node) => node.description.as_deref(),
         OptionNode::Content(node) => node.description.as_deref(),
         OptionNode::Boolean(node) => node.description.as_deref(),
         OptionNode::Count(node) => node.description.as_deref(),
         _ => None,
-    }
+    };
+    let description = single_line(description?);
+    Some(match node {
+        OptionNode::Boolean(node) if node.polarity == Polarity::Negative => {
+            format!("Send false for this: {description}")
+        }
+        _ => description,
+    })
 }
 
 /// Keep the arrays of declared words intact. One unrepresentable word drops the whole default.

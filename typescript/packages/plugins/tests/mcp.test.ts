@@ -264,6 +264,13 @@ describe('the listing', () => {
     expect(JSON.stringify(answer.result)).toContain('"description":"A fixture kit."');
   });
 
+  it('a negative-only option says to send false for what its core description says', async () => {
+    const build = Object(toolNamed(await toolsOf('negativeOnly'), 'build'));
+    expect(JSON.stringify(build.inputSchema.properties)).toBe(
+      String.raw`{"hooks":{"type":"boolean","description":"Send false for this: Skip hooks."},"cache":{"type":"boolean","description":"Whether to read the cache."},"lint":{"type":"boolean","description":"Deprecated: Use check instead.\nSend false for this: Skip lint."},"tests":{"type":"boolean"},"minify":{"type":"boolean","description":"Minify the output."}}`,
+    );
+  });
+
   it("the extension's description replaces the core one, and a tool with neither carries none", async () => {
     const tools = await toolsOf('listing');
     expect(toolNamed(tools, 'worded')).toMatchObject({

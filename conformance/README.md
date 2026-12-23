@@ -82,12 +82,12 @@ The script uses the workspace's built applications and never rebuilds them. Repe
 
 ## Cases
 
-The shared set has 545 cases.
+The shared set has 546 cases.
 
 | Group file               | Cases | Covers |
 | ------------------------ | ----: | ------ |
 | `agents-manifest`        |    16 | `--manifest` at the root, at a value, rows, deprecated, hidden, nested, group and plugin Command, through an alias, under forced color, `--format`, held faults, and an unknown command |
-| `agents-mcp`             |    71 | Scripted sessions on all three protocol revisions: the handshake, the tool listing, calls and their inputs, failures and `structuredContent`, protocol errors, request ids, a subscription, and the `mcp` Command's own usage failures |
+| `agents-mcp`             |    72 | Scripted sessions on all three protocol revisions: the handshake, the tool listing, calls and their inputs, failures and `structuredContent`, protocol errors, request ids, a subscription, and the `mcp` Command's own usage failures |
 | `interrupted`            |     6 | A source yields one row and fails under piped output, list with and without forced color, table, JSON and JSON Lines |
 | `outcomes-usage`         |    95 | Every usage failure class, validation issues, option value forms, `--`, plain words such as `-5`, the layout set's range and exclusivity |
 | `outcomes-actions`       |    34 | Results over fixtures and stdin, `--compact` and `--indent`, exit 1 and exit 65 failures, the translator, `-v`, `-vv`, `-q` |

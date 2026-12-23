@@ -754,6 +754,23 @@
           },
           {
             "type": "boolean",
+            "name": "level",
+            "description": "Leave the level out of the answer.",
+            "deprecated": null,
+            "control": false,
+            "long": null,
+            "short": null,
+            "negative": "--no-level",
+            "aliases": [],
+            "polarity": "negative",
+            "interaction": false,
+            "color": false,
+            "plain": false,
+            "schema": null,
+            "env": []
+          },
+          {
+            "type": "boolean",
             "name": "notify",
             "description": "Announce the assignment on stderr.",
             "deprecated": null,
