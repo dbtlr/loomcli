@@ -4,7 +4,7 @@
 use crate::mcp_support::{request, serve, tool_named, tools_of};
 use loomcli_core::{
     Application, Arg, Command, Context, Done, InputSchema, Issue, NoInputs, NoResult, Opt,
-    ValidationContext, Validator,
+    Polarity, ValidationContext, Validator,
 };
 use loomcli_plugins::mcp::extension::{
     MCP_ARGUMENT, MCP_COMMAND, MCP_INPUT, McpAnnotations, McpArgumentFacts, McpCommandFacts,
@@ -222,6 +222,46 @@ fn multiline() -> App {
         .description("A fixture\nkit.")
         .version("1.2.3")
         .command(fetch)
+        .action(dispatch)
+}
+
+/// Negative-only options, each described for the `--no-` spelling an operator types, beside one of
+/// both polarities.
+fn negative_only() -> App {
+    let build = Command::new("build")
+        .extend([opted()])
+        .option(
+            "hooks",
+            Opt::boolean()
+                .description("Skip hooks.")
+                .polarity(Polarity::Negative),
+        )
+        .option(
+            "cache",
+            Opt::boolean()
+                .description("Skip the cache.")
+                .extend([MCP_INPUT.value(McpInputFacts::described("Whether to read the cache."))])
+                .polarity(Polarity::Negative),
+        )
+        .option(
+            "lint",
+            Opt::boolean()
+                .deprecated("Use check instead.")
+                .description("Skip\nlint.")
+                .polarity(Polarity::Negative),
+        )
+        .option("tests", Opt::boolean().polarity(Polarity::Negative))
+        .option(
+            "minify",
+            Opt::boolean()
+                .description("Minify the output.")
+                .polarity(Polarity::Both),
+        )
+        .action(dispatch);
+    Application::new("kit")
+        .plugins([mcp()])
+        .version("1.2.3")
+        .command(build)
         .action(dispatch)
 }
 
@@ -555,6 +595,16 @@ async fn a_line_break_in_a_core_description_or_a_deprecation_message_reads_as_on
     assert!(
         answer.contains(r#""description":"A fixture kit.""#),
         "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn a_negative_only_option_says_to_send_false_for_what_its_core_description_says() {
+    let tools = tools_of(&negative_only()).await;
+    let properties = &tool_named(&tools, "build").unwrap()["inputSchema"]["properties"];
+    assert_eq!(
+        serde_json::to_string(properties).unwrap(),
+        r#"{"hooks":{"type":"boolean","description":"Send false for this: Skip hooks."},"cache":{"type":"boolean","description":"Whether to read the cache."},"lint":{"type":"boolean","description":"Deprecated: Use check instead.\nSend false for this: Skip lint."},"tests":{"type":"boolean"},"minify":{"type":"boolean","description":"Minify the output."}}"#
     );
 }
 

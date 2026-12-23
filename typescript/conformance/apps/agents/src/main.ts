@@ -93,6 +93,12 @@ const assign = new Command('assign', {
     validate: text(),
   })
   .options(priority)
+  .option('level', {
+    // Described for `--no-level`, so the tool's listing says to send false for it.
+    description: 'Leave the level out of the answer.',
+    polarity: 'negative',
+    type: 'boolean',
+  })
   .option('notify', {
     description: 'Announce the assignment on stderr.',
     // An announcement is for a person at the command line, so no tool call can ask for one.
@@ -102,8 +108,8 @@ const assign = new Command('assign', {
   .action(async ({ options, out, style }) => {
     const agent = findAgent(options.agent);
     const tasks = style.escape(escapeControlCharacters(options.task.join(', ')));
-    const level = options.urgent ? 'as urgent' : `at priority ${options.priority}`;
-    await out.print(`Assigned ${tasks} to ${agent.name} ${level}.`);
+    const level = options.urgent ? ' as urgent' : ` at priority ${options.priority}`;
+    await out.print(`Assigned ${tasks} to ${agent.name}${options.level ? level : ''}.`);
     if (options.notify) {
       await out.info(`Told ${agent.name} about the tasks.`);
     }

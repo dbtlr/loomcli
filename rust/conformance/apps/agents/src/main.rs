@@ -149,6 +149,10 @@ struct AssignInputs {
     /// The urgency options.
     #[inputs(flatten)]
     priority: Priority,
+    /// Leave the level out of the answer.
+    // Described for `--no-level`, so the tool's listing says to send false for it.
+    #[option(polarity = "negative")]
+    level: bool,
     /// Announce the assignment on stderr.
     // An announcement is for a person at the command line, so no tool call can ask for one.
     #[option(extensions = [MCP_INPUT.value(McpInputFacts::excluded())])]
@@ -172,12 +176,14 @@ fn assign() -> Command<AssignInputs> {
             } = context;
             let agent = find_agent(&inputs.agent)?;
             let tasks = style.escape(&escape_control_characters(&inputs.task.join(", ")));
-            let level = if inputs.priority.urgent {
-                "as urgent".to_owned()
+            let level = if !inputs.level {
+                String::new()
+            } else if inputs.priority.urgent {
+                " as urgent".to_owned()
             } else {
-                format!("at priority {}", inputs.priority.priority)
+                format!(" at priority {}", inputs.priority.priority)
             };
-            out.print(&format!("Assigned {tasks} to {} {level}.", agent.name))
+            out.print(&format!("Assigned {tasks} to {}{level}.", agent.name))
                 .await?;
             if inputs.notify {
                 out.info(&format!("Told {} about the tasks.", agent.name))

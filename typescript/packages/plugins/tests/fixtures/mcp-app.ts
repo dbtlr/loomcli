@@ -242,6 +242,30 @@ function multiline() {
     .action(dispatch);
 }
 
+/** Negative-only options, each described for the `--no-` spelling an operator types, beside one of both polarities. */
+function negativeOnly() {
+  const build = new Command('build', { extensions: [mcpCommand({})] })
+    .option('hooks', { description: 'Skip hooks.', polarity: 'negative', type: 'boolean' })
+    .option('cache', {
+      description: 'Skip the cache.',
+      extensions: [mcpInput({ description: 'Whether to read the cache.' })],
+      polarity: 'negative',
+      type: 'boolean',
+    })
+    .option('lint', {
+      deprecated: 'Use check instead.',
+      description: 'Skip\nlint.',
+      polarity: 'negative',
+      type: 'boolean',
+    })
+    .option('tests', { polarity: 'negative', type: 'boolean' })
+    .option('minify', { description: 'Minify the output.', polarity: 'both', type: 'boolean' })
+    .action(dispatch);
+  return new Application('kit', { plugins: [mcp()], version: '1.2.3' })
+    .command(build)
+    .action(dispatch);
+}
+
 /** Resolves when the call's signal aborts, reporting both moments on the process's own stderr. */
 function waitForAbort({ args, signal }: { args: { label: string }; signal: AbortSignal }) {
   process.stderr.write(`started ${args.label}\n`);
@@ -765,6 +789,7 @@ const scenarios = {
   fitted,
   listing,
   multiline,
+  negativeOnly,
   numericDefaults,
   piped,
   progress,
