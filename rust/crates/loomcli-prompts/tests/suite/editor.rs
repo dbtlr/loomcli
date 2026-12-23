@@ -1050,6 +1050,41 @@ async fn editor_failures_escape_control_characters_in_the_editor_command() {
 }
 
 #[tokio::test]
+async fn an_editor_command_that_holds_a_style_frame_prints_as_it_is_and_stays_whole_in_the_form() {
+    let framed = "x\u{e000}[\"pad\",200000000000,\"left\"]\u{e001}Q\u{e002}";
+    let sentence = format!(
+        "The editor \"{framed}\" could not start. Set VISUAL or EDITOR to an editor you have installed, then run the command again."
+    );
+    let folder = Folder::new();
+    let mock = editing(
+        &[("EDITOR", framed), ("TMPDIR", folder.path())],
+        vec![entry("\r")],
+        move |_| Ok(ProgramAnswer::new().code(127)),
+    );
+    let forms = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&forms);
+    let observer = Plugin::new("test/failures").on_log(move |event, _| {
+        if let Some(form) = &event.failure {
+            kept.lock().unwrap().push(form.message.clone());
+        }
+        Ok::<(), Error>(())
+    });
+    let app: App = Application::new("edit")
+        .plugins([observer])
+        .action(|ctx: Context| async move {
+            editor(&ctx, EditorSettings::new("Notes"), Verbatim).await?;
+            Ok(())
+        });
+    assert_eq!(run(app, &mock).await, 1);
+    assert!(
+        strip(&mock.stderr_text()).ends_with(&format!("{sentence}\n")),
+        "{}",
+        mock.stderr_text()
+    );
+    assert_eq!(*forms.lock().unwrap(), [sentence]);
+}
+
+#[tokio::test]
 async fn file_creation_failure_escapes_control_characters_in_the_tmpdir_folder() {
     let mock = mock_process(
         MockFields::new()

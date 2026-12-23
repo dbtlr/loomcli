@@ -1288,7 +1288,7 @@ and its descendants, including `InputError`. `Always` includes usage errors. `De
 distinct path that received the failure's own record, in declaration order, the report includes
 `Read the log of this run in <path> (run <id>).` The hint uses the actual appended path and
 the failing run's ID, including when a nested invocation writes to the outermost run's file.
-It passes both through `escape_control_characters`. The plugin stores each failure's appended
+It passes both through `escape_control_characters` and then `escape`. The plugin stores each failure's appended
 paths by run ID, so concurrent runs of one Application each get their own hint. Collecting the
 hint removes that entry. `run_scope()` expiry also releases entries, including when an earlier
 failure hook's `Err` ends hint collection. `LogDestination::hold_for_run` keeps the cleanup
@@ -1754,7 +1754,7 @@ On Windows the plugin translates Win32 spawn errors to libuv names. `EACCES` and
 `EMFILE`, `ENAMETOOLONG`, `ENOMEM`, `ENOSPC`, `ENOTSUP`, `EPERM`, `EROFS`,
 `ETIMEDOUT`, `EXDEV`, or `UNKNOWN` for other raw codes. An error with no
 `raw_os_error()` takes the sentence that omits the code. The failure sentence passes the
-application name, path, and code through `escape_control_characters`.
+application name, path, and code through `escape_control_characters` and then `escape`.
 
 The plugin logs `No {program} in {folder}.` at `trace` for each absolute entry passed over.
 The `program` field holds the bare `<app>-<word>` name on every platform and `folder` holds
@@ -2297,7 +2297,7 @@ The constructor takes the sentence's declared parameters, except that a `&str` p
 
 **The registry.** A crate declares its registry once, at its root: `loomcli_core::message_registry!("loomcli-core", { failures => failures::messages, … })`. An entry may carry `#[cfg(…)]`. The declaration makes `crate::Messages` and a public `crate::phrasebooks` module. That module holds each module's trait under its key in upper camel case, such as `phrasebooks::Failures`, and its module function under the key, such as `phrasebooks::failures`. `loomcli-core`, `loomcli-validators`, `loomcli-prompts`, and `loomcli-plugins` declare one. `loomcli-mcp` and `loomcli-testing` do not.
 
-**Phrasebooks.** Each module trait has one method per sentence, named in snake case. A method takes `&self` and the sentence's declared parameters and returns `Option<String>`, defaulting to `None`. A translator overrides what they translate. A misspelled name or a wrong parameter type fails to compile. An entry receives its values unescaped, apart from a nested phrase, which arrives rendered. The entry escapes each value exactly as the English body does. For a path or URL the English body frames with `nowrap`, the entry uses `nowrap(&escape(&escape_control_characters(value)))` with the public functions from `loomcli_core`. The entry repeats as written what the English body repeats as written, such as an issue's sentence, so a multi-line issue keeps its line breaks.
+**Phrasebooks.** Each module trait has one method per sentence, named in snake case. A method takes `&self` and the sentence's declared parameters and returns `Option<String>`, defaulting to `None`. A translator overrides what they translate. A misspelled name or a wrong parameter type fails to compile. An entry receives its values unescaped, apart from a nested phrase, which arrives rendered. The entry escapes each value exactly as the English body does: `escape(&escape_control_characters(value))` in marked text, which is a `FatalError`'s sentence, an output method's message, or a hint, and `escape_control_characters(value)` alone in plain text. The question in the prompts' `interaction_unavailable` is the author's marked text already, so it takes `escape_control_characters(value)` alone, which keeps its styles. For a path or URL the English body frames with `nowrap`, the entry uses `nowrap(&escape(&escape_control_characters(value)))` with the public functions from `loomcli_core`. The entry repeats as written what the English body repeats as written, such as an issue's sentence, so a multi-line issue keeps its line breaks.
 
 Generated `loomcli-plugins` phrasebook methods follow each sentence's Cargo feature gates, so a crate that overrides a method must enable the features that expose it.
 
@@ -2336,7 +2336,7 @@ A failed MCP tool call's `content` and `invoke`'s captured `messages` render for
 
 **Installing.** `Plugin::phrasebooks(language, books)` takes one phrasebook or a tuple. A repeated language appends. The first phrasebook that holds a sentence wins, then installation order. `loomcli_plugins::localization::localization()` (feature `localization`) takes `.language(tag, books)`. A key that is not a canonical language subtag is `@loomcli/core/phrasebook-language`, whose sentence names the canonical form, such as `he` for `iw`.
 
-**The voice test.** `loomcli-voice` is unpublished and lives at `rust/tools/voice`. It reads a crate's `src` with `syn` and runs the banned words, escaping, outside text, gathering, and registry checks against [the Rust message conventions](../../AGENTS.md#conventions). Each crate's `tests/message_voice.rs` pins its exceptions per check, file, and site, and a pin that matches nothing fails. The attribute holds export shape and message import.
+**The voice test.** `loomcli-voice` is unpublished and lives at `rust/tools/voice`. It reads a crate's `src` with `syn` and runs the banned words, escaping, outside text, gathering, and registry checks against [the Rust message conventions](../../AGENTS.md#conventions). Each crate's `tests/message_voice.rs` pins its exceptions per check, file, and site, and a pin that matches nothing fails. The escaping check requires the full escape of a value in every sentence but those the test lists as plain text in `VoiceSinks::plain`, each with its reason. The attribute holds export shape and message import.
 
 ## Naming differences
 

@@ -5,24 +5,26 @@
  */
 import { escapeControlCharacters } from '@loomcli/core';
 
+import { literal } from './wording.js';
+
 function quotedValues(values: readonly unknown[]): string {
   return values.map((value) => `"${escapeControlCharacters(String(value))}"`).join(', ');
 }
 
 function interactionUnavailable(question: string, command: string): string {
-  return `The question "${escapeControlCharacters(question)}" needs an interactive terminal, and this run is not interactive. Run "${escapeControlCharacters(command)}" at a terminal.`;
+  return `The question "${escapeControlCharacters(question)}" needs an interactive terminal, and this run is not interactive. Run "${literal(command)}" at a terminal.`;
 }
 
 function editorFileUnwritable(folder: string, code: string): string {
-  return `Cannot write the editor's file in "${escapeControlCharacters(folder)}" (${escapeControlCharacters(code)}). Set TMPDIR to a folder you can write to, then run the command again.`;
+  return `Cannot write the editor's file in "${literal(folder)}" (${literal(code)}). Set TMPDIR to a folder you can write to, then run the command again.`;
 }
 
 function editorNotStarted(editor: string): string {
-  return `The editor "${escapeControlCharacters(editor)}" could not start. Set VISUAL or EDITOR to an editor you have installed, then run the command again.`;
+  return `The editor "${literal(editor)}" could not start. Set VISUAL or EDITOR to an editor you have installed, then run the command again.`;
 }
 
 function editorExited(editor: string, status: number): string {
-  return `The editor "${escapeControlCharacters(editor)}" exited with code ${String(status)}, so the question has no answer. To answer it, set VISUAL or EDITOR to another editor if you need one, then run the command again.`;
+  return `The editor "${literal(editor)}" exited with code ${String(status)}, so the question has no answer. To answer it, set VISUAL or EDITOR to another editor if you need one, then run the command again.`;
 }
 
 const answerFileRemoved =
@@ -121,7 +123,7 @@ function selectedCount(count: number, max: number | undefined): string {
 }
 
 function timeRemaining(span: string): string {
-  return `about ${escapeControlCharacters(span)} left`;
+  return `about ${literal(span)} left`;
 }
 
 export {

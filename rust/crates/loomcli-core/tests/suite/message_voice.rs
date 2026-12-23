@@ -1,6 +1,23 @@
 //! The voice rules for this crate's messages.
 
-use loomcli_voice::{Check, Pin, VoiceSinks, assert_crate};
+use loomcli_voice::{Check, Pin, Plain, VoiceSinks, assert_crate};
+
+const FAILURE_TEXT: &str =
+    "A usage or input failure's sentence or a Developer Diagnostic, which core escapes whole.";
+const OUTPUT_LINE: &str = "The sentence repeats the name of a declared Command and counts of rows.";
+
+/// Core's sentences are plain text. The one `FatalError` core words, `terminal_unavailable`, and
+/// the incomplete-output line repeat only names the author declares.
+const PLAIN: &[Plain<'_>] = &[
+    Plain::file("commands/messages.rs", FAILURE_TEXT),
+    Plain::file("failures/messages.rs", FAILURE_TEXT),
+    Plain::file("failures/wording.rs", FAILURE_TEXT),
+    Plain::file("inputs/messages.rs", FAILURE_TEXT),
+    Plain::file("inputs/wording.rs", FAILURE_TEXT),
+    Plain::file("output/messages.rs", OUTPUT_LINE),
+    Plain::file("plugins/messages.rs", FAILURE_TEXT),
+    Plain::file("plugins/wording.rs", FAILURE_TEXT),
+];
 
 const PINS: &[Pin<'_>] = &[
     Pin::new(
@@ -204,6 +221,7 @@ const PINS: &[Pin<'_>] = &[
 #[test]
 fn message_voice() {
     let sinks = VoiceSinks {
+        plain: PLAIN,
         calls: &["Issue::new", "Message::new"],
         ..VoiceSinks::default()
     };

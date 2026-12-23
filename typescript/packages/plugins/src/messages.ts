@@ -4,7 +4,7 @@
  */
 import { escapeControlCharacters } from '@loomcli/core';
 
-const shown = escapeControlCharacters;
+import { shown } from './wording.js';
 
 function homeNotAbsolute(name: string): string {
   return `${shown(name)} cannot find your home folder because HOME is not an absolute path. Set HOME to an absolute path, then run the command again.`;
@@ -28,7 +28,7 @@ const lastMember = -1;
 
 /** Spellings joined for a sentence, each escaped: `a`, `a and b`, or `a, b, and c`. */
 function joined(names: readonly string[]): string {
-  const spelled = names.map(shown);
+  const spelled = names.map(escapeControlCharacters);
   if (spelled.length <= pairMembers) {
     return spelled.join(' and ');
   }
@@ -59,7 +59,7 @@ function requiredTogetherGroup(members: readonly string[], stdin: boolean): stri
 
 /** The sentence help and the man page print for an option that requires others. */
 function requiresGroup(option: string, requires: readonly string[], stdin: boolean): string {
-  return `Use ${shown(option)} only with ${joined(requires)}${caveat(stdin)}.`;
+  return `Use ${escapeControlCharacters(option)} only with ${joined(requires)}${caveat(stdin)}.`;
 }
 
 /** The four shared change-event templates, shown on screen at -v. */

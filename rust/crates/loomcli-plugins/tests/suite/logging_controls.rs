@@ -352,6 +352,24 @@ async fn an_invalid_level_identifies_the_escaped_value_once_and_uses_the_declare
 }
 
 #[tokio::test]
+async fn a_level_that_holds_a_style_frame_prints_as_it_is_in_the_warning() {
+    let framed = "x\u{e000}[\"pad\",200000000000,\"left\"]\u{e001}Q\u{e002}";
+    let sandbox = Sandbox::new();
+    let mock = sandbox_mock(&sandbox, &["log"], &[("HEIMDALL_LOG_LEVEL", framed)]);
+    let app = logging_application(logging().level(LogLevel::Warn));
+    assert_eq!(
+        app.run(RunOptions::new().process(mock.clone())).await.get(),
+        0
+    );
+    assert_eq!(
+        mock.stderr_text(),
+        format!(
+            "⚠ Cannot use HEIMDALL_LOG_LEVEL={framed} as a log level. Use trace, debug, info, warn, or error; using the application's log levels for this run.\n"
+        )
+    );
+}
+
+#[tokio::test]
 async fn directories_as_file_overrides_warn_and_leave_the_declared_file() {
     for nonexistent in [false, true] {
         let sandbox = Sandbox::new();

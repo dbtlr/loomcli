@@ -1,6 +1,25 @@
 //! The voice rules for this crate's messages.
 
-use loomcli_voice::{Check, Pin, VoiceSinks, assert_crate};
+use loomcli_voice::{Check, Pin, Plain, VoiceSinks, assert_crate};
+
+const PLAIN: &[Plain<'_>] = &[
+    Plain::new(
+        "messages.rs",
+        &[
+            "answer_file_unreadable",
+            "choice_issue",
+            "over_limit",
+            "quoted_values",
+            "unselectable",
+        ],
+        "The text is an issue, which the view escapes whole when it draws the line.",
+    ),
+    Plain::new(
+        "messages.rs",
+        &["interaction_unavailable"],
+        "The question's message is the author's marked text, whose styles the sentence keeps.",
+    ),
+];
 
 const QUESTION_SETTINGS: &str = "Carries the author-declared question through settings, its value link, and the prompt handoff.";
 const QUESTION_FRAMES: &str =
@@ -131,6 +150,7 @@ const PINS: &[Pin<'_>] = &[
 #[test]
 fn message_voice() {
     let sinks = VoiceSinks {
+        plain: PLAIN,
         calls: &["Message::new"],
         ..VoiceSinks::default()
     };

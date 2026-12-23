@@ -1,4 +1,4 @@
-import { escapeControlCharacters, style, width } from '@loomcli/core';
+import { escapeControlCharacters, width } from '@loomcli/core';
 import type { Region, View } from '@loomcli/core';
 
 import { controls } from './controls.js';
@@ -9,6 +9,7 @@ import { withIssue } from './view-text.js';
 import type { Issue } from './view-text.js';
 import { cancelledLine, questionLine } from './views.js';
 import type { QuestionLine } from './views.js';
+import { literal } from './wording.js';
 
 /** A call that does nothing, which a resolver replaces. */
 const nothing = (): void => undefined;
@@ -45,10 +46,11 @@ async function echo(
   if (after.startsWith(before)) {
     const added = after.slice(before.length);
     if (added !== '') {
-      await context.out.draw(style.escape(escapeControlCharacters(added)), controls);
+      await context.out.draw(literal(added), controls);
     }
     return;
   }
+  // The cells as shown: `width` reads no markup, so it would count a style escape's own characters.
   const cells = width(escapeControlCharacters(before.slice(after.length)));
   if (cells > 0) {
     context.host.stderr.write(erasing(cells));

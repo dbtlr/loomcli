@@ -7,7 +7,7 @@ import { lstatSync, statSync } from 'node:fs';
 import type { Stats } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
-import { FatalError } from '@loomcli/core';
+import { FatalError, style } from '@loomcli/core';
 import type { CommandGraph, Host, Log, Phrase } from '@loomcli/core';
 
 import { recordDirectory, requiredHome } from '../application-folders.js';
@@ -229,7 +229,7 @@ async function adviseOn(run: ChildRun, home: string): Promise<void> {
     return;
   }
   await run.warn(manpagePhrase('manpathAdvice', advised.folder));
-  await run.print(advised.line);
+  await run.print(style.escape(advised.line));
 }
 
 /** `install`: the set under `<home>/.local/share/man/man1`, then the advice when man will not find it. */

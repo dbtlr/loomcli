@@ -1,6 +1,8 @@
 //! The sentences of the logging plugin: the text of a failure the plugin hands to `on_error`, the
 //! `-v` and `-vv` lines, the two warnings for a rejected variable, and the failure hint.
 
+#[cfg(feature = "logging")]
+use crate::wording::shown;
 use loomcli_core::escape_control_characters;
 
 #[loomcli_core::messages(module = "logging")]
@@ -47,8 +49,8 @@ mod sentences {
     pub(super) fn bad_level(name: &str, value: &str) -> String {
         format!(
             "Cannot use {}={} as a log level. Use trace, debug, info, warn, or error; using the application's log levels for this run.",
-            escape_control_characters(name),
-            escape_control_characters(value),
+            shown(name),
+            shown(value),
         )
     }
 
@@ -57,8 +59,8 @@ mod sentences {
     pub(super) fn bad_file(name: &str, value: &str) -> String {
         format!(
             "Cannot append to the log file {} named by {}. Set it to a writable file path; using the application's log file for this run.",
-            escape_control_characters(value),
-            escape_control_characters(name),
+            shown(value),
+            shown(name),
         )
     }
 
@@ -67,8 +69,8 @@ mod sentences {
     pub(super) fn failure_log(path: &str, run: &str) -> String {
         format!(
             "Read the log of this run in {} (run {}).",
-            escape_control_characters(path),
-            escape_control_characters(run),
+            shown(path),
+            shown(run),
         )
     }
 }

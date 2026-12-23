@@ -4,9 +4,7 @@
  */
 import { escapeControlCharacters } from '@loomcli/core';
 
-import { shownPath } from '../wording.js';
-
-const shown = escapeControlCharacters;
+import { shown, shownPath } from '../wording.js';
 
 /** Why PowerShell could not answer with its profile, as the failure sentence states it. */
 type ProfileFault =
@@ -57,7 +55,7 @@ function recordUnreadable(name: string, record: string, verb: 'install' | 'unins
 }
 
 function shellUnknown(name: string, login: string | undefined): string {
-  return `${shown(name)} cannot tell your shell from SHELL (${login === undefined ? '(unset)' : shown(login)}). Name it: ${shown(name)} completion install bash, zsh, fish, pwsh, or nu.`;
+  return `${escapeControlCharacters(name)} cannot tell your shell from SHELL (${login === undefined ? '(unset)' : escapeControlCharacters(login)}). Name it: ${escapeControlCharacters(name)} completion install bash, zsh, fish, pwsh, or nu.`;
 }
 
 function addLineInPlace(startup: string): string {
@@ -135,7 +133,7 @@ function updatedLine(startup: string): string {
 }
 
 function completionNotRefreshed(path: string, name: string): string {
-  return `Completion was not refreshed because ${shown(path)} could not start. Run ${shown(name)} completion update.\n`;
+  return `Completion was not refreshed because ${escapeControlCharacters(path)} could not start. Run ${escapeControlCharacters(name)} completion update.\n`;
 }
 
 /** The `warn` event's message when a completer throws or rejects, with the completer and error as fields. */

@@ -3,7 +3,7 @@
  * program starts, the plugin's files read, each logged at trace, the agent output a failure repeats,
  * and the `Program run.` event of an agent call that changed a registration.
  */
-import { escapeControlCharacters, FatalError } from '@loomcli/core';
+import { FatalError } from '@loomcli/core';
 import type { Host, Log, Phrase } from '@loomcli/core';
 
 import { recordDirectory } from '../application-folders.js';
@@ -11,6 +11,7 @@ import { programRun } from '../change-events.js';
 import { readRegistration, removeStagingOfPluginFile } from '../installation/files.js';
 import { pluginFilePath } from '../installation/record.js';
 import type { RecordedRegistration } from '../installation/record.js';
+import { shown } from '../wording.js';
 import { recordName } from './agents.js';
 import type { Agent } from './agents.js';
 import type { Child, Names } from './messages.js';
@@ -151,7 +152,7 @@ function outputLines(answer: Answer): readonly string[] {
 /** Prints the agent's captured output through `out.warn`, one line each. */
 async function warnOutput(run: ChildRun, answer: Answer): Promise<void> {
   for (const line of outputLines(answer)) {
-    await run.warn(escapeControlCharacters(line));
+    await run.warn(shown(line));
   }
 }
 

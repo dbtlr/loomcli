@@ -4,9 +4,7 @@
  */
 import { escapeControlCharacters } from '@loomcli/core';
 
-import { shownPath } from '../wording.js';
-
-const shown = escapeControlCharacters;
+import { shown, shownPath } from '../wording.js';
 
 const one = 1;
 
@@ -86,7 +84,7 @@ function wrotePages(count: number, folder: string): string {
 }
 
 function manpagesNotRefreshed(path: string, name: string): string {
-  return `The man pages were not refreshed because ${shown(path)} could not start. Run ${shown(name)} manpage update.\n`;
+  return `The man pages were not refreshed because ${escapeControlCharacters(path)} could not start. Run ${escapeControlCharacters(name)} manpage update.\n`;
 }
 
 /** The refresh's `-vv` line when the installation record holds none of the plugin's files. */

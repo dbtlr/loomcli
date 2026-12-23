@@ -1,16 +1,14 @@
 //! The sentences of the help plugin: the hint under a usage error, and the option-group sentences
 //! help and the man page share.
 
+use crate::wording::shown;
 use loomcli_core::{ContextualStyle, escape_control_characters};
 
 #[loomcli_core::messages(module = "help")]
 mod sentences {
     #[cfg(feature = "help")]
     pub(super) fn usage_hint(command: &[&str]) -> String {
-        format!(
-            "Run \"{}\" to see the usage.",
-            escape_control_characters(&command.join(" "))
-        )
+        format!("Run \"{}\" to see the usage.", shown(&command.join(" ")))
     }
 
     /// The `--` row that explains the escape for a child name.
@@ -58,7 +56,7 @@ mod sentences {
         format!(
             "{} {command} {}",
             style.dim().apply("Run"),
-            style.dim().apply(&escape_control_characters(tail))
+            style.dim().apply(&shown(tail))
         )
     }
 

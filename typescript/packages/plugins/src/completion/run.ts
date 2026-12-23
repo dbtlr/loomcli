@@ -2,7 +2,7 @@
  * What `install`, `update`, and `uninstall` share: the run they act on, each shell's plugin's file
  * in the installation record, and the lines they write about startup lines.
  */
-import { FatalError } from '@loomcli/core';
+import { FatalError, style } from '@loomcli/core';
 import type { Host, Log, Phrase } from '@loomcli/core';
 
 import { digestOf, exists } from '../installation/disk.js';
@@ -186,7 +186,7 @@ interface Notice {
 async function writeNotices(run: ChildRun, notices: readonly Notice[]): Promise<void> {
   for (const notice of notices) {
     await run.warn(notice.sentence);
-    await run.print(notice.line);
+    await run.print(style.escape(notice.line));
   }
 }
 

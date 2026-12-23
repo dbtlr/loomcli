@@ -4,9 +4,7 @@
  */
 import { escapeControlCharacters } from '@loomcli/core';
 
-import { shownPath } from '../wording.js';
-
-const shown = escapeControlCharacters;
+import { shown, shownPath } from '../wording.js';
 
 const shownCommand = (command: readonly string[]): string => command.map(shown).join(' ');
 
@@ -124,15 +122,15 @@ function staysRegistered({ registration }: Names, agent: string): string {
 }
 
 function argumentsNotObject(tool: string): string {
-  return `Tool "${shown(tool)}" arguments must be an object. Supply a JSON object of named inputs.`;
+  return `Tool "${escapeControlCharacters(tool)}" arguments must be an object. Supply a JSON object of named inputs.`;
 }
 
 function unlistedArgument(tool: string, key: string): string {
-  return `Tool "${shown(tool)}" takes no argument "${shown(key)}". Use a property its input schema lists.`;
+  return `Tool "${escapeControlCharacters(tool)}" takes no argument "${escapeControlCharacters(key)}". Use a property its input schema lists.`;
 }
 
 function unknownTool(tool: string): string {
-  return `Unknown tool "${shown(tool)}". Call tools/list for the tool names.`;
+  return `Unknown tool "${escapeControlCharacters(tool)}". Call tools/list for the tool names.`;
 }
 
 const httpAddressIssue =

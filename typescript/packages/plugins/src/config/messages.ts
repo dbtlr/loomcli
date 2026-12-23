@@ -7,11 +7,10 @@
 import { escapeControlCharacters, nowrap } from '@loomcli/core';
 import type { ContextualStyle } from '@loomcli/core';
 
+import { shown } from '../wording.js';
 import type { Clause, Unread } from './reading.js';
 import type { Position } from './text.js';
 import { clauses, fixes } from './wording.js';
-
-const shown = escapeControlCharacters;
 
 interface Unusable {
   /** Why a reader could not use the file. */
@@ -78,15 +77,15 @@ function warnedFiles(files: readonly string[], style: ContextualStyle): string {
 }
 
 function namedFileIssue(file: string, problem: Problem): string {
-  return `File "${shown(file)}" ${reason(problem)}. ${namedStep(problem)}`;
+  return `File "${escapeControlCharacters(file)}" ${reason(problem)}. ${namedStep(problem)}`;
 }
 
 function namedFileFailure(spelling: string, file: string, problem: Problem): string {
-  return `Option "${shown(spelling)}": ${namedFileIssue(file, problem)}`;
+  return `Option "${escapeControlCharacters(spelling)}": ${namedFileIssue(file, problem)}`;
 }
 
 function quotedSpellings(spellings: readonly string[]): string {
-  return spellings.map((spelling) => `"${shown(spelling)}"`).join(' and ');
+  return spellings.map((spelling) => `"${escapeControlCharacters(spelling)}"`).join(' and ');
 }
 
 function exclusiveFileOptions(spellings: readonly string[]): string {
@@ -106,7 +105,7 @@ function skippedUnusable(file: string, problem: Problem, style: ContextualStyle)
 }
 
 function brokenFileLine(file: string, problem: Problem): string {
-  return `Configuration file ${shown(file)} ${reason(problem)}. ${discoveredStep(problem)}`;
+  return `Configuration file ${escapeControlCharacters(file)} ${reason(problem)}. ${discoveredStep(problem)}`;
 }
 
 /** The `-v` line of a lookup that found no file, which the notice opens with too. */
@@ -126,22 +125,22 @@ const stops = ['.', '!', '?'];
 
 function stopped(issueSentence: string): string {
   const text = escapeControlCharacters(issueSentence);
-  return stops.some((stop) => text.endsWith(stop)) ? text : `${shown(text)}.`;
+  return stops.some((stop) => text.endsWith(stop)) ? text : `${escapeControlCharacters(text)}.`;
 }
 
 function placeOf(file: string | undefined): string {
-  return file === undefined ? '' : ` in ${shown(file)}`;
+  return file === undefined ? '' : ` in ${escapeControlCharacters(file)}`;
 }
 
 function valueLine(path: string | undefined, file: string | undefined, issue: string): string {
   if (path === undefined) {
-    return `Configuration file${file === undefined ? '' : ` ${shown(file)}`}: ${stopped(issue)} Correct the file, or remove it.`;
+    return `Configuration file${file === undefined ? '' : ` ${escapeControlCharacters(file)}`}: ${stopped(issue)} Correct the file, or remove it.`;
   }
-  return `Configuration value ${shown(path)}${placeOf(file)}: ${stopped(issue)} Correct the value, or remove it.`;
+  return `Configuration value ${escapeControlCharacters(path)}${placeOf(file)}: ${stopped(issue)} Correct the value, or remove it.`;
 }
 
 function unknownKeyLine(path: string, file: string | undefined): string {
-  return `Unknown key ${shown(path)}${placeOf(file)}. Check its spelling, or remove it.`;
+  return `Unknown key ${escapeControlCharacters(path)}${placeOf(file)}. Check its spelling, or remove it.`;
 }
 
 const unknownKeyIssue = 'Unknown key. Check its spelling, or remove it.';
@@ -169,7 +168,7 @@ interface FileFill {
 }
 
 function position(path: string | undefined): string {
-  return path === undefined ? '' : ` at ${shown(path)}`;
+  return path === undefined ? '' : ` at ${escapeControlCharacters(path)}`;
 }
 
 /**
@@ -182,7 +181,7 @@ const ignoredOption = 'Ignored option "{option}" from {label}: {issue}';
 const ignoredOptionAt = 'Ignored option "{option}" at {position} from {label}: {issue}';
 
 function filledOptionLine(fill: FileFill, issueSentence: string): string {
-  return `Option "${shown(fill.spelling)}" (from ${shown(fill.label)})${position(fill.path)}: ${issueSentence}`;
+  return `Option "${escapeControlCharacters(fill.spelling)}" (from ${escapeControlCharacters(fill.label)})${position(fill.path)}: ${issueSentence}`;
 }
 
 const stringOrNumberIssue = 'Use a string or a number.';

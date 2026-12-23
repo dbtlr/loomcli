@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
-import { Application, FatalError } from '@loomcli/core';
+import { Application, FatalError, plugin } from '@loomcli/core';
 import { editor, EditorError, text } from '@loomcli/prompts';
 import { mockProcess } from '@loomcli/testing';
 import { expect, test, vi } from 'vite-plus/test';
@@ -129,6 +129,33 @@ test.each([1, 2, 126, 127])(
     }
   },
 );
+
+test('an editor command that holds a style frame prints as it is and stays whole in the form', async () => {
+  const command = 'x\uE000["pad",200000000000,"left"]\uE001Q\uE002';
+  const sentence = `The editor "${command}" could not start. Set VISUAL or EDITOR to an editor you have installed, then run the command again.`;
+  const folder = mkdtempSync(join(tmpdir(), 'editor-test-'));
+  try {
+    const mock = mockProcess({
+      env: { EDITOR: command, TMPDIR: folder },
+      programs: { '/bin/sh': () => ({ code: 127 }) },
+      terminal: { columns: 200, keys: ['\r'], rows: 24 },
+    });
+    const forms: string[] = [];
+    const forming = plugin('test/failures', {
+      onLog: ({ failure }) => {
+        forms.push(...(failure === undefined ? [] : [failure.message]));
+      },
+    });
+    const app = new Application('edit', { plugins: [forming] }).action(async (context) => {
+      await editor(context, { message: 'Notes' });
+    });
+    await expect(app.run({ process: mock })).resolves.toBe(1);
+    expect(stripVTControlCharacters(mock.stderr.text)).toContain(`${sentence}\n`);
+    expect(forms).toEqual([sentence]);
+  } finally {
+    rmSync(folder, { force: true, recursive: true });
+  }
+});
 
 test.each(['validation', 'missing', 'utf8'] satisfies ('validation' | 'missing' | 'utf8')[])(
   'editor reopens saved text after %s',

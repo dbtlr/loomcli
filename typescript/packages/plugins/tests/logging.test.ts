@@ -814,6 +814,20 @@ test.each(['', '   '])('an empty level variable %j is unset without a warning', 
   expect(lines(box.file)).toEqual([logged.info, logged.warn, logged.error]);
 });
 
+/** A value that holds a whole padding frame of Loom's marked text, as an environment can. */
+const framed = 'x\uE000["pad",200000000000,"left"]\uE001Q\uE002';
+
+test('a level that holds a style frame prints as it is in the warning', async () => {
+  const box = sandbox();
+  const result = await run(box, ['log'], {
+    env: { HEIMDALL_LOG_LEVEL: framed, HOME: box.home, XDG_STATE_HOME: box.state },
+  });
+  expect(result).toMatchObject({
+    status: 0,
+    stderr: `⚠ Cannot use HEIMDALL_LOG_LEVEL=${framed} as a log level. Use trace, debug, info, warn, or error; using the application's log levels for this run.\n`,
+  });
+});
+
 test('the file variable redirects the first file and leaves the second file intact', async () => {
   const box = sandbox();
   const redirected = join(box.root, 'report.jsonl');

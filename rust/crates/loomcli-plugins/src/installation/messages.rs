@@ -2,22 +2,22 @@
 
 use loomcli_core::escape_control_characters;
 
-use crate::wording::shown_path;
+use crate::wording::{shown, shown_path};
 
 #[loomcli_core::messages(module = "installation")]
 mod sentences {
     pub(super) fn home_not_absolute(name: &str) -> String {
         format!(
             "{} cannot find your home folder because HOME is not an absolute path. Set HOME to an absolute path, then run the command again.",
-            escape_control_characters(name)
+            shown(name)
         )
     }
 
     pub(super) fn record_directory_not_absolute(name: &str, variable: &str) -> String {
-        let variable = escape_control_characters(variable);
+        let variable = shown(variable);
         format!(
             "{} cannot find its installation record because {variable} is not an absolute path. Set {variable} to an absolute path, then run the command again.",
-            escape_control_characters(name)
+            shown(name)
         )
     }
 

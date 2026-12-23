@@ -101,6 +101,7 @@ async fn typed_answers_print_only_the_characters_that_are_edited() {
     let erase = "\u{8} \u{8}";
     for (keys, value, echo) in [
         ("\r", "", String::new()),
+        ("ab\u{e002}\u{7f}\r", "ab", format!("ab\u{e002}{erase}")),
         (
             "ab\u{7f}c\u{1b}[Dd👍🏽\u{7f}\r",
             "acd",

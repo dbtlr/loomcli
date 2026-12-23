@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use loomcli_core::style::width;
 use loomcli_core::{
-    BoxFuture, Context, Error, MessageText, Out, Region, escape, escape_control_characters,
+    BoxFuture, Context, Error, MessageText, Out, Region, escape_control_characters,
 };
 
 use crate::controls::controls;
@@ -14,6 +14,7 @@ use crate::reader::{Key, Reader};
 use crate::views::{
     CancelledLine, QuestionFrame, QuestionLine, cancelled_line, question_frame, question_line,
 };
+use crate::wording::literal;
 
 #[derive(Clone)]
 enum Row {
@@ -239,12 +240,13 @@ impl LineAsking {
     ) -> Result<(), Error> {
         if let Some(added) = after.strip_prefix(before) {
             if !added.is_empty() {
-                (self.draw)(Row::Text(escape(&escape_control_characters(added)))).await?;
+                (self.draw)(Row::Text(literal(added))).await?;
             }
         } else if let Some(removed) = before.strip_prefix(after) {
             // Out drops backspaces when the terminal does not redraw. The preceding echo has
             // reached stderr before these bytes erase the cells it occupied.
-            let cells = width(&escape(&escape_control_characters(removed)));
+            // `width` reads no markup, so it would count a style escape's own characters.
+            let cells = width(&escape_control_characters(removed));
             if cells > 0 {
                 context
                     .host

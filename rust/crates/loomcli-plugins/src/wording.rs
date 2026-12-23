@@ -3,16 +3,20 @@
 #[cfg(feature = "installation")]
 use std::path::Path;
 
-use loomcli_core::{escape, escape_control_characters, nowrap};
+use loomcli_core::{escape, escape_control_characters};
 
-/// Text with control characters escaped for display.
-pub(crate) fn shown(text: &str) -> String {
-    escape_control_characters(text)
+/// A value as a sentence in marked text repeats it: control characters and Loom's style delimiters
+/// escaped, so it prints as it is. A `FatalError`'s sentence, a lane message, and a hint are marked
+/// text. A sentence core or a view escapes whole afterwards calls `escape_control_characters`
+/// instead.
+pub(crate) fn shown(value: &str) -> String {
+    escape(&escape_control_characters(value))
 }
 
-/// A value escaped for display and kept whole when a message wraps.
+/// A value as [`shown`] repeats it, kept whole when a message wraps.
+#[cfg(any(feature = "config", feature = "installation"))]
 pub(crate) fn nowrap_value(value: &str) -> String {
-    nowrap(&escape(&shown(value)))
+    loomcli_core::nowrap(&shown(value))
 }
 
 #[cfg(feature = "installation")]

@@ -5,11 +5,10 @@ use crate::messages;
 
 use std::sync::Arc;
 
-use loomcli_core::{
-    DeclaredView, Glyph, View, ViewContext, escape, escape_control_characters, view,
-};
+use loomcli_core::{DeclaredView, Glyph, View, ViewContext, escape, view};
 
 use crate::line::graphemes;
+use crate::wording::literal;
 
 /// The kind of a question, which its frame and its answered line carry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -765,11 +764,6 @@ pub fn progress_line() -> DeclaredView<ProgressLine> {
         "@loomcli/prompts/progress",
         View::new(|data: &ProgressLine, context: &ViewContext| render_progress(data, context)),
     )
-}
-
-/// Operator values stay literal: control characters as their escapes, Loom's delimiters escaped.
-fn literal(text: &str) -> String {
-    escape(&escape_control_characters(text))
 }
 
 fn glyph(glyph: Glyph) -> String {

@@ -9,7 +9,7 @@
 import { expect, test } from 'vite-plus/test';
 
 import { voiceReport } from '../../../scripts/test-voice.js';
-import type { VoiceExceptions, VoiceSinks } from '../../../scripts/test-voice.js';
+import type { PlainText, VoiceExceptions, VoiceSinks } from '../../../scripts/test-voice.js';
 
 /** The package's sources, which every check reads. */
 const src = new URL('../src/', import.meta.url);
@@ -47,6 +47,10 @@ const exceptions: VoiceExceptions = {
   },
 };
 
+const plain: PlainText = {
+  'messages.ts': "A catalog sentence is an issue's, which core or a question escapes whole.",
+};
+
 test('every sentence the validators package says to an operator keeps the voice the voice test holds', async () => {
-  await expect(voiceReport(src, exceptions, sinks, 'registry.ts')).resolves.toEqual([]);
+  await expect(voiceReport(src, exceptions, sinks, 'registry.ts', plain)).resolves.toEqual([]);
 });

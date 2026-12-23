@@ -28,6 +28,7 @@ mod questions;
 mod reader;
 mod tree;
 pub mod views;
+mod wording;
 
 loomcli_core::message_registry!("loomcli-prompts", { common => messages });
 

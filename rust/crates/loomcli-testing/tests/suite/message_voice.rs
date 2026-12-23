@@ -1,6 +1,11 @@
 //! The voice rules for this crate's messages.
 
-use loomcli_voice::{Check, Pin, VoiceSinks, assert_crate};
+use loomcli_voice::{Check, Pin, Plain, VoiceSinks, assert_crate};
+
+const PLAIN: &[Plain<'_>] = &[Plain::file(
+    "messages.rs",
+    "An assertion's sentence is a panic message, which the test runner prints.",
+)];
 
 const PINS: &[Pin<'_>] = &[
     Pin::new(
@@ -35,5 +40,9 @@ const PINS: &[Pin<'_>] = &[
 
 #[test]
 fn message_voice() {
-    assert_crate(env!("CARGO_MANIFEST_DIR"), &VoiceSinks::default(), PINS);
+    let sinks = VoiceSinks {
+        plain: PLAIN,
+        ..VoiceSinks::default()
+    };
+    assert_crate(env!("CARGO_MANIFEST_DIR"), &sinks, PINS);
 }

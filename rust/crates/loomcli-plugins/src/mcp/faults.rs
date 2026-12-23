@@ -6,11 +6,10 @@ use std::sync::Arc;
 
 use loomcli_core::{
     CommandGraph, CommandNode, DeclarationError, DiagnosticParts, DiagnosticRule, Error,
-    OptionGroupKind, OptionNode, diagnostic_rule, read_extension,
+    OptionGroupKind, OptionNode, diagnostic_rule, escape_control_characters, read_extension,
 };
 
 use super::extension::MCP_COMMAND;
-use crate::wording::shown;
 
 use super::tools::{
     Property, excluded, group_members, properties_of, required_in_call, tool_entries,
@@ -105,10 +104,13 @@ fn view_sentence(path: &[String], view: &str, has_result: bool) -> String {
     let command = if path.is_empty() {
         "The root Command".to_owned()
     } else {
-        let words: Vec<String> = path.iter().map(|word| shown(word)).collect();
+        let words: Vec<String> = path
+            .iter()
+            .map(|word| escape_control_characters(word))
+            .collect();
         format!("Command \"{}\"", words.join(" "))
     };
-    let view = shown(view);
+    let view = escape_control_characters(view);
     if has_result {
         format!(
             "{command} names view \"{view}\" for its MCP tool, which its result does not declare."

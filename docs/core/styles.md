@@ -32,6 +32,14 @@ First-party views escape raw data they interpolate, such as a filename taken fro
 
 The [wire contract](../maintaining/style-wire.md) fixes the delimiters, framing, literal-data rules, and malformed-input behavior. The wire form is internal and is not a persistent interchange format.
 
+### Values in marked text
+
+A sentence that Loom marks as text, a `FatalError`'s message, a message handed to an `out` method, and an `onFailure` hint, is parsed for markup, so a value it repeats passes both escapes, `style.escape(escapeControlCharacters(value))`, once, where the sentence is built. Escaping control characters alone leaves a delimiter in the value live: the value can then style, pad, or drop the text around it.
+
+Text that is not marked, or that something escapes whole afterwards, takes `escapeControlCharacters` alone. Core escapes the message of every failure class but `FatalError`, a view escapes the plain text it is given, and a JSON document, a log field, an MCP reply, and a line written to a stream directly never carry markup. A second `style.escape` would print the first one's escape characters.
+
+A failure form's `message` and a log record hold the resolved text, so a program reads a value's style delimiters as they were given, and its control characters as `\uXXXX` escapes.
+
 ## Default styles and custom colors
 
 The foreground catalog has all sixteen terminal colors:

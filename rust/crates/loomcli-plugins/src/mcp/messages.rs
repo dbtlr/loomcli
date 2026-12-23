@@ -1,6 +1,7 @@
 //! The sentences of the MCP plugin.
 
 use crate::wording::{nowrap_value, shown};
+use loomcli_core::escape_control_characters;
 
 #[loomcli_core::messages(module = "mcp")]
 mod sentences {
@@ -37,6 +38,7 @@ mod sentences {
         agent: &str,
         code: Option<i32>,
     ) -> String {
+        let call = call_ended(agent, "add", code);
         let agent = shown(agent);
         let app = shown(app_name);
         let registration = shown(registration_name);
@@ -48,10 +50,7 @@ mod sentences {
             format!("Fix what {agent} reported, then run {app} mcp install again.")
         };
         joined(&[
-            format!(
-                "{app} could not register with {agent}, because {}.",
-                call_ended(&agent, "add", code)
-            ),
+            format!("{app} could not register with {agent}, because {call}."),
             correction,
         ])
     }
@@ -75,13 +74,13 @@ mod sentences {
         agent: &str,
         code: Option<i32>,
     ) -> String {
+        let call = call_ended(agent, "get", code);
         let agent = shown(agent);
         let app = shown(app_name);
         joined(&[
             format!(
-                "{app} cannot tell whether {agent} already has a server named {}, because {}.",
-                shown(registration),
-                call_ended(&agent, "get", code)
+                "{app} cannot tell whether {agent} already has a server named {}, because {call}.",
+                shown(registration)
             ),
             format!("Fix what {agent} reported, then run {app} mcp install again."),
         ])
@@ -149,6 +148,13 @@ mod sentences {
         ])
     }
 
+    /// `claude's`, or `claude's and codex's`.
+    fn possessives(agents: &[&str]) -> String {
+        let mut names = shown(&agents.join("'s and "));
+        names.push_str("'s");
+        names
+    }
+
     /// The agents an uninstall could not start.
     pub(super) fn uninstall_incomplete(
         app_name: &str,
@@ -156,19 +162,13 @@ mod sentences {
         agents: &[&str],
     ) -> String {
         let app = shown(app_name);
-        let agents: Vec<_> = agents.iter().map(|agent| shown(agent)).collect();
-        let configurations = agents
-            .iter()
-            .map(|agent| format!("{}'s", shown(agent)))
-            .collect::<Vec<_>>()
-            .join(" and ");
         joined(&[
             format!("{app} mcp uninstall could not remove every registration."),
             format!(
-                "Make {} available and run {app} mcp uninstall again, or remove {} from {configurations} MCP configuration yourself.",
+                "Make {} available and run {app} mcp uninstall again, or remove {} from {} MCP configuration yourself.",
                 shown(&agents.join(" and ")),
                 shown(registration),
-                configurations = shown(&configurations)
+                possessives(agents)
             ),
         ])
     }
@@ -260,7 +260,7 @@ mod sentences {
     pub(super) fn arguments_not_object(tool: &str) -> String {
         format!(
             "Tool \"{}\" arguments must be an object. Supply a JSON object of named inputs.",
-            shown(tool)
+            escape_control_characters(tool)
         )
     }
 
@@ -268,8 +268,8 @@ mod sentences {
     pub(super) fn unlisted_argument(tool: &str, key: &str) -> String {
         format!(
             "Tool \"{}\" takes no argument \"{}\". Use a property its input schema lists.",
-            shown(tool),
-            shown(key)
+            escape_control_characters(tool),
+            escape_control_characters(key)
         )
     }
 
@@ -280,7 +280,7 @@ mod sentences {
     pub(super) fn unknown_tool(tool: &str) -> String {
         format!(
             "Unknown tool \"{}\". Call tools/list for the tool names.",
-            shown(tool)
+            escape_control_characters(tool)
         )
     }
 
@@ -289,7 +289,7 @@ mod sentences {
         let command = if path.is_empty() {
             "The root Command".to_owned()
         } else {
-            format!("Command \"{}\"", shown_command(path))
+            format!("Command \"{}\"", escape_control_characters(&path.join(" ")))
         };
         format!("{command} carries mcpCommand and needs a terminal, which no tool call has.")
     }

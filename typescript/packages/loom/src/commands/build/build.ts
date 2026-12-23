@@ -1,7 +1,7 @@
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, parse, resolve } from 'node:path';
 
-import { isNpmPackageName, isPortableName, UsageError } from '@loomcli/core';
+import { isNpmPackageName, isPortableName, style, UsageError } from '@loomcli/core';
 import type { ActionHandler } from '@loomcli/core';
 
 import {
@@ -443,7 +443,7 @@ export const buildApplication: ActionHandler<typeof buildCommand> = async (conte
         return '';
       }
       if (npmBuild.warning !== undefined) {
-        await out.warn(npmBuild.warning);
+        await out.warn(style.escape(npmBuild.warning));
       }
       return `${built(shown(cwd, npmBuild.out), 'npm')}\n`;
     }
@@ -491,7 +491,8 @@ export const buildApplication: ActionHandler<typeof buildCommand> = async (conte
       return '';
     }
     if (outcome.uncarriedSkillsPlugin) {
-      await out.warn(uncarriedWarning(warningName(manifest, releaseName, directory), skills));
+      const name = warningName(manifest, releaseName, directory);
+      await out.warn(style.escape(uncarriedWarning(name, skills)));
     }
     return `${built(shown(cwd, output), target.name)}\n`;
   });

@@ -3,11 +3,8 @@
  * names that sentences of `messages.ts` repeat, which a translation does not rebuild.
  * `tests/message-voice.test.ts` reads this module as a message module.
  */
-import { escapeControlCharacters } from '@loomcli/core';
-
+import { shown } from '../wording.js';
 import type { PackageManagerMethod, UpgradeCommand } from './upgrade.js';
-
-const shown = escapeControlCharacters;
 
 /** A registry installer's install command, a fixed spelling that takes a package and a version. */
 function registryInstall(method: Exclude<PackageManagerMethod, 'brew'>): string {

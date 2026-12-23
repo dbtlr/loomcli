@@ -461,6 +461,18 @@ function advice(home: string): string {
 }
 
 describe('advice when man will not find the pages', () => {
+  // Unescaped, U+E003 and the code after it read as the escape of U+E002, so the path loses characters.
+  it('a home that holds a style delimiter prints as it is in the export line', async () => {
+    const box = sandbox();
+    const home = join(box.root, 'my\uE002\uE003E002home');
+    mkdirSync(home);
+    const result = await run(box, ['manpage', 'install'], { env: { PATH: '/usr/bin' }, home });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe(
+      `export MANPATH="${join(home, '.local', 'share', 'man')}:\${MANPATH-}"\n`,
+    );
+  });
+
   it.each<[string, Record<string, string | undefined>]>([
     ['PATH lacks the home bin folder', { PATH: '/usr/bin' }],
     ['PATH holds the bare home .local folder alone', { PATH: 'HOME/.local:/usr/bin' }],

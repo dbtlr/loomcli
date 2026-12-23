@@ -8,8 +8,6 @@ import type { Phrase } from '@loomcli/core';
 
 import { externalCommandsPhrase } from './phrases.js';
 
-const shown = escapeControlCharacters;
-
 /** One log line: its message, a constant Message Template, and the fields it reads. */
 interface LogText {
   readonly template: Phrase;
@@ -19,7 +17,7 @@ interface LogText {
 /** The `debug` line for the program the plugin starts. */
 function running(program: string): LogText {
   return {
-    fields: { program: shown(program) },
+    fields: { program: escapeControlCharacters(program) },
     template: externalCommandsPhrase('runningProgram'),
   };
 }
@@ -27,7 +25,7 @@ function running(program: string): LogText {
 /** The `trace` line for one `PATH` entry the search passed over. */
 function notIn(program: string, folder: string): LogText {
   return {
-    fields: { folder: shown(folder), program: shown(program) },
+    fields: { folder: escapeControlCharacters(folder), program: escapeControlCharacters(program) },
     template: externalCommandsPhrase('programNotIn'),
   };
 }

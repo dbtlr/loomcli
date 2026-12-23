@@ -18,7 +18,7 @@
 import { expect, test } from 'vite-plus/test';
 
 import { voiceReport } from '../../../scripts/test-voice.js';
-import type { VoiceExceptions, VoiceSinks } from '../../../scripts/test-voice.js';
+import type { PlainText, VoiceExceptions, VoiceSinks } from '../../../scripts/test-voice.js';
 
 /** The bin's sources, which every check reads. */
 const src = new URL('../src/', import.meta.url);
@@ -171,6 +171,18 @@ const exceptions: VoiceExceptions = {
   },
 };
 
+const escapedAtReport =
+  "The bin's sentences are plain text. `report()` and each `out.warn` escape one whole as it enters marked text, `init` writes its lines to the streams itself, and core escapes a usage failure.";
+
+const plain: PlainText = {
+  'commands/build/messages.ts': escapedAtReport,
+  'commands/changelog/messages.ts': escapedAtReport,
+  'commands/init/messages.ts': escapedAtReport,
+  'commands/pr/messages.ts': escapedAtReport,
+  'commands/release/messages.ts': escapedAtReport,
+  'helpers/messages.ts': escapedAtReport,
+};
+
 test('every sentence the loom bin says to an operator keeps the voice the voice test holds', async () => {
-  await expect(voiceReport(src, exceptions, sinks)).resolves.toEqual([]);
+  await expect(voiceReport(src, exceptions, sinks, undefined, plain)).resolves.toEqual([]);
 });
