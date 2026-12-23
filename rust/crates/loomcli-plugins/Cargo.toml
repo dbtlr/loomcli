@@ -58,6 +58,8 @@ sigstore-bundle = { workspace = true, optional = true }
 [features]
 default = []
 # Plugins.
+# The agent hooks plugin's reports declare the formatter's JSON view.
+agent-hooks = ["installation", "format-views", "dep:loomcli-validators", "dep:rustix"]
 background = []
 color = []
 completion = ["completion-extension", "installation", "dep:rustix", "dep:tokio", "tokio/macros"]
@@ -92,9 +94,9 @@ version = ["version-views", "format-views"]
 # Internal, not a plugin: the Markdown subset parser that the help and manpage features share. It
 # reads \p{L} and \p{N} through regex, which only this feature compiles.
 markdown = ["dep:regex"]
-# Internal, not a plugin: the installation record writer that completion, manpage, skills, mcp,
-# self-update, and service share. It digests what it installs with SHA-256 through sha2, and names
-# a system error code, such as a refresh binary's that cannot start, through nix.
+# Internal, not a plugin: the installation record writer that agent hooks, completion, manpage,
+# skills, mcp, self-update, and service share. It digests what it installs with SHA-256 through
+# sha2, and names a system error code, such as a refresh binary's that cannot start, through nix.
 installation = ["dep:sha2", "dep:nix"]
 # Extension descriptor modules.
 completion-extension = []
@@ -120,8 +122,8 @@ rule = []
 step = []
 table = []
 
-# Completion, external commands, self-update, service, skills, and the logging extension ask the system
-# whether the process may write, run, or append to a path.
+# Agent hooks, completion, external commands, self-update, service, skills, and the logging extension
+# ask the system whether the process may write, run, or append to a path.
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs"], optional = true }
 # MCP names the Unix errno in bind failures and accept error logs, and a refresh's log event

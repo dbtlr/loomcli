@@ -1,0 +1,1 @@
+agent-hooks hooks install found no agent to add its hooks to, because neither {sandbox}/claude nor {sandbox}/codex exists. Install claude or codex and start it once, then run agent-hooks hooks install again.

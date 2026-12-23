@@ -17,8 +17,8 @@ use super::unit::UnitValues;
 use super::{Child, messages};
 use crate::installation::{
     CommittedFile, InstallOutcome, InstallRequest, InstallationError, InstalledFile, Observed,
-    PluginRecord, RecordedRead, Refusal, RefusalReason, UninstallOutcome, digest_of, exists,
-    home_of, observe, record_directory, target_refusals, write_failure,
+    PluginRecord, RecordedRead, Refusal, RefusalReason, UninstallOutcome, UninstallRequest,
+    digest_of, exists, home_of, observe, record_directory, target_refusals, write_failure,
 };
 
 /// The unit file's mode whatever the umask: the file holds the unit's environment values, and
@@ -403,11 +403,11 @@ async fn remove_units(
 ) -> Result<(), Error> {
     let unit = &prepared.unit;
     let record = PluginRecord::new(&prepared.record, RECORD_NAME).with_log(run.log);
-    record.check_uninstall(&[])?;
+    record.check_uninstall(&UninstallRequest::new())?;
     for file in files {
         prepared.backend.retire(unit, &file.path).await?;
     }
-    let done = match record.uninstall(&[], run.signal)? {
+    let done = match record.uninstall(&UninstallRequest::new(), run.signal)? {
         UninstallOutcome::Refused(refused) => {
             let path = refused
                 .first()

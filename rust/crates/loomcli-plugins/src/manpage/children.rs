@@ -15,8 +15,8 @@ use super::{WritingVerb, messages};
 use crate::change_events::file_written;
 use crate::installation::{
     InstallOutcome, InstallRequest, InstalledFile, Observed, PluginRecord, RecordedRead, Refusal,
-    RefusalReason, ReplaceOptions, UninstallOutcome, create_directory, digest_of, missing_parents,
-    observe, record_directory, replace_file, required_home,
+    RefusalReason, ReplaceOptions, UninstallOutcome, UninstallRequest, create_directory, digest_of,
+    missing_parents, observe, record_directory, replace_file, required_home,
 };
 
 /// What a child reads from its action: the application, the run, and the lanes it writes.
@@ -305,8 +305,11 @@ pub(super) async fn update_pages(run: &ChildRun<'_>) -> Result<(), Error> {
 pub(super) async fn uninstall_pages(run: &ChildRun<'_>) -> Result<(), Error> {
     let name = &run.graph.name;
     let recorded = read_record(run, "uninstall")?;
-    recorded.file.check_uninstall(&[])?;
-    let done = match recorded.file.uninstall(&[], run.signal)? {
+    recorded.file.check_uninstall(&UninstallRequest::new())?;
+    let done = match recorded
+        .file
+        .uninstall(&UninstallRequest::new(), run.signal)?
+    {
         UninstallOutcome::Refused(refused) => {
             let path = refused
                 .first()

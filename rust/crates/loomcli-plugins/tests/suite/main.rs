@@ -9,6 +9,9 @@
     clippy::type_complexity
 )]
 
+#[cfg(all(feature = "agent-hooks", feature = "format", feature = "verbose"))]
+#[path = "../agent_hooks_support/mod.rs"]
+mod agent_hooks_support;
 #[cfg(feature = "completion")]
 #[path = "../completion_support/mod.rs"]
 mod completion_support;
@@ -46,6 +49,10 @@ mod service_support;
 #[path = "../skills_support/mod.rs"]
 mod skills_support;
 
+#[cfg(all(feature = "agent-hooks", feature = "format", feature = "verbose"))]
+mod agent_hooks;
+#[cfg(all(feature = "agent-hooks", feature = "format", feature = "verbose"))]
+mod agent_hooks_text;
 #[cfg(feature = "completion")]
 mod completion_install;
 #[cfg(feature = "completion")]

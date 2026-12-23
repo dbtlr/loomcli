@@ -12,8 +12,9 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::backend::{Reading, SessionReading};
-use super::members::{aligned_rows, member_rows, unreserved};
+use super::members::{member_rows, unreserved};
 use super::messages;
+use crate::aligned_rows::aligned_rows;
 use crate::logging::extension::{LOGGING_FILES, resolve_logging_files};
 use crate::wording::shown;
 use loomcli_core::Phrase;

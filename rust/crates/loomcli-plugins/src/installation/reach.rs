@@ -59,7 +59,17 @@ pub(super) fn changed_meanwhile(path: &Path) -> io::Error {
     io::Error::other(ReachFailure(messages::folder_changed_meanwhile(path)))
 }
 
-pub(super) fn read_failure(path: &Path, error: io::Error) -> io::Error {
+/// The failure of a JSON file whose bytes are not those the run read.
+pub(super) fn json_file_changed(path: &Path) -> io::Error {
+    io::Error::other(ReachFailure(messages::json_file_changed(path)))
+}
+
+/// The failure of a file the run's user may not read.
+pub(super) fn unreadable(path: &Path) -> io::Error {
+    read_failure(path, ErrorKind::PermissionDenied.into())
+}
+
+pub(crate) fn read_failure(path: &Path, error: io::Error) -> io::Error {
     let sentence = match error.kind() {
         ErrorKind::NotADirectory => messages::path_blocked(path),
         ErrorKind::PermissionDenied => messages::read_unreadable(path),
@@ -68,7 +78,15 @@ pub(super) fn read_failure(path: &Path, error: io::Error) -> io::Error {
     with_sentence(error, sentence)
 }
 
+/// The failure a write at `path` raises in place of `error`. One that already names a path and a
+/// step, as a check made before a rename does, passes through.
 pub(crate) fn write_failure(path: &Path, error: io::Error) -> io::Error {
+    if error
+        .get_ref()
+        .is_some_and(|source| source.is::<ReachFailure>())
+    {
+        return error;
+    }
     let sentence = match error.kind() {
         ErrorKind::NotADirectory | ErrorKind::AlreadyExists => messages::path_blocked(path),
         ErrorKind::PermissionDenied => messages::write_unwritable(path, false),

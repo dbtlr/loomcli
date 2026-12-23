@@ -1,12 +1,13 @@
 //! The installed-files module: the writer side of the installation record that the first-party
 //! plugins which install files outside the application share — completion scripts, man pages,
-//! agent skills, MCP registrations, the self-update binary record, and service units.
+//! agent skills, agent hooks, MCP registrations, the self-update binary record, and service
+//! units.
 //!
 //! Core reads the installation record (`install.json`, through `loomcli_core::shipping`); this
 //! module writes each plugin's own file beside it, `<record>/<plugin>.json`, under the
 //! reference's [installation record] contract. It is internal to the pack: no
 //! feature exports it, and the `installation` feature that compiles it is turned on by the
-//! `completion`, `manpage`, `skills`, `mcp`, `self-update`, and `service` features.
+//! `agent-hooks`, `completion`, `manpage`, `skills`, `mcp`, `self-update`, and `service` features.
 //!
 //! [installation record]: https://github.com/dbtlr/loomcli/blob/main/docs/core/installation-record.md
 //!
@@ -40,8 +41,13 @@
 //!   encoding (UTF-8 with or without a byte order mark), its line endings, and its mode, and never
 //!   removes the file. The plugin decides beforehand, with [`inspect_startup_file`], whether it
 //!   may change the file; it lists no line for one it may not, and releases a recorded line it can
-//!   no longer change through [`InstallRequest::release`] or [`PluginRecord::uninstall`]'s
-//!   `release`.
+//!   no longer change through [`InstallRequest::release`] or an
+//!   [`UninstallRequest`]'s `release`.
+//! - **JSON entries.** An agent's settings file is the operator's too: the module adds, replaces,
+//!   or removes one value in one array of it, keeps every other byte, its encoding, and its mode,
+//!   and never removes the file. It writes through a staging file, and right before the rename the
+//!   file must still hold the bytes the plan read, or nothing when it is new. The plugin decides
+//!   beforehand, with `read_json_file`, whether it may change the file.
 //! - **Registrations.** The MCP plugin records an agent registration it never applies itself:
 //!   [`PluginRecord::write_pending_registration`] before the agent's own call,
 //!   [`PluginRecord::write_committed_registration`] (or [`PluginRecord::delete`]) after it.
@@ -53,14 +59,15 @@
 //! | The record directory, or the operator-facing refusal | [`record_directory`]`(name, &host)` |
 //! | The home folder, or its refusal | [`required_home`], [`home_refusal`], [`home_of`], [`absolute_variable`] |
 //! | One plugin's file | [`PluginRecord::new`]`(record, plugin)` |
-//! | Install files, folders, startup lines | [`PluginRecord::install`] with an [`InstallRequest`] |
+//! | Install files, folders, startup lines, JSON entries | [`PluginRecord::install`] with an [`InstallRequest`] |
 //! | Check whether an install can write, without changing files | `PluginRecord::check_install` with an [`InstallRequest`] |
-//! | Check whether an uninstall can remove, without changing files | `PluginRecord::check_uninstall` with the released startup files |
-//! | Uninstall | [`PluginRecord::uninstall`] |
+//! | Check whether an uninstall can remove, without changing files | `PluginRecord::check_uninstall` with an [`UninstallRequest`] |
+//! | Uninstall | [`PluginRecord::uninstall`] with an [`UninstallRequest`] |
 //! | Read what is recorded, without writing | [`PluginRecord::read`], [`PluginRecord::directories`], [`PluginRecord::has_pending`], [`PluginRecord::read_registration`] |
 //! | Judge targets before acting (`status`, `--check`) | [`target_refusals`], [`folder_refusals`] |
 //! | Hand a shared directory to a sibling file | [`PluginRecord::adopt_directories`] |
 //! | Judge a startup file before listing a line | [`inspect_startup_file`] |
+//! | Judge a JSON file before listing an entry | `read_json_file`, then `read_strict` |
 //! | Prepare and write folders with no record (project skills) | `prepare_unrecorded_folders`, then [`write_folder`] |
 //! | Replace one file atomically (self-update's `install.json`) | [`replace_file`] with [`ReplaceOptions`] |
 //! | Run the new binary's `update` after a self-update | [`refresh_by_running`] |
@@ -80,10 +87,11 @@
 //! [`InstallOutcome::Refused`] and [`UninstallOutcome::Refused`] list each [`Refusal`] with its
 //! [`RefusalReason`], whose [`RefusalReason::as_str`] is the reference's spelling. An install's
 //! [`Installed`] lists `written` (files, then folders, as listed), `removed` (recorded files no
-//! longer listed and unchanged, then recorded folders no longer listed), `kept` (recorded files
-//! no longer listed that someone changed), `replaced` (folders the force mode took over, `None`
-//! when none) and `lines` (a [`StartupLinesOutcome`], `None` when no line was listed, recorded, or
-//! released). Each plugin states these to the operator under its own contract.
+//! longer listed and unchanged, then recorded folders no longer listed), `kept` (recorded files no
+//! longer listed that someone changed), `replaced` (folders the force mode took over, `None` when
+//! none) and `lines` (a [`StartupLinesOutcome`], `None` when no line was listed, recorded, or
+//! released) and `entries` (an [`EntryOutcome`] for each JSON entry). Each plugin states these to
+//! the operator under its own contract.
 //!
 //! # Worked example
 //!
@@ -94,7 +102,7 @@
 //! ```ignore
 //! use crate::installation::{
 //!     InstallOutcome, InstallRequest, InstalledFile, InstalledLine, PluginRecord,
-//!     UninstallOutcome, record_directory,
+//!     UninstallOutcome, UninstallRequest, record_directory,
 //! };
 //!
 //! // In an action: `ctx.host`, `ctx.signal`.
@@ -132,18 +140,22 @@
 //! // Uninstall: removes the script if unchanged (else keeps and reports it), removes every line
 //! // equal to the recorded text from ~/.bashrc (never the file), removes notes/completion/ and
 //! // notes/ once empty, deepest first, and deletes `completion.bash.json`.
-//! if let UninstallOutcome::Uninstalled(done) = bash.uninstall(&[], &ctx.signal)? {
+//! let request = UninstallRequest::new();
+//! if let UninstallOutcome::Uninstalled(done) = bash.uninstall(&request, &ctx.signal)? {
 //!     // done.removed == [script]; done.lines.unwrap().removed == [StartupLine { rc, line }].
 //! }
 //! ```
 
 mod application_folders;
 mod disk;
+mod entries;
 mod files;
 mod folders;
+mod json_text;
 mod lines;
 pub(crate) mod messages;
 #[cfg(any(
+    feature = "agent-hooks",
     feature = "service",
     feature = "completion",
     feature = "skills",
@@ -170,25 +182,34 @@ pub use disk::{
     exists, missing_parents, observe, real_path, remove_empty_directory, remove_staging_files,
     replace_file, retired_path, set_probe, staging_path,
 };
+pub use entries::{EntryChange, EntryOutcome, InstalledEntry};
+#[cfg(feature = "agent-hooks")]
+pub(crate) use entries::{JsonFileRead, read_json_file, same_entry};
 #[cfg(feature = "skills")]
 pub(crate) use files::prepare_unrecorded_folders;
 pub use files::{
     InstallOutcome, InstallRequest, Installed, InstalledFile, InstalledFolder, PluginRecord,
-    RecordedRead, Refusal, RefusalReason, RegistrationRead, UninstallOutcome, Uninstalled,
-    UninstalledLines, folder_refusals, target_refusals,
+    RecordedRead, Refusal, RefusalReason, RegistrationRead, UninstallOutcome, UninstallRequest,
+    Uninstalled, UninstalledLines, folder_refusals, target_refusals,
 };
 pub use folders::{FolderFile, fill_folder, remove_folder_leftovers, remove_whole, write_folder};
 #[cfg(feature = "skills")]
 pub(crate) use folders::{changed_references, stale_files};
+#[cfg(feature = "agent-hooks")]
+pub(crate) use json_text::{equal_json, read_strict};
 pub use lines::{InstalledLine, StartupLinesOutcome};
+#[cfg(feature = "agent-hooks")]
+pub(crate) use reach::read_failure;
 #[cfg(feature = "service")]
 pub(crate) use reach::write_failure;
 pub use record::{
-    Committed, CommittedFile, FolderDigest, FolderPrior, Pending, PendingFile, PendingFolder,
-    PendingLine, PendingRegistration, PluginFile, RecordedFolder, RecordedRegistration,
-    StartupLine, is_line_text, plugin_file_path,
+    Committed, CommittedFile, FolderDigest, FolderPrior, JsonEntry, Pending, PendingEntry,
+    PendingFile, PendingFolder, PendingLine, PendingRegistration, PluginFile, RecordedFolder,
+    RecordedRegistration, StartupLine, is_line_text, plugin_file_path,
 };
 pub use refresh::{Refresh, RefreshContext, refresh_by_running};
+#[cfg(feature = "agent-hooks")]
+pub(crate) use startup::NotFile;
 pub use startup::{StartupEncoding, StartupFileState, inspect_startup_file};
 pub(crate) use system_code::system_code;
 

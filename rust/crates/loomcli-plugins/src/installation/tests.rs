@@ -1,15 +1,17 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
+use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use loomcli_core::{Error, FailureFacts, FatalError, nowrap};
 
-use super::{InstallationError, retired_path};
+use super::{InstallationError, Step, retired_path, set_probe};
 
 #[cfg(all(
     test,
     any(
+        feature = "agent-hooks",
         feature = "service",
         feature = "completion",
         feature = "skills",
@@ -19,6 +21,36 @@ use super::{InstallationError, retired_path};
 pub(super) mod check_race;
 #[cfg(test)]
 pub(super) mod folder_cleanup;
+mod json_entries;
+
+/// What a test does at a step of its thread's run.
+type Trap = Box<dyn Fn(Step<'_>)>;
+
+thread_local! {
+    static TRAP: RefCell<Option<Trap>> = const { RefCell::new(None) };
+}
+
+/// Runs `run` with `trap` at every step of this thread. A process takes one probe, so every test
+/// shares this one.
+fn at_steps<T>(trap: impl Fn(Step<'_>) + 'static, run: impl FnOnce() -> T) -> T {
+    /// Takes the trap away however the run ends.
+    struct Sprung;
+    impl Drop for Sprung {
+        fn drop(&mut self) {
+            TRAP.set(None);
+        }
+    }
+    set_probe(|step| {
+        TRAP.with_borrow(|trap| {
+            if let Some(trap) = trap {
+                trap(step);
+            }
+        });
+    });
+    TRAP.set(Some(Box::new(trap)));
+    let _sprung = Sprung;
+    run()
+}
 
 struct Sandbox(PathBuf);
 

@@ -1,6 +1,6 @@
 # loomcli-plugins
 
-Every first-party plugin of [Loom CLI](https://github.com/dbtlr/loomcli) for Rust and the pack views, one Cargo feature each: help, version, format, manifest, completion, MCP, configuration, logging, skills, self-update, service, and the rest. The crate has no default features, so depending on it installs nothing. An application turns on the features of the plugins it lists in `Application::plugins`.
+Every first-party plugin of [Loom CLI](https://github.com/dbtlr/loomcli) for Rust and the pack views, one Cargo feature each: help, version, format, manifest, completion, MCP, configuration, logging, skills, agent hooks, self-update, service, and the rest. The crate has no default features, so depending on it installs nothing. An application turns on the features of the plugins it lists in `Application::plugins`.
 
 ## Install
 

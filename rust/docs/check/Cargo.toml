@@ -15,6 +15,7 @@ workspace = true
 loomcli-core = { path = "../../crates/loomcli-core" }
 loomcli-mcp = { path = "../../crates/loomcli-mcp" }
 loomcli-plugins = { path = "../../crates/loomcli-plugins", features = [
+    "agent-hooks",
     "background",
     "box",
     "color",

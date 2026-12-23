@@ -1,0 +1,14 @@
+agent-hooks hooks · Manage this application's hooks in your coding agents.
+
+USAGE
+  agent-hooks hooks <command> [options]
+
+COMMANDS
+  install    Add this application's hooks to your coding agents.
+  status     Report whether this application's hooks are in your coding agents' settings.
+  uninstall  Remove this application's hooks from your coding agents.
+
+GLOBAL OPTIONS
+  -h, --help  Show this help.
+
+Run agent-hooks hooks <command> --help for command details.

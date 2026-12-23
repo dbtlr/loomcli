@@ -7,11 +7,19 @@ use loomcli_core::escape_control_characters;
 mod sentences {
     #[cfg(feature = "completion-extension")]
     pub(crate) const EXPECTED_TRUE: &str = "Expected true.";
-    #[cfg(any(feature = "format-views", feature = "manifest"))]
+    #[cfg(any(
+        feature = "format-views",
+        feature = "manifest",
+        feature = "installation"
+    ))]
     pub(crate) const INVALID_SERIALIZER_UTF8: &str = "the serializer wrote invalid UTF-8";
     /// The sentence both encode failures start with. The engine's reason differs between libraries and
     /// can hold data, so it stays on the error's source and out of the message.
-    #[cfg(any(feature = "format-views", feature = "manifest"))]
+    #[cfg(any(
+        feature = "format-views",
+        feature = "manifest",
+        feature = "installation"
+    ))]
     #[cfg_attr(not(feature = "format-views"), allow(dead_code))]
     pub(crate) const ENCODE_FAILURE: &str =
         "The value cannot be encoded as JSON. Emit plain JSON data from the action.";

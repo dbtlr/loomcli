@@ -76,6 +76,9 @@ pub(super) fn check_pending_staging(pending: &Pending) -> io::Result<()> {
     for line in &pending.lines {
         check_staging_files(&real_path_of(&line.path)?)?;
     }
+    for entry in &pending.entries {
+        check_staging_files(&real_path_of(&entry.path)?)?;
+    }
     Ok(())
 }
 

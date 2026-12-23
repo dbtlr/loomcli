@@ -208,8 +208,12 @@ pub fn retired_path(path: &Path) -> PathBuf {
     marked_path(path, RETIRED_SUFFIX)
 }
 
+/// A last check a replacement makes, whose error stops it.
+type LastCheck<'a> = &'a dyn Fn() -> Result<(), InstallationError>;
+
 /// How a replacement writes its staging file: the permission bits it takes whatever the umask,
-/// whether it is flushed to disk before the rename, and the signal read just before the rename.
+/// whether it is flushed to disk before the rename, the signal read just before the rename, and a
+/// last check made there.
 #[derive(Clone, Copy, Default)]
 pub struct ReplaceOptions<'a> {
     /// The permission bits the file takes whatever the umask; the umask applies to `0o666` when
@@ -219,6 +223,8 @@ pub struct ReplaceOptions<'a> {
     pub durable: bool,
     /// The signal read just before the rename.
     pub signal: Option<&'a dyn Cancellation>,
+    /// The check made just before the rename, after the signal is read.
+    pub before_rename: Option<LastCheck<'a>>,
 }
 
 impl<'a> ReplaceOptions<'a> {
@@ -257,6 +263,15 @@ impl<'a> ReplaceOptions<'a> {
     pub fn signal(self, signal: &'a dyn Cancellation) -> Self {
         Self {
             signal: Some(signal),
+            ..self
+        }
+    }
+
+    /// Makes `check` just before the rename.
+    #[must_use]
+    pub fn before_rename(self, check: LastCheck<'a>) -> Self {
+        Self {
+            before_rename: Some(check),
             ..self
         }
     }
@@ -312,6 +327,9 @@ pub fn replace_file(
         if let Some(signal) = options.signal {
             read_signal(signal)?;
         }
+        if let Some(check) = options.before_rename {
+            check()?;
+        }
         rename(&staging, path)?;
         Ok(())
     })();
@@ -335,8 +353,7 @@ pub fn create_new(path: &Path, content: &[u8], mode: Option<u32>) -> io::Result<
         content,
         &ReplaceOptions {
             mode,
-            durable: false,
-            signal: None,
+            ..ReplaceOptions::default()
         },
     )?;
     Ok(true)

@@ -14,8 +14,8 @@ use super::shells::{SHELLS, Shell};
 use super::startup::{judge_startup, must_release};
 use super::{Verb, messages};
 use crate::installation::{
-    InstallationError, RecordedRead, StartupLine, UninstallOutcome, Uninstalled, real_path,
-    record_directory,
+    InstallationError, RecordedRead, StartupLine, UninstallOutcome, UninstallRequest, Uninstalled,
+    real_path, record_directory,
 };
 
 /// A shell an uninstall removes, with the recorded lines it releases.
@@ -54,21 +54,21 @@ async fn report_scripts(
     Ok(())
 }
 
-/// The startup files whose recorded lines a shell's uninstall releases, each once.
-fn release_of(planned: &Planned) -> Vec<PathBuf> {
+/// A shell's uninstall, which releases the recorded lines of these startup files, each once.
+fn request_of(planned: &Planned) -> UninstallRequest {
     let mut release: Vec<PathBuf> = Vec::new();
     for entry in &planned.released {
         if !release.contains(&entry.path) {
             release.push(entry.path.clone());
         }
     }
-    release
+    UninstallRequest::new().release(release)
 }
 
 /// The module's reads and checks of every shell an uninstall removes, before it removes any.
 fn check_shells(record: &Path, planned: &[Planned]) -> Result<(), Error> {
     for entry in planned {
-        shell_record(record, entry.recorded.shell).check_uninstall(&release_of(entry))?;
+        shell_record(record, entry.recorded.shell).check_uninstall(&request_of(entry))?;
     }
     Ok(())
 }
@@ -76,10 +76,9 @@ fn check_shells(record: &Path, planned: &[Planned]) -> Result<(), Error> {
 /// Removes one shell's recorded script and lines through the module, then states each.
 async fn remove_shell(run: &ChildRun, record: &Path, planned: &Planned) -> Result<(), Error> {
     let Planned { recorded, released } = planned;
-    let release = release_of(planned);
     let outcome = shell_record(record, recorded.shell)
         .with_log(&run.log)
-        .uninstall(&release, &run.signal)?;
+        .uninstall(&request_of(planned), &run.signal)?;
     let outcome = match outcome {
         UninstallOutcome::Uninstalled(done) => done,
         UninstallOutcome::Refused(refused) => {

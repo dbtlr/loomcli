@@ -1,0 +1,2 @@
+agent-hooks: Option "--agent": Expected one of: claude, codex.
+Run "agent-hooks hooks install --help" to see the usage.

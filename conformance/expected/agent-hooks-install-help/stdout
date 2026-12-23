@@ -1,0 +1,12 @@
+agent-hooks hooks install · Add this application's hooks to your coding agents.
+
+USAGE
+  agent-hooks hooks install [options]
+
+OPTIONS
+      --agent <agent>    The agent to add them to: claude or codex. Every agent found when left out. One of: claude, codex.
+      --format <format>  Select the output format, text by default. One of: text, json, jsonl.
+      --fields <fields>  Select top-level fields of json and jsonl output, as a comma list.  (repeatable)
+
+GLOBAL OPTIONS
+  -h, --help  Show this help.

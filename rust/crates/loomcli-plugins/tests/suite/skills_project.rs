@@ -555,6 +555,36 @@ async fn writes_nothing_to_the_installation_record() {
     assert!(!box_.state.join("notes").exists());
 }
 
+// The installation record is UTF-8 text, so it cannot list a folder under such a home.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_global_install_under_a_home_that_is_not_utf8_fails_before_it_changes_anything() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    use loomcli_core::RunOptions;
+    use loomcli_testing::{MockFields, mock_process};
+
+    let box_ = sandbox();
+    let home = box_.root.join(OsStr::from_bytes(b"home\xff"));
+    fs::create_dir(&home).unwrap();
+    let app = crate::skills_support::application(&box_, &Scenario::default());
+    let process = mock_process(
+        MockFields::new()
+            .home(&home)
+            .env("XDG_STATE_HOME", box_.state.to_str().unwrap())
+            .argv(["skills", "install"]),
+    );
+    let code = app.run(RunOptions::new().process(process.clone())).await;
+    assert_eq!(code.get(), 1);
+    assert_eq!(
+        process.stderr_text(),
+        "The installation record holds UTF-8 paths, and the path of a file it would list is not UTF-8. Use a folder whose path is UTF-8, then run the command again.\n"
+    );
+    assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
+    assert!(!box_.state.join("notes").exists());
+}
+
 // Linux lets the fixture create a non-Unicode directory beside the literal U+FFFD spelling.
 #[cfg(target_os = "linux")]
 #[tokio::test]

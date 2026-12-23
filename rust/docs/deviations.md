@@ -146,7 +146,7 @@ A difference that exists only at a limit of the programming language has no row:
 | Box | A box with no content over data that is not a string does not compile, so the reference's run-time failure `Style helpers require a string.` is unreachable. | The type that frames text is a string type. |
 | Configuration | The factories take builders: `table(TableConfig::new())` or `table(vec![Column::new("count").header("COUNT").align(Alignment::Right), "source".into()])`, `records(RecordsConfig::new("key").fields(&["kind"]))` or `.field_list(vec![Field::new("kind").format(…)])`, `list(ListConfig::new().ordered(true).format(…).children(|item| item.parts.as_slice()))`, and `heading(HeadingConfig::new().level(HeadingLevel::Two))`. A list's `children` returns a slice, an empty one for none. | Rust has no optional-member object literal; the builders follow the crate's convention for types the author builds. |
 
-## Installation record writer (the installed-files module shared by completion, manpage, skills, mcp, self-update, service)
+## Installation record writer (the installed-files module shared by completion, manpage, skills, agent hooks, mcp, self-update, service)
 
 | Area | What differs | Why |
 | --- | --- | --- |

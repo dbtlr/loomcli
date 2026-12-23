@@ -1,0 +1,1 @@
+- Fix `skills install` for a home folder whose path is not UTF-8. Its failure now says to use a folder whose path is UTF-8.

@@ -26,6 +26,22 @@ pub fn posix_quoted(name: &str) -> String {
     format!("'{}'", name.replace('\'', "'\\''"))
 }
 
+/// The text as one word a POSIX shell reads back as the text: as written when it is not empty and
+/// holds only ASCII letters, digits, `_`, `.`, `/`, `:`, and `-`, and otherwise single-quoted.
+#[cfg(any(feature = "agent-hooks", feature = "skills"))]
+#[must_use]
+pub fn shell_word(text: &str) -> String {
+    let plain = !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_./:-".contains(&byte));
+    if plain {
+        text.to_owned()
+    } else {
+        posix_quoted(text)
+    }
+}
+
 /// The name as a Fish single-quoted string, which reads `\\` and `\'` as escapes.
 #[must_use]
 pub fn fish_quoted(name: &str) -> String {
