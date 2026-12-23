@@ -212,3 +212,17 @@ test('-q keeps the warning, and a value in it prints as it is', async () => {
       '⚠ Option "--fields" names "\u{E000}x", which the output does not hold. The output holds \u{E000}k.\n',
   });
 });
+
+test('a message the action writes after its result follows the warning', async () => {
+  const save = new Command('save').result<unknown>({ views: { text } }).action(async ({ out }) => {
+    await out.results({ id: 1 });
+    await out.success('Saved.');
+  });
+  const app = new Application('app', { plugins: [format()] }).command(save);
+  await expect(runOnMock(app, { argv: ['save', ...jsonl, 'id,log'] })).resolves.toEqual({
+    status: 0,
+    stderr:
+      '⚠ Option "--fields" names "log", which the output does not hold. The output holds id.\n✔ Saved.\n',
+    stdout: '{"id":1}\n',
+  });
+});

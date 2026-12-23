@@ -1,19 +1,23 @@
 //! The formatter's field list validator and its transforms for values and rows.
 
 use std::collections::HashSet;
+use std::task::{Context, Waker};
 
 use loomcli_core::{
-    CommandTarget, Error, Extension, InputError, InputIdentity, InputKind, InputProblem,
-    InputSchema, InvokedBy, Issue, MiddlewareContext, NoOptions, Phrase, ResultKindName,
+    BoxFuture, CommandTarget, Error, Extension, InputError, InputIdentity, InputKind, InputProblem,
+    InputSchema, InvokedBy, Issue, MiddlewareContext, NoOptions, Out, Phrase, ResultKindName,
     ResultTransform, ValidationContext, Validator, read_extension, with_schema_dialect,
 };
 use serde_json::{Map, Value};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use super::messages;
 
 pub(super) const PROVIDED_VIEWS: Extension<CommandTarget, Vec<String>> =
     Extension::new("@loomcli/plugins/format/provided-views");
+
+/// The warnings whose writes started and have to wait, for the middleware to finish.
+pub(super) type WarningWrites = UnboundedReceiver<BoxFuture<'static, ()>>;
 
 /// Reads one comma list without changing the literal spelling of each field.
 pub(super) struct FieldList;
@@ -38,10 +42,10 @@ impl Validator for FieldList {
 
 /// Assigns the transform after the formatter selected the view. Only an appended view
 /// accepts field selection, and a held fault takes precedence over the refusal. The transform
-/// sends each warning to `warnings`, because it cannot wait for a write.
+/// starts each warning's write and sends one that has to wait to `waiting`.
 pub(super) fn select_fields(
     context: &MiddlewareContext<NoOptions>,
-    warnings: UnboundedSender<Phrase>,
+    waiting: UnboundedSender<BoxFuture<'static, ()>>,
 ) -> Result<(), Error> {
     let Some(result) = context
         .command
@@ -76,7 +80,8 @@ pub(super) fn select_fields(
     let mut fields = Fields {
         names,
         spelling,
-        warnings,
+        out: context.out.clone(),
+        waiting,
         warned: false,
     };
     let transform = match result.kind {
@@ -133,15 +138,26 @@ const ROW_JUDGMENT: Judgment = Judgment {
 struct Fields {
     names: Vec<String>,
     spelling: &'static str,
-    warnings: UnboundedSender<Phrase>,
+    out: Out,
+    waiting: UnboundedSender<BoxFuture<'static, ()>>,
     /// Whether a value that is not an object has been warned about.
     warned: bool,
 }
 
 impl Fields {
+    /// Starts the warning's write at once, which takes its place in stderr's order ahead of what
+    /// the action writes next. A transform cannot wait, so the middleware finishes a write that is
+    /// still pending. A failed write is let go here, and the run reports the stream that refused it.
     fn warn(&self, sentence: Phrase) {
-        // The middleware receives until the rest of the chain settles, and nothing renders later.
-        let _ = self.warnings.send(sentence);
+        let out = self.out.clone();
+        let mut write: BoxFuture<'static, ()> = Box::pin(async move {
+            let _ = out.warn(sentence).await;
+        });
+        let started = write.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        if started.is_pending() {
+            // The middleware receives until the rest of the chain settles.
+            let _ = self.waiting.send(write);
+        }
     }
 
     /// Warns when a named field is in none of `keys`, listing them.

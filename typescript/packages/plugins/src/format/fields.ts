@@ -39,7 +39,7 @@ interface Spellings {
   readonly format: string;
 }
 
-/** The spellings a run's failures name the two options by. */
+/** The spellings a run's refusal and warnings name the two options by. */
 function spellingsOf(invokedBy: 'argv' | 'name'): Spellings {
   return invokedBy === 'name'
     ? { fields: 'fields', format: 'format' }
@@ -61,7 +61,7 @@ function fieldsFailure(sentence: Phrase, spellings: Spellings): InputError {
   ]);
 }
 
-/** The kind of a value that holds no fields, as the failure names it. */
+/** The kind of a value that holds no fields, as the warning names it. */
 function kindOf(value: unknown): FieldlessKind {
   if (Array.isArray(value)) {
     return 'array';
@@ -157,8 +157,9 @@ function valueFields(selection: Selection): ResultTransform {
 }
 
 /**
- * The transform over a rows result, which core calls with each row as it arrives: the first row
- * decides which fields are known, so a later row that lacks one leaves it out.
+ * The transform over a rows result, which core calls with one row at a time, as each arrives under a
+ * row view and once the source has ended under a whole view: the first row decides which fields are
+ * known, so a later row that lacks one leaves it out.
  */
 function rowFields(selection: Selection): ResultTransform {
   const kept = picker(selection);

@@ -292,3 +292,54 @@ async fn a_mistake_seen_before_the_action_still_exits_2_and_writes_nothing() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_message_the_action_writes_after_its_result_follows_the_warning() {
+    let process = process(&[&["save"][..], &jsonl("id,log")].concat());
+    let text = View::new(|_: &Value, _: &ViewContext| "text\n".to_owned());
+    let command = Command::new("save")
+        .result(ResultViews::new().view("text", text))
+        .action(|ctx: Context<NoInputs, ValueResult<Value>>| async move {
+            ctx.out.results(json!({ "id": 1 })).await?;
+            ctx.out.success("Saved.").await
+        });
+    Application::new("app")
+        .plugins(plugins())
+        .command(command)
+        .run(RunOptions::new().process(Arc::clone(&process) as Arc<dyn ProcessHandle>))
+        .await;
+    assert_eq!(
+        process.stderr_text(),
+        "⚠ Option \"--fields\" names \"log\", which the output does not hold. The output holds id.\n✔ Saved.\n"
+    );
+}
+
+#[tokio::test]
+async fn a_source_that_never_yields_still_gets_the_warning_before_its_second_row() {
+    let process = process(&[&["save"][..], &jsonl("log")].concat());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let text = View::new(|_: &[Value], _: &ViewContext| "text\n".to_owned());
+    let (reader, held) = (Arc::clone(&process), Arc::clone(&seen));
+    let command = Command::new("save")
+        .rows(RowViews::<Value>::new().view("text", text))
+        .action(move |ctx: Context<NoInputs, RowsResult<Value>>| {
+            let (reader, held) = (Arc::clone(&reader), Arc::clone(&held));
+            let rows = (1..=2).map(move |id| {
+                held.lock().unwrap().push(reader.stderr_text());
+                json!({ "id": id })
+            });
+            async move { ctx.out.results(RowSource::iter(rows)).await }
+        });
+    Application::new("app")
+        .plugins(plugins())
+        .command(command)
+        .run(RunOptions::new().process(Arc::clone(&process) as Arc<dyn ProcessHandle>))
+        .await;
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            "",
+            "⚠ Option \"--fields\" names \"log\", which the first row does not hold. The first row holds id.\n"
+        ]
+    );
+}
