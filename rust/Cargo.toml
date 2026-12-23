@@ -7,6 +7,8 @@ members = ["crates/*", "examples/*", "conformance/apps/*", "conformance/harness"
 [workspace.package]
 version = "0.21.0"
 edition = "2024"
+# The oldest compiler the published crates build on. scripts/check-minimum-version.sh checks them on
+# it, in CI's `rust / minimum version` job, so raise it when a crate needs a newer one.
 rust-version = "1.95"
 license = "MIT"
 repository = "https://github.com/dbtlr/loomcli"
