@@ -1,13 +1,13 @@
 import { constants, createReadStream, open } from 'node:fs';
 import type { BigIntStats } from 'node:fs';
-import { access, stat } from 'node:fs/promises';
+import { access } from 'node:fs/promises';
 import { isAbsolute, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 
 import type { StandardSchemaV1 } from '@standard-schema/spec';
 
-import { aliasesProcessStdin } from '../host/process-handle.js';
+import { aliasesProcessStdin, sourceStats } from '../host/process-handle.js';
 import type { Host } from '../host/types.js';
 import { carriedIssue, phrasedIssue } from '../localization/issues.js';
 import { inputPhrase } from './phrases.js';
@@ -65,6 +65,11 @@ function stdinContent(host: Host): Content {
   });
 }
 
+/**
+ * The errors of a probe that are a verdict on the path, which rejects it, rather than a failure of
+ * the probe itself. Darwin reports `EBADF` for a `/dev/fd` path whose descriptor is closed, where
+ * Linux reports `ENOENT`.
+ */
 const verdicts = new Set([
   'ENOENT',
   'ENOTDIR',
@@ -73,6 +78,7 @@ const verdicts = new Set([
   'ELOOP',
   'ENAMETOOLONG',
   'EINVAL',
+  'EBADF',
 ]);
 
 function openFile(path: string): Promise<number> {
@@ -92,19 +98,19 @@ function openFile(path: string): Promise<number> {
  * process's own stdin reached through a filesystem alias. A path reaches the real file system,
  * so the check applies whatever the run's process handle.
  */
-async function acceptsSource(source: BigIntStats, scope: ContentScope): Promise<boolean> {
+function acceptsSource(source: BigIntStats, scope: ContentScope): boolean {
   return (
     source.isFile() ||
     ((source.isFIFO() || source.isCharacterDevice() || source.isBlockDevice()) &&
-      !(scope.named && (await aliasesProcessStdin(source))))
+      !(scope.named && aliasesProcessStdin(source)))
   );
 }
 
-/** Metadata and access checks do not open a FIFO or consume an input stream. */
+/** Metadata and access checks neither wait on a FIFO nor consume an input stream. */
 async function readableSource(path: string, scope: ContentScope): Promise<boolean> {
   try {
-    const info = await stat(path, { bigint: true });
-    if (!(await acceptsSource(info, scope))) {
+    const info = await sourceStats(path);
+    if (!acceptsSource(info, scope)) {
       return false;
     }
     await access(path, constants.R_OK);
@@ -140,7 +146,7 @@ async function* fileChunks(path: string): AsyncGenerator {
   yield* createReadStream(path, { fd });
 }
 
-/** A successful probe leaves opening the file to the action's first read. */
+/** A successful probe reads nothing: the action's first read opens the file afresh. */
 async function fileContent(
   name: string,
   scope: ContentScope,

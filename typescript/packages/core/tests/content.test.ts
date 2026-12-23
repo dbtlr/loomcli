@@ -106,6 +106,55 @@ test('a named content path cannot read process stdin through a symlink', async (
   }
 });
 
+// Each case repeats its probe, because one lookup disturbs only some of them.
+test('a named content path cannot read process stdin while others look it up', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'loom-content-stdin-contended-'));
+  try {
+    const path = join(directory, 'input');
+    await symlink('/dev/stdin', path);
+    const result = invoke(new URL('fixtures/content-process.mjs', import.meta.url), [
+      'named-pipe-contended',
+      path,
+    ]);
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      outcomes: [
+        {
+          exitCode: 2,
+          messages: 'content: Argument "file": Expected a readable file that exists.\n',
+          output: '',
+          status: 'failed',
+        },
+      ],
+      remaining: 'transport sentinel\n',
+    });
+  } finally {
+    await rm(directory, { recursive: true });
+  }
+});
+
+test('argv content paths accept an open descriptor while others look it up', () => {
+  const result = invoke(new URL('fixtures/content-process.mjs', import.meta.url), [
+    'argv-pipe-contended',
+    '/dev/fd/0',
+  ]);
+  expect(result).toEqual({ status: 0, stderr: '', stdout: '2000\n' });
+});
+
+test('a content path to a closed descriptor is an input error', async () => {
+  const result = await invokeFixture(new URL('fixtures/content.mjs', import.meta.url), [
+    'scalar',
+    '--file',
+    '/dev/fd/1000000',
+  ]);
+  expect(result).toEqual({
+    status: 2,
+    stderr: 'content: Option "--file": Expected a readable file that exists.\n',
+    stdout: '',
+  });
+});
+
 test('a named regular file opens independently when the same file is redirected to stdin', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'loom-content-redirected-'));
   try {

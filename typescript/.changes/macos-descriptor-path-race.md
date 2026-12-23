@@ -1,0 +1,2 @@
+- Fix content inputs on macOS that name `/dev/stdin`, a `/dev/fd` path, or a symlink to one while another process looks up the same descriptor number. A command-line call no longer fails at random on an open descriptor, and a call by name, such as `invoke()` or an MCP tool call, always rejects the process's own stdin when it is a pipe or a device.
+- Fix a content input on macOS that names a closed descriptor, such as `/dev/fd/250`, to fail with exit code 2 and `Expected a readable file that exists.` instead of exit code 1.
