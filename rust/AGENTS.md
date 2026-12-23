@@ -52,6 +52,13 @@ warnings as errors. To check one feature locally without splitting the dependenc
 dropping target rustflags, run
 `cargo rustc --profile check -p <crate> --lib --no-default-features --features <feature> -j 4 -- -D warnings`.
 
+CI also checks the published crates on the minimum Rust version they declare, `rust-version` in
+`Cargo.toml`, because the pinned toolchain is newer and accepts code that version cannot compile.
+Run `./scripts/check-minimum-version.sh -j 4` after using a recently stabilized feature or changing a
+dependency; rustup installs the declared toolchain. When the check fails, change the code, or raise
+`rust-version` and add a [change fragment](.changes/README.md), because an author then needs a newer
+compiler. The check runs on Linux, so it does not compile code for macOS alone.
+
 For runnable lessons, follow [Lessons and acceptance evidence](../AGENTS.md#lessons-and-acceptance-evidence). Run lesson tests only when they demonstrate how to test. Guide doctests still run under `docs/check`. A lesson is a `publish = false` crate under `examples/`, so the workspace checks above format, lint, and compile it, and it gets a link in [examples/README.md](examples/README.md).
 
 For changes to Loom's operator surface or a conformance input, follow the [shared build and harness instructions](../conformance/README.md#running-the-harness) on Linux. Use the workspace build after the tests above to reuse the same feature set.
