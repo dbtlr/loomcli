@@ -1,6 +1,7 @@
 import { readExtension } from '@loomcli/core';
-import type { Middleware, MiddlewareContext } from '@loomcli/core';
+import type { Middleware, MiddlewareContext, Phrase } from '@loomcli/core';
 
+import { say } from '../lane-writes.js';
 import { providedViews } from './extension.js';
 import { fieldsFailure, requestedFields, rowFields, spellingsOf, valueFields } from './fields.js';
 import type { Spellings } from './fields.js';
@@ -34,28 +35,48 @@ function requireAppendedView(
 }
 
 /**
+ * Assigns the transform that keeps `fields`. It cannot wait for a write, so it adds each warning it
+ * queues to the returned list, which the middleware waits for once the run has settled.
+ */
+function keepFields(
+  context: MiddlewareContext,
+  asked: { fields: readonly string[]; kind: 'rows' | 'value'; spelling: string },
+): readonly Promise<void>[] {
+  const warnings: Promise<void>[] = [];
+  const selection = {
+    fields: asked.fields,
+    spelling: asked.spelling,
+    warn: (sentence: Phrase) => {
+      warnings.push(say(context.out.warn(sentence)));
+    },
+  };
+  context.transform = asked.kind === 'rows' ? rowFields(selection) : valueFields(selection);
+  return warnings;
+}
+
+/**
  * Sets the run's result transform from a supplied `--fields`, which keeps the named fields, when
  * the selected view is one the formatter appended, and fails the run under any other view. It
  * acts only on a request core holds no fault for, so a held fault stays the one raised, and a
  * group, which renders no result, ignores it. A Command the formatter appended no view to has no
  * `--fields` of the formatter's, so an option of that name there is its author's and stays so.
- * Its failures name the options as the run supplied them: by spelling, or by declared name in an
- * invocation by name.
+ * Its sentences name the options as the run supplied them: by spelling, or by declared name in an
+ * invocation by name. Answers with the warnings the transform writes, a list that fills as the run
+ * goes on.
  */
-function selectFields(context: MiddlewareContext): void {
+function selectFields(context: MiddlewareContext): readonly Promise<void>[] {
   const fields = requestedFields(context.ownOptions.fields);
   if (fields.length === EMPTY || context.request === null) {
-    return;
+    return [];
   }
   const result = context.command.result;
   const appended = readExtension(context.command, providedViews) ?? [];
   if (result === null || appended.length === EMPTY) {
-    return;
+    return [];
   }
   const spellings = spellingsOf(context.invokedBy);
   requireAppendedView(context, appended, spellings);
-  context.transform =
-    result.kind === 'rows' ? rowFields(fields, spellings) : valueFields(fields, spellings);
+  return keepFields(context, { fields, kind: result.kind, spelling: spellings.fields });
 }
 
 /**
@@ -81,8 +102,12 @@ const middleware: Middleware<typeof format> = async (context) => {
       context.mediaType = encoding;
     }
   }
-  selectFields(context);
-  await context.next();
+  const warnings = selectFields(context);
+  try {
+    await context.next();
+  } finally {
+    await Promise.all(warnings);
+  }
 };
 
 export default middleware;

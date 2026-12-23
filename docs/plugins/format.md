@@ -134,7 +134,7 @@ $ notes list --format jsonl --fields title,id
 {"title":"Ideas","id":2}
 $ notes list --format json --fields title --fields id    # the same fields, repeated
 $ notes list --format jsonl --fields titel,id            # the warning is on stderr, and the run exits 0
-Option "--fields" names "titel", which the first row does not hold. The first row holds id, title, tags.
+⚠ Option "--fields" names "titel", which the first row does not hold. The first row holds id, title, tags.
 {"id":1}
 {"id":2}
 $ notes list --fields title

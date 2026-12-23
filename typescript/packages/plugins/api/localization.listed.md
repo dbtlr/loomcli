@@ -224,7 +224,11 @@ declare function formatIssue(names: readonly string[]): string;
 
 declare function noFieldsHeld(spelling: string, unknown: readonly string[]): string;
 
+declare function noRowFieldsHeld(spelling: string, unknown: readonly string[]): string;
+
 declare function unknownFields(spelling: string, unknown: readonly string[], available: readonly string[]): string;
+
+declare function unknownRowFields(spelling: string, unknown: readonly string[], available: readonly string[]): string;
 
 declare function acceptedValues(values: string): string;
 

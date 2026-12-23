@@ -67,7 +67,8 @@ config-toml = ["config", "dep:toml"]
 config-yaml = ["config", "dep:saphyr-parser"]
 dotenv = []
 external-commands = ["dep:rustix"]
-format = ["format-views"]
+# A field selection writes its warnings while the rest of the chain runs.
+format = ["format-views", "dep:tokio", "tokio/macros", "tokio/sync"]
 # Help supplies its details and examples to the manifest's collecting extension.
 help = ["completion-extension", "help-extension", "help-views", "manifest-extension"]
 interaction = []
