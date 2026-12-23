@@ -132,6 +132,8 @@ mod pack_table;
 mod piped_views;
 #[cfg(all(feature = "self-update-attestation", feature = "verbose"))]
 mod self_update_attestation;
+#[cfg(all(feature = "self-update", feature = "verbose"))]
+mod self_update_cargo_notice;
 #[cfg(feature = "self-update")]
 mod self_update_command;
 #[cfg(all(feature = "self-update", feature = "verbose"))]

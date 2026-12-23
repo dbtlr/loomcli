@@ -137,16 +137,19 @@ impl Installation {
         }
     }
 
-    /// A Cargo installation identified by its crate, source, and the binary's realpath.
+    /// A Cargo installation identified by its crate, the version and source Cargo recorded, and the
+    /// binary's realpath.
     #[must_use]
     pub fn cargo(
         path: impl Into<String>,
         name: impl Into<String>,
+        version: impl Into<String>,
         source: impl Into<String>,
     ) -> Self {
         Self {
             cargo: Some(CargoPackage {
                 name: name.into(),
+                version: version.into(),
                 source: source.into(),
             }),
             digest: None,
@@ -157,12 +160,14 @@ impl Installation {
     }
 }
 
-/// The crate and its source from Cargo's installation record.
+/// The crate, its version, and its source from Cargo's installation record.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct CargoPackage {
     /// The crate's package name, which may differ from the binary's name.
     pub name: String,
+    /// The version Cargo recorded for the crate.
+    pub version: String,
     /// The source identifier Cargo recorded for the crate.
     pub source: String,
 }
@@ -685,7 +690,7 @@ mod tests {
     }
 
     #[test]
-    fn cargo_identifies_the_crate_and_source_only_for_a_listed_binary() {
+    fn cargo_identifies_the_crate_version_and_source_only_for_a_listed_binary() {
         let (scratch, _, _) = recorded("cargo", "invalid record");
         let home = scratch.0.join("home");
         for (folder, variable, bin, contents, expected) in [
@@ -698,6 +703,7 @@ mod tests {
                 ),
                 Some((
                     "notes-cli",
+                    "1.5.0",
                     "registry+https://github.com/rust-lang/crates.io-index",
                 )),
             ),
@@ -711,6 +717,7 @@ mod tests {
                 ),
                 Some((
                     "notes-cli",
+                    "1.5.0",
                     "registry+https://github.com/rust-lang/crates.io-index",
                 )),
             ),
@@ -721,7 +728,7 @@ mod tests {
                 Some(
                     r#"{"installs":{"notes-cli 1.5.0 (sparse+https://index.crates.io/)":{"bins":["notes"],"version_req":"1.5.0","target":null,"profile":"release","features":[],"all_features":false,"no_default_features":false,"rustc":null}}}"#,
                 ),
-                Some(("notes-cli", "sparse+https://index.crates.io/")),
+                Some(("notes-cli", "1.5.0", "sparse+https://index.crates.io/")),
             ),
             (
                 "install-root",
@@ -732,6 +739,7 @@ mod tests {
                 ),
                 Some((
                     "notes-cli",
+                    "2.0.0",
                     "git+https://example.com/client?branch=main#123abc",
                 )),
             ),
@@ -742,7 +750,7 @@ mod tests {
                 Some(
                     r#"{"installs":{"notes-cli 2.0.0 (path+file:///src/notes)":{"bins":["notes"]}}}"#,
                 ),
-                Some(("notes-cli", "path+file:///src/notes")),
+                Some(("notes-cli", "2.0.0", "path+file:///src/notes")),
             ),
             ("missing", Some("CARGO_HOME"), "notes", None, None),
             ("garbled", Some("CARGO_HOME"), "notes", Some("{"), None),
@@ -787,7 +795,7 @@ mod tests {
                 Some(
                     r#"{"installs":{"notes-cli 1.5.0 (sparse+https://index.crates.io/)":{"bins":["notes"]},"other":{"bins":["other"]},"another":null}}"#,
                 ),
-                Some(("notes-cli", "sparse+https://index.crates.io/")),
+                Some(("notes-cli", "1.5.0", "sparse+https://index.crates.io/")),
             ),
             (
                 "opaque-version-and-source",
@@ -796,7 +804,7 @@ mod tests {
                 Some(
                     r#"{"installs":{"notes-cli future-version (future-source)":{"bins":["notes"]}}}"#,
                 ),
-                Some(("notes-cli", "future-source")),
+                Some(("notes-cli", "future-version", "future-source")),
             ),
             (
                 "ambiguous-owner",
@@ -841,9 +849,9 @@ mod tests {
             let found = ReleaseFacts::new(Build::Source)
                 .with_installation("notes", &facts, &path)
                 .installation;
-            let expected = expected.map(|(name, source)| {
+            let expected = expected.map(|(name, version, source)| {
                 serde_json::json!({
-                    "cargo": {"name": name, "source": source},
+                    "cargo": {"name": name, "version": version, "source": source},
                     "method": "cargo",
                     "path": path.canonicalize().expect("the executable resolves"),
                 })

@@ -15,7 +15,7 @@ mod sentences {
         )
     }
 
-    /// The cache refresh needs a release group.
+    /// The cache refresh of a copy that Cargo did not install from crates.io needs a release group.
     pub(super) fn no_release_facts(name: &str) -> String {
         let name = shown(name);
         format!(

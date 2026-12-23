@@ -33,13 +33,14 @@ fn core_derives_the_channel_from_the_version() {
 }
 
 #[test]
-fn a_cargo_installation_exposes_its_package_and_source() {
+fn a_cargo_installation_exposes_its_package_version_and_source() {
     let source = "sparse+https://index.crates.io/";
-    let installation = Installation::cargo("/home/me/.cargo/bin/probe", "probe-cli", source);
+    let installation =
+        Installation::cargo("/home/me/.cargo/bin/probe", "probe-cli", "1.5.0", source);
     let package = installation.cargo.as_ref();
     assert!(
-        matches!(package, Some(CargoPackage { name, source: recorded, .. })
-        if name == "probe-cli" && recorded == source)
+        matches!(package, Some(CargoPackage { name, version, source: recorded, .. })
+        if name == "probe-cli" && version == "1.5.0" && recorded == source)
     );
 }
 

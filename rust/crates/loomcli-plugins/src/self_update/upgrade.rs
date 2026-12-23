@@ -3,7 +3,9 @@
 use std::borrow::Cow;
 use std::path::Path;
 
-use loomcli_core::{DirectoryFacts, Host, Installation, package_manager_installation};
+use loomcli_core::{
+    CargoPackage, DirectoryFacts, Host, Installation, package_manager_installation,
+};
 
 pub(super) const SCRIPT: &str = "script";
 
@@ -17,6 +19,14 @@ pub(super) fn effective_installation(host: &Host) -> Option<Cow<'_, Installation
     let managed =
         package_manager_installation(&DirectoryFacts::from(host), Path::new(&installation.path));
     Some(managed.map_or(Cow::Borrowed(installation), Cow::Owned))
+}
+
+/// The crate of a Cargo installation from crates.io whose name can form a command.
+pub(super) fn crates_io_package(installation: &Installation) -> Option<&CargoPackage> {
+    installation
+        .cargo
+        .as_ref()
+        .filter(|package| package.is_crates_io() && is_crate_name(&package.name))
 }
 
 /// An installation with enough facts to suggest a command.
@@ -57,11 +67,9 @@ impl UpgradeCommand {
                 .as_deref()
                 .filter(|formula| is_formula_name(formula))
                 .map(|formula| Self::Brew(formula.to_owned())),
-            "cargo" => installation
-                .cargo
-                .as_ref()
-                .filter(|package| package.is_crates_io() && is_crate_name(&package.name))
-                .map(|package| Self::Cargo(package.name.clone())),
+            "cargo" => {
+                crates_io_package(installation).map(|package| Self::Cargo(package.name.clone()))
+            }
             _ => None,
         }
     }

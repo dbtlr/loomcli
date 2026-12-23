@@ -771,6 +771,7 @@ async fn cargo_refuses_replacement_with_the_command_for_the_requested_version_or
             installation: Some(Some(Installation::cargo(
                 s.binary.to_string_lossy(),
                 "notes-cli",
+                running,
                 source,
             ))),
             ..Scenario::default().version(running)
@@ -841,6 +842,7 @@ async fn a_cargo_package_name_that_cannot_form_a_command_gives_manager_guidance(
             installation: Some(Some(Installation::cargo(
                 s.binary.to_string_lossy(),
                 package,
+                "1.4.2",
                 "sparse+https://index.crates.io/",
             ))),
             ..Scenario::default()

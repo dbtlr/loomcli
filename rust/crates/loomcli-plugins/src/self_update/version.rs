@@ -118,6 +118,12 @@ pub(crate) fn channel_of(version: &Version) -> &str {
     version.prerelease.first().map_or(STABLE, String::as_str)
 }
 
+/// Whether a copy on `channel` follows `version`: one on its channel, or a stable one.
+pub(crate) fn follows(version: &Version, channel: &str) -> bool {
+    let derived = channel_of(version);
+    derived == channel || derived == STABLE
+}
+
 /// Whether a string names a release channel: `stable`, or one prerelease identifier, which
 /// `stable` already is.
 pub(crate) fn is_channel_name(text: &str) -> bool {
