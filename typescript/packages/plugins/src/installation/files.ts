@@ -1,9 +1,10 @@
 /**
  * The installed-files module the first-party plugins that install files outside the application
- * share, such as a completion script, a manual page, an agent skill, or a service unit, and the
- * startup lines that load one. Each plugin records what it wrote in its own file in the
+ * share, such as a completion script, a manual page, an agent skill, or a service unit, the startup
+ * lines that load one, and the JSON entries an agent reads from its settings. Each plugin records what it wrote in its own file in the
  * installation record, `<plugin>.json`, and never takes over a file it did not record; a startup
- * file is the operator's, and the module changes only the lines it records there. The MCP plugin
+ * file and an agent's settings file are the operator's, and the module changes only the lines and the
+ * entries it records there. The MCP plugin
  * records a registration an agent's own CLI holds in its file instead of a file or a line, and the
  * module writes that file pending before the agent's call and committed after it. The module is
  * internal to the pack: no subpath exports it.
@@ -215,7 +216,7 @@ function removeIfPresent(path: string, log: Log): void {
 }
 
 /**
- * What an install writes: files, folders, startup lines, or any of them. The force mode, which only
+ * What an install writes: files, folders, startup lines, JSON entries, or any of them. The force mode, which only
  * the skills plugin passes, replaces an unrecorded folder at a listed folder's path in place of
  * refusing. An update adds no recorded line its startup file no longer holds, and drops it from the
  * plugin's file. The directory mode is the permission bits of each directory the install creates,
@@ -238,7 +239,7 @@ interface InstallRequest extends UninstallRequest {
  * digest is dropped. A listed directory that exists stays. Each folder keeps its intended files when
  * they match, or its prior files when something is at its path, including a prior path-only record.
  * A pending startup line keeps the intended text or the prior one, whichever its file holds, or no
- * line.
+ * line, and a pending JSON entry keeps the prior or the intended value the same way.
  */
 function recoveredOf(pending: Pending): Committed {
   return {
@@ -254,7 +255,7 @@ function recoveredOf(pending: Pending): Committed {
 
 /**
  * Removes what a run a pending plugin's file records left behind: leftover staging files, of
- * targets and of startup files, and the staging and retired folders beside each listed folder, each
+ * targets, of startup files, and of JSON files, and the staging and retired folders beside each listed folder, each
  * recorded as removed.
  */
 function removeRecoveryLeftovers(pending: Pending, log: Log): void {
@@ -647,7 +648,8 @@ interface Listed {
  * and each recorded folder it no longer lists is removed whole unless its references changed, in
  * which case it is kept. Each listed startup line is added, recorded as held, or replaced where it
  * stands. Each recorded line it no longer lists is removed, and each released line is dropped, as
- * Installed files states.
+ * Installed files states. JSON entries are added, recorded, replaced, held, removed, and dropped the
+ * same way, and a JSON file that changed since it was read fails the run unchanged.
  */
 function install(request: InstallRequest): InstallOutcome {
   const listed = listedOf(request);
@@ -815,10 +817,10 @@ function prepareInstall(
 }
 
 /**
- * The writes of the files, folders, and startup lines, in that order, after the missing parents are
+ * The writes of the files, folders, startup lines, and JSON entries, in that order, after the missing parents are
  * created with the directory mode the plugin names. A file already there with the digest it would
  * be written with, which the plugin's file records, is left in place and records nothing; every
- * other file, folder, and changed startup file records its write.
+ * other file, folder, changed startup file, and changed JSON file records its write.
  */
 function writeTargets(plan: InstallPlan, { listed, log }: Carrying): void {
   for (const directory of plan.created) {
@@ -909,17 +911,17 @@ function removeDirectories(directories: readonly string[]): void {
 
 /**
  * Uninstalls the plugin's files and folders. It reads the plugin's file, every recorded file and
- * folder, and every recorded startup line's file first, and checks that it may remove the leftover
+ * folder, and the file of every recorded startup line and JSON entry first, and checks that it may remove the leftover
  * staging files and folders `settle` removes, every file, folder, and directory it would remove,
  * and the plugin's file, and empty every folder it would remove, so a path it cannot reach, read,
  * or remove fails the run before it removes anything. Then it removes the plugin's file's leftover
  * staging files, recovers a pending plugin's file, removes each recorded file whose digest is
  * unchanged, keeps each one someone changed, removes each unchanged recorded folder whole and keeps
- * each changed one, removes each recorded startup line from its startup file, removes each recorded
- * directory that is then empty, deepest first, and deletes the plugin's file. A released line is
- * dropped without reading or writing its startup file, and a startup file that no longer holds its
- * line is reported. It reads the run signal before the first removal. A path already gone is no
- * error, and a startup file is never removed.
+ * each changed one, removes each recorded startup line and JSON entry from its file, removes each recorded
+ * directory that is then empty, deepest first, and deletes the plugin's file. A released line or
+ * entry is dropped without reading or writing its file, and a file that no longer holds one is
+ * reported. It reads the run signal before the first removal. A path already gone is no
+ * error, and a startup file or a JSON file is never removed.
  */
 function uninstall(request: UninstallRequest): UninstallOutcome {
   const path = pluginFilePath(request.record, request.plugin);
@@ -956,8 +958,8 @@ interface UninstallPlan {
 
 /**
  * Everything an uninstall reads and checks before it removes anything, without changing anything:
- * the plugin's file, every recorded file and folder, each recorded startup line's file it does not
- * release, and whether it may remove the leftovers `settle` removes, each file, folder, and
+ * the plugin's file, every recorded file and folder, the file of each recorded startup line and
+ * JSON entry it does not release, and whether it may remove the leftovers `settle` removes, each file, folder, and
  * directory it removes, and the plugin's file, and empty each folder it removes. It answers the
  * refusal of a plugin's file it cannot read, or what it removes.
  */
@@ -1030,7 +1032,7 @@ function uninstalledLinesMember(actions: readonly LineAction[]): {
 
 /**
  * What a plugin's file records, read without writing: its files and, when it records any, its
- * folders and its startup lines, or the refusal of its file.
+ * folders, its startup lines, and its JSON entries, or the refusal of its file.
  */
 type RecordedRead =
   | { readonly status: 'refused'; readonly refused: Refusal<RecordRefusalReason> }
@@ -1044,8 +1046,9 @@ type RecordedRead =
 
 /**
  * What the plugin's file records, read without writing anything: each recorded file with its
- * digest, each recorded folder, and each recorded startup line, none for a missing file, and for a
- * pending file what recovery would keep, reading each pending line's startup file. A damaged file
+ * digest, each recorded folder, each recorded startup line, and each recorded JSON entry, none for a
+ * missing file, and for a pending file what recovery would keep, reading the file of each pending
+ * line and entry. A damaged file
  * or one of an unknown format refuses, as it refuses an install or uninstall.
  */
 function readRecorded(request: RecordRequest): RecordedRead {

@@ -129,21 +129,18 @@ function stateOf(
   return holdsEqual(items, entry) ? 'current' : 'missing';
 }
 
-/** What a file holds of a recorded entry, judged beside this version's entry of its name, if any. */
-function heldOf(
-  run: ChildRun,
-  recorded: RecordedEntry,
-  {
-    declared,
-    items,
-  }: { readonly declared: HookEntry | undefined; readonly items: readonly unknown[] },
-): Held {
-  if (holdsEqual(items, recorded)) {
-    return 'equal';
+/** A recorded entry this version does not write, with what the file the record names holds of it. */
+function unwrittenIn(
+  { run }: Prepared,
+  entry: RecordedEntry,
+  itemsOf: (path: string) => Items,
+): Unwritten {
+  const items = itemsOf(entry.recorded.path)(entry.event);
+  if (holdsEqual(items, entry)) {
+    return { entry, held: 'equal' };
   }
-  return holdsChangedCopy(items, recorded, { declared, program: programOf(run.host) })
-    ? 'changed'
-    : 'gone';
+  const judged = { declared: undefined, program: programOf(run.host) };
+  return { entry, held: holdsChangedCopy(items, entry, judged) ? 'changed' : 'gone' };
 }
 
 /** The files a child reads, each once, with the events it reads there. */
@@ -157,13 +154,20 @@ function eventsByFile(
   return files;
 }
 
-/** Reads every file of the entries, each judged before any is used, and answers one by its path. */
+/**
+ * Reads every file of the entries, each judged before any is used, and answers one by its path. A
+ * link whose file is gone is refused at `own`, the file an install writes, and is gone elsewhere.
+ */
 function readFiles(
   { child, run }: Prepared,
   files: ReadonlyMap<string, ReadonlySet<string>>,
+  own?: string,
 ): (path: string) => Items {
   const read = new Map(
-    [...files].map(([path, events]) => [path, readItems({ child, name: run.name }, path, events)]),
+    [...files].map(([path, events]) => [
+      path,
+      readItems({ child, name: run.name, recorded: path !== own }, path, events),
+    ]),
   );
   return (path) => read.get(path) ?? (() => []);
 }
@@ -188,7 +192,7 @@ function surveyAgent(prepared: Prepared, { agent, recorded }: Recorded): Survey 
     ...entries.map(({ event }) => ({ event, path: agent.file })),
     ...unwritten.map(({ event, recorded: { path } }) => ({ event, path })),
   ]);
-  const itemsOf = readFiles(prepared, new Map([[agent.file, new Set()], ...files]));
+  const itemsOf = readFiles(prepared, new Map([[agent.file, new Set()], ...files]), agent.file);
   return {
     agent,
     declared: pairs.map(({ entry, recorded: held }) => ({
@@ -196,38 +200,20 @@ function surveyAgent(prepared: Prepared, { agent, recorded }: Recorded): Survey 
       recorded: held,
       state: stateOf(entry, held, { items: itemsOf(agent.file)(entry.event), run }),
     })),
-    unwritten: unwritten.map((one) => ({
-      entry: one,
-      held: heldOf(run, one, {
-        declared: undefined,
-        items: itemsOf(one.recorded.path)(one.event),
-      }),
-    })),
+    unwritten: unwritten.map((one) => unwrittenIn(prepared, one, itemsOf)),
   };
 }
 
 /** Every recorded entry of an agent, each read in the file the record names, as uninstall treats it. */
 function surveyRecorded(prepared: Prepared, { agent, recorded }: Recorded): Survey {
-  const { run } = prepared;
-  const own = realPath(agent.file);
   const itemsOf = readFiles(
     prepared,
     eventsByFile(recorded.map(({ event, recorded: { path } }) => ({ event, path }))),
   );
-  const entries = declaredEntries(run.host, run.hooks);
   return {
     agent,
     declared: [],
-    unwritten: recorded.map((one) => ({
-      entry: one,
-      held: heldOf(run, one, {
-        declared:
-          realPath(one.recorded.path) === own
-            ? entries.find((entry) => sameName(entry, one))
-            : undefined,
-        items: itemsOf(one.recorded.path)(one.event),
-      }),
-    })),
+    unwritten: recorded.map((one) => unwrittenIn(prepared, one, itemsOf)),
   };
 }
 

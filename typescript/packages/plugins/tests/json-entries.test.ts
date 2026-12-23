@@ -8,6 +8,8 @@
  *   prior value or none, and one killed after it the intended value. An entry whose prior and
  *   intended values are equal stays recorded without its file being read. A leftover staging file
  *   beside the JSON file's real path is removed.
+ * - A new file. One the run is killed or fails while creating is never left partial, and the next
+ *   run creates it.
  * - A file that changed. A file saved while the run writes fails the run with the saved bytes kept,
  *   no staging file left, and the plugin's file pending.
  * - The record. A malformed entry makes the plugin's file damaged.
@@ -81,6 +83,8 @@ type Box = ReturnType<typeof sandbox>;
 const entry = (box: Box, value: unknown) => ({ path: box.path, pointer, value });
 const values = (box: Box): unknown =>
   JSON.parse(readFileSync(box.path, 'utf8').replace(/^\uFEFF/u, '')).hooks.Stop;
+/** What the sandbox holds, in no order, because the runtimes list a folder differently. */
+const names = (box: Box) => new Set(readdirSync(box.root));
 const owner = (box: Box): unknown => JSON.parse(readFileSync(box.owner, 'utf8'));
 const recorded = (box: Box) => readRecorded({ plugin, record: box.record });
 
@@ -122,7 +126,7 @@ test.each([
     expect(owner(box)).toMatchObject({ state: 'pending' });
     uninstall({ log, plugin, record: box.record, signal });
     expect(values(box)).toEqual([1]);
-    expect(readdirSync(box.root)).toEqual(['record', 'settings.json']);
+    expect(names(box)).toEqual(new Set(['record', 'settings.json']));
     expect(existsSync(box.owner)).toBe(false);
   },
 );
@@ -188,7 +192,7 @@ test.each([
       'because it changed while it was being read. Run the command again.',
     );
     expect(readFileSync(box.path, 'utf8')).toBe(saved);
-    expect(readdirSync(box.root)).toEqual(['record', 'settings.json']);
+    expect(names(box)).toEqual(new Set(['record', 'settings.json']));
     expect(owner(box)).toMatchObject({ state: 'pending' });
     expect(installing(box, { entries: [entry(box, 2)] })).toMatchObject({
       entries: [{ change: 'added' }],
@@ -197,17 +201,53 @@ test.each([
   },
 );
 
-test('a file another run creates first fails the run and keeps its bytes', () => {
+test('a new file another program saves first keeps its bytes, and the run fails', () => {
   const box = sandbox();
   rmSync(box.path);
   const outcome = inProcess(box, {
-    createBeforeCreate: { content: '{}', path: box.path },
     entries: [entry(box, 2)],
+    writeBeforeRename: { content: '{"model":"opus"}\n', path: box.path },
   });
   expect(JSON.parse(outcome.stdout).failed).toContain(
     'because it changed while it was being read.',
   );
-  expect(readFileSync(box.path, 'utf8')).toBe('{}');
+  expect(readFileSync(box.path, 'utf8')).toBe('{"model":"opus"}\n');
+  expect(names(box)).toEqual(new Set(['record', 'settings.json']));
+});
+
+test('a process killed while it creates the file leaves none, and the next run creates it', () => {
+  const box = sandbox();
+  rmSync(box.path);
+  const killed = inProcess(box, { entries: [entry(box, 2)], killBeforeRename: box.path });
+  expect(killed).toMatchObject({ status: null, stdout: '' });
+  expect(existsSync(box.path)).toBe(false);
+  expect(installing(box, { entries: [entry(box, 2)] })).toMatchObject({
+    entries: [{ change: 'added' }],
+  });
+  expect(values(box)).toEqual([2]);
+  expect(names(box)).toEqual(new Set(['record', 'settings.json']));
+});
+
+test('a new file the disk has no room for is not left empty, and the next run creates it', () => {
+  const box = sandbox();
+  rmSync(box.path);
+  const outcome = inProcess(box, { entries: [entry(box, 2)], failWritesTo: box.path });
+  expect(JSON.parse(outcome.stdout)).toEqual({ failed: 'ENOSPC' });
+  expect(names(box)).toEqual(new Set(['record']));
+  installing(box, { entries: [entry(box, 2)] });
+  expect(values(box)).toEqual([2]);
+});
+
+test('a replacement stopped before its rename keeps the recorded value where the operator added the new one', () => {
+  const box = sandbox('{"hooks":{"Stop":[3]}}');
+  installing(box, { entries: [entry(box, 2)] });
+  const listed = { ...entry(box, 3), recorded: entry(box, 2) };
+  expect(inProcess(box, { entries: [listed], killBeforeRename: box.path })).toMatchObject({
+    status: null,
+  });
+  expect(recorded(box)).toMatchObject({ entries: [entry(box, 2)] });
+  uninstall({ log, plugin, record: box.record, signal });
+  expect(values(box)).toEqual([3]);
 });
 
 test.each([

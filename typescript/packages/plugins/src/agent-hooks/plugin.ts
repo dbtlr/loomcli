@@ -6,7 +6,7 @@ import { packageName } from '../constants.js';
 import { json } from '../json-views.js';
 import { agentNames } from './agents.js';
 import { changeText } from './change.js';
-import { statusText } from './status.js';
+import { statusText } from './status-text.js';
 import type { ChildRun } from './survey.js';
 import type { AgentHook, AgentHookChange, AgentHooksSettings, AgentHookStatus } from './types.js';
 

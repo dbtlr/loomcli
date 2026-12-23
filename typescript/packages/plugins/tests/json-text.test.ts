@@ -22,7 +22,7 @@ describe('adding an item', () => {
       appendItem(
         '{\n    "hooks": {\n        "Stop": [\n            1\n        ]\n    }\n}',
         pointer,
-        entry,
+        { value: entry },
       ),
     ).toBe(
       '{\n    "hooks": {\n        "Stop": [\n            1,\n            {\n                "hooks": [\n                    {\n                        "command": "notes x"\n                    }\n                ]\n            }\n        ]\n    }\n}',
@@ -31,50 +31,50 @@ describe('adding an item', () => {
 
   it('a file indented by tabs, or by more than ten spaces, keeps its indentation', () => {
     for (const indent of ['\t', ' '.repeat(12)]) {
-      expect(appendItem(`{\n${indent}"hooks": {"Stop": [1]}\n}\n`, pointer, [2])).toBe(
+      expect(appendItem(`{\n${indent}"hooks": {"Stop": [1]}\n}\n`, pointer, { value: [2] })).toBe(
         `{\n${indent}"hooks": {"Stop": [1,\n${indent.repeat(3)}[\n${indent.repeat(4)}2\n${indent.repeat(3)}]]}\n}\n`,
       );
     }
   });
 
   it('a file on one line takes two spaces and a line feed, and its other bytes stay', () => {
-    expect(appendItem('{"hooks":{"Stop":[{"one":1.0}],"x":"é"}}', pointer, 2)).toBe(
+    expect(appendItem('{"hooks":{"Stop":[{"one":1.0}],"x":"é"}}', pointer, { value: 2 })).toBe(
       '{"hooks":{"Stop":[{"one":1.0},\n      2],"x":"é"}}',
     );
   });
 
   it('an empty array puts its brackets on lines of their own', () => {
-    expect(appendItem('{\n  "hooks": {\n    "Stop": [ ]\n  }\n}\n', pointer, 2)).toBe(
+    expect(appendItem('{\n  "hooks": {\n    "Stop": [ ]\n  }\n}\n', pointer, { value: 2 })).toBe(
       '{\n  "hooks": {\n    "Stop": [\n      2\n    ]\n  }\n}\n',
     );
   });
 
   it('a missing member is created last in its object, with each member under it', () => {
-    expect(appendItem('{\n  "model": "x"\n}\n', pointer, 2)).toBe(
+    expect(appendItem('{\n  "model": "x"\n}\n', pointer, { value: 2 })).toBe(
       '{\n  "model": "x",\n  "hooks": {\n    "Stop": [\n      2\n    ]\n  }\n}\n',
     );
-    expect(appendItem('{\n  "hooks": {\n    "Other": []\n  }\n}\n', pointer, 2)).toBe(
+    expect(appendItem('{\n  "hooks": {\n    "Other": []\n  }\n}\n', pointer, { value: 2 })).toBe(
       '{\n  "hooks": {\n    "Other": [],\n    "Stop": [\n      2\n    ]\n  }\n}\n',
     );
   });
 
   it('an empty object puts its braces on lines of their own', () => {
-    expect(appendItem('{}\n', pointer, 2)).toBe(
+    expect(appendItem('{}\n', pointer, { value: 2 })).toBe(
       '{\n  "hooks": {\n    "Stop": [\n      2\n    ]\n  }\n}\n',
     );
-    expect(appendItem('{\n  "hooks": {}\n}\n', pointer, 2)).toBe(
+    expect(appendItem('{\n  "hooks": {}\n}\n', pointer, { value: 2 })).toBe(
       '{\n  "hooks": {\n    "Stop": [\n      2\n    ]\n  }\n}\n',
     );
   });
 
   it('its lines end with the first line break of the file', () => {
-    expect(appendItem('{\r\n  "hooks": {}\r\n}', pointer, 2)).toBe(
+    expect(appendItem('{\r\n  "hooks": {}\r\n}', pointer, { value: 2 })).toBe(
       '{\r\n  "hooks": {\r\n    "Stop": [\r\n      2\r\n    ]\r\n  }\r\n}',
     );
   });
 
   it('a repeated member is read at its last place, as a parser reads it', () => {
-    expect(appendItem('{"hooks":{"Stop":[1],"Stop":[2]}}', pointer, 3)).toBe(
+    expect(appendItem('{"hooks":{"Stop":[1],"Stop":[2]}}', pointer, { value: 3 })).toBe(
       '{"hooks":{"Stop":[1],"Stop":[2,\n      3]}}',
     );
   });
@@ -110,7 +110,7 @@ describe('replacing and removing items', () => {
   });
 
   it('an item added after others and then removed gives the file back byte for byte', () => {
-    expect(removeItems(appendItem(file, pointer, entry), pointer, entry)).toBe(file);
+    expect(removeItems(appendItem(file, pointer, { value: entry }), pointer, entry)).toBe(file);
   });
 });
 

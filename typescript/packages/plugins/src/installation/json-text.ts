@@ -94,16 +94,22 @@ function holdsItem(text: string, pointer: readonly string[], value: unknown): bo
   return matches(text, pointer, value).length > none;
 }
 
+/** How a file breaks and indents its lines, which every edit of one run writes in. */
+interface Layout {
+  /** The line break and the indentation of a line at a depth. */
+  readonly line: (depth: number) => string;
+  /** A value as `JSON.stringify` writes it, its lines indented to the depth it sits at. */
+  readonly write: (value: unknown, depth: number) => string;
+}
+
 /** How the file breaks and indents its lines: by its first line break and first indented line. */
-function layoutOf(text: string) {
+function layoutOf(text: string): Layout {
   const lines = text.split(anyLineBreak);
   const indented = lines.map((line) => indentedLine.exec(line)?.at(firstLine));
   const indent = indented.find((space) => space !== undefined) ?? defaultIndent;
   const lineBreak = anyLineBreak.exec(text)?.at(firstLine) ?? lineFeed;
   return {
-    /** The line break and the indentation of a line at a depth. */
     line: (depth: number) => `${lineBreak}${indent.repeat(depth)}`,
-    /** A value as `JSON.stringify` writes it, its lines indented to the depth it sits at. */
     write: (value: unknown, depth: number) =>
       JSON.stringify(value, undefined, '\t')
         .split(lineFeed)
@@ -127,9 +133,12 @@ const splice = (
 const insideOf = ({ end, start }: Children) => ({ end: end - one, start: start + one });
 
 /** Adds `value` as the last item of the array at the pointer, creating each member it lacks. */
-function appendItem(text: string, pointer: readonly string[], value: unknown): string {
+function appendItem(
+  text: string,
+  pointer: readonly string[],
+  { layout = layoutOf(text), value }: { readonly layout?: Layout; readonly value: unknown },
+): string {
   const { container, depth, missing } = locate(text, pointer);
-  const layout = layoutOf(text);
   const [name, ...inner] = missing;
   const nested = inner.reduceRight<unknown>((held, member) => ({ [member]: held }), [value]);
   const child =
@@ -152,9 +161,13 @@ function appendItem(text: string, pointer: readonly string[], value: unknown): s
 function replaceItems(
   text: string,
   pointer: readonly string[],
-  { prior, value }: { readonly prior: unknown; readonly value: unknown },
+  {
+    layout = layoutOf(text),
+    prior,
+    value,
+  }: { readonly layout?: Layout; readonly prior: unknown; readonly value: unknown },
 ): string {
-  const written = layoutOf(text).write(value, pointer.length + one);
+  const written = layout.write(value, pointer.length + one);
   return matches(text, pointer, prior).reduceRight(
     (edited, item) => splice(edited, item, written),
     text,
@@ -183,4 +196,5 @@ function removeItems(text: string, pointer: readonly string[], prior: unknown): 
   return removeItems(rest, pointer, prior);
 }
 
-export { appendItem, equalJson, holdsItem, removeItems, replaceItems };
+export { appendItem, equalJson, holdsItem, layoutOf, removeItems, replaceItems };
+export type { Layout };

@@ -12,13 +12,21 @@ import { FatalError } from '@loomcli/core';
 import { isRecord } from '../plain-data.js';
 import {
   checkStagingFiles,
-  createNew,
+  exists,
   permissionBits,
   recordLeftovers,
   removeStagingFiles,
   replaceFile,
 } from './disk.js';
-import { appendItem, equalJson, holdsItem, removeItems, replaceItems } from './json-text.js';
+import {
+  appendItem,
+  equalJson,
+  holdsItem,
+  layoutOf,
+  removeItems,
+  replaceItems,
+} from './json-text.js';
+import type { Layout } from './json-text.js';
 import { installationPhrase } from './phrases.js';
 import { writing } from './reach.js';
 import type { JsonEntry, PendingEntry } from './record.js';
@@ -272,15 +280,21 @@ function writtenEntryFiles(actions: readonly EntryAction[]): string[] {
   ];
 }
 
+/** The text every action leaves in a file, each written in the layout of the text the plan read. */
+function editedBy(actions: readonly EntryAction[], source: string): string {
+  const layout = layoutOf(source);
+  return actions.reduce((text, action) => edited(text, action, layout), source);
+}
+
 /** The text one action leaves in its file. */
-function edited(text: string, { change, entry, prior }: EntryAction): string {
+function edited(text: string, { change, entry, prior }: EntryAction, layout: Layout): string {
   const { pointer, value } = entry;
   switch (change) {
     case 'added': {
-      return appendItem(text, pointer, value);
+      return appendItem(text, pointer, { layout, value });
     }
     case 'replaced': {
-      return replaceItems(text, pointer, { prior, value });
+      return replaceItems(text, pointer, { layout, prior, value });
     }
     case 'removed': {
       return removeItems(text, pointer, prior);
@@ -319,13 +333,17 @@ function rewrite(path: string, content: StartupText, text: string): void {
 /** Carries out every action on one file in one write, from the bytes the plan read. */
 function applyFile(path: string, found: JsonFileRead, actions: readonly EntryAction[]): void {
   if (found.kind === 'text') {
-    rewrite(path, found.content, actions.reduce(edited, found.content.text));
+    rewrite(path, found.content, editedBy(actions, found.content.text));
     return;
   }
-  const text = actions.reduce(edited, newFile);
-  if (!createNew(path, encode(text, 'utf8'), { mode: createdMode })) {
-    throw changedWhileRead(path);
-  }
+  replaceFile(path, encode(editedBy(actions, newFile), 'utf8'), {
+    beforeRename: () => {
+      if (exists(path)) {
+        throw changedWhileRead(path);
+      }
+    },
+    mode: createdMode,
+  });
 }
 
 /**
@@ -354,13 +372,13 @@ function entryOutcomesOf(actions: readonly EntryAction[]): readonly EntryOutcome
 }
 
 /**
- * The entry a pending one resolves to, read without writing: the intended value when its file holds
- * it, else the prior one when it holds that, else none. One whose two values are equal, as a held
+ * The entry a pending one resolves to, read without writing: the prior value when its file holds it,
+ * because a replacement leaves none of it, else the intended one when it holds that, else none. One whose two values are equal, as a held
  * entry's are, stays without its file being read. One whose file the module cannot use stays as it
  * was meant to be, so the plugin meets that file and refuses it before anything is written.
  */
 function heldEntry({ intended, path, pointer, prior }: PendingEntry): JsonEntry[] {
-  const candidates = [intended, prior].filter((value) => value !== null);
+  const candidates = [prior, intended].filter((value) => value !== null);
   const value = equalJson(intended, prior)
     ? intended
     : heldValue(readJsonFile(path), pointer, candidates);

@@ -187,6 +187,9 @@ const eventsOf = async (outcome: Outcome) => {
   return said.filter((line) => /File (?:written|removed)\./u.test(line));
 };
 
+/** An entry as it is written into the array of a one-line file. */
+const item = (entry: unknown) => JSON.stringify(entry, undefined, 2).replaceAll('\n', '\n      ');
+
 describe('the entry', () => {
   it('holds one group per event and matcher, one handler per hook, and only declared members', async () => {
     const on = machine(['claude']);
@@ -266,6 +269,15 @@ describe('install', () => {
     expect(readFileSync(on.claude, 'utf8')).toBe(after);
     await run(on, ['uninstall']);
     expect(readFileSync(on.claude, 'utf8')).toBe(before);
+  });
+
+  it('indents every entry of a one-line file by two spaces', async () => {
+    const on = machine(['claude']);
+    write(on.claude, '{"hooks":{"SessionStart":[1],"Stop":[2]}}');
+    await run(on, ['install'], { hooks: [guide, stop] });
+    expect(readFileSync(on.claude, 'utf8')).toBe(
+      `{"hooks":{"SessionStart":[1,\n      ${item({ matcher: 'startup', hooks: [{ type: 'command', command: guideCommand }] })}],"Stop":[2,\n      ${item({ hooks: [{ type: 'command', command: `${program} save` }] })}]}}`,
+    );
   });
 
   it('replaces a stale entry where it stands', async () => {
@@ -452,6 +464,33 @@ describe('uninstall', () => {
     expect(read(on.claude).hooks.SessionStart).toHaveLength(1);
     expect(existsSync(on.record('claude'))).toBe(false);
     expect(existsSync(on.codex)).toBe(false);
+  });
+
+  it('leaves an entry the operator brought up to date by hand, and says it is still there', async () => {
+    const on = machine(['claude']);
+    await run(on, ['install']);
+    const newer: AgentHook = { event: 'SessionStart', matcher: 'startup', run: ['guide', '-s'] };
+    const entry = { ...guideEntry, hooks: [handler(`${program} guide -s`)] };
+    write(on.claude, { hooks: { SessionStart: [entry] } });
+    await expect(stdoutOf(run(on, ['uninstall'], { hooks: [newer] }))).resolves.toBe(
+      `The SessionStart (startup) hook in ${on.claude} changed since notes hooks install added it, so it was left in place. Remove it from the file yourself.\n`,
+    );
+    expect(read(on.claude).hooks.SessionStart).toEqual([entry]);
+  });
+
+  it('reads a linked file whose target is gone as gone', async () => {
+    const on = machine(['claude']);
+    const real = join(on.home, 'dotfiles.json');
+    write(real, {});
+    symlinkSync(real, on.claude);
+    await run(on, ['install']);
+    rmSync(real);
+    await expect(run(on, ['uninstall'])).resolves.toEqual({
+      code: 0,
+      said: [],
+      stdout: `${on.claude} no longer holds the SessionStart (startup) hook.\n`,
+    });
+    expect(existsSync(on.record('claude'))).toBe(false);
   });
 
   it('acts on the named agent alone, and says when nothing was added', async () => {

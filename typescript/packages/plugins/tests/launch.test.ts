@@ -35,8 +35,8 @@ const { outputs }: { outputs: Record<string, string[]> } = JSON.parse(
   readFileSync(new URL('../dist/provenance.json', import.meta.url), 'utf8'),
 );
 
-/** The folders whose modules hold the completion, manpage, and MCP plugins and the files they install. */
-const watched = ['completion/', 'manpage/', 'mcp/', 'installation/'];
+/** The folders whose modules hold the agent hooks, completion, manpage, and MCP plugins and the files they install. */
+const watched = ['agent-hooks/', 'completion/', 'manpage/', 'mcp/', 'installation/'];
 
 /**
  * One run of the bundle returns its output, the set of watched plugin modules it loaded,
@@ -74,6 +74,14 @@ test('--version loads each plugin Command declaration, no Command implementation
   expect(result.stdout).toBe('notes v1.0.0\n');
   expect(result.modules).toEqual(
     new Set([
+      'agent-hooks/agents.js',
+      // The rows' text views load with the declaration, and say their lines through phrases.
+      'agent-hooks/change.js',
+      'agent-hooks/messages.js',
+      'agent-hooks/phrases.js',
+      'agent-hooks/plugin.js',
+      'agent-hooks/status-text.js',
+      'agent-hooks/wording.js',
       'completion/extension.js',
       // Every launch's synchronous graph build runs the judge of completer names, so it loads.
       // The judge holds its fault's sentence, so the plugin's message module stays unloaded.

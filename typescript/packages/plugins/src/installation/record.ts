@@ -373,8 +373,8 @@ function pluginFileOf(value: Record<string, unknown>): PluginFile | undefined {
 }
 
 /**
- * The plugin's file with its files and startup lines read by its state, or `undefined` for a state,
- * files, or lines not that shape.
+ * The plugin's file with its files, startup lines, and JSON entries read by its state, or
+ * `undefined` for a state, files, lines, or entries not that shape.
  */
 function recordedEntriesOf(
   value: Record<string, unknown>,
@@ -386,7 +386,7 @@ function recordedEntriesOf(
   return value.state === 'pending' ? pendingEntriesOf(value, rest) : undefined;
 }
 
-/** The committed plugin's file, or `undefined` for files, lines, or registrations not that shape. */
+/** The committed plugin's file, or `undefined` for files, lines, entries, or registrations not that shape. */
 function committedEntriesOf(
   value: Record<string, unknown>,
   rest: { directories: readonly string[]; folders: readonly PendingFolder[] },
@@ -403,7 +403,7 @@ function committedEntriesOf(
     : { ...rest, entries, files, lines, registrations, state: 'committed' };
 }
 
-/** The pending plugin's file, or `undefined` for files, lines, or registrations not that shape. */
+/** The pending plugin's file, or `undefined` for files, lines, entries, or registrations not that shape. */
 function pendingEntriesOf(
   value: Record<string, unknown>,
   rest: { directories: readonly string[]; folders: readonly PendingFolder[] },

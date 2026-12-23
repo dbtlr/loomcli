@@ -15,6 +15,8 @@ import type { Child } from './wording.js';
 interface Reader {
   readonly name: string;
   readonly child: Child;
+  /** Whether the file is read for recorded entries alone, so a link whose file is gone holds none. */
+  readonly recorded: boolean;
 }
 
 /** The items an event's array holds, none for an event the file lacks. */
@@ -31,13 +33,16 @@ function parsed({ child, name }: Reader, path: string, text: string): unknown {
 }
 
 /** The text of an agent's file, none when it does not exist, or the refusal of one that holds none. */
-function textOf({ child, name }: Reader, path: string): string | undefined {
+function textOf({ child, name, recorded }: Reader, path: string): string | undefined {
   const read = readJsonFile(path);
   switch (read.kind) {
     case 'absent': {
       return undefined;
     }
     case 'not-file': {
+      if (recorded && read.reason === 'link') {
+        return undefined;
+      }
       throw new FatalError(hooksPhrase('agentFileNotFile', name, path, child));
     }
     case 'unknown-encoding': {

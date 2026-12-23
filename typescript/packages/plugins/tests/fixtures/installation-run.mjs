@@ -11,6 +11,8 @@ import { syncBuiltinESMExports } from 'node:module';
  * - `entries`: JSON entries `{ path, pointer, value, recorded? }`, listed with the files;
  * - `writeBeforeRename`: `{ path, content }`, the content another program saves to `path` once this
  *   run opened its staging file beside it;
+ * - `failWritesTo`: the path whose write fails with ENOSPC, there or in a staging file beside it, as
+ *   on a full disk;
  * - `killAfterRename`: the path whose rename into place ends the process with SIGKILL;
  * - `killBeforeRename`: the path whose rename into place ends the process with SIGKILL first;
  * - `killAfterMoveAside`: the folder whose move aside, renamed away from that path, ends the process
@@ -105,6 +107,29 @@ if (request.appendAfterCreate !== undefined) {
   syncBuiltinESMExports();
 }
 
+if (request.failWritesTo !== undefined) {
+  const open = fs.openSync;
+  const write = fs.writeSync;
+  const failing = new Set();
+  const target = request.failWritesTo;
+  const name = target.slice(target.lastIndexOf('/') + 1);
+  fs.openSync = (path, flags, mode) => {
+    const descriptor = open(path, flags, mode);
+    if (path === target || path.includes(`/.${name}.`)) {
+      failing.add(descriptor);
+    } else {
+      failing.delete(descriptor);
+    }
+    return descriptor;
+  };
+  fs.writeSync = (descriptor, ...rest) => {
+    if (failing.has(descriptor)) {
+      throw Object.assign(new Error('The disk is full.'), { code: 'ENOSPC' });
+    }
+    return write(descriptor, ...rest);
+  };
+  syncBuiltinESMExports();
+}
 if (request.writeBeforeRename !== undefined) {
   const open = fs.openSync;
   const { content, path: saved } = request.writeBeforeRename;
