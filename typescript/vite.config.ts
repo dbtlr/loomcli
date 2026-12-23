@@ -448,7 +448,10 @@ export default defineConfig({
         },
       },
       {
-        files: ['packages/*/tests/message-voice.test.ts'],
+        files: [
+          'packages/*/tests/message-voice.test.ts',
+          'packages/core/tests/voice-reader.test.ts',
+        ],
         rules: {
           // A voice test pins and reports each interpolation by its source text, which reads `${...}`.
           'eslint/no-template-curly-in-string': 'off',

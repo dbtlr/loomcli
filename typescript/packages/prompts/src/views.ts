@@ -1,15 +1,11 @@
 import type { ViewContext } from '@loomcli/core';
-import { escapeControlCharacters, glyph, style as textStyle, view } from '@loomcli/core';
+import { glyph, style as textStyle, view } from '@loomcli/core';
 
 import { graphemes, leading } from './line.js';
 import { logRow } from './log.js';
 import { promptPhrase } from './phrases.js';
 import { localizedHint, localizedIssue } from './view-text.js';
-
-/** Operator values stay literal even though drawing preserves the library's terminal controls. */
-function literal(text: string): string {
-  return textStyle.escape(escapeControlCharacters(text));
-}
+import { literal } from './wording.js';
 
 /**
  * The data of a text, secret, or confirm question's frame: the typed line, its cursor, and the hint.

@@ -2,10 +2,11 @@
  * The install result: Loom's members, the author's members merged after them, and the rows of the
  * install text view.
  */
-import { escapeControlCharacters, nowrap, width } from '@loomcli/core';
+import { nowrap, width } from '@loomcli/core';
 import type { ViewContext } from '@loomcli/core';
 
 import { localizedNotes, phrasedNotes } from '../phrased-notes.js';
+import { shown } from '../wording.js';
 import type { Installed } from './children.js';
 import { servicePhrase } from './phrases.js';
 import { logRows, outputRows } from './status.js';
@@ -102,7 +103,6 @@ function extraRows(result: ServiceInstallResult): (readonly [string, string])[] 
  */
 function installText(result: Readonly<ServiceInstallResult>, context: ViewContext): string {
   const { localize, style } = context;
-  const quoted = (text: string) => style.escape(escapeControlCharacters(text));
   const atLogin = result.start === 'at-login';
   const headline = atLogin
     ? servicePhrase('installedAtLogin', result.label)
@@ -114,7 +114,7 @@ function installText(result: Readonly<ServiceInstallResult>, context: ViewContex
     ...logRows(result.logs, style, localize),
     ...localizedNotes(result.notes, context).map((note): readonly [string, string] => [
       localize(servicePhrase('noteLabel')),
-      quoted(note),
+      shown(note),
     ]),
     ...extraRows(result),
     [

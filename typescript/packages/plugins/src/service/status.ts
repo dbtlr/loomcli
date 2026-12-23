@@ -1,10 +1,11 @@
 import { existsSync, statSync } from 'node:fs';
 
-import { escapeControlCharacters, nowrap, readExtension, width } from '@loomcli/core';
+import { nowrap, readExtension, width } from '@loomcli/core';
 import type { CommandGraph, ContextualStyle, Host, Phrase, ViewContext } from '@loomcli/core';
 
 import { loggingFiles, resolveLoggingFiles } from '../logging/extension.js';
 import { localizedNotes, phrasedNotes } from '../phrased-notes.js';
+import { shown } from '../wording.js';
 import type { Reading } from './backend.js';
 import { servicePhrase } from './phrases.js';
 import type { ServiceDetail, ServiceSession, ServiceState, ServiceStatus } from './types.js';
@@ -131,15 +132,14 @@ function summaryOf(status: ServiceStatus, localize: (phrase: Phrase) => string):
  */
 function statusText(status: Readonly<ServiceStatus>, context: ViewContext): string {
   const { localize, style } = context;
-  const quoted = (text: string) => style.escape(escapeControlCharacters(text));
   const rows: (readonly [string, string])[] = [
-    [localize(servicePhrase('unitLabel')), nowrap(quoted(status.unit))],
+    [localize(servicePhrase('unitLabel')), nowrap(shown(status.unit))],
     ...outputRows(status.output, style, localize),
     ...logRows(status.logs, style, localize),
     ...status.details.map(({ name, value }): readonly [string, string] => [name, value]),
     ...localizedNotes(status.notes, context).map((note): readonly [string, string] => [
       localize(servicePhrase('noteLabel')),
-      quoted(note),
+      shown(note),
     ]),
   ];
   // A translated label may hold wide characters, so the names pad by display width, not length.
@@ -147,7 +147,7 @@ function statusText(status: Readonly<ServiceStatus>, context: ViewContext): stri
   const lines = rows.map(
     ([name, value]) => `${indent}${name}${' '.repeat(column - width(name))}${value}`,
   );
-  return `${[`${quoted(status.label)}: ${quoted(summaryOf(status, localize))}`, ...lines].join('\n')}\n`;
+  return `${[`${shown(status.label)}: ${shown(summaryOf(status, localize))}`, ...lines].join('\n')}\n`;
 }
 
 /** The redirected stdout and stderr file gets a row when configured. */

@@ -1243,6 +1243,21 @@ describe('managers', () => {
     );
   });
 
+  // Unescaped, U+E003 and the code after it read as the escape of U+E002, so the path loses characters.
+  it('a launchctl call whose path holds a style delimiter prints the path as it is', async () => {
+    const base = sandbox();
+    const box = { ...base, home: join(base.root, 'my\uE002\uE003E002home') };
+    mkdirSync(box.home);
+    const result = await run(box, ['install'], {
+      answers: { ...notLoaded, [`launchctl bootstrap ${domain} ${launchdPath(box)}`]: { exit: 5 } },
+      platform: 'darwin',
+    });
+    expect(result.status).toBe(1);
+    expect(lines(result.stderr).at(-1)).toBe(
+      `launchctl bootstrap ${domain} ${launchdPath(box)} exited with 5. Run launchctl print ${agent} to see why.`,
+    );
+  });
+
   it('a PATH with no systemctl fails with the cannot-find sentence', async () => {
     const box = sandbox();
     const fixtureResult20 = await run(box, ['install']);

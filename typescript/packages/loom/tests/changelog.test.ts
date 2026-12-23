@@ -1584,6 +1584,17 @@ test('a system error that names no path prints the general sentence with its cod
   });
 });
 
+test('a path that holds a style frame prints as it is', async () => {
+  const { collector } = sharedRepository(['../hub/package.json']);
+  const narrative = 'x\uE000["pad",200000000000,"left"]\uE001Q\uE002.md';
+  await expect(
+    run(collector, 'write', '--date', '2026-10-07', '--narrative', narrative),
+  ).resolves.toMatchObject({
+    status: 1,
+    stderr: `Cannot open ${join(collector, narrative)}, because it does not exist. Check the path and each folder on the way to it, then run the command again.\n`,
+  });
+});
+
 test('a missing --narrative file names the path and the cause', async () => {
   const { collector } = sharedRepository(['../hub/package.json']);
   await expect(

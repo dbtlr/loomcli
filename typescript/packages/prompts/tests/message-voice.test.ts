@@ -9,7 +9,7 @@
 import { expect, test } from 'vite-plus/test';
 
 import { voiceReport } from '../../../scripts/test-voice.js';
-import type { VoiceExceptions, VoiceSinks } from '../../../scripts/test-voice.js';
+import type { PlainText, VoiceExceptions, VoiceSinks } from '../../../scripts/test-voice.js';
 
 /** The package's sources, which every check reads. */
 const src = new URL('../src/', import.meta.url);
@@ -67,6 +67,21 @@ const exceptions: VoiceExceptions = {
   },
 };
 
+/** The line a question shows under an answer it rejects. */
+const issueLine = 'The text is an issue, which the view escapes whole when it draws the line.';
+
+const plain: PlainText = {
+  'messages.ts': {
+    answerFileUnreadable: issueLine,
+    choiceIssue: issueLine,
+    interactionUnavailable:
+      "The question's message is the author's marked text, whose styles the sentence keeps.",
+    overLimit: issueLine,
+    quotedValues: issueLine,
+    unselectable: issueLine,
+  },
+};
+
 test('every sentence the prompts package says to an operator keeps the voice the voice test holds', async () => {
-  await expect(voiceReport(src, exceptions, sinks, 'registry.ts')).resolves.toEqual([]);
+  await expect(voiceReport(src, exceptions, sinks, 'registry.ts', plain)).resolves.toEqual([]);
 });

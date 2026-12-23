@@ -1,6 +1,7 @@
 //! The operator sentences of the questions. Each is a function of
 //! the values it repeats, or a constant.
 
+use crate::wording::literal;
 use loomcli_core::escape_control_characters;
 
 #[loomcli_core::messages(module = "common")]
@@ -18,29 +19,29 @@ mod sentences {
         format!(
             "The question \"{}\" needs an interactive terminal, and this run is not interactive. Run \"{}\" at a terminal.",
             escape_control_characters(question),
-            escape_control_characters(command)
+            literal(command)
         )
     }
 
     pub(crate) fn editor_file_unwritable(folder: &str, code: &str) -> String {
         format!(
             "Cannot write the editor's file in \"{}\" ({}). Set TMPDIR to a folder you can write to, then run the command again.",
-            escape_control_characters(folder),
-            escape_control_characters(code)
+            literal(folder),
+            literal(code)
         )
     }
 
     pub(crate) fn editor_not_started(editor: &str) -> String {
         format!(
             "The editor \"{}\" could not start. Set VISUAL or EDITOR to an editor you have installed, then run the command again.",
-            escape_control_characters(editor)
+            literal(editor)
         )
     }
 
     pub(crate) fn editor_exited(editor: &str, status: i32) -> String {
         format!(
             "The editor \"{}\" exited with code {status}, so the question has no answer. To answer it, set VISUAL or EDITOR to another editor if you need one, then run the command again.",
-            escape_control_characters(editor)
+            literal(editor)
         )
     }
 
@@ -161,6 +162,6 @@ mod sentences {
     }
 
     pub(crate) fn time_remaining(span: &str) -> String {
-        format!("about {} left", escape_control_characters(span))
+        format!("about {} left", literal(span))
     }
 }

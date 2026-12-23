@@ -18,6 +18,11 @@ test('skill assertion sentences keep the message voice', async () => {
         },
       },
       { classes: ['Error'] },
+      undefined,
+      {
+        'messages.ts':
+          "An assertion's sentence is a test failure's message, which the test runner prints.",
+      },
     ),
   ).resolves.toEqual([]);
 });

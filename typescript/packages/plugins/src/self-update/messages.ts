@@ -1,13 +1,9 @@
 /*
- * The operator sentences of the self-update plugin. It imports only core's escaping helper and the
- * plugins' shared wording, so the update notice's hook loads no request code.
- * `tests/message-voice.test.ts` holds this module to the failure message voice.
+ * The operator sentences of the self-update plugin. It imports only the plugins' shared
+ * wording, so the update notice's hook loads no request code. `tests/message-voice.test.ts` holds
+ * this module to the failure message voice.
  */
-import { escapeControlCharacters } from '@loomcli/core';
-
-import { shownPath } from '../wording.js';
-
-const shown = escapeControlCharacters;
+import { shown, shownPath } from '../wording.js';
 
 function cacheNotAbsolute(name: string, variable: string): string {
   return `${shown(name)} cannot find its cache directory because ${shown(variable)} is not an absolute path. Set ${shown(variable)} to an absolute path.`;

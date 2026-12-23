@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use loomcli_voice::{
-    Check, Pin, VoiceSinks, banned_words, documented_banned_words, sites, unpinned,
+    Check, Pin, Plain, VoiceSinks, banned_words, documented_banned_words, sites, unpinned,
 };
 
 fn found(check: Check, files: &[(&str, &str)], sinks: VoiceSinks<'_>) -> Vec<String> {
@@ -20,6 +20,19 @@ fn wording(check: Check, source: &str) -> Vec<String> {
         &[("inputs/messages.rs", source)],
         VoiceSinks::default(),
     )
+}
+
+/// The sites of a message module whose every sentence is plain text.
+fn plain_wording(check: Check, source: &str) -> Vec<String> {
+    let plain = [Plain::file(
+        "inputs/messages.rs",
+        "Core escapes the sentence whole.",
+    )];
+    let sinks = VoiceSinks {
+        plain: &plain,
+        ..VoiceSinks::default()
+    };
+    found(check, &[("inputs/messages.rs", source)], sinks)
 }
 
 fn gathered(body: &str) -> Vec<String> {
@@ -113,8 +126,64 @@ fn an_unescaped_capture_is_reported() {
 }
 
 #[test]
-fn escaping_helpers_message_calls_numbers_and_literals_pass() {
-    assert!(wording(Check::Escaping, r#"
+fn a_value_in_marked_text_passes_both_escapes() {
+    let source = r#"
+        use crate::style::escape_control_characters as shown;
+        fn half(path: &str) -> String { format!("{} is gone.", shown(path)) }
+        fn listed(paths: &[&str]) -> String { paths.iter().copied().map(shown).collect() }
+        fn whole(path: &str) -> String { format!("{} is gone.", escape(&shown(path))) }
+        fn styled(style: &Style, path: &str) -> String { style.escape(&shown(path)) }
+    "#;
+    assert_eq!(wording(Check::Escaping, source), ["shown(path)", "shown"]);
+}
+
+#[test]
+fn a_sentence_that_repeats_plain_text_and_a_lane_message_are_marked_text() {
+    let files = [
+        (
+            "config/messages.rs",
+            r#"
+            #[loomcli_core::messages(module = "config")]
+            mod sentences {
+                pub(super) fn issue(path: &str) -> String {
+                    format!("{} is no folder.", escape_control_characters(path))
+                }
+                pub(super) fn skipped(path: &str) -> String { format!("Skipped: {}", issue(path)) }
+            }"#,
+        ),
+        (
+            "config/lookup.rs",
+            r#"
+            async fn run(out: &Out, log: &Log, line: &str) {
+                out.warn(&escape_control_characters(line)).await;
+                out.warn(&escape(&escape_control_characters(line))).await;
+                log.warn(REFUSED, LogFields::new().field("line", escape_control_characters(line)));
+            }"#,
+        ),
+    ];
+    let reason = "An issue, which the view escapes whole.";
+    let plain = [Plain::new(
+        "config/messages.rs",
+        &["issue", "moved"],
+        reason,
+    )];
+    let sinks = VoiceSinks {
+        plain: &plain,
+        ..VoiceSinks::default()
+    };
+    assert_eq!(
+        found(Check::Escaping, &files, sinks),
+        [
+            "issue(path)",
+            "moved (plain text for no value)",
+            "escape_control_characters(line)",
+        ]
+    );
+}
+
+#[test]
+fn plain_text_with_escaping_helpers_message_calls_numbers_and_literals_passes() {
+    assert!(plain_wording(Check::Escaping, r#"
         use crate::style::escape_control_characters as shown;
         fn plural(count: u64) -> &'static str { if count == 1 { "value" } else { "values" } }
         fn sentence(name: &str, count: u64) -> String {

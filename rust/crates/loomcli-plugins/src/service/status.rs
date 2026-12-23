@@ -335,7 +335,6 @@ pub(super) fn note_rows(
     phrases: &NotePhrases,
     context: &ViewContext,
 ) -> Vec<(String, String)> {
-    let quoted = |text: &str| context.style.escape(&shown(text));
     notes
         .iter()
         .enumerate()
@@ -346,7 +345,7 @@ pub(super) fn note_rows(
                 .and_then(Option::as_ref)
                 .filter(|phrase| phrase.text() == note);
             let value =
-                phrase.map_or_else(|| quoted(note), |phrase| quoted(&context.localize(phrase)));
+                phrase.map_or_else(|| shown(note), |phrase| shown(&context.localize(phrase)));
             (context.localize(&messages::NOTE_LABEL), value)
         })
         .collect()
@@ -365,10 +364,9 @@ pub(super) fn aligned_rows(rows: &[(String, String)]) -> String {
 
 /// Renders the summary and aligned rows. File paths stay whole and the probe rows appear as given.
 pub(super) fn status_text(status: &ServiceStatus, context: &ViewContext) -> String {
-    let quoted = |text: &str| context.style.escape(&shown(text));
     let mut rows: Vec<(String, String)> = vec![(
         context.localize(&messages::UNIT_LABEL),
-        nowrap(&quoted(&status.unit)),
+        nowrap(&shown(&status.unit)),
     )];
     rows.extend(output_rows(status.output.as_ref(), context));
     rows.extend(log_rows(status.logs.as_ref(), context));
@@ -381,8 +379,8 @@ pub(super) fn status_text(status: &ServiceStatus, context: &ViewContext) -> Stri
     rows.extend(note_rows(&status.notes, &status.note_phrases, context));
     format!(
         "{}: {}\n{}",
-        quoted(&status.label),
-        quoted(&summary_of(status, context)),
+        shown(&status.label),
+        shown(&summary_of(status, context)),
         aligned_rows(&rows)
     )
 }

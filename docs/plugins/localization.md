@@ -37,15 +37,18 @@ notes: Unknown option "--bogus". Supply a declared option; prefix a hyphenated p
 - **The plugin pack's sentences.** `@loomcli/plugins` has joined localization: `phrasebook('@loomcli/plugins', sentences)` makes a phrasebook for the pack, and it compiles for an application that imports any of the pack's subpaths, because each subpath's declarations load the pack's member of `MessagePackages`. Its modules are keyed `background`, `common` for the sentences several plugins share, `completion`, `config`, `dotenv`, `external-commands`, `format`, `help`, `installation` for the sentences of the files the install plugins write, `logging`, `manpage`, `mcp`, `self-update`, `service`, `skills`, `suggestions`, and `version`. A help page says its headings, such as `USAGE` and `GLOBAL OPTIONS`, its facts, such as `repeatable`, its closing hints, and its INPUT and option-group sentences through the phrasebook; a heading an author's section names prints as written. The configuration and format plugins' failures, issues, and `-v` lines, the help plugin's usage hint, the shared change events, and the records view's count render in the run's language. The [`suggestions()`](suggestions.md) views replace the issue inside core's line with their fix phrase, so the fix and core's frame each render in the run's language. Every other plugin's failures, notices, status notes, and `-v` lines render in the run's language too, and a failed MCP tool call's `content` follows the server's language while its `structuredContent` stays English. Declared descriptions, man pages, and skill references stay English, and so do the few lines no view renders: the line a self-update refresh writes to `host.stderr` when the new binary cannot start, and an MCP tool error written before the call's run starts.
 
 ```ts
-import { Application, escapeControlCharacters, phrasebook } from '@loomcli/core';
+import { Application, escapeControlCharacters, phrasebook, style } from '@loomcli/core';
 import { help } from '@loomcli/plugins/help';
 import { localization } from '@loomcli/plugins/localization';
+
+// A hint is marked text, so a value it repeats passes both escapes.
+const shown = (value: string) => style.escape(escapeControlCharacters(value));
 
 const pluginsDe = phrasebook('@loomcli/plugins', {
   help: {
     repeatableFact: 'wiederholbar',
     usageHeading: 'VERWENDUNG',
-    usageHint: (command) => `Führe „${command.map(escapeControlCharacters).join(' ')}“ aus.`,
+    usageHint: (command) => `Führe „${command.map(shown).join(' ')}“ aus.`,
   },
 });
 

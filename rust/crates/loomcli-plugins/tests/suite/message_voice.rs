@@ -1,6 +1,136 @@
 //! The voice rules for this crate's messages.
 
-use loomcli_voice::{Check, Pin, VoiceSinks, assert_crate};
+use loomcli_voice::{Check, Pin, Plain, VoiceSinks, assert_crate};
+
+const INPUT_FAILURE: &str =
+    "An InputError's sentence or issue, which core or the suggestions view escapes whole.";
+const REFRESH_LINE: &str =
+    "The refresh writes the line to stderr itself, so it never enters marked text.";
+const DIAGNOSTIC: &str = "A Developer Diagnostic's sentence, which core escapes whole.";
+const ERROR_TEXT: &str = "An error's own text, which an author's code or a diagnostic reads.";
+const PAGE_LINE: &str = "The help page escapes the line whole, and the man page writes it as roff.";
+const VIEW_ROW: &str = "The text view escapes the row whole.";
+const NOTE: &str = "The JSON view prints the note as it is, and the text view escapes it whole.";
+
+/// The pack's plain text. Every other sentence is a `FatalError`'s, a lane message, or a hint.
+/// The service plugin's `missing_sentence` is a status note too, and repeats only names the author
+/// or Loom chose.
+const PLAIN: &[Plain<'_>] = &[
+    Plain::new(
+        "completion/messages.rs",
+        &["completion_not_refreshed"],
+        REFRESH_LINE,
+    ),
+    Plain::new(
+        "completion/messages.rs",
+        &["shell_issue", "shell_unknown"],
+        INPUT_FAILURE,
+    ),
+    Plain::new(
+        "config/messages.rs",
+        &[
+            "exclusive_file_options",
+            "named_file_failure",
+            "named_file_issue",
+            "rejected_value",
+            "strict_broken_file",
+            "strict_option_issue",
+            "strict_unknown_key",
+        ],
+        INPUT_FAILURE,
+    ),
+    Plain::file(
+        "config/wording.rs",
+        "The label and the issue text are parts of an input failure, a diagnostic, or a log field.",
+    ),
+    Plain::file("format/messages.rs", INPUT_FAILURE),
+    Plain::new("help/messages.rs", &["stdin_example"], PAGE_LINE),
+    Plain::new(
+        "installation/messages.rs",
+        &[
+            "startup_file_changed",
+            "startup_file_encoding",
+            "startup_file_unreadable",
+        ],
+        ERROR_TEXT,
+    ),
+    Plain::new(
+        "logging/messages.rs",
+        &[
+            "append",
+            "create_directory",
+            "rotate",
+            "unresolved_directory",
+        ],
+        ERROR_TEXT,
+    ),
+    Plain::new(
+        "manpage/messages.rs",
+        &["man_pages_not_refreshed"],
+        REFRESH_LINE,
+    ),
+    Plain::new(
+        "mcp/messages.rs",
+        &["arguments_not_object", "unknown_tool", "unlisted_argument"],
+        "The text answers an MCP client's request, so it never enters marked text.",
+    ),
+    Plain::new("mcp/messages.rs", &["tool_needs_terminal"], DIAGNOSTIC),
+    Plain::new(
+        "messages.rs",
+        &[
+            "exclusive_group",
+            "listed",
+            "one_required_group",
+            "required_together_group",
+            "requires_group",
+        ],
+        PAGE_LINE,
+    ),
+    Plain::new(
+        "service/messages.rs",
+        &["linger", "no_session", "timed_out", "unreadable"],
+        NOTE,
+    ),
+    Plain::new(
+        "service/messages.rs",
+        &[
+            "installed_at_login",
+            "installed_next",
+            "installed_started",
+            "installed_unit_row",
+            "log_file_row",
+            "output_row",
+        ],
+        VIEW_ROW,
+    ),
+    Plain::new("skills/messages.rs", &["directory_missing"], INPUT_FAILURE),
+    Plain::new(
+        "skills/messages.rs",
+        &[
+            "global_skill_missing",
+            "global_skill_modified",
+            "global_skill_outdated",
+            "global_skill_unmanaged",
+            "project_skill_missing",
+            "project_skill_outdated",
+            "project_skill_unmanaged",
+        ],
+        NOTE,
+    ),
+    Plain::new(
+        "skills/messages.rs",
+        &["skills_not_refreshed"],
+        REFRESH_LINE,
+    ),
+    Plain::file(
+        "skills/wording.rs",
+        "A Developer Diagnostic's sentence, a line of a command reference, or a part of a note.",
+    ),
+    Plain::file(
+        "suggestions/messages.rs",
+        "The plugin's failure view escapes its lines whole.",
+    ),
+];
 
 const COMMAND_ESCAPE: &str = "The phrase receives the command as a value. The sentence escapes the whole command when it displays it.";
 
@@ -261,6 +391,7 @@ const PINS: &[Pin<'_>] = &[
 #[test]
 fn message_voice() {
     let sinks = VoiceSinks {
+        plain: PLAIN,
         calls: &["directory_problem"],
         ..VoiceSinks::default()
     };

@@ -1,6 +1,7 @@
 //! The sentences of the man page plugin.
 
 use crate::wording::{shown, shown_path};
+use loomcli_core::escape_control_characters;
 use std::path::Path;
 
 #[loomcli_core::messages(module = "manpage")]
@@ -138,8 +139,8 @@ mod sentences {
     pub(super) fn man_pages_not_refreshed(path: &str, name: &str) -> String {
         format!(
             "The man pages were not refreshed because {} could not start. Run {} manpage update.\n",
-            shown(path),
-            shown(name)
+            escape_control_characters(path),
+            escape_control_characters(name)
         )
     }
 

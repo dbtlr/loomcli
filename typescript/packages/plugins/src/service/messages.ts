@@ -4,9 +4,7 @@
  */
 import { escapeControlCharacters } from '@loomcli/core';
 
-import { shownPath } from '../wording.js';
-
-const shown = escapeControlCharacters;
+import { shown, shownPath } from '../wording.js';
 
 /** A call's words joined by single spaces, each escaped and kept whole. */
 
@@ -168,23 +166,23 @@ const notLoadedAtLogin = 'not loaded, starts at next login';
 /** The install view's headline for a unit the start window saw running. */
 function installedStarted(label: string, pid: number | undefined): string {
   return pid === undefined
-    ? `Installed ${shown(label)} and started it.`
-    : `Installed ${shown(label)} and started it (pid ${shown(String(pid))}).`;
+    ? `Installed ${escapeControlCharacters(label)} and started it.`
+    : `Installed ${escapeControlCharacters(label)} and started it (pid ${escapeControlCharacters(String(pid))}).`;
 }
 
 /** The install view's headline for a launchd agent that starts at the next login. */
 function installedAtLogin(label: string): string {
-  return `Installed ${shown(label)}. It starts at the next login.`;
+  return `Installed ${escapeControlCharacters(label)}. It starts at the next login.`;
 }
 
 /** The install view's unit row: the path, and whether this run wrote it. */
 function installedUnitRow(path: string, written: boolean): string {
-  return `${shown(path)} ${written ? '(written)' : '(unchanged)'}`;
+  return `${escapeControlCharacters(path)} ${written ? '(written)' : '(unchanged)'}`;
 }
 
 /** The install view's last row: the command that reports on the service. */
 function installedNext(command: string, atLogin: boolean): string {
-  return `Run ${shown(command)}${atLogin ? ' after logging in' : ''} to check on it.`;
+  return `Run ${escapeControlCharacters(command)}${atLogin ? ' after logging in' : ''} to check on it.`;
 }
 
 /** The row label of the install view's next step. */
@@ -215,15 +213,15 @@ interface UnreadableCall {
 }
 
 function lingerNote(label: string): string {
-  return `Lingering is off, so ${shown(label)} stops when you log out. Run loginctl enable-linger to keep it running.`;
+  return `Lingering is off, so ${escapeControlCharacters(label)} stops when you log out. Run loginctl enable-linger to keep it running.`;
 }
 
 function noSessionNote(label: string): string {
-  return `There is no login session, so ${shown(label)} starts when you log in.`;
+  return `There is no login session, so ${escapeControlCharacters(label)} starts when you log in.`;
 }
 
 function timedOutNote({ manager, report, target }: UnreadableCall, seconds: number): string {
-  return `${shown(manager)} did not report ${shown(target)} within ${String(seconds)} seconds, so status ended the call. Run ${shown(report)} to see why.`;
+  return `${escapeControlCharacters(manager)} did not report ${escapeControlCharacters(target)} within ${String(seconds)} seconds, so status ended the call. Run ${escapeControlCharacters(report)} to see why.`;
 }
 
 function startReadTimedOut(
@@ -235,12 +233,12 @@ function startReadTimedOut(
 }
 
 function callUnreadableNote({ manager, report, target }: UnreadableCall, code: number): string {
-  return `${shown(manager)} could not report ${shown(target)} (exit ${String(code)}). Run ${shown(report)} to see why.`;
+  return `${escapeControlCharacters(manager)} could not report ${escapeControlCharacters(target)} (exit ${String(code)}). Run ${escapeControlCharacters(report)} to see why.`;
 }
 
 /** The output path and its absence, when the manager has yet to open the file. */
 function outputFileRow(path: string, exists: boolean): string {
-  return `${shown(path)}${exists ? '' : ' (file missing)'}`;
+  return `${escapeControlCharacters(path)}${exists ? '' : ' (file missing)'}`;
 }
 
 /** The row label of the configured console output file. */
@@ -248,7 +246,7 @@ const outputLabel = 'output';
 
 /** The log path remains useful before the first record creates the file. */
 function logFileRow(path: string, exists: boolean): string {
-  return `${shown(path)}${exists ? '' : ' (no records yet)'}`;
+  return `${escapeControlCharacters(path)}${exists ? '' : ' (no records yet)'}`;
 }
 
 /** The capture of the unmodified unit's console output. */

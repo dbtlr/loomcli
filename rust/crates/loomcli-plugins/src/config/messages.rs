@@ -2,6 +2,7 @@
 
 use super::reading::{Clause, Position, ReaderFormat};
 use crate::wording::{nowrap_value, shown};
+use loomcli_core::escape_control_characters;
 use std::borrow::Cow;
 
 #[loomcli_core::messages(module = "config")]
@@ -82,7 +83,7 @@ mod sentences {
     ) -> String {
         format!(
             "File \"{}\" {}{}. {}",
-            shown(file),
+            escape_control_characters(file),
             clause_text(clause),
             where_at(at),
             named_step(clause, formats)
@@ -91,18 +92,21 @@ mod sentences {
 
     /// The failure of the file `--config` named, on the option that named it.
     pub(super) fn named_file_failure(spelling: &str, issue: &str) -> String {
-        format!("Option \"{}\": {issue}", shown(spelling))
+        format!(
+            "Option \"{}\": {issue}",
+            escape_control_characters(spelling)
+        )
     }
 
     /// `--config` beside `--no-config`.
     pub(super) fn exclusive_file_options(spellings: &[String]) -> String {
         let quoted: Vec<String> = spellings
             .iter()
-            .map(|spelling| format!("\"{}\"", shown(spelling)))
+            .map(|spelling| format!("\"{}\"", escape_control_characters(spelling)))
             .collect();
         format!(
             "Options {} cannot be used together. Supply only one of them.",
-            shown(&quoted.join(" and "))
+            escape_control_characters(&quoted.join(" and "))
         )
     }
 
@@ -141,7 +145,7 @@ mod sentences {
         let step = discovered_step(clause, formats).unwrap_or_default();
         format!(
             "Configuration file {} {}{}. {step}",
-            shown(file),
+            escape_control_characters(file),
             clause_text(clause),
             where_at(at)
         )
@@ -149,8 +153,8 @@ mod sentences {
 
     /// A strict schema issue, at its original path or on the whole file.
     pub(super) fn rejected_value(path: Option<&str>, file: &str, message: &str) -> String {
-        let file = shown(file);
-        let message = shown(message);
+        let file = escape_control_characters(file);
+        let message = escape_control_characters(message);
         let stop = if message.ends_with(['.', '!', '?']) {
             ""
         } else {
@@ -159,7 +163,7 @@ mod sentences {
         match path {
             Some(path) => format!(
                 "Configuration value {} in {file}: {message}{stop} Correct the value, or remove it.",
-                shown(path)
+                escape_control_characters(path)
             ),
             None => {
                 format!(
@@ -172,8 +176,8 @@ mod sentences {
     pub(super) fn strict_unknown_key(path: &str, file: &str) -> String {
         format!(
             "Unknown key {} in {}. Check its spelling, or remove it.",
-            shown(path),
-            shown(file)
+            escape_control_characters(path),
+            escape_control_characters(file)
         )
     }
 
@@ -183,12 +187,14 @@ mod sentences {
         path: Option<&str>,
         issue: &str,
     ) -> String {
-        let at = path.map_or_else(String::new, |path| format!(" at {}", shown(path)));
+        let at = path.map_or_else(String::new, |path| {
+            format!(" at {}", escape_control_characters(path))
+        });
         format!(
             "Option \"{}\" (from {}){at}: {}",
-            shown(spelling),
-            shown(label),
-            shown(issue)
+            escape_control_characters(spelling),
+            escape_control_characters(label),
+            escape_control_characters(issue)
         )
     }
 

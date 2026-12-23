@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use syn::ext::IdentExt;
 use syn::{Item, Path, UseTree};
 
+use crate::gather::Plain;
 use crate::reader::{Source, is_test};
 use crate::registry::sentence_attribute;
 
@@ -119,17 +120,35 @@ fn imports(tree: &UseTree, parts: &mut Module, into: &mut HashMap<String, Module
 
 pub(crate) struct Wording {
     functions: HashSet<Module>,
+    /// The functions whose text is plain, which escape control characters alone.
+    plain: HashSet<Module>,
     texts: HashSet<Module>,
 }
 
 impl Wording {
-    pub(crate) fn read(files: &[Source<'_>]) -> Self {
+    pub(crate) fn read(files: &[Source<'_>], plain: &[Plain<'_>]) -> Self {
         let mut wording = Self {
             functions: HashSet::new(),
+            plain: HashSet::new(),
             texts: HashSet::new(),
         };
         for file in files.iter().filter(|file| file.is_wording()) {
             wording.add(&module_path(file.path), &file.ast.items);
+        }
+        for file in files.iter().filter(|file| file.is_wording()) {
+            let module = module_path(file.path);
+            wording.plain.extend(
+                wording
+                    .functions
+                    .iter()
+                    .filter(|path| {
+                        path.starts_with(&module)
+                            && plain
+                                .iter()
+                                .any(|text| text.covers(file.path, path.last().map(String::as_str)))
+                    })
+                    .cloned(),
+            );
         }
         wording
     }
@@ -177,6 +196,10 @@ impl Wording {
 
     pub(crate) fn function(&self, path: &[String]) -> bool {
         self.functions.contains(path)
+    }
+
+    pub(crate) fn plain(&self, path: &[String]) -> bool {
+        self.plain.contains(path)
     }
 
     pub(crate) fn text(&self, path: &[String]) -> bool {

@@ -272,6 +272,28 @@ async fn a_home_holding_shell_characters_is_escaped_in_the_export_line() {
     );
 }
 
+// Unescaped, U+E003 and the code after it read as the escape of U+E002, so the path loses characters.
+#[tokio::test]
+async fn a_home_that_holds_a_style_delimiter_prints_as_it_is_in_the_export_line() {
+    let box_ = sandbox();
+    let home = box_.root.join("my\u{e002}\u{e003}E002home");
+    fs::create_dir(&home).unwrap();
+    let result = run(
+        &box_,
+        &["manpage", "install"],
+        &Scenario::default().home(&home).env("PATH", "/usr/bin"),
+    )
+    .await;
+    assert_eq!(result.status, 0, "{}", result.stderr);
+    assert_eq!(
+        result.stdout,
+        format!(
+            "export MANPATH=\"{}:${{MANPATH-}}\"\n",
+            home.join(".local/share/man").display()
+        )
+    );
+}
+
 #[tokio::test]
 async fn a_shell_ending_in_fish_gets_the_fish_line() {
     let box_ = sandbox();

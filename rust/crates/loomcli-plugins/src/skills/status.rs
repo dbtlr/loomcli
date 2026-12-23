@@ -15,6 +15,7 @@ use crate::installation::{
     InstallationError, Observed, PluginRecord, RecordedFolder, RecordedRead, changed_references,
     exists, observe, stale_files,
 };
+use crate::wording::shown;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -242,7 +243,6 @@ fn project_status_note(
 }
 
 pub(super) fn text(row: &SkillStatus, index: usize, context: &ViewContext) -> String {
-    let shown = |text: &str| context.style.escape(&crate::wording::shown(text));
     let mut rows = vec![(
         context.localize(&messages::FOLDER_LABEL),
         shown(&row.folder),

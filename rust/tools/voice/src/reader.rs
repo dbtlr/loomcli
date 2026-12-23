@@ -65,7 +65,7 @@ pub(crate) fn find(
     sinks: &VoiceSinks<'_>,
     sites: &mut Vec<Site>,
 ) {
-    let wording = Wording::read(files);
+    let wording = Wording::read(files, sinks.plain);
     let test_files = test_files(files);
     for file in files {
         if is_test(&file.ast.attrs) || test_files.contains(&names::module_path(file.path)) {
@@ -85,6 +85,10 @@ pub(crate) fn find(
             banned,
             sites,
             skip_escaping: false,
+            escaped_whole: false,
+            in_lane: false,
+            function: None,
+            plain_used: HashSet::new(),
             returns_text: Returns::None,
             impl_type: None,
             named_hints: HashSet::new(),
@@ -92,6 +96,7 @@ pub(crate) fn find(
         for item in &file.ast.items {
             reader.visit_item(item);
         }
+        reader.report_stale_plain();
         for literal in gather::named_hint_sentences(&file.ast, &reader.named_hints) {
             reader.report(Check::Gathering, literal.span());
         }
@@ -172,6 +177,14 @@ struct Reader<'a, 'src> {
     banned: &'a [&'a str],
     sites: &'a mut Vec<Site>,
     skip_escaping: bool,
+    /// Whether an `escape(...)` call around the expression escapes its style delimiters.
+    escaped_whole: bool,
+    /// Whether the expression is an argument of an out call, whose message is marked text.
+    in_lane: bool,
+    /// The function at the module level that holds the expression.
+    function: Option<String>,
+    /// The plain-text functions met that escape a value's control characters alone.
+    plain_used: HashSet<String>,
     returns_text: Returns,
     impl_type: Option<Module>,
     named_hints: HashSet<usize>,
@@ -299,6 +312,10 @@ impl Reader<'_, '_> {
     }
 
     fn function(&mut self, signature: &syn::Signature, block: &syn::Block) {
+        let outermost = self.function.is_none();
+        if outermost {
+            self.function = Some(signature.ident.unraw().to_string());
+        }
         let mut scope = HashMap::new();
         for input in &signature.inputs {
             if let FnArg::Typed(param) = input {
@@ -323,6 +340,9 @@ impl Reader<'_, '_> {
         self.visit_block(block);
         self.scopes = outer;
         self.returns_text = previous;
+        if outermost {
+            self.function = None;
+        }
     }
 }
 
@@ -565,13 +585,22 @@ impl<'ast> Visit<'ast> for Reader<'_, '_> {
                 return;
             }
         }
-        self.visit_expr(&call.func);
-        let previous = self.skip_escaping;
+        let control_only = self.control_only(&call.func);
+        if control_only {
+            self.report_control_only(call.span());
+        } else {
+            self.visit_expr(&call.func);
+        }
+        let previous = (self.skip_escaping, self.escaped_whole);
         self.skip_escaping |= self.file.is_wording() && self.escape_path(&call.func);
+        // A value among the arguments of a call already reported is the same site.
+        self.escaped_whole |= control_only
+            || matches!(&*call.func, Expr::Path(path)
+                if path.path.segments.last().is_some_and(|name| name.ident == "escape"));
         for arg in &call.args {
             self.visit_expr(arg);
         }
-        self.skip_escaping = previous;
+        (self.skip_escaping, self.escaped_whole) = previous;
     }
 
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
@@ -596,7 +625,21 @@ impl<'ast> Visit<'ast> for Reader<'_, '_> {
                 self.gathers_return(arg, scope);
             }
         } else {
-            visit::visit_expr_method_call(self, call);
+            self.visit_expr(&call.receiver);
+            let previous = (self.in_lane, self.escaped_whole);
+            self.in_lane |= gather::is_lane(call);
+            self.escaped_whole |= call.method == "escape";
+            for arg in &call.args {
+                self.visit_expr(arg);
+            }
+            (self.in_lane, self.escaped_whole) = previous;
+        }
+    }
+
+    // A call reads its function itself, so this path is a value, such as the callback of a `map`.
+    fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
+        if self.control_only(&Expr::Path(path.clone())) {
+            self.report_control_only(path.span());
         }
     }
 

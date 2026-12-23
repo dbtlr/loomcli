@@ -9,7 +9,7 @@
 import { expect, test } from 'vite-plus/test';
 
 import { voiceReport } from '../../../scripts/test-voice.js';
-import type { VoiceExceptions, VoiceSinks } from '../../../scripts/test-voice.js';
+import type { PlainText, VoiceExceptions, VoiceSinks } from '../../../scripts/test-voice.js';
 
 /** Core's sources, which every check reads. */
 const src = new URL('../src/', import.meta.url);
@@ -128,8 +128,23 @@ const exceptions: VoiceExceptions = {
   },
 };
 
+const usage =
+  "A usage or input failure's sentence, which core's default text and failure form escape whole.";
+
+/**
+ * Core's sentences are plain text. The one `FatalError` core words, `terminalUnavailable`, and the
+ * incomplete-output line repeat only names the author declares.
+ */
+const plain: PlainText = {
+  'failures/messages.ts': usage,
+  'failures/wording.ts': usage,
+  'inputs/messages.ts': usage,
+  'inputs/wording.ts': usage,
+  'output/messages.ts': 'The sentence repeats the name of a declared Command and counts of rows.',
+};
+
 test('every sentence core says to an operator keeps the voice the voice test holds', async () => {
-  await expect(voiceReport(src, exceptions, sinks, 'localization/registry.ts')).resolves.toEqual(
-    [],
-  );
+  await expect(
+    voiceReport(src, exceptions, sinks, 'localization/registry.ts', plain),
+  ).resolves.toEqual([]);
 });

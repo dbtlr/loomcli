@@ -145,7 +145,15 @@ pub mod theme;
 pub mod verbose;
 #[cfg(any(feature = "version", feature = "version-views"))]
 pub mod version;
-#[cfg(any(feature = "config", feature = "installation"))]
+#[cfg(any(
+    feature = "config",
+    feature = "dotenv",
+    feature = "external-commands",
+    feature = "help",
+    feature = "help-views",
+    feature = "installation",
+    feature = "logging"
+))]
 mod wording;
 
 loomcli_core::message_registry!("loomcli-plugins", {

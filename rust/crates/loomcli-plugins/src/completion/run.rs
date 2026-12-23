@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use loomcli_core::{Error, FatalError, Host, Log, Out, RunSignal};
+use loomcli_core::{Error, FatalError, Host, Log, Out, RunSignal, escape};
 
 use super::shells::Shell;
 use super::{Verb, messages};
@@ -234,7 +234,7 @@ pub(super) struct Notice {
 pub(super) async fn write_notices(run: &ChildRun, notices: &[Notice]) -> Result<(), Error> {
     for notice in notices {
         run.warn(&notice.sentence).await?;
-        run.print(&notice.line).await?;
+        run.print(&escape(&notice.line)).await?;
     }
     Ok(())
 }

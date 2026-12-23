@@ -2,9 +2,7 @@
  * The operator sentences of the external-commands plugin.
  * `tests/message-voice.test.ts` holds this module to the failure message voice.
  */
-import { escapeControlCharacters } from '@loomcli/core';
-
-const shown = escapeControlCharacters;
+import { shown } from '../wording.js';
 
 /**
  * The failure of a program the search found that did not start, naming the application, the

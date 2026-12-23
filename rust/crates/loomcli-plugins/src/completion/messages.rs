@@ -2,6 +2,7 @@
 
 use super::ProfileFault;
 use crate::wording::{shown, shown_path};
+use loomcli_core::escape_control_characters;
 use std::path::Path;
 
 #[loomcli_core::messages(module = "completion")]
@@ -71,10 +72,10 @@ mod sentences {
     }
 
     pub(super) fn shell_unknown(name: &str, login: Option<&str>) -> String {
-        let value = login.map_or_else(|| "(unset)".to_owned(), shown);
+        let value = login.map_or_else(|| "(unset)".to_owned(), escape_control_characters);
         format!(
             "{n} cannot tell your shell from SHELL ({value}). Name it: {n} completion install bash, zsh, fish, pwsh, or nu.",
-            n = shown(name),
+            n = escape_control_characters(name),
         )
     }
 
@@ -194,8 +195,8 @@ mod sentences {
     pub(super) fn completion_not_refreshed(path: &str, name: &str) -> String {
         format!(
             "Completion was not refreshed because {} could not start. Run {} completion update.\n",
-            shown(path),
-            shown(name)
+            escape_control_characters(path),
+            escape_control_characters(name)
         )
     }
 
@@ -209,6 +210,9 @@ mod sentences {
     /// The issue of a shell name `install` and `uninstall` do not accept, worded as the validators'
     /// one-of issue. The names are Loom's own.
     pub(super) fn shell_issue(shells: &[&str]) -> String {
-        format!("Expected one of: {}.", shown(&shells.join(", ")))
+        format!(
+            "Expected one of: {}.",
+            escape_control_characters(&shells.join(", "))
+        )
     }
 }

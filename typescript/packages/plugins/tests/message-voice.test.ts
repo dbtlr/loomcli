@@ -13,7 +13,7 @@
 import { expect, test } from 'vite-plus/test';
 
 import { voiceReport } from '../../../scripts/test-voice.js';
-import type { VoiceExceptions, VoiceSinks } from '../../../scripts/test-voice.js';
+import type { PlainText, VoiceExceptions, VoiceSinks } from '../../../scripts/test-voice.js';
 
 /** The pack's sources, which every check reads. */
 const src = new URL('../src/', import.meta.url);
@@ -204,6 +204,76 @@ const exceptions: VoiceExceptions = {
   },
 };
 
+const inputFailure =
+  "An InputError's sentence or issue, which core or the suggestions view escapes whole.";
+
+const refreshLine = 'The refresh writes the line to stderr itself, so it never enters marked text.';
+
+const protocol = "The text answers an MCP client's request, so it never enters marked text.";
+
+const pageLine = 'The help page escapes the line whole, and the man page writes it as roff.';
+
+const viewRow = 'The text view escapes the row whole.';
+
+const note = 'The JSON view prints the note as it is, and the text view escapes it whole.';
+
+/**
+ * The pack's plain text. Every other sentence is a FatalError's, a lane message, or a hint.
+ * `managerMissing` is a status note too, and repeats only names the author or Loom chose.
+ */
+const plain: PlainText = {
+  'completion/messages.ts': { completionNotRefreshed: refreshLine, shellUnknown: inputFailure },
+  'config/messages.ts': {
+    brokenFileLine: inputFailure,
+    exclusiveFileOptions: inputFailure,
+    filledOptionLine: inputFailure,
+    namedFileFailure: inputFailure,
+    namedFileIssue: inputFailure,
+    placeOf: inputFailure,
+    position: inputFailure,
+    quotedSpellings: inputFailure,
+    stopped: inputFailure,
+    unknownKeyLine: inputFailure,
+    valueLine: inputFailure,
+  },
+  'external-commands/wording.ts': 'A field of a log event, which the log line escapes whole.',
+  'format/messages.ts': inputFailure,
+  'manpage/messages.ts': { manpagesNotRefreshed: refreshLine },
+  'mcp/messages.ts': {
+    argumentsNotObject: protocol,
+    unknownTool: protocol,
+    unlistedArgument: protocol,
+  },
+  'messages.ts': {
+    exclusiveGroup: pageLine,
+    joined: pageLine,
+    oneRequiredGroup: pageLine,
+    requiredTogetherGroup: pageLine,
+    requiresGroup: pageLine,
+  },
+  'service/messages.ts': {
+    callUnreadableNote: note,
+    installedAtLogin: viewRow,
+    installedNext: viewRow,
+    installedStarted: viewRow,
+    installedUnitRow: viewRow,
+    lingerNote: note,
+    logFileRow: viewRow,
+    noSessionNote: note,
+    outputFileRow: viewRow,
+    timedOutNote: note,
+  },
+  'skills/messages.ts': {
+    directoryMissing: inputFailure,
+    globalSkillModified: note,
+    globalSkillOutdated: note,
+    projectSkillUnmanaged: note,
+    skillsNotRefreshed: refreshLine,
+  },
+  'skills/wording.ts': note,
+  'suggestions/messages.ts': "The plugin's failure view escapes its lines whole.",
+};
+
 test('every sentence the plugin pack says to an operator keeps the voice the voice test holds', async () => {
-  await expect(voiceReport(src, exceptions, sinks, 'registry.ts')).resolves.toEqual([]);
+  await expect(voiceReport(src, exceptions, sinks, 'registry.ts', plain)).resolves.toEqual([]);
 });

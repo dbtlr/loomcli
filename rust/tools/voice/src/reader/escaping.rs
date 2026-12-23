@@ -1,9 +1,11 @@
 use std::collections::HashMap;
 
+use proc_macro2::Span;
 use syn::ext::IdentExt;
 use syn::visit::{self, Visit};
 use syn::{Expr, Pat, Type};
 
+use crate::Check;
 use crate::format::{self, Format};
 use crate::gather;
 
@@ -134,6 +136,61 @@ impl Reader<'_, '_> {
                     )
                     || self.wording.function(path))
         })
+    }
+
+    /// Whether a function escapes control characters alone: the escape itself, a name bound to it,
+    /// or a function of a message module whose text is plain.
+    pub(super) fn control_only(&self, expr: &Expr) -> bool {
+        let Expr::Path(path) = expr else { return false };
+        if let Some(ident) = path.path.get_ident()
+            && let Some(binding) = self.bound(&ident.unraw().to_string())
+        {
+            return binding == Binding::Escape;
+        }
+        self.resolve(&path.path).iter().any(|path| {
+            path.last()
+                .is_some_and(|name| name == "escape_control_characters")
+                || self.wording.plain(path)
+        })
+    }
+
+    /// Reports a value that enters marked text with its style delimiters live, and notes the plain
+    /// text that repeats one as it should.
+    pub(super) fn report_control_only(&mut self, span: Span) {
+        if self.escaped_whole {
+            return;
+        }
+        let plain = self
+            .sinks
+            .plain
+            .iter()
+            .any(|text| text.covers(self.file.path, self.function.as_deref()));
+        if self.in_lane || (self.file.is_wording() && !plain) {
+            self.report(Check::Escaping, span);
+        } else if plain {
+            self.plain_used.extend(self.function.clone());
+        }
+    }
+
+    /// Reports each function listed as plain text that repeats no value or whose list gives no
+    /// reason. A listing of a whole file is not checked.
+    pub(super) fn report_stale_plain(&mut self) {
+        for text in self.sinks.plain {
+            if text.file != self.file.path {
+                continue;
+            }
+            let stale = text
+                .functions
+                .iter()
+                .filter(|name| !self.plain_used.contains(**name) || text.reason.trim().is_empty());
+            for name in stale {
+                self.sites.push(self.file.site(
+                    Check::Escaping,
+                    Span::call_site(),
+                    format!("{name} (plain text for no value)"),
+                ));
+            }
+        }
     }
 
     fn wording_call(&self, expr: &Expr) -> bool {

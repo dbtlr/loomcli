@@ -12,7 +12,7 @@ use std::fmt;
 use std::fs;
 use std::path::Path;
 
-pub use gather::VoiceSinks;
+pub use gather::{Plain, VoiceSinks};
 
 const VOICE_PAGE: &str = include_str!("../../../../docs/core/failures.md");
 
@@ -21,7 +21,8 @@ const VOICE_PAGE: &str = include_str!("../../../../docs/core/failures.md");
 pub enum Check {
     /// A word the voice page bars.
     BannedWords,
-    /// A repeated value without the control-character escape.
+    /// A repeated value without the escape its text needs: control characters alone in plain text,
+    /// and style delimiters as well in marked text.
     Escaping,
     /// A read of a member that can carry an error's text or cause.
     OutsideText,

@@ -64,7 +64,8 @@ type VoiceExceptions = Readonly<
 
 /**
  * One site a check reports: the check, the file by path under `src`, and the site's source text.
- * The text is the literal for the banned words and gathering, the whole `${...}` for escaping, and
+ * The text is the literal for the banned words and gathering, the whole `${...}` for escaping, or
+ * `<declaration>: <helper>` for a helper used outside a template, and
  * the member read, such as `error.message`, for outside text. A message import uses the whole
  * import or re-export statement, or the dynamic import expression.
  *
@@ -105,6 +106,24 @@ interface VoiceSinks {
 }
 
 /**
+ * The declarations of one package's message modules whose text is plain: a view or core's failure
+ * text escapes it whole afterwards, or it never enters marked text, as a JSON note or an MCP reply
+ * does not. A value in one passes the control-character escape alone, because style delimiters are
+ * escaped once, later or never. In every other declaration a value passes the full escape. A file
+ * maps to the names of its plain declarations, each with the reason it is plain, or to one reason
+ * that covers the whole file.
+ *
+ * @example
+ * ```ts
+ * const plain: PlainText = {
+ *   'format/messages.ts': "An InputError's sentence, which core escapes whole.",
+ *   'skills/messages.ts': { directoryMissing: "An InputError's sentence, which core escapes whole." },
+ * };
+ * ```
+ */
+type PlainText = Readonly<Record<string, string | Readonly<Record<string, string>>>>;
+
+/**
  * What the checks read beside the sources: the banned words, and the package's own sinks.
  *
  * @example
@@ -114,6 +133,8 @@ interface VoiceSinks {
  */
 interface VoiceOptions {
   readonly banned: readonly string[];
+  /** The plain-text declarations of the message modules. With none, every sentence is marked text. */
+  readonly plain?: PlainText;
   readonly sinks?: VoiceSinks;
   /**
    * The path under `src` of the file that declares the package's member of `MessagePackages`, for
@@ -199,7 +220,10 @@ const patternKeywords = new Set([
   'yield',
 ]);
 
-/** The escaping helpers core exports, which rule 5 accepts around any value. */
+/**
+ * The helpers that escape control characters alone. Rule 5 accepts one around any value in plain
+ * text, and in marked text only inside a style's `escape(...)`.
+ */
 const escapingHelpers = new Set(['escapeControlCharacters', 'quoted']);
 
 /** The members rule 6 bars a source file from reading unless a pin covers the read. */
@@ -567,9 +591,16 @@ function declarationOf(tokens: readonly Token[], start: number, end: number): De
   return alias ? { ...base, alias: first?.text } : base;
 }
 
+/** One name a message module imports from another: what the other exports, and its local name. */
+interface MessageImport {
+  readonly imported: string;
+  readonly local: string;
+  readonly path: string;
+}
+
 /** The names a message module imports from another message module of its package. */
-function messageImports(tokens: readonly Token[]): Set<string> {
-  const names = new Set<string>();
+function messageImports(tokens: readonly Token[]): MessageImport[] {
+  const imports: MessageImport[] = [];
   tokens.forEach((token, index) => {
     if (!named(token, 'import')) {
       return;
@@ -586,13 +617,14 @@ function messageImports(tokens: readonly Token[]): Set<string> {
       return;
     }
     for (const specifier of splitTopLevel(tokens.slice(open + 1, closing(tokens, open)), [','])) {
+      const [imported] = specifier;
       const local = specifier.at(-1);
-      if (local?.kind === 'identifier' && !named(specifier[0], 'type')) {
-        names.add(local.text);
+      if (local?.kind === 'identifier' && imported !== undefined && !named(imported, 'type')) {
+        imports.push({ imported: imported.text, local: local.text, path: path.value });
       }
     }
   });
-  return names;
+  return imports;
 }
 
 /** What rule 5 reads about one message module: its callables and its declarations' ranges. */
@@ -619,7 +651,7 @@ function moduleScope(tokens: readonly Token[]): ModuleScope {
     declarationOf(tokens, start, rangeEnd(tokens, starts[index + 1] ?? tokens.length)),
   );
   const callables = new Set([
-    ...messageImports(tokens),
+    ...messageImports(tokens).map(({ local }) => local),
     ...declarations.filter((declaration) => declaration.callable).map(({ name }) => name),
   ]);
   for (const declaration of declarations) {
@@ -825,6 +857,128 @@ function escapingSites(tokens: readonly Token[]): string[] {
     }
   }
   return sites;
+}
+
+/** The plain-text names of one message module: every name when one reason covers the file. */
+function isPlain(plain: PlainText, file: string, name: string): boolean {
+  const listed = plain[file];
+  return typeof listed === 'string' || (listed !== undefined && Object.hasOwn(listed, name));
+}
+
+/**
+ * The names in one message module that escape control characters alone: the helpers, an alias of
+ * one, a plain-text declaration of the module, and one it imports from another message module.
+ */
+function controlOnlyNames(
+  tokens: readonly Token[],
+  file: string,
+  plain: PlainText,
+): ReadonlySet<string> {
+  const names = new Set(escapingHelpers);
+  for (const { imported, local, path } of messageImports(tokens)) {
+    if (isPlain(plain, posix.join(posix.dirname(file), path.replace(/\.js$/u, '.ts')), imported)) {
+      names.add(local);
+    }
+  }
+  for (const { alias, callable, name } of moduleScope(tokens).declarations) {
+    if ((callable && isPlain(plain, file, name)) || (alias !== undefined && names.has(alias))) {
+      names.add(name);
+    }
+  }
+  return names;
+}
+
+/** Whether the token at `index` is the first argument of a style's `escape(...)`. */
+function isStyleEscaped(tokens: readonly Token[], index: number): boolean {
+  return (
+    is(tokens[index - 1], '(') &&
+    named(tokens[index - 2], 'escape') &&
+    is(tokens[index - 3], '.') &&
+    isStyle(tokens[index - 4])
+  );
+}
+
+/**
+ * Each use of a control-only name among the tokens that no style's `escape(...)` holds: the whole
+ * `${...}` for one in a template, and `owner: name` for one elsewhere, such as in a `map` callback.
+ */
+function controlOnlyUses(
+  tokens: readonly Token[],
+  names: ReadonlySet<string>,
+  owner: string,
+): string[] {
+  const uses: string[] = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (token?.kind === 'template') {
+      for (const { text, tokens: inner } of token.expressions) {
+        const found = controlOnlyUses(inner, names, '');
+        uses.push(...found.map((use) => (use.startsWith('$') ? use : text)));
+      }
+    } else if (
+      token?.kind === 'identifier' &&
+      names.has(token.text) &&
+      !is(tokens[index - 1], '.') &&
+      !isStyleEscaped(tokens, index)
+    ) {
+      uses.push(`${owner}: ${token.text}`);
+      // The helper escapes its arguments whole, so a use among them is the same site.
+      index = is(tokens[index + 1], '(') ? closing(tokens, index + 1) : index;
+    }
+  }
+  return uses;
+}
+
+/**
+ * The marked-text sites of one message module: each value a declaration that is not plain text
+ * passes through the control-character escape alone, and each name the plain text lists that
+ * declares no such sentence.
+ */
+function markedTextSites(tokens: readonly Token[], file: string, plain: PlainText): string[] {
+  const names = controlOnlyNames(tokens, file, plain);
+  const used = new Set<string>();
+  const sites: string[] = [];
+  for (const { alias, end, name, start } of moduleScope(tokens).declarations) {
+    // The last declaration's range runs on to the module's `export { ... }` list.
+    const range = tokens.slice(start + 2, end);
+    const exported = range.findIndex(
+      (token, at) => named(token, 'export') && is(range[at + 1], '{'),
+    );
+    const body = exported === -1 ? range : range.slice(0, exported);
+    // An alias escapes nothing itself; each use of it is the site.
+    const uses = alias === undefined ? controlOnlyUses(body, names, name) : [];
+    if (isPlain(plain, file, name)) {
+      used.add(uses.length > 0 ? name : '');
+    } else {
+      sites.push(...uses);
+    }
+  }
+  const listed = plain[file];
+  const stale = typeof listed === 'object' ? Object.keys(listed) : [];
+  return [
+    ...sites,
+    ...stale.filter((name) => !used.has(name)).map((name) => `${name} (plain text for no value)`),
+  ];
+}
+
+/** The out calls of one source file that pass a value through the control-character escape alone. */
+function laneSites(tokens: readonly Token[]): string[] {
+  return tokens.flatMap((token, index) => {
+    const isLane =
+      token.kind === 'identifier' &&
+      outCalls.has(token.text) &&
+      is(tokens[index - 1], '.') &&
+      is(tokens[index + 1], '(') &&
+      !isStyle(tokens[index - 2]) &&
+      !isLogReceiver(tokens, index - 2);
+    return isLane
+      ? controlOnlyUses(
+          tokens.slice(index + 2, closing(tokens, index + 1)),
+          escapingHelpers,
+          `.${token.text}(...)`,
+        )
+      : [];
+  });
 }
 
 /**
@@ -1323,8 +1477,8 @@ function registrySites(files: ReadonlyMap<string, string>, registry: string): st
 
 /**
  * Every site the checks report over one package's sources, by path under its `src`. Banned words
- * and escaping read its message modules, gathering reads every other file, and outside text reads
- * both. A registry enables the localization checks. A message module that holds a `/` outside a
+ * reads its message modules, gathering reads every other file, and outside text reads both. Escaping
+ * reads the message modules, and in every other file the values an out call escapes in place. A registry enables the localization checks. A message module that holds a `/` outside a
  * comment or a literal throws.
  *
  * @example
@@ -1344,12 +1498,14 @@ function voiceSites(files: ReadonlyMap<string, string>, options: VoiceOptions): 
       const tokens = new Scanner(source, 'message-module', file).tokens(false);
       add('banned-words', file, bannedSites(tokens, options.banned));
       add('escaping', file, escapingSites(tokens));
+      add('escaping', file, markedTextSites(tokens, file, options.plain ?? {}));
       add('outside-text', file, outsideSites(tokens));
       if (options.registry !== undefined && isSentenceModule(file)) {
         add('export-shape', file, exportShapeSites(tokens));
       }
     } else {
       const tokens = new Scanner(source, 'source', file).tokens(false);
+      add('escaping', file, laneSites(tokens));
       add('gathering', file, gatheringSites(tokens, options.sinks ?? {}));
       add('outside-text', file, outsideSites(tokens));
     }
@@ -1493,7 +1649,7 @@ async function packageSources(src: URL): Promise<Map<string, string>> {
  * What one package's voice test asserts is empty: every unpinned site and stale pin of the checks
  * over the package's `src`, with the banned words read from the voice page. A package that joins
  * localization names its registry file, which adds the export-shape, message-import, and registry
- * checks.
+ * checks. `plain` lists the sentences that are plain text; every other one is marked text.
  *
  * @example
  * ```ts
@@ -1507,14 +1663,24 @@ async function voiceReport(
   exceptions: VoiceExceptions,
   sinks?: VoiceSinks,
   registry?: string,
+  plain?: PlainText,
 ): Promise<string[]> {
   const options = {
     banned: await readBannedWords(),
+    ...(plain ? { plain } : {}),
     ...(sinks ? { sinks } : {}),
     ...(registry === undefined ? {} : { registry }),
   };
   return unpinnedSites(voiceSites(await packageSources(src), options), exceptions);
 }
 
-export type { VoiceCheck, VoiceExceptions, VoiceOptions, VoicePin, VoiceSinks, VoiceSite };
+export type {
+  PlainText,
+  VoiceCheck,
+  VoiceExceptions,
+  VoiceOptions,
+  VoicePin,
+  VoiceSinks,
+  VoiceSite,
+};
 export { bannedWordsOf, packageSources, readBannedWords, unpinnedSites, voiceReport, voiceSites };

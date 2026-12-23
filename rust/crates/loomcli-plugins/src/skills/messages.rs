@@ -1,6 +1,7 @@
 //! The sentences of the skills plugin.
 
 use crate::wording::{shown, shown_path};
+use loomcli_core::escape_control_characters;
 use std::path::Path;
 
 #[loomcli_core::messages(module = "skills")]
@@ -126,8 +127,8 @@ mod sentences {
     pub(super) fn skills_not_refreshed(path: &str, name: &str) -> String {
         format!(
             "The skills were not refreshed because {} could not start. Run {} skills update.\n",
-            shown(path),
-            shown(name)
+            escape_control_characters(path),
+            escape_control_characters(name)
         )
     }
 
@@ -148,7 +149,7 @@ mod sentences {
     pub(super) fn directory_missing(start: &str) -> String {
         format!(
             "Option \"--directory\" names {}, which is not a directory. Name a directory that exists.",
-            shown(start)
+            escape_control_characters(start)
         )
     }
 
@@ -224,45 +225,48 @@ mod sentences {
     pub(super) fn global_skill_missing(install: &str) -> String {
         format!(
             "Run {} to install it, once no skill reads modified or unmanaged.",
-            shown(install)
+            escape_control_characters(install)
         )
     }
 
     pub(super) fn global_skill_unmanaged(install: &str) -> String {
         format!(
             "The installation record does not list what is at this path. Remove it, or run {} --force to replace it.",
-            shown(install)
+            escape_control_characters(install)
         )
     }
 
     pub(super) fn global_skill_modified(name: &str, install: &str) -> String {
-        let name = shown(name);
+        let name = escape_control_characters(name);
         format!(
             "Its command references changed since {name} skills install wrote them, so {name} skills update will not replace it. Copy the changed files elsewhere to keep them, then run {} --force to replace the folder.",
-            shown(install)
+            escape_control_characters(install)
         )
     }
 
     pub(super) fn global_skill_outdated(name: &str) -> String {
         format!(
             "Run {} skills update to bring it up to date, once no skill reads modified or unmanaged.",
-            shown(name)
+            escape_control_characters(name)
         )
     }
 
     pub(super) fn project_skill_missing(install: &str) -> String {
-        format!("Run {} to install it.", shown(install))
+        format!("Run {} to install it.", escape_control_characters(install))
     }
 
     pub(super) fn project_skill_unmanaged(name: &str, install: &str) -> String {
         format!(
             "{} skills install --project did not write this, because it is not a folder. Run {} to replace it.",
-            shown(name),
-            shown(install)
+            escape_control_characters(name),
+            escape_control_characters(install)
         )
     }
 
     pub(super) fn project_skill_outdated(install: &str) -> String {
-        format!("Run {} to replace it with this version's.", shown(install))
+        format!(
+            "Run {} to replace it with this version's.",
+            escape_control_characters(install)
+        )
     }
 }

@@ -880,6 +880,20 @@ describe('a startup file the plugin cannot change', () => {
     },
   );
 
+  // Unescaped, U+E003 and the code after it read as the escape of U+E002, so the path loses characters.
+  it('prints the line to add as it is when the script path holds a style delimiter', async () => {
+    const box = sandbox();
+    const data = join(box.root, 'my\uE002\uE003E002data');
+    const startup = join(box.home, '.bashrc');
+    writeFileSync(startup, 'set -o vi\n');
+    chmodSync(startup, 0o444);
+    const result = await run(box, ['completion', 'install', 'bash'], {
+      env: { XDG_DATA_HOME: data },
+    });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe(`${bashLine(scripts.bash({ ...box, data }))}\n`);
+  });
+
   it('installs the script for a startup file the process may not read, prints the line to add, and records no line', async () => {
     const box = sandbox();
     const startup = join(box.home, '.bashrc');

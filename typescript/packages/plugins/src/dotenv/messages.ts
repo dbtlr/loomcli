@@ -2,9 +2,7 @@
  * The operator sentences of the dotenv plugin. `tests/message-voice.test.ts` holds
  * this module to the failure message voice.
  */
-import { escapeControlCharacters } from '@loomcli/core';
-
-const shown = escapeControlCharacters;
+import { shown } from '../wording.js';
 
 function fileUnreadable(file: string): string {
   return `Skipped ${shown(file)}: the file could not be read. Make it readable, or remove it.`;

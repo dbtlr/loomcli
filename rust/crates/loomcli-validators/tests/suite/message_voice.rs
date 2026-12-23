@@ -1,6 +1,11 @@
 //! The voice rules for this crate's messages.
 
-use loomcli_voice::{Check, Pin, VoiceSinks, assert_crate};
+use loomcli_voice::{Check, Pin, Plain, VoiceSinks, assert_crate};
+
+const PLAIN: &[Plain<'_>] = &[Plain::file(
+    "messages.rs",
+    "A catalog sentence is an issue's, which core or a question escapes whole.",
+)];
 
 const PINS: &[Pin<'_>] = &[
     Pin::new(
@@ -37,6 +42,7 @@ const PINS: &[Pin<'_>] = &[
 fn message_voice() {
     // These functions format only numeric facts, including their fixed unit labels.
     let sinks = VoiceSinks {
+        plain: PLAIN,
         calls: &["Issue::new"],
         wording: &[
             "calendar::format_time_of_day",

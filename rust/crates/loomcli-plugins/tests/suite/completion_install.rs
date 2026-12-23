@@ -848,6 +848,31 @@ async fn nushell_install_failure_prints_a_literal_style_delimiter_in_the_path() 
     );
 }
 
+// Unescaped, U+E003 and the code after it read as the escape of U+E002, so the path loses characters.
+#[tokio::test]
+async fn the_line_to_add_prints_as_it_is_when_the_script_path_holds_a_style_delimiter() {
+    let b = Sandbox::new();
+    let data = b.root.join("my\u{e002}\u{e003}E002data");
+    // A UTF-16 file is one the plugin may not change, whoever runs the test.
+    fs::write(b.home.join(".bashrc"), [0xfe, 0xff, 0x00, 0x73]).unwrap();
+
+    let result = run(
+        &b,
+        &["completion", "install", "bash"],
+        Scenario::new().env("XDG_DATA_HOME", &data.to_string_lossy()),
+    )
+    .await;
+
+    assert_eq!(result.status, 0, "{}", result.stderr);
+    assert_eq!(
+        result.stdout,
+        format!(
+            "{}\n",
+            bash_line(&data.join("jsonkit/completion/jsonkit.bash"))
+        )
+    );
+}
+
 #[tokio::test]
 async fn nushell_uses_the_platform_data_folder_unless_xdg_data_home_is_absolute() {
     for (platform, variable, folder) in [

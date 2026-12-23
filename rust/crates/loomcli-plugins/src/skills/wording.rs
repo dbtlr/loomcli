@@ -1,7 +1,6 @@
 use std::path::Path;
 
 use crate::help::cells::labeled_aliases;
-use crate::wording::shown;
 use loomcli_core::escape_control_characters;
 
 pub(super) fn unknown_command_path(skill: Option<&str>, path: &[String]) -> (String, &'static str) {
@@ -15,7 +14,7 @@ pub(super) fn unknown_command_path(skill: Option<&str>, path: &[String]) -> (Str
         |skill| {
             format!(
                 "Skill \"{}\" selects the path {path}, which names no Command.",
-                shown(skill)
+                escape_control_characters(skill)
             )
         },
     );
@@ -31,8 +30,12 @@ pub(super) fn reference_name_taken(
     later: &str,
     file: &str,
 ) -> (String, &'static str) {
-    let commands = format!("Commands \"{}\" and \"{}\"", shown(earlier), shown(later));
-    let file = shown(file);
+    let commands = format!(
+        "Commands \"{}\" and \"{}\"",
+        escape_control_characters(earlier),
+        escape_control_characters(later)
+    );
+    let file = escape_control_characters(file);
     match skill {
         None => (
             format!("{commands} both give the file {file}."),
@@ -41,7 +44,7 @@ pub(super) fn reference_name_taken(
         Some(skill) => (
             format!(
                 "Skill \"{}\" selects {commands}, which both give the file references/commands/{file}.",
-                shown(skill)
+                escape_control_characters(skill)
             ),
             "Rename one of them, hide one, or select one of them alone.",
         ),
@@ -49,7 +52,7 @@ pub(super) fn reference_name_taken(
 }
 
 pub(super) fn root_is_index(skill: Option<&str>, application: &str) -> (String, &'static str) {
-    let name = shown(application);
+    let name = escape_control_characters(application);
     match skill {
         None => (
             format!("The root of {name} gives the file index.md, which is the name of the index."),
@@ -58,7 +61,7 @@ pub(super) fn root_is_index(skill: Option<&str>, application: &str) -> (String, 
         Some(skill) => (
             format!(
                 "Skill \"{}\" selects the root of {name}, whose file references/commands/index.md is the name of the index.",
-                shown(skill)
+                escape_control_characters(skill)
             ),
             "Select the root's Commands by their own paths, such as [\"get\"], in place of [].",
         ),
@@ -67,12 +70,16 @@ pub(super) fn root_is_index(skill: Option<&str>, application: &str) -> (String, 
 
 pub(super) fn reference_aliases(aliases: &[String], heading: bool) -> Option<String> {
     let (label, names) = labeled_aliases(aliases, heading)?;
-    Some(format!("{}{}", shown(label.text()), shown(&names)))
+    Some(format!(
+        "{}{}",
+        escape_control_characters(label.text()),
+        escape_control_characters(&names)
+    ))
 }
 
 pub(super) fn selected_skill_missing(folder: &Path, name: &str) -> (String, String) {
-    let name = shown(name);
-    let folder = shown(&folder.to_string_lossy());
+    let name = escape_control_characters(name);
+    let folder = escape_control_characters(&folder.to_string_lossy());
     (
         format!(
             "The skills setting lists the skill {name} without files, and the skills folder {folder} holds no skill {name}."
@@ -103,7 +110,7 @@ pub(super) fn directory_word(root: &Path) -> String {
         .bytes()
         .all(|byte| byte.is_ascii_alphanumeric() || b"_./:-".contains(&byte))
     {
-        shown(root)
+        escape_control_characters(root)
     } else {
         escape_control_characters(&format!("'{}'", root.replace('\'', r"'\''")))
     }

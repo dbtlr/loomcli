@@ -23,6 +23,44 @@ pub struct VoiceSinks<'a> {
     pub classes: &'a [&'a str],
     /// Additional functions that format only safe, declared values, identified by their paths.
     pub wording: &'a [&'a str],
+    /// The sentences that are plain text. Every other sentence is marked text.
+    pub plain: &'a [Plain<'a>],
+}
+
+/// Functions of one message module whose text is plain: a view or core's failure text escapes it
+/// whole afterwards, or it never enters marked text, as a JSON note or an MCP reply does not. A
+/// value in one passes the control-character escape alone, because style delimiters are escaped
+/// once, later or never.
+#[derive(Clone, Copy)]
+pub struct Plain<'a> {
+    pub(crate) file: &'a str,
+    /// The functions, or none when the reason covers the whole file.
+    pub(crate) functions: &'a [&'a str],
+    pub(crate) reason: &'a str,
+}
+
+impl<'a> Plain<'a> {
+    /// Names functions of a file relative to `src`, and why their text is plain.
+    #[must_use]
+    pub const fn new(file: &'a str, functions: &'a [&'a str], reason: &'a str) -> Self {
+        Self {
+            file,
+            functions,
+            reason,
+        }
+    }
+
+    /// Covers every function of a file relative to `src`.
+    #[must_use]
+    pub const fn file(file: &'a str, reason: &'a str) -> Self {
+        Self::new(file, &[], reason)
+    }
+
+    pub(crate) fn covers(&self, file: &str, function: Option<&str>) -> bool {
+        self.file == file
+            && (self.functions.is_empty()
+                || function.is_some_and(|function| self.functions.contains(&function)))
+    }
 }
 
 pub(crate) fn block_tail(block: &syn::Block) -> Option<&Expr> {
@@ -102,6 +140,13 @@ pub(crate) fn method_sink(call: &ExprMethodCall, sinks: &VoiceSinks<'_>) -> bool
     }
     let method = call.method.to_string();
     is_log(call) || (!is_style(&call.receiver) && OUT_LEVELS.contains(&method.as_str()))
+}
+
+/// Whether a call writes a message through an out lane, whose message is marked text.
+pub(crate) fn is_lane(call: &ExprMethodCall) -> bool {
+    !is_log(call)
+        && !is_style(&call.receiver)
+        && OUT_LEVELS.contains(&call.method.to_string().as_str())
 }
 
 pub(crate) fn associated_lane(path: &[String]) -> Option<bool> {

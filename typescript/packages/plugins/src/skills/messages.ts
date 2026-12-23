@@ -4,9 +4,7 @@
  */
 import { escapeControlCharacters } from '@loomcli/core';
 
-import { shownPath } from '../wording.js';
-
-const shown = escapeControlCharacters;
+import { shown, shownPath } from '../wording.js';
 
 function skillsInTheWay(name: string, verb: 'install' | 'update'): string {
   return `${shown(name)} skills ${shown(verb)} changed nothing, because folders it did not install, or whose command references changed since it installed them, are in the way. Copy any file you want to keep out of them, then remove them or run ${shown(name)} skills install --force to replace them.`;
@@ -28,7 +26,7 @@ const directoryWithoutProject =
 const directoryMissingIssue = 'Name a directory that exists.';
 
 function directoryMissing(start: string): string {
-  return `Option "--directory" names ${shown(start)}, which is not a directory. Name a directory that exists.`;
+  return `Option "--directory" names ${escapeControlCharacters(start)}, which is not a directory. Name a directory that exists.`;
 }
 
 function folderGone(folder: string): string {
@@ -76,7 +74,7 @@ function updatedSkill(name: string, target: string, folder: string): string {
 }
 
 function skillsNotRefreshed(path: string, name: string): string {
-  return `The skills were not refreshed because ${shown(path)} could not start. Run ${shown(name)} skills update.\n`;
+  return `The skills were not refreshed because ${escapeControlCharacters(path)} could not start. Run ${escapeControlCharacters(name)} skills update.\n`;
 }
 
 /**
@@ -109,7 +107,7 @@ function projectSkillMissing(install: string): string {
 
 /** The note under a project skill whose path holds something that is not a folder. */
 function projectSkillUnmanaged(name: string, install: string): string {
-  return `${shown(name)} skills install --project did not write this, because it is not a folder. Run ${install} to replace it.`;
+  return `${escapeControlCharacters(name)} skills install --project did not write this, because it is not a folder. Run ${install} to replace it.`;
 }
 
 /** The note under a project skill that differs from this version's. */
@@ -129,12 +127,12 @@ function globalSkillUnmanaged(install: string): string {
 
 /** The note under a global skill whose command references changed. */
 function globalSkillModified(name: string, install: string): string {
-  return `Its command references changed since ${shown(name)} skills install wrote them, so ${shown(name)} skills update will not replace it. Copy the changed files elsewhere to keep them, then run ${install} --force to replace the folder.`;
+  return `Its command references changed since ${escapeControlCharacters(name)} skills install wrote them, so ${escapeControlCharacters(name)} skills update will not replace it. Copy the changed files elsewhere to keep them, then run ${install} --force to replace the folder.`;
 }
 
 /** The note under a global skill that differs from this version's. */
 function globalSkillOutdated(name: string): string {
-  return `Run ${shown(name)} skills update to bring it up to date, once no skill reads modified or unmanaged.`;
+  return `Run ${escapeControlCharacters(name)} skills update to bring it up to date, once no skill reads modified or unmanaged.`;
 }
 
 function statusRecordUnreadable(name: string, path: string): string {

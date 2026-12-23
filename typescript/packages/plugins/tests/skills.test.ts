@@ -1153,6 +1153,22 @@ describe('project installs', () => {
   });
 });
 
+describe('the status text', () => {
+  // Unescaped, U+E003 and the code after it read as the escape of U+E002, so the path loses characters.
+  it('prints a folder and an install step that hold a style delimiter as they are', async () => {
+    const box = sandbox();
+    const repo = join(box.root, 'my\uE002\uE003E002repo');
+    mkdirSync(join(repo, '.git'), { recursive: true });
+    const argv = ['skills', 'status', '--project', '--directory', repo, '--agent', 'claude'];
+    const result = await run(box, argv);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe(
+      `notes for claude: missing\n  folder  ${projectFolder(repo, 'claude')}\n` +
+        `  note    Run notes skills install --project --agent claude --directory '${repo}' to install it.\n`,
+    );
+  });
+});
+
 describe('loading', () => {
   it('calls no loader for a run of any Command outside skills', async () => {
     const box = sandbox();

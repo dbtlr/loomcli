@@ -2,6 +2,7 @@
 
 use super::status::ServiceConsoleCapture;
 use crate::wording::{shown, shown_path};
+use loomcli_core::escape_control_characters;
 use std::path::Path;
 
 #[loomcli_core::messages(module = "service")]
@@ -287,26 +288,38 @@ mod sentences {
     /// The install view's headline for a unit the start window saw running.
     pub(super) fn installed_started(label: &str, pid: Option<u64>) -> String {
         match pid {
-            Some(pid) => format!("Installed {} and started it (pid {pid}).", shown(label)),
-            None => format!("Installed {} and started it.", shown(label)),
+            Some(pid) => format!(
+                "Installed {} and started it (pid {pid}).",
+                escape_control_characters(label)
+            ),
+            None => format!(
+                "Installed {} and started it.",
+                escape_control_characters(label)
+            ),
         }
     }
 
     /// The install view's headline for a launchd agent that starts at the next login.
     pub(super) fn installed_at_login(label: &str) -> String {
-        format!("Installed {}. It starts at the next login.", shown(label))
+        format!(
+            "Installed {}. It starts at the next login.",
+            escape_control_characters(label)
+        )
     }
 
     /// The install view's unit row: the path, and whether this run wrote it.
     pub(super) fn installed_unit_row(path: &str, written: bool) -> String {
         let how = if written { "(written)" } else { "(unchanged)" };
-        format!("{} {how}", shown(path))
+        format!("{} {how}", escape_control_characters(path))
     }
 
     /// The install view's last row: the command that reports on the service.
     pub(super) fn installed_next(command: &str, at_login: bool) -> String {
         let when = if at_login { " after logging in" } else { "" };
-        format!("Run {}{when} to check on it.", shown(command))
+        format!(
+            "Run {}{when} to check on it.",
+            escape_control_characters(command)
+        )
     }
 
     /// The row label of the install view's next step.
@@ -338,7 +351,7 @@ mod sentences {
 
     /// The note `Linger=no` adds.
     pub(super) fn linger(label: &str) -> String {
-        let label = shown(label);
+        let label = escape_control_characters(label);
         format!(
             "Lingering is off, so {label} stops when you log out. Run loginctl enable-linger to keep it running."
         )
@@ -346,7 +359,7 @@ mod sentences {
 
     /// The note a domain with no login session adds.
     pub(super) fn no_session(label: &str) -> String {
-        let label = shown(label);
+        let label = escape_control_characters(label);
         format!("There is no login session, so {label} starts when you log in.")
     }
 
@@ -354,9 +367,9 @@ mod sentences {
     pub(super) fn timed_out(manager: &str, target: &str, report: &str, seconds: u64) -> String {
         format!(
             "{} did not report {} within {seconds} seconds, so status ended the call. Run {} to see why.",
-            shown(manager),
-            shown(target),
-            shown(report)
+            escape_control_characters(manager),
+            escape_control_characters(target),
+            escape_control_characters(report)
         )
     }
 
@@ -380,22 +393,22 @@ mod sentences {
     pub(super) fn unreadable(manager: &str, target: &str, report: &str, code: i32) -> String {
         format!(
             "{} could not report {} (exit {code}). Run {} to see why.",
-            shown(manager),
-            shown(target),
-            shown(report)
+            escape_control_characters(manager),
+            escape_control_characters(target),
+            escape_control_characters(report)
         )
     }
 
     /// The redirected console file's path and its absence when it is missing.
     pub(super) fn output_row(path: &str, exists: bool) -> String {
         let absence = if exists { "" } else { " (file missing)" };
-        format!("{}{absence}", shown(path))
+        format!("{}{absence}", escape_control_characters(path))
     }
 
     /// A log file's path and the note for a file with no records yet.
     pub(super) fn log_file_row(path: &str, exists: bool) -> String {
         let absence = if exists { "" } else { " (no records yet)" };
-        format!("{}{absence}", shown(path))
+        format!("{}{absence}", escape_control_characters(path))
     }
 
     /// Where the manager sends the service's console output by default.

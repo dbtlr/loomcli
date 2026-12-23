@@ -4,11 +4,11 @@
  * man page and a skill's command reference print the same labels in English from their own code.
  * `tests/message-voice.test.ts` holds this module to the failure message voice.
  */
-import { escapeControlCharacters } from '@loomcli/core';
 import type { ContextualStyle } from '@loomcli/core';
 
-const shownCommand = (words: readonly string[]): string =>
-  words.map(escapeControlCharacters).join(' ');
+import { shown } from '../wording.js';
+
+const shownCommand = (words: readonly string[]): string => words.map(shown).join(' ');
 
 function usageHint(command: readonly string[]): string {
   return `Run "${shownCommand([...command, '--help'])}" to see the usage.`;

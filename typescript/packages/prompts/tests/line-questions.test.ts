@@ -168,6 +168,17 @@ test('a rejected answer prints the sentence on a row of its own and asks again',
   });
 });
 
+test('Backspace erases one cell for a character that delimits marked text', async () => {
+  const run = await asked(['ab\uE002\u007F\r'], async (context, answers) => {
+    answers.push(await text(context, { message: 'Name' }));
+  });
+  expect(run).toMatchObject({
+    answers: ['ab'],
+    code: 0,
+    stderr: `Name: ab\uE002${erase}\n`,
+  });
+});
+
 test('Backspace erases the last grapheme by its cells, and an arrow key writes and adds nothing', async () => {
   const run = await asked(['ab\u007fc\u001b[Dd👍🏽\u007f\r'], async (context, answers) => {
     answers.push(await text(context, { message: 'Name' }));

@@ -1,7 +1,8 @@
-import { escapeControlCharacters, width } from '@loomcli/core';
+import { width } from '@loomcli/core';
 import type { ViewContext } from '@loomcli/core';
 
 import { localizedNotes } from '../phrased-notes.js';
+import { shown } from '../wording.js';
 import { skillsPhrase } from './phrases.js';
 import type { SkillStatus } from './types.js';
 
@@ -11,7 +12,6 @@ const firstRow = 0;
 
 /** The default row view, with one blank line between skill blocks. */
 function statusText(row: Readonly<SkillStatus>, index: number, context: ViewContext): string {
-  const shown = escapeControlCharacters;
   const fields: [string, string][] = [
     [context.localize(skillsPhrase('folderLabel')), shown(row.folder)],
     ...(row.state === 'modified'
@@ -22,7 +22,7 @@ function statusText(row: Readonly<SkillStatus>, index: number, context: ViewCont
       : []),
     ...localizedNotes(row.notes, context).map((note): [string, string] => [
       context.localize(skillsPhrase('noteLabel')),
-      note,
+      shown(note),
     ]),
   ];
   // A translated label may hold wide characters, so the names pad by display width, not length.

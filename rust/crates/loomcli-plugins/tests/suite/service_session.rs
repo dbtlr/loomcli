@@ -7,7 +7,8 @@ use std::fs;
 
 use crate::service_support::{
     Answer, Installed, NO_SESSION_NOTE, SHOW, Sandbox, Scenario, UID, agent, bootstrapping, both,
-    domain, domain_read, lines, linger_read, loaded, no_session, one, run, sandbox, turns,
+    domain, domain_read, lines, linger_read, loaded, no_session, not_loaded, one, run, sandbox,
+    turns,
 };
 use serde_json::{Value, json};
 
@@ -159,6 +160,30 @@ async fn an_install_whose_domain_read_exits_with_another_code_fails_naming_the_r
         result.stderr
     );
     assert_eq!(box_.calls(), [read]);
+}
+
+// Unescaped, U+E003 and the code after it read as the escape of U+E002, so the path loses characters.
+#[tokio::test(start_paused = true)]
+async fn a_launchctl_call_whose_path_holds_a_style_delimiter_prints_the_path_as_it_is() {
+    let mut box_ = sandbox();
+    box_.home = box_.root.join("my\u{e002}\u{e003}E002home");
+    fs::create_dir(&box_.home).unwrap();
+    let plist = box_.launchd_path("com.acme.notes");
+    let call = format!("launchctl bootstrap {} {}", domain(), plist.display());
+    let scenario =
+        Scenario::darwin().answers(both(not_loaded(), one(call.clone(), Answer::exit(5))));
+    let result = run(&box_, &["service", "install"], &scenario).await;
+    assert_eq!(result.status, 1);
+    assert_eq!(
+        lines(&result.stderr).last().map(String::as_str),
+        Some(
+            format!(
+                "{call} exited with 5. Run launchctl print {} to see why.",
+                agent("com.acme.notes")
+            )
+            .as_str()
+        )
+    );
 }
 
 #[tokio::test(start_paused = true)]

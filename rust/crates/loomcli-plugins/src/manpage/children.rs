@@ -7,7 +7,7 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use loomcli_core::{CommandGraph, Error, FatalError, Host, Log, Out, RunSignal};
+use loomcli_core::{CommandGraph, Error, FatalError, Host, Log, Out, RunSignal, escape};
 
 use super::advice::advice;
 use super::page::{ManPage, man_pages};
@@ -259,7 +259,7 @@ async fn advise_on(run: &ChildRun<'_>, home: &Path) -> Result<(), Error> {
         None => run.out.info(&messages::read(&run.graph.name)).await,
         Some(advised) => {
             run.out.warn(&messages::advice(&advised.folder)).await?;
-            run.out.print(&advised.line).await
+            run.out.print(&escape(&advised.line)).await
         }
     }
 }

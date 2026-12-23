@@ -4,12 +4,11 @@
  */
 import { escapeControlCharacters } from '@loomcli/core';
 
-const shown = escapeControlCharacters;
-
-const shownNames = (names: readonly string[]): string => names.map(shown).join(', ');
+const shownNames = (names: readonly string[]): string =>
+  names.map(escapeControlCharacters).join(', ');
 
 function didYouMeanOne(name: string): string {
-  return `Did you mean "${shown(name)}"?`;
+  return `Did you mean "${escapeControlCharacters(name)}"?`;
 }
 
 function didYouMeanMany(names: readonly string[]): string {
@@ -18,7 +17,7 @@ function didYouMeanMany(names: readonly string[]): string {
 
 /** An unknown command or option with the one declared name nearest it. */
 function unknownWithSuggestion(kind: 'command' | 'option', typed: string, name: string): string {
-  return `Unknown ${shown(kind)} "${shown(typed)}". ${didYouMeanOne(name)}`;
+  return `Unknown ${escapeControlCharacters(kind)} "${escapeControlCharacters(typed)}". ${didYouMeanOne(name)}`;
 }
 
 /** An unknown command or option with the several declared names nearest it. */
@@ -27,7 +26,7 @@ function unknownWithSuggestions(
   typed: string,
   names: readonly string[],
 ): string {
-  return `Unknown ${shown(kind)} "${shown(typed)}". ${didYouMeanMany(names)}`;
+  return `Unknown ${escapeControlCharacters(kind)} "${escapeControlCharacters(typed)}". ${didYouMeanMany(names)}`;
 }
 
 /** The fix for a rejected value that names the one accepted candidate, never the received value. */
