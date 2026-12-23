@@ -1,0 +1,1 @@
+- Fix the MCP plugin's `tools/list`, which published a single declared default on a multiple option or a variadic argument, such as `.multiple().default("json")`, as a bare string that did not match the property's array type. It now publishes the one-item list the action receives, `["json"]`.
