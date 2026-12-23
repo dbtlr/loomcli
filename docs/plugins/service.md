@@ -11,11 +11,7 @@ This page documents the service plugin, which runs one of an application's Comma
 // @loomcli/plugins/service
 import type { ActionContext, DeclaredView, Host, Log, Plugin } from '@loomcli/core';
 
-export interface ServiceDetail {
-  readonly name: string; // the row's name, such as health
-  readonly value: string; // the row's text, written as the author gives it
-}
-export interface ServiceState {
+export interface ServiceStatus {
   readonly label: string; // the settings' label
   readonly unit: string; // the unit file's path
   readonly installed: boolean; // whether a file is at the unit's path
@@ -26,15 +22,21 @@ export interface ServiceState {
   readonly lastExitCode?: number; // the code the last process exited with, when the manager reports one
   readonly session?: ServiceSession; // the user's login session, when the session read answered
   readonly notes: readonly string[]; // sentences about the user's session and an unreadable state
+  readonly output?: { readonly path: string; readonly exists: boolean };
+  readonly logs?: ServiceLogs;
+}
+export type ServiceStatusExtras = { readonly [Key in keyof ServiceStatus]?: never } & Readonly<Record<string, unknown>>;
+export type ServiceStatusResult = ServiceStatus & Readonly<Record<string, unknown>>;
+export interface StatusContext {
+  readonly result: ServiceStatus; // what status read
+  readonly host: Host; // the run's host
+  readonly invoke: ActionContext<unknown>['invoke']; // the status action's invoke
+  readonly signal: AbortSignal; // the run signal
+  readonly log: Log; // the run's log
 }
 export interface ServiceSession {
   readonly loggedIn: boolean; // whether the user has a login session the manager runs the unit in
   readonly lingering?: boolean; // on systemd, whether the user's units outlive their sessions
-}
-export interface ServiceStatus extends ServiceState {
-  readonly details: readonly ServiceDetail[]; // the probe's rows, or none
-  readonly output?: { readonly path: string; readonly exists: boolean };
-  readonly logs?: ServiceLogs;
 }
 export type ServiceLogs =
   | { readonly kind: 'files'; readonly files: readonly { readonly path: string; readonly exists: boolean }[] }
@@ -62,13 +64,6 @@ export interface InstalledContext {
   readonly signal: AbortSignal; // the run signal
   readonly log: Log; // the run's log
 }
-export interface ProbeContext {
-  readonly state: ServiceState; // what status read from the manager
-  readonly host: Host; // the run's host
-  readonly invoke: ActionContext<unknown>['invoke']; // the status action's invoke
-  readonly signal: AbortSignal; // the run signal
-  readonly log: Log; // the run's log
-}
 export interface ServiceSettings {
   /** The unit's reverse-DNS name, such as com.acme.notes. */
   readonly label: string;
@@ -80,26 +75,38 @@ export interface ServiceSettings {
   readonly output?: string;
   /** The manager's stop timeout in milliseconds. launchd caps it at 60 seconds on macOS 26.4 and later. */
   readonly stopTimeout?: number;
-  /** Rows status adds under the unit, once the unit is installed. */
-  readonly probe?: (context: ProbeContext) => Promise<readonly ServiceDetail[]> | readonly ServiceDetail[];
   /** Members install adds to its result, after Loom's own. */
   readonly installed?: (context: InstalledContext) => Promise<ServiceInstallExtras> | ServiceInstallExtras;
+  /** Members status adds to its result, after Loom's own, once the unit is installed. */
+  readonly status?: (context: StatusContext) => Promise<ServiceStatusExtras> | ServiceStatusExtras;
 }
 export declare function service(settings: ServiceSettings): Plugin;
 
 // @loomcli/plugins/service/views
 export declare const serviceInstall: DeclaredView<ServiceInstallResult>; // identity @loomcli/plugins/service/install
-export type { ServiceInstall, ServiceInstallResult, ServiceLogs, ServiceSession } from '@loomcli/plugins/service';
+export declare const serviceStatus: DeclaredView<ServiceStatusResult>; // identity @loomcli/plugins/service/status
+export type {
+  ServiceInstall,
+  ServiceInstallResult,
+  ServiceLogs,
+  ServiceSession,
+  ServiceStatus,
+  ServiceStatusResult,
+} from '@loomcli/plugins/service';
 ```
 
 ```ts
-import { Application } from '@loomcli/core';
+import { Application, Command } from '@loomcli/core';
 import type { InvocationOutcome } from '@loomcli/core';
 import { help } from '@loomcli/plugins/help';
 import { service } from '@loomcli/plugins/service';
-import type { ServiceDetail } from '@loomcli/plugins/service';
 
-export const notes = (healthRows: (outcome: InvocationOutcome) => readonly ServiceDetail[]) => new Application('notes', {
+const serve = new Command('serve')
+  .option('port', { type: 'string' })
+  .action(async () => {});
+const health = new Command('health').action(async ({ out }) => await out.print('ok, v1.5.0'));
+
+export const notes = (healthOf: (outcome: InvocationOutcome) => string) => new Application('notes', {
   description: 'Keep notes in sync.',
   plugins: [
     help(),
@@ -109,11 +116,11 @@ export const notes = (healthRows: (outcome: InvocationOutcome) => readonly Servi
       environment: ({ env }) => ({ PATH: env.PATH ?? '' }),
       output: 'logs/notes.log',
       stopTimeout: 60_000,
-      probe: async ({ state, invoke }) => (state.running ? healthRows(await invoke(['health'], {})) : []),
       installed: () => ({ listen: '127.0.0.1:8080' }),
+      status: async ({ result, invoke }) => (result.running ? { health: healthOf(await invoke(['health'], {})) } : {}),
     }),
   ],
-});
+}).command(serve).command(health);
 ```
 
 ```text
@@ -129,19 +136,19 @@ $ notes service status
 com.acme.notes: running (pid 4120)
   unit    /home/me/.config/systemd/user/com.acme.notes.service
   output  /home/me/logs/notes.log
-  health  ok, v1.5.0
   note    Lingering is off, so com.acme.notes stops when you log out. Run loginctl enable-linger to keep it running.
+  health  ok, v1.5.0
 $ notes service stop
 Stopped com.acme.notes.
 $ notes service uninstall
 Removed /home/me/.config/systemd/user/com.acme.notes.service.
 ```
 
-`service()` is the service plugin. It installs one of the application's own Commands as a per-user service the platform supervises, a systemd user unit on Linux and a launchd user agent on macOS, and starts, stops, restarts, reports, and removes it. Its identity is `@loomcli/plugins/service`, and its whole contribution is one [plugin Command](../core/plugin-contract.md#plugin-commands) group, one graph check, and one declared view, `serviceInstall`, which it lists under its `views` and which `install`'s result renders.
+`service()` is the service plugin. It installs one of the application's own Commands as a per-user service the platform supervises, a systemd user unit on Linux and a launchd user agent on macOS, and starts, stops, restarts, reports, and removes it. Its identity is `@loomcli/plugins/service`, and its whole contribution is one [plugin Command](../core/plugin-contract.md#plugin-commands) group, one graph check, and two declared views, `serviceInstall` and `serviceStatus`, which it lists under its `views` and which the results of `install` and `status` render.
 
 - **Settings.** At the call, `service()` throws a `DeclarationError` marked on the invalid setting under [the service settings rule](../core/diagnostics.md#loomclipluginsservicesettings). A label is two or more segments joined by `.`, each a letter or digit followed by letters, digits, and `-`, and at most 247 characters long so `<label>.service` fits systemd's 255-character unit name. When set, `output` must be a nonempty path, and `stopTimeout` must be a positive whole number of milliseconds. On macOS 26.4 and later, launchd caps the effective timeout at 60 seconds. The graph check judges the run words.
 - **The run words.** On every graph build, the plugin's `onGraphBuilt` hook reads `run` with [`locate`](../core/graph-inspection.md#locating-a-word), and throws a `DeclarationError` unless the words route to a Command with an action and every word reads: an option word names a declared option and has its value, a plain word fills an argument, before a bare `--` or after one, and a word after a bare `--` on a Command that declares the [passthrough mode](../core/options.md#passthrough) reaches its passthrough: [`@loomcli/plugins/service/run-unrouted`](../core/diagnostics.md#loomclipluginsservicerun-unrouted). The diagnostic repeats the words, passed through [`escapeControlCharacters`](../core/styles.md#strings-and-composition) and joined by spaces. So an unknown or renamed Command, a group, an unknown or misplaced option, an option still waiting for its value, and an unexpected argument each fail the build, except that on a Command with children that declares arguments a plain word that names no child fills one of them, as the parser reads it under [Judging the built graph](../core/lifecycle-hooks.md#judging-the-built-graph). No validator runs, so a value its validator rejects, and a required option or argument the words leave out, fail when the unit runs.
-- **The Commands.** `service`, visible, with the description `Run this application as a background service.`, and six children, each visible with no arguments: `install`, `Install the service and start it.`; `uninstall`, `Stop the service and remove it.`; `start`, `Start the service.`; `stop`, `Stop the service.`; `restart`, `Restart the service.`; and `status`, `Report whether the service is running.` `status` declares the Boolean option `--check`, `Exit with 1 unless the service stays running for three seconds.`, and the other five declare no options. `status` declares the result `ServiceStatus` with the views `text`, its default, and `json: json()` from the [formatter](format.md), so an installed formatter selects either and adds `jsonl`. `install` declares the result `ServiceInstallResult` with the views `text`, its default, the declared view `serviceInstall`, and `json: json()`. The other four declare none. A root that declares arguments holds the plugin's Commands like any children, so such an application can install the plugin, and an application installs it once, because a second `service` collides under [Plugin Commands](../core/plugin-contract.md#plugin-commands).
+- **The Commands.** `service`, visible, with the description `Run this application as a background service.`, and six children, each visible with no arguments: `install`, `Install the service and start it.`; `uninstall`, `Stop the service and remove it.`; `start`, `Start the service.`; `stop`, `Stop the service.`; `restart`, `Restart the service.`; and `status`, `Report whether the service is running.` `status` declares the Boolean option `--check`, `Exit with 1 unless the service stays running for three seconds.`, and the other five declare no options. `status` declares the result `ServiceStatusResult` with the views `text`, its default, the declared view `serviceStatus`, and `json: json()` from the [formatter](format.md), so an installed formatter selects either and adds `jsonl`. `install` declares the result `ServiceInstallResult` with the views `text`, its default, the declared view `serviceInstall`, and `json: json()`. The other four declare none. A root that declares arguments holds the plugin's Commands like any children, so such an application can install the plugin, and an application installs it once, because a second `service` collides under [Plugin Commands](../core/plugin-contract.md#plugin-commands).
 - **Checks first.** Every child checks, in this order, before it reads or writes anything else, and fails with a `FatalError` and exit 1 at the first that fails. The platform: `host.platform` `linux` selects the systemd backend and `darwin` the launchd backend, and any other fails with `notes cannot run a service on win32. Run it on Linux with systemd or macOS with launchd.` Then the home, [`host.home`](../core/host.md#the-home-and-temporary-folders), which every child requires to be absolute on both platforms, because the unit runs from it: `notes cannot find its service unit because HOME is not an absolute path. Set HOME to an absolute path, then run the command again.` Then, for `install` alone, the build, under Building below.
 - **The unit's path.** On Linux, `<config>/systemd/user/<label>.service`, where `<config>` is `XDG_CONFIG_HOME` from `host.env` when it is absolute, else `<home>/.config`. On macOS, `<home>/Library/LaunchAgents/<label>.plist`. `<home>` is `host.home`.
 - **What the unit runs.** The unit runs [`host.program`](../core/host.md) followed by `run`, with the home as its working directory. If set, `environment` runs once per install with the install host. Use `environment: ({ env }) => ({ PATH: env.PATH ?? '' })` to copy PATH from the install run. The manager supplies the remaining environment. The variables are written into the unit file, which has mode `600`, so only the account that installed the service, and root, can read them. The unit's description is the application's description, on one line with each line break read as one space, as help reads it, or its name when it has none.
@@ -219,7 +226,7 @@ WantedBy=default.target
 - **`stop`.** systemd runs `stop <label>.service`. launchd unloads the agent as Stopping states and leaves the plist, because `KeepAlive` would relaunch a stopped process. It prints `Stopped <label>.`
 - **`restart`.** systemd runs `restart <label>.service`. launchd makes the session check, then runs `kickstart -k gui/<uid>/<label>` for a loaded agent and `bootstrap` for one that is not. With no login session, it fails as `start` does, with `cannot restart` in place of `cannot start`. It then confirms the start under [The start window](#the-start-window), with `Restarted` in place of `Started`.
 - **`uninstall`.** It reads the record first, under The record. With a file at the unit's path that the plugin's file does not record, it fails and runs nothing: `<path> was not written by notes service install, so uninstall leaves it alone. Remove it with whatever installed it.` With nothing recorded and no file at the path, it prints `com.acme.notes is not installed, so there is nothing to remove.` and exits 0. Otherwise it acts on every unit file the plugin's file records, the unit's path or an earlier one left by a changed label or `XDG_CONFIG_HOME`, each named by its file name, whether or not the file is still there, because a unit the manager loaded keeps running after its file is deleted. For each, systemd runs `stop <name>`, where exit 5 means not loaded and is no failure, then `disable <name>` when its file is present; launchd unloads the agent as Stopping states. The module then removes the recorded files, and systemd runs `daemon-reload`. It prints `Removed <path>.` for a removed file, `<path> was already gone.` for a recorded file that was not there, and for a file the module kept because it changed, `Kept <path> because it changed since notes service install wrote it. Remove it yourself when it is no longer needed.`, and exits 0.
-- **Output.** `Wrote`, `is unchanged`, `Removed`, `already gone`, and `Kept` lines go through `out.info`, and `Started`, `Stopped`, `Restarted`, and `nothing to remove` through `out.success`, so stdout stays empty for every child but `install` and `status`, which send their results there. `install` writes no `Started` line: [The install result](#the-install-result) reports the start. The examples above omit the glyph each lane view adds. Every path, label, and program name that a line sent to an `out` method or a `FatalError` repeats passes through [`escapeControlCharacters`](../core/styles.md#strings-and-composition) and then `style.escape`. The rows and notes of the `install` and `status` results pass the first alone, and the text view escapes each one whole. Every refusal and manager failure above is a `FatalError` that exits 1.
+- **Output.** `Wrote`, `is unchanged`, `Removed`, `already gone`, and `Kept` lines go through `out.info`, and `Started`, `Stopped`, `Restarted`, and `nothing to remove` through `out.success`, so stdout stays empty for every child but `install` and `status`, which send their results there. `install` writes no `Started` line: [The install result](#the-install-result) reports the start. The examples above omit the glyph each lane view adds. Every path, label, and program name that a line sent to an `out` method or a `FatalError` repeats passes through [`escapeControlCharacters`](../core/styles.md#strings-and-composition) and then `style.escape`. Loom's rows and notes in the `install` and `status` results pass the first alone, and the text view escapes each one whole. Every refusal and manager failure above is a `FatalError` that exits 1.
 
 ## The start window
 
@@ -227,7 +234,7 @@ A service manager can accept a start even if the process exits a moment later. `
 
 The pause between readings and the launchd unload poll use [`host.wait`](../core/host.md#waits). A mock can skip these waits without changing the [deadline for a manager read](#status). The deadline races a running child, so making it expire immediately would turn a valid read into a timeout.
 
-- **Two readings.** Immediately after the manager accepts `restart` or `start` on systemd, or `bootstrap` or `kickstart` on launchd, read the unit as [Status](#status) does. If the first reading passes the check below, wait three seconds and read the unit again. By default [`mockProcess`](../../typescript/docs/reference/testing.md#mockprocess) records `3000` and resumes on the next turn. Each read has its own five-second limit. For a start, neither read checks the session or calls the probe. No setting changes the wait. Calls that change a unit and launchd's unload wait keep no deadline.
+- **Two readings.** Immediately after the manager accepts `restart` or `start` on systemd, or `bootstrap` or `kickstart` on launchd, read the unit as [Status](#status) does. If the first reading passes the check below, wait three seconds and read the unit again. By default [`mockProcess`](../../typescript/docs/reference/testing.md#mockprocess) records `3000` and resumes on the next turn. Each read has its own five-second limit. For a start, neither read checks the session or calls the `status` callback. No setting changes the wait. Calls that change a unit and launchd's unload wait keep no deadline.
 - **The first reading.** If the service is already restarting, has failed, or cannot be read, fail immediately. Any other non-running state also fails immediately, with one exception. Right after `bootstrap`, launchd can have loaded the agent without starting its first process. For a loaded agent with `runs = 0` and no exit or signal, allow the first launch during the wait. It must be running at the second read with no evidence of a restart. This exception applies only to `bootstrap`.
 - **Comparing the readings.** The second reading must show a running service. Compare each of `pid` and `restarts` when both readings supply it. A change in either means the process was replaced, even if the new process is running. A previous exit or a nonzero count alone does not fail the check. When neither value can be compared, use the running state at both readings. A manager that omits both can leave a replacement undetected.
 - **Running.** A successful comparison prints `Started com.acme.notes (pid 4120).`, or `Restarted com.acme.notes (pid 4120).` for `restart`, and exits 0. Without a final pid, print `Started com.acme.notes.` or `Restarted com.acme.notes.` For `install`, a successful comparison prints nothing: its result reports `start: 'now'`, `running: true`, and the final pid.
@@ -247,15 +254,15 @@ The pause between readings and the launchd unload poll use [`host.wait`](../core
 - **The read limit.** Each state read during a start or `status`, including the second reading for `--check`, each session read, and each session check runs for at most 5 seconds from its own start. No setting changes that limit. At the limit the plugin ends the read with `SIGKILL`, so a manager that ignores `SIGTERM` still ends. While a read is running, a run-scoped [`onShutdown`](../core/signals.md#onshutdown) handler kills it with `SIGKILL`, so it never outlives the process. A read ran out only when the plugin's own limit fired before it ended: a read that exits 143 on its own is a call that exits with a code the reading does not name, and a run cancelled during a read resolves its cancellation code with no note about the limit.
 - **An unreadable state.** A manager that cannot be started, or a call that exits with a code the reading does not name, reads `state` `unknown` and `running` false, with the note `systemctl --user could not report com.acme.notes.service (exit 1). Run systemctl --user status com.acme.notes.service to see why.`, or `launchctl could not report gui/501/com.acme.notes (exit 5). Run launchctl print gui/501/com.acme.notes to see why.`, or for a program that cannot be started, `notes cannot find systemctl. Install systemd, or run the command where it is available.` A state read that runs out reads `state` `unknown` and `running` false too, with the note `systemctl --user did not report com.acme.notes.service within 5 seconds, so status ended the call. Run systemctl --user status com.acme.notes.service to see why.`, or `launchctl did not report gui/501/com.acme.notes within 5 seconds, so status ended the call. Run launchctl print gui/501/com.acme.notes to see why.`
 - **The session.** On systemd, an installed unit runs `loginctl show-user <uid> --property=State,Linger`. When it exits 0, `session` is `{ loggedIn, lingering }`, where `loggedIn` is a `State` of `active` or `online`, and `lingering` is `true` for `Linger=yes` and `false` for `Linger=no`, absent otherwise; with no `State` line, `session` is absent. `Linger=no` adds `Lingering is off, so <label> stops when you log out. Run loginctl enable-linger to keep it running.` On launchd, an installed unit runs `print gui/<uid>`: exit 0 gives `session` `{ loggedIn: true }`, and exit 112, 113, or 125 gives `{ loggedIn: false }` and adds `There is no login session, so <label> starts when you log in.` A session call that fails in any other way, one that runs out included, gives no `session` and adds no note, and so does a unit that is not installed. The plugin never enables lingering or starts a session.
-- **The probe.** When `probe` is set and the unit is installed, status calls it once with the state it read, whatever that state is, and the status action's host, `invoke`, signal, and log, and awaits it. Its rows become `details` in the order it returns them; an absent probe, or a unit that is not installed, gives none. A probe that throws or rejects takes the ordinary failure path, as [When author code fails](#when-author-code-fails) states.
 - **Logs.** When the [logging plugin](logging.md#the-file-fact) is installed with file destinations, status reads its `loggingFiles` extension fact and calls `resolveLoggingFiles`. Each resolved file gets a `log` row, in declaration order. A file that does not exist still shows its path, followed by `(no records yet)`. Status reads whether each file exists before it calls the manager; its own events then reach each file at that file's level, as any run's do, so a file at `debug` can exist after a status run and show no note on the next. JSON adds `logs: { kind: 'files', files: [{ path, exists }] }`, with absolute paths and an existence flag for each file. The existence flag says nothing about the contents of an existing file.
 - **The environment used for logs.** Status resolves paths with its own `host.env`, `host.home`, and `host.platform`, including the operator's log-file variable. It does not read the service's environment from the manager. The unit sets any variables from `environment` and inherits the rest from the manager. Those values, including the log-file variable and XDG directories, can differ from the shell running status. A reported path therefore describes the status host; it names the service's actual file only when those settings agree. This keeps status independent of manager-specific environment formats. To resolve a service override, run status with the same variables the manager gives the service.
 - **Output file.** If `output` is set, status adds an `output` row with the absolute path and adds `(file missing)` when there is no regular file there. JSON adds `output: { path, exists }`. Status checks the path before calling the manager and reports `exists: false` if it cannot inspect the path.
 - **Console capture.** With `output` omitted and a logging installation that declares no files, status adds a `log` row naming the service manager's console capture: `Service console output goes to journald.` on systemd, or `Service console output goes nowhere: launchd discards it.` on launchd. JSON adds `logs: { kind: 'manager', capture: 'journald' }` or `logs: { kind: 'manager', capture: 'none' }`. This reports the generated unit's console capture, not external destinations such as OpenTelemetry or capture overrides made outside the plugin. With redirected output, the `log` rows and `logs` field describe logging plugin files when configured. Without the logging plugin, status omits them.
-- **The result.** status sends one `ServiceStatus` through `out.results`: the state, then `details` and, when present, `output` and `logs`. Its members appear in the order the type lists them, and `pid`, `restarts`, and `lastExitCode` are each absent when the manager reports none.
-- **The text view.** The first line is `<label>: <summary>`, where the summary is `running (pid <pid>)` for a running unit with a pid, `running` without one, `not loaded, starts at next login` for an installed launchd agent that is not loaded with a `session` whose `loggedIn` is false, and otherwise the state word. After `restarting`, the summary adds the last exit code and the restart count in parentheses, as in `restarting (exit 1, restarts 3)`, with only the one the manager reports, as in `restarting (restarts 3)`, and with no parentheses when it reports neither. Then two-space-indented rows: `unit` and the unit's path, the `output` row when configured, each `log` row, each detail's name and value, and `note` and each note, the names padded to the longest name plus two spaces. Manager words and paths pass through `escapeControlCharacters`; the probe's names and values are printed as the author gives them.
-- **Exit code.** Without `--check`, status exits 0 whenever it produced a report: installed or not, running, stopped, activating, restarting, failed, or in an unreadable state, a read that ran out included. Only the checks under Checks first, a cancelled run, and a probe that throws or rejects fail it.
-- **`--check`.** If the first reading is running, wait three seconds and compare a second reading under [The start window](#the-start-window). Otherwise use the first reading alone and fail the check. Gather the session notes and probe rows once, using the final reading. Send one ordinary report in the selected view, including when the check fails. Only a successful comparison exits 0. A failed check raises a `FatalError` with exit 1 after the report. Notes and probe rows do not decide stability. Cancellation and probe failures follow the ordinary status rules.
+- **The result.** status sends one `ServiceStatusResult` through `out.results`: Loom's members in the order `ServiceStatus` lists them, then the author's. `pid`, `restarts`, and `lastExitCode` are each absent when the manager reports none, and `session`, `output`, and `logs` are absent as their rules above state.
+- **The author's members.** When `status` is set and the unit is installed, status calls it once, after Loom builds the result and before it sends it, whatever state the result reports, and merges the object it returns under [The author's members](#the-authors-members). For a unit that is not installed, status does not call it, and the result is Loom's members alone.
+- **The text view.** `text` is the declared view `serviceStatus`, identity `@loomcli/plugins/service/status`, which an application replaces under [Replacing a text view](#replacing-a-text-view). The first line is `<label>: <summary>`, where the summary is `running (pid <pid>)` for a running unit with a pid, `running` without one, `not loaded, starts at next login` for an installed launchd agent that is not loaded with a `session` whose `loggedIn` is false, and otherwise the state word. After `restarting`, the summary adds the last exit code and the restart count in parentheses, as in `restarting (exit 1, restarts 3)`, with only the one the manager reports, as in `restarting (restarts 3)`, and with no parentheses when it reports neither. Then two-space-indented rows: `unit` and the unit's path, the `output` row when configured, each `log` row, `note` and each note, and [the author's rows](#the-authors-members), the names padded to the longest name plus two spaces. Manager words and paths pass through `escapeControlCharacters`.
+- **Exit code.** Without `--check`, status exits 0 whenever it produced a report: installed or not, running, stopped, activating, restarting, failed, or in an unreadable state, a read that ran out included. Only the checks under Checks first, a cancelled run, and a `status` callback that throws or rejects fail it.
+- **`--check`.** If the first reading is running, wait three seconds and compare a second reading under [The start window](#the-start-window). Otherwise use the first reading alone and fail the check. Gather the session notes and the author's members once, using the final reading. Send one ordinary report in the selected view, including when the check fails. Only a successful comparison exits 0. A failed check raises a `FatalError` with exit 1 after the report. Notes and the author's members do not decide stability. Cancellation and a failed `status` callback follow the ordinary status rules.
 - **When the check fails.** Use the first matching case below.
   - For a replacement, keep the final process in the report and use the failure under **Replaced**.
   - For `not installed`, use the sentence under **Not installed**.
@@ -263,7 +270,7 @@ The pause between readings and the launchd unload poll use [`host.wait`](../core
   - For `not loaded` on launchd or `inactive` on systemd, name the state and give the start command. For example, `com.acme.notes is not loaded. Run notes service start to start it.`
   - If the manager could not be started, reuse the missing program message under **An unreadable state**, such as `notes cannot find systemctl. Install systemd, or run the command where it is available.`
   - Otherwise name the state and the manager's command, as in `The state of com.acme.notes is restarting. Run systemctl --user status com.acme.notes.service to see why.` On macOS use `launchctl print gui/501/com.acme.notes`.
-- **Names.** `service`, `ServiceSettings`, `ServiceStatus`, `ServiceState`, `ServiceSession`, `ServiceLogs`, `ServiceDetail`, `ProbeContext`, `ServiceInstall`, `ServiceInstallExtras`, `ServiceInstallResult`, and `InstalledContext` are exported from `@loomcli/plugins/service`. `serviceInstall`, `ServiceInstall`, `ServiceInstallResult`, `ServiceLogs`, and `ServiceSession` are exported from `@loomcli/plugins/service/views`, so a replacement view imports its data types beside the view.
+- **Names.** `service`, `ServiceSettings`, `ServiceStatus`, `ServiceStatusExtras`, `ServiceStatusResult`, `StatusContext`, `ServiceSession`, `ServiceLogs`, `ServiceInstall`, `ServiceInstallExtras`, `ServiceInstallResult`, and `InstalledContext` are exported from `@loomcli/plugins/service`. `serviceInstall`, `serviceStatus`, `ServiceInstall`, `ServiceInstallResult`, `ServiceStatus`, `ServiceStatusResult`, `ServiceLogs`, and `ServiceSession` are exported from `@loomcli/plugins/service/views`, so a replacement view imports its data types beside the view.
 
 ## The install result
 
@@ -278,29 +285,63 @@ Installed com.acme.notes. It starts at the next login.
   next    Run notes service status after logging in to check on it.
 ```
 
-```ts
-import { Application, override } from '@loomcli/core';
-import { service } from '@loomcli/plugins/service';
-import { serviceInstall } from '@loomcli/plugins/service/views';
-
-export const notes = new Application('notes', {
-  plugins: [service({ label: 'com.acme.notes', run: ['serve'], installed: () => ({ listen: '127.0.0.1:8080' }) })],
-  views: [
-    override(serviceInstall, {
-      render: ({ listen, start }, { style }) =>
-        start === 'now'
-          ? `notes is listening on ${style.escape(String(listen))}.\n`
-          : `notes starts listening on ${style.escape(String(listen))} when you log in.\n`,
-    }),
-  ],
-});
-```
-
 - **The result.** Once the unit is in place, and started or left for the next login, `install` sends one `ServiceInstallResult` through `out.results`. Its members appear in the order `ServiceInstall` lists them: `label`; `unit`, the unit file's path; `manager`, `systemd` or `launchd`; `written`, `true` when this run wrote the unit and `false` when it was unchanged; `start`, `now` after a start window that passed or `at-login` for a launchd agent installed with no login session; `running`, `true` for `now` and `false` for `at-login`; `pid`, the final reading's process when the manager reports one; `session`, as status reads it; `notes`, the session's note, as status words it; `output` and `logs`, as status reads them, after the start window; and `statusCommand`, `<name> service status`. Absent members are omitted, as in status. A failed start window, a failed session check, and every failure above send no result.
 - **The session.** On systemd, `install` reads the session as status does, after the start window. On launchd, the session check supplies it, so no second domain read runs.
-- **The author's members.** When `installed` is set, `install` calls it once, after Loom builds the result and before it sends it, under either start, with the result Loom built, the install action's host, `invoke`, signal, and log, and awaits it. It returns an object, and `install` merges it one level deep: Loom's members first in their own order, then each of the author's own enumerable keys in the order the object holds them. In TypeScript, a key that JavaScript reads as an array index, such as `'8080'`, comes before Loom's members instead, because a JavaScript object orders such keys first; Rust keeps it after them, under the language limit the Rust [deviations](../../rust/docs/deviations.md) name. A nested value is placed whole, never merged. Every member name `ServiceInstall` declares is reserved, `pid`, `session`, `output`, and `logs` included when Loom omits them. In TypeScript, the type of `installed` makes a reserved key a compile error. In Rust, `installed` is a closure that returns a JSON map, so a reserved key is not a compile error there. In both, at run time Loom's value stands and a reserved key the author returns is dropped. Without `installed`, the result is Loom's members alone.
-- **The text view.** `text` is the declared view `serviceInstall`, identity `@loomcli/plugins/service/install`, which an application replaces with `override(serviceInstall, …)` under [Views](../core/views.md). A replacement receives the merged result, including the author's members typed as `unknown`. It changes the text presentation alone. The bare `json()` view continues to render the same data independently. Loom's view prints a headline, then two-space-indented rows, the names padded to the longest name plus two spaces, as status's view pads them. The headline is `Installed <label> and started it (pid <pid>).`, `Installed <label> and started it.` without a pid, or `Installed <label>. It starts at the next login.` for `at-login`. The rows are `unit`, the unit's path followed by `(written)` or `(unchanged)`; the `output` row and each `log` row, as status words them; `note` and each note; one row for each author member whose value is a string, a number, or a boolean, its key as the name and its value as text; and `next`, `Run <name> service status to check on it.`, or `Run <name> service status after logging in to check on it.` for `at-login`. An author member of any other type, an object, an array, or `null`, appears in JSON alone. Loom's words and paths pass through `escapeControlCharacters`; the author's names and values are printed as the author gives them, as a probe's rows are.
+- **The author's members.** When `installed` is set, `install` calls it once, after Loom builds the result and before it sends it, under either start, and merges the object it returns under [The author's members](#the-authors-members).
+- **The text view.** `text` is the declared view `serviceInstall`, identity `@loomcli/plugins/service/install`, which an application replaces under [Replacing a text view](#replacing-a-text-view). Loom's view prints a headline, then two-space-indented rows, the names padded to the longest name plus two spaces, as status's view pads them. The headline is `Installed <label> and started it (pid <pid>).`, `Installed <label> and started it.` without a pid, or `Installed <label>. It starts at the next login.` for `at-login`. The rows are `unit`, the unit's path followed by `(written)` or `(unchanged)`; the `output` row and each `log` row, as status words them; `note` and each note; [the author's rows](#the-authors-members); and `next`, `Run <name> service status to check on it.`, or `Run <name> service status after logging in to check on it.` for `at-login`. Loom's words and paths pass through `escapeControlCharacters`.
+
+## The author's members
+
+An author adds members to the results of `install` and `status` through one callback each, `installed` and `status`. Both follow the rules here.
+
+- **The callback.** It receives the result Loom built as `result`, with the action's host, `invoke`, signal, and log, and the action awaits it. It returns an object. Without a callback, the result is Loom's members alone.
+- **The merge.** The object merges into the result one level deep: Loom's members first in their own order, then each of the author's own enumerable keys in the order the object holds them. In TypeScript, a key that JavaScript reads as an array index, such as `'8080'`, comes before Loom's members instead, because a JavaScript object orders such keys first; Rust keeps it after them, under the language limit the Rust [deviations](../../rust/docs/deviations.md) name. A nested value is placed whole, never merged.
+- **Reserved names.** Every member name `ServiceInstall` declares is reserved in `installed`, and every one `ServiceStatus` declares in `status`, the optional members included when Loom omits them. In TypeScript, the callback's type makes a reserved key a compile error. In Rust, the callback is a closure that returns a JSON map, so a reserved key is not a compile error there. In both, at run time Loom's value stands and a reserved key the author returns is dropped.
+- **The rows.** Loom's text view prints one row for each author member whose value is a string, a number, or a boolean, its key as the name and its value as text, both as the author gives them. An object, an array, or `null` appears in JSON alone.
 - **JSON.** `json` is `json()` from the formatter, so `--format json` prints the merged result, the author's members included.
+
+### Replacing a text view
+
+```ts
+import { Application, Command, override } from '@loomcli/core';
+import { service } from '@loomcli/plugins/service';
+import { serviceInstall, serviceStatus } from '@loomcli/plugins/service/views';
+
+const listen = '127.0.0.1:8080';
+const serve = new Command('serve').action(async () => {});
+
+export const notes = new Application('notes', {
+  plugins: [
+    service({
+      label: 'com.acme.notes',
+      run: ['serve'],
+      installed: () => ({ listen }),
+      status: () => ({ listen }),
+    }),
+  ],
+  views: [
+    override(serviceInstall, {
+      render: (result, { style }) =>
+        result.start === 'now'
+          ? `notes is listening on ${style.escape(String(result.listen))}.\n`
+          : `notes starts listening on ${style.escape(String(result.listen))} when you log in.\n`,
+    }),
+    override(serviceStatus, {
+      render: ({ listen, running, state }, { style }) => {
+        if (!running) {
+          return `notes is not running (${style.escape(state)}).\n`;
+        }
+        // A unit whose file was deleted can still run, and then no author member is present.
+        return typeof listen === 'string'
+          ? `notes is listening on ${style.escape(listen)}.\n`
+          : 'notes is running.\n';
+      },
+    }),
+  ],
+}).command(serve);
+```
+
+An application replaces either view with `override` under [Views](../core/views.md). A replacement receives the merged result, including the author's members typed as `unknown`. It changes the text presentation alone. The bare `json()` view continues to render the same data independently.
 
 ## At -v and in the log
 
@@ -315,4 +356,4 @@ An accepted call that changes the unit records `Program run.` instead, so it sho
 
 ## When author code fails
 
-An `environment` callback that throws, a `probe` that throws or rejects, or an `installed` callback that throws or rejects takes the [ordinary failure path](../core/failures.md#the-ordinary-failure-path), and an author's catch is final. A failed `installed` sends no result, and the unit stays as `install` left it, started or waiting for the next login, with the lines already printed standing. The plugin does not judge the rows a probe returns, so a row the text view cannot print is the author's defect and fails the same way.
+An `environment` callback that throws, or an `installed` or `status` callback that throws or rejects, takes the [ordinary failure path](../core/failures.md#the-ordinary-failure-path), and an author's catch is final. A failed `installed` or `status` callback sends no result. After a failed `installed`, the unit stays as `install` left it, started or waiting for the next login, with the lines already printed standing. The plugin does not judge the members a callback returns, so a member the selected view cannot print is the author's defect and fails the same way.

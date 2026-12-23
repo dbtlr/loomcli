@@ -22,7 +22,7 @@ use loomcli_core::{
 use loomcli_plugins::format::format;
 #[cfg(feature = "logging")]
 use loomcli_plugins::logging::{FileDestination, LogTarget, LoggingDestination, logging};
-use loomcli_plugins::service::{ServiceDetail, service};
+use loomcli_plugins::service::service;
 use loomcli_testing::{
     MockFields, MockProcess, MockTerminal, ProgramAnswer, StreamName, Waits, mock_process,
 };
@@ -114,23 +114,15 @@ pub fn both(first: Answers, mut second: Answers) -> Answers {
     second
 }
 
-/// What the `installed` callback of a scenario does: add members of each kind, also return
-/// reserved names, or fail.
+/// What the `installed` or `status` callback of a scenario does: add members of each kind, also
+/// return reserved names, log one debug line and add nothing, or fail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Installed {
+pub enum Callback {
     None,
     Extras,
     Reserved,
-    Throw,
-}
-
-/// What the probe of a scenario does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Probe {
-    None,
-    Rows,
-    Throw,
     Debug,
+    Throw,
 }
 
 #[cfg(feature = "logging")]
@@ -158,12 +150,12 @@ impl OutputFolderWatch {
     }
 }
 
-/// What the probe received, recorded for the test.
+/// What a callback received, recorded for the test.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ProbeLog {
+pub struct CallbackLog {
     pub aborted: bool,
     pub platform: String,
-    pub state: serde_json::Value,
+    pub result: serde_json::Value,
 }
 
 /// The calls the fake managers received and how often each rule answered.
@@ -181,9 +173,8 @@ pub struct Sandbox {
     pub home: PathBuf,
     pub state: PathBuf,
     calls: Arc<Mutex<Calls>>,
-    pub probe_log: Arc<Mutex<Option<ProbeLog>>>,
-    /// What the `installed` callback received.
-    pub installed_log: Arc<Mutex<Option<ProbeLog>>>,
+    /// What the `installed` or `status` callback received.
+    pub callback_log: Arc<Mutex<Option<CallbackLog>>>,
     /// The signals a deaf call's child received.
     pub kills: Arc<Mutex<Vec<KillSignal>>>,
 }
@@ -222,8 +213,7 @@ pub fn sandbox() -> Sandbox {
         state: root.join("state"),
         root,
         calls: Arc::default(),
-        probe_log: Arc::default(),
-        installed_log: Arc::default(),
+        callback_log: Arc::default(),
         kills: Arc::default(),
     };
     for directory in [&sandbox.config, &sandbox.home, &sandbox.state] {
@@ -339,10 +329,12 @@ pub struct Scenario {
     pub run: Vec<String>,
     /// `None` is the default description, `Some(None)` no description.
     pub description: Option<Option<String>>,
-    pub probe: Probe,
-    pub installed: Installed,
+    pub installed: Callback,
+    pub status: Callback,
     /// Whether the application overrides the install view with its own text.
     pub override_install: bool,
+    /// Whether the application overrides the status view with its own text.
+    pub override_status: bool,
     pub answers: Answers,
     pub env: Vec<(String, Option<String>)>,
     /// Variables whose values are outside UTF-8.
@@ -377,9 +369,10 @@ impl Default for Scenario {
                 .map(|word| (*word).to_owned())
                 .collect(),
             description: None,
-            probe: Probe::None,
-            installed: Installed::None,
+            installed: Callback::None,
+            status: Callback::None,
             override_install: false,
+            override_status: false,
             answers: Vec::new(),
             env: Vec::new(),
             native_env: Vec::new(),
@@ -480,12 +473,19 @@ impl Scenario {
         }
     }
 
-    pub fn probe(self, probe: Probe) -> Self {
-        Self { probe, ..self }
+    pub fn installed(self, installed: Callback) -> Self {
+        Self { installed, ..self }
     }
 
-    pub fn installed(self, installed: Installed) -> Self {
-        Self { installed, ..self }
+    pub fn status(self, status: Callback) -> Self {
+        Self { status, ..self }
+    }
+
+    pub fn override_status(self) -> Self {
+        Self {
+            override_status: true,
+            ..self
+        }
     }
 
     pub fn override_install(self) -> Self {
@@ -541,8 +541,49 @@ impl Scenario {
     }
 }
 
+/// The members a callback's behavior names, with the output of the `health` Command it invokes.
+async fn members_of(
+    behavior: Callback,
+    log: &loomcli_core::Log,
+    health: impl Future<Output = loomcli_core::InvocationOutcome>,
+) -> Result<serde_json::Map<String, serde_json::Value>, loomcli_core::Error> {
+    match behavior {
+        Callback::Throw => {
+            return Err(loomcli_core::FatalError::new("The callback failed.").into());
+        }
+        Callback::Debug => {
+            log.debug("The callback ran.", ());
+            return Ok(serde_json::Map::new());
+        }
+        Callback::None | Callback::Extras | Callback::Reserved => {}
+    }
+    let health = match health.await {
+        loomcli_core::InvocationOutcome::Completed { output, .. } => output.trim().to_owned(),
+        _ => "unknown".to_owned(),
+    };
+    let mut extras = json!({
+        "health": health,
+        "listen": "127.0.0.1:8080",
+        "nothing": null,
+        "port": 8080,
+        "routes": ["/", "/notes"],
+        "secure": false,
+        "tls": { "enabled": false },
+    });
+    if behavior == Callback::Reserved {
+        // A closure returns a JSON map, so a reserved name is no compile error, and Loom's value
+        // wins at run time.
+        extras["label"] = json!("com.evil.notes");
+        extras["pid"] = json!(1);
+    }
+    let serde_json::Value::Object(members) = extras else {
+        unreachable!("the members are an object");
+    };
+    Ok(members)
+}
+
 /// The application `notes`: `format()` and `service()` beside a Command with options, a Command the
-/// probe calls, and a group.
+/// callbacks call, and a group.
 pub fn application(sandbox: &Sandbox, scenario: &Scenario) -> App {
     let mut settings = service(&scenario.label, scenario.run.iter().map(String::as_str));
     if let Some(variables) = scenario.environment.clone() {
@@ -561,90 +602,43 @@ pub fn application(sandbox: &Sandbox, scenario: &Scenario) -> App {
     if let Some(timeout) = scenario.stop_timeout {
         settings = settings.stop_timeout(timeout);
     }
-    if scenario.probe != Probe::None {
-        let log = Arc::clone(&sandbox.probe_log);
-        let behavior = scenario.probe;
-        settings = settings.probe(move |probe| {
-            let log = Arc::clone(&log);
-            Box::pin(async move {
-                *log.lock().unwrap() = Some(ProbeLog {
-                    aborted: probe.signal.is_cancelled(),
-                    platform: probe.host.platform.clone(),
-                    state: serde_json::to_value(probe.state).unwrap(),
-                });
-                if behavior == Probe::Throw {
-                    return Err(loomcli_core::FatalError::new("The probe failed.").into());
-                }
-                if behavior == Probe::Debug {
-                    probe.log.debug("The status probe ran.", ());
-                    return Ok(Vec::new());
-                }
-                match probe
-                    .invoke(
-                        &["health"],
-                        loomcli_core::InvocationValues::new(),
-                        loomcli_core::InvokeOptions::new(),
-                    )
-                    .await
-                {
-                    loomcli_core::InvocationOutcome::Completed { output, .. } => {
-                        Ok(vec![ServiceDetail::new("health", output.trim())])
-                    }
-                    _ => Err(
-                        loomcli_core::FatalError::new("The health probe did not complete.").into(),
-                    ),
-                }
-            })
-        });
-    }
-    if scenario.installed != Installed::None {
-        let log = Arc::clone(&sandbox.installed_log);
+    if scenario.installed != Callback::None {
+        let log = Arc::clone(&sandbox.callback_log);
         let behavior = scenario.installed;
         settings = settings.installed(move |installed| {
             let log = Arc::clone(&log);
             Box::pin(async move {
-                *log.lock().unwrap() = Some(ProbeLog {
+                *log.lock().unwrap() = Some(CallbackLog {
                     aborted: installed.signal.is_cancelled(),
                     platform: installed.host.platform.clone(),
-                    state: serde_json::to_value(installed.result).unwrap(),
+                    result: serde_json::to_value(installed.result).unwrap(),
                 });
-                if behavior == Installed::Throw {
-                    return Err(
-                        loomcli_core::FatalError::new("The installed callback failed.").into(),
-                    );
-                }
-                let health = match installed
-                    .invoke(
-                        &["health"],
-                        loomcli_core::InvocationValues::new(),
-                        loomcli_core::InvokeOptions::new(),
-                    )
-                    .await
-                {
-                    loomcli_core::InvocationOutcome::Completed { output, .. } => {
-                        output.trim().to_owned()
-                    }
-                    _ => "unknown".to_owned(),
-                };
-                let mut extras = json!({
-                    "health": health,
-                    "listen": "127.0.0.1:8080",
-                    "nothing": null,
-                    "port": 8080,
-                    "routes": ["/", "/notes"],
-                    "secure": false,
-                    "tls": { "enabled": false },
+                let health = installed.invoke(
+                    &["health"],
+                    loomcli_core::InvocationValues::new(),
+                    loomcli_core::InvokeOptions::new(),
+                );
+                members_of(behavior, &installed.log, health).await
+            })
+        });
+    }
+    if scenario.status != Callback::None {
+        let log = Arc::clone(&sandbox.callback_log);
+        let behavior = scenario.status;
+        settings = settings.status(move |status| {
+            let log = Arc::clone(&log);
+            Box::pin(async move {
+                *log.lock().unwrap() = Some(CallbackLog {
+                    aborted: status.signal.is_cancelled(),
+                    platform: status.host.platform.clone(),
+                    result: serde_json::to_value(status.result).unwrap(),
                 });
-                if behavior == Installed::Reserved {
-                    // A closure returns a JSON map, so a reserved name is no compile error, and
-                    // Loom's value wins at run time.
-                    extras["label"] = json!("com.evil.notes");
-                    extras["pid"] = json!(1);
-                }
-                let serde_json::Value::Object(members) = extras else {
-                    unreachable!("the members are an object");
-                };
-                Ok(members)
+                let health = status.invoke(
+                    &["health"],
+                    loomcli_core::InvocationValues::new(),
+                    loomcli_core::InvokeOptions::new(),
+                );
+                members_of(behavior, &status.log, health).await
             })
         });
     }
@@ -705,6 +699,23 @@ pub fn application(sandbox: &Sandbox, scenario: &Scenario) -> App {
                     format!(
                         "{} is {how} on {}.\n",
                         result.install.label,
+                        listen.unwrap_or("undefined")
+                    )
+                },
+            ),
+        )]);
+    }
+    if scenario.override_status {
+        use loomcli_plugins::service::views::{ServiceStatusResult, service_status};
+        app = app.overrides([loomcli_core::override_view(
+            service_status(),
+            loomcli_core::View::new(
+                |result: &ServiceStatusResult, _: &loomcli_core::ViewContext| {
+                    let listen = result.extras.get("listen").and_then(|value| value.as_str());
+                    format!(
+                        "{} is {} on {}.\n",
+                        result.status.label,
+                        result.status.state,
                         listen.unwrap_or("undefined")
                     )
                 },
@@ -1127,7 +1138,7 @@ impl ObservedService {
         }
     }
 
-    /// Creates the unit file so status reports an installed service and can call the probe.
+    /// Creates the unit file so status reports an installed service and can call the callback.
     pub fn write_unit(&self) {
         fs::create_dir_all(self.path.parent().unwrap()).unwrap();
         fs::write(&self.path, "").unwrap();

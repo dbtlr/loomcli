@@ -1,20 +1,16 @@
 import { existsSync, statSync } from 'node:fs';
 
-import { nowrap, readExtension, width } from '@loomcli/core';
+import { nowrap, readExtension } from '@loomcli/core';
 import type { CommandGraph, ContextualStyle, Host, Phrase, ViewContext } from '@loomcli/core';
 
 import { loggingFiles, resolveLoggingFiles } from '../logging/extension.js';
 import { localizedNotes, phrasedNotes } from '../phrased-notes.js';
 import { shown } from '../wording.js';
 import type { Reading } from './backend.js';
+import { memberRows, rowsText } from './members.js';
+import type { ReservedMembers, Row } from './members.js';
 import { servicePhrase } from './phrases.js';
-import type { ServiceDetail, ServiceSession, ServiceState, ServiceStatus } from './types.js';
-
-/** The spaces between the longest row name and every row's value. */
-const gutter = 2;
-
-/** The rows' indent under the first line. */
-const indent = '  ';
+import type { ServiceSession, ServiceStatus, ServiceStatusResult } from './types.js';
 
 /** A logging fact with no files leaves console capture to the manager. */
 const emptyFiles = 0;
@@ -26,12 +22,41 @@ interface Subject {
   readonly installed: boolean;
 }
 
-/** The state status reports, its members in the order the type lists them. */
-function stateOf(
+/** Every member name `ServiceStatus` declares. */
+const statusMembers: ReservedMembers<ServiceStatus> = {
+  label: true,
+  unit: true,
+  installed: true,
+  running: true,
+  state: true,
+  pid: true,
+  restarts: true,
+  lastExitCode: true,
+  session: true,
+  notes: true,
+  output: true,
+  logs: true,
+};
+
+/** Where the unit's console output and the application's log records go, each absent when unset. */
+interface Destinations {
+  readonly logs: ServiceStatus['logs'];
+  readonly output: ServiceStatus['output'];
+}
+
+/** What status read of the service: the last reading, the session, and the notes. */
+interface Observed {
+  readonly last: Reading;
+  readonly notes: readonly Phrase[];
+  readonly session?: ServiceSession;
+}
+
+/** Loom's status result, its members in the order the type lists them. */
+function statusOf(
   { label, unit, installed }: Subject,
-  reading: Reading,
-  { notes, session }: { readonly notes: readonly Phrase[]; readonly session?: ServiceSession },
-): ServiceState {
+  { last: reading, notes, session }: Observed,
+  { logs, output }: Destinations,
+): ServiceStatus {
   return {
     label,
     unit,
@@ -43,22 +68,6 @@ function stateOf(
     ...(reading.lastExitCode === undefined ? {} : { lastExitCode: reading.lastExitCode }),
     ...(session === undefined ? {} : { session }),
     notes: phrasedNotes(notes),
-  };
-}
-
-/** The result status sends: the state, the probe's rows, and any log files or console capture. */
-function statusOf(
-  state: ServiceState,
-  details: readonly ServiceDetail[],
-  destinations: {
-    readonly output?: ServiceStatus['output'];
-    readonly logs?: ServiceStatus['logs'];
-  } = {},
-): ServiceStatus {
-  const { logs, output } = destinations;
-  return {
-    ...state,
-    details,
     ...(output === undefined ? {} : { output }),
     ...(logs === undefined ? {} : { logs }),
   };
@@ -103,6 +112,15 @@ function logsOf(graph: CommandGraph, host: Host, hasOutput: boolean): ServiceSta
   };
 }
 
+/** Reads both destinations for the run's host, without creating either. */
+function destinationsOf(
+  { graph, host }: { readonly graph: CommandGraph; readonly host: Host },
+  path: string | undefined,
+): Destinations {
+  const output = outputOf(path);
+  return { logs: logsOf(graph, host, output !== undefined), output };
+}
+
 /**
  * The summary after the label: running with its pid, running, an installed agent waiting for the
  * next login, or the state word.
@@ -125,29 +143,22 @@ function summaryOf(status: ServiceStatus, localize: (phrase: Phrase) => string):
 }
 
 /**
- * The text view: `<label>: <summary>`, then the unit's path, each log, each detail, and each note as
- * two-space-indented rows, the names padded to the longest name plus two spaces. Manager words and
- * paths are escaped, and file paths are kept whole for line breaking; the probe's names and
- * values are printed as the author gives them.
+ * The status text view: `<label>: <summary>`, then the unit's path, `output`, each `log`, each
+ * `note`, and each scalar member the author added. Manager words and paths are escaped, and file
+ * paths are kept whole for line breaking.
  */
-function statusText(status: Readonly<ServiceStatus>, context: ViewContext): string {
+function statusText(status: Readonly<ServiceStatusResult>, context: ViewContext): string {
   const { localize, style } = context;
-  const rows: (readonly [string, string])[] = [
+  return rowsText(`${shown(status.label)}: ${shown(summaryOf(status, localize))}`, [
     [localize(servicePhrase('unitLabel')), nowrap(shown(status.unit))],
     ...outputRows(status.output, style, localize),
     ...logRows(status.logs, style, localize),
-    ...status.details.map(({ name, value }): readonly [string, string] => [name, value]),
-    ...localizedNotes(status.notes, context).map((note): readonly [string, string] => [
+    ...localizedNotes(status.notes, context).map((note): Row => [
       localize(servicePhrase('noteLabel')),
       shown(note),
     ]),
-  ];
-  // A translated label may hold wide characters, so the names pad by display width, not length.
-  const column = Math.max(...rows.map(([name]) => width(name))) + gutter;
-  const lines = rows.map(
-    ([name, value]) => `${indent}${name}${' '.repeat(column - width(name))}${value}`,
-  );
-  return `${[`${shown(status.label)}: ${shown(summaryOf(status, localize))}`, ...lines].join('\n')}\n`;
+    ...memberRows<ServiceStatus>(status, statusMembers),
+  ]);
 }
 
 /** The redirected stdout and stderr file gets a row when configured. */
@@ -155,7 +166,7 @@ function outputRows(
   output: ServiceStatus['output'],
   style: ContextualStyle,
   localize: (phrase: Phrase) => string,
-): (readonly [string, string])[] {
+): Row[] {
   if (output === undefined) {
     return [];
   }
@@ -168,7 +179,7 @@ function logRows(
   logs: ServiceStatus['logs'],
   style: ContextualStyle,
   localize: (phrase: Phrase) => string,
-): (readonly [string, string])[] {
+): Row[] {
   if (logs === undefined) {
     return [];
   }
@@ -186,4 +197,5 @@ function logRows(
   });
 }
 
-export { logRows, logsOf, outputOf, outputRows, stateOf, statusOf, statusText };
+export { destinationsOf, logRows, outputRows, statusMembers, statusOf, statusText };
+export type { Destinations };

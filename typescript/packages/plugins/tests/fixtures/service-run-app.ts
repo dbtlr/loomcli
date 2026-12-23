@@ -6,8 +6,8 @@ import { format } from '@loomcli/plugins/format';
 import { localization } from '@loomcli/plugins/localization';
 import { logging } from '@loomcli/plugins/logging';
 import { service } from '@loomcli/plugins/service';
-import type { ServiceSettings } from '@loomcli/plugins/service';
-import { serviceInstall } from '@loomcli/plugins/service/views';
+import type { InstalledContext, StatusContext } from '@loomcli/plugins/service';
+import { serviceInstall, serviceStatus } from '@loomcli/plugins/service/views';
 import type { MockFields } from '@loomcli/testing';
 
 import { runOnMock } from './in-process.ts';
@@ -27,15 +27,18 @@ interface Scenario {
   label?: string | undefined;
   description?: string | null | undefined;
   run?: readonly string[] | undefined;
-  probe?: 'rows' | 'throw' | undefined;
   /**
    * The `installed` callback: one that adds members of each kind and records what it received,
    * one that also returns a reserved key, or one that throws.
    */
   installed?: 'extras' | 'reserved' | 'throw' | undefined;
+  /** The `status` callback, with the same behaviors. */
+  status?: 'extras' | 'reserved' | 'throw' | undefined;
   /** Replaces the install view with the application's own text. */
   overrideInstall?: boolean | undefined;
-  probeLog?: string | undefined;
+  /** Replaces the status view with the application's own text. */
+  overrideStatus?: boolean | undefined;
+  callbackLog?: string | undefined;
   abortMarker?: string | undefined;
   terminal?: ProcessTerminal | undefined;
   programs?: MockFields['programs'];
@@ -66,76 +69,43 @@ function german() {
 }
 
 function serviceApplication(scenario: Scenario) {
-  /** The probe the scenario names: one that records what it received, or one that throws. */
-  function probe(): Pick<ServiceSettings, 'probe'> {
-    if (scenario.probe === undefined) {
-      return {};
+  /** Records what a callback received, then gives the members its behavior names, or throws. */
+  async function membersOf(
+    behavior: 'extras' | 'reserved' | 'throw',
+    { host, invoke, log, result, signal }: InstalledContext | StatusContext,
+  ) {
+    if (scenario.callbackLog !== undefined) {
+      writeFileSync(
+        scenario.callbackLog,
+        JSON.stringify({
+          aborted: signal.aborted,
+          log: typeof log.info,
+          platform: host.platform,
+          result,
+        }),
+      );
     }
-    return {
-      probe: async ({ host, invoke, log, signal, state }) => {
-        if (scenario.probeLog === undefined) {
-          throw new Error('A probe requires probeLog.');
-        }
-        writeFileSync(
-          scenario.probeLog,
-          JSON.stringify({
-            aborted: signal.aborted,
-            log: typeof log.info,
-            platform: host.platform,
-            state,
-          }),
-        );
-        if (scenario.probe === 'throw') {
-          throw new Error('The probe failed.');
-        }
-        const outcome = await invoke(['health'], {});
-        if (outcome.status !== 'completed') {
-          throw new Error('The health probe did not complete.');
-        }
-        return [{ name: 'health', value: outcome.output.trim() }];
-      },
+    if (behavior === 'throw') {
+      throw new Error('The callback failed.');
+    }
+    const outcome = await invoke(['health'], {});
+    const health = outcome.status === 'completed' ? outcome.output.trim() : 'unknown';
+    const extras = {
+      health,
+      listen: '127.0.0.1:8080',
+      nothing: null,
+      port: 8080,
+      routes: ['/', '/notes'],
+      secure: false,
+      tls: { enabled: false },
     };
+    // A JavaScript author can return a reserved key the types reject, and Loom's value wins.
+    return behavior === 'reserved'
+      ? { ...extras, ...JSON.parse('{"label":"com.evil.notes","pid":1}') }
+      : extras;
   }
 
-  /** The `installed` callback the scenario names. */
-  function installed(): Pick<ServiceSettings, 'installed'> {
-    if (scenario.installed === undefined) {
-      return {};
-    }
-    return {
-      installed: async ({ host, invoke, log, result, signal }) => {
-        if (scenario.probeLog !== undefined) {
-          writeFileSync(
-            scenario.probeLog,
-            JSON.stringify({
-              aborted: signal.aborted,
-              log: typeof log.info,
-              platform: host.platform,
-              result,
-            }),
-          );
-        }
-        if (scenario.installed === 'throw') {
-          throw new Error('The installed callback failed.');
-        }
-        const outcome = await invoke(['health'], {});
-        const health = outcome.status === 'completed' ? outcome.output.trim() : 'unknown';
-        const extras = {
-          health,
-          listen: '127.0.0.1:8080',
-          nothing: null,
-          port: 8080,
-          routes: ['/', '/notes'],
-          secure: false,
-          tls: { enabled: false },
-        };
-        // A JavaScript author can return a reserved key the types reject, and Loom's value wins.
-        return scenario.installed === 'reserved'
-          ? { ...extras, ...JSON.parse('{"label":"com.evil.notes","pid":1}') }
-          : extras;
-      },
-    };
-  }
+  const { installed, status } = scenario;
 
   return new Application('notes', {
     ...(scenario.description === null
@@ -162,20 +132,31 @@ function serviceApplication(scenario: Scenario) {
           : { environment: ({ env }) => ({ ...scenario.environment, PATH: env.PATH ?? '' }) }),
         ...(scenario.output === undefined ? {} : { output: scenario.output }),
         ...(scenario.stopTimeout === undefined ? {} : { stopTimeout: scenario.stopTimeout }),
-        ...probe(),
-        ...installed(),
+        ...(installed === undefined
+          ? {}
+          : { installed: async (context) => await membersOf(installed, context) }),
+        ...(status === undefined
+          ? {}
+          : { status: async (context) => await membersOf(status, context) }),
       }),
     ],
-    ...(scenario.overrideInstall === true
-      ? {
-          views: [
+    views: [
+      ...(scenario.overrideInstall === true
+        ? [
             override(serviceInstall, {
               render: ({ label, listen, start }) =>
                 `${label} is ${start === 'now' ? 'up' : 'waiting for a login'} on ${String(listen)}.\n`,
             }),
-          ],
-        }
-      : {}),
+          ]
+        : []),
+      ...(scenario.overrideStatus === true
+        ? [
+            override(serviceStatus, {
+              render: ({ label, listen, state }) => `${label} is ${state} on ${String(listen)}.\n`,
+            }),
+          ]
+        : []),
+    ],
   })
     .command(
       new Command('serve', { description: 'Serve the notes.' })

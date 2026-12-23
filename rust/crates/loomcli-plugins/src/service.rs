@@ -2,12 +2,12 @@
 //! platform supervises, a systemd user unit on Linux and a launchd user agent on macOS, and starts,
 //! stops, restarts, reports on, and removes it.
 //!
-//! [`service()`] contributes the `service` Command group, a graph check, and the declared view
-//! [`views::service_install`]. Its six children are `install`, which writes the unit, records it in
+//! [`service()`] contributes the `service` Command group, a graph check, and the declared views
+//! [`views::service_install`] and [`views::service_status`]. Its six children are `install`, which writes the unit, records it in
 //! the installation record's file `service.json`, loads it, and starts it, or on launchd with no
 //! login session leaves it to start at the next login, and sends a [`ServiceInstallResult`] with
 //! the views `text` and `json`; `uninstall`; `start`; `stop`; `restart`; and `status`, whose result
-//! is a [`ServiceStatus`] with the views `text` and `json`. Every call to `systemctl --user`, `loginctl`,
+//! is a [`ServiceStatusResult`] with the views `text` and `json`. Every call to `systemctl --user`, `loginctl`,
 //! and `launchctl` goes through `host.spawn`, so a test scripts the programs on the mock process.
 //! Start confirmation and `status --check` compare manager readings three seconds apart. A failed
 //! check exits 1 and leaves the unit file and its installation record in place.
@@ -29,7 +29,8 @@
 //!
 //! ```
 //! use loomcli_core::{Application, Command, Context};
-//! use loomcli_plugins::service::{ServiceDetail, service};
+//! use loomcli_plugins::service::service;
+//! use serde_json::json;
 //!
 //! let serve = Command::new("serve").action(|context: Context| async move {
 //!     context.out.print("serving").await
@@ -37,11 +38,11 @@
 //! let application = Application::new("notes")
 //!     .description("Keep notes in sync.")
 //!     .plugins((service("com.acme.notes", ["serve"])
-//!         // Rows status adds under the unit once it is installed.
-//!         .probe(|probe| {
+//!         // Members status adds to its result once the unit is installed.
+//!         .status(|status| {
 //!             Box::pin(async move {
-//!                 let health = if probe.state.running { "ok" } else { "down" };
-//!                 Ok(vec![ServiceDetail::new("health", health)])
+//!                 let health = if status.result.running { "ok" } else { "down" };
+//!                 Ok(serde_json::Map::from_iter([("health".to_owned(), json!(health))]))
 //!             })
 //!         }),))
 //!     .command(serve);
@@ -53,6 +54,7 @@ mod children;
 mod install;
 mod launchd;
 mod manager;
+mod members;
 pub(crate) mod messages;
 
 /// The children whose record refusal a sentence names.
@@ -87,7 +89,7 @@ use std::sync::Arc;
 use loomcli_core::{
     AnyPlugin, BoxFuture, Command, Context, Env, Error, Group, Host, Inputs, InvocationOutcome,
     InvocationValues, InvokeOptions, Log, NoInputs, NoResult, Plugin, Registration, ResultViews,
-    RunSignal, ShutdownEvent, ValueResult, View, ViewContext,
+    RunSignal, ShutdownEvent, ValueResult, ViewContribution,
 };
 use serde_json::{Map, Value};
 
@@ -95,22 +97,24 @@ use self::backend::SessionReading;
 use self::children::{ChildRun, Control, control, install_child, prepare, uninstall_child};
 use self::manager::OnShutdown;
 use self::stability::{check_failure, compare};
-use self::status::{Subject, logs_of, output_of, status_text};
+use self::status::{Subject, logs_of, output_of};
 use crate::PACKAGE_NAME;
 use crate::format::json;
 use crate::installation::exists;
 
 pub use self::install::{ServiceInstall, ServiceInstallResult, ServiceManager, ServiceStart};
 pub use self::status::{
-    ServiceConsoleCapture, ServiceDetail, ServiceFile, ServiceLogs, ServiceSession, ServiceState,
-    ServiceStatus,
+    ServiceConsoleCapture, ServiceFile, ServiceLogs, ServiceSession, ServiceStatus,
+    ServiceStatusResult,
 };
 
-/// The rows a probe returns, or the error that fails `status` on the ordinary failure path.
-pub type ProbeRows = Result<Vec<ServiceDetail>, Error>;
+/// The members a `status` callback adds to the status result, or the error that fails `status` on
+/// the ordinary failure path.
+pub type StatusMembers = Result<Map<String, Value>, Error>;
 
-/// The probe an application sets: called once by `status` for an installed unit.
-type Probe = Box<dyn for<'a> Fn(ProbeContext<'a>) -> BoxFuture<'a, ProbeRows> + Send + Sync>;
+/// The `status` callback an application sets: called once by `status` for an installed unit.
+type StatusCallback =
+    Box<dyn for<'a> Fn(StatusContext<'a>) -> BoxFuture<'a, StatusMembers> + Send + Sync>;
 
 type Environment = Box<dyn Fn(&Host) -> Result<Env, Error> + Send + Sync>;
 
@@ -149,21 +153,21 @@ impl InstalledContext<'_> {
     }
 }
 
-/// What the probe receives from `status`.
+/// What the `status` callback receives from `status`.
 #[non_exhaustive]
-pub struct ProbeContext<'a> {
-    /// What `status` read from the manager.
-    pub state: &'a ServiceState,
+pub struct StatusContext<'a> {
+    /// What `status` read.
+    pub result: &'a ServiceStatus,
     /// The run's host.
     pub host: Arc<Host>,
     /// The run signal.
     pub signal: RunSignal,
     /// The run's log.
     pub log: Log,
-    context: &'a Context<StatusInputs, ValueResult<ServiceStatus>>,
+    context: &'a Context<StatusInputs, ValueResult<ServiceStatusResult>>,
 }
 
-impl ProbeContext<'_> {
+impl StatusContext<'_> {
     /// Runs another Command of this run's graph by name, as the `status` action's own `invoke`
     /// does.
     pub async fn invoke<M: Send + 'static>(
@@ -184,8 +188,8 @@ pub struct Service {
     environment: Option<Environment>,
     output: Option<String>,
     stop_timeout: Option<NonZeroU64>,
-    probe: Option<Probe>,
     installed: Option<InstalledCallback>,
+    status: Option<StatusCallback>,
 }
 
 /// The service plugin. `label` is the unit's reverse-DNS name, such as `com.acme.notes`, and `run`
@@ -205,8 +209,8 @@ pub fn service(label: &str, run: impl IntoIterator<Item = impl Into<String>>) ->
         environment: None,
         output: None,
         stop_timeout: None,
-        probe: None,
         installed: None,
+        status: None,
     }
 }
 
@@ -250,17 +254,6 @@ impl Service {
         self
     }
 
-    /// Rows `status` adds under the unit, once the unit is installed. The probe is called once with
-    /// the final state `status` read, whatever it is. A probe that returns an error takes the ordinary
-    /// failure path.
-    pub fn probe<F>(mut self, probe: F) -> Self
-    where
-        F: for<'a> Fn(ProbeContext<'a>) -> BoxFuture<'a, ProbeRows> + Send + Sync + 'static,
-    {
-        self.probe = Some(Box::new(probe));
-        self
-    }
-
     /// Members `install` adds to its result after Loom's own, under either start. The
     /// callback is called once, after Loom builds the result and before it sends it, and returns a
     /// JSON map, written `|installed| Box::pin(async move { … })`. Its members follow Loom's in the
@@ -294,13 +287,44 @@ impl Service {
         self
     }
 
+    /// Members `status` adds to its result after Loom's own, once the unit is installed. The
+    /// callback is called once with the result `status` built from its final reading, whatever state
+    /// that is, and returns a JSON map, written `|status| Box::pin(async move { … })`. Its members
+    /// follow Loom's in the map's order; a string, number, or boolean prints as a row of the text
+    /// view, and any other value appears in JSON alone. A name a member of [`ServiceStatus`] takes
+    /// is reserved, even where Loom omits the member, and is dropped at run time. A callback that
+    /// returns an error takes the ordinary failure path, with no report sent.
+    ///
+    /// ```
+    /// use loomcli_plugins::service::service;
+    /// use serde_json::json;
+    ///
+    /// let settings = service("com.acme.notes", ["serve"]).status(|status| {
+    ///     Box::pin(async move {
+    ///         let health = if status.result.running { "ok" } else { "down" };
+    ///         Ok(serde_json::Map::from_iter([("health".to_owned(), json!(health))]))
+    ///     })
+    /// });
+    /// # let _ = settings;
+    /// ```
+    pub fn status<F>(mut self, status: F) -> Self
+    where
+        F: for<'a> Fn(StatusContext<'a>) -> BoxFuture<'a, StatusMembers> + Send + Sync + 'static,
+    {
+        self.status = Some(Box::new(status));
+        self
+    }
+
     /// The plugin: the `service` group, the graph check of the `run` words, and the declared
-    /// install view. Its identity is `@loomcli/plugins/service`.
+    /// install and status views. Its identity is `@loomcli/plugins/service`.
     pub fn plugin(self) -> Plugin {
         let run = self.run.clone();
         Plugin::new(format!("{PACKAGE_NAME}/service"))
             .commands([service_command(self)])
-            .views([views::service_install()])
+            .views([
+                ViewContribution::from(views::service_install()),
+                ViewContribution::from(views::service_status()),
+            ])
             .on_graph_built(move |graph| route::judge_run(graph, &run))
     }
 }
@@ -413,23 +437,23 @@ fn install_command(
         )
 }
 
-/// `status`: one report with the manager's state and the probe's rows for an installed unit.
+/// `status`: one result, what `status` read with the author's members merged after it for an
+/// installed unit.
 /// With `--check`, the report precedes any failure of the stability check.
-fn status_command(settings: &Arc<Service>) -> Command<StatusInputs, ValueResult<ServiceStatus>> {
+fn status_command(
+    settings: &Arc<Service>,
+) -> Command<StatusInputs, ValueResult<ServiceStatusResult>> {
     let settings = Arc::clone(settings);
     let views = ResultViews::new()
-        .view(
-            "text",
-            View::new(|status: &ServiceStatus, context: &ViewContext| status_text(status, context)),
-        )
-        .view("json", json::<ServiceStatus>())
+        .declared("text", views::service_status())
+        .view("json", json::<ServiceStatusResult>())
         .default_view("text");
     Command::new("status")
         .description("Report whether the service is running.")
         .inputs::<StatusInputs>()
         .result(views)
         .action(
-            move |context: Context<StatusInputs, ValueResult<ServiceStatus>>| {
+            move |context: Context<StatusInputs, ValueResult<ServiceStatusResult>>| {
                 let settings = Arc::clone(&settings);
                 async move {
                     let on_shutdown = shutdown_of(&context);
@@ -460,11 +484,12 @@ fn status_command(settings: &Arc<Service>) -> Command<StatusInputs, ValueResult<
                         unit: &prepared.unit.path,
                         installed,
                     };
-                    let state = ServiceState::of(&subject, &reading, &session);
-                    let details = match (&settings.probe, installed) {
-                        (Some(probe), true) => {
-                            probe(ProbeContext {
-                                state: &state,
+                    let result = ServiceStatus::of(&subject, &reading, &session, output, logs);
+                    let login = result.session;
+                    let extras = match (&settings.status, installed) {
+                        (Some(status), true) => {
+                            status(StatusContext {
+                                result: &result,
                                 host: Arc::clone(&context.host),
                                 signal: context.signal.clone(),
                                 log: context.log.clone(),
@@ -472,19 +497,16 @@ fn status_command(settings: &Arc<Service>) -> Command<StatusInputs, ValueResult<
                             })
                             .await?
                         }
-                        _ => Vec::new(),
+                        _ => Map::new(),
                     };
                     context
                         .out
-                        .results(ServiceStatus {
-                            output,
-                            logs,
-                            ..ServiceStatus::of(&state, details)
-                        })
+                        .results(ServiceStatusResult::merged(result, extras))
                         .await?;
                     if check && (!reading.running || replaced) {
-                        let session = state.session.as_ref();
-                        return Err(check_failure(backend, unit, &reading, replaced, session));
+                        let failure =
+                            check_failure(backend, unit, &reading, replaced, login.as_ref());
+                        return Err(failure);
                     }
                     Ok(())
                 }

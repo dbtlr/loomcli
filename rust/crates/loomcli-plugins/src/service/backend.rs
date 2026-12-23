@@ -22,7 +22,7 @@ pub(super) struct Unit<'a> {
     pub(super) manager: Manager<'a>,
 }
 
-/// What a manager reports about the unit, before status adds the probe's rows.
+/// What a manager reports about the unit, before status reads the session.
 pub(super) struct Reading {
     pub(super) state: String,
     pub(super) running: bool,

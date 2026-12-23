@@ -1,12 +1,12 @@
 //! Ports the `status` cases of `service.test.ts`: the text and JSON of each state, an unreadable
-//! state, the session notes, and the probe.
+//! state, the session notes, and the `status` callback.
 
 use crate::service_support;
 use std::fs;
 use std::time::Duration;
 
 use crate::service_support::{
-    Answer, Answers, ObservedService, Probe, SHOW, Scenario, UID, agent, bootstrapping, both,
+    Answer, Answers, Callback, ObservedService, SHOW, Scenario, UID, agent, bootstrapping, both,
     domain, invoke_view, not_loaded, one, ran, run, sandbox, turns,
 };
 use serde_json::{Value, json};
@@ -50,7 +50,7 @@ async fn checking_a_running_process_waits_three_seconds_after_the_read_even_with
         let scenario = observed
             .scenario
             .clone()
-            .probe(Probe::Rows)
+            .status(Callback::Extras)
             .answers(turns(
                 &observed.status,
                 vec![answer.clone().after(Duration::from_millis(1250)), answer],
@@ -64,7 +64,7 @@ async fn checking_a_running_process_waits_three_seconds_after_the_read_even_with
             ran(
                 0,
                 &format!(
-                    "com.acme.notes: running (pid 4120)\n  unit    {}\n  health  ok, v1.5.0\n",
+                    "com.acme.notes: running (pid 4120)\n  unit    {}\n  health  ok, v1.5.0\n  listen  127.0.0.1:8080\n  port    8080\n  secure  false\n",
                     observed.path.display()
                 ),
                 ""
@@ -134,7 +134,7 @@ async fn a_new_pid_or_restart_count_fails_check_after_one_final_report_and_fails
                     "  \"session\": {\n    \"loggedIn\": true\n  },\n"
                 };
                 let stdout = format!(
-                    "{{\n  \"label\": \"com.acme.notes\",\n  \"unit\": {},\n  \"installed\": true,\n  \"running\": true,\n  \"state\": \"{state}\",\n  \"pid\": {pid},\n  \"restarts\": {restarts},\n  \"lastExitCode\": 78,\n{session}  \"notes\": [],\n  \"details\": []\n}}\n",
+                    "{{\n  \"label\": \"com.acme.notes\",\n  \"unit\": {},\n  \"installed\": true,\n  \"running\": true,\n  \"state\": \"{state}\",\n  \"pid\": {pid},\n  \"restarts\": {restarts},\n  \"lastExitCode\": 78,\n{session}  \"notes\": []\n}}\n",
                     serde_json::to_string(&observed.path).unwrap()
                 );
                 let stderr = format!(
@@ -153,7 +153,7 @@ async fn a_new_pid_or_restart_count_fails_check_after_one_final_report_and_fails
             let scenario = observed
                 .scenario
                 .clone()
-                .probe(Probe::Throw)
+                .status(Callback::Throw)
                 .answers(answers);
             let restarted = run(&box_, &["service", "restart"], &scenario).await;
             assert_eq!(restarted, ran(1, "", &format!("{failure}\n")));
@@ -171,7 +171,7 @@ async fn a_new_pid_or_restart_count_fails_check_after_one_final_report_and_fails
                 observed.session.clone()
             };
             assert_eq!(box_.calls()[0], opening);
-            assert!(box_.probe_log.lock().unwrap().is_none());
+            assert!(box_.callback_log.lock().unwrap().is_none());
         }
     }
 }
@@ -459,7 +459,7 @@ async fn status_checks_for_log_files_before_its_debug_records_reach_them() {
         let scenario = status_scenario(platform)
             .log_files([&path])
             .with_env("NOTES_LOG_LEVEL", "debug")
-            .probe(Probe::Debug);
+            .status(Callback::Debug);
         let report = read_status(&box_, &scenario).await;
         assert_eq!(
             report["logs"],
@@ -470,7 +470,7 @@ async fn status_checks_for_log_files_before_its_debug_records_reach_them() {
         assert!(
             fs::read_to_string(&path)
                 .unwrap()
-                .contains("The status probe ran.")
+                .contains("The callback ran.")
         );
     }
 }
@@ -594,7 +594,7 @@ fn status_json_with(
         format!("  \"session\": {{\n    \"loggedIn\": {logged_in}\n  }},\n")
     });
     format!(
-        "{{\n  \"label\": \"com.acme.notes\",\n  \"unit\": {},\n  \"installed\": true,\n  \"running\": {running},\n  \"state\": \"{state}\",\n{pid}{session}  \"notes\": [],\n  \"details\": []\n}}\n",
+        "{{\n  \"label\": \"com.acme.notes\",\n  \"unit\": {},\n  \"installed\": true,\n  \"running\": {running},\n  \"state\": \"{state}\",\n{pid}{session}  \"notes\": []\n}}\n",
         serde_json::to_string(&unit.to_string_lossy()).unwrap()
     )
 }
@@ -731,7 +731,6 @@ async fn a_unit_with_no_file_and_no_loaded_job_reads_not_installed_and_one_whose
     assert_eq!(
         document,
         serde_json::json!({
-            "details": [],
             "installed": false,
             "label": "com.acme.notes",
             "notes": [],
@@ -878,65 +877,130 @@ async fn linger_no_and_a_print_of_the_domain_that_exits_113_add_their_notes() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_probes_rows_print_under_unit_and_the_probe_receives_the_state_and_an_invoke_that_runs_the_applications_own_command()
+async fn the_authors_members_follow_looms_in_status_print_under_the_notes_and_the_callback_receives_looms_result()
  {
     let box_ = installed_linux().await;
     let answers = both(
         shown("active", 4120),
-        one(linger_read(), Answer::stdout("Linger=no\n")),
+        one(linger_read(), Answer::stdout("State=active\nLinger=no\n")),
     );
-    let scenario = Scenario::default().answers(answers).probe(Probe::Rows);
+    let scenario = Scenario::default()
+        .answers(answers)
+        .output("logs/notes.log")
+        .status(Callback::Extras);
     let result = run(&box_, &["service", "status"], &scenario).await;
     let note = "Lingering is off, so com.acme.notes stops when you log out. Run loginctl enable-linger to keep it running.";
+    let output = box_.home.join("logs/notes.log");
     assert_eq!(
         result,
         ran(
             0,
             &format!(
-                "com.acme.notes: running (pid 4120)\n  unit    {}\n  health  ok, v1.5.0\n  note    {note}\n",
-                box_.systemd_path("com.acme.notes").display()
+                "com.acme.notes: running (pid 4120)\n  unit    {}\n  output  {} (file missing)\n  note    {note}\n  health  ok, v1.5.0\n  listen  127.0.0.1:8080\n  port    8080\n  secure  false\n",
+                box_.systemd_path("com.acme.notes").display(),
+                output.display()
             ),
             ""
         )
     );
-    let log = box_.probe_log.lock().unwrap().clone().unwrap();
+    let log = box_.callback_log.lock().unwrap().clone().unwrap();
     assert!(!log.aborted);
     assert_eq!(log.platform, "linux");
     assert_eq!(
-        log.state,
-        serde_json::json!({
+        log.result,
+        json!({
             "label": "com.acme.notes",
             "unit": box_.systemd_path("com.acme.notes"),
             "installed": true,
             "running": true,
             "state": "active",
             "pid": 4120,
+            "session": { "loggedIn": true, "lingering": false },
             "notes": [note],
+            "output": { "path": output, "exists": false },
         })
     );
     let json = invoke_view(&box_, &["service", "status"], "json", &scenario)
         .await
         .unwrap();
     let document: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let keys: Vec<&str> = document
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
     assert_eq!(
-        document["details"],
-        serde_json::json!([{ "name": "health", "value": "ok, v1.5.0" }])
+        keys,
+        [
+            "label",
+            "unit",
+            "installed",
+            "running",
+            "state",
+            "pid",
+            "session",
+            "notes",
+            "output",
+            "health",
+            "listen",
+            "nothing",
+            "port",
+            "routes",
+            "secure",
+            "tls"
+        ]
     );
+    assert_eq!(document["routes"], json!(["/", "/notes"]));
+    assert_eq!(document["tls"], json!({ "enabled": false }));
+    assert_eq!(document["nothing"], serde_json::Value::Null);
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_probe_is_not_called_for_a_unit_that_is_not_installed_and_a_probe_that_fails_exits_1() {
+async fn a_reserved_name_the_status_callback_returns_is_dropped_and_looms_value_stands_even_where_loom_omits_it()
+ {
+    let box_ = installed_linux().await;
+    let scenario = Scenario::default()
+        .answers(shown("failed", 0))
+        .status(Callback::Reserved);
+    let document = read_status(&box_, &scenario).await;
+    assert_eq!(document["label"], "com.acme.notes");
+    assert!(document.get("pid").is_none());
+    assert_eq!(document["listen"], "127.0.0.1:8080");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_applications_override_of_the_status_view_receives_the_merged_result_and_leaves_the_json()
+ {
+    let box_ = installed_linux().await;
+    let scenario = Scenario::default()
+        .answers(shown("active", 4120))
+        .status(Callback::Extras)
+        .override_status();
+    let text = run(&box_, &["service", "status"], &scenario).await;
+    assert_eq!(
+        text,
+        ran(0, "com.acme.notes is active on 127.0.0.1:8080.\n", "")
+    );
+    let document = read_status(&box_, &scenario).await;
+    assert_eq!(document["state"], "active");
+    assert_eq!(document["listen"], "127.0.0.1:8080");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_status_callback_is_not_called_for_a_unit_that_is_not_installed_and_one_that_fails_exits_1_with_no_report()
+ {
     let box_ = sandbox();
     let missing = run(
         &box_,
         &["service", "status"],
         &Scenario::default()
             .answers(shown("inactive", 0))
-            .probe(Probe::Throw),
+            .status(Callback::Throw),
     )
     .await;
     assert_eq!(missing.status, 0);
-    assert!(box_.probe_log.lock().unwrap().is_none());
+    assert!(box_.callback_log.lock().unwrap().is_none());
     let installed = run(&box_, &["service", "install"], &Scenario::default()).await;
     assert_eq!(installed.status, 0);
     let thrown = run(
@@ -944,12 +1008,12 @@ async fn a_probe_is_not_called_for_a_unit_that_is_not_installed_and_a_probe_that
         &["service", "status"],
         &Scenario::default()
             .answers(shown("active", 1))
-            .probe(Probe::Throw),
+            .status(Callback::Throw),
     )
     .await;
     assert_eq!(thrown.status, 1);
     assert_eq!(thrown.stdout, "");
-    assert!(box_.probe_log.lock().unwrap().is_some());
+    assert!(box_.callback_log.lock().unwrap().is_some());
 }
 
 #[cfg(feature = "format")]
@@ -978,7 +1042,7 @@ async fn the_installed_formatter_selects_json_and_jsonl_for_status() {
     assert_eq!(
         jsonl.stdout,
         format!(
-            "{{\"label\":\"com.acme.notes\",\"unit\":{},\"installed\":true,\"running\":true,\"state\":\"active\",\"pid\":4120,\"notes\":[],\"details\":[]}}\n",
+            "{{\"label\":\"com.acme.notes\",\"unit\":{},\"installed\":true,\"running\":true,\"state\":\"active\",\"pid\":4120,\"notes\":[]}}\n",
             serde_json::to_string(&box_.systemd_path("com.acme.notes").to_string_lossy()).unwrap()
         )
     );

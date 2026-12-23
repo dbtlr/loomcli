@@ -7,11 +7,12 @@
 
 use loomcli_core::{MessageText, nowrap};
 use loomcli_testing::{ViewValues, view_context};
+use serde_json::{Map, Value};
 
 use super::backend::{Reading, SessionReading};
 use super::launchd::read_printed;
 use super::status::{
-    ServiceDetail, ServiceFile, ServiceLogs, ServiceState, ServiceStatus, Subject, status_text,
+    ServiceFile, ServiceLogs, ServiceStatus, ServiceStatusResult, Subject, status_text,
 };
 use super::systemd::read_shown;
 use super::unit::{UnitValues, launchd_plist, systemd_unit};
@@ -153,8 +154,13 @@ fn launchctl_print_reads_its_top_level_one_tab_in() {
     }
 }
 
-fn state_of(unit: &str, installed: bool, reading: Reading, notes: &[MessageText]) -> ServiceState {
-    ServiceState::of(
+fn status_of(
+    unit: &str,
+    installed: bool,
+    reading: Reading,
+    notes: &[MessageText],
+) -> ServiceStatus {
+    ServiceStatus::of(
         &Subject {
             label: "com.acme.notes",
             unit: std::path::Path::new(unit),
@@ -165,6 +171,16 @@ fn state_of(unit: &str, installed: bool, reading: Reading, notes: &[MessageText]
             session: None,
             notes: notes.to_vec(),
         },
+        None,
+        None,
+    )
+}
+
+/// The result of a status with one author member.
+fn with_member(status: ServiceStatus, name: &str, value: &str) -> ServiceStatusResult {
+    ServiceStatusResult::merged(
+        status,
+        Map::from_iter([(name.to_owned(), Value::from(value))]),
     )
 }
 
@@ -176,16 +192,21 @@ fn reading(state: &str, running: bool, pid: Option<u64>) -> Reading {
     }
 }
 
-fn text_of(status: &ServiceStatus) -> String {
-    status_text(status, &view_context(ViewValues::new()))
+/// The result of a status with no author members.
+fn alone(status: ServiceStatus) -> ServiceStatusResult {
+    ServiceStatusResult::merged(status, Map::new())
+}
+
+fn text_of(result: &ServiceStatusResult) -> String {
+    status_text(result, &view_context(ViewValues::new()))
 }
 
 #[test]
 fn the_text_view_keeps_the_unit_path_whole_for_line_breaking() {
     let unit = "/Users/me/Library/Application Support/com.acme.notes.plist";
-    let state = state_of(unit, true, reading("not running", false, None), &[]);
+    let state = status_of(unit, true, reading("not running", false, None), &[]);
     assert_eq!(
-        text_of(&ServiceStatus::of(&state, Vec::new())),
+        text_of(&alone(state)),
         format!("com.acme.notes: not running\n  unit  {}\n", nowrap(unit))
     );
 }
@@ -193,32 +214,31 @@ fn the_text_view_keeps_the_unit_path_whole_for_line_breaking() {
 #[test]
 fn the_text_view_pads_the_names_to_the_longest_plus_two_prints_author_rows_as_given_and_escapes_manager_words_and_paths()
  {
-    let state = state_of(
+    let state = status_of(
         "/units/a\nb.service",
         true,
         reading("active", true, Some(9)),
         &["A note.".into()],
     );
-    let status = ServiceStatus::of(&state, vec![ServiceDetail::new("connections", "3")]);
+    let status = with_member(state, "connections", "3");
     assert_eq!(
         text_of(&status),
         format!(
-            "com.acme.notes: running (pid 9)\n  unit         {}\n  connections  3\n  note         A note.\n",
+            "com.acme.notes: running (pid 9)\n  unit         {}\n  note         A note.\n  connections  3\n",
             nowrap("/units/a\\u000ab.service")
         )
     );
-    let unknown = ServiceStatus::of(
-        &state_of("/u", false, reading("odd\u{1b}word", false, None), &[]),
-        Vec::new(),
-    );
+    let unknown = alone(status_of(
+        "/u",
+        false,
+        reading("odd\u{1b}word", false, None),
+        &[],
+    ));
     assert_eq!(
         text_of(&unknown),
         format!("com.acme.notes: odd\\u001bword\n  unit  {}\n", nowrap("/u"))
     );
-    let running = ServiceStatus::of(
-        &state_of("/u", true, reading("running", true, None), &[]),
-        Vec::new(),
-    );
+    let running = alone(status_of("/u", true, reading("running", true, None), &[]));
     assert_eq!(
         text_of(&running),
         format!("com.acme.notes: running\n  unit  {}\n", nowrap("/u"))
@@ -233,10 +253,7 @@ fn the_status_members_keep_the_order_the_type_lists_them_with_no_pid_when_none_i
             exists: false,
         }),
         logs: Some(ServiceLogs::Files { files: Vec::new() }),
-        ..ServiceStatus::of(
-            &state_of("/u", true, reading("active", true, Some(1)), &[]),
-            Vec::new(),
-        )
+        ..status_of("/u", true, reading("active", true, Some(1)), &[])
     };
     let keys: Vec<String> = serde_json::to_value(&with_pid)
         .unwrap()
@@ -255,15 +272,11 @@ fn the_status_members_keep_the_order_the_type_lists_them_with_no_pid_when_none_i
             "state",
             "pid",
             "notes",
-            "details",
             "output",
             "logs",
         ]
     );
-    let without_pid = ServiceStatus::of(
-        &state_of("/u", true, reading("failed", false, None), &[]),
-        Vec::new(),
-    );
+    let without_pid = alone(status_of("/u", true, reading("failed", false, None), &[]));
     assert!(
         !serde_json::to_value(&without_pid)
             .unwrap()
@@ -275,16 +288,16 @@ fn the_status_members_keep_the_order_the_type_lists_them_with_no_pid_when_none_i
 
 #[test]
 fn the_output_row_keeps_the_path_and_absence_together() {
-    let state = state_of("/u", false, reading("not installed", false, None), &[]);
+    let state = status_of("/u", false, reading("not installed", false, None), &[]);
     let status = ServiceStatus {
         output: Some(ServiceFile {
             path: "/logs/notes.log".to_owned(),
             exists: false,
         }),
-        ..ServiceStatus::of(&state, Vec::new())
+        ..state
     };
     assert_eq!(
-        text_of(&status),
+        text_of(&alone(status)),
         format!(
             "com.acme.notes: not installed\n  unit    {}\n  output  {}\n",
             nowrap("/u"),
@@ -307,7 +320,6 @@ fn the_text_view_keeps_each_log_row_whole_for_line_breaking() {
         session: None,
         notes: Vec::new(),
         note_phrases: Default::default(),
-        details: Vec::new(),
         output: None,
         logs: Some(ServiceLogs::Files {
             files: vec![
@@ -323,7 +335,7 @@ fn the_text_view_keeps_each_log_row_whole_for_line_breaking() {
         }),
     };
     assert_eq!(
-        status_text(&status, &view_context(ViewValues::new())),
+        text_of(&alone(status)),
         format!(
             "l.m: inactive\n  unit  {}\n  log   {}\n  log   {}\n",
             nowrap("/u"),
@@ -336,13 +348,13 @@ fn the_text_view_keeps_each_log_row_whole_for_line_breaking() {
 #[test]
 fn status_aligns_translated_labels_and_renders_the_note_separately() {
     let notes = [super::messages::no_session("com.acme.notes").into()];
-    let state = state_of(
+    let state = status_of(
         "/units/a.service",
         true,
         reading("active", true, Some(9)),
         &notes,
     );
-    let status = ServiceStatus::of(&state, vec![ServiceDetail::new("connections", "3")]);
+    let status = with_member(state, "connections", "3");
     let context = view_context(ViewValues::new().localize(|phrase| match phrase.text() {
         "unit" => "Einheit".to_owned(),
         "note" => "Hinweis".to_owned(),
@@ -352,20 +364,21 @@ fn status_aligns_translated_labels_and_renders_the_note_separately() {
     assert_eq!(
         status_text(&status, &context),
         format!(
-            "com.acme.notes: running (pid 9)\n  Einheit      {}\n  connections  3\n  Hinweis      Keine Sitzung.\n",
+            "com.acme.notes: running (pid 9)\n  Einheit      {}\n  Hinweis      Keine Sitzung.\n  connections  3\n",
             nowrap("/units/a.service"),
         ),
     );
+    // The JSON keeps the English sentence the translated row came from.
     assert_eq!(
         serde_json::to_value(&status).unwrap()["notes"][0],
-        state.notes[0]
+        "There is no login session, so com.acme.notes starts when you log in."
     );
 }
 
 #[test]
 fn status_aligns_a_translated_label_by_display_width() {
-    let state = state_of("/u", true, reading("active", true, None), &[]);
-    let status = ServiceStatus::of(&state, vec![ServiceDetail::new("health", "ok")]);
+    let state = status_of("/u", true, reading("active", true, None), &[]);
+    let status = with_member(state, "health", "ok");
     let context = view_context(ViewValues::new().localize(|phrase| match phrase.text() {
         "unit" => "設備".to_owned(),
         text => text.to_owned(),
@@ -381,13 +394,13 @@ fn status_aligns_a_translated_label_by_display_width() {
 
 #[test]
 fn status_localizes_the_output_label_and_the_missing_file_text() {
-    let state = state_of("/u", false, reading("not installed", false, None), &[]);
+    let state = status_of("/u", false, reading("not installed", false, None), &[]);
     let status = ServiceStatus {
         output: Some(ServiceFile {
             path: "/logs/notes.log".to_owned(),
             exists: false,
         }),
-        ..ServiceStatus::of(&state, Vec::new())
+        ..state
     };
     let context = view_context(ViewValues::new().localize(|phrase| match phrase.text() {
         "output" => "Ausgabe".to_owned(),
@@ -395,7 +408,7 @@ fn status_localizes_the_output_label_and_the_missing_file_text() {
         text => text.to_owned(),
     }));
     assert_eq!(
-        status_text(&status, &context),
+        status_text(&alone(status), &context),
         format!(
             "com.acme.notes: not installed\n  unit     {}\n  Ausgabe  {}\n",
             nowrap("/u"),
@@ -427,6 +440,33 @@ fn the_reserved_member_names_are_every_member_of_the_install_result_in_its_order
         status_command: "notes service status".to_owned(),
     };
     let document = serde_json::to_value(&install).unwrap();
+    let keys: Vec<&str> = document
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(keys, RESERVED_MEMBERS);
+}
+
+#[test]
+fn the_reserved_member_names_are_every_member_of_the_status_result_in_its_order() {
+    use super::status::{RESERVED_MEMBERS, ServiceSession};
+    let reading = Reading {
+        restarts: Some(3),
+        last_exit_code: Some(78),
+        ..reading("active", true, Some(4120))
+    };
+    let status = ServiceStatus {
+        session: Some(ServiceSession::new(true, Some(false))),
+        output: Some(ServiceFile {
+            path: "/o".to_owned(),
+            exists: true,
+        }),
+        logs: Some(ServiceLogs::Files { files: Vec::new() }),
+        ..status_of("/u", true, reading, &[])
+    };
+    let document = serde_json::to_value(&status).unwrap();
     let keys: Vec<&str> = document
         .as_object()
         .unwrap()

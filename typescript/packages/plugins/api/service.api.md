@@ -18,23 +18,8 @@ export interface InstalledContext {
     readonly signal: AbortSignal;
 }
 
-// @public @sealed
-export interface ProbeContext {
-    readonly host: Host;
-    readonly invoke: ActionContext<unknown>['invoke'];
-    readonly log: Log;
-    readonly signal: AbortSignal;
-    readonly state: ServiceState;
-}
-
 // @public
 export function service(settings: ServiceSettings): Plugin_2;
-
-// @public
-export interface ServiceDetail {
-    readonly name: string;
-    readonly value: string;
-}
 
 // @public @sealed
 export interface ServiceInstall {
@@ -87,17 +72,22 @@ export interface ServiceSettings {
     readonly installed?: (context: InstalledContext) => Promise<ServiceInstallExtras> | ServiceInstallExtras;
     readonly label: string;
     readonly output?: string;
-    readonly probe?: (context: ProbeContext) => Promise<readonly ServiceDetail[]> | readonly ServiceDetail[];
     readonly run: readonly string[];
+    readonly status?: (context: StatusContext) => Promise<ServiceStatusExtras> | ServiceStatusExtras;
     readonly stopTimeout?: number;
 }
 
 // @public @sealed
-export interface ServiceState {
+export interface ServiceStatus {
     readonly installed: boolean;
     readonly label: string;
     readonly lastExitCode?: number;
+    readonly logs?: ServiceLogs;
     readonly notes: readonly string[];
+    readonly output?: {
+        readonly path: string;
+        readonly exists: boolean;
+    };
     readonly pid?: number;
     readonly restarts?: number;
     readonly running: boolean;
@@ -106,14 +96,21 @@ export interface ServiceState {
     readonly unit: string;
 }
 
+// @public
+export type ServiceStatusExtras = {
+    readonly [Key in keyof ServiceStatus]?: never;
+} & Readonly<Record<string, unknown>>;
+
+// @public
+export type ServiceStatusResult = ServiceStatus & Readonly<Record<string, unknown>>;
+
 // @public @sealed
-export interface ServiceStatus extends ServiceState {
-    readonly details: readonly ServiceDetail[];
-    readonly logs?: ServiceLogs;
-    readonly output?: {
-        readonly path: string;
-        readonly exists: boolean;
-    };
+export interface StatusContext {
+    readonly host: Host;
+    readonly invoke: ActionContext<unknown>['invoke'];
+    readonly log: Log;
+    readonly result: ServiceStatus;
+    readonly signal: AbortSignal;
 }
 
 // (No @packageDocumentation comment for this package)

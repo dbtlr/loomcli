@@ -49,6 +49,31 @@ export interface ServiceSession {
     readonly loggedIn: boolean;
 }
 
+// @public @sealed
+export interface ServiceStatus {
+    readonly installed: boolean;
+    readonly label: string;
+    readonly lastExitCode?: number;
+    readonly logs?: ServiceLogs;
+    readonly notes: readonly string[];
+    readonly output?: {
+        readonly path: string;
+        readonly exists: boolean;
+    };
+    readonly pid?: number;
+    readonly restarts?: number;
+    readonly running: boolean;
+    readonly session?: ServiceSession;
+    readonly state: string;
+    readonly unit: string;
+}
+
+// @public
+export const serviceStatus: DeclaredView<ServiceStatusResult>;
+
+// @public
+export type ServiceStatusResult = ServiceStatus & Readonly<Record<string, unknown>>;
+
 // (No @packageDocumentation comment for this package)
 
 ```

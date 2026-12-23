@@ -11,19 +11,20 @@ import {
   uninstallChild,
 } from './children.js';
 import type { ChildRun } from './children.js';
-import { installOf, mergeInstall } from './install.js';
+import { installMembers, installOf } from './install.js';
+import { mergeMembers } from './members.js';
 import { judgeRun } from './route.js';
 import { identity, judgeSettings } from './settings.js';
 import { checkFailure, readForStatus } from './stability.js';
-import { logsOf, outputOf, stateOf, statusOf, statusText } from './status.js';
+import { destinationsOf, statusMembers, statusOf } from './status.js';
 import type {
-  ServiceDetail,
   ServiceInstallResult,
   ServiceSettings,
-  ServiceState,
   ServiceStatus,
+  ServiceStatusExtras,
+  ServiceStatusResult,
 } from './types.js';
-import { serviceInstall } from './views.js';
+import { serviceInstall, serviceStatus } from './views.js';
 
 /** What every child reads from its action context. */
 type ChildContext = Pick<
@@ -55,19 +56,6 @@ function childrenOf(label: string) {
     });
 }
 
-/** The probe's rows for an installed unit, or none. */
-async function detailsOf(
-  settings: ServiceSettings,
-  state: ServiceState,
-  context: ChildContext,
-): Promise<readonly ServiceDetail[]> {
-  if (settings.probe === undefined || !state.installed) {
-    return [];
-  }
-  const { host, invoke, log, signal } = context;
-  return await settings.probe({ host, invoke, log, signal, state });
-}
-
 /**
  * `install`: the checks, the unit written, recorded, and started, then one result: Loom's members
  * read once the unit is in place, with the author's members merged after them.
@@ -82,18 +70,29 @@ function installCommand(settings: ServiceSettings) {
     .views({ json: json<ServiceInstallResult>() })
     .action(async (context) => {
       const installed = await installChild(childRun(settings.label, context), settings);
-      const output = outputOf(outputPath(installed.prepared.home, settings.output));
-      const logs = logsOf(context.graph, context.host, output !== undefined);
-      const result = installOf(installed, { logs, output }, `${context.graph.name} service status`);
+      const path = outputPath(installed.prepared.home, settings.output);
+      const destinations = destinationsOf(context, path);
+      const result = installOf(installed, destinations, `${context.graph.name} service status`);
       const { host, invoke, log, signal } = context;
       const extras = await settings.installed?.({ host, invoke, log, result, signal });
-      await context.out.results(mergeInstall(result, extras));
+      await context.out.results(mergeMembers(result, extras, installMembers));
     });
 }
 
+/** The author's members for the status of an installed unit; for any other, none. */
+async function statusExtras(
+  settings: ServiceSettings,
+  result: ServiceStatus,
+  { host, invoke, log, signal }: ChildContext,
+): Promise<ServiceStatusExtras | undefined> {
+  return result.installed
+    ? await settings.status?.({ host, invoke, log, result, signal })
+    : undefined;
+}
+
 /**
- * `status`: the checks, then the manager's state, the probe's rows for an installed unit, and one
- * result. With `--check`, the report precedes any failure of the stability check.
+ * `status`: the checks, then one result: what status read, with the author's members merged after it
+ * for an installed unit. With `--check`, the report precedes any failure of the stability check.
  */
 function statusCommand(settings: ServiceSettings) {
   return new Command('status', { description: 'Report whether the service is running.' })
@@ -101,24 +100,22 @@ function statusCommand(settings: ServiceSettings) {
       description: 'Exit with 1 unless the service stays running for three seconds.',
       type: 'boolean',
     })
-    .result<ServiceStatus>({
+    .result<ServiceStatusResult>({
       views: {
-        text: { render: statusText },
+        text: serviceStatus,
       },
     })
-    .views({ json: json<ServiceStatus>() })
+    .views({ json: json<ServiceStatusResult>() })
     .action(async (context) => {
       const prepared = prepare(childRun(settings.label, context));
       const { home, service: unit } = prepared;
       // Read the log files before any manager call, so status's own records never decide whether a file exists.
-      const output = outputOf(outputPath(home, settings.output));
-      const logs = logsOf(context.graph, context.host, output !== undefined);
+      const destinations = destinationsOf(context, outputPath(home, settings.output));
       const installed = isPresent(unit.unit);
       const read = await readForStatus(prepared, installed, context.options.check);
-      const state = stateOf({ installed, label: settings.label, unit: unit.unit }, read.last, read);
-      await context.out.results(
-        statusOf(state, await detailsOf(settings, state, context), { logs, output }),
-      );
+      const result = statusOf({ ...unit, installed }, read, destinations);
+      const extras = await statusExtras(settings, result, context);
+      await context.out.results(mergeMembers(result, extras, statusMembers));
       if (context.options.check && (!read.last.running || read.replaced)) {
         throw checkFailure(prepared, read);
       }
@@ -141,8 +138,9 @@ function serviceCommand(settings: ServiceSettings) {
 /**
  * A plugin that installs one of the application's own Commands as a per-user service the platform
  * supervises, a systemd user unit on Linux and a launchd user agent on macOS, and starts, stops,
- * restarts, reports, and removes it. Its whole contribution is the `service` group and the graph
- * check that the run words route to a Command with an action.
+ * restarts, reports, and removes it. Its whole contribution is the `service` group, the graph check
+ * that the run words route to a Command with an action, and the declared views of the `install` and
+ * `status` results.
  *
  * @example
  * ```ts
@@ -165,22 +163,22 @@ function service(settings: ServiceSettings): Plugin {
   return plugin(identity, {
     commands: [serviceCommand(judged)],
     onGraphBuilt: judgeRun(judged.run),
-    views: [serviceInstall],
+    views: [serviceInstall, serviceStatus],
   });
 }
 
 export type {
   InstalledContext,
-  ProbeContext,
-  ServiceDetail,
   ServiceInstall,
   ServiceInstallExtras,
   ServiceInstallResult,
   ServiceLogs,
   ServiceSession,
   ServiceSettings,
-  ServiceState,
   ServiceStatus,
+  ServiceStatusExtras,
+  ServiceStatusResult,
+  StatusContext,
 } from './types.js';
 export { service };
 

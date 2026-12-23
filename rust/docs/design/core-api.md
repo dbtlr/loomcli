@@ -2164,7 +2164,7 @@ Command with an action. The builder has three optional unit settings.
 
 | Setter | Contract |
 | --- | --- |
-| `.environment(callback)` | Install calls `Fn(&Host) -> Result<Env, Error>` with the install run's host. The unit stores the returned names and values in name order. Use values safe to include in a unit file that other local users can read. A callback error takes the ordinary failure path. |
+| `.environment(callback)` | Install calls `Fn(&Host) -> Result<Env, Error>` with the install run's host. The unit stores the returned names and values in name order. The unit file has mode `600`, so only the account that installs the service, and root, can read them. A callback error takes the ordinary failure path. |
 | `.output(path)` | The manager appends stdout and stderr to the same file. A relative path resolves against the host's home. Install creates the parent folder before calling the manager. Uninstall keeps the output file and folder. |
 | `.stop_timeout(milliseconds)` | A positive `u64` in milliseconds. Set it above the Application's shutdown timeout. Loom writes systemd's `TimeoutStopSec` in milliseconds and launchd's `ExitTimeOut` in whole seconds rounded up. On macOS 26.4 and later, launchd caps the effective timeout at 60 seconds. |
 
@@ -2182,7 +2182,7 @@ write. If the fact declares no files and `output` is unset, `status` reports `Se
 with `ServiceConsoleCapture::Journald` or `ServiceConsoleCapture::None`. The `service` feature can
 read the file fact with the logging writers disabled.
 
-`ServiceState` and `ServiceStatus` carry `session: Option<ServiceSession>` after
+`ServiceStatus` carries `session: Option<ServiceSession>` after
 `last_exit_code`; the JSON spells its members `loggedIn` and `lingering`. On launchd, `install`,
 `start`, and `restart` read `launchctl print gui/<uid>` before they activate the agent, under the
 five-second read limit, and with no login session `install` leaves the agent for the next login.
@@ -2197,10 +2197,13 @@ log, and `invoke` method, and returns `InstalledMembers`, a JSON map, from a box
 `ServiceInstall` member takes is dropped at run time; an `Err` takes the ordinary failure path with
 the unit left installed and no result sent.
 
-The `ServiceStatus` JSON adds `output` then `logs` after `details` when present. The text view
-shows `output` and `log` rows below the unit path and above the probe's rows. `.probe(callback)`
-is called once for an installed unit and returns `ProbeRows` from a boxed future. It receives
-the state the manager reported and the status run's host, signal, log, and `invoke` method.
+`status` sends a `ServiceStatusResult` built the same way: a flattened `status: ServiceStatus`, with
+`output` then `logs` after `notes` when present, then `extras`. Its `text` view is the declared view
+`views::service_status()`, identity `@loomcli/plugins/service/status`, and shows the `output`,
+`log`, and `note` rows below the unit path and the author's rows after them. `.status(callback)` is
+called once for an installed unit with a `StatusContext`, which holds the result and the status
+run's host, signal, log, and `invoke` method, and returns `StatusMembers`. A name a `ServiceStatus`
+member takes is dropped at run time, and an `Err` takes the ordinary failure path with no report.
 
 ### Skills
 
