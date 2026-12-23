@@ -56,7 +56,7 @@ gh release create v1.4.0 dist/notes-* dist/SHA256SUMS --notes "$(npx @loomcli/lo
 - **List every asset in `SHA256SUMS`.** A release without the file, or without a line for an asset, installs nothing.
 - **Mark what is not the latest stable.** Publish a prerelease version as a GitHub prerelease, and an older line's release with `--latest=false`, so `releases/latest` stays the highest stable version.
 - **Publish the platforms you support.** An operator on a platform the release lacks, such as a musl Linux without a `-musl` asset, cannot install.
-- **crates.io is another channel.** `cargo install` compiles from source with no release facts, so that copy gets no update notice, and self-update refuses it and names `cargo install <crate>`.
+- **crates.io is another channel.** `cargo install` compiles from source with no release facts, so self-update refuses that copy and names `cargo install <crate>`. Its update notice looks for a newer version on crates.io and needs nothing from you.
 
 ## Publish a Homebrew formula
 
@@ -86,7 +86,7 @@ gh release create v1.4.0 dist/notes-* dist/SHA256SUMS --notes "$(npx @loomcli/lo
 
 Feature `self-update`. `self_update()` adds the `self-update` Command and, unless `.notices(false)`, update notices, under [self-update](../../../docs/guide/shipping.md#self-update).
 
-- **It replaces only what `install.sh` placed.** The binary must be a release build, installed by the script, and unchanged since. For a Homebrew install or a Cargo install, which core finds from the binary's real path, the refusal names the upgrade command, such as `brew upgrade notes` or `cargo install notes`. The update notice names it too for a Homebrew install; a Cargo install gets no notice, as the last rule here says.
+- **It replaces only what `install.sh` placed.** The binary must be a release build, installed by the script, and unchanged since. For a Homebrew install or a Cargo install, which core finds from the binary's real path, the refusal names the upgrade command, such as `brew upgrade notes` or `cargo install notes`. The update notice names it too, with the exact version for a Cargo install from crates.io, such as `cargo install notes@1.5.1`.
 - **Verify where the asset was built.** `self_update().attestation(".github/workflows/release.yml")`, with the feature `self-update-attestation`, refuses an asset without a GitHub artifact attestation from that workflow at the release's tag. Your release workflow adds the attestation job, under [attestation](../../../docs/guide/shipping.md#attestation).
 - **A root that declares arguments can install it.** The `self-update` Command is a child like any other, so a word that names it routes there, and `--` passes that word as an argument.
 - **`after_replace` runs the old code.** The hook runs in the replaced process, so anything that needs the new version runs the binary at `context.path`. The completion, man page, and skills plugins each export a refresh that does this. Compose them in one hook:
