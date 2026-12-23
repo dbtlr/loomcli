@@ -311,17 +311,18 @@ fn property_default(property: &Property, word: &Schema) -> Published {
     let Some(declared) = declared else {
         return Published::Converter;
     };
-    let Some(kind @ ("integer" | "number")) = word.get("type").and_then(Value::as_str) else {
-        return Published::Declared(declared.value.clone());
+    let value = match word.get("type").and_then(Value::as_str) {
+        Some(kind @ ("integer" | "number")) => numeric_default(&declared.value, kind),
+        _ => Some(declared.value.clone()),
     };
-    let Some(value) = numeric_default(&declared.value, kind) else {
-        return Published::Unrepresentable;
-    };
-    // Rust also accepts a single word as the default of a multiple option or variadic argument.
-    if takes_several(property) && !value.is_array() {
-        return Published::Declared(Value::Array(vec![value]));
+    match value {
+        None => Published::Unrepresentable,
+        // Core reads a single word declared on an input that takes several as a list of one.
+        Some(value) if takes_several(property) && !value.is_array() => {
+            Published::Declared(Value::Array(vec![value]))
+        }
+        Some(value) => Published::Declared(value),
     }
-    Published::Declared(value)
 }
 
 /// The bounds of a content input: whether it is required, and its declared minimum and maximum.

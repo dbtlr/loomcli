@@ -386,6 +386,24 @@ async fn numeric_defaults_keep_their_shape_and_one_bad_word_omits_the_whole_defa
 }
 
 #[tokio::test]
+async fn a_single_default_on_an_input_that_takes_several_is_listed_as_one_item() {
+    let app = Application::new("export")
+        .plugins([mcp()])
+        .extend([opted()])
+        .argument("format", Arg::string().variadic().default("json"))
+        .option("tag", Opt::string().multiple().default("draft"))
+        .option("title", Opt::string().default("Notes"))
+        .action(dispatch);
+    let tools = tools_of(&app).await;
+    let properties = &tool_named(&tools, "export").unwrap()["inputSchema"]["properties"];
+    let words =
+        |default: &str| json!({"type": "array", "items": {"type": "string"}, "default": [default]});
+    assert_eq!(properties["format"], words("json"));
+    assert_eq!(properties["tag"], words("draft"));
+    assert_eq!(properties["title"]["default"], json!("Notes"));
+}
+
+#[tokio::test]
 async fn a_default_that_cannot_be_converted_leaves_the_validators_own_default_on_each_item() {
     let sized = || Shaped(json!({"type": "integer", "minimum": 0, "default": 1024}));
     let app = Application::new("store")
