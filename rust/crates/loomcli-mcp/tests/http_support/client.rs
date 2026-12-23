@@ -637,6 +637,13 @@ impl Raw {
         }
     }
 
+    /// Writes bytes without yielding to the runtime, so a server on the same thread cannot read
+    /// them before the caller looks.
+    pub fn write_now(&mut self, bytes: &[u8]) {
+        let writer = self.writer.as_ref().expect("the client ended its side");
+        assert_eq!(writer.try_write(bytes).unwrap(), bytes.len());
+    }
+
     /// Ends the client's side of the connection.
     pub async fn end(&mut self, bytes: &[u8]) {
         if let Some(mut writer) = self.writer.take() {

@@ -477,12 +477,15 @@ async fn closes_after_2_seconds_when_the_client_sends_nothing_more() {
 
 #[tokio::test]
 async fn answers_408_and_closes_when_the_headers_have_not_arrived_within_60_seconds() {
-    let served = serve(Settings::default()).await;
+    let served = serve(Settings {
+        tap: true,
+        ..Settings::default()
+    })
+    .await;
     let timers = fake_timers();
     let mut client = Raw::connect(served.port).await;
-    until("the server to accept", || served.accepted() > 0).await;
-    client
-        .write(b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n")
+    served
+        .write_and_await_read(&mut client, b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n")
         .await;
     timers.advance(Duration::from_millis(59_999)).await;
     assert_eq!(client.text(), "");
@@ -1529,14 +1532,20 @@ async fn every_early_answer_explicitly_closes_a_keep_alive_connection() {
 
 #[tokio::test]
 async fn re_arms_receipt_deadlines_after_a_keep_alive_response() {
-    let served = serve(Settings::default()).await;
+    let served = serve(Settings {
+        tap: true,
+        ..Settings::default()
+    })
+    .await;
     let timers = fake_timers();
     let mut client = Raw::connect(served.port).await;
     client
         .write(b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 45\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}     ")
         .await;
     client.holds("\"result\"").await;
-    client.write(b"POST /mcp HTTP/1.1\r\n").await;
+    served
+        .write_and_await_read(&mut client, b"POST /mcp HTTP/1.1\r\n")
+        .await;
     timers.advance(Duration::from_millis(60_000)).await;
     client.ended().await;
     assert!(client.text().contains("HTTP/1.1 408"), "{}", client.text());
@@ -1666,16 +1675,15 @@ fn post(body: &str) -> String {
 
 #[tokio::test]
 async fn shutdown_closes_a_socket_whose_headers_are_half_sent_with_no_answer() {
-    let served = serve(Settings::default()).await;
+    let served = serve(Settings {
+        tap: true,
+        ..Settings::default()
+    })
+    .await;
     let mut client = Raw::connect(served.port).await;
-    until("the server to accept", || served.accepted() == 1).await;
-    client
-        .write(b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n")
+    served
+        .write_and_await_read(&mut client, b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n")
         .await;
-    // Let the server read the bytes, so the socket has begun a request when shutdown arrives.
-    for _ in 0..64 {
-        tokio::task::yield_now().await;
-    }
     served.stop().await;
     client.ended().await;
     assert_eq!(client.text(), "");
@@ -1683,12 +1691,15 @@ async fn shutdown_closes_a_socket_whose_headers_are_half_sent_with_no_answer() {
 
 #[tokio::test]
 async fn shutdown_closes_a_socket_whose_headers_are_half_sent_before_any_deadline() {
-    let served = serve(Settings::default()).await;
+    let served = serve(Settings {
+        tap: true,
+        ..Settings::default()
+    })
+    .await;
     let timers = fake_timers();
     let mut client = Raw::connect(served.port).await;
-    until("the server to accept", || served.accepted() == 1).await;
-    client
-        .write(b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n")
+    served
+        .write_and_await_read(&mut client, b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n")
         .await;
     timers.advance(Duration::from_millis(10)).await;
     served.stop().await;
@@ -1863,6 +1874,7 @@ async fn a_request_after_a_long_stream_gets_its_own_deadline() {
     let ping = post(PING);
     let (head, body) = ping.split_at(ping.len() - PING.len());
     client.write(head.as_bytes()).await;
+    until("the second request's headers", || served.requests() == 2).await;
     timers.advance(Duration::from_millis(10)).await;
     client.write(body.as_bytes()).await;
     client.holds("\"id\":1,\"result\":{}").await;
