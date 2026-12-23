@@ -221,7 +221,7 @@ WantedBy=default.target
 - **`stop`.** systemd runs `stop <label>.service`. launchd unloads the agent as Stopping states and leaves the plist, because `KeepAlive` would relaunch a stopped process. It prints `Stopped <label>.`
 - **`restart`.** systemd runs `restart <label>.service`. launchd makes the session check, then runs `kickstart -k gui/<uid>/<label>` for a loaded agent and `bootstrap` for one that is not. With no login session, it fails as `start` does, with `cannot restart` in place of `cannot start`. It then confirms the start under [The start window](#the-start-window), with `Restarted` in place of `Started`.
 - **`uninstall`.** It reads the record first, under The record. With a file at the unit's path that the plugin's file does not record, it fails and runs nothing: `<path> was not written by notes service install, so uninstall leaves it alone. Remove it with whatever installed it.` With nothing recorded and no file at the path, it prints `com.acme.notes is not installed, so there is nothing to remove.` and exits 0. Otherwise it acts on every unit file the plugin's file records, the unit's path or an earlier one left by a changed label or `XDG_CONFIG_HOME`, each named by its file name, whether or not the file is still there, because a unit the manager loaded keeps running after its file is deleted. For each, systemd runs `stop <name>`, where exit 5 means not loaded and is no failure, then `disable <name>` when its file is present; launchd unloads the agent as Stopping states. The module then removes the recorded files, and systemd runs `daemon-reload`. It prints `Removed <path>.` for a removed file, `<path> was already gone.` for a recorded file that was not there, and for a file the module kept because it changed, `Kept <path> because it changed since notes service install wrote it. Remove it yourself when it is no longer needed.`, and exits 0.
-- **Output.** `Wrote`, `is unchanged`, `Removed`, `already gone`, and `Kept` lines go through `out.info`, and `Started`, `Stopped`, `Restarted`, and `nothing to remove` through `out.success`, so stdout stays empty for every child but `install` and `status`, which send their results there. `install` writes no `Started` line: [The install result](#the-install-result) reports the start. The examples above omit the glyph each lane view adds. Every path, label, and program name that a line sent to an `out` method or a `FatalError` repeats passes through [`escapeControlCharacters`](../core/styles.md#strings-and-composition) and then `style.escape`. The rows and notes of the `install` and `status` results pass the first alone, and the text view escapes each one whole. Every refusal and manager failure above is a `FatalError` that exits 1.
+- **Output.** `Wrote`, `is unchanged`, `Removed`, `already gone`, and `Kept` lines go through `out.info`, and `Started`, `Stopped`, `Restarted`, and `nothing to remove` through `out.success`, so stdout stays empty for every child but `install` and `status`, which send their results there. `install` writes no `Started` line: [The install result](#the-install-result) reports the start. The examples above omit the glyph each lane view adds. Every path, label, and program name that a line sent to an `out` method or a `FatalError` repeats passes through [`escapeControlCharacters`](../core/styles.md#strings-and-composition) and then `style.escape`. Loom's rows and notes in the `install` and `status` results pass the first alone, and the text view escapes each one whole. Every refusal and manager failure above is a `FatalError` that exits 1.
 
 ## The start window
 
@@ -292,7 +292,7 @@ An author adds members to the results of `install` and `status` through one call
 - **The callback.** It receives the result Loom built as `result`, with the action's host, `invoke`, signal, and log, and the action awaits it. It returns an object. Without a callback, the result is Loom's members alone.
 - **The merge.** The object merges into the result one level deep: Loom's members first in their own order, then each of the author's own enumerable keys in the order the object holds them. In TypeScript, a key that JavaScript reads as an array index, such as `'8080'`, comes before Loom's members instead, because a JavaScript object orders such keys first; Rust keeps it after them, under the language limit the Rust [deviations](../../rust/docs/deviations.md) name. A nested value is placed whole, never merged.
 - **Reserved names.** Every member name `ServiceInstall` declares is reserved in `installed`, and every one `ServiceStatus` declares in `status`, the optional members included when Loom omits them. In TypeScript, the callback's type makes a reserved key a compile error. In Rust, the callback is a closure that returns a JSON map, so a reserved key is not a compile error there. In both, at run time Loom's value stands and a reserved key the author returns is dropped.
-- **The rows.** Loom's text view prints one row for each author member whose value is a string, a number, or a boolean, its key as the name and its value as text, both as the author gives them. A member of any other type, an object, an array, or `null`, appears in JSON alone.
+- **The rows.** Loom's text view prints one row for each author member whose value is a string, a number, or a boolean, its key as the name and its value as text, both as the author gives them. An object, an array, or `null` appears in JSON alone.
 - **JSON.** `json` is `json()` from the formatter, so `--format json` prints the merged result, the author's members included.
 
 ### Replacing a text view
@@ -321,10 +321,15 @@ export const notes = new Application('notes', {
           : `notes starts listening on ${style.escape(String(result.listen))} when you log in.\n`,
     }),
     override(serviceStatus, {
-      render: (result, { style }) =>
-        result.running
-          ? `notes is listening on ${style.escape(String(result.listen))}.\n`
-          : `notes is not running (${style.escape(result.state)}).\n`,
+      render: ({ listen, running, state }, { style }) => {
+        if (!running) {
+          return `notes is not running (${style.escape(state)}).\n`;
+        }
+        // A unit whose file was deleted can still run, and then no author member is present.
+        return typeof listen === 'string'
+          ? `notes is listening on ${style.escape(listen)}.\n`
+          : 'notes is running.\n';
+      },
     }),
   ],
 });
