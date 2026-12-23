@@ -12,16 +12,17 @@
 pub mod client;
 
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use loomcli_mcp::{
     Authorization, HttpOptions, McpServer, ProgressUpdate, ProtocolError, RequestHeaders,
     ServerInfo, Tool, ToolCall, ToolResult, ToolSource, error_codes,
 };
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
@@ -140,7 +141,12 @@ pub struct Settings {
     pub session_idle: Option<Duration>,
     /// An authorize hook whose answer the test gives later, through the receiver it returns.
     pub held_authorize: Option<Arc<dyn Fn() -> oneshot::Receiver<Authorization> + Send + Sync>>,
+    /// Keeps a second handle on the accepted socket for [`Served::write_and_await_read`].
+    pub tap: bool,
 }
+
+/// A second handle on the server's side of a socket, which sees what the server has yet to read.
+type Tap = Arc<Mutex<Option<std::net::TcpStream>>>;
 
 /// One fixture server's address, what its tools saw, and how to stop it.
 pub struct Served {
@@ -153,9 +159,45 @@ pub struct Served {
     accepted: Arc<AtomicUsize>,
     shutdown: CancellationToken,
     closed: tokio::task::JoinHandle<()>,
+    tap: Tap,
 }
 
 impl Served {
+    /// Writes to the one connection of a server started with [`Settings::tap`] and resolves once
+    /// the server has read the bytes. A test that advances a paused clock needs this: until the
+    /// server reads the start of a request, the socket still counts as idle. Loopback may deliver
+    /// after the write returns, so arrival and reading are two separate waits.
+    ///
+    /// Drops the second handle, which would otherwise keep the server's close from reaching the
+    /// client, so a test calls this once.
+    pub async fn write_and_await_read(&self, client: &mut client::Raw, bytes: &[u8]) {
+        // An empty receive queue means "read" only after the bytes were seen in it, and they stay
+        // in it until this task yields only when the server shares its thread.
+        assert_eq!(
+            tokio::runtime::Handle::current().runtime_flavor(),
+            tokio::runtime::RuntimeFlavor::CurrentThread
+        );
+        client::until("the server to accept", || {
+            self.tap.lock().unwrap().is_some()
+        })
+        .await;
+        let tap = self.tap.lock().unwrap().take().unwrap();
+        let drained =
+            || matches!(tap.peek(&mut [0]), Err(error) if error.kind() == ErrorKind::WouldBlock);
+        assert!(drained(), "the server has earlier bytes to read");
+        client.write_now(bytes);
+        let mut queued = vec![0; bytes.len()];
+        let started = Instant::now();
+        while !matches!(tap.peek(&mut queued), Ok(seen) if seen == bytes.len()) {
+            assert!(
+                started.elapsed() < client::PATIENCE,
+                "the bytes did not arrive"
+            );
+            std::thread::yield_now();
+        }
+        client::until("the server to read the bytes", drained).await;
+    }
+
     pub fn release(&self, label: &str) {
         if let Some(release) = self.releases.lock().unwrap().remove(label) {
             let _ = release.send(());
@@ -239,12 +281,19 @@ pub async fn serve(settings: Settings) -> Served {
     let accepted = Arc::new(AtomicUsize::new(0));
     let counting = Arc::clone(&accepted);
     let listening = shutdown.clone();
+    let tap = Tap::default();
+    let tapping = settings.tap.then(|| Arc::clone(&tap));
     let closed = tokio::spawn(async move {
         loop {
             tokio::select! {
                 () = listening.cancelled() => break,
                 accepted = listener.accept() => {
-                    if let Ok((socket, _)) = accepted {
+                    if let Ok((mut socket, _)) = accepted {
+                        if let Some(tap) = &tapping {
+                            let std = socket.into_std().unwrap();
+                            *tap.lock().unwrap() = Some(std.try_clone().unwrap());
+                            socket = TcpStream::from_std(std).unwrap();
+                        }
                         counting.fetch_add(1, Ordering::SeqCst);
                         transport.watch(socket);
                     }
@@ -262,6 +311,7 @@ pub async fn serve(settings: Settings) -> Served {
         accepted,
         shutdown,
         closed,
+        tap,
     }
 }
 
