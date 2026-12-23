@@ -23,7 +23,7 @@ const REDIRECT_STATUSES: [u16; 5] = [301, 302, 303, 307, 308];
 /// The status of a response that has what was asked for.
 pub(crate) const OK: u16 = 200;
 
-/// The status of a release or tag that does not exist.
+/// The status of a release, a tag, or a crate that does not exist.
 pub(crate) const NOT_FOUND: u16 = 404;
 
 /// The origin every request for a GitHub release starts on, and the one a renamed repository's
