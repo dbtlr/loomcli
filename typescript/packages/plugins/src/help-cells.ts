@@ -503,12 +503,6 @@ function stringFacts(option: StringOption): Fact[] {
   ];
 }
 
-/** The facts one Boolean option row carries. Its absent value is its only possible one. */
-function booleanFacts(option: Extract<OptionNode, { type: 'boolean' }>): Fact[] {
-  // A negative polarity means the absent value is `true` and both spellings set it to `false`.
-  return option.polarity === 'negative' ? [dimFact(helpPhrase('defaultFact', 'true'))] : [];
-}
-
 /**
  * The fact a deprecated member contributes: its migration message, on one line. The right-cell rule
  * prints it last, so a reader takes everything after `deprecated: ` as the message.
@@ -623,9 +617,7 @@ function kindFacts(option: OptionNode): Fact[] {
     case 'string': {
       return stringFacts(option);
     }
-    case 'boolean': {
-      return booleanFacts(option);
-    }
+    case 'boolean':
     case 'count': {
       return [];
     }

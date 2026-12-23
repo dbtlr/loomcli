@@ -593,7 +593,7 @@ async fn an_option_row_spells_each_polarity_and_placeholder_and_folds_in_the_glo
             "      --explain      Explain the selected command and exit.",
             "  -m <metric>        What each row counts.  (default: bytes)",
             "  -t, --total        Add a total row.",
-            "      --no-quiet     Print nothing.  (default: true)",
+            "      --no-quiet     Print nothing.",
             "      --[no-]cache   Use the cache.",
             "      --verbose      Say more.",
             "  -h, --help         Show this help.",
@@ -629,7 +629,7 @@ async fn a_right_cell_carries_the_description_then_the_facts_in_one_parenthesis(
             "      --note <note>                  A note.",
             "      --source <source>              (required)",
             "      --plain",
-            "      --no-legacy-quiet              Print nothing, the old way.  (default: true; deprecated: Use --quiet instead.)",
+            "      --no-legacy-quiet              Print nothing, the old way.  (deprecated: Use --quiet instead.)",
             "  -h, --help                         Show this help.",
             "  -V, --version                      Print the version.",
         ])
@@ -1008,6 +1008,39 @@ async fn an_option_row_lists_its_variables_and_its_configuration_key_never_a_val
     assert!(compact.stdout.contains("(env: APP_CACHE)"));
     assert!(compact.stdout.contains("config: cloud.region)"));
     assert!(!compact.stdout.contains("APP_TOKEN"));
+}
+
+#[tokio::test]
+async fn a_negative_only_option_prints_no_default_fact_on_either_page_and_keeps_its_bindings() {
+    let application = installed("app")
+        .option(
+            "input",
+            Opt::boolean()
+                .description("Ask no questions.")
+                .env(["APP_INPUT"])
+                .polarity(Polarity::Negative),
+        )
+        .option(
+            "cache",
+            Opt::boolean()
+                .description("Skip the cache.")
+                .polarity(Polarity::Negative),
+        )
+        .action(dispatch);
+    let expected = page(&[
+        "app",
+        "",
+        "USAGE",
+        "  app [options]",
+        "",
+        "OPTIONS",
+        "      --no-input  Ask no questions.  (env: APP_INPUT)",
+        "      --no-cache  Skip the cache.",
+        "  -h, --help      Show this help.",
+        "  -V, --version   Print the version.",
+    ]);
+    assert_eq!(run(&application, &["--help"]).await, expected);
+    assert_eq!(run(&application, &["-h"]).await, expected);
 }
 
 #[tokio::test]

@@ -221,7 +221,7 @@ function facts() {
       .option('source', { required: true, type: 'string' })
       .option('plain', { type: 'boolean' })
       // A deprecated Boolean with negative polarity.
-      // Its absent value is `true`, so its right cell carries `default: true` ahead of `deprecated`.
+      // Its absent value is `true`, and its right cell carries `deprecated` alone.
       .option('legacy-quiet', {
         deprecated: 'Use --quiet instead.',
         description: 'Print nothing, the old way.',
