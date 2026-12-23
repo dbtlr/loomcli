@@ -230,8 +230,6 @@ interface InstallRequest extends UninstallRequest {
   readonly update?: boolean;
   readonly directoryMode?: number;
   readonly entries?: readonly InstalledEntry[];
-  /** The recorded JSON entries that stay recorded as they are, whose files are not read. */
-  readonly holdEntries?: readonly JsonEntry[];
 }
 
 /**
@@ -687,7 +685,6 @@ function listedOf(request: Omit<InstallRequest, 'log' | 'signal'>): Listed {
     directoryMode: request.directoryMode,
     entries: {
       entries: request.entries ?? [],
-      hold: request.holdEntries ?? [],
       release: request.releaseEntries ?? [],
     },
     files: request.files,

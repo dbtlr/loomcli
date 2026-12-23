@@ -5,6 +5,7 @@
  * a phrasebook's type. Every subpath entry re-exports nothing from this module, so its declarations
  * load the member for an author who writes `phrasebook('@loomcli/plugins', …)`.
  */
+import type * as agentHooks from './agent-hooks/messages.js';
 import type * as background from './background/messages.js';
 import type * as completion from './completion/messages.js';
 import type * as config from './config/messages.js';
@@ -31,6 +32,8 @@ import type * as version from './version/messages.js';
  * @sealed
  */
 interface PluginMessageModules {
+  /** The sentences of the agent hooks plugin's Commands. */
+  readonly 'agent-hooks': typeof agentHooks;
   /** The issue of a background job's setting. */
   readonly background: typeof background;
   /** The sentences of the completion plugin's scripts, installs, and refreshes. */

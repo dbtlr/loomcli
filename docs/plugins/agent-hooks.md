@@ -63,13 +63,24 @@ export interface AgentHookChange {
 }
 ```
 
-```ts sketch
-import { Application } from '@loomcli/core';
+```ts
+import { Application, Command } from '@loomcli/core';
 import { agentHooks } from '@loomcli/plugins/agent-hooks';
 
+// What guide prints at the start of a session, the agent adds to the session's context.
+const guide = new Command('guide', { description: 'Print how to use notes.' })
+  .option('hook', { description: 'Print the short form a session starts with.', type: 'boolean' })
+  .action(({ options, out }) =>
+    out.print(options.hook ? 'Run notes list first.' : 'Run notes list, then notes show <id>.'),
+  );
+
 export const notes = new Application('notes', {
-  plugins: [agentHooks({ hooks: [{ event: 'SessionStart', matcher: 'startup', run: ['guide', '--hook'] }] })],
-});
+  plugins: [
+    agentHooks({
+      hooks: [{ event: 'SessionStart', matcher: 'startup', run: ['guide', '--hook'] }],
+    }),
+  ],
+}).command(guide);
 ```
 
 ```text
@@ -134,7 +145,7 @@ The twelve events are the ones both agents name. What a matcher filters is each 
 
 ## The Commands
 
-`hooks` is a group with three children, each visible with no arguments:
+`hooks`, `Manage this application's hooks in your coding agents.`, is a group with three children, each visible with no arguments:
 
 - `install`, `Add this application's hooks to your coding agents.`, with the string option `--agent`, `The agent to add them to: claude or codex. Every agent found when left out.`, validated to `claude` or `codex`.
 - `status`, `Report whether this application's hooks are in your coding agents' settings.`, with `--agent`, `The agent to report on: claude or codex. Every agent found when left out.`, validated the same way.
@@ -163,7 +174,7 @@ An `--agent` value outside the set is core's usage error for that input, with ex
 - **The record's directory.** `applicationDirectory('installation', name, host)`, which answering `{ variable }` fails: `notes cannot find its installation record because XDG_STATE_HOME is not an absolute path. Set XDG_STATE_HOME to an absolute path, then run the command again.`, naming the variable the lookup answers.
 - **The record.** The plugin's file of every agent the child may act on, the one `--agent` names or both. One that is damaged or holds an unknown `format` fails with `<record> cannot be read, so notes will not change the entries it lists. Remove it, then run notes hooks install again.`, with `uninstall` in place of `install` for that child, and for `status` with `<record> cannot be read, so notes cannot tell which entries it added. Remove it, then run notes hooks install again.`
 - **The agents.** For `install`, under [Install](#install).
-- **Each agent's file.** The file of every agent the child acts on, and each other file that agent's plugin's file records an entry in, under [The states](#the-states), each before any is written, so a refusal changes no agent's file. The module's own failures apply to a path that cannot be reached, read, or written. Beyond them, a file the plugin cannot use fails with one of these, where `<purpose>` is `change its agent hooks` for `install` and `uninstall` and `report on its agent hooks` for `status`:
+- **Each agent's file.** For `install` and `status`, the file of every agent the child acts on, and each other file that agent's plugin's file records an entry in, under [The states](#the-states); for `uninstall`, each file an agent's plugin's file records an entry in, and no other. Each is checked before any is written, so a refusal changes no agent's file. The module's own failures apply to a path that cannot be reached, read, or written. Beyond them, a file the plugin cannot use fails with one of these, where `<purpose>` is `change its agent hooks` for `install` and `uninstall` and `report on its agent hooks` for `status`:
 
   | The file | The failure |
   | --- | --- |
@@ -235,7 +246,7 @@ So an operator who edits the entry, by changing its time limit or the words of i
   - `modified` has `It changed since notes hooks install added it, so notes hooks install will leave it as it is. Remove it from the file, then run notes hooks install --agent codex to add this version's.`
   - `current` with no entry recorded has `notes hooks install did not add it, so notes hooks uninstall will leave it in place.`
   - Every `codex` row that is not `missing` then has `Codex runs a new or changed hook only after you review it. If this one has not run, start codex and open /hooks to review it.`
-- **An entry this version does not write.** After the rows, `status` prints one line through `out.info` for each recorded entry this version does not write that the file the record names still holds, in table order and then the record's order. One the file holds an equal item for prints `notes hooks install added a SessionEnd hook to /home/me/.claude/settings.json that this version does not write. Run notes hooks install --agent claude to remove it.`, and one the file holds a changed copy of prints `notes hooks install added a SessionEnd hook to /home/me/.claude/settings.json that this version does not write, and it changed since, so notes hooks install will leave it in place. Remove it from the file yourself.` One the file no longer holds prints nothing.
+- **An entry this version does not write.** After the rows, `status` prints one line through `out.info` for each recorded entry this version does not write that the file the record names still holds, in table order and then the record's order. The line writes `an` before `Interrupt` and `a` before every other event. One the file holds an equal item for prints `notes hooks install added a SessionEnd hook to /home/me/.claude/settings.json that this version does not write. Run notes hooks install --agent claude to remove it.`, and one the file holds a changed copy of prints `notes hooks install added a SessionEnd hook to /home/me/.claude/settings.json that this version does not write, and it changed since, so notes hooks install will leave it in place. Remove it from the file yourself.` One the file no longer holds prints nothing.
 - **What it does not report.** `status` reports what is in the file. It does not report whether the agent will run the hook: an agent can hold a hook back, for a folder it does not trust, a setting or a policy that turns hooks off, or, in Codex, a review the operator has not made.
 - **Exit code.** `status` exits 0 whenever it produced a report, whatever the states.
 

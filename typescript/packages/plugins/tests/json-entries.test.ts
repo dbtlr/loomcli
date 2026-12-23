@@ -155,7 +155,9 @@ test('a pending entry with equal values stays recorded without its file being re
     state: 'pending',
   });
   expect(recorded(box)).toEqual({ entries: [entry(box, 2)], files: [], status: 'read' });
-  expect(installing(box, { holdEntries: [entry(box, 2)] })).toMatchObject({
+  expect(
+    installing(box, { entries: [{ ...entry(box, 3), hold: true, recorded: entry(box, 2) }] }),
+  ).toMatchObject({
     entries: [{ change: 'held', entry: entry(box, 2) }],
   });
   expect(owner(box)).toMatchObject({ entries: [entry(box, 2)], state: 'committed' });

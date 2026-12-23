@@ -25,15 +25,18 @@ import type { JsonEntry, PendingEntry } from './record.js';
 import { encode, readStartup, realPathOf } from './startup.js';
 import type { StartupText } from './startup.js';
 
-/** One entry an install lists, with the recorded entry it stands for, when there is one. */
+/**
+ * One entry an install lists, with the recorded entry it stands for, when there is one. A held one
+ * leaves that recorded entry as it is, and its file is not read for it.
+ */
 interface InstalledEntry extends JsonEntry {
   readonly recorded?: JsonEntry | undefined;
+  readonly hold?: boolean;
 }
 
-/** The entries a run lists, and the recorded ones it holds as they are or drops unread. */
+/** The entries a run lists, and the recorded ones it drops unread. */
 interface EntryListing {
   readonly entries: readonly InstalledEntry[];
-  readonly hold: readonly JsonEntry[];
   readonly release: readonly JsonEntry[];
 }
 
@@ -157,9 +160,20 @@ function onceReader(): (path: string) => JsonFileRead {
  * the listed one differs, leaves a value the file holds, recording it when it is paired, and adds
  * any other.
  */
-function listedAction(listed: InstalledEntry, found: JsonFileRead): EntryAction {
+function listedAction(listed: InstalledEntry, read: (path: string) => JsonFileRead): EntryAction {
   const { recorded } = listed;
-  const entry = plain(listed);
+  if (listed.hold === true && recorded !== undefined) {
+    return { change: 'held', entry: recorded, prior: recorded.value };
+  }
+  return changeOf(plain(listed), recorded, read(listed.path));
+}
+
+/** What an install does to an entry it changes, by what its file holds. */
+function changeOf(
+  entry: JsonEntry,
+  recorded: JsonEntry | undefined,
+  found: JsonFileRead,
+): EntryAction {
   const prior = recorded?.value ?? null;
   if (
     recorded !== undefined &&
@@ -174,10 +188,10 @@ function listedAction(listed: InstalledEntry, found: JsonFileRead): EntryAction 
   return { change: 'added', entry, found, prior };
 }
 
-/** What a run does to a recorded entry it does not list: hold, release, or remove it, or report it gone. */
+/** What a run does to a recorded entry it does not list: release or remove it, or report it gone. */
 function unlistedAction(
   recorded: JsonEntry,
-  { hold, release }: Pick<EntryListing, 'hold' | 'release'>,
+  release: readonly JsonEntry[],
   read: (path: string) => JsonFileRead,
 ): EntryAction {
   const act = (change: EntryChange): EntryAction => ({
@@ -185,9 +199,6 @@ function unlistedAction(
     entry: recorded,
     prior: recorded.value,
   });
-  if (includesEntry(hold, recorded)) {
-    return act('held');
-  }
   if (includesEntry(release, recorded)) {
     return act('released');
   }
@@ -202,7 +213,8 @@ function unlistedAction(
  */
 function planEntries(listing: EntryListing, recorded: readonly JsonEntry[]): EntryPlan {
   const read = onceReader();
-  const refused = [...new Set(listing.entries.map(({ path }) => path))].flatMap((path) => {
+  const changing = listing.entries.filter(({ hold }) => hold !== true);
+  const refused = [...new Set(changing.map(({ path }) => path))].flatMap((path) => {
     const found = read(path);
     return found.kind === 'not-file' ? [{ path, reason: found.reason }] : [];
   });
@@ -213,8 +225,8 @@ function planEntries(listing: EntryListing, recorded: readonly JsonEntry[]): Ent
   const unlisted = recorded.filter((entry) => !includesEntry(paired, entry));
   return {
     actions: [
-      ...listing.entries.map((entry) => listedAction(entry, read(entry.path))),
-      ...unlisted.map((entry) => unlistedAction(entry, listing, read)),
+      ...listing.entries.map((entry) => listedAction(entry, read)),
+      ...unlisted.map((entry) => unlistedAction(entry, listing.release, read)),
     ],
     refused,
   };
@@ -225,7 +237,7 @@ function unlistedEntryActions(
   recorded: readonly JsonEntry[],
   release: readonly JsonEntry[],
 ): readonly EntryAction[] {
-  return planEntries({ entries: [], hold: [], release }, recorded).actions;
+  return planEntries({ entries: [], release }, recorded).actions;
 }
 
 /** The changes that write an entry's file. */
