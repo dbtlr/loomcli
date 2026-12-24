@@ -1,10 +1,10 @@
 name: CI (Hugi)
 
-# Hugi runs these TypeScript macOS jobs in virtual machines on its own host and posts a commit status
-# for each, `hugi / node_macos` and `hugi / bun_macos`, which branch protection requires. GitHub runs
-# only the files directly in .github/workflows/, so it never runs this one. The jobs declare no needs,
-# because Hugi runs a job only when it has none, so they run for every change, a documentation-only
-# one and one that changes only rust/ included. See dbtlr/hugi.
+# Hugi runs these macOS jobs in virtual machines on its own host and posts a commit status for each,
+# `hugi / node_macos`, `hugi / bun_macos` and `hugi / rust_macos`, which branch protection requires.
+# GitHub runs only the files directly in .github/workflows/, so it never runs this one. The jobs
+# declare no needs, because Hugi runs a job only when it has none, so all three run for every change,
+# a documentation-only one and one that touches only the other language included. See dbtlr/hugi.
 on:
   push:
     branches: [main]
@@ -101,3 +101,30 @@ jobs:
 
       - name: Run the packed consumer
         run: pnpm check:packed
+
+  rust_macos:
+    name: rust / macos-latest
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: rust
+    env:
+      # Hugi reads a Rust pin only from the repository root, so it gives each step its image's default
+      # Rust in this variable, which rustup puts before rust/rust-toolchain.toml. rustup ignores an
+      # empty value, so the file's pin applies.
+      RUSTUP_TOOLCHAIN: ""
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # rustup reads rust/rust-toolchain.toml from the working directory and installs the toolchain
+      # and the components it pins.
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      # Hugi keeps no build cache between runs and refuses rust-cache's inputs, so this compiles the
+      # workspace from nothing.
+      - name: Run the tests
+        run: cargo test --workspace --all-features
