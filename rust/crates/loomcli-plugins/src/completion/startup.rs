@@ -12,7 +12,7 @@ use rustix::fs::{Access, access};
 use rustix::io::Errno;
 
 use super::messages;
-use super::paths::dirname;
+use super::paths::dirname_path;
 use super::run::{ChildRun, Notice, remove_notice};
 use crate::installation::{
     InstallationError, InstalledLine, StartupFileState, exists, inspect_startup_file,
@@ -69,15 +69,15 @@ pub(super) fn may_execute(path: &Path) -> bool {
 }
 
 /// The nearest folder at or above `path` that exists.
-fn nearest_existing(path: &str) -> io::Result<PathBuf> {
-    let mut current = path.to_owned();
+fn nearest_existing(path: &Path) -> io::Result<PathBuf> {
+    let mut current = path.to_path_buf();
     loop {
-        if exists(Path::new(&current))? {
-            return Ok(PathBuf::from(current));
+        if exists(&current)? {
+            return Ok(current);
         }
-        let parent = dirname(&current);
-        if parent == current {
-            return Ok(PathBuf::from(current));
+        let parent = dirname_path(&current);
+        if parent.as_os_str() == current.as_os_str() {
+            return Ok(current);
         }
         current = parent;
     }
@@ -121,13 +121,10 @@ fn judge_startup_io(path: &Path, line: &str, user: Option<u32>) -> io::Result<St
                 holds: None,
             }
         }
-        StartupFileState::Absent => {
-            let folder = dirname(&path.to_string_lossy());
-            StartupJudgement::File {
-                changeable: may_write(&nearest_existing(&folder)?)?,
-                holds: Some(false),
-            }
-        }
+        StartupFileState::Absent => StartupJudgement::File {
+            changeable: may_write(&nearest_existing(&dirname_path(path))?)?,
+            holds: Some(false),
+        },
         StartupFileState::Text { holds, .. } => StartupJudgement::File {
             changeable: may_change_file(path, user)?,
             holds: Some(holds),

@@ -1542,3 +1542,19 @@ async fn a_message_shows_each_byte_outside_utf8_of_a_native_path() {
         skipped(r"<b>\xE9.json", &invalid_json("line 1, column 2"))
     );
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_user_file_is_read_from_the_folder_xdg_config_home_names_by_its_bytes() {
+    use crate::native_pair::pair;
+
+    let space = Workspace::new();
+    let (selected, spelled) = pair(&space.root, "config");
+    for (folder, title) in [(&selected, "selected"), (&spelled, "spelled")] {
+        write_json(&space, folder, "app/config.json", json!({ "title": title }));
+    }
+    let run = space
+        .run()
+        .native_env("XDG_CONFIG_HOME", selected.as_os_str());
+    assert_eq!(run.received().await["title"], json!("selected"));
+}

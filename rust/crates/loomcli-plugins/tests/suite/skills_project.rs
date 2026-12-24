@@ -634,3 +634,42 @@ async fn directory_and_short_c_select_the_native_repository_for_install_and_stat
         assert!(!sibling.join(".claude").exists());
     }
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn claude_config_dir_names_the_global_skills_folder_by_its_bytes() {
+    use loomcli_core::RunOptions;
+    use loomcli_testing::{MockFields, mock_process};
+
+    use crate::native_pair::{PATH_NOT_UTF8, pair};
+
+    let box_ = sandbox();
+    let (selected, spelled) = pair(&box_.root, "claude");
+    let app = crate::skills_support::application(&box_, &Scenario::default());
+    let ran = async |verb: &str, config: &std::path::Path| {
+        let process = mock_process(
+            MockFields::new()
+                .home(&box_.home)
+                .cwd(&box_.repo)
+                .env("XDG_STATE_HOME", box_.state.to_str().unwrap())
+                .env_os("CLAUDE_CONFIG_DIR", config)
+                .argv(["skills", verb, "--agent", CLAUDE]),
+        );
+        let code = app.run(RunOptions::new().process(process.clone())).await;
+        (code.get(), process.stdout_text(), process.stderr_text())
+    };
+    let installed = ran("install", &spelled).await;
+    assert_eq!(installed.0, 0, "{}", installed.2);
+    let kept = tree(&spelled);
+
+    let status = ran("status", &selected).await;
+    assert!(
+        status.1.contains("notes for claude: missing"),
+        "{}",
+        status.1
+    );
+    let refused = ran("install", &selected).await;
+    assert_eq!((refused.0, refused.2.as_str()), (1, PATH_NOT_UTF8));
+    assert_eq!(fs::read_dir(&selected).unwrap().count(), 0);
+    assert_eq!(tree(&spelled), kept);
+}

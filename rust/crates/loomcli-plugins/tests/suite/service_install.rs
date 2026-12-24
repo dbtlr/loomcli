@@ -816,3 +816,31 @@ async fn a_launchd_unload_poll_records_one_wait_per_poll_and_spends_no_real_time
         "the polls advanced Tokio's clock"
     );
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_unit_is_under_the_folder_xdg_config_home_names_by_its_bytes() {
+    use crate::native_pair::{PATH_NOT_UTF8, pair};
+
+    let box_ = sandbox();
+    let (selected, spelled) = pair(box_.home.parent().unwrap(), "config");
+    let other = spelled.join("systemd/user/com.acme.notes.service");
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::write(&other, "other profile").unwrap();
+    let scenario = Scenario::default().with_native_env("XDG_CONFIG_HOME", selected.as_os_str());
+
+    let stopped = run(&box_, &["service", "stop"], &scenario).await;
+    assert_eq!(
+        stopped,
+        ran(
+            1,
+            "",
+            "com.acme.notes is not installed. Run notes service install first.\n"
+        )
+    );
+    let installed = run(&box_, &["service", "install"], &scenario).await;
+    assert_eq!(installed, ran(1, "", PATH_NOT_UTF8));
+    assert_eq!(fs::read_dir(&selected).unwrap().count(), 0);
+    assert_eq!(fs::read_to_string(&other).unwrap(), "other profile");
+    assert_eq!(box_.calls(), Vec::<String>::new());
+}

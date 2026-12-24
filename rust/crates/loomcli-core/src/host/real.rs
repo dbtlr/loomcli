@@ -2,9 +2,9 @@
 //! signals, and termios, and starts a real child program.
 
 use std::collections::HashSet;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{self, IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
@@ -17,7 +17,7 @@ use super::{
     Child, ChildExit, ChildOutput, ChildProcess, ChildStream, CwdField, Env, InputStream,
     InputTerminal, KillSignal, Libc, NativeEnv, OutputStream, OutputTerminal, ProcessFields,
     ProcessHandle, ProcessSignal, ProcessTerminal, SignalEvent, SignalListener, SignalSource,
-    SpawnOptions, SpawnRequest, resolved, same_stream,
+    SpawnOptions, SpawnRequest, exact_value, resolved, same_stream,
 };
 use crate::failures::ExitCode;
 use crate::shipping::{DirectoryFacts, ReleaseFacts, absolute_variable, read_small_file};
@@ -120,8 +120,8 @@ impl ProcessHandle for RealProcess {
         if let Some(home) = &self.fields.home {
             return home.clone();
         }
-        match absolute_variable(&self.env(), "HOME") {
-            Some(home) => PathBuf::from(home),
+        match absolute_variable(exact_value(&self.native_env(), &self.env(), "HOME")) {
+            Some(home) => home.to_path_buf(),
             None => database_home(),
         }
     }
@@ -130,7 +130,9 @@ impl ProcessHandle for RealProcess {
         if let Some(tmpdir) = &self.fields.tmpdir {
             return tmpdir.clone();
         }
-        PathBuf::from(absolute_variable(&self.env(), "TMPDIR").unwrap_or(DEFAULT_TMPDIR))
+        absolute_variable(exact_value(&self.native_env(), &self.env(), "TMPDIR"))
+            .unwrap_or(Path::new(DEFAULT_TMPDIR))
+            .to_path_buf()
     }
 
     fn platform(&self) -> String {
@@ -237,6 +239,7 @@ impl ProcessHandle for RealProcess {
     fn spawn(&self, request: SpawnRequest) -> Child {
         start_child(
             request,
+            &self.native_env(),
             &HandleStreams {
                 stdin: self.stdin(),
                 stdout: self.stdout(),
@@ -1316,9 +1319,19 @@ fn output_stdio(choice: &ChildStream, process_own: bool) -> std::process::Stdio 
     }
 }
 
+/// The value a child receives for one variable. A request holds text, where a byte outside UTF-8
+/// is U+FFFD, so a variable the caller passed on unchanged is given its exact bytes again: a child
+/// would otherwise name another file than its parent. Any other value is the caller's own.
+fn child_value<'a>(native: &'a NativeEnv, name: &str, value: &'a str) -> &'a OsStr {
+    match native.get(name) {
+        Some(exact) if exact.to_string_lossy() == value => exact,
+        _ => OsStr::new(value),
+    }
+}
+
 /// Starts one real child program with no shell. A child the platform refuses arrives through
 /// `exited` as unstarted, so it never fails at the call.
-fn start_child(request: SpawnRequest, own: &HandleStreams) -> Child {
+fn start_child(request: SpawnRequest, native: &NativeEnv, own: &HandleStreams) -> Child {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         let piped = request
             .attached
@@ -1334,7 +1347,12 @@ fn start_child(request: SpawnRequest, own: &HandleStreams) -> Child {
         .args(&request.args)
         .current_dir(&request.cwd)
         .env_clear()
-        .envs(&request.env)
+        .envs(
+            request
+                .env
+                .iter()
+                .map(|(name, value)| (name, child_value(native, name, value))),
+        )
         .kill_on_drop(false);
     let options = request.attached;
     match &options {

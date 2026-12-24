@@ -3,12 +3,13 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use loomcli_core::{Env, Error};
+use loomcli_core::{Error, Host};
 
 use super::backend::{Reading, SessionReading, StateCall, Unit, decimal, normalized};
 use super::manager::{Answer, Call, READ_LIMIT, Read, SUCCEEDED};
 use super::messages;
 use super::status::ServiceSession;
+use crate::installation::absolute_variable;
 use crate::installation::exists;
 
 /// `systemctl stop`'s code for a unit that is not loaded.
@@ -53,11 +54,9 @@ pub(super) async fn unit_call(unit: &Unit<'_>, verb: &str) -> Result<(), Error> 
 }
 
 /// The unit's path: `<config>/systemd/user/<label>.service`.
-pub(super) fn unit_path(label: &str, home: &Path, env: &Env) -> PathBuf {
-    let config = match env.get("XDG_CONFIG_HOME") {
-        Some(configured) if Path::new(configured).is_absolute() => PathBuf::from(configured),
-        _ => home.join(".config"),
-    };
+pub(super) fn unit_path(label: &str, home: &Path, host: &Host) -> PathBuf {
+    let config = absolute_variable(host, "XDG_CONFIG_HOME")
+        .map_or_else(|| home.join(".config"), Path::to_path_buf);
     normalized(&config.join("systemd").join("user").join(unit_name(label)))
 }
 

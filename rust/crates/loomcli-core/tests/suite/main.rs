@@ -23,6 +23,8 @@ mod message_voice;
 mod middleware;
 #[cfg(unix)]
 mod native_env;
+#[cfg(target_os = "linux")]
+mod native_folders;
 mod output;
 mod parse;
 mod plugins;

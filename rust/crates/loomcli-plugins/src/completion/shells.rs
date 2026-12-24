@@ -1,12 +1,13 @@
 //! The shells `completion install`, `update`, and `uninstall` act on: which shell the operator
 //! means, where each one's script goes, what the script holds, and the startup line that loads it.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use loomcli_core::{Error, Host, InputError, InputIdentity, InputKind, InputProblem};
 
 use super::messages;
-use super::paths::{dirname, join};
+use super::paths::{dirname, join_path};
 use super::scripts::{
     bash_script, fish_script, nu_script, powershell_script, zsh_installed_script,
 };
@@ -95,78 +96,73 @@ pub(super) fn selected_shell(
     shell.ok_or_else(|| unknown_shell(name, None).into())
 }
 
-fn home_text(name: &str, host: &Host) -> Result<String, Error> {
-    Ok(required_home(name, host)?.to_string_lossy().into_owned())
+/// `segments` joined under `base` and normalized.
+fn under(base: &Path, segments: &[&str]) -> PathBuf {
+    let parts: Vec<&OsStr> = std::iter::once(base.as_os_str())
+        .chain(segments.iter().map(OsStr::new))
+        .collect();
+    join_path(&parts)
 }
 
 /// The data folder: an absolute `XDG_DATA_HOME`, else `.local/share` under the home.
-fn data_folder(name: &str, host: &Host) -> Result<String, Error> {
+fn data_folder(name: &str, host: &Host) -> Result<PathBuf, Error> {
     match absolute_variable(host, "XDG_DATA_HOME") {
-        Some(folder) => Ok(folder.to_owned()),
-        None => Ok(join(&[&home_text(name, host)?, ".local", "share"])),
+        Some(folder) => Ok(folder.to_path_buf()),
+        None => Ok(under(required_home(name, host)?, &[".local", "share"])),
     }
 }
 
 /// Nushell uses the platform's data folder when `XDG_DATA_HOME` is absent or relative.
-fn nu_data_folder(name: &str, host: &Host) -> Result<String, Error> {
+fn nu_data_folder(name: &str, host: &Host) -> Result<PathBuf, Error> {
     if host.platform != "darwin" {
         return data_folder(name, host);
     }
     match absolute_variable(host, "XDG_DATA_HOME") {
-        Some(folder) => Ok(folder.to_owned()),
-        None => Ok(join(&[
-            &home_text(name, host)?,
-            "Library",
-            "Application Support",
-        ])),
+        Some(folder) => Ok(folder.to_path_buf()),
+        None => Ok(under(
+            required_home(name, host)?,
+            &["Library", "Application Support"],
+        )),
     }
 }
 
 /// The configuration folder: an absolute `XDG_CONFIG_HOME`, else `.config` under the home.
-fn config_folder(name: &str, host: &Host) -> Result<String, Error> {
+fn config_folder(name: &str, host: &Host) -> Result<PathBuf, Error> {
     match absolute_variable(host, "XDG_CONFIG_HOME") {
-        Some(folder) => Ok(folder.to_owned()),
-        None => Ok(join(&[&home_text(name, host)?, ".config"])),
+        Some(folder) => Ok(folder.to_path_buf()),
+        None => Ok(under(required_home(name, host)?, &[".config"])),
     }
 }
 
 /// The path of a shell's script, under the folders the host's environment names.
 pub(super) fn script_path(shell: Shell, name: &str, host: &Host) -> Result<PathBuf, Error> {
-    let path = match shell {
-        Shell::Bash => join(&[
+    Ok(match shell {
+        Shell::Bash => under(
             &data_folder(name, host)?,
-            name,
-            "completion",
-            &format!("{name}.bash"),
-        ]),
-        Shell::Zsh => join(&[
+            &[name, "completion", &format!("{name}.bash")],
+        ),
+        Shell::Zsh => under(
             &data_folder(name, host)?,
-            name,
-            "completion",
-            "zsh",
-            &format!("_loom_{}", identifier(name)),
-        ]),
-        Shell::Fish => join(&[
+            &[
+                name,
+                "completion",
+                "zsh",
+                &format!("_loom_{}", identifier(name)),
+            ],
+        ),
+        Shell::Fish => under(
             &config_folder(name, host)?,
-            "fish",
-            "completions",
-            &format!("{name}.fish"),
-        ]),
-        Shell::Pwsh => join(&[
+            &["fish", "completions", &format!("{name}.fish")],
+        ),
+        Shell::Pwsh => under(
             &data_folder(name, host)?,
-            name,
-            "completion",
-            &format!("{name}.pwsh.ps1"),
-        ]),
-        Shell::Nu => join(&[
+            &[name, "completion", &format!("{name}.pwsh.ps1")],
+        ),
+        Shell::Nu => under(
             &nu_data_folder(name, host)?,
-            "nushell",
-            "vendor",
-            "autoload",
-            &format!("{name}.nu"),
-        ]),
-    };
-    Ok(PathBuf::from(path))
+            &["nushell", "vendor", "autoload", &format!("{name}.nu")],
+        ),
+    })
 }
 
 /// The script a shell's file holds.
@@ -181,14 +177,14 @@ pub(super) fn script_content(shell: Shell, name: &str) -> String {
 }
 
 /// The Bash startup file on `darwin`: the first login file that exists, else `.bash_profile`.
-fn darwin_bash_startup(home: &str) -> Result<String, Error> {
+fn darwin_bash_startup(home: &Path) -> Result<PathBuf, Error> {
     for file in [".bash_profile", ".bash_login", ".profile"] {
-        let candidate = join(&[home, file]);
-        if exists(Path::new(&candidate))? {
+        let candidate = under(home, &[file]);
+        if exists(&candidate)? {
             return Ok(candidate);
         }
     }
-    Ok(join(&[home, ".bash_profile"]))
+    Ok(under(home, &[".bash_profile"]))
 }
 
 /// The startup file of Bash or Zsh, which the plugin computes. Fish and Nushell load their scripts
@@ -196,16 +192,16 @@ fn darwin_bash_startup(home: &str) -> Result<String, Error> {
 pub(super) fn startup_path(shell: Shell, name: &str, host: &Host) -> Result<PathBuf, Error> {
     if shell == Shell::Zsh {
         let folder = match absolute_variable(host, "ZDOTDIR") {
-            Some(folder) => folder.to_owned(),
-            None => home_text(name, host)?,
+            Some(folder) => folder,
+            None => required_home(name, host)?,
         };
-        return Ok(PathBuf::from(join(&[&folder, ".zshrc"])));
+        return Ok(under(folder, &[".zshrc"]));
     }
-    let home = home_text(name, host)?;
+    let home = required_home(name, host)?;
     if host.platform == "darwin" {
-        return Ok(PathBuf::from(darwin_bash_startup(&home)?));
+        return darwin_bash_startup(home);
     }
-    Ok(PathBuf::from(join(&[&home, ".bashrc"])))
+    Ok(under(home, &[".bashrc"]))
 }
 
 /// What every startup line ends with: a comment naming the install Command.

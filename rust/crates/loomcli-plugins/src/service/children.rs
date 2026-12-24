@@ -82,7 +82,7 @@ pub(super) fn prepare<'a>(run: &'a ChildRun<'a>) -> Result<Prepared<'a>, FatalEr
         on_shutdown: run.on_shutdown,
         log: run.log,
     };
-    let path = backend.unit_path(run.label, home, &host.env);
+    let path = backend.unit_path(run.label, home, host);
     let record =
         record_directory(run.name, host).map_err(|_| FatalError::new(messages::home(run.name)))?;
     Ok(Prepared {

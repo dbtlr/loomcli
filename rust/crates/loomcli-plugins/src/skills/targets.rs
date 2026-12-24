@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use loomcli_core::{Error, Host};
 
-use crate::installation::{InstallationError, home_of, home_refusal, real_path};
+use crate::installation::{InstallationError, absolute_variable, home_of, home_refusal, real_path};
 
 /// The agents the plugin installs for, in the order every child follows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,18 +39,10 @@ pub(super) fn selected_targets(agent: Option<Target>) -> Vec<Target> {
     agent.map_or_else(|| TARGETS.to_vec(), |target| vec![target])
 }
 
-/// The absolute `CLAUDE_CONFIG_DIR` the host's environment names, or none.
-fn claude_config_of(host: &Host) -> Option<PathBuf> {
-    host.env
-        .get("CLAUDE_CONFIG_DIR")
-        .map(PathBuf::from)
-        .filter(|directory| directory.is_absolute())
-}
-
 /// The skills directory of a target under the operator's home, or none when no home names it.
 pub(super) fn skills_directory(target: Target, host: &Host) -> Option<PathBuf> {
     if target == Target::Claude
-        && let Some(configured) = claude_config_of(host)
+        && let Some(configured) = absolute_variable(host, "CLAUDE_CONFIG_DIR")
     {
         return Some(configured.join("skills"));
     }

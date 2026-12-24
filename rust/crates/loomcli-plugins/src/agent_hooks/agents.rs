@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use loomcli_core::{Error, FatalError, Host};
 
 use super::types::AgentHookAgent;
-use crate::installation::{InstallationError, read_failure, required_home};
+use crate::installation::{InstallationError, absolute_variable, read_failure, required_home};
 
 /// Every agent, `claude` first.
 const AGENTS: [AgentHookAgent; 2] = [AgentHookAgent::Claude, AgentHookAgent::Codex];
@@ -51,12 +51,8 @@ impl AgentHookAgent {
     /// The directory the agent keeps its settings in, by its exact bytes, or the refusal of a home
     /// the run cannot name.
     pub(super) fn directory(self, application: &str, host: &Host) -> Result<PathBuf, FatalError> {
-        let configured = host
-            .env_os(self.variable())
-            .map(PathBuf::from)
-            .filter(|directory| directory.is_absolute());
-        match configured {
-            Some(directory) => Ok(directory),
+        match absolute_variable(host, self.variable()) {
+            Some(directory) => Ok(directory.to_path_buf()),
             None => Ok(joined(
                 required_home(application, host)?,
                 Path::new(self.folder()),

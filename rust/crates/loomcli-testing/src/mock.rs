@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
 use std::future::Future;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::pin::{Pin, pin};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::task::{Context, Poll, Waker};
@@ -874,10 +874,11 @@ pub fn mock_process(fields: MockFields) -> Arc<MockProcess> {
         .unwrap_or_else(|| DEFAULT_PLATFORM.to_owned());
     let absolute = |name: &str| {
         fields
-            .env
+            .native_env
             .get(name)
-            .filter(|value| Path::new(value).is_absolute())
             .map(PathBuf::from)
+            .or_else(|| fields.env.get(name).map(PathBuf::from))
+            .filter(|path| path.is_absolute())
     };
     Arc::new(MockProcess {
         home: fields
