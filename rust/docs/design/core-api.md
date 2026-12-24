@@ -1858,7 +1858,7 @@ lookup rules.
 
 **Waits.** `ProcessHandle::wait(&self, duration: Duration) -> BoxFuture<'static, ()>` defaults to a sleep on Tokio's timer, and dropping the future cancels it; the mock handle records each call and ends it at once or after the full sleep, by `MockFields::waits(Waits)`, and `MockProcess::waited()` reads the durations back in call order. `Host::wait(&self, duration, signal: Option<&RunSignal>) -> Result<(), Error>` calls the handle's `wait` first, so a mock records the wait even when the signal is already cancelled, then races it against the signal. A signal cancelled first, or already, returns the cancellation echo that `RunSignal::throw_if_cancelled` returns; `None` waits the full length. The service plugin's start window and launchd's unload poll wait through it, and its five-second read limit stays on Tokio's timer.
 
-**Clock.** `Host::now(&self) -> SystemTime` reads the run's process handle at each call, so a test stands the clock where its fixtures were recorded. Self-update's attestation reads it, for the TUF walk of Sigstore's trust root and the minutes until GitHub's rate limit on the attestations list resets. The update notices' cache still reads the system clock, as `sigstore-verify` does for its own checks (see the Attestation verifier row of the deviations register).
+**Clock.** `Host::now(&self) -> SystemTime` reads the run's process handle at each call, so a test stands the clock where its fixtures were recorded. Self-update's attestation reads it, for the TUF walk of Sigstore's trust root and the minutes until GitHub's rate limit on the attestations list resets. The update notices read it too, to date a check and tell when the next is due. `sigstore-verify` reads the system clock for its own checks (see the Attestation verifier row of the deviations register).
 
 **Time zone.** `Host::time_zone(&self) -> &str` returns the effective zone. The host reads a
 handle's zone once, on first use, and nested calls that inherit the zone share that read.
@@ -2115,10 +2115,10 @@ the corresponding member. A stated destination stream is shared through its `Arc
 
 | Dependency | Crates | Why |
 | --- | --- | --- |
-| `tokio` | core | Child programs, timers, and the runtime `main` builds. |
+| `tokio` | core, mcp, prompts, testing, plugins (`completion`, `format`, `mcp`, `service`) | Child programs, timers, and the runtime `main` builds; the MCP transports; and the tasks, timers, and locks of the rest. |
 | `signal-hook` | core (Unix) | Signal registration through a pipe a thread reads, and the default-action emulation that ends the process when an ending signal arrives that nothing listens for; `tokio::signal` offers no default fallback. |
 | `rustix` | core, validators, plugins (Unix) | Safe termios (raw mode), terminal size (`TIOCGWINSZ`), the foreground process group, the user id, process signals, and filesystem access checks, and nonblocking stdout writes during signal shutdown, and the `setsid` a detached child runs before exec in core's `host::sys`, with `unsafe` forbidden outside that module. |
-| `tokio-util` | core | `CancellationToken`, the run signal's standard form. |
+| `tokio-util` | core, mcp, prompts, testing | `CancellationToken`, the run signal's standard form. |
 | `futures-core` | core | `Stream`, the standard trait a row source is. |
 | `serde` | core, validators, plugins, examples | The graph's and extension values' plain-data form. |
 | `serde_json` (`preserve_order`) | core, validators, plugins, examples | JSON in declaration order for the graph, the manifest, the failure form, and log events. |
@@ -2126,7 +2126,7 @@ the corresponding member. A stated destination stream is shared through its `Arc
 | `url` | validators, plugins (`self-update`) | WHATWG URL parsing, the reference `url()`'s semantics; its output type. |
 | `jiff` (`1`, `tzdb-bundle-always`, plus `tzdb-zoneinfo` in core) | core, validators, plugins (`logging`, `self-update`) | The bundled database supplies IANA names that the system database omits. Jiff also reads the system zone, provides civil times and timestamps for `date_time()` and `time()`, parses timestamps for the OpenTelemetry log destination, and supplies the time type the Sigstore crates take. |
 | `loomcli-style`, `serde_json` | core's build script | The baked release facts' reader is the crate's own, and quotes a value as core's messages do. |
-| `regex` | validators, prompts, plugins (`help`, `manpage`) | `text().pattern(…)`, whose syntax differs from a JavaScript `u`-flag `RegExp` (no lookaround, no backreferences), a recorded deviation; the Unicode word classes of the prompts' line editor and of the Markdown subset. |
+| `regex` | validators, prompts, plugins (`help`, `manpage`, `skills`) | `text().pattern(…)`, whose syntax differs from a JavaScript `u`-flag `RegExp` (no lookaround, no backreferences), a recorded deviation; the Unicode word classes of the prompts' line editor and of the Markdown subset. |
 | `toml` | plugins (`config-toml`) | TOML configuration files. |
 | `saphyr-parser` | plugins (`config-yaml`) | YAML 1.2 configuration files. |
 | `unicode-general-category` | plugins (`config`) | Classifies the Unicode characters that the unknown-key diagnostic makes visible. |
@@ -2343,7 +2343,7 @@ app.plugins((localization().language("de", (de_core, de_plugins)),))
 
 A module function returns a `PhrasebookModule` of its package. `Phrasebook::module` takes only modules of one package. A sentence's name and parameters are a public trait method, and a module key names a public trait and function. So renaming a sentence or a key, changing a sentence's parameters, or moving a sentence to another module is breaking. A reworded English body is not.
 
-**What takes text.** `MessageText` is plain text, a phrase, or `MessageText::lines(…)`. It converts from `String`, any `&T` where `T: AsRef<str>`, `Phrase`, and `&Phrase`, and `Message` converts from anything that converts into it. The following take `impl Into<MessageText>`:
+**What takes text.** `MessageText` is plain text, a phrase, or `MessageText::lines(…)`. It converts from `String`, any `&T` where `T: AsRef<str>`, `Phrase`, and `&Phrase`, and `Message` converts from anything that converts into it. `MessageText::english()` answers its English text, with several lines joined by line breaks, and `MessageText::phrase()` the phrase it carries when it is one phrase. The following take `impl Into<MessageText>`:
 - `Out`'s lanes, through `Message`
 - `Log`'s levels
 - the failure classes' message parameter
