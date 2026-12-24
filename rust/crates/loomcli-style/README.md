@@ -6,7 +6,7 @@ An application does not depend on this crate. `loomcli-core` re-exports it.
 
 ## Documentation
 
-The [Rust README](https://github.com/dbtlr/loomcli/blob/rust/v0.21.0/rust/README.md) shows a complete application and maps the crates, and the [author guides](https://github.com/dbtlr/loomcli/blob/rust/v0.21.0/rust/docs/guide/application.md) document the framework. The rustdoc on [docs.rs](https://docs.rs/loomcli-style) holds every signature.
+The [Rust README](https://github.com/dbtlr/loomcli/blob/rust/v0.22.0/rust/README.md) shows a complete application and maps the crates, and the [author guides](https://github.com/dbtlr/loomcli/blob/rust/v0.22.0/rust/docs/guide/application.md) document the framework. The rustdoc on [docs.rs](https://docs.rs/loomcli-style) holds every signature.
 
 ## License
 
