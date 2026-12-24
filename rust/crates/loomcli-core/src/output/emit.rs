@@ -364,7 +364,7 @@ struct WriteQueue {
     next: u64,
     /// Each write not yet sent whole, by its place.
     pending: BTreeMap<u64, WriteWork>,
-    /// The places of the writes no caller awaits, which the holder of stderr's turn sends.
+    /// The places of the writes no caller drives, which the holder of stderr's turn sends.
     detached: VecDeque<u64>,
     /// Whether a drain at the process's end is sending the queue.
     draining: bool,
@@ -399,7 +399,8 @@ struct WriteWork {
 
 /// What a write sends, laid out for its stream when its turn comes.
 enum WriteJob {
-    /// Whole text, with the live regions erased before it and drawn again after it.
+    /// Text that ends its own lines. On a terminal that shows live regions, they are erased before
+    /// it and drawn again after it.
     Text(String),
     /// A piece of a streamed print; `open` says it leaves its last line unfinished.
     Print { text: String, open: bool },
@@ -411,7 +412,7 @@ enum WriteJob {
     },
     /// Changes to the live regions alone.
     Screen(Vec<ScreenOp>),
-    /// The end of a lend of the terminal, which draws the regions it held again.
+    /// The end of a lend dropped before it settled, which draws the regions it held again.
     Reclaim,
     /// A write already laid out, with the parts its streams have still to take.
     Parts(VecDeque<(Stream, String)>),

@@ -1,1 +1,0 @@
-- Fix the self-update plugin's update notices to read the run's clock, `Host::now`, so a test that sets `MockFields::now` decides whether a check is fresh. A mock clock stands at the Unix epoch unless set, so a test that writes `update.json` with a recent `checked` sets the clock too.

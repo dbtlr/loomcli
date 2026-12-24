@@ -47,7 +47,7 @@ Verification gates share local caches across worktrees so parallel and sequentia
 
 ## Pull requests
 
-Before opening or updating a PR, read [typescript/.changes/README.md](typescript/.changes/README.md). It defines when to add a fragment, when to apply `skip-changelog`, and how to document breaking changes or correct an earlier unreleased entry. Apply those rules to the final diff and state the fragment path or skip reason in the PR description. A change that touches only `docs/`, top-level Markdown, or `rust/` outside `rust/skills/` is not in [the paths the guard reads](docs/maintaining/pr-guards.md#ordinary-prs), so it takes neither a TypeScript fragment nor `skip-changelog`, and the description says so.
+Before opening or updating a PR, read [typescript/.changes/README.md](typescript/.changes/README.md). It defines when to add a fragment, when to apply `skip-changelog`, and how to document breaking changes or correct an earlier unreleased entry. Apply those rules to the final diff and state the fragment path or skip reason in the PR description. A change that touches only `docs/`, top-level Markdown, or `rust/` outside `rust/skills/` is outside [the paths the guard reads](docs/maintaining/pr-guards.md#ordinary-prs), so the guard requires neither a TypeScript fragment nor `skip-changelog`.
 
 ## Judging review findings
 
