@@ -2,7 +2,7 @@
 name: loom-rust
 description: Use when writing, changing, testing, building, or shipping a Rust command-line application built with Loom (the loomcli-core crate). Teaches how a Rust Loom application fits together, which the crates and their rustdoc do not show, and links the reference for each rule.
 metadata:
-  version: "0.21.0"
+  version: "0.22.0"
 ---
 
 # Author a Loom application in Rust

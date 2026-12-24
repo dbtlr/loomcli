@@ -1,5 +1,0 @@
-- Fix `--fields` failing a run whose action had already finished. The formatter can read a result's fields only once the action emits it, so an unknown field ended a Command that had already written with exit 2, and a retry repeated the write.
-  - A field the output does not hold is now a warning on stderr. The run prints the named fields the output does hold and exits 0.
-  - A result that is not an object, such as `null` or a string, is printed unchanged with a warning, and the run exits 0.
-  - `--fields` under a view it does not apply to, and an empty field name, still exit 2 before the action runs. A script that read exit 2 to detect an unknown field now reads the warning on stderr, or the missing key.
-  - The `Format` phrasebook's `unknown_fields` and `fields_need_objects` sentences are reworded and are now marked text, so a translation escapes each value with `escape(&escape_control_characters(value))`. `unknown_fields` no longer covers an output that holds no fields, which is now `no_fields_held`. `unknown_row_fields` and `no_row_fields_held` are new.

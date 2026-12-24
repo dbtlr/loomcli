@@ -1,1 +1,0 @@
-- Fix the MCP plugin's `tools/list` for a Boolean option with negative polarity, whose description read as what sending `true` does. The description now opens with the value to send, so `--no-hooks` described as `Skip hooks.` lists `hooks` as `Send false for this: Skip hooks.`. A description set for the tool is published as written, and the calls a tool accepts are unchanged.

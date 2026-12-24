@@ -1,1 +1,0 @@
-- Fix `skills install` and `manpage install` for a home folder whose path is not UTF-8. Their failure now says to use a folder whose path is UTF-8.

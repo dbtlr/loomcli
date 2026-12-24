@@ -11,11 +11,11 @@ cargo add loomcli-core
 cargo add --dev loomcli-testing
 ```
 
-[`loom init --language rust`](https://github.com/dbtlr/loomcli/blob/rust/v0.21.0/rust/docs/guide/shipping.md#the-loom-toolchain), in `loom` 0.21.0 or later, scaffolds an application with both, its application module, its entry point, and an assembly test.
+[`loom init --language rust`](https://github.com/dbtlr/loomcli/blob/rust/v0.22.0/rust/docs/guide/shipping.md#the-loom-toolchain), in `loom` 0.21.0 or later, scaffolds an application with both, its application module, its entry point, and an assembly test.
 
 ## Documentation
 
-The [Rust README](https://github.com/dbtlr/loomcli/blob/rust/v0.21.0/rust/README.md) shows a complete application and maps the crates, and the [author guides](https://github.com/dbtlr/loomcli/blob/rust/v0.21.0/rust/docs/guide/application.md) document the framework. The rustdoc on [docs.rs](https://docs.rs/loomcli-core) holds every signature.
+The [Rust README](https://github.com/dbtlr/loomcli/blob/rust/v0.22.0/rust/README.md) shows a complete application and maps the crates, and the [author guides](https://github.com/dbtlr/loomcli/blob/rust/v0.22.0/rust/docs/guide/application.md) document the framework. The rustdoc on [docs.rs](https://docs.rs/loomcli-core) holds every signature.
 
 ## License
 

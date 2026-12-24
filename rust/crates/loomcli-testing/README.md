@@ -14,11 +14,11 @@ The `completion` and `skills` features add the checks that need `loomcli-plugins
 cargo add --dev loomcli-testing
 ```
 
-[`loom init --language rust`](https://github.com/dbtlr/loomcli/blob/rust/v0.21.0/rust/docs/guide/shipping.md#the-loom-toolchain), in `loom` 0.21.0 or later, adds it with an assembly test.
+[`loom init --language rust`](https://github.com/dbtlr/loomcli/blob/rust/v0.22.0/rust/docs/guide/shipping.md#the-loom-toolchain), in `loom` 0.21.0 or later, adds it with an assembly test.
 
 ## Documentation
 
-The [Rust README](https://github.com/dbtlr/loomcli/blob/rust/v0.21.0/rust/README.md) shows a complete application and maps the crates, and the [author guides](https://github.com/dbtlr/loomcli/blob/rust/v0.21.0/rust/docs/guide/application.md) document the framework. The rustdoc on [docs.rs](https://docs.rs/loomcli-testing) holds every signature.
+The [Rust README](https://github.com/dbtlr/loomcli/blob/rust/v0.22.0/rust/README.md) shows a complete application and maps the crates, and the [author guides](https://github.com/dbtlr/loomcli/blob/rust/v0.22.0/rust/docs/guide/application.md) document the framework. The rustdoc on [docs.rs](https://docs.rs/loomcli-testing) holds every signature.
 
 ## License
 
