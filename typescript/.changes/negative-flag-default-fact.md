@@ -1,1 +1,0 @@
-- Fix help pages, man pages, and command references to print no `default: true` fact for a Boolean option with `negative` polarity, such as `--no-input`, where it read as though the negation were on. The option's other facts, its value at run time, the manifest, and `inspect()` are unchanged.

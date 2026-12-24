@@ -1,1 +1,0 @@
-- Fix first-party plugin messages that moved or dropped a private-use character, U+E000 to U+E003, in a path or URL. The text now prints as it is.

@@ -1,6 +1,6 @@
 {
   "name": "@loomcli/loom",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "description": "The Loom CLI toolchain.",
   "license": "MIT AND BSD-3-Clause AND ISC AND Unicode-3.0",
   "repository": {

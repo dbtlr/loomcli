@@ -6,6 +6,124 @@ description: Published library release history and migration instructions for br
 
 Release history starts with the first library release. Pending changes live in [.changes/](.changes/README.md).
 
+## v0.22.0 - 2026-12-24
+
+This release adds a plugin that installs an application's own agent hooks, gives `service install` and `service status` one result shape, and stops a `--fields` mistake from failing a run whose action has finished. The changes below reach an application, its operators, or a script with no compile error, so check for them first:
+
+- A `probe` setting that reaches `service()` through a settings object built elsewhere compiles and is ignored, so its rows disappear from `service status`. Rename it to `status` and return an object.
+- A `status` callback that builds its object from computed keys, such as with `Object.fromEntries`, compiles, and status drops each key that `ServiceStatus` declares, such as `state`. Rename those keys.
+- A script that reads `details` from `service status --format json` no longer finds it. Read each member by its key.
+- `service install` ends with a result on stdout, a headline such as `Installed com.acme.notes and started it (pid 4120).` and rows below it, in place of the line `Started <label> (pid <pid>).` on stderr. A script that parsed that line reads the new text, or runs `--format json` with the formatter installed.
+- An unknown name in `--fields` is now a warning with exit 0, where it was exit 2. A script that relied on exit 2 reads the warning on stderr.
+- An `override()` of a declared view now also applies where a Command's result names that view, so that Command's output changes to the replacement. The result rendered the view's own function before.
+
+The type checker reports a `probe` written in the call to `service()`, each import of a removed type, and each read of `details` on a `ServiceStatus`.
+
+### Breaking Changes
+
+- Remove the `probe` setting of `service()`, the `details` member of the `service status` result, and the types `ProbeContext`, `ServiceDetail`, and `ServiceState`. The new `status` setting replaces them, as `installed` does for `service install`. It receives `{ result, host, invoke, log, signal }` once status has built its result for an installed unit, and returns an object whose members status adds after Loom's. A member name Loom's result declares is a compile error, and at run time Loom's value stands. String, number, and boolean members print as rows of the text view, now below the `note` rows, and an object, an array, or `null` appears in JSON alone.
+- Add the declared view `serviceStatus` to `@loomcli/plugins/service/views`, so an application replaces the text of `service status` with `override(serviceStatus, …)`. Add the types `ServiceStatusExtras`, `ServiceStatusResult`, and `StatusContext`.
+
+### Migration
+
+**Affected surface.** The type checker reports a `probe` written in the call `service({ … })`, each import of `ProbeContext`, `ServiceDetail`, or `ServiceState`, and each read of `details` on a `ServiceStatus`. It reports nothing in three cases. A `probe` in a settings object built elsewhere, then spread or passed by name, compiles and is ignored, so its rows disappear. A callback that builds its object from computed keys, such as with `Object.fromEntries`, compiles, and status drops a key `ServiceStatus` declares. A script that reads `details` from `service status --format json` finds no such member.
+
+**Why.** `probe` returned rows, and `installed` returns an object. One shape now serves both results, and a member can hold any JSON value instead of text alone.
+
+**Before and after.** A row's `name` is now the member's key, and its `value` the member's value.
+
+```ts
+service({
+  label: 'com.acme.notes',
+  run: ['serve'],
+  probe: ({ state }) => [{ name: 'health', value: state.running ? 'ok' : 'down' }],
+});
+```
+
+```ts
+service({
+  label: 'com.acme.notes',
+  run: ['serve'],
+  status: ({ result }) => ({ health: result.running ? 'ok' : 'down' }),
+});
+```
+
+**Steps.**
+
+1. Search for `probe` in the settings the application passes to `service()`, and rename it to `status`.
+2. Read `result` in place of `state`. It holds the same members, and `output` and `logs`.
+3. Return an object in place of the rows, one member per row. Quote a key that is not an identifier, such as `'last sync'`. Rename a row that takes a name `ServiceStatus` declares, such as `state`. Give rows that share a name one key each.
+4. Replace `ProbeContext` with `StatusContext`, `readonly ServiceDetail[]` with `ServiceStatusExtras`, and `ServiceState` with `ServiceStatus`.
+5. Change each script that reads `details` from the JSON to read the member by its key. To keep the old list for such a script, also return it as `details`, a name Loom does not reserve: `details: [{ name: 'health', value: 'ok' }]`. Status does not call the callback for a unit that is not installed, so there the script finds no `details`, where it found an empty list before.
+
+**Validation.** Run the application's type check, then `service status` and `service status --format json` with the service installed, and check that each former row appears.
+
+### Features
+
+- Allow an Application's `override()` to replace a declared view that a Command's result names in its views. A declared view in a result now resolves through the overrides, the Application's first, as it does under `out.render`. A bare view, every pack view and the formatter's `json()` included, still renders its own function, so a result that names only bare views prints the same bytes. See [view overrides](../docs/core/views.md).
+
+- Change `service install` to send a typed result, `ServiceInstallResult`, on stdout, with the views `text` (the default) and `json`. Its members are `label`, `unit`, `manager`, `written`, `start` (`now` or `at-login`), `running`, `pid` when known, `session` when known, `notes`, `output`, `logs`, and `statusCommand`. The text view prints a headline such as `Installed com.acme.notes and started it (pid 4120).`, then the rows `unit`, `output`, `log`, `note`, and `next`. Install's final line moves from stderr to stdout: the `Started <label> (pid <pid>).` line that install printed through `out.success` is replaced by this result. A script that read that line from stderr reads the result from stdout, or runs `--format json` with the formatter installed. The `Wrote`, `is unchanged`, `Removed`, and `Kept` lines stay on stderr, and a start that fails its window still fails with no result. The new sentences `installedStarted`, `installedAtLogin`, `installedUnitRow`, `installedNext`, and `nextLabel` join the service message module.
+- Add the `installed` setting to `service()`. It receives `{ result, host, invoke, log, signal }` once install has built its result and returns the author's own members, which install adds after Loom's. A member name Loom's result declares is a compile error, and at run time Loom's value stands. String, number, and boolean members print as rows of the text view, and every member appears in JSON.
+- Add `@loomcli/plugins/service/views`, which exports the declared view `serviceInstall` and the types it reads, so an application replaces install's text with `override(serviceInstall, …)`.
+- Add `session` to `ServiceStatus`: `{ loggedIn, lingering? }` when the session read answered for an installed unit. On Linux, status and install read it with `loginctl show-user <uid> --property=State,Linger`, so the `-v` line names `State,Linger`. Add the types `ServiceSession`, `ServiceLogs`, `ServiceInstall`, `ServiceInstallExtras`, `ServiceInstallResult`, and `InstalledContext`.
+
+- Add `host.wait(milliseconds, options?)` and an optional `wait` on `ProcessHandle`, so a run pauses its own work through its process handle. The real handle waits on a real timer, and `options.signal` cancels the wait, which rejects with the signal's reason. A handle with no `wait` gives its run waits on a real timer, so a hand-built handle compiles unchanged.
+- Add `waits: 'instant' | 'real'` and `waited` to `mockProcess`. By default a mock ends each wait on the next turn and records its milliseconds in `waited`; `waits: 'real'` waits real time.
+- Change the service plugin's start window and launchd unload poll to wait through the host, so a test on `mockProcess` spends no real time in them and needs no fake timers. The five-second read limit stays on a real timer.
+
+- Add `@loomcli/plugins/agent-hooks`, a plugin that adds an application's own commands to the hooks Claude Code and Codex run at their events, such as the start of a session. `agentHooks({ hooks })` takes a list of hooks, each an event, the argument words to run, and optionally a matcher, a time limit, and a status message, and contributes three Commands:
+  - `hooks install` adds one entry for each event and matcher to each agent's user-level file, `settings.json` for Claude Code and `hooks.json` for Codex, keeps every other byte of the file, and records what it added. A second run updates an entry this version writes differently and leaves one the operator changed.
+  - `hooks status` reports each entry at each agent as `missing`, `current`, `stale`, or `modified`, with what to do about it.
+  - `hooks uninstall` removes only the entries an install recorded.
+
+  Each Command sends typed rows, so `--format json` works with the formatter installed. Codex runs a new hook only after the operator reviews it, which `install` and `status` say. The Commands work on Linux and macOS. See the [agent hooks reference](../docs/plugins/agent-hooks.md).
+
+### Fixes
+
+- Fix `install.sh --unmanaged` to refuse, with exit 2 and a sentence that names the file, when `install.json` exists but is not readable, or when a directory on its path cannot be searched, and `<dir>/<name>` exists as a file or a link, even a dangling one. It used to install the side copy without checking whether `--dir` held the recorded binary.
+
+- Change the TypeScript and Rust authoring skills that `loom init` writes so their layout and failure guidance no longer links into or names the jsonkit, textstat, and explain sources, which are no longer examples Loom keeps. The TypeScript skill links Loom's own CLI for a Command folder and a small subtree in one module, and both skills describe the other files by name.
+
+- Fix `service install` on macOS for an account with no login session, such as one reached over SSH. Install used to write and record the launchd agent, then fail at `launchctl enable` with exit 125, or 112 on newer macOS. It now reads `launchctl print gui/<uid>` first. When that read exits 112, 113, or 125, install keeps the agent written and recorded, runs no `enable` or `bootstrap`, and succeeds, reporting that the service starts at the next login. An agent disabled earlier stays disabled until an install with a session enables it. See [the service plugin](../docs/plugins/service.md#the-install-result).
+- Fix `service stop` and `service uninstall` on macOS with no login session: `bootout` and `print` answering 112 or 125 now read as not loaded instead of failing.
+- Change `service start` and `service restart` on macOS with no login session to fail with `<label> cannot start because there is no login session. Log in to start it.`, or `cannot restart`, instead of a raw `launchctl` exit code. Both now read `launchctl print gui/<uid>` first, so `-v` shows one more `Ran` line.
+- Change `service status` on macOS to read a domain that answers 112 or 125 as no login session, which adds the no-session note, and an agent that answers 112 or 125 as not loaded. An installed agent waiting for the next login reads `not loaded, starts at next login`, and `--check` fails with `<label> is not loaded because there is no login session. Log in to start it.` The new sentences `noSessionToStart`, `checkNoSession`, and `notLoadedAtLogin` join the service message module.
+
+- Fix `loom build --build development` and `loom build --watch` under Bun 1.5, which built their dependencies' production code and inlined `production` for `process.env.NODE_ENV`. A development build now names its mode to Bun, so it builds development code on Bun 1.4.4 and Bun 1.5.
+- Change a development build to build development code whatever the shell holds. An earlier release built production code when the shell held `NODE_ENV=production`. See [the build](../docs/toolchain/build.md#loom-build).
+- Fix a distributed build that built development code under a Bun before 1.5 when the shell held `BUN_ENV=development`.
+- Fix `loom build --watch` on a compile target under Bun 1.5, where a stopped watch could leave Bun's `.bun-build` file in the output directory.
+
+- Fix first-party plugin messages that moved or dropped a private-use character, U+E000 to U+E003, in a path or URL. The text now prints as it is.
+
+- Fix `loom build` dropping the `[define]` table of a package's `bunfig.toml`. Its string values now apply to bundles, compiled binaries, and `--watch`, and `loom`'s own defines win over the same names.
+
+- Fix help pages, man pages, and command references to print no `default: true` fact for a Boolean option with `negative` polarity, such as `--no-input`, where it read as though the negation were on. The option's other facts, its value at run time, the manifest, and `inspect()` are unchanged.
+
+- Fix first-party messages that read a private-use character, U+E000 to U+E003, in an operator's value as styling. A value such as a log-level variable, `EDITOR`, a shell's answer, an agent's output, or a `.env` name could pad, move, or drop text in a warning, a failure, or a hint of the plugins, the prompts, and the `loom` commands. It now prints as it is, and so do the startup line `completion install` prints and the `MANPATH` line `manpage install` prints. A phrasebook that translates a `FatalError`'s sentence, a notice, or a hint should escape each value with `style.escape(escapeControlCharacters(value))`, except the question in the prompts' `interactionUnavailable`, which can carry the author's styles and takes `escapeControlCharacters` alone.
+
+- Fix `--fields` failing a run whose action had already finished. The formatter can read a result's fields only once the action emits it, so an unknown field ended a Command that had already written with exit 2, and a retry repeated the write.
+  - A field the output does not hold is now a warning on stderr. The run prints the named fields the output does hold and exits 0.
+  - A result that is not an object or an array, such as `null` or a string, is printed unchanged with a warning, and the run exits 0. In an array, each object keeps the named fields, and any other element is printed unchanged with the same warning.
+  - `--fields` reads a value, an array element, and a row as what its `toJSON` returns, as the `json` and `jsonl` views print it. A class instance with `toJSON` keeps the named fields of that object, and a `Date` or a `URL` prints as its string.
+  - `--fields` under a view it does not apply to, and an empty field name, still exit 2 before the action runs. A script that read exit 2 to detect an unknown field now reads the warning on stderr.
+  - The `format` phrasebook's `unknownFields`, `noFieldsHeld`, and `fieldsNeedObjects` sentences are reworded and are now marked text, so a translation escapes each value with `style.escape(escapeControlCharacters(value))`. `unknownRowFields` and `noRowFieldsHeld` are new.
+
+- Fix content inputs on macOS that name `/dev/stdin`, a `/dev/fd` path, or a symlink to one while another process looks up the same descriptor number. A command-line call no longer fails at random on an open descriptor, and a call by name, such as `invoke()` or an MCP tool call, always rejects the process's own stdin when it is a pipe or a device.
+- Fix a content input on macOS that names a closed descriptor, such as `/dev/fd/250`, to fail with exit code 2 and `Expected a readable file that exists.` instead of exit code 1.
+
+- Change the Rust authoring skill that `loom init` writes so it says that an application installed with `cargo install` gets update notices from crates.io, with nothing for the author to set.
+
+- Fix the MCP plugin's `tools/list` for a Boolean option with `negative` polarity, whose description read as what sending `true` does. The description now opens with the value to send, so `--no-hooks` described as `Skip hooks.` lists `hooks` as `Send false for this: Skip hooks.`. A description set for the tool is published as written, and the calls a tool accepts are unchanged.
+
+- Fix the `clippy.toml` that `loom init` writes for a Rust package. Its hints for `std::env::var_os` and `std::env::vars_os` now name `context.host.env_os` for reading a value, which keeps one that is not UTF-8, where `context.host.env` replaces its invalid bytes.
+
+- Fix the sentence `service install` prints when permissions stop it from creating the output folder. It now asks the operator to make the location writable and searchable, because a folder that can be written but not searched fails the same way. This rewords the `outputFolderUnwritable` sentence of the service phrasebook module.
+
+- Fix `loom release plan` to refuse a publication when any source of the published bytes changed between the cut commit and the head. It now also reads the private packages under `packages/`, `scripts/build-loom.mjs`, `scripts/bundle-libraries.mjs`, `scripts/bundle-notices.mjs`, `scripts/readme-links.mjs`, and `rust/skills/loom-rust/`.
+
+- Fix the TypeScript and Rust authoring skills that `loom init` installs, which did not cover several additions. Both now say when to install the agent hooks plugin, how to wait through the host and assert the waits in a test, that a view override reaches a declared view a result names, and how an application adds its own members to `service install` and `service status`. The Rust skill also says to read a path from a variable with `Host::env_os`, and that a test sets the run's clock with `MockFields::now`, which decides whether self-update's last check is still fresh.
+
 ## v0.21.0 - 2026-12-15
 
 This is the two-languages release. The `loom` toolchain now serves a Rust package beside a TypeScript one: `loom init --language rust` scaffolds an application on the Loom CLI crates for Rust, which debut at 0.21.0, and `loom build`, `loom changelog`, `loom docs`, `loom skills export`, and the installer act on it. `loom` itself also ships as a compiled binary for each release platform. A result can name a piped view that renders when stdout is not a terminal, and an MCP tool call answers what its Command prints there. An attached child program can lead a process group and take piped stdin. `loom init` writes the managed skills at a confirmed skill root and links each for Claude Code. Self-update reads an application's releases under its tag prefix.
