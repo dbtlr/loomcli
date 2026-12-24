@@ -40,6 +40,9 @@ const piped = {
 };
 
 if (Object.hasOwn(piped, scenario)) {
+  // A contended child checks hundreds of paths or more, which a busy host slows past five seconds.
+  // Its test gives this fixture a longer limit than the child's, so the child's ends first.
+  const timeout = scenario.endsWith('-contended') ? 20_000 : 5000;
   process.stdout.write(
     execFileSync(
       'sh',
@@ -52,7 +55,7 @@ if (Object.hasOwn(piped, scenario)) {
         piped[scenario],
         path,
       ],
-      { encoding: 'utf8', timeout: 5000 },
+      { encoding: 'utf8', timeout },
     ),
   );
 }
