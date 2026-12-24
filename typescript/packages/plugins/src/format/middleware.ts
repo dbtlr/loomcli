@@ -45,6 +45,8 @@ function keepFields(
   const warnings: Promise<void>[] = [];
   const selection = {
     fields: asked.fields,
+    // Of the two views the formatter appends, `json` alone writes rows and elements in one document.
+    indexed: context.view === 'json',
     spelling: asked.spelling,
     warn: (sentence: Phrase) => {
       warnings.push(say(context.out.warn(sentence)));
