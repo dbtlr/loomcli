@@ -847,6 +847,28 @@ describe('refusing', () => {
     expect(calls(box)).toEqual([]);
   });
 
+  it.skipIf(uid === 0)(
+    'an output folder under one the user can write but not search asks for both permissions',
+    async () => {
+      const box = sandbox();
+      const parent = join(box.home, 'logs');
+      mkdirSync(parent);
+      chmodSync(parent, 0o600);
+      try {
+        const result = await run(box, ['install'], { output: 'logs/notes/console.log' });
+        expect(result).toEqual({
+          status: 1,
+          stderr: `Cannot create the service output folder ${join(parent, 'notes')} because you do not have permission to write or search there. Make the location writable and searchable, then run notes service install again.\n`,
+          stdout: '',
+        });
+      } finally {
+        chmodSync(parent, 0o755);
+      }
+      expect(existsSync(systemdPath(box))).toBe(false);
+      expect(calls(box)).toEqual([]);
+    },
+  );
+
   it.each([
     ['source', 'a source build'],
     ['development', 'a development build'],

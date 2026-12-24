@@ -49,16 +49,17 @@ mod sentences {
     }
 
     pub(super) fn output_folder_unwritable(name: &str, folder: &Path, read_only: bool) -> String {
-        let reason = if read_only {
-            "the file system is read-only"
+        let folder = shown_path(folder);
+        let name = shown(name);
+        if read_only {
+            format!(
+                "Cannot create the service output folder {folder} because the file system is read-only. Make the location writable, then run {name} service install again."
+            )
         } else {
-            "you do not have permission to create it"
-        };
-        format!(
-            "Cannot create the service output folder {} because {reason}. Make the location writable, then run {} service install again.",
-            shown_path(folder),
-            shown(name)
-        )
+            format!(
+                "Cannot create the service output folder {folder} because you do not have permission to write or search there. Make the location writable and searchable, then run {name} service install again."
+            )
+        }
     }
 
     /// The home is not an absolute path, so the unit cannot be placed or run from it.

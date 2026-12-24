@@ -702,6 +702,35 @@ async fn launchd_allows_the_first_launch_after_bootstrap_only() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_output_folder_under_one_the_user_can_write_but_not_search_asks_for_both_permissions() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let box_ = sandbox();
+    let parent = box_.home.join("logs");
+    fs::create_dir(&parent).unwrap();
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o600)).unwrap();
+    let scenario = Scenario::default().output("logs/notes/console.log");
+
+    let result = run(&box_, &["service", "install"], &scenario).await;
+
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        result,
+        ran(
+            1,
+            "",
+            &format!(
+                "Cannot create the service output folder {} because you do not have permission to write or search there. Make the location writable and searchable, then run notes service install again.\n",
+                parent.join("notes").display()
+            )
+        )
+    );
+    assert!(!box_.unit_path("linux").exists());
+    assert_eq!(box_.calls(), Vec::<String>::new());
+}
+
+#[tokio::test(start_paused = true)]
 async fn uninstall_names_a_record_folder_it_cannot_list_before_it_stops_or_disables_the_unit() {
     if rustix::process::geteuid().is_root() {
         return;

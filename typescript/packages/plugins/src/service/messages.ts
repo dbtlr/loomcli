@@ -40,7 +40,9 @@ function outputFolderBlocked(name: string, path: string): string {
 }
 
 function outputFolderUnwritable(name: string, path: string, readOnly: boolean): string {
-  return `Cannot create the service output folder ${shownPath(path)} because ${readOnly ? 'the file system is read-only' : 'you do not have permission to create it'}. Make the location writable, then run ${shown(name)} service install again.`;
+  return readOnly
+    ? `Cannot create the service output folder ${shownPath(path)} because the file system is read-only. Make the location writable, then run ${shown(name)} service install again.`
+    : `Cannot create the service output folder ${shownPath(path)} because you do not have permission to write or search there. Make the location writable and searchable, then run ${shown(name)} service install again.`;
 }
 
 function serviceNotInstalled(name: string, label: string): string {
