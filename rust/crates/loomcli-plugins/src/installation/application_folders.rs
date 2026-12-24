@@ -18,13 +18,12 @@ pub fn home_refusal(name: &str) -> FatalError {
     FatalError::new(messages::home_not_absolute(name))
 }
 
-/// The absolute path a variable of the host's environment holds, or none.
+/// The absolute path a variable of the host's environment holds, by its exact bytes, or none.
 #[must_use]
-pub fn absolute_variable<'a>(host: &'a Host, variable: &str) -> Option<&'a str> {
-    host.env
-        .get(variable)
-        .map(String::as_str)
-        .filter(|value| Path::new(value).is_absolute())
+pub fn absolute_variable<'a>(host: &'a Host, variable: &str) -> Option<&'a Path> {
+    host.env_os(variable)
+        .map(Path::new)
+        .filter(|path| path.is_absolute())
 }
 
 /// The home folder, `host.home` or a log destination's `home`, when it is an absolute path by the

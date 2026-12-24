@@ -1210,3 +1210,55 @@ async fn each_write_and_removal_is_recorded_once() {
         format!("› File written. path={claude}\n› File removed. path={record}\n")
     );
 }
+
+// The record's directory is named by XDG_STATE_HOME's bytes, so one profile's uninstall never
+// reads another's record.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_uninstall_reads_the_record_under_the_state_folder_the_variable_names() {
+    use crate::native_pair::pair;
+
+    let on = machine(&[]);
+    let (selected, spelled) = pair(&on.home, "state");
+    let (claude, other) = (on.home.join("claude"), on.home.join("other"));
+    fs::create_dir(&claude).unwrap();
+    fs::create_dir(&other).unwrap();
+    let profile = |state: &Path, config: &Path| {
+        Options::env("XDG_STATE_HOME", state).and_env("CLAUDE_CONFIG_DIR", config)
+    };
+    let installed = on
+        .run_with(&["install", "--agent", "claude"], profile(&spelled, &other))
+        .await;
+    assert_eq!(installed.code, 0, "{}", installed.stderr);
+    let record = spelled.join("notes/installation/agent-hooks.claude.json");
+    let kept = (text(&other.join("settings.json")), text(&record));
+
+    // Nothing is installed for the selected profile.
+    let nothing = on
+        .run_with(
+            &["uninstall", "--agent", "claude"],
+            profile(&selected, &claude),
+        )
+        .await;
+    assert_eq!(nothing.code, 0, "{}", nothing.stderr);
+    assert_eq!(
+        (text(&other.join("settings.json")), text(&record)),
+        kept,
+        "{}",
+        nothing.stdout
+    );
+
+    for child in ["install", "uninstall"] {
+        let ran = on
+            .run_with(&[child, "--agent", "claude"], profile(&selected, &claude))
+            .await;
+        assert_eq!(ran.code, 0, "{}", ran.stderr);
+        assert_eq!(
+            selected
+                .join("notes/installation/agent-hooks.claude.json")
+                .exists(),
+            child == "install"
+        );
+        assert_eq!((text(&other.join("settings.json")), text(&record)), kept);
+    }
+}

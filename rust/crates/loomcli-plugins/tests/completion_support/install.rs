@@ -133,6 +133,8 @@ pub struct FakePwsh {
 pub struct Scenario {
     pub columns: Option<u16>,
     pub env: Vec<(String, Option<String>)>,
+    /// Variables set by their exact bytes. `HOME` also names the run's home.
+    pub native_env: Vec<(String, std::ffi::OsString)>,
     pub platform: Option<String>,
     pub cwd: Option<PathBuf>,
     pub abort_marker: Option<PathBuf>,
@@ -146,6 +148,11 @@ impl Scenario {
 
     pub fn env(mut self, name: &str, value: &str) -> Self {
         self.env.push((name.to_owned(), Some(value.to_owned())));
+        self
+    }
+
+    pub fn native_env(mut self, name: &str, value: &std::ffi::OsStr) -> Self {
+        self.native_env.push((name.to_owned(), value.to_owned()));
         self
     }
 
@@ -227,6 +234,12 @@ pub fn fields(sandbox: &Sandbox, argv: &[&str], scenario: &Scenario) -> MockFiel
     for (name, value) in env {
         if let Some(value) = value {
             mock = mock.env(&name, &value);
+        }
+    }
+    for (name, value) in &scenario.native_env {
+        mock = mock.env_os(name, value);
+        if name == "HOME" {
+            mock = mock.home(value);
         }
     }
     if let Some(columns) = scenario.columns {

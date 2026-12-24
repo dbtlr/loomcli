@@ -76,6 +76,7 @@ fn system_code(error: &io::Error) -> &'static str {
             io::ErrorKind::AlreadyExists => "EEXIST",
             io::ErrorKind::IsADirectory => "EISDIR",
             io::ErrorKind::NotADirectory => "ENOTDIR",
+            io::ErrorKind::InvalidFilename => "EILSEQ",
             _ => "unknown",
         },
     }
@@ -259,6 +260,11 @@ pub(crate) async fn ask_editor<I, R: 'static, T>(
                     .unwrap_or_else(PoisonError::into_inner)
                     .clone();
                 match existing {
+                    // The editor receives the file's path as text, so a folder outside UTF-8 would
+                    // have it write an answer Loom never reads.
+                    None if context.host.tmpdir.to_str().is_none() => {
+                        Err(io::ErrorKind::InvalidFilename.into())
+                    }
                     None => {
                         let made = private_folder(&context.host.tmpdir, &context.graph.name)?;
                         *folder.lock().unwrap_or_else(PoisonError::into_inner) = Some(made.clone());

@@ -376,3 +376,18 @@ async fn a_script_that_fails_is_a_program_that_could_not_start() {
     run(&starting("git", SpawnOptions::new), &mock).await;
     assert_eq!(mock.stdout_text(), "unstarted: spawn git ENOENT\n");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_native_home_and_tmpdir_reach_the_host_by_their_exact_bytes() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    let native = |path: &[u8]| OsString::from_vec(path.to_vec());
+    let mock = mock_process(
+        MockFields::new()
+            .env_os("HOME", native(b"/srv/home\xff"))
+            .env_os("TMPDIR", native(b"/srv/tmp\xff")),
+    );
+    assert_eq!(mock.home().into_os_string(), native(b"/srv/home\xff"));
+    assert_eq!(mock.tmpdir().into_os_string(), native(b"/srv/tmp\xff"));
+}

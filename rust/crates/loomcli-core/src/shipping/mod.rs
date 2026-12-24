@@ -495,17 +495,15 @@ pub fn application_directory(
             ("XDG_STATE_HOME", &[".local", "state"])
         }
     };
-    match absolute_variable(&from.env, variable) {
-        Some(base) => DirectoryLookup::Path(joined(Path::new(base), &segments)),
+    match absolute_variable(from.env_os(variable)) {
+        Some(base) => DirectoryLookup::Path(joined(base, &segments)),
         None => under_home(&from.home, &[fallback, segments.as_slice()].concat()),
     }
 }
 
-/// A variable's value when it is an absolute path by the running process's rules.
-pub(crate) fn absolute_variable<'a>(env: &'a Env, name: &str) -> Option<&'a str> {
-    env.get(name)
-        .map(String::as_str)
-        .filter(|value| Path::new(value).is_absolute())
+/// A variable's exact value as a path, when it is absolute by the running process's rules.
+pub(crate) fn absolute_variable(value: Option<&OsStr>) -> Option<&Path> {
+    value.map(Path::new).filter(|path| path.is_absolute())
 }
 
 /// The directory under the home, or `HOME` when the home is empty or not absolute.

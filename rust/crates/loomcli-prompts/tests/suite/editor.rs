@@ -1101,6 +1101,45 @@ async fn file_creation_failure_escapes_control_characters_in_the_tmpdir_folder()
     );
 }
 
+/// macOS refuses a file name outside UTF-8, so only Linux has such a folder.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_tmpdir_outside_utf8_is_refused_before_a_file_is_made_or_an_editor_starts() {
+    use std::os::unix::ffi::OsStringExt;
+    let folder = Folder::new();
+    let mut native = folder.0.join("t").into_os_string().into_vec();
+    native.push(0xff);
+    let native = PathBuf::from(std::ffi::OsString::from_vec(native));
+    let replaced = folder.0.join("t\u{fffd}");
+    std::fs::create_dir(&native).unwrap();
+    std::fs::create_dir(&replaced).unwrap();
+    let starts = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&starts);
+    let mock = mock_process(
+        MockFields::new()
+            .env_os("TMPDIR", native.clone())
+            .tmpdir(&native)
+            .terminal(MockTerminal::new(80, 24).keys([entry("\r")]))
+            .script("/bin/sh", move |_| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                async { Ok(ProgramAnswer::new()) }
+            }),
+    );
+    let (app, answer) = asking("edit", || EditorSettings::new("Notes").default("seed"));
+    assert_eq!(run(app, &mock).await, 1);
+    assert_eq!(
+        answered(&answer),
+        Some(Err(format!(
+            "vi|None|Cannot write the editor's file in \"{}\" (EILSEQ). Set TMPDIR to a folder you can write to, then run the command again.",
+            replaced.display()
+        )))
+    );
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+    for left in [&native, &replaced] {
+        assert_eq!(std::fs::read_dir(left).unwrap().count(), 0);
+    }
+}
+
 #[tokio::test]
 async fn an_editor_in_plain_mode_prints_each_frame_once() {
     use loomcli_core::{RenderingPolicy, Switch};

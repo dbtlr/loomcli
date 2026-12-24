@@ -1248,3 +1248,59 @@ async fn uninstall_with_no_shell_resolves_every_folder_a_later_shell_hands_over_
     fs::set_permissions(&blocked, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(after == before, "the installation changed");
 }
+
+// The folders a variable names are written and read by their bytes. The record holds UTF-8 paths,
+// so a script or startup line under such a folder is refused, and the folder its text spells is
+// left alone.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_install_refuses_the_folder_a_variable_names_and_leaves_the_one_its_text_spells() {
+    use crate::native_pair::{PATH_NOT_UTF8, pair};
+
+    for (shell, variable) in [
+        ("bash", "XDG_DATA_HOME"),
+        ("nu", "XDG_DATA_HOME"),
+        ("fish", "XDG_CONFIG_HOME"),
+        ("zsh", "ZDOTDIR"),
+        ("bash", "HOME"),
+    ] {
+        let b = Sandbox::new();
+        let (selected, spelled) = pair(&b.root, "folder");
+        let mut scenario = Scenario::new().native_env(variable, selected.as_os_str());
+        // The data folder falls under the home only with no variable of its own.
+        if variable == "HOME" {
+            scenario = scenario.unset("XDG_DATA_HOME");
+        }
+        let ran = run(&b, &["completion", "install", shell], scenario).await;
+        assert_eq!(
+            (ran.status, ran.stderr.as_str()),
+            (1, PATH_NOT_UTF8),
+            "{shell} {variable}"
+        );
+        for folder in [&selected, &spelled] {
+            assert_eq!(names_in(folder).len(), 0, "{shell} {variable}");
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_startup_file_is_judged_in_the_folder_zdotdir_names() {
+    use crate::native_pair::pair;
+
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let b = Sandbox::new();
+    let (selected, spelled) = pair(&b.root, "zdot");
+    fs::set_permissions(&selected, fs::Permissions::from_mode(0o500)).unwrap();
+    let scenario = Scenario::new().native_env("ZDOTDIR", selected.as_os_str());
+    let ran = run(&b, &["completion", "install", "zsh"], scenario).await;
+    fs::set_permissions(&selected, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(ran.status, 0, "{}", ran.stderr);
+    assert!(b.script("zsh").is_file());
+    assert_eq!(b.recorded("zsh")["lines"], json!([]));
+    for folder in [&selected, &spelled] {
+        assert_eq!(names_in(folder).len(), 0);
+    }
+}

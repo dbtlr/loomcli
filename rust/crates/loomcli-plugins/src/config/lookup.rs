@@ -202,7 +202,7 @@ fn home_of(host: &Host) -> Option<PathBuf> {
 /// `$XDG_CONFIG_HOME/<app>`, or `<home>/.config/<app>` when the variable is unset, empty, or
 /// relative. None when there is neither.
 fn user_folder(app: &str, host: &Host, home: Option<&Path>) -> Option<PathBuf> {
-    match host.env.get("XDG_CONFIG_HOME") {
+    match host.env_os("XDG_CONFIG_HOME") {
         Some(xdg) if Path::new(xdg).is_absolute() => {
             Some(resolve(Path::new("/"), Path::new(xdg)).join(app))
         }

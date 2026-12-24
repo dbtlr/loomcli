@@ -33,6 +33,8 @@ mod manpage_support;
 #[cfg(feature = "mcp")]
 #[path = "../mcp_support/mod.rs"]
 mod mcp_support;
+#[cfg(target_os = "linux")]
+mod native_pair;
 #[cfg(any(feature = "box", feature = "records", feature = "table"))]
 #[path = "../pack_support/mod.rs"]
 mod pack_support;

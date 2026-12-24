@@ -3,7 +3,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use loomcli_core::{Env, Error, MessageText};
+use loomcli_core::{Error, Host, MessageText};
 
 use super::manager::{Answer, Call, Manager, READ_LIMIT, Read, SUCCEEDED};
 use super::status::ServiceSession;
@@ -104,9 +104,9 @@ impl Backend {
     }
 
     /// The unit's path under the home folder and the environment.
-    pub(super) fn unit_path(self, label: &str, home: &Path, env: &Env) -> PathBuf {
+    pub(super) fn unit_path(self, label: &str, home: &Path, host: &Host) -> PathBuf {
         match self {
-            Backend::Systemd => systemd::unit_path(label, home, env),
+            Backend::Systemd => systemd::unit_path(label, home, host),
             Backend::Launchd => launchd::unit_path(label, home),
         }
     }

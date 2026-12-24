@@ -49,11 +49,9 @@ fn brew_formula(running: &Path) -> Option<&str> {
 }
 
 fn cargo_installation(directories: &DirectoryFacts, running: &Path) -> Option<Installation> {
-    let env = directories.env();
-    let install_root = absolute_variable(env, "CARGO_INSTALL_ROOT").map(Path::new);
+    let install_root = absolute_variable(directories.env_os("CARGO_INSTALL_ROOT"));
     let default_home = directories.home().join(".cargo");
-    let cargo_home = absolute_variable(env, "CARGO_HOME")
-        .map(Path::new)
+    let cargo_home = absolute_variable(directories.env_os("CARGO_HOME"))
         .or_else(|| default_home.is_absolute().then_some(default_home.as_path()));
     [install_root, cargo_home]
         .into_iter()
