@@ -36,10 +36,10 @@ impl From<serde_json::Error> for EncodeError {
 }
 
 /// Writes floats as ECMAScript's `Number.prototype.toString` does, over serde_json's compact or
-/// two-space pretty layout, which already match `JSON.stringify` for every other token.
-enum JsFormatter {
+/// pretty layout, the latter in any indentation, which already match `JSON.stringify` for every other token.
+enum JsFormatter<'a> {
     Compact(CompactFormatter),
-    Pretty(PrettyFormatter<'static>),
+    Pretty(PrettyFormatter<'a>),
 }
 
 /// Forwards a layout call to whichever layout the formatter holds.
@@ -52,7 +52,7 @@ macro_rules! layout {
     };
 }
 
-impl Formatter for JsFormatter {
+impl Formatter for JsFormatter<'_> {
     fn write_f64<W: ?Sized + io::Write>(&mut self, writer: &mut W, value: f64) -> io::Result<()> {
         writer.write_all(js_float_text(value).as_bytes())
     }
@@ -160,11 +160,32 @@ pub(crate) fn stringify<T: Serialize + ?Sized>(
     value: &T,
     indent: bool,
 ) -> Result<String, EncodeError> {
-    let formatter = if indent {
-        JsFormatter::Pretty(PrettyFormatter::with_indent(b"  "))
-    } else {
-        JsFormatter::Compact(CompactFormatter)
-    };
+    write(
+        value,
+        if indent {
+            JsFormatter::Pretty(PrettyFormatter::with_indent(b"  "))
+        } else {
+            JsFormatter::Compact(CompactFormatter)
+        },
+    )
+}
+
+/// `JSON.stringify(value, null, indent)`, for an indentation of any length.
+#[cfg(feature = "installation")]
+pub(crate) fn stringify_indented<T: Serialize + ?Sized>(
+    value: &T,
+    indent: &str,
+) -> Result<String, EncodeError> {
+    write(
+        value,
+        JsFormatter::Pretty(PrettyFormatter::with_indent(indent.as_bytes())),
+    )
+}
+
+fn write<T: Serialize + ?Sized>(
+    value: &T,
+    formatter: JsFormatter<'_>,
+) -> Result<String, EncodeError> {
     let mut bytes = Vec::new();
     let mut serializer = serde_json::Serializer::with_formatter(&mut bytes, formatter);
     value.serialize(&mut serializer)?;

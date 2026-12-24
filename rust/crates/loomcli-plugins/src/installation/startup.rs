@@ -22,14 +22,14 @@ pub enum StartupEncoding {
 
 /// A startup file's text, its byte order mark excluded, and the encoding it was read in.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct StartupText {
-    pub(super) encoding: StartupEncoding,
-    pub(super) text: String,
+pub(crate) struct StartupText {
+    pub(crate) encoding: StartupEncoding,
+    pub(crate) text: String,
 }
 
 /// Why a startup file that is there is not a regular file, followed through a symbolic link.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum NotFile {
+pub(crate) enum NotFile {
     /// A link to nothing.
     Link,
     Directory,
@@ -74,7 +74,7 @@ fn decode(bytes: Vec<u8>) -> Option<StartupText> {
 }
 
 /// A whole file's text as UTF-8, with the byte order mark first when the file was read with one.
-fn encode(text: &str, encoding: StartupEncoding) -> Vec<u8> {
+pub(super) fn encode(text: &str, encoding: StartupEncoding) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(text.len() + UTF8_MARK.len());
     if encoding == StartupEncoding::Utf8Bom {
         bytes.extend_from_slice(UTF8_MARK);

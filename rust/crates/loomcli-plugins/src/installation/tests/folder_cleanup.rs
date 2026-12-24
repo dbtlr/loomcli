@@ -8,9 +8,9 @@ use loomcli_core::{Application, Context, Plugin, RunOptions};
 use loomcli_testing::{MockFields, mock_process};
 
 use super::super::{
-    FolderFile, Step, remove_folder_leftovers, remove_whole, set_probe, staging_path, write_folder,
+    FolderFile, Step, remove_folder_leftovers, remove_whole, staging_path, write_folder,
 };
-use super::{Sandbox, assert_changed_meanwhile};
+use super::{Sandbox, assert_changed_meanwhile, at_steps};
 
 type Remove = fn(&Path) -> io::Result<()>;
 
@@ -82,18 +82,15 @@ fn cleanup_before_last_file(step: Step<'_>) {
 #[test]
 fn cleanup_that_stops_after_one_entry_never_lets_the_owner_publish_a_short_folder() {
     let (_sandbox, folder) = installed_folder();
-    assert!(set_probe(cleanup_before_last_file));
     INTERRUPT_CLEANUP.set(true);
-    let error = write_folder(
-        &folder,
-        &[
-            FolderFile::new("SKILL.md", "new"),
-            FolderFile::new("b.md", "new"),
-            FolderFile::new("c.md", "new"),
-        ],
-        None,
-    )
-    .unwrap_err();
+    let files = [
+        FolderFile::new("SKILL.md", "new"),
+        FolderFile::new("b.md", "new"),
+        FolderFile::new("c.md", "new"),
+    ];
+    let error = at_steps(cleanup_before_last_file, || {
+        write_folder(&folder, &files, None).unwrap_err()
+    });
     assert_changed_meanwhile(error, &folder);
     assert_eq!(fs::read_to_string(folder.join("SKILL.md")).unwrap(), "old");
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);

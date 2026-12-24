@@ -1,0 +1,18 @@
+{
+  "description": "The hooks Command group where neither coding agent is installed: help for the group and each child, a bad --agent, and each child with no agent found and nothing recorded, in text and in JSON.",
+  "cases": [
+    {"id":"agent-hooks-help","app":"agent-hooks","argv":["hooks","--help"],"env":{"CLAUDE_CONFIG_DIR":"{sandbox}/claude","CODEX_HOME":"{sandbox}/codex"}},
+    {"id":"agent-hooks-install-help","app":"agent-hooks","argv":["hooks","install","--help"],"env":{"CLAUDE_CONFIG_DIR":"{sandbox}/claude","CODEX_HOME":"{sandbox}/codex"}},
+    {"id":"agent-hooks-status-help","app":"agent-hooks","argv":["hooks","status","--help"],"env":{"CLAUDE_CONFIG_DIR":"{sandbox}/claude","CODEX_HOME":"{sandbox}/codex"}},
+    {"id":"agent-hooks-uninstall-help","app":"agent-hooks","argv":["hooks","uninstall","--help"],"env":{"CLAUDE_CONFIG_DIR":"{sandbox}/claude","CODEX_HOME":"{sandbox}/codex"}},
+    {"id":"agent-hooks-install-bad-agent","app":"agent-hooks","argv":["hooks","install","--agent","vim"],"env":{"CLAUDE_CONFIG_DIR":"{sandbox}/claude","CODEX_HOME":"{sandbox}/codex"}},
+    {"id":"agent-hooks-install-no-agent","app":"agent-hooks","argv":["hooks","install"],"env":{"CLAUDE_CONFIG_DIR":"{sandbox}/claude","CODEX_HOME":"{sandbox}/codex"},"note":"Neither agent's folder exists."},
+    {"id":"agent-hooks-install-no-agent-json","app":"agent-hooks","argv":["hooks","install","--format","json"],"env":{"CLAUDE_CONFIG_DIR":"{sandbox}/claude","CODEX_HOME":"{sandbox}/codex"}},
+    {"id":"agent-hooks-install-named-agent-missing","app":"agent-hooks","argv":["hooks","install","--agent","codex"],"env":{"CLAUDE_CONFIG_DIR":"{sandbox}/claude","CODEX_HOME":"{sandbox}/codex"}},
+    {"id":"agent-hooks-status-no-agent","app":"agent-hooks","argv":["hooks","status"],"env":{"CLAUDE_CONFIG_DIR":"{sandbox}/claude","CODEX_HOME":"{sandbox}/codex"},"note":"Both agents are skipped, so no row is reported."},
+    {"id":"agent-hooks-status-no-agent-json","app":"agent-hooks","argv":["hooks","status","--format","json"],"env":{"CLAUDE_CONFIG_DIR":"{sandbox}/claude","CODEX_HOME":"{sandbox}/codex"}},
+    {"id":"agent-hooks-uninstall-nothing","app":"agent-hooks","argv":["hooks","uninstall"],"env":{"CLAUDE_CONFIG_DIR":"{sandbox}/claude","CODEX_HOME":"{sandbox}/codex"}},
+    {"id":"agent-hooks-uninstall-nothing-named-agent","app":"agent-hooks","argv":["hooks","uninstall","--agent","codex"],"env":{"CLAUDE_CONFIG_DIR":"{sandbox}/claude","CODEX_HOME":"{sandbox}/codex"}},
+    {"id":"agent-hooks-uninstall-nothing-json","app":"agent-hooks","argv":["hooks","uninstall","--format","json"],"env":{"CLAUDE_CONFIG_DIR":"{sandbox}/claude","CODEX_HOME":"{sandbox}/codex"}}
+  ]
+}

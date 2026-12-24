@@ -1,0 +1,12 @@
+agent-hooks hooks uninstall · Remove this application's hooks from your coding agents.
+
+USAGE
+  agent-hooks hooks uninstall [options]
+
+OPTIONS
+      --agent <agent>    The agent to remove them from: claude or codex. Every agent they were added to when left out. One of: claude, codex.
+      --format <format>  Select the output format, text by default. One of: text, json, jsonl.
+      --fields <fields>  Select top-level fields of json and jsonl output, as a comma list.  (repeatable)
+
+GLOBAL OPTIONS
+  -h, --help  Show this help.

@@ -1,0 +1,12 @@
+agent-hooks hooks status · Report whether this application's hooks are in your coding agents' settings.
+
+USAGE
+  agent-hooks hooks status [options]
+
+OPTIONS
+      --agent <agent>    The agent to report on: claude or codex. Every agent found when left out. One of: claude, codex.
+      --format <format>  Select the output format, text by default. One of: text, json, jsonl.
+      --fields <fields>  Select top-level fields of json and jsonl output, as a comma list.  (repeatable)
+
+GLOBAL OPTIONS
+  -h, --help  Show this help.

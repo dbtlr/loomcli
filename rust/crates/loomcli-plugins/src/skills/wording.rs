@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use crate::help::cells::labeled_aliases;
+use crate::shell_quoting::shell_word;
 use loomcli_core::escape_control_characters;
 
 pub(super) fn unknown_command_path(skill: Option<&str>, path: &[String]) -> (String, &'static str) {
@@ -106,12 +107,5 @@ pub(super) fn directory_word(root: &Path) -> String {
         word.push('\'');
         return word;
     };
-    if root
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || b"_./:-".contains(&byte))
-    {
-        escape_control_characters(root)
-    } else {
-        escape_control_characters(&format!("'{}'", root.replace('\'', r"'\''")))
-    }
+    escape_control_characters(&shell_word(root))
 }

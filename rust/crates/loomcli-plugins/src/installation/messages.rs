@@ -23,8 +23,7 @@ mod sentences {
 
     pub(super) const RUN_CANCELLED: &str = "The run was cancelled.";
 
-    pub(super) const PATH_NOT_UTF8: &str =
-        "The installation record holds UTF-8 paths, and a path is not UTF-8.";
+    pub(super) const PATH_NOT_UTF8: &str = "The installation record holds UTF-8 paths, and the path of a file it would list is not UTF-8. Use a folder whose path is UTF-8, then run the command again.";
 
     pub(super) fn startup_file_unreadable(path: &str) -> String {
         format!(
@@ -84,6 +83,13 @@ mod sentences {
     pub(super) fn folder_changed_meanwhile(path: &std::path::Path) -> String {
         format!(
             "Cannot write {} because another run changed the folder at the same time. Wait for that run to finish, then run the command again.",
+            shown_path(path)
+        )
+    }
+
+    pub(super) fn json_file_changed(path: &std::path::Path) -> String {
+        format!(
+            "Cannot change {} because it changed while it was being read. Run the command again.",
             shown_path(path)
         )
     }

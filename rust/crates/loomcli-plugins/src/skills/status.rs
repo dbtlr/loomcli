@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use loomcli_core::{Error, FatalError, Phrase, ViewContext, width};
+use loomcli_core::{Error, FatalError, Phrase, ViewContext};
 use serde::Serialize;
 
 use super::Declared;
@@ -11,6 +11,7 @@ use super::load::{LoadedSkill, load_for_run};
 use super::messages;
 use super::project::{ProjectRequest, directory_needs_project, project_folder, project_skills};
 use super::targets::{Target, selected_targets};
+use crate::aligned_rows::aligned_rows;
 use crate::installation::{
     InstallationError, Observed, PluginRecord, RecordedFolder, RecordedRead, changed_references,
     exists, observe, stale_files,
@@ -257,22 +258,12 @@ pub(super) fn text(row: &SkillStatus, index: usize, context: &ViewContext) -> St
             context.style.escape(&context.localize(note)),
         ));
     }
-    let column = rows
-        .iter()
-        .map(|(label, _)| width(label))
-        .max()
-        .unwrap_or_default()
-        + 2;
-    let mut text = format!(
-        "{}{} for {}: {}\n",
+    format!(
+        "{}{} for {}: {}\n{}",
         if index == 0 { "" } else { "\n" },
         shown(&row.skill),
         row.target,
         row.state.name(),
-    );
-    for (label, value) in rows {
-        let padding = " ".repeat(column - width(&label));
-        text.push_str(&format!("  {label}{padding}{value}\n"));
-    }
-    text
+        aligned_rows(&rows),
+    )
 }

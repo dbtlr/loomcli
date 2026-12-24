@@ -2078,6 +2078,7 @@ the corresponding member. A stated destination stream is shared through its `Arc
 
 | Feature | Module | Also enables |
 | --- | --- | --- |
+| `agent-hooks` | `agent_hooks` | `installation`, `format-views`, `dep:loomcli-validators`, `dep:rustix` (Unix) |
 | `background`, `color`, `dotenv`, `interaction`, `plain`, `theme`, `verbose` | the plugin | |
 | `completion` | `completion` | `completion-extension`, `installation`, `dep:rustix` (Unix), `dep:tokio`, `tokio/macros` |
 | `config` | `config` | `config-extension`, `dep:unicode-general-category` |
@@ -2243,6 +2244,21 @@ terminal need appear on its page and in the index. Option entries use the canoni
 when available and the short spelling for a short-only option. The index also lists visible global
 options. Help, man page, and command reference rows use `; ` between facts and `, ` between names
 within a fact.
+
+### Agent hooks
+
+`agent_hooks(hooks)` takes any iterator of `AgentHook` values, which the author builds, and returns
+the plugin. `AgentHook::new(event, run)` takes an `AgentHookEvent`, the enum of the twelve events
+both agents run a hook at. `AgentHook::matching(event, matcher, run)` takes an
+`AgentHookFilteredEvent`, which has no `UserPromptSubmit` or `Stop`, so a matcher the reference's
+type refuses does not compile here either, and every hook is still one type in one list.
+`.timeout_seconds(u64)` and `.status_message(text)` set the optional facts. The matcher has no
+setter, because a setter could not tell which event the hook holds.
+
+`status` sends `AgentHookStatus` rows, and `install` and `uninstall` send `AgentHookChange` rows.
+Each is `#[non_exhaustive]` with public fields in the reference's member order. A `file` member
+writes a byte outside UTF-8 as `\xFF`, and `install` refuses such a path before it changes anything,
+because the installation record holds UTF-8 text.
 
 ## 13. Lint rules and TypeScript-only type rules
 

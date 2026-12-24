@@ -7,12 +7,13 @@ use serde_json::{Map, Value};
 
 use super::backend::Backend;
 use super::children::Installed;
-use super::members::{aligned_rows, member_rows, unreserved};
+use super::members::{member_rows, unreserved};
 use super::messages;
 use super::status::{
     NotePhrases, ServiceFile, ServiceLogs, ServiceSession, log_rows, note_rows, notes_of,
     output_rows,
 };
+use crate::aligned_rows::aligned_rows;
 
 /// The manager that supervises the unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

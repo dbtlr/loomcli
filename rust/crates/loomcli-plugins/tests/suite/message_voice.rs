@@ -17,6 +17,17 @@ const NOTE: &str = "The JSON view prints the note as it is, and the text view es
 /// or Loom chose.
 const PLAIN: &[Plain<'_>] = &[
     Plain::new(
+        "agent_hooks/messages.rs",
+        &[
+            "missing_note",
+            "modified_note",
+            "stale_note",
+            "unrecorded_note",
+        ],
+        NOTE,
+    ),
+    Plain::new("agent_hooks/wording.rs", &["plain_child_words"], NOTE),
+    Plain::new(
         "completion/messages.rs",
         &["completion_not_refreshed"],
         REFRESH_LINE,

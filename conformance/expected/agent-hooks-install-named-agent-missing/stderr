@@ -1,0 +1,1 @@
+agent-hooks hooks install cannot add its hooks for codex, because {sandbox}/codex does not exist. Install codex and start it once, or leave out --agent.

@@ -11,8 +11,13 @@
 /// The package part of every identity the pack declares: `@loomcli/plugins/<plugin>`.
 pub const PACKAGE_NAME: &str = "@loomcli/plugins";
 
+#[cfg(feature = "agent-hooks")]
+pub mod agent_hooks;
 #[cfg(any(feature = "completion", feature = "help-views"))]
 mod aliases;
+// The labeled rows under a status headline.
+#[cfg(any(feature = "agent-hooks", feature = "service", feature = "skills"))]
+mod aligned_rows;
 #[cfg(feature = "background")]
 pub mod background;
 #[cfg(feature = "box")]
@@ -37,9 +42,14 @@ pub mod dotenv;
 pub mod external_commands;
 #[cfg(any(feature = "format", feature = "format-views"))]
 pub mod format;
-// The JSON text the formatter's views and the manifest write: `JSON.stringify`'s bytes. The manifest
-// writes no failures, so a build without the format views leaves the failure type unread.
-#[cfg(any(feature = "format-views", feature = "manifest"))]
+// The JSON text the formatter's views, the manifest, and the installation record write:
+// `JSON.stringify`'s bytes. The last two write no failures, so a build without the format views
+// leaves the failure type unread.
+#[cfg(any(
+    feature = "format-views",
+    feature = "manifest",
+    feature = "installation"
+))]
 #[cfg_attr(not(feature = "format-views"), allow(dead_code))]
 mod encode;
 #[cfg(feature = "heading")]
@@ -53,6 +63,9 @@ mod installation;
 pub use installation::test_support as installation_test_support;
 #[cfg(feature = "interaction")]
 pub mod interaction;
+// The configuration plugin reads JSON with comments, and the installation module strict JSON.
+#[cfg(any(feature = "config", feature = "installation"))]
+mod json_scan;
 #[cfg(any(
     feature = "box",
     feature = "heading",
@@ -111,6 +124,8 @@ mod messages;
 mod option_groups;
 #[cfg(feature = "plain")]
 pub mod plain;
+#[cfg(any(feature = "agent-hooks", feature = "config"))]
+mod position;
 #[cfg(feature = "prose")]
 pub mod prose;
 #[cfg(feature = "records")]
@@ -121,8 +136,14 @@ pub mod rule;
 pub mod self_update;
 #[cfg(feature = "service")]
 pub mod service;
-#[cfg(any(feature = "completion", feature = "manpage"))]
-// The man page uses only `fish_quoted`; the other quoting forms serve the completion scripts.
+#[cfg(any(
+    feature = "agent-hooks",
+    feature = "completion",
+    feature = "manpage",
+    feature = "skills"
+))]
+// The man page uses only `fish_quoted`, and the agent hooks and skills only `shell_word`; the other
+// quoting forms serve the completion scripts.
 #[cfg_attr(not(feature = "completion"), allow(dead_code))]
 mod shell_quoting;
 #[cfg(feature = "skills")]
@@ -160,6 +181,8 @@ mod wording;
 loomcli_core::message_registry!("loomcli-plugins", {
     #[cfg(any(feature = "completion-extension", feature = "format-views", feature = "manifest", feature = "installation", feature = "records", feature = "help-views"))]
     common => messages,
+    #[cfg(feature = "agent-hooks")]
+    agent_hooks => agent_hooks::messages,
     #[cfg(feature = "background")]
     background => background::messages,
     #[cfg(feature = "completion")]

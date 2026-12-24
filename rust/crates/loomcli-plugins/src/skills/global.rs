@@ -13,8 +13,8 @@ use super::targets::{Place, Target, global_places, selected_targets};
 use super::{WritingVerb, messages};
 use crate::installation::{
     InstallOutcome, InstallRequest, InstallationError, Installed, InstalledFolder, PluginRecord,
-    RecordedFolder, RecordedRead, Refusal, RefusalReason, UninstallOutcome, changed_references,
-    folder_refusals, real_path, record_directory, stale_files,
+    RecordedFolder, RecordedRead, Refusal, RefusalReason, UninstallOutcome, UninstallRequest,
+    changed_references, folder_refusals, real_path, record_directory, stale_files,
 };
 
 /// What a child reads from its action: the application, the run, and the lanes it writes.
@@ -362,7 +362,8 @@ pub(super) async fn install_global(
 /// a folder one target cannot give up fails the run with no target changed.
 fn check_removals(record: &Path, recording: &[Recorded]) -> Result<(), Error> {
     for entry in recording {
-        PluginRecord::new(record, record_name(entry.place.target)).check_uninstall(&[])?;
+        PluginRecord::new(record, record_name(entry.place.target))
+            .check_uninstall(&UninstallRequest::new())?;
     }
     Ok(())
 }
@@ -370,7 +371,7 @@ fn check_removals(record: &Path, recording: &[Recorded]) -> Result<(), Error> {
 /// Removes one target's recorded folders through the module and states each.
 async fn remove_target(run: &ChildRun<'_>, record: &Path, entry: &Recorded) -> Result<(), Error> {
     let file = PluginRecord::new(record, record_name(entry.place.target)).with_log(run.log);
-    match file.uninstall(&[], run.signal)? {
+    match file.uninstall(&UninstallRequest::new(), run.signal)? {
         UninstallOutcome::Refused(refused) => {
             let path = refused.first().map_or(record, |refusal| &refusal.path);
             Err(FatalError::new(messages::record(run.name, path, "uninstall")).into())

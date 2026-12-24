@@ -82,10 +82,11 @@ The script uses the workspace's built applications and never rebuilds them. Repe
 
 ## Cases
 
-The shared set has 546 cases.
+The shared set has 559 cases.
 
 | Group file               | Cases | Covers |
 | ------------------------ | ----: | ------ |
+| `agent-hooks`            |    13 | The `hooks` group with neither coding agent installed: help for the group and each child, a bad `--agent`, `install` with no agent found and with a named one missing, `status` with no agent found, and `uninstall` with nothing recorded, in text and in JSON |
 | `agents-manifest`        |    16 | `--manifest` at the root, at a value, rows, deprecated, hidden, nested, group and plugin Command, through an alias, under forced color, `--format`, held faults, and an unknown command |
 | `agents-mcp`             |    72 | Scripted sessions on all three protocol revisions: the handshake, the tool listing, calls and their inputs, failures and `structuredContent`, protocol errors, request ids, a subscription, and the `mcp` Command's own usage failures |
 | `interrupted`            |     6 | A source yields one row and fails under piped output, list with and without forced color, table, JSON and JSON Lines |
@@ -100,6 +101,8 @@ The shared set has 546 cases.
 | `projections-flat`       |    13 | A root with arguments and no `help` command: help, held faults, the word `help`, `--manifest` |
 | `sources-inputs`         |    44 | A native content argument beside the `completion` group: stdin placement, file checks, `--` before a hyphenated file or a command name, text decoding, completion, the table view, formats, forced color |
 | `sources-options`        |    47 | Catalog validators, short groups, an option alias, repeated flags, `SOURCES_LIMIT` and `SOURCES_MARK`, configuration files and discovery, precedence of flag, environment, file and default |
+
+`agent-hooks` declares two hooks, one with a matcher, and installs help and the formatter. Every case points `CLAUDE_CONFIG_DIR` and `CODEX_HOME` at folders under `{sandbox}` that do not exist, so no case adds a hook, whose command is the program's own path.
 
 The agents application serves a fixed roster of three agents, so its cases prove what the manifest and the MCP plugin produce and nothing about a document. `show` declares a value result and `list` a rows result, and each names the formatter's `json` view for its tool, so a completed call carries [`structuredContent`](../docs/plugins/mcp.md): an object and an array on `2026-07-28`, and on an initialize-era revision the object alone, while the array answers text alone.
 
@@ -118,7 +121,7 @@ Capture runs on pipes, so these cannot be exercised:
 - Terminal-only behavior: wrapping at a live terminal width (pipes print unwrapped), paging, live regions and progress rendering, spinners, and every question or prompt. The "missing required input" failure that appears when `--file` is absent at a terminal never occurs, because an empty stdin pipe counts as an available source (the case `outcomes-usage-missing-document-empty-stdin` records what happens instead).
 - The default view of a Command that names a piped view, such as `outcomes entries`: off a terminal the piped view renders, so a case reaches the default only by selecting it, as `outcomes-format-entries-list` does with `-o list`.
 - Signals, cancellation exit codes (129, 130, 131, 143), and the closed-reader exit 141.
-- Machine-specific output, excluded rather than normalized: `mcp config` and `mcp install` (they embed the absolute path of the program), `manpage install`, `manpage update`, and `completion install` (they write into the home folder and print its path). The `configuration` plugin's on-disk state under the sandbox home is not captured.
+- Machine-specific output, excluded rather than normalized: `mcp config` and `mcp install` (they embed the absolute path of the program), `manpage install`, `manpage update`, and `completion install` (they write into the home folder and print its path), and `hooks install` and `hooks status` once an agent is found (they write or print the program's path). The `configuration` plugin's on-disk state under the sandbox home is not captured.
 - Output that depends on the platform: no case prints one, and the expected files are the Linux capture (see `platform` in `META.json`).
 - MCP behavior that needs overlapping requests: cancellation (`notifications/cancelled`), progress notifications from a long call, and the in-flight duplicate-id error. A scripted session answers one request before sending the next.
 - Terminal-only content input: stdin is always a pipe, and an inherited empty pipe counts as a source, so almost every sources case that names files ends with an empty `stdin` row. A run with files alone, and the "Expected at least 1 readable source" failure, need a terminal stdin and appear in no case.

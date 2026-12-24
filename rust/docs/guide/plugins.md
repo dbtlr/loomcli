@@ -13,6 +13,7 @@ Core installs no plugin. Help, `--version`, `--format`, the manifest, MCP, and c
 
 ```rust
 use loomcli_core::{Application, Command, Context, GroupApplication, ThemeMapping};
+use loomcli_plugins::agent_hooks::{AgentHook, AgentHookEvent, agent_hooks};
 use loomcli_plugins::background::background;
 use loomcli_plugins::color::color;
 use loomcli_plugins::completion::completion;
@@ -58,6 +59,7 @@ fn notes() -> GroupApplication {
             completion(),
             manpage(),
             skills(Vec::new()).plugin(),
+            agent_hooks([AgentHook::new(AgentHookEvent::SessionStart, ["guide"])]),
             color(),
             verbose(),
             background(),
@@ -72,6 +74,13 @@ fn notes() -> GroupApplication {
         .description("Keep notes in sync.")
         .version("1.0.0")
         .command(
+            Command::new("guide")
+                .description("Print how to use notes.")
+                .action(|context: Context| async move {
+                    context.out.print("Run notes serve to sync notes.").await
+                }),
+        )
+        .command(
             Command::new("serve")
                 .description("Keep the notes in sync until stopped.")
                 .action(|context: Context| async move { context.out.print("serving").await }),
@@ -81,7 +90,7 @@ fn notes() -> GroupApplication {
 loomcli_testing::assert_assembles(&notes());
 ```
 
-That application needs the features `background`, `color`, `completion`, `config-toml`, `dotenv`, `format`, `help`, `interaction`, `logging`, `manifest`, `manpage`, `mcp`, `self-update`, `service`, `skills`, `suggestions`, `theme`, `verbose`, and `version`. A plugin with settings returns a settings builder (`Help`, `Format`, `Version`, `Manifest`, `Mcp`, `Completion`) that converts into a plugin in the list. `.plugin()` converts it explicitly. A root with an action may declare arguments beside the Commands its plugins attach.
+That application needs the features `agent-hooks`, `background`, `color`, `completion`, `config-toml`, `dotenv`, `format`, `help`, `interaction`, `logging`, `manifest`, `manpage`, `mcp`, `self-update`, `service`, `skills`, `suggestions`, `theme`, `verbose`, and `version`. A plugin with settings returns a settings builder (`Help`, `Format`, `Version`, `Manifest`, `Mcp`, `Completion`) that converts into a plugin in the list. `.plugin()` converts it explicitly. A root with an action may declare arguments beside the Commands its plugins attach.
 
 A plugin that defines extensions keeps their descriptors in its `extension` module behind a feature of its own (`help-extension`, `manifest-extension`, `mcp-extension`, `config-extension`, `completion-extension`, `skills-extension`), and a plugin that declares views keeps them in its `views` module (`help-views`, `version-views`, `format-views`). A crate that supplies values to a plugin's extensions, such as a plugin crate that adds help sections, turns on the extension feature alone, and the application that installs the plugin turns on the plugin.
 
@@ -360,6 +369,13 @@ Feature `skills`; `skills(list)`, with `.folder(path)` and `.embedded_folder(lis
   `app skills status` reports whether each skill is installed and up to date, and `--project` checks the repository's skills.
   On both commands, `--project -C <directory>` or `--project --directory <directory>` starts the search at the named directory, including Unix paths outside UTF-8. Status escapes non-Unicode bytes in the folder name and uses dollar-single-quotes with octal escapes for those bytes in a suggested Bash or Zsh command.
 - **Author:** Use `Skills::select_commands` to choose which Command references a skill includes, or call `skills::command_references` to generate the Markdown from a built graph. See [skill Command references](../design/core-api.md#skills).
+
+### Agent hooks
+
+Feature `agent-hooks`; `agent_hooks(hooks)`, with a list of `AgentHook` values.
+
+- **Operator:** `app hooks install` adds the application's own commands to the hooks Claude Code and Codex run at their events, such as the start of a session, in each agent's user-level file. `app hooks status` reports each one as `missing`, `current`, `stale`, or `modified` with what to do about it, and `app hooks uninstall` removes only what an install added. An install keeps every other byte of the agent's file and leaves a hook the operator changed. Codex runs a new hook only after the operator reviews it under `/hooks`.
+- **Author:** `AgentHook::new(AgentHookEvent::Stop, ["save"])` runs `app save` at every occurrence of the event, and `AgentHook::matching(AgentHookFilteredEvent::SessionStart, "startup", ["guide", "--hook"])` at the ones the matcher selects. `UserPromptSubmit` and `Stop` are not filtered events, so a matcher there does not compile. `.timeout_seconds(n)` and `.status_message(text)` set the time limit and what the agent shows while the command runs. The commands work on Linux and macOS. See the [agent hooks reference](../../../docs/plugins/agent-hooks.md).
 
 ## Lifecycle
 

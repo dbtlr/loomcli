@@ -1,7 +1,8 @@
 //! A first-party plugin's file in the installation record, `<plugin>.json`: the directories the
 //! installed-files module created, each file it installed with its digest, each installed folder
-//! with its per-file digests, each startup line by its startup file's path and its text, and each agent
-//! registration by its name and command line. Only the module reads or writes it, and it replaces
+//! with its per-file digests, each startup line by its startup file's path and its text, each JSON
+//! entry by its file's path, its pointer, and its value, and each agent registration by its name
+//! and command line. Only the module reads or writes it, and it replaces
 //! the file whole, through a staging file and a rename.
 //!
 //! The bytes are the reference's: one line of JSON, the members in the contract's order, then a
@@ -14,12 +15,13 @@ use std::path::{Path, PathBuf};
 use loomcli_core::Log;
 
 use crate::change_events::file_written;
+use crate::encode::stringify;
 
 use serde_json::{Map, Value};
 
 use super::InstallationError;
 use super::disk::{self, ReplaceOptions};
-use super::reach::{read_failure, write_failure};
+use super::reach::{read_failure, with_sentence, write_failure};
 
 /// A recorded file and the digest the module wrote to it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,6 +108,32 @@ pub struct PendingLine {
     pub intended: Option<String>,
 }
 
+/// A value in an array of a JSON file the operator owns, recorded by the file's path, the member
+/// names that lead to the array, and the value, never the file's digest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JsonEntry {
+    /// The JSON file's absolute path.
+    pub path: PathBuf,
+    /// The member names that lead to the array, never empty.
+    pub pointer: Vec<String>,
+    /// The value, never `null`, which a pending entry reads as none.
+    pub value: Value,
+}
+
+/// A JSON entry an install or uninstall under way touches: the value recorded before, `None` for
+/// none, and the one it will hold, `None` when the entry is being removed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingEntry {
+    /// The JSON file's absolute path.
+    pub path: PathBuf,
+    /// The member names that lead to the array, never empty.
+    pub pointer: Vec<String>,
+    /// The value before.
+    pub prior: Option<Value>,
+    /// The value after.
+    pub intended: Option<Value>,
+}
+
 /// A registration an agent holds, recorded by its name and the command line it starts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordedRegistration {
@@ -138,6 +166,8 @@ pub struct Committed {
     pub folders: Vec<RecordedFolder>,
     /// The startup lines it added.
     pub lines: Vec<StartupLine>,
+    /// The JSON entries it added.
+    pub entries: Vec<JsonEntry>,
     /// The registrations an agent holds.
     pub registrations: Vec<RecordedRegistration>,
 }
@@ -153,6 +183,8 @@ pub struct Pending {
     pub folders: Vec<PendingFolder>,
     /// The startup lines it adds, replaces, or removes.
     pub lines: Vec<PendingLine>,
+    /// The JSON entries it adds, replaces, holds, or removes.
+    pub entries: Vec<PendingEntry>,
     /// The registrations the agent's call adds or removes.
     pub registrations: Vec<PendingRegistration>,
 }
@@ -331,10 +363,34 @@ fn pending_line_of(value: &Value) -> Option<PendingLine> {
     })
 }
 
-/// A command line, a nonempty list of words, or `None` for anything else.
-fn command_line_of(value: &Value) -> Option<Vec<String>> {
-    let words = every_of(Some(value), |word| word.as_str().map(str::to_owned))?;
-    (!words.is_empty()).then_some(words)
+/// A nonempty list of texts, as a pointer's names and a command line's words are, or `None` for
+/// anything else.
+fn texts_of(value: &Value) -> Option<Vec<String>> {
+    let texts = every_of(Some(value), |text| text.as_str().map(str::to_owned))?;
+    (!texts.is_empty()).then_some(texts)
+}
+
+fn json_entry_of(value: &Value) -> Option<JsonEntry> {
+    let members = value.as_object()?;
+    Some(JsonEntry {
+        path: absolute_path(members.get("path")?)?,
+        pointer: texts_of(members.get("pointer")?)?,
+        value: members
+            .get("value")
+            .filter(|value| !value.is_null())?
+            .clone(),
+    })
+}
+
+fn pending_entry_of(value: &Value) -> Option<PendingEntry> {
+    let members = value.as_object()?;
+    let held = |value: &Value| Some(value.clone());
+    Some(PendingEntry {
+        path: absolute_path(members.get("path")?)?,
+        pointer: texts_of(members.get("pointer")?)?,
+        prior: or_null(members.get("prior"), held)?,
+        intended: or_null(members.get("intended"), held)?,
+    })
 }
 
 /// A registration's name: nonempty text.
@@ -350,7 +406,7 @@ fn recorded_registration_of(value: &Value) -> Option<RecordedRegistration> {
     let name = name_of(members.get("name"))?;
     Some(RecordedRegistration {
         name,
-        command: command_line_of(members.get("command")?)?,
+        command: texts_of(members.get("command")?)?,
     })
 }
 
@@ -359,8 +415,8 @@ fn pending_registration_of(value: &Value) -> Option<PendingRegistration> {
     let name = name_of(members.get("name"))?;
     Some(PendingRegistration {
         name,
-        prior: or_null(members.get("prior"), command_line_of)?,
-        intended: or_null(members.get("intended"), command_line_of)?,
+        prior: or_null(members.get("prior"), texts_of)?,
+        intended: or_null(members.get("intended"), texts_of)?,
     })
 }
 
@@ -373,6 +429,7 @@ fn plugin_file_of(members: &Map<String, Value>, format: u8) -> Option<PluginFile
             files: every_of(members.get("files"), committed_file_of)?,
             folders: optional_of(members.get("folders"), recorded_folder_of)?,
             lines: optional_of(members.get("lines"), startup_line_of)?,
+            entries: optional_of(members.get("entries"), json_entry_of)?,
             registrations: optional_of(members.get("registrations"), recorded_registration_of)?,
         })),
         Some("pending") => Some(PluginFile::Pending(Pending {
@@ -382,6 +439,7 @@ fn plugin_file_of(members: &Map<String, Value>, format: u8) -> Option<PluginFile
                 pending_folder_of(value, format)
             })?,
             lines: optional_of(members.get("lines"), pending_line_of)?,
+            entries: optional_of(members.get("entries"), pending_entry_of)?,
             registrations: optional_of(members.get("registrations"), pending_registration_of)?,
         })),
         _ => None,
@@ -421,9 +479,9 @@ pub(super) fn read_plugin_file(path: &Path) -> io::Result<PluginFileRead> {
 /// A path as the record spells it: its text, which must be UTF-8 for JSON to hold it.
 fn path_text(path: &Path) -> io::Result<Value> {
     path.to_str().map(Value::from).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            super::messages::PATH_NOT_UTF8.text(),
+        with_sentence(
+            io::ErrorKind::InvalidInput.into(),
+            super::messages::PATH_NOT_UTF8,
         )
     })
 }
@@ -503,101 +561,101 @@ fn pending_folder_members(folder: &PendingFolder) -> io::Result<Value> {
     Ok(object(members))
 }
 
-/// The files, startup lines, and registrations of a plugin's file, each entry's members in the
-/// contract's order.
-fn entry_members(file: &PluginFile) -> io::Result<(Vec<Value>, Vec<Value>, Vec<Value>)> {
-    match file {
-        PluginFile::Committed(committed) => Ok((
-            committed
-                .files
-                .iter()
-                .map(|file| {
-                    Ok(object(vec![
-                        ("path", path_text(&file.path)?),
-                        ("digest", Value::from(file.digest.as_str())),
-                    ]))
-                })
-                .collect::<io::Result<_>>()?,
-            committed
-                .lines
-                .iter()
-                .map(|line| {
-                    Ok(object(vec![
-                        ("path", path_text(&line.path)?),
-                        ("line", Value::from(line.line.as_str())),
-                    ]))
-                })
-                .collect::<io::Result<_>>()?,
-            committed
-                .registrations
-                .iter()
-                .map(|registration| {
-                    object(vec![
-                        ("name", Value::from(registration.name.as_str())),
-                        ("command", Value::from(registration.command.clone())),
-                    ])
-                })
-                .collect(),
-        )),
-        PluginFile::Pending(pending) => Ok((
-            pending
-                .files
-                .iter()
-                .map(|file| {
-                    Ok(object(vec![
-                        ("path", path_text(&file.path)?),
-                        ("prior", text_or_null(file.prior.as_ref())),
-                        ("intended", text_or_null(file.intended.as_ref())),
-                    ]))
-                })
-                .collect::<io::Result<_>>()?,
-            pending
-                .lines
-                .iter()
-                .map(|line| {
-                    Ok(object(vec![
-                        ("path", path_text(&line.path)?),
-                        ("prior", text_or_null(line.prior.as_ref())),
-                        ("intended", text_or_null(line.intended.as_ref())),
-                    ]))
-                })
-                .collect::<io::Result<_>>()?,
-            pending
-                .registrations
-                .iter()
-                .map(|registration| {
-                    object(vec![
-                        ("name", Value::from(registration.name.as_str())),
-                        ("prior", words_or_null(registration.prior.as_ref())),
-                        ("intended", words_or_null(registration.intended.as_ref())),
-                    ])
-                })
-                .collect(),
-        )),
-    }
+/// A plugin's file's entries of each kind but folders, each entry's members in the contract's order.
+struct Members {
+    files: Vec<Value>,
+    lines: Vec<Value>,
+    entries: Vec<Value>,
+    registrations: Vec<Value>,
+}
+
+/// Each entry as `write` answers it.
+fn written<T>(entries: &[T], write: impl Fn(&T) -> io::Result<Value>) -> io::Result<Vec<Value>> {
+    entries.iter().map(write).collect()
+}
+
+fn committed_members(committed: &Committed) -> io::Result<Members> {
+    Ok(Members {
+        files: written(&committed.files, |file| {
+            Ok(object(vec![
+                ("path", path_text(&file.path)?),
+                ("digest", Value::from(file.digest.as_str())),
+            ]))
+        })?,
+        lines: written(&committed.lines, |line| {
+            Ok(object(vec![
+                ("path", path_text(&line.path)?),
+                ("line", Value::from(line.line.as_str())),
+            ]))
+        })?,
+        entries: written(&committed.entries, |entry| {
+            Ok(object(vec![
+                ("path", path_text(&entry.path)?),
+                ("pointer", Value::from(entry.pointer.clone())),
+                ("value", entry.value.clone()),
+            ]))
+        })?,
+        registrations: written(&committed.registrations, |registration| {
+            Ok(object(vec![
+                ("name", Value::from(registration.name.as_str())),
+                ("command", Value::from(registration.command.clone())),
+            ]))
+        })?,
+    })
+}
+
+fn pending_members(pending: &Pending) -> io::Result<Members> {
+    Ok(Members {
+        files: written(&pending.files, |file| {
+            Ok(object(vec![
+                ("path", path_text(&file.path)?),
+                ("prior", text_or_null(file.prior.as_ref())),
+                ("intended", text_or_null(file.intended.as_ref())),
+            ]))
+        })?,
+        lines: written(&pending.lines, |line| {
+            Ok(object(vec![
+                ("path", path_text(&line.path)?),
+                ("prior", text_or_null(line.prior.as_ref())),
+                ("intended", text_or_null(line.intended.as_ref())),
+            ]))
+        })?,
+        entries: written(&pending.entries, |entry| {
+            let value_or_null = |value: &Option<Value>| value.clone().unwrap_or_default();
+            Ok(object(vec![
+                ("path", path_text(&entry.path)?),
+                ("pointer", Value::from(entry.pointer.clone())),
+                ("prior", value_or_null(&entry.prior)),
+                ("intended", value_or_null(&entry.intended)),
+            ]))
+        })?,
+        registrations: written(&pending.registrations, |registration| {
+            Ok(object(vec![
+                ("name", Value::from(registration.name.as_str())),
+                ("prior", words_or_null(registration.prior.as_ref())),
+                ("intended", words_or_null(registration.intended.as_ref())),
+            ]))
+        })?,
+    })
 }
 
 /// The plugin's file as one line of JSON, its members in the contract's order, then `folders` and
-/// `lines` and `registrations`, each only when it lists any, and a line feed.
+/// `lines`, `entries`, and `registrations`, each only when it lists any, and a line feed.
 pub(super) fn serialize(file: &PluginFile) -> io::Result<String> {
-    let (state, directories, folders): (_, _, io::Result<Vec<_>>) = match file {
+    let (state, directories, folders, listed) = match file {
         PluginFile::Committed(committed) => (
             "committed",
             &committed.directories,
-            committed
-                .folders
-                .iter()
-                .map(committed_folder_members)
-                .collect(),
+            written(&committed.folders, committed_folder_members)?,
+            committed_members(committed)?,
         ),
         PluginFile::Pending(pending) => (
             "pending",
             &pending.directories,
-            pending.folders.iter().map(pending_folder_members).collect(),
+            written(&pending.folders, pending_folder_members)?,
+            pending_members(pending)?,
         ),
     };
-    let (files, lines, registrations) = entry_members(file)?;
-    let folders = folders?;
     let format = if folders.is_empty() {
         FILE_FORMAT
     } else {
@@ -607,18 +665,20 @@ pub(super) fn serialize(file: &PluginFile) -> io::Result<String> {
         ("format", Value::from(format)),
         ("state", Value::from(state)),
         ("directories", path_list(directories)?),
-        ("files", Value::Array(files)),
+        ("files", Value::Array(listed.files)),
     ];
-    if !folders.is_empty() {
-        members.push(("folders", Value::Array(folders)));
+    for (name, entries) in [
+        ("folders", folders),
+        ("lines", listed.lines),
+        ("entries", listed.entries),
+        ("registrations", listed.registrations),
+    ] {
+        if !entries.is_empty() {
+            members.push((name, Value::Array(entries)));
+        }
     }
-    if !lines.is_empty() {
-        members.push(("lines", Value::Array(lines)));
-    }
-    if !registrations.is_empty() {
-        members.push(("registrations", Value::Array(registrations)));
-    }
-    Ok(format!("{}\n", object(members)))
+    let text = stringify(&object(members), false).map_err(io::Error::other)?;
+    Ok(format!("{text}\n"))
 }
 
 /// Replaces the plugin's file whole, creating the record directory when it is missing.

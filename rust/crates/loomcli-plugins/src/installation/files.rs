@@ -11,6 +11,18 @@ use loomcli_core::Log;
 use crate::change_events::{file_removed, file_written, record_leftovers};
 
 use super::disk::{self, Observed, ReplaceOptions, observe};
+#[cfg(any(
+    feature = "agent-hooks",
+    feature = "service",
+    feature = "completion",
+    feature = "skills",
+    feature = "manpage"
+))]
+use super::entries::written_entry_files;
+use super::entries::{
+    EntryAction, EntryOutcome, InstalledEntry, apply_entries, held_entry, plan_entries,
+    remove_entry_leftovers,
+};
 use super::folders::{
     FolderFile, changed_references, folder_digests, recovered_folder, remove_folder_leftovers,
     remove_whole, write_folder,
@@ -20,6 +32,7 @@ use super::lines::{
     recovered_line, unlisted_actions,
 };
 #[cfg(any(
+    feature = "agent-hooks",
     feature = "service",
     feature = "completion",
     feature = "skills",
@@ -29,9 +42,16 @@ use super::preflight;
 #[cfg(feature = "completion")]
 use super::reach::changed_meanwhile;
 use super::reach::write_failure;
+#[cfg(any(
+    feature = "agent-hooks",
+    feature = "service",
+    feature = "completion",
+    feature = "skills"
+))]
+use super::record::serialize;
 use super::record::{
-    Committed, CommittedFile, FolderPrior, Pending, PendingFile, PendingFolder, PendingLine,
-    PendingRegistration, PluginFile, PluginFileRead, RecordProblem, RecordedFolder,
+    Committed, CommittedFile, FolderPrior, JsonEntry, Pending, PendingFile, PendingFolder,
+    PendingLine, PendingRegistration, PluginFile, PluginFileRead, RecordProblem, RecordedFolder,
     RecordedRegistration, StartupLine, plugin_file_path, read_plugin_file, write_plugin_file,
 };
 use super::startup::NotFile;
@@ -178,13 +198,17 @@ pub struct Installed {
     /// Recorded files the install no longer lists, removed because no one changed them, then
     /// recorded folders it no longer lists.
     pub removed: Vec<PathBuf>,
-    /// Recorded files and folders the install no longer lists and keeps because someone edited them.
+    /// Recorded files and folders the install no longer lists and keeps because someone edited
+    /// them.
     pub kept: Vec<PathBuf>,
     /// Unrecorded or modified folder paths the force mode took over. `None` when it took none.
     pub replaced: Option<Vec<PathBuf>>,
     /// What happened to each startup line listed, recorded, or released; `None` when there was
     /// none.
     pub lines: Option<StartupLinesOutcome>,
+    /// What happened to each JSON entry: the listed ones in the order listed, then the recorded
+    /// ones the install no longer lists, in the record's order.
+    pub entries: Vec<EntryOutcome>,
 }
 
 /// What an install answers: the refused paths, with nothing written, or what was done.
@@ -219,6 +243,8 @@ pub struct Uninstalled {
     pub kept: Vec<PathBuf>,
     /// What happened to each recorded startup line; `None` when the plugin's file records none.
     pub lines: Option<UninstalledLines>,
+    /// What happened to each recorded JSON entry, in the record's order.
+    pub entries: Vec<EntryOutcome>,
 }
 
 /// What an uninstall answers: the refusal of the plugin's own file, with nothing changed, or what
@@ -231,10 +257,11 @@ pub enum UninstallOutcome {
     Uninstalled(Uninstalled),
 }
 
-/// What an install writes: files, folders, startup lines, or any of them, with the startup files
-/// whose recorded lines the plugin releases, the force mode, the update mark, and the permission
-/// bits of the directories it creates. Each target path is absolute and normalized, and each
-/// startup line one line of text, as the first-party plugins build them.
+/// What an install writes: files, folders, startup lines, JSON entries, or any of them, with the
+/// startup files whose recorded lines and the recorded entries the plugin releases, the force mode,
+/// the update mark, and the permission bits of the directories it creates. Each target path is
+/// absolute and normalized, and each startup line one line of text, as the first-party plugins
+/// build them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[must_use]
 pub struct InstallRequest {
@@ -246,6 +273,10 @@ pub struct InstallRequest {
     pub lines: Vec<InstalledLine>,
     /// The startup files whose recorded lines are dropped without reading or writing the file.
     pub release: Vec<PathBuf>,
+    /// The JSON entries to hold.
+    pub entries: Vec<InstalledEntry>,
+    /// The recorded JSON entries that are dropped without reading or writing their files.
+    pub release_entries: Vec<JsonEntry>,
     /// Whether an unrecorded folder at a listed folder's path is replaced in place of refusing;
     /// the skills plugin alone sets it, for an operator's `--force`.
     pub force: bool,
@@ -295,6 +326,22 @@ impl InstallRequest {
         }
     }
 
+    /// Lists the JSON entries to hold.
+    pub fn entries(self, entries: impl IntoIterator<Item = InstalledEntry>) -> Self {
+        Self {
+            entries: entries.into_iter().collect(),
+            ..self
+        }
+    }
+
+    /// Lists the recorded JSON entries the plugin releases.
+    pub fn release_entries(self, release: impl IntoIterator<Item = JsonEntry>) -> Self {
+        Self {
+            release_entries: release.into_iter().collect(),
+            ..self
+        }
+    }
+
     /// Sets the force mode, which only the skills plugin passes.
     pub fn force(self, force: bool) -> Self {
         Self { force, ..self }
@@ -314,8 +361,42 @@ impl InstallRequest {
     }
 }
 
-/// What a plugin's file records, read without writing: its files, folders, and startup lines, or
-/// the refusal of its file.
+/// What an uninstall leaves alone: the startup files whose recorded lines and the recorded JSON
+/// entries that the plugin releases, each dropped without reading or writing its file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[must_use]
+pub struct UninstallRequest {
+    /// The startup files whose recorded lines are dropped.
+    pub release: Vec<PathBuf>,
+    /// The recorded JSON entries that are dropped.
+    pub release_entries: Vec<JsonEntry>,
+}
+
+impl UninstallRequest {
+    /// An uninstall that releases nothing.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Lists the startup files whose recorded lines the plugin releases.
+    pub fn release(self, release: impl IntoIterator<Item = impl Into<PathBuf>>) -> Self {
+        Self {
+            release: release.into_iter().map(Into::into).collect(),
+            ..self
+        }
+    }
+
+    /// Lists the recorded JSON entries the plugin releases.
+    pub fn release_entries(self, release: impl IntoIterator<Item = JsonEntry>) -> Self {
+        Self {
+            release_entries: release.into_iter().collect(),
+            ..self
+        }
+    }
+}
+
+/// What a plugin's file records, read without writing: its files, folders, startup lines, and JSON
+/// entries, or the refusal of its file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecordedRead {
     /// The plugin's file is damaged or of an unknown format.
@@ -328,6 +409,8 @@ pub enum RecordedRead {
         folders: Vec<RecordedFolder>,
         /// Each recorded startup line.
         lines: Vec<StartupLine>,
+        /// Each recorded JSON entry.
+        entries: Vec<JsonEntry>,
     },
 }
 
@@ -361,6 +444,7 @@ struct InstallPlan {
     folder_removals: Vec<RecordedFolder>,
     replaced: Vec<PathBuf>,
     lines: Vec<LineAction>,
+    entries: Vec<EntryAction>,
     committed: Committed,
 }
 
@@ -442,9 +526,11 @@ fn kept<T, R>(
 /// Resolves a pending plugin's file by what is on disk: a path holding the intended or the prior
 /// digest stays recorded with it, and one that is gone or holds any other digest is dropped. A
 /// listed directory that exists stays. A folder keeps the intended digests of a completed swap,
-/// or the prior ownership when the swap stopped and something still holds its path. A pending startup line keeps the intended text or the prior one, whichever its file
-/// holds, or no line. Leftover staging files, of targets and of startup files, and the staging and
-/// retired folders beside each listed folder are removed, and the result is written as committed.
+/// or the prior ownership when the swap stopped and something still holds its path. A pending
+/// startup line keeps the intended text or the prior one, whichever its file holds, or no line, and
+/// a pending JSON entry the prior or the intended value the same way. Leftover staging files, of
+/// targets, of startup files, and of JSON files, and the staging and retired folders beside each
+/// listed folder are removed, and the result is written as committed.
 fn recover(
     path: &Path,
     pending: &Pending,
@@ -455,6 +541,9 @@ fn recover(
     }
     for folder in &pending.folders {
         record_leftovers(log, remove_folder_leftovers(&folder.path)?);
+    }
+    for entry in &pending.entries {
+        remove_entry_leftovers(entry, log)?;
     }
     let committed = recovered_of(pending, |entry| recovered_line(entry, log))?;
     write_plugin_file(path, &PluginFile::Committed(committed.clone()), log)?;
@@ -476,6 +565,7 @@ fn recovered_of(
         files: kept(&pending.files, recovered_file)?,
         folders: kept(&pending.folders, recovered_folder)?,
         lines: kept(&pending.lines, read_line)?,
+        entries: kept(&pending.entries, held_entry)?,
         registrations: pending
             .registrations
             .iter()
@@ -637,6 +727,7 @@ struct Targets {
     /// The unrecorded or modified folders the force mode takes over.
     replaced: Vec<PathBuf>,
     lines: Vec<LineAction>,
+    entries: Vec<EntryAction>,
 }
 
 impl PluginRecord {
@@ -682,9 +773,23 @@ impl PluginRecord {
         }))
     }
 
-    /// Installs the plugin's files, folders, and startup lines.
+    /// Reads the JSON file of every entry a run lists or the plugin's file records, changing
+    /// nothing, so one the run cannot use fails it before recovery commits a pending plugin's file.
+    /// Recovery cannot tell from such a file which value a stopped run left there.
+    fn check_entries(
+        &self,
+        listed: &[InstalledEntry],
+        release: &[JsonEntry],
+    ) -> Result<(), InstallationError> {
+        if let RecordedRead::Read { entries, .. } = self.read()? {
+            plan_entries(listed, release, &entries)?;
+        }
+        Ok(())
+    }
+
+    /// Installs the plugin's files, folders, startup lines, and JSON entries.
     ///
-    /// It recovers a pending plugin's file first, then checks every target: a file target that is
+    /// It reads every JSON entry's file and recovers a pending plugin's file first, then checks every target: a file target that is
     /// absent, or a regular file the plugin recorded with its digest unchanged, may be written,
     /// and a folder target that is absent or recorded may be replaced when its generated references
     /// have no edits. Any
@@ -697,9 +802,11 @@ impl PluginRecord {
     /// Each file goes through a staging file and a rename, unless it is already there with the
     /// digest it would be written with, each folder through a staging folder and renames, each
     /// recorded file the install no longer lists is removed when no one changed it, and each
-    /// recorded folder it no longer lists is removed whole when its generated references have no edits. Each listed startup line is added,
-    /// recorded as held, or replaced where it stands, each recorded line it no longer lists is
-    /// removed, and each released line is dropped.
+    /// recorded folder it no longer lists is removed whole when its generated references have no
+    /// edits. Each listed startup line is added, recorded as held, or replaced where it stands,
+    /// each recorded line it no longer lists is removed, and each released line is dropped. JSON
+    /// entries are added, recorded, replaced, held, removed, and dropped the same way, and a JSON
+    /// file that changed since it was read fails the run with that file unchanged.
     ///
     /// # Errors
     ///
@@ -713,6 +820,7 @@ impl PluginRecord {
         request: &InstallRequest,
         signal: &dyn Cancellation,
     ) -> Result<InstallOutcome, InstallationError> {
+        self.check_entries(&request.entries, &request.release_entries)?;
         let path = self.path();
         let committed = match self.recorded()? {
             Ok(committed) => committed,
@@ -732,6 +840,7 @@ impl PluginRecord {
     /// whether the file is there. `None` for a file that refuses, which the run reports itself.
     /// Uninstall also checks that recovery can find and remove its leftovers.
     #[cfg(any(
+        feature = "agent-hooks",
         feature = "service",
         feature = "completion",
         feature = "skills",
@@ -776,7 +885,12 @@ impl PluginRecord {
     /// # Errors
     ///
     /// A failure to read a path or to write or empty a folder that the install would change.
-    #[cfg(any(feature = "service", feature = "completion", feature = "skills"))]
+    #[cfg(any(
+        feature = "agent-hooks",
+        feature = "service",
+        feature = "completion",
+        feature = "skills"
+    ))]
     pub(crate) fn check_install(&self, request: &InstallRequest) -> Result<(), InstallationError> {
         let Some((committed, _)) = self.recorded_for_check(false)? else {
             return Ok(());
@@ -786,32 +900,40 @@ impl PluginRecord {
             return Ok(());
         }
         let plan = plan_install(request, &committed, targets)?;
+        // The record is UTF-8 text, so a path that is not fails here, before anything changes.
+        serialize(&PluginFile::Pending(plan.pending.clone()))?;
         check_install_writes(&self.path(), request, &plan)
     }
 
     /// Checks everything [`Self::uninstall`] reads and removes before the caller changes anything,
     /// and changes nothing, not even a leftover staging file or a pending record: the recorded
-    /// startup files it would read, and that it may remove every recorded file and folder it
-    /// removes, every recorded directory that exists, and the plugin's file, and empty every
-    /// folder it removes. It also checks the staging files and folders that recovery removes.
-    /// A plugin that uninstalls several targets checks each before it removes any. Leaves a
-    /// refusal of the plugin's file for [`Self::uninstall`] to report.
+    /// startup files and JSON files it would read, and that it may remove every recorded file and
+    /// folder it removes, every recorded directory that exists, and the plugin's file, write every
+    /// JSON file it takes an entry from, and empty every folder it removes. It also checks the
+    /// staging files and folders that recovery removes. A plugin that uninstalls several targets
+    /// checks each before it removes any. Leaves a refusal of the plugin's file for
+    /// [`Self::uninstall`] to report.
     ///
     /// # Errors
     ///
     /// A failure to read a path, or to remove or empty one the uninstall would remove.
     #[cfg(any(
+        feature = "agent-hooks",
         feature = "service",
         feature = "completion",
         feature = "skills",
         feature = "manpage"
     ))]
-    pub(crate) fn check_uninstall(&self, release: &[PathBuf]) -> Result<(), InstallationError> {
+    pub(crate) fn check_uninstall(
+        &self,
+        request: &UninstallRequest,
+    ) -> Result<(), InstallationError> {
         let Some((committed, present)) = self.recorded_for_check(true)? else {
             return Ok(());
         };
-        let release: BTreeSet<&Path> = release.iter().map(PathBuf::as_path).collect();
-        unlisted_actions(&committed.lines, &release)?;
+        unlisted_actions(&committed.lines, &released_files(&request.release))?;
+        let entries = plan_entries(&[], &request.release_entries, &committed.entries)?;
+        let entry_files = written_entry_files(&entries.actions)?;
         let files = removable_files(&committed.files)?;
         let folders = removable_folders(&committed.folders)?;
         let mut directories = Vec::new();
@@ -825,6 +947,7 @@ impl PluginRecord {
         for target in files
             .into_iter()
             .chain(folders.iter().copied())
+            .chain(entry_files.iter().map(PathBuf::as_path))
             .chain(directories)
             .chain(record)
         {
@@ -836,32 +959,33 @@ impl PluginRecord {
         Ok(())
     }
 
-    /// Uninstalls the plugin's files, folders, and startup lines.
+    /// Uninstalls the plugin's files, folders, startup lines, and JSON entries.
     ///
-    /// It recovers a pending plugin's file first, removes each recorded file whose digest is
-    /// unchanged, keeps each one someone changed, removes each recorded folder with unchanged
-    /// generated references whole, removes each
-    /// recorded startup line from its startup file, removes each recorded directory that is then
-    /// empty, deepest first, and deletes the plugin's file. A line whose startup file `release`
-    /// names is dropped without reading or writing that file, and a startup file that no longer
-    /// holds its line is reported. It reads `signal` before the first removal. A path already gone
-    /// is no error, and a startup file is never removed. A missing plugin's file records nothing,
-    /// so nothing is removed and nothing is written.
+    /// It reads every JSON entry's file and recovers a pending plugin's file first, removes each
+    /// recorded file whose digest is unchanged, keeps each one someone changed, removes each recorded folder with unchanged
+    /// generated references whole, removes each recorded startup line and JSON entry from its file,
+    /// removes each recorded directory that is then empty, deepest first, and deletes the plugin's
+    /// file. A line or an entry the request releases is dropped without reading or writing its
+    /// file, and a file that no longer holds one is reported. It reads `signal` before the first
+    /// removal. A path already gone is no error, and a startup file or a JSON file is never
+    /// removed. A missing plugin's file records nothing, so nothing is removed and nothing is
+    /// written.
     ///
     /// # Errors
     ///
     /// As [`PluginRecord::install`].
     pub fn uninstall(
         &self,
-        release: &[PathBuf],
+        request: &UninstallRequest,
         signal: &dyn Cancellation,
     ) -> Result<UninstallOutcome, InstallationError> {
-        let release: BTreeSet<&Path> = release.iter().map(PathBuf::as_path).collect();
+        self.check_entries(&[], &request.release_entries)?;
         let committed = match self.recorded()? {
             Ok(committed) => committed,
             Err(refusal) => return Ok(UninstallOutcome::Refused(vec![refusal])),
         };
-        let lines = unlisted_actions(&committed.lines, &release)?;
+        let lines = unlisted_actions(&committed.lines, &released_files(&request.release))?;
+        let entries = plan_entries(&[], &request.release_entries, &committed.entries)?.actions;
         read_signal(signal)?;
         let log = self.log.as_ref();
         let (removed, kept) = remove_recorded(&committed.files, log)?;
@@ -869,6 +993,7 @@ impl PluginRecord {
         for action in &lines {
             action.apply(log)?;
         }
+        apply_entries(&entries, log)?;
         remove_directories(&committed.directories)?;
         self.delete()?;
         Ok(UninstallOutcome::Uninstalled(Uninstalled {
@@ -882,13 +1007,15 @@ impl PluginRecord {
                     released: outcome.released,
                 }
             }),
+            entries: entries.iter().map(EntryAction::outcome).collect(),
         }))
     }
 
     /// What the plugin's file records, read without writing anything: each recorded file with its
-    /// digest, each recorded folder, and each recorded startup line, none for a missing file, and
-    /// for a pending file what recovery would keep, reading each pending line's startup file. A
-    /// damaged file or one of an unknown format refuses, as it refuses an install or uninstall.
+    /// digest, each recorded folder, each recorded startup line, and each recorded JSON entry, none
+    /// for a missing file, and for a pending file what recovery would keep, reading the file of
+    /// each pending line and entry. A damaged file or one of an unknown format refuses, as it
+    /// refuses an install or uninstall.
     ///
     /// # Errors
     ///
@@ -917,16 +1044,19 @@ impl PluginRecord {
                 files: Vec::new(),
                 folders: Vec::new(),
                 lines: Vec::new(),
+                entries: Vec::new(),
             },
             PluginFileRead::Read(PluginFile::Committed(committed)) => RecordedRead::Read {
                 files: committed.files,
                 folders: committed.folders,
                 lines: committed.lines,
+                entries: committed.entries,
             },
             PluginFileRead::Read(PluginFile::Pending(pending)) => RecordedRead::Read {
                 files: kept(&pending.files, recovered_file)?,
                 folders: kept(&pending.folders, recovered_folder)?,
                 lines: kept(&pending.lines, held_line)?,
+                entries: kept(&pending.entries, held_entry)?,
             },
         })
     }
@@ -1123,9 +1253,14 @@ impl PluginRecord {
     }
 }
 
+/// The startup files a run releases, as the plan of its lines looks them up.
+fn released_files(release: &[PathBuf]) -> BTreeSet<&Path> {
+    release.iter().map(PathBuf::as_path).collect()
+}
+
 /// Every target an install lists, read against what the plugin's file records: each file
 /// observed, the refusals of every kind of target, the unrecorded folders the force mode takes
-/// over, and what the install does to each startup line.
+/// over, and what the install does to each startup line and JSON entry.
 fn read_targets(
     request: &InstallRequest,
     committed: &Committed,
@@ -1147,10 +1282,15 @@ fn read_targets(
     let lines = plan_lines(
         &LineListing {
             lines: &request.lines,
-            release: request.release.iter().map(PathBuf::as_path).collect(),
+            release: released_files(&request.release),
             update: request.update,
         },
         &committed.lines,
+    )?;
+    let entries = plan_entries(
+        &request.entries,
+        &request.release_entries,
+        &committed.entries,
     )?;
     let digests = digests_of(&committed.files);
     let mut refused: Vec<Refusal> = request
@@ -1168,6 +1308,12 @@ fn read_targets(
             .into_iter()
             .map(|refusal| Refusal::new(refusal.path, refusal.reason.into())),
     );
+    refused.extend(
+        entries
+            .refused
+            .into_iter()
+            .map(|refusal| Refusal::new(refusal.path, refusal.reason.into())),
+    );
     Ok(Targets {
         priors: observed
             .into_iter()
@@ -1179,11 +1325,13 @@ fn read_targets(
         refused,
         replaced,
         lines: lines.actions,
+        entries: entries.actions,
     })
 }
 
 /// The recorded files an install or uninstall removes: those still holding the digest recorded.
 #[cfg(any(
+    feature = "agent-hooks",
     feature = "service",
     feature = "completion",
     feature = "skills",
@@ -1203,6 +1351,7 @@ fn removable_files(files: &[CommittedFile]) -> Result<Vec<&Path>, InstallationEr
 /// The recorded folders an install or uninstall removes whole: those present whose generated
 /// references have no edits.
 #[cfg(any(
+    feature = "agent-hooks",
     feature = "service",
     feature = "completion",
     feature = "skills",
@@ -1218,7 +1367,12 @@ fn removable_folders(folders: &[RecordedFolder]) -> Result<Vec<&Path>, Installat
     Ok(removable)
 }
 
-#[cfg(any(feature = "service", feature = "completion", feature = "skills"))]
+#[cfg(any(
+    feature = "agent-hooks",
+    feature = "service",
+    feature = "completion",
+    feature = "skills"
+))]
 fn check_install_writes(
     path: &Path,
     request: &InstallRequest,
@@ -1226,6 +1380,7 @@ fn check_install_writes(
 ) -> Result<(), InstallationError> {
     let removed_files = removable_files(&plan.removals)?;
     let removed_folders = removable_folders(&plan.folder_removals)?;
+    let entry_files = written_entry_files(&plan.entries)?;
 
     let written_files = request
         .files
@@ -1236,6 +1391,7 @@ fn check_install_writes(
     for target in std::iter::once(path)
         .chain(written_files)
         .chain(written_folders.clone())
+        .chain(entry_files.iter().map(PathBuf::as_path))
         .chain(removed_files)
         .chain(removed_folders.iter().copied())
     {
@@ -1246,7 +1402,12 @@ fn check_install_writes(
 }
 
 /// A folder write also clears staging and retired folders left beside that destination.
-#[cfg(any(feature = "service", feature = "completion", feature = "skills"))]
+#[cfg(any(
+    feature = "agent-hooks",
+    feature = "service",
+    feature = "completion",
+    feature = "skills"
+))]
 fn check_folder_cleanup<'a>(
     written_folders: impl Iterator<Item = &'a Path> + Clone,
     removed_folders: impl IntoIterator<Item = &'a Path>,
@@ -1397,6 +1558,11 @@ fn plan_install(
                 .iter()
                 .filter_map(LineAction::pending)
                 .collect(),
+            entries: targets
+                .entries
+                .iter()
+                .filter_map(EntryAction::pending)
+                .collect(),
             registrations: Vec::new(),
         },
         committed: Committed {
@@ -1408,6 +1574,11 @@ fn plan_install(
                 .iter()
                 .filter_map(LineAction::committed)
                 .collect(),
+            entries: targets
+                .entries
+                .iter()
+                .filter_map(EntryAction::committed)
+                .collect(),
             registrations: Vec::new(),
         },
         created,
@@ -1416,13 +1587,14 @@ fn plan_install(
         folder_removals,
         replaced: targets.replaced,
         lines: targets.lines,
+        entries: targets.entries,
     })
 }
 
 /// The writes of an install, which do not stop between targets once the pending file is written:
-/// the missing parents with the directory mode the plugin names, then the files, the folders, and
-/// the startup lines, in that order, then the removals, then the committed file. A file already
-/// there with the digest it would be written with is left in place.
+/// the missing parents with the directory mode the plugin names, then the files, the folders, the
+/// startup lines, and the JSON entries, in that order, then the removals, then the committed file.
+/// A file already there with the digest it would be written with is left in place.
 fn carry_out(
     path: &Path,
     plan: &InstallPlan,
@@ -1455,6 +1627,7 @@ fn carry_out(
     for action in &plan.lines {
         action.apply(log)?;
     }
+    apply_entries(&plan.entries, log)?;
     let (removed, kept) = remove_recorded(&plan.removals, log)?;
     let (removed_folders, kept_folders) = remove_folders(&plan.folder_removals, log)?;
     write_plugin_file(path, &PluginFile::Committed(plan.committed.clone()), log)?;
@@ -1469,5 +1642,6 @@ fn carry_out(
         kept: kept.into_iter().chain(kept_folders).collect(),
         replaced: (!plan.replaced.is_empty()).then(|| plan.replaced.clone()),
         lines: (!plan.lines.is_empty()).then(|| outcome_of(&plan.lines)),
+        entries: plan.entries.iter().map(EntryAction::outcome).collect(),
     }))
 }
