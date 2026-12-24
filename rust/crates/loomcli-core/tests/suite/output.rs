@@ -7,14 +7,17 @@
 use crate::support;
 use std::io;
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 
+use crate::support::streaming::PollStream;
 use crate::support::streams::{Facts, Scripted, Seen, Swapped};
 use crate::support::{Ran, run, run_with};
 use loomcli_core::style::{Ansi16Color, ColorFallbacks};
 use loomcli_core::{
     Application, Build, Context, DeclaredView, Done, FailureView, FailureViewContext, FatalError,
-    NoInputs, NoResult, Out, OutputTerminal, ReleaseFacts, RenderingPolicy, RunOptions, Style,
-    Switch, View, ViewContext, failure, lanes, nowrap, override_view, style, view,
+    NoInputs, NoResult, Out, OutputTerminal, ReleaseFacts, RenderingPolicy, RunOptions,
+    StreamedMessage, Style, Switch, View, ViewContext, failure, lanes, nowrap, override_view,
+    style, view,
 };
 use loomcli_testing::{MockFields, MockTerminal, StreamName, mock_process};
 
@@ -1828,5 +1831,41 @@ async fn a_theme_contributes_concrete_chains_and_contextual_names_without_changi
             stdout: "\u{1b}[36mcustom\u{1b}[39m\n".to_owned(),
             stderr: "\u{1b}[32;1mi\u{1b}[39;22m ready\n".to_owned(),
         }
+    );
+}
+
+#[tokio::test]
+async fn a_streamed_message_prints_each_chunk_as_it_arrives_and_reports_the_streams_failure() {
+    let mock = mock_process(
+        MockFields::new()
+            .release(distributed())
+            .env("NO_COLOR", "1")
+            .env("TERM", "xterm")
+            .terminal(MockTerminal::new(80, 24)),
+    );
+    let written = Arc::new(Mutex::new(Vec::new()));
+    let (watched, noting) = (Arc::clone(&mock), Arc::clone(&written));
+    let app: App = Application::new("output").action(move |ctx: Context| {
+        let (watched, noting) = (Arc::clone(&watched), Arc::clone(&noting));
+        async move {
+            let failure = ctx.out.fatal("The feed dropped.");
+            let mut items =
+                [Ok("one,".to_owned()), Ok(" two".to_owned()), Err(failure)].into_iter();
+            let message =
+                StreamedMessage::new(PollStream(move |_: &mut std::task::Context<'_>| {
+                    // What stdout holds each time core asks for the next item.
+                    noting.lock().unwrap().push(watched.stdout_text());
+                    Poll::Ready(items.next())
+                }));
+            ctx.out.print(message).await
+        }
+    });
+    let code = app
+        .run(RunOptions::new().process(Arc::clone(&mock) as _))
+        .await;
+    assert_eq!(*written.lock().unwrap(), ["", "one,", "one, two"]);
+    assert_eq!(
+        (code.get(), mock.stdout_text(), mock.stderr_text()),
+        (1, "one, two\n".to_owned(), "The feed dropped.\n".to_owned())
     );
 }

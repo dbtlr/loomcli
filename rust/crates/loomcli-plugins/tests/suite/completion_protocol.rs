@@ -640,3 +640,83 @@ async fn a_non_unicode_prefix_leaves_file_completion_to_the_shell() {
     assert_eq!(code.get(), 0, "{}", process.stderr_text());
     assert_eq!(process.stdout_text(), framed(&[], 0));
 }
+
+#[tokio::test]
+async fn a_named_completer_reads_the_earlier_words_and_a_cancelled_run_gives_no_warning() {
+    use loomcli_core::{Arg, LogLevel, Plugin, RunOptions};
+    use loomcli_plugins::completion::extension::{COMPLETION_ARGUMENT, CompletionArgumentHint};
+    use loomcli_plugins::completion::{CompletionValue, completion};
+    use loomcli_testing::{MockFields, mock_process};
+    use std::sync::Mutex;
+    use tokio_util::sync::CancellationToken;
+
+    // The completer offers values, or fails, and cancels the run first when it holds its token.
+    let answer_with = |fails: bool, caller: Option<CancellationToken>| async move {
+        let warnings = Arc::new(Mutex::new(0));
+        let counted = Arc::clone(&warnings);
+        let observer = Plugin::new("@fixture/observer").on_log(move |event, _| {
+            if event.level == LogLevel::Warn {
+                *counted.lock().unwrap() += 1;
+            }
+        });
+        let cancelling = caller.clone();
+        let completion = completion().completer("release", move |context| {
+            let cancelling = cancelling.clone();
+            async move {
+                if let Some(caller) = cancelling {
+                    caller.cancel();
+                }
+                if fails {
+                    return Err(std::io::Error::other("The release index is closed.").into());
+                }
+                let word = |words: Option<&Vec<std::ffi::OsString>>| {
+                    words.map_or_else(String::new, |words| words[0].to_string_lossy().into_owned())
+                };
+                let region = word(context.typed.options.get("region"));
+                let service = word(context.typed.arguments.get("service"));
+                Ok(vec![
+                    CompletionValue::new(format!("{service}-{region}-1")),
+                    CompletionValue::new(format!("{service}-{region}-2"))
+                        .description("The newest."),
+                ])
+            }
+        });
+        let deploy = Command::new("deploy")
+            .option("region", Opt::string())
+            .argument("service", Arg::string())
+            .argument(
+                "release",
+                Arg::string().extend([
+                    COMPLETION_ARGUMENT.value(CompletionArgumentHint::Values("release".into()))
+                ]),
+            )
+            .action(nothing);
+        let application = Application::new("kit")
+            .plugins((completion, observer))
+            .command(deploy);
+        let process = mock_process(MockFields::new().argv([
+            "completion",
+            "__complete",
+            "--",
+            "deploy",
+            "--region",
+            "west",
+            "api",
+            "",
+        ]));
+        let mut options = RunOptions::new().process(process.clone());
+        if let Some(caller) = caller {
+            options = options.signal(caller);
+        }
+        application.run(options).await;
+        let warned = *warnings.lock().unwrap();
+        (process.stdout_text(), warned)
+    };
+
+    assert_eq!(
+        answer_with(false, None).await,
+        (framed(&["api-west-1", "api-west-2\tThe newest."], 4), 0)
+    );
+    assert_eq!(answer_with(true, None).await.1, 1);
+    assert_eq!(answer_with(true, Some(CancellationToken::new())).await.1, 0);
+}

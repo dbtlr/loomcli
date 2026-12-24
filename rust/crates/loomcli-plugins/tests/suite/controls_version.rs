@@ -293,3 +293,64 @@ async fn under_the_loom_theme_the_name_is_highlight_bold_the_version_primary_and
         "\u{1b}[33;1mapp\u{1b}[39;22m v1.2.0 \u{1b}[90m(Report schema v1)\u{1b}[39m\n"
     );
 }
+
+#[cfg(feature = "format")]
+#[tokio::test]
+async fn the_extended_version_prints_its_facts_as_text_and_as_one_json_document() {
+    use loomcli_core::{Build, Installation, Release, ReleaseFacts};
+    use loomcli_plugins::format::format;
+
+    let application = Application::new("notes")
+        .version("1.1.0")
+        .plugins((format(), version().extended(true)))
+        .command(Command::new("list").action(|_: Context| async { Ok(()) }));
+    let run = |argv: &'static [&'static str]| {
+        let release = ReleaseFacts::new(Build::Distributed)
+            .release(Release::new("1.1.0", "acme/notes").asset("notes-linux-x64"))
+            .installation(Installation::new(
+                "script",
+                "/loom-test/bin/notes",
+                "sha256:0",
+            ));
+        let process = mock_process(
+            MockFields::new()
+                .argv(argv.iter().copied())
+                .release(release),
+        );
+        let application = &application;
+        async move {
+            let code = application
+                .run(RunOptions::new().process(Arc::clone(&process) as Arc<dyn ProcessHandle>))
+                .await;
+            (code.get(), process.stdout_text(), process.stderr_text())
+        }
+    };
+
+    assert_eq!(
+        run(&["--version"]).await,
+        printed(concat!(
+            "notes v1.1.0\n",
+            "channel              stable\n",
+            "build                distributed\n",
+            "asset                notes-linux-x64\n",
+            "installation method  script\n",
+            "runtime              x86_64-unknown-linux-gnu\n",
+            "platform             linux-x64\n",
+        ))
+    );
+    assert_eq!(
+        run(&["--version", "--format", "json"]).await,
+        printed(concat!(
+            "{\n",
+            "  \"name\": \"notes\",\n",
+            "  \"version\": \"1.1.0\",\n",
+            "  \"channel\": \"stable\",\n",
+            "  \"build\": \"distributed\",\n",
+            "  \"asset\": \"notes-linux-x64\",\n",
+            "  \"installationMethod\": \"script\",\n",
+            "  \"runtime\": \"x86_64-unknown-linux-gnu\",\n",
+            "  \"platform\": \"linux-x64\"\n",
+            "}\n",
+        ))
+    );
+}

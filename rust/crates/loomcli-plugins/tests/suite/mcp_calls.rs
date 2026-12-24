@@ -1225,3 +1225,38 @@ async fn an_arity_tool_call_accepts_grouped_values_and_reports_wrong_lengths() {
         "Option \"size\": Use a list of 2 strings or numbers."
     );
 }
+
+#[test]
+fn an_excluded_option_that_a_requirement_needs_fails_the_build_in_the_singular_and_plural() {
+    let sentence = |needed: &[&str]| {
+        let send = Command::new("send")
+            .extend([MCP_COMMAND.value(McpCommandFacts::new())])
+            .option("message", Opt::string())
+            .option(
+                "file",
+                Opt::string().extend([MCP_INPUT.value(McpInputFacts::excluded())]),
+            )
+            .option("subject", Opt::string())
+            .requires("message", needed)
+            .action(|_: Context| async { Ok(()) });
+        let fault = Application::new("faulted")
+            .plugins([mcp()])
+            .command(send)
+            .inspect()
+            .expect_err("a build fault");
+        assert_eq!(
+            fault.rule().map(|rule| rule.identity()),
+            Some("@loomcli/plugins/mcp/required-input-excluded")
+        );
+        fault.sentence().to_owned()
+    };
+
+    assert_eq!(
+        sentence(&["file"]),
+        "Command \"send\" makes option \"message\" require option \"file\" and excludes \"file\" from its MCP tool, so a call that supplies \"message\" always fails."
+    );
+    assert_eq!(
+        sentence(&["subject", "file"]),
+        "Command \"send\" makes option \"message\" require options \"subject\" and \"file\" and excludes \"file\" from its MCP tool, so a call that supplies \"message\" always fails."
+    );
+}
