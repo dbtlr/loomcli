@@ -146,6 +146,7 @@ export const notes = new Application("notes", {
 ```
 
 - **Restart a service unit after a replace.** A [service unit](../../../../../../docs/plugins/service.md) runs `host.program` and keeps the replaced process running, so run `path` with `service restart` from `afterReplace`. The restart command confirms that the process stays running across two manager readings three seconds apart. The unit runs the copy that installed it, so install the service from the installed binary.
+- **Report your own facts from the service.** The `installed` and `status` settings of `service()` each return an object whose members `service install` and `service status` add to their results, such as `status: ({ result }) => ({ health: result.running ? 'ok' : 'down' })`, under [The author's members](../../../../../../docs/plugins/service.md#the-authors-members). Do not write a second status Command for them.
 - **A failing hook fails the run after the update line.** The new binary and its record stay.
 
 ## What your repository keeps

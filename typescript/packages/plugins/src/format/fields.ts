@@ -182,6 +182,21 @@ function judgeElements(selection: Selection, values: readonly unknown[]): void {
 }
 
 /**
+ * Each element of an array beside what its `toJSON` returns, which reads the element's index when
+ * `indexed`. The copy is a plain array, because `map` on an array subclass makes that subclass, whose
+ * `toJSON` the view would apply again. A hole stays a hole, because the `jsonl` view skips one and
+ * refuses the `undefined` that `Array.from` puts in its place.
+ */
+function readElements(array: readonly unknown[], indexed: boolean): Read[] {
+  const elements: Read[] = [];
+  elements.length = array.length;
+  array.forEach((value, index) => {
+    elements[index] = { json: jsonOf(value, indexed ? String(index) : NO_KEY), value };
+  });
+  return elements;
+}
+
+/**
  * The transform over a value result: an object keeps the named fields, and an array keeps them in
  * each element, judged against the keys any element holds. An array that holds no object, an empty
  * one included, has no keys to judge. An array that `toJSON` returns for another value stays behind
@@ -197,11 +212,7 @@ function valueFields(selection: Selection): ResultTransform {
       return kept({ json, value });
     }
     const returned = !Array.isArray(value);
-    // `map` on an array subclass makes that subclass, whose `toJSON` the view would apply again.
-    const elements = Array.from(json, (element: unknown, index): Read => {
-      const key = returned || selection.indexed ? String(index) : NO_KEY;
-      return { json: jsonOf(element, key), value: element };
-    });
+    const elements = readElements(json, returned || selection.indexed);
     judgeElements(
       selection,
       elements.map((element) => element.json),

@@ -117,6 +117,7 @@ loomcli_testing::assert_assembles(&notes);
 ```
 
 - **Restart a service unit after a replace.** A [service unit](../../../docs/guide/shipping.md#the-service-plugin) keeps the replaced process running, so start `context.path` with `service restart` through `context.host.spawn` from `after_replace`. The unit runs the copy that installed it, so install the service from the installed binary.
+- **Report your own facts from the service.** `service(label, run).installed(callback)` and `.status(callback)` each return a JSON map whose members `service install` and `service status` add to their results, under [the service plugin](../../../docs/guide/shipping.md#the-service-plugin). Do not write a second status Command for them.
 - **A failing hook fails the run after the update line.** The new binary and its record stay.
 
 ## What your repository keeps
