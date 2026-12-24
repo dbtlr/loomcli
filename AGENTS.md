@@ -17,7 +17,7 @@ The shared documentation (`docs/`), the conformance cases both languages check (
 
 Read [Loom’s principles](docs/principles.md) before designing a change, writing a test or judging a finding. They apply to every implementation and take precedence over the references. Use the [glossary](docs/glossary.md) for names and update it when a term changes.
 
-**Do not create architecture decision records (ADRs) anywhere in this repository.** Keep the current design in the [architecture](docs/core/architecture.md) and the [reference for the concept](docs/README.md). Explain a non-obvious constraint and the reason for it where a maintainer would change the behavior. Put language-specific choices in that language’s guide. Git preserves past designs and rejected alternatives. They have no authority over current work.
+**Do not create architecture decision records (ADRs) or separate contract documents anywhere in this repository**, because they drift from the code. Agree a design in its task, and change the reference in the same pull request as the code. Keep the current design in the [architecture](docs/core/architecture.md) and the [reference for the concept](docs/README.md). Explain a non-obvious constraint and the reason for it where a maintainer would change the behavior. Put language-specific choices in that language’s guide. Git preserves past designs and rejected alternatives. They have no authority over current work.
 
 Before changing a contract, compare the relevant page with the implementation and public tests. Resolve any disagreement explicitly. A passing test can preserve a bug, and a stale sentence can misdescribe a working feature. Update the specification, examples and affected tests in the same change. Keep each rule in one place and link to it from other pages.
 
@@ -80,11 +80,12 @@ records an ask someone made or a defect someone hit; a question an agent imagine
 middleware should ever emit a result, is a finding and passes both tests before it becomes a seed.
 A finding where either test is uncertain is held: once the task has settled, bring it to the user
 with what it is and the reason it is uncertain, and decide together whether to fix it, file it, or
-dismiss it.
+dismiss it. When the finding is about code the open pull request adds or changes, bring it to the user
+before marking the pull request ready.
 
-A finding that a lint rule could catch is not a review fix. A new lint rule is a contract change:
-the controlling agent brings it to the user as a proposal, and it goes through the same contract
-process as any other change to Loom's public surface.
+A finding that a lint rule could catch is not a review fix. A new lint rule is a change to Loom's
+public surface: the controlling agent brings it to the user as a proposal, and it is agreed before it
+is built.
 
 Brief every review seat with both tests, and aim it at what Loom ships and what an operator can
 reach, not at values only an author's code can construct.
