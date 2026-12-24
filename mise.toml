@@ -1,5 +1,5 @@
-# Hugi reads this file to run the macOS jobs.
-# pnpm stays equal to the version pnpm/action-setup installs in .github/workflows/ci.yml and
-# .github/hugi/ci.yml, because Hugi fails a job whose workflow pin and this file disagree.
+# mise reads this file in a local checkout. CI does not: GitHub and Hugi install the versions the
+# workflows pin. pnpm stays equal to the version pnpm/action-setup installs in
+# .github/workflows/ci.yml and .github/hugi/ci.yml, so a local run uses the pnpm CI does.
 [tools]
 pnpm = "12.21.0"

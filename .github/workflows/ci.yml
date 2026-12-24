@@ -274,9 +274,10 @@ jobs:
         run: pnpm verify:bun
 
   # A documentation-only change runs only the tests that read files under docs/ on Linux. Each such
-  # test file carries `// @module-tag docs`. The macOS jobs Hugi runs from .github/hugi/ci.yml run
-  # them too, as part of verify, and verify's check:types is what compiles the docs pages' TypeScript
-  # examples on such a change, so a change that gates those jobs must move that check here.
+  # test file carries `// @module-tag docs`. The Node and Bun macOS jobs Hugi runs from
+  # .github/hugi/ci.yml run them too, as part of verify, and verify's check:types is what compiles the
+  # docs pages' TypeScript examples on such a change, so a change that gates those jobs must move that
+  # check here.
   docs:
     needs: changes
     if: needs.changes.outputs.typescript == 'docs'
