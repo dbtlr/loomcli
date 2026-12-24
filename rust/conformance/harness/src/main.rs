@@ -140,7 +140,11 @@ fn run() -> Result<bool, String> {
     check_binaries(&bin_dir, &needed)?;
     let ctx = Context {
         differences,
-        scratch_dir: rust_dir.join(".scratch").join("conformance-harness"),
+        // Each run has a folder of its own, so two runs in one checkout never share a sandbox.
+        scratch_dir: rust_dir
+            .join(".scratch")
+            .join("conformance-harness")
+            .join(std::process::id().to_string()),
         bin_dir,
         path_var: env::var("PATH").unwrap_or_default(),
         jobs: args.jobs.unwrap_or_else(|| {
@@ -151,6 +155,8 @@ fn run() -> Result<bool, String> {
         conformance_dir,
     };
     let results = run_cases(&ctx, &selected);
+    // A folder that cannot be removed stays under .scratch, which Git ignores.
+    let _ = std::fs::remove_dir_all(&ctx.scratch_dir);
     if args.show.is_some() {
         for r in &results {
             print!("{}", report::show(r));

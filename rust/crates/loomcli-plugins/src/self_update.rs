@@ -332,7 +332,7 @@ impl SelfUpdate {
         }
         plugin.middleware(
             Activation::Always,
-            notices::notice_middleware(self.notice_env, cache::now),
+            notices::notice_middleware(self.notice_env),
         )
     }
 }

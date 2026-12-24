@@ -16,6 +16,11 @@
 //! record, take their place in stderr's order at the call: behind every write already waiting for
 //! stderr's turn and ahead of every write called after them. The first caller to take stderr's turn
 //! from a later place sends them, or a task core spawns does.
+//!
+//! When the process ends, `flush_at_end` takes every write still queued, on both streams, and the
+//! rest of each streamed message, sends them in order without awaiting, and restores the terminal.
+//! A write whose future is still waiting then finds its place gone and sends nothing. A log line
+//! written after that starts one more drain.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
@@ -321,7 +326,9 @@ pub(crate) struct Output {
     /// The stack of open live regions as stderr shows it.
     screen: Mutex<Screen>,
     live_regions: OnceLock<Weak<RunLiveRegions>>,
+    /// The writes not yet handed to a stream, for both streams.
     queue: Mutex<WriteQueue>,
+    /// Wakes the writes that wait while a drain at the process's end holds the queue.
     end_flushed: tokio::sync::Notify,
     runtime: Option<tokio::runtime::Handle>,
     /// The live regions this run opened.
@@ -353,12 +360,19 @@ const SHOW_CURSOR: &str = "\u{1b}[?25h";
 /// the stderr queue. The other writes are owned by their polled futures.
 #[derive(Default)]
 struct WriteQueue {
+    /// The place the next write takes.
     next: u64,
+    /// Each write not yet sent whole, by its place.
     pending: BTreeMap<u64, WriteWork>,
+    /// The places of the writes no caller drives, which the holder of stderr's turn sends.
     detached: VecDeque<u64>,
+    /// Whether a drain at the process's end is sending the queue.
     draining: bool,
+    /// Why the process is ending, once its first drain has started.
     end: Option<ShutdownCause>,
+    /// Which real streams stalled during a signal's drain, kept for a drain that follows it.
     shutdown_output: Option<ShutdownOutput>,
+    /// Whether a log line was queued after the end and still needs a drain.
     post_end_log: bool,
 }
 
@@ -383,19 +397,24 @@ struct WriteWork {
     close: Option<CloseWork>,
 }
 
+/// What a write sends, laid out for its stream when its turn comes.
 enum WriteJob {
+    /// Text that ends its own lines. On a terminal that shows live regions, they are erased before
+    /// it and drawn again after it.
     Text(String),
-    Print {
-        text: String,
-        open: bool,
-    },
+    /// A piece of a streamed print; `open` says it leaves its last line unfinished.
+    Print { text: String, open: bool },
+    /// A change to the rows of the streamed message `id`.
     MessageRow {
         id: u64,
         change: Change,
         text: String,
     },
+    /// Changes to the live regions alone.
     Screen(Vec<ScreenOp>),
+    /// The end of a lend dropped before it settled, which draws the regions it held again.
     Reclaim,
+    /// A write already laid out, with the parts its streams have still to take.
     Parts(VecDeque<(Stream, String)>),
 }
 

@@ -51,7 +51,7 @@ pub(crate) async fn refresh_notice(name: &str, host: &Host, client: &Client) -> 
     };
     let entry = CacheEntry {
         lookup: &lookup,
-        checked: now(),
+        checked: now(host),
         latest: found.map(|version| version.text),
     };
     let path = write_cache(&directory, &entry).map_err(|error| {

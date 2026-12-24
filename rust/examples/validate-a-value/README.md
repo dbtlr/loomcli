@@ -2,7 +2,7 @@
 
 Reject a bad `--repeat` value before the action runs, by giving the option a catalog validator and leaving conversion and validation to Loom.
 
-**Entry point:** [`src/main.rs`](src/main.rs) declares an `Application` named `hello` with one `--repeat` option. The option's validator is the catalog's `integer` with a minimum of one, so when the operator supplies `--repeat`, the action receives a whole number of at least one and prints the greeting that many times. When the operator leaves it out, the action receives no value and prints the greeting once.
+**Entry point:** [`src/main.rs`](src/main.rs) declares an `Application` named `hello` whose inputs, a `#[derive(Inputs)]` struct, hold one `--repeat` option. The field's `validate` attribute names the catalog's `integer` with a minimum of one, so when the operator supplies `--repeat`, the action receives a whole number of at least one and prints the greeting that many times. When the operator leaves it out, the action receives no value and prints the greeting once.
 
 ## Run it
 

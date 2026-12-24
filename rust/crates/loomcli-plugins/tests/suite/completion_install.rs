@@ -1,9 +1,6 @@
 //! Ports `completion-install.test.ts`: installing Bash, Zsh, Fish, and Nushell, the record against
 //! the disk, the startup line, the checks that run before a write, and the files the record does
-//! not list. This file also covers Nushell's vendor autoload lifecycle. The umask cases are in
-//! `completion_umask.rs`; startup files the plugin cannot change
-//! and `update` in `completion_startup.rs`; `uninstall` in `completion_uninstall.rs`; PowerShell in
-//! `completion_pwsh.rs`.
+//! not list. This file also covers Nushell's vendor autoload lifecycle.
 
 use crate::completion_support;
 use std::fs;

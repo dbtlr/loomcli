@@ -47,7 +47,7 @@ Verification gates share local caches across worktrees so parallel and sequentia
 
 ## Pull requests
 
-Before opening or updating a PR, read [typescript/.changes/README.md](typescript/.changes/README.md). It defines when to add a fragment, when to apply `skip-changelog`, and how to document breaking changes or correct an earlier unreleased entry. Apply those rules to the final diff and state the fragment path or skip reason in the PR description.
+Before opening or updating a PR, read [typescript/.changes/README.md](typescript/.changes/README.md). It defines when to add a fragment, when to apply `skip-changelog`, and how to document breaking changes or correct an earlier unreleased entry. Apply those rules to the final diff and state the fragment path or skip reason in the PR description. A change that touches only `docs/`, top-level Markdown, or `rust/` outside `rust/skills/` is outside [the paths the guard reads](docs/maintaining/pr-guards.md#ordinary-prs), so the guard requires neither a TypeScript fragment nor `skip-changelog`.
 
 ## Judging review findings
 
@@ -65,6 +65,8 @@ A finding is a defect only when it passes both tests, which apply principles 1 a
    only in part is still Loom's.
 2. **It plausibly happens.** The input fits how a command-line application is used. A construction
    built only to break the code, such as a default of a million shared paths, is a probe result.
+   When a new operator sentence states a cause the code has not checked, judge the finding by how
+   cheap the fact is to read, not by how rare the other causes are.
 
 The first test covers the author's project layout too: beyond the paths its configuration names, a
 toolchain does not adapt to how an author lays out their project. Each root's `AGENTS.md` names what

@@ -227,7 +227,7 @@ fn run_one(ctx: &Context, case: &Case, fixtures_source: &[(String, Vec<u8>)]) ->
             }
         }
     }
-    // A sandbox that cannot be removed is left for the next run, which clears it first.
+    // A sandbox that cannot be removed is left for the run's own cleanup.
     let _ = fs::remove_dir_all(&layout.root);
     let status = if notes.is_empty() {
         ctx.differences.classify(&case.id, &parts)

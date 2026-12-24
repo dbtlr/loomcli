@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use jiff::Timestamp;
+use loomcli_core::Host;
 use serde_json::Value;
 
 use super::lookup::{Lookup, Origin};
@@ -205,9 +206,12 @@ pub(crate) fn write_cache(
     Ok(path)
 }
 
-/// The current time in milliseconds since the epoch, as `Date.now()` answers it.
-pub(crate) fn now() -> i64 {
-    Timestamp::now().as_millisecond()
+/// The run's clock in milliseconds since the epoch, as `Date.now()` answers it. A time outside the
+/// range a timestamp holds, which no clock answers, reads as the epoch.
+pub(super) fn now(host: &Host) -> i64 {
+    Timestamp::try_from(host.now())
+        .unwrap_or_default()
+        .as_millisecond()
 }
 
 #[cfg(test)]

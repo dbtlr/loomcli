@@ -73,7 +73,7 @@ projects: Option "--fields" applies only to the json and jsonl output the format
 
 ## Try this
 
-Change `"Rust".to_owned()` in `src/main.rs` to `"Go".to_owned()`, then run the table and `--format jsonl` again. Every format shows the change, because the action emits the rows once and each view reads them:
+Change `"Rust".to_owned()` in `src/main.rs` to `"Go".to_owned()`, then run the table and `--format jsonl` again. Every view shows the change, because the action emits the rows once and each view reads them:
 
 ```text
 project  stack

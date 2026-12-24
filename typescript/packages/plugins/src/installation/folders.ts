@@ -5,25 +5,19 @@
  * with no record.
  */
 import { mkdirSync, renameSync, rmSync } from 'node:fs';
-import { basename, dirname, join, posix } from 'node:path';
-
-import { FatalError } from '@loomcli/core';
+import { join, posix } from 'node:path';
 
 import {
   digestOf,
-  entriesOf,
   exists,
-  isMarkedEntry,
+  folderLeftovers,
   lstatIfPresent,
   observe,
   replaceFile,
   retiredPath,
-  retiredSuffix,
   stagingPath,
-  stagingSuffix,
 } from './disk.js';
-import { installationPhrase } from './phrases.js';
-import { errorCode, writing } from './reach.js';
+import { changedMeanwhile, errorCode, writing } from './reach.js';
 import type { FolderDigest, RecordedFolder, PendingFolder } from './record.js';
 
 /** One file of an installed folder: its relative POSIX path, its content, and its permission bits. */
@@ -126,20 +120,11 @@ function claimLeftover(path: string, leftover: string): boolean {
 }
 
 /**
- * Removes each leftover `.<name>.<random>.loom-staging` and `.<name>.<random>.loom-retired` beside
- * the folder at `path`, for that folder's own name alone, by claiming it first, and answers the
- * paths it removed whole.
+ * Removes each leftover staging and retired folder beside the folder at `path` by claiming it first,
+ * and answers the paths it removed whole.
  */
 function removeFolderLeftovers(path: string): string[] {
-  const directory = dirname(path);
-  const name = basename(path);
-  return entriesOf(directory)
-    .filter(
-      (entry) =>
-        isMarkedEntry(entry, name, stagingSuffix) || isMarkedEntry(entry, name, retiredSuffix),
-    )
-    .map((entry) => join(directory, entry))
-    .filter((leftover) => claimLeftover(path, leftover));
+  return folderLeftovers(path).filter((leftover) => claimLeftover(path, leftover));
 }
 
 /**
@@ -193,11 +178,6 @@ function moveBack(retired: string, path: string): void {
   } catch {
     // The rename into place failed first, and that failure is the one to report.
   }
-}
-
-/** The failure of a folder write at `path` that another run overtook. */
-function changedMeanwhile(path: string): FatalError {
-  return new FatalError(installationPhrase('folderChangedMeanwhile', path));
 }
 
 /**

@@ -73,7 +73,7 @@ projects: Option "--fields" applies only to the json and jsonl output the format
 
 ## Try this
 
-Change `stack: 'Rust'` in `src/main.ts` to `stack: 'Go'`, then run the table and `--format jsonl` again. Every format shows the change, because the action emits the rows once and each view reads them:
+Change `stack: 'Rust'` in `src/main.ts` to `stack: 'Go'`, then run the table and `--format jsonl` again. Every view shows the change, because the action emits the rows once and each view reads them:
 
 ```text
 project  stack

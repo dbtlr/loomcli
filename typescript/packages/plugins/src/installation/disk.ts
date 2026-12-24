@@ -513,11 +513,9 @@ export {
   createDirectory,
   createNew,
   digestOf,
-  entriesOf,
   exists,
   folderLeftovers,
   hasDanglingLink,
-  isMarkedEntry,
   lstatIfPresent,
   mayRemoveIn,
   missingParents,
@@ -529,8 +527,6 @@ export {
   removeStagingFiles,
   replaceFile,
   retiredPath,
-  retiredSuffix,
   stagingPath,
-  stagingSuffix,
 };
 export { errorCode } from './reach.js';

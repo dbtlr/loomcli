@@ -1,7 +1,6 @@
 //! Ports the scripts suite of `completion.test.ts`: each script read as text, the installed Zsh
 //! file against the printed one, the printed bytes against the conformance corpus, and every script
 //! sourced by its shell for every portable name, to prove that sourcing runs nothing.
-//! `completion_shells.rs` drives the scripts with Tab in each shell.
 
 use std::fs;
 use std::path::Path;

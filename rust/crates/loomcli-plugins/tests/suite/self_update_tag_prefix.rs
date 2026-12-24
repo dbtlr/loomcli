@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::time::{Duration, SystemTime};
 
 use crate::self_update_support::{
     FakeRelease, Fixture, GitHub, Hook, OLD_BYTES, Ran, Records, Rule, RunFacts, Sandbox,
@@ -18,6 +19,8 @@ use loomcli_core::{Build, Installation, Release, ReleaseFacts};
 use loomcli_testing::ProgramAnswer;
 use tokio_util::sync::CancellationToken;
 
+/// When the runs' clock stands, 2026-08-18T12:00:00Z.
+const CLOCK: Timestamp = Timestamp::constant(1_787_054_400, 0);
 const GITHUB: &str = "https://github.com/acme/tools";
 const ASSETS: &str = "https://release-assets.example";
 
@@ -176,7 +179,11 @@ async fn run(sandbox: &Sandbox, argv: &[&str], scenario: &Scenario) -> Outcome {
             program: Some(vec!["notice-refresh".to_owned()]),
             tty: scenario.tty.then_some((true, true)),
         },
-        |fields| fields.script("notice-refresh", |_| async { Ok(ProgramAnswer::new()) }),
+        |fields| {
+            fields
+                .now(SystemTime::UNIX_EPOCH + Duration::from_secs(CLOCK.as_second().unsigned_abs()))
+                .script("notice-refresh", |_| async { Ok(ProgramAnswer::new()) })
+        },
     );
     let ran = run_named_on(&fixture, scenario.name, "run", &process).await;
     Outcome {
@@ -650,9 +657,9 @@ fn notices(tag_prefix: Option<&'static str>) -> Scenario {
     }
 }
 
-/// A time `hours` before now, in the `toISOString()` form.
+/// A time `hours` before the runs' clock, in the `toISOString()` form.
 fn hours_ago(hours: i64) -> String {
-    let time = Timestamp::now() - SignedDuration::from_hours(hours);
+    let time = CLOCK - SignedDuration::from_hours(hours);
     time.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
 }
 

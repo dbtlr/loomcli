@@ -13,7 +13,11 @@ pub fn localization() -> Localization {
 }
 
 impl Localization {
-    /// Appends a phrasebook or tuple of phrasebooks for this canonical language.
+    /// Appends phrasebooks for this canonical language.
+    ///
+    /// `books` is one [`Phrasebook`](loomcli_core::localization::Phrasebook), an array or `Vec` of
+    /// one package's phrasebooks, or a tuple, which may mix packages. The element type in the
+    /// signature is internal: each phrasebook converts to it, so an author never names it.
     ///
     /// # Panics
     ///
