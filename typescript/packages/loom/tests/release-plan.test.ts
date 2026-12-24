@@ -194,8 +194,12 @@ const buildInputs = [
   'package.json',
   'pnpm-lock.yaml',
   'pnpm-workspace.yaml',
+  'scripts/build-loom.mjs',
   'scripts/build.mjs',
+  'scripts/bundle-libraries.mjs',
+  'scripts/bundle-notices.mjs',
   'scripts/clean.mjs',
+  'scripts/readme-links.mjs',
   'tsconfig.json',
 ];
 
@@ -210,6 +214,46 @@ test.each(buildInputs)('a change to %s after the cut commit refuses publication'
   expect(result.stderr).toContain(cut);
   expect(result.stderr).toContain(head);
   expect(result.stderr).toContain('abandoned as unpublished');
+});
+
+test('a change to a private package the libraries bundle refuses publication', async () => {
+  const { root } = releaseRepository();
+  put(root, 'packages/json/package.json', '{"name":"@loom/json","private":true}\n');
+  put(root, 'packages/json/src/index.ts', 'export const value = 1;\n');
+  commit(root);
+  const endpoints = await startServices({ packages: {}, repository: owner, version: '0.2.0' });
+  const result = await plan(root, endpoints);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('packages/json/src/index.ts');
+  expect(result.stderr).toContain('abandoned as unpublished');
+});
+
+test('a change to the Rust skill beside the workspace refuses publication, and other Rust changes do not', async () => {
+  const { root } = repository({
+    files: {
+      'rust/skills/loom-rust/SKILL.md': '# Skill\n',
+      'typescript/CHANGELOG.md': changelogFile([earlierSection]),
+      'typescript/package.json': '{"name":"fixture","private":true}\n',
+      'typescript/packages/core/package.json': manifest('0.1.0'),
+      'typescript/pnpm-lock.yaml': 'lockfileVersion: "9.0"\n',
+      'typescript/pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+    },
+    prefix: 'loom-release-',
+  });
+  const workspace = join(root, 'typescript');
+  put(workspace, 'packages/core/package.json', manifest('0.2.0'));
+  put(workspace, 'CHANGELOG.md', changelogFile([section('0.2.0', notes), earlierSection]));
+  commit(root);
+  const endpoints = await startServices({ packages: {}, repository: owner, version: '0.2.0' });
+  put(root, 'rust/src/lib.rs', '// Changed.\n');
+  commit(root);
+  const unrelated = await plan(workspace, endpoints);
+  expect(unrelated.status).toBe(0);
+  put(root, 'rust/skills/loom-rust/SKILL.md', '# Changed\n');
+  commit(root);
+  const result = await plan(workspace, endpoints);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('../rust/skills/loom-rust/SKILL.md');
 });
 
 test('a version set, reverted, and set again takes the newest setter as the cut commit', async () => {

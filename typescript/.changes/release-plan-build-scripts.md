@@ -1,0 +1,1 @@
+- Fix `loom release plan` to refuse a publication when any source of the published bytes changed between the cut commit and the head. It now also reads the private packages under `packages/`, `scripts/build-loom.mjs`, `scripts/bundle-libraries.mjs`, `scripts/bundle-notices.mjs`, `scripts/readme-links.mjs`, and `rust/skills/loom-rust/`.

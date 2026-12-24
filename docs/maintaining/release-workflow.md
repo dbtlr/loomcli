@@ -134,7 +134,7 @@ A Release is incomplete when an expected asset is missing or unfinished. The exp
 
 The tag is checked on every run. A published version fails the run when the tag names any commit other than `provenanceCommit`. An unpublished version fails the run when the tag names any commit other than the head.
 
-Before it plans a publication, the command also confirms that the bytes at the head are the bytes of the cut. It refuses when a participating library directory, `pnpm-lock.yaml`, `package.json`, `pnpm-workspace.yaml`, `tsconfig.json`, `scripts/build.mjs`, or `scripts/clean.mjs` changed between the cut commit and the head, because npm provenance names the head commit. Changes under `docs/` and to root Markdown files are not in that set and never refuse a publication.
+Before it plans a publication, the command also confirms that the bytes at the head are the bytes of the cut. It refuses when anything under `packages/`, which holds the libraries and the private packages they bundle, `pnpm-lock.yaml`, `package.json`, `pnpm-workspace.yaml`, `tsconfig.json`, `scripts/build.mjs`, `scripts/build-loom.mjs`, `scripts/bundle-libraries.mjs`, `scripts/bundle-notices.mjs`, `scripts/clean.mjs`, `scripts/readme-links.mjs`, or the Rust authoring skill in `rust/skills/loom-rust/` changed between the cut commit and the head, because npm provenance names the head commit. Changes under `docs/` and to root Markdown files are not in that set and never refuse a publication.
 
 Each refusal names the version, the commits, and the changed paths, and states that the version must be abandoned as unpublished and superseded by the next cut.
 
@@ -163,7 +163,7 @@ The command prints every read, reuse, and write it made.
 Recovery has three modes. Take them in order.
 
 1. **Re-run the failed job.** A network failure, a registry timeout, or a cancelled runner needs nothing else. The run reads the current state and continues from it.
-2. **Fix the workflow on `main`, then dispatch it.** A defect in the workflow is fixed through an ordinary PR. Dispatch the workflow from `main` afterwards. It publishes only while the participating tree is unchanged since the cut commit.
+2. **Fix the workflow on `main`, then dispatch it.** A defect in the workflow is fixed through an ordinary PR. Dispatch the workflow from `main` afterwards. It publishes only while every build input that `loom release plan` compares is unchanged since the cut commit.
 
    A defect in the release commands lives in the pinned, published CLI, so a fix in `typescript/packages/loom` reaches the workflow only after a release publishes it. When an earlier published version works, a PR moves the pin back to it. When the defect blocks the release that would publish its fix, a PR switches the `plan` and `record` jobs to install the workspace and run `node packages/loom/dist/main.js` after `pnpm build` for that release, and a later PR restores the release tool and moves its pin to the fixed version.
 3. **Fix forward with a new cut.** Nothing is ever repaired in place. What the next cut says depends on whether bytes reached the registry.

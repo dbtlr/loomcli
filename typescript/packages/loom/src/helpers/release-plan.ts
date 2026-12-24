@@ -168,14 +168,24 @@ function requireTagAtPublication(
 // The paths whose bytes can reach a published library build, relative to the workspace directory.
 // Publication attests the head commit, so a change to any of them after the cut commit would attest bytes the cut did not produce.
 // Documentation and root Markdown are absent from this set and never refuse a publication.
+// The build also imports `scripts/conformance-apps.mjs`, which only selects private conformance targets, so it is absent too.
+// All of `packages` is here, because the libraries bundle code from the private packages beside them.
 const sharedBuildInputs = [
   'package.json',
+  'packages',
   'pnpm-lock.yaml',
   'pnpm-workspace.yaml',
+  'scripts/build-loom.mjs',
   'scripts/build.mjs',
+  'scripts/bundle-libraries.mjs',
+  'scripts/bundle-notices.mjs',
   'scripts/clean.mjs',
+  'scripts/readme-links.mjs',
   'tsconfig.json',
 ];
+
+// The Rust authoring skill, relative to the git root, which the build copies into the loom package.
+const rustSkillInput = 'rust/skills/loom-rust';
 
 export const planSchema = pipe(
   object({
@@ -261,15 +271,16 @@ export async function planRelease(request: PlanRequest): Promise<ReleasePlan> {
   const publish = libraries.some((library) => !library.published);
   let provenanceCommit: string | null = null;
   if (publish) {
-    const changed = await gitPaths(checkout, await readPlacement(checkout), [
+    const placement = await readPlacement(checkout);
+    const changed = await gitPaths(checkout, placement, [
       'diff',
       '--name-only',
       '-z',
       cutCommit,
       head,
       '--',
-      ...libraries.map((library) => library.directory),
       ...sharedBuildInputs,
+      `${placement.up}${rustSkillInput}`,
     ]);
     if (changed.length > 0) {
       throw abandon(version, changedSinceCut(changed, cutCommit, head));
