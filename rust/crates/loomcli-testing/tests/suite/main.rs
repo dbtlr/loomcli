@@ -10,6 +10,8 @@
 )]
 
 mod assert_assembles;
+#[cfg(feature = "skills")]
+mod assert_skills_match;
 mod message_voice;
 mod mock_process;
 mod mock_runs;

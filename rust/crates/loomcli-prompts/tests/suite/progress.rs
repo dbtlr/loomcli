@@ -1227,3 +1227,57 @@ async fn a_failing_info_view_at_a_piped_progress_start_fails_the_run() {
         (1, "✔ Deploying\nThe info view failed.\n")
     );
 }
+
+/// Opens a release line with a build task, its compile task, and a publish task, updates the
+/// deepest one, and ends only the root.
+async fn release(ctx: Context, marks: Marks, mock: Arc<MockProcess>) -> Result<(), Error> {
+    let root = progress(&ctx, ProgressSettings::new("Release"));
+    let build = root.task(ProgressSettings::new("Build"));
+    let compile = build.task(ProgressSettings::new("Compile").total(4.0));
+    let _publish = root.task(ProgressSettings::new("Publish"));
+    compile.update(
+        ProgressUpdate::new()
+            .completed(3.0)
+            .label("Compile the crates"),
+    );
+    marks.mark(&mock, "running");
+    root.end().await
+}
+
+/// An application that runs [`release`], marking what `mock` has written.
+fn release_app(marks: &Marks, mock: &Arc<MockProcess>) -> App {
+    let (marks, mock) = (marks.clone(), Arc::clone(mock));
+    Application::new("progress")
+        .plugins([still_style()])
+        .action(move |ctx: Context| release(ctx, marks.clone(), Arc::clone(&mock)))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_task_tree_draws_its_updates_and_the_roots_end_closes_open_tasks_deepest_first() {
+    let marks = Marks::default();
+    let mock = mock_for(true, &[], vec![]);
+    assert_eq!(run_on(release_app(&marks, &mock), &mock, None).await, 0);
+    assert_eq!(
+        marks.screen(&mock, Some("running")),
+        [
+            "◐ Release · 0.0s",
+            "  ◐ Build · 0.0s",
+            "    ◐ Compile the crates ▰▰▰▰▰▰▰▱▱▱ 3/4 · 0.0s",
+            "  ◐ Publish · 0.0s",
+        ]
+    );
+
+    // By name, the lines are the messages, and each task's end event comes before its parent's.
+    let (messages, events) = invoked(release_app(&marks, &mock)).await;
+    assert_eq!(
+        messages,
+        "ℹ Release\nℹ   Build\nℹ     Compile\nℹ   Publish\n\
+         ✔     Compile the crates\n✔   Build\n✔   Publish\n✔ Release\n"
+    );
+    let ended: Vec<&str> = events
+        .iter()
+        .filter(|event| event.state == ProgressState::Ended)
+        .map(|event| event.label.as_str())
+        .collect();
+    assert_eq!(ended, ["Compile the crates", "Build", "Publish", "Release"]);
+}
