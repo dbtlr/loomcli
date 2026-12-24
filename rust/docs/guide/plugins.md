@@ -74,6 +74,13 @@ fn notes() -> GroupApplication {
         .description("Keep notes in sync.")
         .version("1.0.0")
         .command(
+            Command::new("guide")
+                .description("Print how to use notes.")
+                .action(|context: Context| async move {
+                    context.out.print("Run notes serve to sync notes.").await
+                }),
+        )
+        .command(
             Command::new("serve")
                 .description("Keep the notes in sync until stopped.")
                 .action(|context: Context| async move { context.out.print("serving").await }),
