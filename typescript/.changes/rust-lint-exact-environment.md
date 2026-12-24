@@ -1,0 +1,1 @@
+- Fix the `clippy.toml` that `loom init` writes for a Rust package. Its hint for `std::env::var_os` and `std::env::vars_os` now names `context.host.env_os`, which keeps a value that is not UTF-8, where `context.host.env` replaces its invalid bytes.

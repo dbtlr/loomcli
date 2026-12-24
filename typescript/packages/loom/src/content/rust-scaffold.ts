@@ -80,6 +80,10 @@ fn the_application_assembles() {
 /** Why a read of the environment goes through the host. */
 const environment = 'Read the environment from context.host.env, which a test replaces.';
 
+/** Why a read of a variable's exact value goes through the host. */
+const exactEnvironment =
+  "Read a variable's exact value with context.host.env_os, which a test replaces.";
+
 /** Why a read of the program's words goes through the host. */
 const words =
   'Read the inputs Loom parsed from context.inputs, or the words from context.host.argv, which a test replaces.';
@@ -113,9 +117,9 @@ const disallowed: readonly (readonly [path: string, reason: string, unresolvable
     'Read the temporary folder from context.host.tmpdir, which a test replaces.',
   ],
   ['std::env::var', environment],
-  ['std::env::var_os', environment],
+  ['std::env::var_os', exactEnvironment],
   ['std::env::vars', environment],
-  ['std::env::vars_os', environment],
+  ['std::env::vars_os', exactEnvironment],
   ['std::io::stderr', output],
   [
     'std::io::stdin',
