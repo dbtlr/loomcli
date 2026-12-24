@@ -126,7 +126,7 @@ The [configuration plugin](../../../docs/guide/plugins.md#configuration) fills o
 
 ## Views and failures
 
-- **Views.** By convention, keep the views several Commands share in `src/views.rs`; nothing in Loom reads the file. A result's views belong in its Command's `result()` or `rows()` record. A replacement for a declared view or a failure class's view goes in `.overrides([override_view(key, view)])`, such as a `fatal_error()` view that replaces `FatalError`'s.
+- **Views.** By convention, keep the views several Commands share in `src/views.rs`; nothing in Loom reads the file. A result's views belong in its Command's `result()` or `rows()` record. A replacement for a declared view or a failure class's view goes in `.overrides([override_view(key, view)])`, such as a `fatal_error()` view that replaces `FatalError`'s. The override reaches a declared view wherever it renders, through `out.render` or as a view a result names, which the result takes through `ResultViews::declared(name, view)` or `RowViews::view`. A bare view, `json` included, has no key to override.
 - **Failure classes.** Declare an application's own failure class, a struct with `#[derive(Failure)]`, in the module of the code that returns it, such as a `PathNotFoundError` in the `resolve_path.rs` that resolves paths. Keep a translator beside the class it produces, such as `InvalidJsonError` and `invalid_json()` in one `translators.rs`, and list it in `.translators([...])`. [Results and failures](results-and-failures.md) covers the class.
 - **Lists that several Commands repeat,** such as the manifest failure lists in a `failures.rs`, are functions that return them, because a Command's manifest failure list inherits nothing from its parent.
 

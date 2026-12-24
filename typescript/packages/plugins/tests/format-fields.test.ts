@@ -13,6 +13,7 @@
  * - A value that is not an object, each kind, and an array and rows that mix kinds.
  * - `toJSON`. A value, an array element, and a row are read as what it returns, an object or a
  *   string, under the key the view passes, and a returned array stays one `jsonl` line.
+ * - An array with holes. Each view prints a hole as it does without `--fields`, with no warning.
  * - By name. A nested invocation warns with the declared name.
  * - Before the action. A view the option does not apply to and an empty name still exit 2, and the
  *   action never runs.
@@ -335,4 +336,19 @@ test('the json view does not apply the toJSON of an array subclass to the picked
     stderr: '',
     stdout: '[\n  {\n    "id": "note-1"\n  }\n]\n',
   });
+});
+
+test('an array with holes prints each hole as the view prints it without --fields', async () => {
+  const notes: unknown[] = [{ id: 1, title: 'Work' }];
+  notes[2] = { id: 3, title: 'Home' };
+  notes.length = 4;
+  await expect(saved(notes, [...jsonl, 'id'])).resolves.toEqual({
+    status: 0,
+    stderr: '',
+    stdout: '{"id":1}\n{"id":3}\n',
+    writes: ['saved'],
+  });
+  const { status, stderr, stdout } = await saved(notes, ['--format', 'json', '--fields', 'id']);
+  expect({ status, stderr }).toEqual({ status: 0, stderr: '' });
+  expect(JSON.parse(stdout)).toEqual([{ id: 1 }, null, { id: 3 }, null]);
 });
