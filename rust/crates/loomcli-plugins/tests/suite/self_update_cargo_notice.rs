@@ -7,6 +7,7 @@
 use std::fs;
 use std::io;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use loomcli_core::{
     Application, BoxFuture, Build, Command, Context, Installation, ProcessHandle, Release,
@@ -23,6 +24,11 @@ const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 const INDEX_FILE: &str = "https://index.crates.io/no/te/notes-cli";
 const ADDED: &str = "✔ Added note 12.\n";
 const NOTICE: &str = "ℹ notes 1.5.1 is available on the stable channel. Run cargo install notes-cli@1.5.1 to update from 1.5.0.\n";
+
+/// When the runs' clock stands, 2026-08-18T12:00:00Z.
+fn checked_at() -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(1_787_054_400)
+}
 
 /// The crates.io index as the plugin's transport: one answer for every URL, each one recorded.
 #[derive(Clone)]
@@ -79,9 +85,21 @@ fn installed(version: &str) -> ReleaseFacts {
 
 /// Runs `notes ...argv` at a wide terminal, and counts the refreshes it started.
 async fn run(sandbox: &Sandbox, index: &Index, facts: ReleaseFacts, argv: &[&str]) -> (Ran, usize) {
+    run_at(checked_at(), sandbox, index, facts, argv).await
+}
+
+/// `run` with the run's clock standing at `now`.
+async fn run_at(
+    now: SystemTime,
+    sandbox: &Sandbox,
+    index: &Index,
+    facts: ReleaseFacts,
+    argv: &[&str],
+) -> (Ran, usize) {
     let process = mock_process(
         MockFields::new()
             .argv(argv.iter().copied())
+            .now(now)
             .platform("linux")
             .home(sandbox.home.clone())
             .env("XDG_CACHE_HOME", sandbox.cache_home.to_str().unwrap())
@@ -145,6 +163,22 @@ async fn a_cargo_installed_source_build_learns_of_a_newer_version_from_the_index
     let (ran, refreshes) = run(&sandbox, &index, installed("1.5.0"), &["add"]).await;
     assert_eq!(ran, wrote(0, &format!("{ADDED}{NOTICE}")));
     assert_eq!(refreshes, 0);
+}
+
+#[tokio::test]
+async fn the_runs_clock_dates_the_check_and_decides_when_the_next_one_is_due() {
+    const HOUR: Duration = Duration::from_secs(3_600);
+    let sandbox = sandbox_with("notes");
+    let index = Index::listing(&[("1.5.0", false)]);
+    refresh(&sandbox, &index, installed("1.5.0")).await;
+    assert_eq!(cache(&sandbox)["checked"], "2026-08-18T12:00:00.000Z");
+
+    for (hours, due) in [(23, 0), (24, 1)] {
+        let now = checked_at() + HOUR * hours;
+        let (ran, refreshes) = run_at(now, &sandbox, &index, installed("1.5.0"), &["add"]).await;
+        assert_eq!(ran, wrote(0, ADDED));
+        assert_eq!(refreshes, due, "{hours} hours after the check");
+    }
 }
 
 #[tokio::test]

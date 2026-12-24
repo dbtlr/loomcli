@@ -15,7 +15,7 @@ use loomcli_core::{
 };
 
 use super::cache::{
-    CACHE_FILE, CacheEntry, CacheFound, CacheReading, STALE, read_cache, write_cache,
+    CACHE_FILE, CacheEntry, CacheFound, CacheReading, STALE, now, read_cache, write_cache,
 };
 use super::lookup::{Lookup, lookup_of};
 use super::messages;
@@ -201,8 +201,9 @@ fn start_refresh(host: &Host, run: &Qualified) -> bool {
 /// Prints the notice when the cache names a newer version, then refreshes a stale cache, writing
 /// the cached `latest` back when only its `checked` was at fault. Writing `checked` comes first; a
 /// `checked` that cannot be written starts no child.
-async fn notify(run: &Qualified, context: &MiddlewareContext<NoOptions>, now: i64) {
+async fn notify(run: &Qualified, context: &MiddlewareContext<NoOptions>) {
     let log = &context.log;
+    let now = now(&context.host);
     let path = run.directory.join(CACHE_FILE);
     let reading = match read_cache(&path, &run.lookup, now) {
         CacheFound::Read(reading) => {
@@ -246,7 +247,6 @@ async fn notify(run: &Qualified, context: &MiddlewareContext<NoOptions>, now: i6
 /// failure of `next` propagates unchanged.
 pub(crate) fn notice_middleware(
     opt_out: Option<String>,
-    clock: fn() -> i64,
 ) -> impl Fn(
     MiddlewareContext<NoOptions>,
     Next,
@@ -268,7 +268,7 @@ pub(crate) fn notice_middleware(
                 opt_out.as_deref(),
                 &context.command.path,
             ) {
-                Ok(run) => notify(&run, &context, clock()).await,
+                Ok(run) => notify(&run, &context).await,
                 Err(reason) => {
                     let (template, fields) = skipped(reason);
                     context.log.trace(template, fields);

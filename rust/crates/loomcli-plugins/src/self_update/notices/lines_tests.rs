@@ -1,4 +1,4 @@
-//! The notice middleware's exact lines and event fields, with a fixed cache clock.
+//! The notice middleware's exact lines and event fields, with the run's clock standing still.
 
 #![allow(clippy::unwrap_used)]
 
@@ -7,6 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use loomcli_core::{
     Activation, Application, Build, Child, Command, Context, Env, ExitCode, FatalError,
@@ -22,8 +23,9 @@ use crate::verbose::verbose;
 
 const ADDED: &str = "✔ Added note 12.\n";
 const NOTICE: &str = "ℹ notes 1.5.1 is available on the stable channel. Run notes self-update to update from 1.5.0.\n";
-const NOW: i64 = 1_787_054_400_000;
-const HOUR: i64 = 3_600_000;
+/// When the runs' clock stands, in milliseconds since the epoch.
+const NOW: u64 = 1_787_054_400_000;
+const HOUR: u64 = 3_600_000;
 
 struct Sandbox {
     root: PathBuf,
@@ -58,8 +60,8 @@ fn cache_file(path: &Path, content: &str) {
     fs::write(path, content).unwrap();
 }
 
-fn cache_line(hours: i64, channel: &str) -> String {
-    let checked = super::super::cache::iso_time(NOW - hours * HOUR).unwrap();
+fn cache_line(hours: u64, channel: &str) -> String {
+    let checked = super::super::cache::iso_time((NOW - hours * HOUR).try_into().unwrap()).unwrap();
     format!(
         r#"{{"format":1,"checked":"{checked}","repository":"acme/notes","channel":"{channel}","latest":"1.5.1"}}"#
     )
@@ -81,6 +83,7 @@ fn release(method: Option<&str>) -> ReleaseFacts {
 fn fields(box_: &Sandbox, argv: &[&str]) -> MockFields {
     MockFields::new()
         .argv(argv.iter().copied())
+        .now(SystemTime::UNIX_EPOCH + Duration::from_millis(NOW))
         .cwd(&box_.root)
         .home(&box_.root)
         .platform("linux")
@@ -112,7 +115,7 @@ async fn run(fields: MockFields, unstarted: bool) -> Ran {
     });
     let notices = Plugin::new("@loomcli/plugins/self-update").middleware(
         Activation::Always,
-        notice_middleware(Some("NOTES_NO_UPDATE_NOTICE".to_owned()), || NOW),
+        notice_middleware(Some("NOTES_NO_UPDATE_NOTICE".to_owned())),
     );
     let app = Application::new("notes")
         .plugins((notices, verbose(), observer))
@@ -506,6 +509,9 @@ impl ProcessHandle for NoChild {
     }
     fn time_zone(&self) -> String {
         self.0.time_zone()
+    }
+    fn now(&self) -> SystemTime {
+        self.0.now()
     }
     fn release(&self) -> ReleaseFacts {
         self.0.release()
