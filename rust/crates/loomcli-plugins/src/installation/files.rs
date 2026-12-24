@@ -773,9 +773,23 @@ impl PluginRecord {
         }))
     }
 
+    /// Reads the JSON file of every entry a run lists or the plugin's file records, changing
+    /// nothing, so one the run cannot use fails it before recovery commits a pending plugin's file.
+    /// Recovery cannot tell from such a file which value a stopped run left there.
+    fn check_entries(
+        &self,
+        listed: &[InstalledEntry],
+        release: &[JsonEntry],
+    ) -> Result<(), InstallationError> {
+        if let RecordedRead::Read { entries, .. } = self.read()? {
+            plan_entries(listed, release, &entries)?;
+        }
+        Ok(())
+    }
+
     /// Installs the plugin's files, folders, startup lines, and JSON entries.
     ///
-    /// It recovers a pending plugin's file first, then checks every target: a file target that is
+    /// It reads every JSON entry's file and recovers a pending plugin's file first, then checks every target: a file target that is
     /// absent, or a regular file the plugin recorded with its digest unchanged, may be written,
     /// and a folder target that is absent or recorded may be replaced when its generated references
     /// have no edits. Any
@@ -806,6 +820,7 @@ impl PluginRecord {
         request: &InstallRequest,
         signal: &dyn Cancellation,
     ) -> Result<InstallOutcome, InstallationError> {
+        self.check_entries(&request.entries, &request.release_entries)?;
         let path = self.path();
         let committed = match self.recorded()? {
             Ok(committed) => committed,
@@ -946,8 +961,8 @@ impl PluginRecord {
 
     /// Uninstalls the plugin's files, folders, startup lines, and JSON entries.
     ///
-    /// It recovers a pending plugin's file first, removes each recorded file whose digest is
-    /// unchanged, keeps each one someone changed, removes each recorded folder with unchanged
+    /// It reads every JSON entry's file and recovers a pending plugin's file first, removes each
+    /// recorded file whose digest is unchanged, keeps each one someone changed, removes each recorded folder with unchanged
     /// generated references whole, removes each recorded startup line and JSON entry from its file,
     /// removes each recorded directory that is then empty, deepest first, and deletes the plugin's
     /// file. A line or an entry the request releases is dropped without reading or writing its
@@ -964,6 +979,7 @@ impl PluginRecord {
         request: &UninstallRequest,
         signal: &dyn Cancellation,
     ) -> Result<UninstallOutcome, InstallationError> {
+        self.check_entries(&[], &request.release_entries)?;
         let committed = match self.recorded()? {
             Ok(committed) => committed,
             Err(refusal) => return Ok(UninstallOutcome::Refused(vec![refusal])),

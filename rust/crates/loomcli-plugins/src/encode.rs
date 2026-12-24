@@ -36,7 +36,7 @@ impl From<serde_json::Error> for EncodeError {
 }
 
 /// Writes floats as ECMAScript's `Number.prototype.toString` does, over serde_json's compact or
-/// two-space pretty layout, which already match `JSON.stringify` for every other token.
+/// pretty layout, the latter in any indentation, which already match `JSON.stringify` for every other token.
 enum JsFormatter<'a> {
     Compact(CompactFormatter),
     Pretty(PrettyFormatter<'a>),

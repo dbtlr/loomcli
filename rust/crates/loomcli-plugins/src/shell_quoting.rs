@@ -1,8 +1,10 @@
-//! The two forms in which an application name enters a completion script, so the name reaches the
-//! shell as data and never as source: a function identifier and a string in the shell's own
-//! quoting. Each script takes the Application's name, which core's
-//! portable name rule already keeps to the POSIX portable filename set, starting with neither `-`
-//! nor `.`, so no newline, quote, or leading `-` reaches a script.
+//! Text written for a shell, so it reaches the shell as data and never as source.
+//!
+//! An application name enters a completion script in two forms, a function identifier and a string
+//! in the shell's own quoting. Core's portable name rule already keeps that name to the POSIX
+//! portable filename set, starting with neither `-` nor `.`, so no newline, quote, or leading `-`
+//! reaches a script. [`shell_word`] takes any text, such as a path that holds a space or a quote,
+//! and writes it as one POSIX shell word.
 
 /// The name as the suffix of a shell function identifier. ASCII letters and digits stay, and every
 /// other code point, `_` included, is written as `_`, its lowercase hexadecimal digits, and `_`, so

@@ -457,3 +457,41 @@ fn a_plugin_file_with_a_malformed_entry_is_damaged() {
         RecordedRead::Refused(_)
     ));
 }
+
+#[test]
+fn a_pending_record_stays_pending_when_its_file_cannot_be_read() {
+    let store = Store::new(r#"{"hooks":{"Stop":[2]}}"#);
+    let (prior, intended) = (store.entry(json!(2)), store.entry(json!(3)));
+    store.write_owner(
+        "pending",
+        &json!({"path": store.path, "pointer": ["hooks", "Stop"], "prior": 2, "intended": 3}),
+    );
+    // An editor saves broken JSON over the file a stopped run already changed.
+    fs::write(&store.path, "{broken\n").unwrap();
+    let listed = InstalledEntry::new(intended).recorded(Some(prior));
+    let request = InstallRequest::new().entries([listed]);
+    let error = store.record().install(&request, &Running).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("because it changed while it was being read."),
+        "{error}"
+    );
+    assert_eq!(store.owner()["state"], "pending");
+    let error = store
+        .record()
+        .uninstall(&UninstallRequest::new(), &Running)
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("because it changed while it was being read."),
+        "{error}"
+    );
+    assert_eq!(store.owner()["state"], "pending");
+    // The operator corrects the syntax, and the hook the stopped run wrote is still Loom's.
+    fs::write(&store.path, r#"{"hooks":{"Stop":[3]}}"#).unwrap();
+    assert_eq!(store.recorded(), [store.entry(json!(3))]);
+    store.uninstall();
+    assert_eq!(store.values(), json!([]));
+}
