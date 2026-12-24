@@ -1,1 +1,0 @@
-- Fix the sentence `service install` prints when permissions stop it from creating the output folder. It now asks the operator to make the location writable and searchable, because a folder that can be written but not searched fails the same way. This rewords the `outputFolderUnwritable` sentence of the service phrasebook module.

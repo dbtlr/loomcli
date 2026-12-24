@@ -1,1 +1,0 @@
-- Fix `loom build` dropping the `[define]` table of a package's `bunfig.toml`. Its string values now apply to bundles, compiled binaries, and `--watch`, and `loom`'s own defines win over the same names.

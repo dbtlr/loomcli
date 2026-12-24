@@ -1,1 +1,0 @@
-- Change the Rust authoring skill that `loom init` writes so it says that an application installed with `cargo install` gets update notices from crates.io, with nothing for the author to set.
