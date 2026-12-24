@@ -11,6 +11,8 @@
  * - Rows. The first row decides, the warning is written before the source finishes, and a later row
  *   that holds the field prints it. A whole view over rows says the same.
  * - A value that is not an object, each kind, and an array and rows that mix kinds.
+ * - `toJSON`. A value, an array element, and a row are read as what it returns, an object or a
+ *   string, under the key the view passes, and a returned array stays one `jsonl` line.
  * - By name. A nested invocation warns with the declared name.
  * - Before the action. A view the option does not apply to and an empty name still exit 2, and the
  *   action never runs.
@@ -224,5 +226,113 @@ test('a message the action writes after its result follows the warning', async (
     stderr:
       '⚠ Option "--fields" names "log", which the output does not hold. The output holds id.\n✔ Saved.\n',
     stdout: '{"id":1}\n',
+  });
+});
+
+/** An instance whose JSON form is what `json` returns, with keys of its own that are never printed. */
+class Encoded {
+  readonly secret = 'kept out';
+  private readonly json: (key: string) => unknown;
+
+  constructor(json: (key: string) => unknown) {
+    this.json = json;
+  }
+
+  toJSON(key: string): unknown {
+    return this.json(key);
+  }
+}
+
+const note = new Encoded(() => ({ id: 7, title: 'a' }));
+const objectWarning =
+  '⚠ Option "--fields" selects fields of objects, but the output holds a string, which is printed unchanged.\n';
+
+test('a value whose toJSON returns an object keeps the named fields of that object', async () => {
+  await expect(saved(note, [...jsonl, 'id,secret'])).resolves.toMatchObject({
+    status: 0,
+    stderr:
+      '⚠ Option "--fields" names "secret", which the output does not hold. The output holds id, title.\n',
+    stdout: '{"id":7}\n',
+  });
+});
+
+test('array elements and rows whose toJSON returns an object keep the named fields', async () => {
+  const expected = { status: 0, stderr: '', stdout: '{"id":7}\n' };
+  await expect(saved([note], [...jsonl, 'id'])).resolves.toMatchObject(expected);
+  await expect(savedRows([note], [...jsonl, 'id'])).resolves.toMatchObject(expected);
+  await expect(savedRows([note], ['--format', 'json', '--fields', 'id'])).resolves.toMatchObject({
+    status: 0,
+    stderr: '',
+    stdout: '[\n  {\n    "id": 7\n  }\n]\n',
+  });
+});
+
+test('a value, elements, and rows whose toJSON returns a string are printed with one warning', async () => {
+  const url = new URL('https://a.example/x');
+  const stdout = '"1970-01-01T00:00:00.000Z"\n"https://a.example/x"\n';
+  const expected = { status: 0, stderr: objectWarning, stdout };
+  await expect(saved(url, [...jsonl, 'id'])).resolves.toMatchObject({
+    status: 0,
+    stderr: objectWarning,
+    stdout: '"https://a.example/x"\n',
+  });
+  await expect(saved([new Date(0), url], [...jsonl, 'id'])).resolves.toMatchObject(expected);
+  await expect(savedRows([new Date(0), url], [...jsonl, 'id'])).resolves.toMatchObject(expected);
+});
+
+test('toJSON reads the key the selected view passes it', async () => {
+  const keyed = new Encoded((key) => ({ key }));
+  const lines = { stderr: '', stdout: '{"key":""}\n{"key":""}\n' };
+  const document = {
+    stderr: '',
+    stdout: '[\n  {\n    "key": "0"\n  },\n  {\n    "key": "1"\n  }\n]\n',
+  };
+  const asJson = ['--format', 'json', '--fields', 'key'];
+  await expect(saved([keyed, keyed], [...jsonl, 'key'])).resolves.toMatchObject(lines);
+  await expect(savedRows([keyed, keyed], [...jsonl, 'key'])).resolves.toMatchObject(lines);
+  await expect(saved([keyed, keyed], asJson)).resolves.toMatchObject(document);
+  await expect(savedRows([keyed, keyed], asJson)).resolves.toMatchObject(document);
+});
+
+test('a value whose toJSON returns an array keeps the named fields of its elements', async () => {
+  const notes = new Encoded(() => [{ id: 1, title: 'a' }, note]);
+  await expect(saved(notes, [...jsonl, 'id'])).resolves.toMatchObject({
+    status: 0,
+    stderr: '',
+    stdout: '[{"id":1},{"id":7}]\n',
+  });
+  await expect(saved(notes, ['--format', 'json', '--fields', 'id'])).resolves.toMatchObject({
+    status: 0,
+    stderr: '',
+    stdout: '[\n  {\n    "id": 1\n  },\n  {\n    "id": 7\n  }\n]\n',
+  });
+});
+
+test('an array with its own toJSON is read as each view reads it', async () => {
+  // The `json` view applies it, and `jsonl` splits the array into lines without it.
+  const notes = Object.assign([{ id: 1 }], { toJSON: () => ({ id: 2 }) });
+  await expect(saved(notes, [...jsonl, 'id'])).resolves.toMatchObject({
+    status: 0,
+    stderr: '',
+    stdout: '{"id":1}\n',
+  });
+  await expect(saved(notes, ['--format', 'json', '--fields', 'id'])).resolves.toMatchObject({
+    status: 0,
+    stderr: '',
+    stdout: '{\n  "id": 2\n}\n',
+  });
+});
+
+test('the json view does not apply the toJSON of an array subclass to the picked elements again', async () => {
+  class Notes extends Array<{ id: string }> {
+    toJSON() {
+      return this.map(({ id }) => ({ id: `note-${id}`, title: 'Work' }));
+    }
+  }
+  const run = await saved(Notes.of({ id: '1' }), ['--format', 'json', '--fields', 'id']);
+  expect(run).toMatchObject({
+    status: 0,
+    stderr: '',
+    stdout: '[\n  {\n    "id": "note-1"\n  }\n]\n',
   });
 });

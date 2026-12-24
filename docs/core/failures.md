@@ -362,6 +362,8 @@ The rules below bind every operator message Loom ships: core, `@loomcli/plugins`
    - **What went wrong**, naming the specific thing: the input, the file, the position, or the path.
    - **What to do instead**: an action, or what is accepted.
 
+   The formatter's [`--fields` warnings](../plugins/format.md#selecting-fields) are an exception: they say what the output holds and give no next step, because the action has already run and a correction would invite a repeat of its effect.
+
    For a rejected value, the catalog's `Expected ...` sentence is the second part, because core prefixes the input's name under [Issues and validator failures](validation.md#issues-and-validator-failures): `Option "--workers": Expected a whole number from 1 through 64.`
 
    | Before                                   | After                                                                              | What changed                          |
@@ -390,7 +392,7 @@ The rules below bind every operator message Loom ships: core, `@loomcli/plugins`
    ```
 
    The wording follows the status phrase web frameworks show for a 500, such as `Internal Server Error` and Rails' `We're sorry, but something went wrong.`, and claims nothing on the author's behalf: not that the fault is a bug, not where to report it, and not the version. The run exits 1, or keeps its cancellation code when the run was cancelled, as [Signals, cancellation, and shutdown](signals.md) ranks it.
-   - **The exception to rule 2.** The generic message is the one operator message with no next step, because a defect has none Loom can name honestly.
+   - **An exception to rule 2.** The generic message has no next step, because a defect has none Loom can name honestly.
    - **Replacing it.** `override(InternalError, view)` replaces the message for defects, and `override(DeclarationError, view)` replaces it for declaration faults.
    - **The failure form.** In a distributed build, a defect's [failure form](#the-failure-form) carries the same generic message, `Something went wrong.`, and the code `internal`, so a JSON line or an invocation by name names no rule and no class either.
    - **The author's detail.** The author sees what broke and how to fix it in a [Developer Diagnostic](declaration-faults.md#developer-diagnostics), which a [development build](release-facts.md#development-builds) renders in place of the generic message. The run's [release facts](release-facts.md), which the build bakes in, decide which build a run is.
