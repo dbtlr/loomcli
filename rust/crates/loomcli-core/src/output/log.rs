@@ -86,6 +86,10 @@ impl LogFields {
     }
 
     /// Copies a Rust error's name, message, captured stack, and cause as structured fields.
+    ///
+    /// The name of a Loom failure is its class, such as `FatalError`. The name of any other error
+    /// is its Rust type's path, such as `core::num::error::ParseIntError`, or `Error` for one
+    /// converted with [`Error::from_foreign`].
     pub fn error_field(mut self, name: &str, error: &Error) -> Self {
         self.errors.insert(name.to_owned());
         self.phrases.remove(name);

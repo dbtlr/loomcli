@@ -739,6 +739,10 @@ impl<O: Inputs> Plugin<O> {
     /// Appends one phrasebook or a list of phrasebooks for a canonical language subtag.
     /// The first installed phrasebook that supplies a sentence wins.
     ///
+    /// `books` is one [`Phrasebook`](crate::localization::Phrasebook), or a tuple of them, which may
+    /// belong to different packages. The element type in the signature is internal: each phrasebook
+    /// converts to it, so an author never names it.
+    ///
     /// # Panics
     ///
     /// A noncanonical key raises the `@loomcli/core/phrasebook-language` declaration fault.
