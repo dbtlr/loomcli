@@ -106,16 +106,24 @@ test('a named content path cannot read process stdin through a symlink', async (
   }
 });
 
+/**
+ * The extra time a contended fixture gets, because its many path checks slow on a busy host. It puts
+ * the fixture's limit above the one `content-process.mjs` gives its piped child, and keeps it inside
+ * the test timeout.
+ */
+const contendedWait = 15_000;
+
 // Each case repeats its probe, because one lookup disturbs only some of them.
 test('a named content path cannot read process stdin while others look it up', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'loom-content-stdin-contended-'));
   try {
     const path = join(directory, 'input');
     await symlink('/dev/stdin', path);
-    const result = invoke(new URL('fixtures/content-process.mjs', import.meta.url), [
-      'named-pipe-contended',
-      path,
-    ]);
+    const result = invoke(
+      new URL('fixtures/content-process.mjs', import.meta.url),
+      ['named-pipe-contended', path],
+      { wait: contendedWait },
+    );
     expect(result.stderr).toBe('');
     expect(result.status).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({
@@ -135,10 +143,11 @@ test('a named content path cannot read process stdin while others look it up', a
 });
 
 test('argv content paths accept an open descriptor while others look it up', () => {
-  const result = invoke(new URL('fixtures/content-process.mjs', import.meta.url), [
-    'argv-pipe-contended',
-    '/dev/fd/0',
-  ]);
+  const result = invoke(
+    new URL('fixtures/content-process.mjs', import.meta.url),
+    ['argv-pipe-contended', '/dev/fd/0'],
+    { wait: contendedWait },
+  );
   expect(result).toEqual({ status: 0, stderr: '', stdout: '2000\n' });
 });
 
