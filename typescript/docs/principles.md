@@ -42,6 +42,6 @@ Use the conventions authors already rely on in their TypeScript projects.
 ## 7. Guide with types, then lint, then diagnostics
 
 1. **Types first.** TypeScript's compiler (`tsc --noEmit`) turns invalid authoring order, mismatched option shapes, invalid exit codes (`FailureExitCode`), and mismatched `invoke` paths into compile errors. Type assertions (`as`) are a last resort inside Loom itself (see [typescript/AGENTS.md](../AGENTS.md#type-assertions-are-a-last-resort)).
-2. **Lint second.** What TypeScript types cannot express runs through ESLint or oxlint via `@loomcli/eslint-plugin` (see the [ESLint plugin reference](reference/eslint-plugin.md)), so authors see warnings in the editor as they type and in CI. Adding a new lint rule is a contract change.
+2. **Lint second.** What TypeScript types cannot express runs through ESLint or oxlint via `@loomcli/eslint-plugin` (see the [ESLint plugin reference](reference/eslint-plugin.md)), so authors see warnings in the editor as they type and in CI. Adding a new lint rule changes Loom's public surface.
 3. **Developer Diagnostics third.** Runtime development diagnostics report plausible mistakes that only the assembled application reveals, such as two plugins claiming one spelling or a projection limit.
 4. **No guards against bypassed types or hostile values.** A value that bypasses TypeScript — from plain JavaScript or through `any` — and a construction built to break the code, such as a `Proxy` whose trap throws or a getter that mutates mid-read, get no rule. The JavaScript runtime's own error reports them.

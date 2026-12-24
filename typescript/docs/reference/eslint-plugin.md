@@ -255,4 +255,4 @@ export const { plugin: configPlugin, values: config } = configuration({
 
 ## Add a rule
 
-A lint rule is part of Loom's public surface, so a new rule is a contract change. It is proposed and goes through the contract process. A review never adds one as a fix.
+A lint rule is part of Loom's public surface, so a new rule is proposed and agreed before it is built. A review never adds one as a fix.

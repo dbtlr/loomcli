@@ -1307,7 +1307,7 @@ The text a package declares in `postInstall.message` of `loom.config.json` that 
 _Avoid_: Caveats, notes, install notice
 
 **Lint rule**:
-A check over an application's source, shipped in Loom's lint plugin for ESLint and oxlint, that guides an author where a type cannot express the rule, in the editor and in CI. Unlike a diagnostic rule, it reports source before anything runs, and adding one is a contract change.
+A check over an application's source, shipped in Loom's lint plugin for ESLint and oxlint, that guides an author where a type cannot express the rule, in the editor and in CI. Unlike a diagnostic rule, it reports source before anything runs, and adding one changes Loom's public surface.
 _Avoid_: Diagnostic rule (for a lint rule), `loom check`
 
 **Assembly check**:

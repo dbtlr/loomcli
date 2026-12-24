@@ -89,7 +89,7 @@ The action receives the handle as `stdin`. An optional declaration permits `unde
 
 `invoke()` and MCP content inputs accept file paths only. Their placeholder or transport stdin is unavailable: `-` and an omitted required source fail with exit 2. A required stdin-only Command also fails a named call; an optional stdin-only handle is absent. Content inputs publish their input-side path schema as `{ type: 'string', minLength: 1 }`, and machine projections describe paths rather than handles.
 
-Named calls also reject paths resolving to the process stdin pipe or device, including `/dev/stdin` and symlinks when they resolve to that source. Ordinary regular-file paths open independently and remain allowed, even when stdin is redirected from the same file. Other readable FIFO and device sources remain accepted. Preparation probes metadata without reading content; actions control later reads through accepted handles.
+Named calls also reject paths resolving to the process stdin pipe or device, including `/dev/stdin` and symlinks when they resolve to that source. A regular file named by its own path opens independently and remains allowed, even when stdin is redirected from the same file. When stdin is a regular file, a path to its descriptor, such as `/dev/stdin` or `/dev/fd/0`, is allowed too. Linux opens the file afresh through it. macOS shares the process's read position, so a named call that reads the path there consumes the process's stdin. Other readable FIFO and device sources remain accepted. Preparation probes metadata without reading content; actions control later reads through accepted handles.
 
 ## Validation context
 
