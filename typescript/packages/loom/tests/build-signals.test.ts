@@ -18,7 +18,7 @@ import { childEnvironment, start } from '../../../scripts/test-process.js';
 import { removeCreatedDirectories } from '../src/helpers/build.js';
 import { executableOf, factsOf, hostTarget, probePackage, slow, until } from './build-helpers.js';
 import { put, removeRoots, temporaryRoot } from './fixture.js';
-import { cli, execute, fixturePackage, loom, snapshot } from './package.js';
+import { cli, execute, fixturePackage, loom, loomTimeout, snapshot } from './package.js';
 
 // Ceil the toolchain's walks up from a fixture at the sandbox (see ./ceiling.ts).
 vi.mock(import('node:fs'), async (importOriginal) => {
@@ -312,6 +312,7 @@ test(
       const builds = ['dist/a', 'dist/b'].map((out) =>
         start(pathToFileURL(cli), ['build', '--target', hostTarget(), '--out', out], {
           cwd: root,
+          limit: loomTimeout,
         }),
       );
       const ended = await Promise.all(builds.map((build) => build.exit));

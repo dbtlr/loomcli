@@ -201,14 +201,21 @@ export interface Completion {
  * The same fixture spawned asynchronously under the runtime the test run names, or under the one a
  * case names, so a test can wait for a line the child announced and then send it a signal. `exit`
  * resolves once the child has ended and both of its streams closed, which is how a signal that
- * ended the process rather than a status is observed.
+ * ended the process rather than a status is observed. `limit` is how many milliseconds the child may
+ * run before the harness ends it, for a child whose work a busy host can stretch past the fixture's
+ * timeout, such as a compile.
  */
 export function start(
   file: URL,
   args: string[] = [],
-  options: { cwd?: string; env?: Record<string, string | undefined>; runtime?: string } = {},
+  options: {
+    cwd?: string;
+    env?: Record<string, string | undefined>;
+    limit?: number;
+    runtime?: string;
+  } = {},
 ) {
-  const { cwd, env, runtime } = options;
+  const { cwd, env, limit = fixtureTimeout, runtime } = options;
   const executable = runtime ?? process.env.LOOM_TEST_RUNTIME ?? 'node';
   const child = spawn(executable, [fileURLToPath(file), ...args], {
     ...(cwd === undefined ? {} : { cwd }),
@@ -217,7 +224,7 @@ export function start(
     // The harness therefore ends a stuck child with a signal no listener can absorb.
     killSignal: 'SIGKILL',
     stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: fixtureTimeout,
+    timeout: limit,
   });
   let stdout = '';
   let stderr = '';

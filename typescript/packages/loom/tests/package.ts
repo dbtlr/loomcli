@@ -24,7 +24,7 @@ const installed = {
 } as const;
 
 /** How long one loom run may take, which a compile or the read of an application under Bun stretches. */
-const loomTimeout = 120_000;
+export const loomTimeout = 120_000;
 
 /** The built loom bin every process test runs. */
 export const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
