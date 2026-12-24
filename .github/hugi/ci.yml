@@ -124,6 +124,11 @@ jobs:
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
 
+      - name: Probe that the pinned toolchain runs
+        run: |
+          rustc --version
+          test "$(rustc --version | cut -d' ' -f2)" = 1.100.0
+
       # Hugi keeps no build cache between runs and refuses rust-cache's inputs, so this compiles the
       # workspace from nothing.
       - name: Run the tests

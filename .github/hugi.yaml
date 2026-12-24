@@ -3,4 +3,4 @@
 # needs. See dbtlr/hugi.
 lanes:
   - workflow: .github/hugi/ci.yml
-    jobs: [node_macos, bun_macos, rust_macos]
+    jobs: [rust_macos]
