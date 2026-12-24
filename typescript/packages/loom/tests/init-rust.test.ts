@@ -540,7 +540,7 @@ test('clippy.toml disallows each process call core owns and names the host membe
     ['std::env::var', 'context.host.env'],
     ['std::env::var_os', 'context.host.env_os'],
     ['std::env::vars', 'context.host.env'],
-    ['std::env::vars_os', 'context.host.env_os'],
+    ['std::env::vars_os', 'List names from context.host.env;'],
     ['std::io::stderr', 'context.out'],
     ['std::io::stdin', 'context.host.stdin()'],
     ['std::io::stdout', 'context.out'],
