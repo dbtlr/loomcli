@@ -8,6 +8,15 @@ Release history starts with the first release of the crates, 0.21.0. Pending cha
 
 ## v0.22.0 - 2026-12-24
 
+The compiler reports much of what this release breaks, and each entry under Breaking Changes says what it does not. The changes below reach an application, its operators, or a script with no compile error, so check for them first:
+
+- An unknown name in `--fields` is now a warning with exit 0, where it was exit 2. A script that relied on exit 2 reads the warning on stderr.
+- A script that reads `details` from `service status --format json` no longer finds it. Read each member by its key.
+- `service install` ends with a result on stdout, a headline such as `Installed com.acme.notes and started it (pid 4120).` and rows below it, in place of the line `Started <label> (pid <pid>).` on stderr. A script that parsed that line reads the new text, or runs `--format json` with the formatter installed.
+- An application with the self-update plugin that Cargo installed from crates.io now asks `index.crates.io` for a newer version about once a day. An operator turns that off by setting `NO_UPDATE_NOTIFIER`.
+- Code that reads a `date_time()` value, a `time()` value, or the configuration plugin's path option by name compiles with the old type, then fails at run time. Read `jiff` 1's `Timestamp`, `jiff` 1's `civil::Time`, and a `PathBuf`. A `date()` value is still a `String`.
+- A test that writes `update.json` with a recent `checked` and expects no refresh must also set the mock's clock with `MockFields::now`.
+
 ### Breaking Changes
 
 - Upgrade `jiff` from `0.2` to `1` across `loomcli-core`, `loomcli-plugins`, and `loomcli-validators`, so `date_time()` outputs `jiff 1`'s `jiff::Timestamp` and `time()` outputs `jiff 1`'s `jiff::civil::Time`.
