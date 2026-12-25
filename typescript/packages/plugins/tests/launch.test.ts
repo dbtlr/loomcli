@@ -81,6 +81,7 @@ test('--version loads each plugin Command declaration, no Command implementation
       'agent-hooks/phrases.js',
       'agent-hooks/plugin.js',
       'agent-hooks/status-text.js',
+      'agent-hooks/views.js',
       'agent-hooks/wording.js',
       'completion/extension.js',
       // Every launch's synchronous graph build runs the judge of completer names, so it loads.

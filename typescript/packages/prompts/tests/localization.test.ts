@@ -4,15 +4,19 @@ import { fileURLToPath } from 'node:url';
 import {
   Application,
   escapeControlCharacters,
+  localizedText,
+  override,
   phrasebook,
   phrasedIssue,
   phrases,
   plugin,
 } from '@loomcli/core';
+import type { ViewOverride } from '@loomcli/core';
 import { interaction } from '@loomcli/plugins/interaction';
 import { plain } from '@loomcli/plugins/plain';
 import { confirm, multiselect, progress, select, text } from '@loomcli/prompts';
 import type { ProgressContext, PromptContext } from '@loomcli/prompts';
+import { answeredLine, questionFrame, questionLine } from '@loomcli/prompts/views';
 import { key, mockProcess } from '@loomcli/testing';
 import { expect, test } from 'vite-plus/test';
 
@@ -34,8 +38,13 @@ function german() {
           common: {
             interactionUnavailable: (question: string, command: string) =>
               `Die Frage „${escapeControlCharacters(question)}“ braucht ein Terminal. Führe „${escapeControlCharacters(command)}“ am Terminal aus.`,
+            issueSentences: (first: string, second: string) => `${first} Außerdem: ${second}`,
             logLinesDropped: (dropped: number) => `Verworfene Zeilen: ${String(dropped)}.`,
+            none: 'keine',
+            overLimit: (_values: readonly unknown[], max: number) => `Höchstens ${String(max)}.`,
             selectKeys: '↑↓ bewegen · Enter auswählen',
+            unselectable: () => 'Nicht in der Liste.',
+            yesAnswer: 'ja',
             yesOrNo: 'Tippe y oder n.',
           },
         }),
@@ -175,3 +184,108 @@ test('a linked multiselect repeats a localized validator issue inside its Englis
   await expect(setup.run({ process: mock })).resolves.toBe(0);
   expect(mock.stderr.text).toContain('✘ Telemetry: In diesem Tarif nicht verfügbar.');
 });
+
+/** Runs an action's questions in German with the views given, and answers what stderr holds. */
+async function asked(
+  views: readonly ViewOverride[],
+  { env = {}, keys }: { readonly env?: Record<string, string>; readonly keys: string },
+  action: (context: PromptContext<unknown>) => Promise<unknown>,
+): Promise<string> {
+  const mock = mockProcess({
+    env: { LANG: 'de', ...env },
+    terminal: { columns: 80, keys: [keys], rows: 24 },
+  });
+  const setup = new Application('setup', {
+    plugins: [plain(), interaction(), german()],
+    rendering: { color: 'never', modifiers: 'never' },
+    views,
+  }).action(async (context) => {
+    await action(context);
+  });
+  await expect(setup.run({ process: mock })).resolves.toBe(0);
+  return mock.stderr.text;
+}
+
+/** Replacements that print each piece of a question's text through `localizedText`. */
+const replaced = [
+  override(questionFrame, {
+    render: (data, context) => `frame <${localizedText(data, 'issue', context) ?? 'no issue'}>`,
+  }),
+  override(questionLine, {
+    render: (data, context) => {
+      if (data.kind === 'issue') {
+        return `issue <${localizedText(data, 'issue', context)}>\n`;
+      }
+      return data.kind === 'refine'
+        ? `refine <${localizedText(data, 'hint', context) ?? 'no hint'}> `
+        : `${data.kind} `;
+    },
+  }),
+  override(answeredLine, {
+    render: (data, context) =>
+      `answered <${data.answer ?? 'secret'}> <${localizedText(data, 'answer', context) ?? 'secret'}>\n`,
+  }),
+];
+
+test('a view that replaces the frame and the answered line prints both in German', async () => {
+  const shown = await asked(replaced, { keys: '?\u007F\ry\r?\r\u007Fy\r' }, (context) =>
+    confirm(context, { message: 'Continue?' }),
+  );
+  expect(shown).toContain('frame <Tippe y oder n.>');
+  expect(shown).toContain('answered <yes> <ja>');
+});
+
+test('a view that replaces the line pieces prints a rejection and a hint in German', async () => {
+  const shown = await asked(
+    replaced,
+    { env: { ACCESSIBLE: '1' }, keys: '?\ry\rloc\r\r' },
+    async (context) => {
+      await confirm(context, { message: 'Continue?' });
+      await multiselect(context, { choices: ['Local'], message: 'Backends', search: true });
+    },
+  );
+  expect(shown).toContain('issue <Tippe y oder n.>');
+  expect(shown).toContain('refine <keine>');
+});
+
+test("the default answered line prints a confirm answer in German, and an application's own as written", async () => {
+  const shown = await asked([], { keys: 'y\r' }, async (context) => {
+    await confirm(context, { message: 'Continue?' });
+    await context.out.draw({ answer: 'yes', kind: 'confirm', message: 'Sure?' }, answeredLine);
+  });
+  expect(shown).toContain('? Continue? · ja\n');
+  expect(shown).toContain('? Sure? · yes\n');
+});
+
+test.each([
+  { env: {}, expected: 'frame <Nicht in der Liste. Außerdem: Höchstens 1.>', piece: 'frame' },
+  {
+    env: { ACCESSIBLE: '1' },
+    expected: 'issue <Nicht in der Liste. Außerdem: Höchstens 1.>',
+    piece: 'line',
+  },
+])(
+  'a $piece issue of two sentences joins them as the phrasebook does',
+  async ({ env, expected }) => {
+    const mock = mockProcess({
+      argv: ['Unknown', 'A', 'B'].flatMap((value) => ['--feature', value]),
+      env: { LANG: 'de', ...env },
+      terminal: { columns: 80, keys: ['\r'], rows: 24 },
+    });
+    const setup = new Application('setup', {
+      plugins: [plain(), interaction(), german()],
+      views: replaced,
+    })
+      .option('feature', { multiple: true, type: 'string' })
+      .action(async (context) => {
+        await multiselect(context, {
+          choices: ['A', 'B'],
+          max: 1,
+          message: 'Features',
+          option: 'feature',
+        });
+      });
+    await expect(setup.run({ process: mock })).resolves.toBe(0);
+    expect(mock.stderr.text).toContain(expected);
+  },
+);

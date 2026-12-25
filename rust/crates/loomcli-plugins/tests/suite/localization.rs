@@ -314,3 +314,132 @@ async fn a_localized_fix_replaces_the_issue_inside_the_english_frame() {
         assert_eq!(process.stderr_text(), expected);
     }
 }
+
+/// Runs `notes <argv>` in German on a mock process whose home is an empty folder of its own.
+#[cfg(all(feature = "agent-hooks", feature = "skills", feature = "format"))]
+async fn reported(
+    plugin: loomcli_core::AnyPlugin,
+    replacement: loomcli_core::ViewOverride,
+    argv: &[&str],
+) -> String {
+    use loomcli_core::{Build, Command, ReleaseFacts};
+    use loomcli_plugins::{format::format, phrasebooks};
+
+    struct German;
+    impl phrasebooks::Skills for German {
+        fn global_skill_missing(&self, install: &str) -> Option<String> {
+            Some(format!("Installiere ihn mit {install}."))
+        }
+    }
+    impl phrasebooks::AgentHooks for German {
+        fn missing_note(&self, name: &str, agent: &str) -> Option<String> {
+            Some(format!(
+                "Füge ihn mit {name} hooks install --agent {agent} hinzu."
+            ))
+        }
+    }
+
+    let home = crate::skills_support::temporary_root("loom-localized-rows");
+    let book = Phrasebook::new()
+        .module(phrasebooks::skills(German))
+        .module(phrasebooks::agent_hooks(German));
+    let app = Application::new("notes")
+        .plugins(vec![
+            plugin,
+            format().into(),
+            localization().language("de", book).into(),
+        ])
+        .overrides([replacement])
+        .command(Command::new("ping").action(|_: Context| async { Ok(()) }));
+    let process = mock_process(
+        MockFields::new()
+            .argv(argv.iter().copied())
+            .env("LANG", "de_DE.UTF-8")
+            .home(&home)
+            .platform("linux")
+            .program(["/home/me/.local/bin/notes"])
+            .release(ReleaseFacts::new(Build::Distributed)),
+    );
+    let code = app.run(RunOptions::new().process(process.clone())).await;
+    std::fs::remove_dir_all(&home).unwrap();
+    assert_eq!(code.get(), 0, "{}", process.stderr_text());
+    process.stdout_text()
+}
+
+/// The notes of the first row of a JSON report.
+#[cfg(all(feature = "agent-hooks", feature = "skills", feature = "format"))]
+fn json_notes(report: &str) -> serde_json::Value {
+    let rows: serde_json::Value = serde_json::from_str(report).unwrap();
+    rows[0]["notes"].clone()
+}
+
+#[cfg(all(feature = "agent-hooks", feature = "skills", feature = "format"))]
+#[tokio::test]
+async fn a_view_that_replaces_the_rows_of_skills_status_prints_each_note_in_german() {
+    use loomcli_core::{RowView, ViewContext, localized_text, override_view};
+    use loomcli_plugins::skills::views::{SkillStatus, skill_status};
+    use loomcli_plugins::skills::{Skill, SkillFile, skills};
+
+    let plugin = || {
+        let file = SkillFile::embedded("SKILL.md", b"# Notes\n");
+        skills(vec![Skill::new("notes", [file])]).into()
+    };
+    let replacement = || {
+        override_view(
+            skill_status(),
+            RowView::new(|row: &SkillStatus, _: usize, context: &ViewContext| {
+                let notes: Vec<_> = row
+                    .notes
+                    .iter()
+                    .map(|note| localized_text(row, note, context))
+                    .collect();
+                format!("{}: {}\n", row.skill, notes.join(" "))
+            }),
+        )
+    };
+    let argv = ["skills", "status", "--agent", "claude"];
+    assert_eq!(
+        reported(plugin(), replacement(), &argv).await,
+        "notes: Installiere ihn mit notes skills install --agent claude.\n"
+    );
+    let json = [&argv[..], &["--format", "json"]].concat();
+    assert_eq!(
+        json_notes(&reported(plugin(), replacement(), &json).await),
+        serde_json::json!([
+            "Run notes skills install --agent claude to install it, once no skill reads modified or unmanaged."
+        ])
+    );
+}
+
+#[cfg(all(feature = "agent-hooks", feature = "skills", feature = "format"))]
+#[tokio::test]
+async fn a_view_that_replaces_the_rows_of_hooks_status_prints_each_note_in_german() {
+    use loomcli_core::{RowView, ViewContext, localized_text, override_view};
+    use loomcli_plugins::agent_hooks::views::{AgentHookStatus, agent_hook_status};
+    use loomcli_plugins::agent_hooks::{AgentHook, AgentHookEvent, agent_hooks};
+
+    let plugin = || agent_hooks([AgentHook::new(AgentHookEvent::Stop, ["save"])]).into();
+    let replacement = || {
+        override_view(
+            agent_hook_status(),
+            RowView::new(|row: &AgentHookStatus, _: usize, context: &ViewContext| {
+                let notes: Vec<_> = row
+                    .notes
+                    .iter()
+                    .map(|note| localized_text(row, note, context))
+                    .collect();
+                format!("{}: {}\n", row.event.as_str(), notes.join(" "))
+            }),
+        )
+    };
+    let argv = ["hooks", "status", "--agent", "codex"];
+    assert_eq!(
+        reported(plugin(), replacement(), &argv).await,
+        "Stop: Füge ihn mit notes hooks install --agent codex hinzu.\n"
+    );
+    let json = [&argv[..], &["--format", "json"]].concat();
+    assert_eq!(
+        json_notes(&reported(plugin(), replacement(), &json).await),
+        serde_json::json!(["Run notes hooks install --agent codex to add it."])
+    );
+}

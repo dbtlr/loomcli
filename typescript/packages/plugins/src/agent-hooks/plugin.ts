@@ -6,9 +6,9 @@ import { packageName } from '../constants.js';
 import { json } from '../json-views.js';
 import { agentNames } from './agents.js';
 import { changeText } from './change.js';
-import { statusText } from './status-text.js';
 import type { ChildRun } from './survey.js';
 import type { AgentHook, AgentHookChange, AgentHooksSettings, AgentHookStatus } from './types.js';
+import { agentHookStatus } from './views.js';
 
 /** The agent names `--agent` accepts. */
 const agentInput = oneOf(agentNames);
@@ -63,7 +63,7 @@ function statusCommand(hooks: readonly AgentHook[]) {
       type: 'string',
       validate: agentInput,
     })
-    .rows<AgentHookStatus>({ views: { text: { row: statusText } } })
+    .rows<AgentHookStatus>({ views: { text: agentHookStatus } })
     .views({ json: json<readonly AgentHookStatus[]>() })
     .action(async (context) => {
       const { hooksStatus } = await import('./status.js');
@@ -131,6 +131,7 @@ export function agentHooks({ hooks }: AgentHooksSettings): Plugin {
         .command(statusCommand(hooks))
         .command(uninstallCommand(hooks)),
     ],
+    views: [agentHookStatus],
   });
 }
 

@@ -85,6 +85,8 @@ declare function interactionUnavailable(question: string, command: string): stri
 
 declare const invalidAnswer = "The answer is invalid.";
 
+declare function issueSentences(first: string, second: string): string;
+
 declare function logLinesDropped(dropped: number): string;
 
 declare const minutesUnit = "m";

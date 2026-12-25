@@ -133,6 +133,7 @@ mod selection;
 mod settings;
 mod status;
 mod targets;
+pub mod views;
 
 use std::borrow::Cow;
 use std::fmt;
@@ -149,6 +150,8 @@ use crate::installation::{Refresh, refresh_by_running};
 pub use load::{skill_folders, source_folder};
 pub use references::{CommandReference, command_references};
 use selection::{Selection, collect_paths};
+pub use status::{SkillScope, SkillState, SkillStatus};
+pub use targets::SkillTarget;
 
 /// One file of a skill's folder: its path relative to the skill's folder, its bytes, and whether it
 /// is written as an executable.

@@ -172,6 +172,37 @@ A panic is not a failure. Core does not catch it, so it prints Rust's panic repo
 - A defect never reaches an override in a development build. In a distributed build, `failure::<InternalError>()` replaces the generic message for a defect, and `failure::<DeclarationError>()` the message for a declaration fault that reaches a run.
 - When the view a failed run reads declares a media type that a failure encoder answers, such as the formatter's `application/json`, the encoder writes the failure form on stderr and no view renders. A failed run reads the view a middleware selected, as `--format json` does, else the declared default, never the piped view.
 
+## Print Loom's text in a view that replaces its own
+
+When you replace a view of a plugin or a prompt, some of its data is a sentence of Loom's: the `notes` of `ServiceInstall`, `ServiceStatus`, `SkillStatus`, and `AgentHookStatus`, and the `answer` of a confirm question's `AnsweredLine`. The data is English, so its JSON is the same in every locale. Pass each string through `localized_text(data, text, context)`, which answers the run's language. A view that prints the string directly stays in English, with no warning.
+
+```rust
+use loomcli_core::{
+    View, ViewContext, ViewOverride, escape_control_characters, localized_text, override_view,
+};
+use loomcli_plugins::service::views::{ServiceStatusResult, service_status};
+
+pub fn brief_status() -> ViewOverride {
+    override_view(
+        service_status(),
+        View::new(|result: &ServiceStatusResult, context: &ViewContext| {
+            let status = &result.status;
+            let shown = |text: &str| context.style.escape(&escape_control_characters(text));
+            let mut lines = format!("{}: {}\n", shown(&status.label), shown(&status.state));
+            for note in &status.notes {
+                lines += &format!("{}\n", shown(&localized_text(status, note, context)));
+            }
+            lines
+        }),
+    )
+}
+```
+
+- A clone keeps its translations, and so does a list you filter or reorder in it, because each string finds its phrase by its text. A view a hook attaches reads JSON, which holds none.
+- The `issue` of a question's frame, `QuestionLine::Issue`, and the hint of `QuestionLine::Refine` are already in the run's language, so print them as they are.
+- Test it with a whole run: install `localization()` with a phrasebook and set the mock's `LANG`.
+- A plugin of your own keeps a `TextPhrases` in its data and implements `PhrasedData`, under [Localization](../../../docs/design/core-api.md#14-localization).
+
 ## Write the message in the failure voice
 
 Every operator message says what went wrong and what to do instead. [Failure message voice](../../../../docs/core/failures.md#failure-message-voice) states the rules Loom's own messages follow; Loom cannot check yours, so apply them yourself:

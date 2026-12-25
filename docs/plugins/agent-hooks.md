@@ -254,10 +254,23 @@ So an operator who edits the entry, by changing its time limit or the words of i
 
 ## Output
 
-- **The views.** `status` declares `rows<AgentHookStatus>`, and `install` and `uninstall` declare `rows<AgentHookChange>`, each with the views `text`, its default, a row view, and `json: json()` from the [formatter](format.md), so an installed formatter selects either and adds `jsonl`. Every member is present in every row except `matcher`.
+- **The views.** `status` declares `rows<AgentHookStatus>`, and `install` and `uninstall` declare `rows<AgentHookChange>`, each with the views `text`, its default, a row view, and `json: json()` from the [formatter](format.md), so an installed formatter selects either and adds `jsonl`. Every member is present in every row except `matcher`. The `text` view of `status` is the declared row view `agentHookStatus`, identity `@loomcli/plugins/agent-hooks/status`.
 - **A change row.** One `AgentHookChange` per agent and entry the run acted on, in the order the run acted: `agent`; `event`; `matcher`, absent when the entry has none; `commands`, each handler's command as this version writes it for `added`, `replaced`, `unchanged`, and `found`, and as the recorded entry holds it for `kept`, `removed`, and `gone`; `file`, the file the run read or changed for the entry, which is the file the record names for a recorded entry this version does not write; and `change`.
 - **An entry's name.** `<entry>` is the event's name, followed by a space and the matcher in parentheses when the entry has one: `SessionStart (startup)`.
 - **The status view.** One block per row, a blank line before each block but the first: the line `<entry> for <agent>: <state>`, then two-space-indented rows, `file` and the file's path, `command` and each command, one row each, and `note` and each note, one row each, the names padded to the longest name in the block plus two spaces.
+- **Replacing the status view.** An application replaces `agentHookStatus` with `override`, under [Views](../core/views.md). The replacement is a [row view](../core/results.md#row-views): `row: (row, index, context) => string`, with optional `head` and `tail`. A row's `notes` are English, as they are in its JSON, so a replacement prints them through [`localizedText`](../core/localization.md#translated-text-in-a-views-data). One that reads `row.notes` directly prints English in every locale, and nothing warns about it. `@loomcli/plugins/agent-hooks/views` exports `agentHookStatus` with `AgentHookStatus` and the types it names, `AgentHookAgent`, `AgentHookEvent`, and `AgentHookState`.
+
+  ```ts
+  import { escapeControlCharacters, localizedText, override } from '@loomcli/core';
+  import { agentHookStatus } from '@loomcli/plugins/agent-hooks/views';
+
+  export const briefHooks = override(agentHookStatus, {
+    row: (row, _index, context) =>
+      [`${row.event} for ${row.agent}: ${row.state}`, ...localizedText(row, 'notes', context)]
+        .map((line) => `${context.style.escape(escapeControlCharacters(line))}\n`)
+        .join(''),
+  });
+  ```
 - **The install and uninstall view.** One line per row, by its `change`:
 
   | `change` | The line |

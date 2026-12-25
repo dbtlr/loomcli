@@ -1,6 +1,13 @@
 import { writeFileSync } from 'node:fs';
 
-import { Application, Command, escapeControlCharacters, override, phrasebook } from '@loomcli/core';
+import {
+  Application,
+  Command,
+  escapeControlCharacters,
+  localizedText,
+  override,
+  phrasebook,
+} from '@loomcli/core';
 import type { ProcessTerminal, ReleaseFacts } from '@loomcli/core';
 import { format } from '@loomcli/plugins/format';
 import { localization } from '@loomcli/plugins/localization';
@@ -38,6 +45,8 @@ interface Scenario {
   overrideInstall?: boolean | undefined;
   /** Replaces the status view with the application's own text. */
   overrideStatus?: boolean | undefined;
+  /** Replaces both views with text that prints the author's member and each note. */
+  overrideNotes?: boolean | undefined;
   callbackLog?: string | undefined;
   abortMarker?: string | undefined;
   terminal?: ProcessTerminal | undefined;
@@ -141,6 +150,20 @@ function serviceApplication(scenario: Scenario) {
       }),
     ],
     views: [
+      ...(scenario.overrideNotes === true
+        ? [
+            override(serviceInstall, {
+              render: (install, context) =>
+                [String(install.listen), ...localizedText(install, 'notes', context), ''].join(
+                  '\n',
+                ),
+            }),
+            override(serviceStatus, {
+              render: (result, context) =>
+                [String(result.listen), ...localizedText(result, 'notes', context), ''].join('\n'),
+            }),
+          ]
+        : []),
       ...(scenario.overrideInstall === true
         ? [
             override(serviceInstall, {

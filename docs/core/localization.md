@@ -1,5 +1,5 @@
 ---
-description: "Localization: the operator's locale, the phrasebooks that hold Loom's sentences in another language, the phrases Loom says, where a phrase renders in the run's language, and what stays English."
+description: "Localization: the operator's locale, the phrasebooks that hold Loom's sentences in another language, the phrases Loom says, where a phrase renders in the run's language, how a view reads the translated text of its data, and what stays English."
 binds: mixed
 ---
 
@@ -115,14 +115,76 @@ A phrase renders in the run's language where core renders text for a person, and
 - **Lines and hints.** An `out` call renders its phrase where the line is written. Hints a failure view receives render each hint phrase.
 - **`app.invoke`'s messages.** The lines, the failure report, and the hints `messages` captures are rendered for a person, so they read in the run's language beside the outcome's English failure form.
 - **Log lines.** A `-v` or `-vv` log line fills the phrase's template in the run's language from the event's fields, each top-level field the log call gave a phrase rendered in the run's language, under [Logging](logging.md). The record keeps the English template and the English field values.
-- **Views.** `ViewContext.localize(phrase)` renders a phrase in the run's language, so a view that composes a label in its own function says it as a phrase. A context core builds outside a run renders English.
+- **Views.** `ViewContext.localize(phrase)` renders a phrase in the run's language, so a view that composes a label in its own function says it as a phrase. Text a view reads from its data renders through [`localizedText`](#translated-text-in-a-views-data). A context core builds outside a run renders English.
 - **The plain fallback.** The plain fallback path of [the ordinary failure path](failures.md#the-ordinary-failure-path) renders English and runs no phrasebook.
 - **A phrasebook that throws.** An entry is the author's code. Its throw takes the path a throw at that point already takes: where a failure's text renders, a broken failure view, so core writes the original failure's English default text through the plain fallback path and reports the defect; in an `out` call or `localize`, the call throws; in a log line, a log-line view that throws. The defect reports in English.
+
+## Translated text in a view's data
+
+Some views draw data that holds a sentence of Loom's as English text, such as a note under `service status`, so its JSON reads the same in every locale. `localizedText(data, member, context)` answers that member in the run's language, so a view that replaces one of Loom's prints the translation. A view that reads the member directly prints English, and nothing warns about it.
+
+```ts
+import { escapeControlCharacters, localizedText, override } from '@loomcli/core';
+import { serviceStatus } from '@loomcli/plugins/service/views';
+
+export const briefStatus = override(serviceStatus, {
+  render: (status, context) => {
+    const lines = [`${status.label}: ${status.state}`, ...localizedText(status, 'notes', context)];
+    return lines.map((line) => `${context.style.escape(escapeControlCharacters(line))}\n`).join('');
+  },
+});
+```
+
+```ts sketch
+function localizedText<
+  Member extends string,
+  Data extends { readonly [Key in Member]?: string | readonly string[] | undefined },
+>(data: Data, member: Member & keyof Data, context: ViewContext): LocalizedText<Data[Member]>;
+type LocalizedText<Value> = Value extends string
+  ? string
+  : Value extends readonly string[]
+    ? readonly string[]
+    : undefined;
+
+function phrasedData<Fields extends object>(
+  fields: Fields,
+): { [Member in keyof Fields]: EnglishText<Fields[Member]> };
+type EnglishText<Value> = Value extends Phrase
+  ? string
+  : Value extends readonly (infer Item)[]
+    ? [Extract<Item, Phrase>] extends [never]
+      ? Value
+      : readonly (string | Exclude<Item, Phrase>)[]
+    : Value;
+```
+
+These members hold text with a phrase:
+
+| View | Member |
+| --- | --- |
+| [`serviceInstall`](../plugins/service.md#replacing-a-text-view) and [`serviceStatus`](../plugins/service.md#replacing-a-text-view) | `notes` |
+| `skillStatus`, the rows of [`skills status`](../plugins/skills.md#status), from `@loomcli/plugins/skills/views` | `notes` |
+| `agentHookStatus`, the rows of [`hooks status`](../plugins/agent-hooks.md#output), from `@loomcli/plugins/agent-hooks/views` | `notes` |
+| [`questionFrame`](../libs/prompts.md#frames-and-views) | `issue` |
+| [`questionLine`](../libs/prompts.md#line-pieces) | `issue`, and the `hint` of a `refine` row |
+| [`answeredLine`](../libs/prompts.md#frames-and-views) | `answer`, for a confirm question |
+
+- **What it answers.** For a string, the phrase in the run's language while the string still equals the phrase's English text, and the string itself otherwise: when it never had a phrase, when an author reworded it, and when no phrasebook holds the sentence. For a list, a list of the same length and order. Each entry is answered by the first of the list's phrases whose English text equals the entry, rendered in the run's language, and by the entry itself when none does. For `undefined` or an absent member, `undefined`. So a view can pass any text member, required or optional, a typed answer or an author's own hint included, without asking whether it has a phrase. A member the data does not declare, or one that holds no text, does not compile.
+- **Escaping.** The answer is the kind of text the member holds, plain or marked, and `localizedText` escapes nothing. Every member in the table is plain text, so a view passes the answer through `style.escape(escapeControlCharacters(text))` as it would the member.
+- **Several sentences.** A member that holds several sentences on one line, such as the issue for a supplied value a list cannot select and another past its `max`, holds one phrase, `issueSentences`, whose sentence joins the others, so a phrasebook also decides what stands between them.
+- **Brackets.** Brackets around a hint belong to the view that draws them. The confirm legend, `[Y/n]`, is no phrase, under [What stays English](#what-stays-english), and is answered as it is.
+- **Copies.** Core keeps a list's phrases for that list, and a string's phrase for the object that holds it.
+  - A spread of the data keeps the translations of its lists, because it holds the same list. This is how the members a `status` or `installed` callback adds join the result, so the merged result keeps its notes' translations.
+  - A spread loses the translations of its strings, and a list made from another, by `filter`, `map`, or a spread, loses the list's. A `structuredClone` and parsed JSON lose both. So does data an application builds itself, such as an `answeredLine` with the answer `yes`.
+  - A view that passes a changed copy to Loom's own view puts the translated text in the copy: `questionFrame.render({ ...data, issue: localizedText(data, 'issue', context) }, context)`.
+- **Making the data.** `phrasedData(fields)` returns a new object with the members of `fields` in their order, where each phrase is its English text, and a list that holds a phrase is a new list in which each phrase is its English text and every other entry is the same value. Core keeps the phrases beside it. Every other member is the same value, and `phrasedData` does not look inside it. The object holds no other member, so its JSON and deep equality are those of the literal object. Loom's plugins and prompts make their view data with it, and a plugin of an application's own does the same. `localizedText` reads the `message` of an issue [`phrasedIssue`](#phrases) made too.
+
+[The Rust API](../../rust/docs/design/core-api.md#14-localization) states its form of both and what a copy keeps there.
 
 ## What stays English
 
 - **The failure form.** `FailureForm.message` and `hints` are English, so `invoke`'s outcome, a failure encoder's line, and the MCP plugin's `structuredContent` read the same in every locale.
-- **Identities and data.** Failure codes, class names, exit codes, option and Command spellings, validator issue codes, an issue's `message` on `InputError.problems`, every JSON view and schema, the manifest, the installation record, and the log record.
+- **Identities and data.** Failure codes, class names, exit codes, option and Command spellings, validator issue codes, an issue's `message` on `InputError.problems`, every JSON view and schema, the members [`localizedText`](#translated-text-in-a-views-data) reads, the manifest, the installation record, and the log record.
 - **Protocol text.** The MCP protocol's own error text. A failed tool call's `content` is the failure's report, so it follows the server's locale, while its `structuredContent` holds the English form.
 - **Relayed text.** Text that carries no phrase, such as an issue an author's validator wrote, a `FatalError`'s authored message, or another program's output, repeats as written inside a localized sentence. An issue that carries a phrase renders in the run's language while its `message` equals the phrase's English text; a reworded issue, such as `` { ...issue, message: `Tag: ${issue.message}` } ``, repeats its `message` as written.
 - **Declared descriptions.** A Command's or an option's `description`, a first-party plugin's included, is declaration data the manifest, MCP's tool listings, completion, man pages, and skill references read, so it stays as declared. Help shows its headings over declared descriptions, and the headings localize through a phrasebook for `@loomcli/plugins`.
@@ -131,8 +193,8 @@ A phrase renders in the run's language where core renders text for a person, and
 
 ## Which sentences localize
 
-Core's own sentences localize, and so do those of `@loomcli/plugins`, `@loomcli/validators`, and `@loomcli/prompts`. `@loom/mcp`'s text is the MCP protocol's, which stays English. A package joins by exporting sentences alone from its message modules, adding its member to `MessagePackages`, saying its sentences through `phrases()`, reporting its issues through `phrasedIssue`, rendering the fixed labels an operator reads, headings, table and record labels, and key hints, through `ViewContext.localize`, with those labels moved into its message modules, and rebuilding Loom's text in its hooks and views through `failureLines`, `issuePhrase`, and `replaceValue`. Core renders no fixed label.
+Core's own sentences localize, and so do those of `@loomcli/plugins`, `@loomcli/validators`, and `@loomcli/prompts`. `@loom/mcp`'s text is the MCP protocol's, which stays English. A package joins by exporting sentences alone from its message modules, adding its member to `MessagePackages`, saying its sentences through `phrases()`, reporting its issues through `phrasedIssue`, rendering the fixed labels an operator reads, headings, table and record labels, and key hints, through `ViewContext.localize`, with those labels moved into its message modules, making view data that holds a sentence through `phrasedData` and reading it through `localizedText`, and rebuilding Loom's text in its hooks and views through `failureLines`, `issuePhrase`, and `replaceValue`. Core renders no fixed label.
 
 ## Testing
 
-`viewContext()` from [`@loomcli/testing`](../../typescript/docs/reference/testing.md#viewcontext) answers an unstated `localize` with the phrase's English text, so a view test reads English unless it states its own `localize`. A run test sets the locale with `mockProcess({ locale: 'de-DE' })` or the mock's `env`, and installs `localization()` on the Application under test.
+`viewContext()` from [`@loomcli/testing`](../../typescript/docs/reference/testing.md#viewcontext) answers an unstated `localize` with the phrase's English text, so a view test reads English unless it states its own `localize`, which `localizedText` calls too. A run test sets the locale with `mockProcess({ locale: 'de-DE' })` or the mock's `env`, and installs `localization()` on the Application under test.

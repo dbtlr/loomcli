@@ -1,4 +1,4 @@
-import { validateLinkedValue } from '@loomcli/core';
+import { phrasedData, validateLinkedValue } from '@loomcli/core';
 import type { Phrase, Region, StandardSchemaV1 } from '@loomcli/core';
 
 import { questionRegion } from './height.js';
@@ -9,8 +9,6 @@ import { invalid, resolveLink } from './link.js';
 import { promptPhrase, rejection } from './phrases.js';
 import { asking, liveReader } from './question.js';
 import type { ChoiceEntry, ChoiceSource, PromptContext } from './types.js';
-import { withHint, withIssue } from './view-text.js';
-import type { Issue } from './view-text.js';
 import type { ChoiceRow, NumberedChoice, SeparatorRow } from './views.js';
 
 interface Item {
@@ -79,11 +77,13 @@ function prefillIssue(
   missing: readonly unknown[],
   limited: readonly unknown[],
   max: number | undefined,
-): Issue | undefined {
+): Phrase | undefined {
   const unavailable = missing.length ? promptPhrase('unselectable', missing) : undefined;
   const excess =
     limited.length > 0 && max !== undefined ? promptPhrase('overLimit', limited, max) : undefined;
-  return unavailable && excess ? [unavailable, excess] : (unavailable ?? excess);
+  return unavailable && excess
+    ? promptPhrase('issueSentences', unavailable, excess)
+    : (unavailable ?? excess);
 }
 
 /**
@@ -185,7 +185,7 @@ async function askList<Options, Args>(
   let entries: readonly ChoiceEntry[] = settings.choices ?? [];
   let highlighted: number | undefined = undefined;
   let start = 0;
-  let issue: Issue | undefined = undefined;
+  let issue: string | Phrase | undefined = undefined;
   const selection: Item[] = [];
   let answered: { value: string } | undefined = undefined;
   let controller: AbortController | undefined = undefined;
@@ -251,17 +251,15 @@ async function askList<Options, Args>(
       choices,
       cursor: line.cursor,
       highlighted: highlighted === undefined ? undefined : highlighted - start,
-      issue: undefined,
+      issue,
       loading,
       message: settings.message,
       rows,
       term: search ? line.value : undefined,
     };
     return multiple
-      ? draw.frame(
-          withIssue({ ...data, count: selection.length, kind: 'multiselect', max, min }, issue),
-        )
-      : draw.frame(withIssue({ ...data, kind: 'select' }, issue));
+      ? draw.frame(phrasedData({ ...data, count: selection.length, kind: 'multiselect', max, min }))
+      : draw.frame(phrasedData({ ...data, kind: 'select' }));
   };
   const applyPrefill = async () => {
     const missing: unknown[] = [];
@@ -576,7 +574,7 @@ function prefilledChoices(
     readonly multiple: boolean;
     readonly max: number | undefined;
   },
-): { readonly picked: Item[]; readonly issue: Issue | undefined } {
+): { readonly picked: Item[]; readonly issue: Phrase | undefined } {
   const missing: unknown[] = [];
   const limited: unknown[] = [];
   const picked: Item[] = [];
@@ -696,7 +694,7 @@ async function askListLines<Options, Args>(
 interface SearchDefault {
   readonly picked: readonly Item[];
   /** The issue a supplied value that selects none of the choices prints, under `choices` alone. */
-  readonly issue: Issue | undefined;
+  readonly issue: Phrase | undefined;
 }
 
 /**
@@ -780,7 +778,7 @@ async function searchLines<Options, Args>(
   const searchRow = () => line.print({ hint: undefined, kind: 'search' });
   const refineRow = () => {
     const hint = searchHint(offered(), limits);
-    return line.print(withHint({ hint: undefined, kind: 'refine' }, hint));
+    return line.print(phrasedData({ hint, kind: 'refine' }));
   };
   try {
     if (fixed?.issue !== undefined) {

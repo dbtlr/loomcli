@@ -41,6 +41,20 @@ const PINS: &[Pin<'_>] = &[
         "A validator owns the issue's sentence. The choice frame preserves its line breaks.",
     ),
     Pin::new(
+        Check::Escaping,
+        "messages.rs",
+        "{first}",
+        1,
+        "Joins an issue's sentence, which escaped its own values.",
+    ),
+    Pin::new(
+        Check::Escaping,
+        "messages.rs",
+        "{second}",
+        1,
+        "Joins an issue's sentence, which escaped its own values.",
+    ),
+    Pin::new(
         Check::OutsideText,
         "editor.rs",
         "question.message",

@@ -1,7 +1,7 @@
 //! The install result: Loom's members, the author's members merged after them, and the install
 //! text view.
 
-use loomcli_core::{ViewContext, nowrap};
+use loomcli_core::{PhrasedData, TextPhrases, ViewContext, nowrap};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -10,8 +10,7 @@ use super::children::Installed;
 use super::members::{member_rows, unreserved};
 use super::messages;
 use super::status::{
-    NotePhrases, ServiceFile, ServiceLogs, ServiceSession, log_rows, note_rows, notes_of,
-    output_rows,
+    ServiceFile, ServiceLogs, ServiceSession, log_rows, note_rows, notes_of, output_rows,
 };
 use crate::aligned_rows::aligned_rows;
 
@@ -60,10 +59,11 @@ pub struct ServiceInstall {
     /// The user's login session, when the session read answered.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<ServiceSession>,
-    /// Sentences about the user's session.
+    /// Sentences about the user's session, in English. A view prints each through
+    /// [`localized_text`](loomcli_core::localized_text).
     pub notes: Vec<String>,
     #[serde(skip)]
-    pub(super) note_phrases: NotePhrases,
+    pub(super) phrases: TextPhrases,
     /// The configured stdout and stderr file, when set, as `status` reads it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<ServiceFile>,
@@ -73,6 +73,12 @@ pub struct ServiceInstall {
     /// The command that reports on the service, such as `notes service status`.
     #[serde(rename = "statusCommand")]
     pub status_command: String,
+}
+
+impl PhrasedData for ServiceInstall {
+    fn text_phrases(&self) -> &TextPhrases {
+        &self.phrases
+    }
 }
 
 /// The result `install` sends: Loom's members, then the members the `installed` callback added,
@@ -113,7 +119,7 @@ impl ServiceInstall {
         logs: Option<ServiceLogs>,
         status_command: String,
     ) -> Self {
-        let (notes, note_phrases) = notes_of(&installed.session.notes);
+        let (notes, phrases) = notes_of(&installed.session.notes);
         let prepared = &installed.prepared;
         let reading = installed.reading.as_ref();
         Self {
@@ -133,7 +139,7 @@ impl ServiceInstall {
             pid: reading.and_then(|reading| reading.pid),
             session: installed.session.session,
             notes,
-            note_phrases,
+            phrases,
             output,
             logs,
             status_command,
@@ -166,7 +172,7 @@ pub(super) fn install_text(result: &ServiceInstallResult, context: &ViewContext)
     )];
     rows.extend(output_rows(install.output.as_ref(), context));
     rows.extend(log_rows(install.logs.as_ref(), context));
-    rows.extend(note_rows(&install.notes, &install.note_phrases, context));
+    rows.extend(note_rows(install, &install.notes, context));
     rows.extend(member_rows(&result.extras));
     let next = messages::installed_next(&install.status_command, at_login);
     rows.push((

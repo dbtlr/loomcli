@@ -2226,6 +2226,29 @@ empty list selects no Commands. A later call for the same skill replaces its sel
 a reference file name also belongs to another selected Command or the index. Hidden Commands and
 their descendants give no reference.
 
+`skills status` sends one `SkillStatus` for each skill and target through its `text` view, the
+declared row view `skills::views::skill_status()`, identity `@loomcli/plugins/skills/status`:
+
+```rust
+#[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
+pub struct SkillStatus {
+    pub skill: String,
+    pub target: SkillTarget, // Claude, Agents
+    pub scope: SkillScope,   // Global, Project
+    pub state: SkillState,   // Missing, Unmanaged, Modified, Stale, Current
+    pub folder: String,
+    pub files: Vec<String>,
+    pub notes: Vec<String>,
+    // a private TextPhrases, #[serde(skip)]
+}
+```
+
+The three enums are `#[non_exhaustive]`, serialize in lowercase, and give that word as `as_str()`.
+`skills` exports them and `SkillStatus`, and `skills::views` re-exports them beside the view.
+`agent_hooks::views::agent_hook_status()`, identity `@loomcli/plugins/agent-hooks/status`, is the
+declared row view of `hooks status`, over `AgentHookStatus`.
+
 `skills::extension::SKILL_COMMAND` attaches `SkillCommandFacts::new(guidance)` to a Command. A
 Command library can enable `skills-extension` to declare guidance without enabling the plugin. The
 guidance is nonblank Markdown and a later value replaces the earlier one. A generated command
@@ -2370,6 +2393,42 @@ These stay English:
 - MCP protocol errors and `structuredContent`
 
 A failed MCP tool call's `content` and `invoke`'s captured `messages` render for a person. `ViewContext::localize(&Phrase)` renders a phrase for a view. Fixed labels become `const` sentences said through `localize`. In `loomcli-testing`, an unstated `ViewValues::localize` returns the English text.
+
+**Text in a view's data.** Where a view's data holds a sentence of Loom's as [English text](../../../docs/core/localization.md#translated-text-in-a-views-data), `localized_text` answers it in the run's language:
+
+```rust
+pub struct TextPhrases { /* private */ } // Clone + Debug + Default + Eq + FromIterator<Phrase>
+pub trait PhrasedData {
+    fn text_phrases(&self) -> &TextPhrases;
+}
+pub fn localized_text(
+    data: &(impl PhrasedData + ?Sized),
+    text: &str,
+    context: &ViewContext,
+) -> String;
+```
+
+```rust
+override_view(
+    service_status(),
+    View::new(|result: &ServiceStatusResult, context: &ViewContext| {
+        let status = &result.status;
+        let note = |note: &String| {
+            let said = localized_text(status, note, context);
+            format!("{}\n", context.style.escape(&escape_control_characters(&said)))
+        };
+        status.notes.iter().map(note).collect::<String>()
+    }),
+)
+```
+
+- **Where the phrases live.** A data type holds a `TextPhrases` in a private field marked `#[serde(skip)]`, and implements `PhrasedData` to lend it. Its public fields stay `String` and `Vec<String>`, so its JSON holds the English text and no other member. `TextPhrases` compares equal to any other, so equality derived on the data compares the public fields alone. A plugin of an application's own holds one the same way.
+- **What it answers.** The first of the data's phrases whose English text equals `text`, rendered in the run's language, and `text` itself when none does. A caller passes the string it is about to print, one note at a time, and escapes the answer as it would the string.
+- **Copies.** A clone keeps its phrases, and a list in it may be filtered, reordered, or added to, because each string finds its phrase by its text. A [view a hook attaches](#8-the-plugin-contract) reads the result as JSON, which holds no phrase, so it prints English.
+- **Which data has them.** `ServiceInstall`, `ServiceStatus`, `SkillStatus`, `AgentHookStatus`, and the prompts' `AnsweredLine`, for a confirm question's answer. The rows of `skills status` and `hooks status` render through the declared row views `skills::views::skill_status()` and `agent_hooks::views::agent_hook_status()`, so an application replaces them with `override_view` and receives the typed row.
+- **The prompts.** `AnsweredLine::answer` is the one prompt text a view passes to `localized_text`. For a confirm question it holds the English `yes` or `no`, which a view may compare. An `AnsweredLine` an application builds holds no phrase. The `issue` of `TypedFrame`, `EditorFrame`, and `ListFrame`, `QuestionLine::Issue`, and the hint of `QuestionLine::Refine` are already in the run's language, so a view prints them as they are. When a list's issue holds two sentences, the question says them through `issue_sentences` and renders that phrase before it builds the frame or the line.
+
+An `Issue` keeps its own phrase, which `Issue::phrase()` reads.
 
 **The locale.** `Host::locale` is the canonical BCP 47 tag that `resolve_locale(&Env)` gives at entry. It comes from the first non-empty `LC_ALL`, `LC_MESSAGES`, or `LANG`, under the reference's rules for `C`, `POSIX`, modifiers, and codesets. A hand-written parser canonicalizes it with CLDR alias data captured from the reference runtime's CLDR version, so `iw_IL` reads `he-IL`. A refused tag reads `en`. `ProcessHandle::locale()` (default `None`), `ProcessFields`, and `MockFields` supply one under the same rule, and an empty value defers to the environment. The run's language is the tag's first subtag.
 

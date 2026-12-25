@@ -137,7 +137,7 @@ struct ListState<T> {
     entries: Vec<ChoiceEntry<T>>,
     highlighted: Option<usize>,
     start: usize,
-    issue: Vec<MessageText>,
+    issue: Option<MessageText>,
     selection: Vec<Item<T>>,
     line: TypedLine,
     loading: bool,
@@ -203,13 +203,10 @@ impl<T: Clone + PartialEq + Send + Sync + 'static> ListState<T> {
         frame.above = self.start;
         frame.below = length.saturating_sub(self.start + count);
         frame.highlighted = self.highlighted.map(|highlighted| highlighted - self.start);
-        frame.issue = (!self.issue.is_empty()).then(|| {
-            self.issue
-                .iter()
-                .map(|line| context.out.__prompt_text(line))
-                .collect::<Vec<_>>()
-                .join(" ")
-        });
+        frame.issue = self
+            .issue
+            .as_ref()
+            .map(|issue| context.out.__prompt_text(issue));
         frame.loading = self.loading;
         frame.rows = rows;
         frame.term = self.search.then(|| self.line.value.clone());
@@ -429,7 +426,7 @@ pub(crate) fn begin_list<
         choices,
         highlighted: None,
         start: 0,
-        issue: Vec::new(),
+        issue: None,
         selection: Vec::new(),
         line: TypedLine::default(),
         loading: false,
@@ -608,17 +605,16 @@ fn prefill_issue<T: PartialEq + 'static>(
     missing: &[Prefill<T>],
     limited: &[Prefill<T>],
     max: Option<usize>,
-) -> Vec<MessageText> {
-    let mut sentences = Vec::new();
-    if !missing.is_empty() {
-        let shown: Vec<String> = missing.iter().map(Prefill::shown).collect();
-        sentences.push(messages::unselectable(&shown).into());
+) -> Option<MessageText> {
+    let shown = |values: &[Prefill<T>]| values.iter().map(Prefill::shown).collect::<Vec<_>>();
+    let unavailable = (!missing.is_empty()).then(|| messages::unselectable(&shown(missing)));
+    let excess = (!limited.is_empty())
+        .then(|| messages::over_limit(&shown(limited), max.unwrap_or_default()));
+    match (unavailable, excess) {
+        (Some(unavailable), Some(excess)) => Some(messages::issue_sentences(unavailable, excess)),
+        (unavailable, excess) => unavailable.or(excess),
     }
-    if !limited.is_empty() {
-        let shown: Vec<String> = limited.iter().map(Prefill::shown).collect();
-        sentences.push(messages::over_limit(&shown, max.unwrap_or_default()).into());
-    }
-    sentences
+    .map(MessageText::from)
 }
 
 /// Takes a settled source call's list: the highlight moves to its first choice, the first call
@@ -744,13 +740,13 @@ async fn asking_list<
                 .and_then(item)
                 .filter(|item| !item.row.disabled);
             if !state.multiple && current.is_none() {
-                state.issue = vec![messages::NO_SELECTABLE_CHOICE.into()];
+                state.issue = Some(messages::NO_SELECTABLE_CHOICE.into());
                 let frame = state.frame(context);
                 draw.frame(context, frame).await?;
                 continue;
             }
             if state.multiple && state.selection.len() < state.min {
-                state.issue = vec![messages::choose_at_least(state.min).into()];
+                state.issue = Some(messages::choose_at_least(state.min).into());
                 let frame = state.frame(context);
                 draw.frame(context, frame).await?;
                 continue;
@@ -763,7 +759,7 @@ async fn asking_list<
             let outputs = match validate_chosen(context, &chosen, state.multiple, link, convert)? {
                 Ok(outputs) => outputs,
                 Err(issue) => {
-                    state.issue = vec![issue];
+                    state.issue = Some(issue);
                     let frame = state.frame(context);
                     draw.frame(context, frame).await?;
                     continue;
@@ -775,7 +771,8 @@ async fn asking_list<
                         .iter()
                         .map(|choice| choice.row.label.clone())
                         .collect::<Vec<_>>()
-                        .join(", "),
+                        .join(", ")
+                        .into(),
                 ),
                 lines: None,
             });
@@ -813,10 +810,10 @@ async fn asking_list<
                     .position(|chosen| chosen.value == choice.value)
                 {
                     state.selection.remove(index);
-                    state.issue.clear();
+                    state.issue = None;
                 } else if state.max.is_none_or(|max| state.selection.len() < max) {
                     state.selection.push(choice);
-                    state.issue.clear();
+                    state.issue = None;
                 }
             }
         } else if state.search {
@@ -827,7 +824,7 @@ async fn asking_list<
                 state.line.edit(&key);
             }
             if before != state.line.value {
-                state.issue.clear();
+                state.issue = None;
                 if state.source.is_some() {
                     if let Some(result) = state.load() {
                         settle(context, reader, draw, region, state, result?).await?;

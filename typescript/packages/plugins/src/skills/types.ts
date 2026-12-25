@@ -166,6 +166,6 @@ export interface SkillStatus {
   readonly folder: string;
   /** Relative paths that differ, sorted in code-point order. */
   readonly files: readonly string[];
-  /** Steps for this state, empty when current. */
+  /** Steps for this state, in English and empty when current. A view prints them through `localizedText`. */
   readonly notes: readonly string[];
 }

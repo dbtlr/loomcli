@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use loomcli_core::{
-    Context, EndState, Error, Issue, MessageText, Region, RegionCloser, RegionOptions,
+    Context, EndState, Error, Issue, MessageText, Phrase, Region, RegionCloser, RegionOptions,
     Registration, ValueLink, question_validation_context,
 };
 use tokio_util::sync::CancellationToken;
@@ -21,10 +21,10 @@ use crate::views::{
     TypedFrame,
 };
 
-/// The answer a question's last line shows: the display string, `None` for a secret, and an
-/// editor answer's line count.
+/// The answer a question's last line shows: the display text, `None` for a secret, and an editor
+/// answer's line count.
 pub(crate) struct Shown {
-    pub(crate) value: Option<String>,
+    pub(crate) value: Option<MessageText>,
     pub(crate) lines: Option<usize>,
 }
 
@@ -249,9 +249,7 @@ impl Asking {
         if self.region.closed_by().is_none() {
             let drawn = match answer {
                 Some(shown) => {
-                    let mut line =
-                        AnsweredLine::new(self.message.clone(), shown.value).kind(self.kind);
-                    line.lines = shown.lines;
+                    let line = AnsweredLine::shown(self.message.clone(), self.kind, &shown);
                     self.region.draw(&line, &*self.views.answered).await
                 }
                 None => {
@@ -364,12 +362,12 @@ pub(crate) struct TypedQuestion<'a> {
 }
 
 /// Asks a text, secret, or confirm question: `judge` checks a submitted answer and returns its
-/// output with the display string, or the issue to draw.
+/// output with the phrase its answered line shows in place of what was typed, or the issue to draw.
 pub(crate) async fn ask_typed<I, R: 'static, T>(
     context: &Context<I, R>,
     question: TypedQuestion<'_>,
     begun: Begun,
-    judge: impl Fn(&str, &loomcli_core::ValidationContext) -> Result<(T, Option<String>), MessageText>,
+    judge: impl Fn(&str, &loomcli_core::ValidationContext) -> Result<(T, Option<Phrase>), MessageText>,
 ) -> Result<T, Error> {
     let Begun {
         mut reader,
@@ -481,7 +479,7 @@ pub(crate) async fn ask_typed<I, R: 'static, T>(
                             value: if question.kind == TypedKind::Secret {
                                 None
                             } else {
-                                Some(shown.unwrap_or(raw))
+                                Some(shown.map_or_else(|| raw.into(), MessageText::from))
                             },
                             lines: None,
                         });

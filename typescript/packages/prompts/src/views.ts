@@ -1,10 +1,9 @@
 import type { ViewContext } from '@loomcli/core';
-import { glyph, style as textStyle, view } from '@loomcli/core';
+import { glyph, localizedText, style as textStyle, view } from '@loomcli/core';
 
 import { graphemes, leading } from './line.js';
 import { logRow } from './log.js';
 import { promptPhrase } from './phrases.js';
-import { localizedHint, localizedIssue } from './view-text.js';
 import { literal } from './wording.js';
 
 /**
@@ -18,7 +17,10 @@ interface TypedFrame {
   readonly kind: 'text' | 'secret' | 'confirm';
   /** The question's message. */
   readonly message: string;
-  /** The reason the last answer was refused, or `undefined` when there is none. */
+  /**
+   * The reason the last answer was refused, or `undefined` when there is none. It is English, and a
+   * view prints it through `localizedText`.
+   */
   readonly issue: string | undefined;
   /** What the operator has typed, which is always empty for a secret. */
   readonly typed: string;
@@ -69,7 +71,10 @@ interface SeparatorRow {
 interface ListFrame {
   /** The question's message. */
   readonly message: string;
-  /** The message drawn below the list, such as why the last answer was refused, or `undefined` when none. */
+  /**
+   * The message drawn below the list, such as why the last answer was refused, or `undefined` when
+   * none. It is English, and a view prints it through `localizedText`.
+   */
   readonly issue: string | undefined;
   /** The visible rows. */
   readonly choices: readonly (ChoiceRow | SeparatorRow)[];
@@ -99,7 +104,10 @@ interface EditorFrame {
   readonly kind: 'editor';
   /** The question's message. */
   readonly message: string;
-  /** The reason the last answer was refused, or `undefined` when there is none. */
+  /**
+   * The reason the last answer was refused, or `undefined` when there is none. It is English, and a
+   * view prints it through `localizedText`.
+   */
   readonly issue: string | undefined;
   /** Whether the editor is open and the question waits for it to close. */
   readonly editing: boolean;
@@ -134,7 +142,10 @@ interface AnsweredLine {
   readonly lines?: number;
   /** The question's message. */
   message: string;
-  /** The answer as a display string, or `undefined` for a secret. */
+  /**
+   * The answer as a display string, or `undefined` for a secret. A confirm question's is the
+   * English `yes` or `no`, which a view prints through `localizedText`.
+   */
   answer: string | undefined;
   /** The question's kind; absent, a typed answer. */
   readonly kind?: QuestionFrame['kind'] | undefined;
@@ -352,7 +363,7 @@ function selectText(data: ListData, context: ViewContext, title: string): string
         context,
       )
     : title;
-  const issueSentence = localizedIssue(data, context);
+  const issueSentence = localizedText(data, 'issue', context);
   const issue =
     issueSentence === undefined
       ? undefined
@@ -581,7 +592,7 @@ function typedFrame(
   const { style, width } = context;
   const columns = Math.max(1, context.columns ?? 80);
   // Only the glyph or the legend is dim, and the spaces around it are plain.
-  const label = data.kind === 'confirm' ? (localizedHint(data, context) ?? '[y/n]') : '›';
+  const label = data.kind === 'confirm' ? (data.hint ?? '[y/n]') : '›';
   const separator = ` ${style.dim(label)} `;
   const separatorWidth = width(label) + 2;
   let prefix = '';
@@ -647,7 +658,7 @@ const questionFrame = view<QuestionFrame>('@loomcli/prompts/question-frame', {
     if (data.kind === 'select' || data.kind === 'multiselect') {
       return selectText(data, context, title);
     }
-    const issueSentence = localizedIssue(data, context);
+    const issueSentence = localizedText(data, 'issue', context);
     const issue =
       issueSentence === undefined
         ? ''
@@ -732,14 +743,6 @@ function editorAnswer(
   return `${fitted}\n`;
 }
 
-/** Localizes the display of a Boolean answer, leaving other answers as typed. */
-function confirmAnswer(answer: string, kind: AnsweredLine['kind'], context: ViewContext): string {
-  if (kind === 'confirm' && (answer === 'yes' || answer === 'no')) {
-    return context.localize(promptPhrase(answer === 'yes' ? 'yesAnswer' : 'noAnswer'));
-  }
-  return answer;
-}
-
 /**
  * The declared view that draws the line a question leaves once it is answered. An application
  * restyles it with `override`.
@@ -758,8 +761,10 @@ function confirmAnswer(answer: string, kind: AnsweredLine['kind'], context: View
  * @public
  */
 const answeredLine = view<AnsweredLine>('@loomcli/prompts/answered-line', {
-  render: ({ message, answer, kind, lines }, context) => {
+  render: (data, context) => {
     const { style } = context;
+    const { kind, lines, message } = data;
+    const answer = localizedText(data, 'answer', context);
     if (kind === 'editor') {
       return editorAnswer({ answer: answer ?? '', lines: lines ?? 0, message }, context);
     }
@@ -770,7 +775,7 @@ const answeredLine = view<AnsweredLine>('@loomcli/prompts/answered-line', {
     const drawn =
       answer === '' && kind === 'multiselect'
         ? style.dim(context.localize(promptPhrase('none')))
-        : style.highlight(literal(confirmAnswer(answer, kind, context)));
+        : style.highlight(literal(answer));
     return `${style.dim('?')} ${message} ${style.dim('·')} ${drawn}\n`;
   },
 });
@@ -861,15 +866,15 @@ type QuestionLine =
       /**
        * What Enter alone answers, which the row shows in brackets: the numbers at `number` and
        * `numbers`, such as `1` or `1,3`, and at `refine` the default's labels joined with `,`,
-       * such as `us-east`, or `none` at a multiselect that may be left empty. `undefined` when
-       * there is none, and always at `search`.
+       * such as `us-east`, or `none` at a multiselect that may be left empty, which a view prints
+       * through `localizedText`. `undefined` when there is none, and always at `search`.
        */
       readonly hint: string | undefined;
     }
   | {
       /** The sentence that refused the last answer, on a row of its own. */
       readonly kind: 'issue';
-      /** The sentence. */
+      /** The sentence, in English, which a view prints through `localizedText`. */
       readonly issue: string;
     };
 
@@ -929,7 +934,7 @@ const questionLine = view<QuestionLine>('@loomcli/prompts/question-line', {
       case 'text':
       case 'secret':
       case 'confirm': {
-        return askingRow(style.bold(data.message), localizedHint(data, context), context);
+        return askingRow(style.bold(data.message), data.hint, context);
       }
       case 'title': {
         return `${style.bold(data.message)}\n`;
@@ -940,11 +945,11 @@ const questionLine = view<QuestionLine>('@loomcli/prompts/question-line', {
           : data.choices.map((row) => numberedRow(row, context)).join('');
       }
       case 'issue': {
-        return `${style.error(`${glyph.cross} ${literal(localizedIssue(data, context))}`)}\n`;
+        return `${style.error(`${glyph.cross} ${literal(localizedText(data, 'issue', context))}`)}\n`;
       }
       default: {
         const label = context.localize(promptPhrase(askingLabels[data.kind]));
-        return askingRow(label, localizedHint(data, context), context);
+        return askingRow(label, localizedText(data, 'hint', context), context);
       }
     }
   },

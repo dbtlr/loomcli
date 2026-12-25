@@ -1,13 +1,12 @@
 import { join } from 'node:path';
 
-import { FatalError } from '@loomcli/core';
+import { FatalError, phrasedData } from '@loomcli/core';
 import type { Phrase } from '@loomcli/core';
 
 import { exists, observe } from '../installation/disk.js';
 import { readRecorded } from '../installation/files.js';
 import { changedReferences, staleFiles } from '../installation/folders.js';
 import type { RecordedFolder } from '../installation/record.js';
-import { phrasedNotes } from '../phrased-notes.js';
 import { actingPlaces, loadForRun, prepare } from './global.js';
 import type { ChildRun } from './global.js';
 import type { LoadedSkill } from './load.js';
@@ -76,15 +75,15 @@ function rowFor(run: ChildRun, skill: LoadedSkill, subject: Subject): SkillStatu
   const state = stateFor(subject, differences);
   const files = state === 'modified' || state === 'stale' ? differences[state] : [];
   const notes = statusNote(run.name, state, { target, project, root });
-  return {
+  return phrasedData({
     skill: skill.name,
     target,
     scope: project ? 'project' : 'global',
     state,
     folder,
     files,
-    notes: phrasedNotes(notes),
-  };
+    notes,
+  });
 }
 /** Finds the project and loads exactly what an install would write, without writing it. */
 async function projectRows(

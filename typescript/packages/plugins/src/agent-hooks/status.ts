@@ -2,9 +2,9 @@
  * `hooks status`: each declared entry at each agent it acts on, and the recorded entries this
  * version does not write that a file still holds. It writes nothing.
  */
+import { phrasedData } from '@loomcli/core';
 import type { Phrase } from '@loomcli/core';
 
-import { phrasedNotes } from '../phrased-notes.js';
 import { hooksPhrase } from './phrases.js';
 import { prepare, surveyAgent } from './survey.js';
 import type { ChildRun, Declared, Recorded, Survey } from './survey.js';
@@ -40,18 +40,18 @@ function stateNotes(name: string, agent: AgentHookAgent, { recorded, state }: De
 function statusRow(name: string, { agent }: Survey, declared: Declared): AgentHookStatus {
   const { entry, state } = declared;
   const review = agent.name === 'codex' && state !== 'missing';
-  return {
+  return phrasedData({
     agent: agent.name,
     event: entry.event,
     ...(entry.matcher === undefined ? {} : { matcher: entry.matcher }),
     commands: entry.commands,
     state,
     file: agent.file,
-    notes: phrasedNotes([
+    notes: [
       ...stateNotes(name, agent.name, declared),
       ...(review ? [hooksPhrase('reviewHookNote')] : []),
-    ]),
-  };
+    ],
+  });
 }
 
 /** The line of each recorded entry this version does not write that its file still holds. */

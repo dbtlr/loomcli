@@ -876,6 +876,41 @@ async fn linger_no_and_a_print_of_the_domain_that_exits_113_add_their_notes() {
     );
 }
 
+#[cfg(feature = "localization")]
+#[tokio::test(start_paused = true)]
+async fn a_view_that_replaces_a_service_text_prints_the_merged_results_notes_in_the_run_language() {
+    let box_ = installed_linux().await;
+    let scenario = Scenario::default()
+        .answers(both(
+            shown("active", 4120),
+            one(linger_read(), Answer::stdout("Linger=no\n")),
+        ))
+        .with_env("LANG", "de_DE.UTF-8")
+        .installed(Callback::Extras)
+        .status(Callback::Extras)
+        .german_notes();
+    for child in ["install", "status"] {
+        let text = run(&box_, &["service", child], &scenario).await;
+        assert_eq!(
+            text.stdout,
+            "127.0.0.1:8080\nLingering ist aus, also hält com.acme.notes beim Abmelden an.\n",
+            "{child}: {}",
+            text.stderr
+        );
+        let json = invoke_view(&box_, &["service", child], "json", &scenario)
+            .await
+            .unwrap();
+        let document: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(document["listen"], json!("127.0.0.1:8080"));
+        assert_eq!(
+            document["notes"],
+            json!([
+                "Lingering is off, so com.acme.notes stops when you log out. Run loginctl enable-linger to keep it running."
+            ])
+        );
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_authors_members_follow_looms_in_status_print_under_the_notes_and_the_callback_receives_looms_result()
  {

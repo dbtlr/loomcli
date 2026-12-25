@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use loomcli_core::{Error, FatalError, Phrase, ViewContext};
+use loomcli_core::{
+    Error, FatalError, Phrase, PhrasedData, TextPhrases, ViewContext, localized_text,
+};
 use serde::Serialize;
 
 use super::Declared;
@@ -10,7 +12,7 @@ use super::global::{ChildRun, acting_places, prepare, record_name};
 use super::load::{LoadedSkill, load_for_run};
 use super::messages;
 use super::project::{ProjectRequest, directory_needs_project, project_folder, project_skills};
-use super::targets::{Target, selected_targets};
+use super::targets::{SkillTarget, selected_targets};
 use crate::aligned_rows::aligned_rows;
 use crate::installation::{
     InstallationError, Observed, PluginRecord, RecordedFolder, RecordedRead, changed_references,
@@ -18,18 +20,27 @@ use crate::installation::{
 };
 use crate::wording::shown;
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+/// What `skills status` found of a skill at one target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(super) enum State {
+#[non_exhaustive]
+pub enum SkillState {
+    /// Not there.
     Missing,
+    /// There, and not one an install of this application wrote.
     Unmanaged,
+    /// Changed by the operator since an install wrote it.
     Modified,
+    /// As an earlier version wrote it, and this version writes it otherwise.
     Stale,
+    /// As this version writes it.
     Current,
 }
 
-impl State {
-    fn name(self) -> &'static str {
+impl SkillState {
+    /// The state as a row spells it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Missing => "missing",
             Self::Unmanaged => "unmanaged",
@@ -40,18 +51,56 @@ impl State {
     }
 }
 
-/// One row per declared skill and selected agent target, in the JSON member order.
-#[derive(Serialize)]
-pub(super) struct SkillStatus {
-    skill: String,
-    target: &'static str,
-    scope: &'static str,
-    state: State,
-    folder: String,
-    files: Vec<String>,
-    notes: Vec<String>,
+/// Where an install writes a skill.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum SkillScope {
+    /// The operator's home folder.
+    Global,
+    /// One repository.
+    Project,
+}
+
+impl SkillScope {
+    /// The scope as a row spells it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Global => "global",
+            Self::Project => "project",
+        }
+    }
+}
+
+/// One row of `skills status`: one declared skill at one agent target.
+// The fields are in the JSON member order.
+#[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
+pub struct SkillStatus {
+    /// The declared skill's name.
+    pub skill: String,
+    /// The agent target.
+    pub target: SkillTarget,
+    /// Where the skill is installed.
+    pub scope: SkillScope,
+    /// What status found.
+    pub state: SkillState,
+    /// The skill's folder, as configured.
+    pub folder: String,
+    /// The relative paths that differ, sorted; empty unless the state is `modified` or `stale`.
+    pub files: Vec<String>,
+    /// The steps for this state, in English and empty when it is `current`. A view prints each
+    /// through [`localized_text`].
+    pub notes: Vec<String>,
     #[serde(skip)]
-    note_phrase: Option<Phrase>,
+    phrases: TextPhrases,
+}
+
+impl PhrasedData for SkillStatus {
+    fn text_phrases(&self) -> &TextPhrases {
+        &self.phrases
+    }
 }
 
 pub(super) struct Report {
@@ -77,7 +126,7 @@ impl Scope<'_> {
 fn row_for(
     name: &str,
     skill: &LoadedSkill,
-    target: Target,
+    target: SkillTarget,
     folder: PathBuf,
     scope: Scope<'_>,
 ) -> Result<SkillStatus, InstallationError> {
@@ -98,20 +147,23 @@ fn row_for(
     )?;
     let kind = observe(&folder)?;
     let (state, files) = if kind == Observed::Absent {
-        (State::Missing, Vec::new())
+        (SkillState::Missing, Vec::new())
     } else if scope.unmanaged(&kind) {
-        (State::Unmanaged, Vec::new())
+        (SkillState::Unmanaged, Vec::new())
     } else if !modified.is_empty() {
-        (State::Modified, modified)
+        (SkillState::Modified, modified)
     } else if !stale.is_empty() {
-        (State::Stale, stale)
+        (SkillState::Stale, stale)
     } else {
-        (State::Current, Vec::new())
+        (SkillState::Current, Vec::new())
     };
-    let target = target.name();
+    let agent = target.as_str();
     let (scope, note) = match scope {
-        Scope::Global(_) => ("global", global_status_note(name, target, state)),
-        Scope::Project(root) => ("project", project_status_note(name, target, root, state)),
+        Scope::Global(_) => (SkillScope::Global, global_status_note(name, agent, state)),
+        Scope::Project(root) => (
+            SkillScope::Project,
+            project_status_note(name, agent, root, state),
+        ),
     };
     Ok(SkillStatus {
         skill: skill.name.clone(),
@@ -121,14 +173,14 @@ fn row_for(
         folder: loomcli_core::inputs::display_word(folder.as_os_str()),
         files,
         notes: note.iter().map(|note| note.text().to_owned()).collect(),
-        note_phrase: note,
+        phrases: note.into_iter().collect(),
     })
 }
 
 async fn global_report<R>(
     run: &ChildRun<'_, R>,
     declared: &Declared,
-    agent: Option<Target>,
+    agent: Option<SkillTarget>,
 ) -> Result<Report, Error> {
     let (places, record) = prepare(run, agent)?;
     let places = acting_places(run, places, true).await?;
@@ -213,14 +265,14 @@ pub(super) async fn report<R>(
     Ok(report)
 }
 
-fn global_status_note(name: &str, target: &str, state: State) -> Option<Phrase> {
+fn global_status_note(name: &str, target: &str, state: SkillState) -> Option<Phrase> {
     let install = format!("{name} skills install --agent {target}");
     Some(match state {
-        State::Missing => messages::global_skill_missing(install),
-        State::Unmanaged => messages::global_skill_unmanaged(install),
-        State::Modified => messages::global_skill_modified(name, install),
-        State::Stale => messages::global_skill_outdated(name),
-        State::Current => return None,
+        SkillState::Missing => messages::global_skill_missing(install),
+        SkillState::Unmanaged => messages::global_skill_unmanaged(install),
+        SkillState::Modified => messages::global_skill_modified(name, install),
+        SkillState::Stale => messages::global_skill_outdated(name),
+        SkillState::Current => return None,
     })
 }
 
@@ -228,7 +280,7 @@ fn project_status_note(
     name: &str,
     target: &str,
     root: Option<&Path>,
-    state: State,
+    state: SkillState,
 ) -> Option<Phrase> {
     let mut install = format!("{name} skills install --project --agent {target}");
     if let Some(root) = root {
@@ -236,10 +288,10 @@ fn project_status_note(
         install.push_str(&super::wording::directory_word(root));
     }
     Some(match state {
-        State::Missing => messages::project_skill_missing(install),
-        State::Unmanaged => messages::project_skill_unmanaged(name, install),
-        State::Modified | State::Stale => messages::project_skill_outdated(install),
-        State::Current => return None,
+        SkillState::Missing => messages::project_skill_missing(install),
+        SkillState::Unmanaged => messages::project_skill_unmanaged(name, install),
+        SkillState::Modified | SkillState::Stale => messages::project_skill_outdated(install),
+        SkillState::Current => return None,
     })
 }
 
@@ -248,22 +300,22 @@ pub(super) fn text(row: &SkillStatus, index: usize, context: &ViewContext) -> St
         context.localize(&messages::FOLDER_LABEL),
         shown(&row.folder),
     )];
-    if row.state == State::Modified {
+    if row.state == SkillState::Modified {
         let label = context.localize(&messages::CHANGED_LABEL);
         rows.extend(row.files.iter().map(|file| (label.clone(), shown(file))));
     }
-    if let Some(note) = &row.note_phrase {
-        rows.push((
+    rows.extend(row.notes.iter().map(|note| {
+        (
             context.localize(&messages::NOTE_LABEL),
-            context.style.escape(&context.localize(note)),
-        ));
-    }
+            shown(&localized_text(row, note, context)),
+        )
+    }));
     format!(
         "{}{} for {}: {}\n{}",
         if index == 0 { "" } else { "\n" },
         shown(&row.skill),
-        row.target,
-        row.state.name(),
+        row.target.as_str(),
+        row.state.as_str(),
         aligned_rows(&rows),
     )
 }

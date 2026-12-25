@@ -12,6 +12,9 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+// The registry of the phrases `localization` says.
+loomcli_core::message_registry!("localization-test", { notes => localization::messages });
+
 mod content;
 mod declarations;
 mod diagnostics;
@@ -19,6 +22,7 @@ mod failures;
 mod hooks;
 mod inspect;
 mod invoke;
+mod localization;
 mod message_voice;
 mod middleware;
 #[cfg(unix)]

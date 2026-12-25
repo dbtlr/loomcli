@@ -16,7 +16,7 @@ use super::Declared;
 use super::global::ChildRun;
 use super::load::{LoadedSkill, load_for_run};
 use super::messages;
-use super::targets::{Target, real_folder, selected_targets, skills_directory};
+use super::targets::{SkillTarget, real_folder, selected_targets, skills_directory};
 use crate::installation::{InstallationError, exists, prepare_unrecorded_folders, write_folder};
 
 /// An input problem on the `--directory` option, which exits 2.
@@ -105,8 +105,8 @@ fn repository_root(start: &Path) -> io::Result<PathBuf> {
 }
 
 /// The folder of a skill under a root, for a target.
-pub(super) fn project_folder(root: &Path, target: Target, name: &str) -> PathBuf {
-    root.join(format!(".{}", target.name()))
+pub(super) fn project_folder(root: &Path, target: SkillTarget, name: &str) -> PathBuf {
+    root.join(format!(".{}", target.as_str()))
         .join("skills")
         .join(name)
 }
@@ -115,7 +115,7 @@ pub(super) fn project_folder(root: &Path, target: Target, name: &str) -> PathBuf
 fn clash_of<R>(
     run: &ChildRun<'_, R>,
     root: &Path,
-    target: Target,
+    target: SkillTarget,
     names: &[&str],
 ) -> Result<Option<PathBuf>, Error> {
     let Some(global) = skills_directory(target, run.host) else {
@@ -135,7 +135,7 @@ fn clash_of<R>(
 fn guard_global<R>(
     run: &ChildRun<'_, R>,
     root: &Path,
-    agent: Option<Target>,
+    agent: Option<SkillTarget>,
     names: &[&str],
     status: bool,
 ) -> Result<(), Error> {
@@ -154,7 +154,7 @@ fn guard_global<R>(
 
 /// What `install --project` reads from the command line.
 pub(super) struct ProjectRequest<'a> {
-    pub(super) agent: Option<Target>,
+    pub(super) agent: Option<SkillTarget>,
     pub(super) directory: Option<&'a Path>,
 }
 
@@ -163,14 +163,14 @@ async fn replace_folder(
     run: &ChildRun<'_>,
     folder: &Path,
     loaded: &LoadedSkill,
-    target: Target,
+    target: SkillTarget,
 ) -> Result<(), Error> {
     let replacing = exists(folder).map_err(InstallationError::from)?;
     write_folder(folder, &loaded.files, Some(run.log))?;
     let line = if replacing {
-        messages::installed_over(&loaded.name, target.name(), folder)
+        messages::installed_over(&loaded.name, target.as_str(), folder)
     } else {
-        messages::installed(&loaded.name, target.name(), folder)
+        messages::installed(&loaded.name, target.as_str(), folder)
     };
     run.out.success(&line).await
 }

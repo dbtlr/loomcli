@@ -1,5 +1,19 @@
-import { escapeControlCharacters, phrasebook, phrasedIssue, phrases, plugin } from '@loomcli/core';
-import type { MessagePackages, Phrasebook, PhrasebookSentences } from '@loomcli/core';
+import {
+  escapeControlCharacters,
+  localizedText,
+  phrasebook,
+  phrasedData,
+  phrasedIssue,
+  phrases,
+  plugin,
+} from '@loomcli/core';
+import type {
+  MessagePackages,
+  Phrase,
+  Phrasebook,
+  PhrasebookSentences,
+  ViewContext,
+} from '@loomcli/core';
 import { localization } from '@loomcli/plugins/localization';
 
 // A phrasebook checks each entry against its package's message modules, by module and then by name.
@@ -98,4 +112,35 @@ const placed = phrasedIssue(say('emptyTitle'), { code: 'text-empty', path: ['tit
 // @ts-expect-error TS2322: a path of the wrong type.
 phrasedIssue(say('emptyTitle'), { path: 3 });
 
+// PhrasedData turns each phrase into its English text and leaves every other member's type alone.
+const data = phrasedData({
+  count: 1,
+  empty: [] as never[],
+  issue: say('emptyTitle') as Phrase | string | undefined,
+  mixed: ['as written', say('emptyTitle')],
+  notes: [say('emptyTitle')],
+  numbers: [1],
+});
+const shaped: {
+  count: number;
+  empty: never[];
+  issue: string | undefined;
+  mixed: readonly string[];
+  notes: readonly string[];
+  numbers: number[];
+} = data;
+
+declare const context: ViewContext;
+const issueText: string | undefined = localizedText(data, 'issue', context);
+const noteTexts: readonly string[] = localizedText(data, 'notes', context);
+declare const optional: { readonly note?: string };
+const optionalText: string | undefined = localizedText(optional, 'note', context);
+
+// @ts-expect-error TS2559: a member the data does not declare.
+localizedText(data, 'note', context);
+
+// @ts-expect-error TS2345: a member that holds no text.
+localizedText(data, 'count', context);
+
+export { issueText, noteTexts, optionalText, shaped };
 export { annotated, codedCode, coreDe, installed, nested, placed, registered, saved, wrapped };

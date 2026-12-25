@@ -4,12 +4,16 @@
 use std::path::{Path, PathBuf};
 
 use loomcli_core::{Error, Host};
+use serde::Serialize;
 
 use crate::installation::{InstallationError, absolute_variable, home_of, home_refusal, real_path};
 
-/// The agents the plugin installs for, in the order every child follows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Target {
+/// An agent the plugin installs skills for.
+// The order is the one every child follows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum SkillTarget {
     /// Claude Code's own skills folder.
     Claude,
     /// The shared agents folder that Codex and others read.
@@ -17,41 +21,42 @@ pub(super) enum Target {
 }
 
 /// Both targets, `claude` first.
-pub(super) const TARGETS: [Target; 2] = [Target::Claude, Target::Agents];
+pub(super) const TARGETS: [SkillTarget; 2] = [SkillTarget::Claude, SkillTarget::Agents];
 
-impl Target {
+impl SkillTarget {
     /// The target's name, as `--agent` spells it and as the record's file is named.
-    pub(super) fn name(self) -> &'static str {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
-            Target::Claude => "claude",
-            Target::Agents => "agents",
+            SkillTarget::Claude => "claude",
+            SkillTarget::Agents => "agents",
         }
     }
 
     /// The target `--agent` names.
     pub(super) fn named(name: &str) -> Option<Self> {
-        TARGETS.into_iter().find(|target| target.name() == name)
+        TARGETS.into_iter().find(|target| target.as_str() == name)
     }
 }
 
 /// The targets a child acts on: the one `--agent` names, or both.
-pub(super) fn selected_targets(agent: Option<Target>) -> Vec<Target> {
+pub(super) fn selected_targets(agent: Option<SkillTarget>) -> Vec<SkillTarget> {
     agent.map_or_else(|| TARGETS.to_vec(), |target| vec![target])
 }
 
 /// The skills directory of a target under the operator's home, or none when no home names it.
-pub(super) fn skills_directory(target: Target, host: &Host) -> Option<PathBuf> {
-    if target == Target::Claude
+pub(super) fn skills_directory(target: SkillTarget, host: &Host) -> Option<PathBuf> {
+    if target == SkillTarget::Claude
         && let Some(configured) = absolute_variable(host, "CLAUDE_CONFIG_DIR")
     {
         return Some(configured.join("skills"));
     }
-    home_of(&host.home).map(|home| home.join(format!(".{}", target.name())).join("skills"))
+    home_of(&host.home).map(|home| home.join(format!(".{}", target.as_str())).join("skills"))
 }
 
 /// One target's global skills directory.
 pub(super) struct Place {
-    pub(super) target: Target,
+    pub(super) target: SkillTarget,
     pub(super) directory: PathBuf,
 }
 
@@ -60,7 +65,7 @@ pub(super) struct Place {
 pub(super) fn global_places(
     name: &str,
     host: &Host,
-    selected: &[Target],
+    selected: &[SkillTarget],
 ) -> Result<Vec<Place>, Error> {
     selected
         .iter()

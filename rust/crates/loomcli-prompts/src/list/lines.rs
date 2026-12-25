@@ -88,7 +88,7 @@ fn prefilled<T: Clone + PartialEq + Send + Sync + 'static>(
     entries: &[ChoiceEntry<T>],
     state: &ListState<T>,
     supplied: bool,
-) -> (Vec<Item<T>>, Vec<MessageText>) {
+) -> (Vec<Item<T>>, Option<MessageText>) {
     let mut chosen = Vec::new();
     let mut missing = Vec::new();
     let mut limited = Vec::new();
@@ -187,7 +187,9 @@ impl<I, R: 'static, C> AskingList<'_, I, R, C> {
         }
         let list = NumberedList::print(&state.choices, self.line).await?;
         let (picked, issue) = prefilled(&state.choices, state, state.supplied);
-        self.line.reject_all(issue).await?;
+        if let Some(issue) = issue {
+            self.line.reject(issue).await?;
+        }
         let mut defaults: Vec<usize> = picked
             .iter()
             .filter_map(|choice| list.0.iter().position(|other| choice.value == other.value))
@@ -227,11 +229,13 @@ impl<I, R: 'static, C> AskingList<'_, I, R, C> {
         // Under a source the choices are unknown until it answers, so a supplied value is checked
         // only against fixed choices, as the reference's `searchLines` does.
         let (mut defaults, issue) = if state.source.is_some() {
-            (Vec::new(), Vec::new())
+            (Vec::new(), None)
         } else {
             prefilled(&state.choices, state, state.supplied)
         };
-        self.line.reject_all(issue).await?;
+        if let Some(issue) = issue {
+            self.line.reject(issue).await?;
+        }
         self.line.print(QuestionLine::Search).await?;
         let mut term = self.read().await?;
         loop {

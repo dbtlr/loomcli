@@ -471,6 +471,9 @@ export function encodeFailure(mediaType: string, encoder: FailureEncoder): Failu
 export type EndingSignal = 'SIGHUP' | 'SIGINT' | 'SIGQUIT' | 'SIGTERM';
 
 // @public
+export type EnglishText<Value> = Value extends Phrase ? string : Value extends readonly (infer Item)[] ? [Extract<Item, Phrase>] extends [never] ? Value : readonly (string | Exclude<Item, Phrase>)[] : Value;
+
+// @public
 export interface EnvBinding {
     env?: string | readonly [string, ...string[]];
     envAllowEmpty?: never;
@@ -1126,6 +1129,12 @@ export interface LiveRegionsHookContext {
 }
 
 // @public
+export type LocalizedText<Value> = Value extends string ? string : Value extends readonly string[] ? readonly string[] : undefined;
+
+// @public
+export function localizedText<Member extends string, Data extends Readonly<Partial<Record<Member, string | readonly string[] | undefined>>>>(data: Data, member: Member & keyof Data, context: ViewContext): LocalizedText<Data[Member]>;
+
+// @public
 export function locate(graph: CommandGraph, words: readonly string[]): WordPosition;
 
 // @public @sealed
@@ -1468,6 +1477,11 @@ export type PhrasebookSentences<Package extends MessagePackage> = {
     readonly [Module in keyof MessagePackages[Package]]?: {
         readonly [Name in SentenceNames<MessagePackages[Package][Module]>]?: SentenceEntry<MessagePackages[Package][Module][Name]>;
     };
+};
+
+// @public
+export function phrasedData<Fields extends object>(fields: Fields): {
+    [Member in keyof Fields]: EnglishText<Fields[Member]>;
 };
 
 // @public

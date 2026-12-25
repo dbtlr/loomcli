@@ -335,6 +335,9 @@ pub struct Scenario {
     pub override_install: bool,
     /// Whether the application overrides the status view with its own text.
     pub override_status: bool,
+    /// Whether the application installs a German phrasebook and overrides both views with text
+    /// that prints the author's member and each note.
+    pub german_notes: bool,
     pub answers: Answers,
     pub env: Vec<(String, Option<String>)>,
     /// Variables whose values are outside UTF-8.
@@ -373,6 +376,7 @@ impl Default for Scenario {
             status: Callback::None,
             override_install: false,
             override_status: false,
+            german_notes: false,
             answers: Vec::new(),
             env: Vec::new(),
             native_env: Vec::new(),
@@ -492,6 +496,13 @@ impl Scenario {
         }
     }
 
+    pub fn german_notes(self) -> Self {
+        Self {
+            german_notes: true,
+            ..self
+        }
+    }
+
     pub fn override_install(self) -> Self {
         Self {
             override_install: true,
@@ -584,6 +595,63 @@ async fn members_of(
         unreachable!("the members are an object");
     };
     Ok(members)
+}
+
+/// The localization plugin with a German phrasebook for the linger note.
+#[cfg(feature = "localization")]
+fn german() -> impl Into<AnyPlugin> {
+    struct German;
+    impl loomcli_plugins::phrasebooks::Service for German {
+        fn linger(&self, label: &str) -> Option<String> {
+            Some(format!(
+                "Lingering ist aus, also hält {label} beim Abmelden an."
+            ))
+        }
+    }
+    loomcli_plugins::localization::localization().language(
+        "de",
+        loomcli_core::Phrasebook::new().module(loomcli_plugins::phrasebooks::service(German)),
+    )
+}
+
+/// Replacements that print the author's `listen` member and each note in the run's language.
+#[cfg(feature = "localization")]
+fn noted_views() -> [loomcli_core::ViewOverride; 2] {
+    use loomcli_core::{PhrasedData, View, ViewContext, localized_text, override_view};
+    use loomcli_plugins::service::views::{
+        ServiceInstallResult, ServiceStatusResult, service_install, service_status,
+    };
+
+    fn text(
+        listen: Option<&serde_json::Value>,
+        data: &impl PhrasedData,
+        notes: &[String],
+        context: &ViewContext,
+    ) -> String {
+        let listen = listen
+            .and_then(|value| value.as_str())
+            .unwrap_or("undefined");
+        notes.iter().fold(format!("{listen}\n"), |lines, note| {
+            lines + &localized_text(data, note, context) + "\n"
+        })
+    }
+
+    [
+        override_view(
+            service_install(),
+            View::new(|result: &ServiceInstallResult, context: &ViewContext| {
+                let listen = result.extras.get("listen");
+                text(listen, &result.install, &result.install.notes, context)
+            }),
+        ),
+        override_view(
+            service_status(),
+            View::new(|result: &ServiceStatusResult, context: &ViewContext| {
+                let listen = result.extras.get("listen");
+                text(listen, &result.status, &result.status.notes, context)
+            }),
+        ),
+    ]
 }
 
 /// The application `notes`: `format()` and `service()` beside a Command with options, a Command the
@@ -685,6 +753,10 @@ pub fn application(sandbox: &Sandbox, scenario: &Scenario) -> App {
         None => {}
     }
     plugins.push(settings.into());
+    #[cfg(feature = "localization")]
+    if scenario.german_notes {
+        plugins.push(german().into());
+    }
     let mut app = Application::new("notes").plugins(plugins);
     if scenario.override_install {
         use loomcli_plugins::service::views::{
@@ -725,6 +797,10 @@ pub fn application(sandbox: &Sandbox, scenario: &Scenario) -> App {
                 },
             ),
         )]);
+    }
+    #[cfg(feature = "localization")]
+    if scenario.german_notes {
+        app = app.overrides(noted_views());
     }
     let app = match &scenario.description {
         Some(None) => app,

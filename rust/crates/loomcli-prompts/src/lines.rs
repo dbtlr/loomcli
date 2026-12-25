@@ -19,7 +19,7 @@ use crate::wording::literal;
 #[derive(Clone)]
 enum Row {
     Line(QuestionLine),
-    Issue(Vec<MessageText>),
+    Issue(MessageText),
     Editor(Box<QuestionFrame>),
     Text(String),
     Cancelled(CancelledLine),
@@ -29,12 +29,8 @@ impl Row {
     async fn draw<R>(&self, out: &Out<R>) -> Result<(), Error> {
         match self {
             Self::Line(piece) => out.draw(piece, &question_line()).await?,
-            Self::Issue(lines) => {
-                let text = lines
-                    .iter()
-                    .map(|line| out.__prompt_text(line))
-                    .collect::<Vec<_>>()
-                    .join(" ");
+            Self::Issue(issue) => {
+                let text = out.__prompt_text(issue);
                 out.draw(&QuestionLine::Issue(text), &question_line())
                     .await?
             }
@@ -150,14 +146,7 @@ impl LineAsking {
     }
 
     pub(crate) async fn reject(&self, issue: impl Into<MessageText>) -> Result<(), Error> {
-        self.reject_all(vec![issue.into()]).await
-    }
-
-    pub(crate) async fn reject_all(&self, issues: Vec<MessageText>) -> Result<(), Error> {
-        if issues.is_empty() {
-            return Ok(());
-        }
-        self.print_row(Row::Issue(issues), false).await
+        self.print_row(Row::Issue(issue.into()), false).await
     }
 
     /// An editor's asking frame stays open. Its waiting frame ends before the child runs.
