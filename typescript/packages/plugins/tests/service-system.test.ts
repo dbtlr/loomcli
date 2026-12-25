@@ -127,7 +127,7 @@ WantedBy=multi-user.target
 `;
 }
 
-function plistText(box: SystemBox): string {
+function plistText(box: SystemBox, home = box.accountHome): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -153,6 +153,15 @@ function plistText(box: SystemBox): string {
   <true/>
   <key>ThrottleInterval</key>
   <integer>10</integer>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key>
+    <string>${home}</string>
+    <key>LOGNAME</key>
+    <string>svc</string>
+    <key>USER</key>
+    <string>svc</string>
+  </dict>
 </dict>
 </plist>
 `;
@@ -864,6 +873,12 @@ describe('the unit', () => {
       box.show,
       box.show,
     ]);
+  });
+
+  it('on darwin a login variable the author returns wins', async () => {
+    const box = sandbox('darwin');
+    await installed(box, { settings: { environment: () => ({ HOME: '/srv/home' }) } });
+    expect(readFileSync(box.unit, 'utf8')).toBe(plistText(box, '/srv/home'));
   });
 
   it('an unchanged install sets the mode again', async () => {

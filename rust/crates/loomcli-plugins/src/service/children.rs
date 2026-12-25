@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use loomcli_core::{Build, Env, Error, FatalError, Host, Out, Phrase};
 
-use super::backend::{InstallStart, Reading, Scope, SessionReading, Unit};
+use super::backend::{Backend, InstallStart, Reading, Scope, SessionReading, Unit};
 use super::installed_unit::require_output;
 use super::output_file::FOLDER_MODE;
 use super::plan::{InstallPlan, plan_install};
@@ -16,12 +16,13 @@ use super::prepare::{ChildRun, Prepared};
 use super::stability::{StartVerb, confirm_start, start_line};
 use super::unit::UnitValues;
 use super::{
-    Child, EnvironmentContext, InstallContext, InstallOptions, Service, command_phrases, messages,
+    Child, EnvironmentContext, InstallContext, InstallOptions, Service, ServiceAccount,
+    command_phrases, messages,
 };
 use crate::installation::{
     CommittedFile, InstallOutcome, InstallRequest, InstallationError, InstalledFile, Observed,
     RecordedRead, Refusal, RefusalReason, UninstallOutcome, UninstallRequest, digest_of, observe,
-    target_refusals, write_failure,
+    required_text, target_refusals, write_failure,
 };
 
 /// The unit file's mode whatever the umask. A user's file holds the unit's environment values, which
@@ -108,6 +109,22 @@ fn repeated_outside_utf8<'a>(host: &'a Host, entry: &str, value: &str) -> Option
         .map(|(name, _)| name.as_str())
 }
 
+/// The variables a system service's plist holds unless the author returns others: launchd sets the
+/// three from `UserName`, except for root. systemd sets them from `User=` for every account.
+fn login_variables(plan: &InstallPlan<'_>) -> Result<Env, Error> {
+    let Prepared { unit, backend, .. } = &plan.prepared;
+    let (Some(account), Backend::Launchd) = (&plan.account, backend) else {
+        return Ok(Env::new());
+    };
+    let ServiceAccount { name, home } = &account.facts;
+    let home = required_text(unit.name, home)?;
+    Ok(Env::from([
+        ("HOME".to_owned(), home.to_owned()),
+        ("LOGNAME".to_owned(), name.clone()),
+        ("USER".to_owned(), name.clone()),
+    ]))
+}
+
 /// The variables the unit sets, sorted by name, or the refusal of one the file cannot hold.
 fn environment_of(
     plan: &InstallPlan<'_>,
@@ -115,16 +132,16 @@ fn environment_of(
     context: &InstallContext,
 ) -> Result<Vec<(String, String)>, Error> {
     let (host, unit) = (&context.host, &plan.prepared.unit);
-    let environment = match &settings.environment {
-        Some(environment) => environment(
+    let mut environment = login_variables(plan)?;
+    if let Some(returned) = &settings.environment {
+        environment.extend(returned(
             host,
             &EnvironmentContext {
                 options: InstallOptions::of(context),
                 account: plan.account.as_ref().map(|account| &account.facts),
             },
-        )?,
-        None => Env::new(),
-    };
+        )?);
+    }
     let mut environment: Vec<_> = environment.into_iter().collect();
     if environment.iter().any(|(name, value)| {
         name.chars()

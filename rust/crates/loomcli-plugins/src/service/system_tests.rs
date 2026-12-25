@@ -85,7 +85,7 @@ WantedBy=multi-user.target
     )
 }
 
-fn plist_text(system: &SystemBox) -> String {
+fn plist_text(system: &SystemBox, home: &Path) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -112,11 +112,21 @@ fn plist_text(system: &SystemBox) -> String {
   <true/>
   <key>ThrottleInterval</key>
   <integer>10</integer>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key>
+    <string>{}</string>
+    <key>LOGNAME</key>
+    <string>svc</string>
+    <key>USER</key>
+    <string>svc</string>
+  </dict>
 </dict>
 </plist>
 "#,
         system.program.display(),
-        system.account_home.display()
+        system.account_home.display(),
+        home.display()
     )
 }
 
@@ -1114,7 +1124,7 @@ async fn on_darwin_the_plist_names_the_account_and_is_enabled_unloaded_and_boots
     installed(&system, Scenario::default()).await;
     assert_eq!(
         fs::read_to_string(&system.unit).unwrap(),
-        plist_text(&system)
+        plist_text(&system, &system.account_home)
     );
     assert_eq!(mode_of(&system.unit), 0o644);
     assert_eq!(
@@ -1131,6 +1141,19 @@ async fn on_darwin_the_plist_names_the_account_and_is_enabled_unloaded_and_boots
             system.show.clone(),
             system.show.clone(),
         ]
+    );
+}
+
+#[tokio::test]
+async fn on_darwin_a_login_variable_the_author_returns_wins() {
+    let system = SystemBox::new("darwin");
+    let scenario = Scenario::default().settings(|service| {
+        service.environment(|_, _| Ok(Env::from([("HOME".to_owned(), "/srv/home".to_owned())])))
+    });
+    installed(&system, scenario).await;
+    assert_eq!(
+        fs::read_to_string(&system.unit).unwrap(),
+        plist_text(&system, Path::new("/srv/home"))
     );
 }
 

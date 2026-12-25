@@ -142,6 +142,16 @@ function environmentContext({ account, prepared }: InstallPlan): EnvironmentCont
 }
 
 /**
+ * The variables a system service's plist holds unless the author returns others: launchd sets the
+ * three from `UserName`, except for root. systemd sets them from `User=` for every account.
+ */
+function loginVariables({ account, prepared }: InstallPlan): Readonly<Record<string, string>> {
+  return account === undefined || prepared.backend.name !== 'launchd'
+    ? {}
+    : { HOME: account.home, LOGNAME: account.name, USER: account.name };
+}
+
+/**
  * The variables the unit sets, sorted by name, or the refusal of one the file cannot hold: a control
  * character, or a value that repeats a variable of `host.env` outside UTF-8, whose text the runtime replaced.
  */
@@ -150,7 +160,10 @@ function environmentOf(plan: InstallPlan, settings: ServiceSettings): readonly [
     run: { host },
     service,
   } = plan.prepared;
-  const variables = settings.environment?.(host, environmentContext(plan)) ?? {};
+  const variables = {
+    ...loginVariables(plan),
+    ...settings.environment?.(host, environmentContext(plan)),
+  };
   // ES2022 has no toSorted, and Object.entries returns a new array.
   // oxlint-disable-next-line unicorn/no-array-sort
   const environment = Object.entries(variables).sort(
