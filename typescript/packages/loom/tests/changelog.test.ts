@@ -77,6 +77,7 @@ async function run(cwd: string, ...args: string[]) {
 async function runCeiled(ceiling: string, cwd: string, ...args: string[]) {
   return await runLoom(['changelog', ...args], { ceiling, cwd });
 }
+
 afterEach(() => {
   vi.restoreAllMocks();
   restoreFs();

@@ -1,0 +1,2 @@
+- Fix the lowest `serde_json` and `url` the crates accept, so an application no longer resolves a version with a published advisory. The crates now need `serde_json` 1.0.157, which fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650, and RUSTSEC-2026-0659, and `url` 2.5.9, which fixes RUSTSEC-2026-0592. `cargo update` takes both, unless the application pins an older one.
+- Fix the `url` validator reading `file://host/C:/x` as `file:///C:/x`. It now keeps the host of a `file:` URL whose path starts with a drive letter, as the WHATWG URL Standard does.

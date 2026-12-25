@@ -61,7 +61,7 @@ phrasebook('@loomcli/core', {
 
 localization({
   // @ts-expect-error TS2741: an object shaped like a phrasebook is not one.
-  locales: { de: [{ package: '@loomcli/core' }] },
+  locales: { de: [{ package: '@loomcli/core' }] }, // oxlint-disable-line typescript/no-unsafe-class-instance-assignment
 });
 
 // An application registers its own message module and says its sentences through phrases().

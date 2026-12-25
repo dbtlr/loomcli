@@ -9,6 +9,7 @@ import { afterEach, expect, test } from 'vite-plus/test';
 import { assertSkillsMatch } from '../src/index.js';
 
 const roots: string[] = [];
+
 afterEach(() => {
   for (const root of roots.splice(0)) {
     rmSync(root, { force: true, recursive: true });

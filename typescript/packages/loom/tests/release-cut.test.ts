@@ -39,6 +39,7 @@ async function cut(root: string, ...args: string[]) {
 async function dryRun(root: string, ...args: string[]) {
   return await cut(root, '--dry-run', ...args);
 }
+
 afterEach(() => {
   vi.restoreAllMocks();
   vi.mocked(writeFileSync).mockReset();

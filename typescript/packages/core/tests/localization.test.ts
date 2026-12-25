@@ -626,4 +626,5 @@ test('a plugin that installs a list of phrasebooks keeps the first that holds a 
 
 /** Keeps the `Plugin` type in use where the localization plugin is installed. */
 const installed: Plugin = german();
+// oxlint-disable-next-line typescript/no-meaningless-void-operator
 void installed;

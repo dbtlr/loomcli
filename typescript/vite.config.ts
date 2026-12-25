@@ -493,6 +493,8 @@ export default defineConfig({
           'eslint/no-unused-expressions': 'off',
           'typescript/consistent-return': 'off',
           'typescript/no-floating-promises': 'off',
+          // A type consumer discards a value it declares only to check its type.
+          'typescript/no-meaningless-void-operator': 'off',
         },
       },
       {
@@ -526,6 +528,9 @@ export default defineConfig({
           'vitest/max-expects': 'off',
           'vitest/no-hooks': 'off',
           'vitest/no-importing-vitest-globals': 'off',
+          // Where a blank line helps inside a test is the author's call.
+          'vitest/padding-around-all': 'off',
+          'vitest/padding-around-expect-groups': 'off',
           'vitest/prefer-called-exactly-once-with': 'off',
           'vitest/prefer-called-once': 'off',
           'vitest/prefer-called-times': 'off',
