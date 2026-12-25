@@ -228,7 +228,7 @@ pub(super) async fn install_registrations(
     request: &InstallRequest,
 ) -> Result<(), Error> {
     run.refuse_windows(Child::Install)?;
-    let command = command_line(run.host);
+    let command = command_line(run.name, run.host)?;
     if command
         .iter()
         .any(|word| word.chars().any(char::is_control))

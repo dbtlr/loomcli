@@ -211,6 +211,7 @@ export interface HandleFacts {
   /** The folder for temporary files, copied at entry as the home is. */
   readonly tmpdir: string;
   readonly uid: number | undefined;
+  readonly undecoded: Host['undecoded'];
   /** Waits through the run's handle, or on a real timer when the handle has no `wait`. */
   readonly wait: NonNullable<Host['wait']>;
 }
@@ -240,6 +241,7 @@ export function handleFacts(application: string, handle: ProcessHandle): HandleF
     timeZone: once(() => handle.timeZone),
     tmpdir: handle.tmpdir,
     uid: handle.uid,
+    undecoded: handle.undecoded,
     wait: hostWait(handle),
   };
   return readSource === undefined ? facts : { ...facts, readSource };

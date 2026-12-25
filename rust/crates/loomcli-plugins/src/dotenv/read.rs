@@ -1,10 +1,13 @@
 //! The layered files: which ones a mode names, how each reads, and how their values combine.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::Path;
 
-use loomcli_core::{EnvironmentAdditions, EnvironmentContext, Error, LogFields, Phrase};
+use loomcli_core::{
+    EnvironmentAdditions, EnvironmentContext, Error, FatalError, LogFields, Phrase,
+};
 
 use super::Names;
 use super::expand::expand_value;
@@ -93,18 +96,42 @@ fn file_text(path: &Path) -> FileText {
     }
 }
 
+/// A name's value, and the reference in it to a variable outside UTF-8, when it holds one: the text
+/// then has replacement characters, which can name another file.
+#[derive(Clone)]
+struct Value {
+    text: String,
+    outside: Option<Outside>,
+}
+
+/// A variable whose value is outside UTF-8, and the file whose line refers to it.
+#[derive(Clone)]
+struct Outside {
+    variable: String,
+    file: String,
+}
+
 /// One file's assignments with their references read, in order. A reference reads the hook's
 /// environment first, then the names more specific files gave, then the file's own earlier lines.
 fn expand_file(
     assignments: &[DotenvAssignment],
-    outer: &dyn Fn(&str) -> Option<String>,
-) -> Vec<(String, String)> {
-    let mut own: BTreeMap<String, String> = BTreeMap::new();
+    outer: &dyn Fn(&str) -> Option<Value>,
+) -> Vec<(String, Value)> {
+    let mut own: BTreeMap<String, Value> = BTreeMap::new();
     let mut order = Vec::new();
     for assignment in assignments {
-        let value = expand_value(&assignment.value, assignment.quote, &|name| {
-            outer(name).or_else(|| own.get(name).cloned())
+        let outside = RefCell::new(None);
+        let text = expand_value(&assignment.value, assignment.quote, &|name| {
+            let read = outer(name).or_else(|| own.get(name).cloned())?;
+            if read.outside.is_some() {
+                outside.replace(read.outside);
+            }
+            Some(read.text)
         });
+        let value = Value {
+            text,
+            outside: outside.into_inner(),
+        };
         if own.insert(assignment.name.clone(), value).is_none() {
             order.push(assignment.name.as_str());
         }
@@ -120,8 +147,8 @@ fn read_layer(
     path: &Path,
     file: &str,
     imports: &dyn Fn(&str) -> bool,
-    outer: &dyn Fn(&str) -> Option<String>,
-) -> (Vec<(String, String)>, Vec<loomcli_core::Phrase>) {
+    outer: &dyn Fn(&str) -> Option<Value>,
+) -> (Vec<(String, Value)>, Vec<loomcli_core::Phrase>) {
     let text = match file_text(path) {
         FileText::Text(text) => text,
         FileText::Absent => return (Vec::new(), Vec::new()),
@@ -140,22 +167,31 @@ fn read_layer(
 
 /// Reads the layered files from the most specific, as Bun loads them, so a name keeps the first
 /// value read and a later file only fills names still unset. That order decides what a reference
-/// reads.
+/// reads. A name the plugin would import with a reference to a variable outside UTF-8 fails the run,
+/// because an addition is text. Such a reference in a value no import reads fails nothing.
 pub(super) async fn read_dotenv(
     context: EnvironmentContext,
     names: &Names,
 ) -> Result<EnvironmentAdditions, Error> {
-    let mut known: BTreeMap<String, (String, &str)> = BTreeMap::new();
+    let mut known: BTreeMap<String, (Value, &str)> = BTreeMap::new();
     let imports = |name: &str| names.exclusion(name).is_none();
     let files = dotenv_files(context.env.get(MODE_VARIABLE).map(String::as_str));
     for file in &files {
         let (layer, warnings) = {
             let outer = |name: &str| {
-                context
-                    .env
-                    .get(name)
-                    .or_else(|| known.get(name).map(|(value, _)| value))
-                    .cloned()
+                let Some(text) = context.env.get(name) else {
+                    return known.get(name).map(|(value, _)| value.clone());
+                };
+                let is_text = context
+                    .env_os(name)
+                    .is_none_or(|value| value.to_str().is_some());
+                Some(Value {
+                    text: text.clone(),
+                    outside: (!is_text).then(|| Outside {
+                        variable: name.to_owned(),
+                        file: file.clone(),
+                    }),
+                })
             };
             read_layer(&context.cwd.join(file), file, &imports, &outer)
         };
@@ -175,6 +211,8 @@ pub(super) async fn read_dotenv(
                 });
             if let Some(reason) = reason {
                 skipped.push(skipped_assignment(&name, file, reason));
+            } else if let Some(Outside { variable, file }) = &value.outside {
+                return Err(FatalError::new(messages::reference_not_utf8(variable, file)).into());
             } else {
                 imported += 1;
             }
@@ -192,6 +230,6 @@ pub(super) async fn read_dotenv(
     Ok(known
         .into_iter()
         .filter(|(name, _)| imports(name))
-        .map(|(name, (value, _))| (name, value))
+        .map(|(name, (value, _))| (name, value.text))
         .collect())
 }

@@ -461,6 +461,53 @@ mod unix {
         assert_eq!(process.calls()[0].command, path_text(&executable));
     }
 
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn lookup_reads_path_by_its_bytes_and_refuses_a_program_whose_path_has_no_text() {
+        use crate::native_pair::pair;
+
+        let scratch = Scratch::new();
+        let (selected, spelled) = pair(&scratch.0, "bin");
+        let last = scratch.folder("last");
+        program(&spelled, "notes-foo");
+        let plain = program(&last, "notes-foo");
+        let search = std::env::join_paths([&selected, &last]).unwrap();
+        let fields = |path: &std::ffi::OsStr| {
+            let mut fields = MockFields::new().argv(["foo"]).env_os("PATH", path);
+            for found in [&spelled.join("notes-foo"), &plain] {
+                fields = fields.script(path_text(found), |_| async { Ok(ProgramAnswer::new()) });
+            }
+            fields
+        };
+
+        // The folder its text spells is on no PATH, so the search goes on to the next entry.
+        let (code, process) = run(&notes(plugins(true)), fields(&search)).await;
+        assert_run(code, &process, 0, "", "");
+        assert_eq!(process.calls()[0].command, path_text(&plain));
+
+        program(&selected, "notes-foo");
+        let (code, process) = run(&notes(plugins(true)), fields(&search)).await;
+        assert_run(
+            code,
+            &process,
+            1,
+            "",
+            &format!(
+                "notes cannot run {}/bin\\xFF/notes-foo, because that path is not UTF-8. Move the program to a folder whose path is UTF-8, or remove its folder from PATH.\n",
+                scratch.0.display()
+            ),
+        );
+        assert!(process.calls().is_empty());
+
+        // A literal U+FFFD is the folder's own name.
+        let (code, process) = run(&notes(plugins(true)), fields(spelled.as_os_str())).await;
+        assert_run(code, &process, 0, "", "");
+        assert_eq!(
+            process.calls()[0].command,
+            path_text(&spelled.join("notes-foo"))
+        );
+    }
+
     #[tokio::test]
     async fn a_nonexecutable_alone_leaves_the_command_unknown() {
         let scratch = Scratch::new();

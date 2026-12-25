@@ -2,13 +2,15 @@
 //! home folder with the pinned words, and its answer, the profile's path in Base64 of its UTF-8
 //! bytes, decoded and judged.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use loomcli_core::{ChildExit, ChildStream, Error, FatalError, Host, RunSignal, SpawnOptions};
 
-use super::paths::{join, normalize};
+use super::paths::{join_path, normalize};
 use super::startup::may_execute;
 use super::{ProfileFault, messages};
+use crate::installation::required_text;
 
 /// The program the profile query runs, and the shell its failures name.
 const SHELL: &str = "pwsh";
@@ -30,16 +32,12 @@ fn is_file(path: &Path) -> bool {
 
 /// The shell's program: the first file named `pwsh` in an absolute entry of `PATH` that the process
 /// may execute, as a shell runs one, so a program in the working directory or under a relative
-/// entry never runs. A path the process cannot inspect is no program, so the lookup goes on to the
+/// entry never runs. Each entry is read by its exact bytes. A path the process cannot inspect is no program, so the lookup goes on to the
 /// next entry. None when no entry holds one.
 fn program_of(host: &Host) -> Option<PathBuf> {
-    host.env
-        .get("PATH")
-        .map(String::as_str)
-        .unwrap_or_default()
-        .split(':')
-        .filter(|entry| entry.starts_with('/'))
-        .map(|entry| PathBuf::from(join(&[entry, SHELL])))
+    std::env::split_paths(host.env_os("PATH").unwrap_or_default())
+        .filter(|entry| entry.is_absolute())
+        .map(|entry| join_path(&[entry.as_os_str(), OsStr::new(SHELL)]))
         .find(|path| is_file(path) && may_execute(path))
 }
 
@@ -106,7 +104,7 @@ pub(super) struct ProfileRequest<'a> {
 /// host's, and answers its standard output with the trailing line break removed. A program that
 /// cannot start, and one that exits with any code but 0, are the pinned failure; the run signal
 /// ends it with SIGTERM and then aborts the run.
-async fn answer_of(request: &ProfileRequest<'_>, program: &Path) -> Result<String, Error> {
+async fn answer_of(request: &ProfileRequest<'_>, program: &str) -> Result<String, Error> {
     let ProfileRequest {
         host,
         home,
@@ -117,10 +115,7 @@ async fn answer_of(request: &ProfileRequest<'_>, program: &Path) -> Result<Strin
         .cwd(*home)
         .signal(signal.token())
         .stderr(ChildStream::Stream(host.stderr()));
-    let exit = host
-        .spawn(&program.to_string_lossy(), WORDS, options)
-        .exited()
-        .await;
+    let exit = host.spawn(program, WORDS, options).exited().await;
     signal.throw_if_cancelled()?;
     match exit {
         ChildExit::Exited {
@@ -154,7 +149,7 @@ async fn answer_of(request: &ProfileRequest<'_>, program: &Path) -> Result<Strin
     }
 }
 
-/// Asks PowerShell 7 for its profile. A shell not found on `PATH`, one that cannot start or exits
+/// Asks PowerShell 7 for its profile. A program whose path is outside UTF-8 is refused. A shell not found on `PATH`, one that cannot start or exits
 /// with any code but 0, and an answer of any other shape each are the pinned failure.
 pub(super) async fn ask_profile(request: &ProfileRequest<'_>) -> Result<PathBuf, Error> {
     let Some(program) = program_of(request.host) else {
@@ -165,7 +160,7 @@ pub(super) async fn ask_profile(request: &ProfileRequest<'_>) -> Result<PathBuf,
         ))
         .into());
     };
-    let answer = answer_of(request, &program).await?;
+    let answer = answer_of(request, required_text(request.name, &program)?).await?;
     match profile_of(&answer) {
         Some(profile) => Ok(PathBuf::from(normalize(&profile))),
         None => Err(FatalError::new(messages::profile_not_found(

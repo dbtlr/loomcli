@@ -79,6 +79,7 @@ pub(crate) fn capture_parts(
     let host = Host {
         argv,
         program: handle.program(),
+        native_program: handle.native_program(),
         cwd_read: unreadable_cwd.is_none(),
         cwd,
         ceiling,

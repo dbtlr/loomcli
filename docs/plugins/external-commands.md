@@ -66,6 +66,14 @@ notes cannot run /home/ada/bin/notes-sync, because the interpreter its first lin
 
 A file the system refuses to run reads `because the system does not allow it to run`, and a file that is no program for the system reads `because this system cannot run it as a program`, where the runtime reports `ENOEXEC` rather than running the file through `/bin/sh`. Because the search decides whether a program exists, a runtime that reports a different start error changes only the sentence, never whether the run reports an unknown command.
 
+In Rust, the search reads `PATH` by its bytes, so an entry outside UTF-8 is searched, and never the folder its text spells. A child program starts by its text, so a first match in such a folder is refused with exit 1 and nothing runs. Each byte outside UTF-8 shows as `\xFF`:
+
+```text
+notes cannot run /home/ada/bin-\xFF/notes-sync, because that path is not UTF-8. Move the program to a folder whose path is UTF-8, or remove its folder from PATH.
+```
+
+The TypeScript runtime replaces those bytes, so there the search uses the folder the text spells. On Linux `host.undecoded` names `PATH`, and the search does not read it.
+
 ## What it does not do
 
 - **No listing.** An external command appears in no projection. [Help](help.md) lists the declared Commands alone, [completion](completion.md) completes none, and the [manifest](manifest.md), [man pages](manpage.md), [MCP](mcp.md), and [skills](skills.md) describe none. [Suggestions](suggestions.md) suggests only declared names. An operator learns of an external command from whatever installed it, so an application that expects them says where in its own documentation.

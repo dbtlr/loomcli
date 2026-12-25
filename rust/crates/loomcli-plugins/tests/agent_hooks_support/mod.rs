@@ -65,7 +65,7 @@ pub struct Options {
     pub env: Vec<(&'static str, OsString)>,
     pub home: Option<PathBuf>,
     pub platform: &'static str,
-    pub program: Vec<&'static str>,
+    pub program: Vec<OsString>,
     pub build: Build,
 }
 
@@ -76,7 +76,7 @@ impl Default for Options {
             env: Vec::new(),
             home: None,
             platform: "linux",
-            program: vec![PROGRAM],
+            program: vec![PROGRAM.into()],
             build: Build::Distributed,
         }
     }
@@ -94,9 +94,9 @@ impl Options {
         Self::default().and_env(name, value)
     }
 
-    pub fn program(program: &'static str) -> Self {
+    pub fn program(program: impl Into<OsString>) -> Self {
         Self {
-            program: vec![program],
+            program: vec![program.into()],
             ..Self::default()
         }
     }
@@ -160,7 +160,7 @@ impl Machine {
             .cwd(&self.home)
             .home(options.home.as_ref().unwrap_or(&self.home))
             .platform(options.platform)
-            .program(options.program)
+            .program_os(options.program)
             .release(ReleaseFacts::new(options.build));
         for (name, value) in options.env {
             fields = fields.env_os(name, value);

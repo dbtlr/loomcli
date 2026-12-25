@@ -137,6 +137,8 @@ declare function homeNotAbsolute(name: string): string;
 
 declare function oneRequiredGroup(members: readonly string[], stdin: boolean): string;
 
+declare function programNotUtf8(name: string, program: string): string;
+
 declare const programRunMessage = "Program run.";
 
 declare function recordCount(count: number): string;
@@ -282,6 +284,8 @@ declare const importedVariable = "Imported {count} variable from {file}.";
 declare const importedVariables = "Imported {count} variables from {file}.";
 
 declare function lineMalformed(name: string, line: number, file: string): string;
+
+declare function referenceNotUtf8(variable: string, file: string): string;
 
 declare const skippedAlreadySet = "Skipped {name} from {file}: already set.";
 
@@ -784,6 +788,8 @@ declare function unitUnchanged(path: string): string;
 declare function unitUnrecorded(name: string, path: string): string;
 
 declare function unitUnrecordedUninstall(name: string, path: string): string;
+
+declare function variableNotUtf8(name: string, variable: string): string;
 
 declare function wroteUnit(path: string): string;
 

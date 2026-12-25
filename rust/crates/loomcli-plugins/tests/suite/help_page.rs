@@ -1169,3 +1169,39 @@ async fn arity_placeholders_group_an_occurrence_and_describe_bindings() {
         "{rendered:?}"
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_pager_outside_utf8_never_runs_the_program_its_text_spells() {
+    use std::os::unix::ffi::OsStringExt;
+
+    use loomcli_core::{Application, Command, Context, RunOptions};
+    use loomcli_plugins::help::help;
+    use loomcli_testing::{MockFields, MockTerminal, ProgramAnswer, mock_process};
+
+    let app = Application::new("notes")
+        .plugins([help().paging(true)])
+        .command(Command::new("add").action(|_: Context| async { Ok(()) }));
+    let native = std::ffi::OsString::from_vec(b"/opt/tools-\xff/less".to_vec());
+    // How many pagers a page that outgrows the terminal starts.
+    let started = async |fields: MockFields| {
+        let process = mock_process(
+            fields
+                .argv(["--help"])
+                .env("TERM", "xterm")
+                .terminal(MockTerminal::new(80, 2))
+                .script("/bin/sh", |_| async { Ok(ProgramAnswer::new()) }),
+        );
+        let code = app.run(RunOptions::new().process(process.clone())).await;
+        assert_eq!(code.get(), 0);
+        (process.calls().len(), process.stdout_text().is_empty())
+    };
+    assert_eq!(
+        started(MockFields::new().env("PAGER", "/opt/tools-\u{fffd}/less")).await,
+        (1, true)
+    );
+    assert_eq!(
+        started(MockFields::new().env_os("PAGER", native)).await,
+        (0, false)
+    );
+}

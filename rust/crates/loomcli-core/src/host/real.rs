@@ -89,6 +89,13 @@ impl ProcessHandle for RealProcess {
         }
     }
 
+    fn native_program(&self) -> Vec<OsString> {
+        match &self.fields.program {
+            Some(program) => program.iter().map(OsString::from).collect(),
+            None => vec![executable().into_os_string()],
+        }
+    }
+
     fn env(&self) -> Env {
         match &self.fields.env {
             Some(env) => env.clone(),

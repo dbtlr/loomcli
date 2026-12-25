@@ -20,6 +20,7 @@ import type { Refusal } from '../installation/files.js';
 import { writing } from '../installation/reach.js';
 import type { CommittedFile } from '../installation/record.js';
 import { singleLineOf } from '../lines.js';
+import { requiredProgram } from '../native-text.js';
 import type { Backend, Reading, Service, SessionReading } from './backend.js';
 import { launchd } from './launchd.js';
 import type { Child } from './messages.js';
@@ -183,21 +184,43 @@ function refuse(run: ChildRun, refused: readonly Refusal[]): void {
 }
 
 /**
- * Renders the unit or refuses a value the file cannot hold. The description is read on one
- * line first, as help reads it.
+ * The variable of `host.env` outside UTF-8 whose replaced text a value of the unit repeats, alone or
+ * joined to other text. One such variable can hold the text of another, as `PATH` holds `HOME`, so
+ * the variable the entry is named after comes first, and then the one with the longest text. A value
+ * equal to the variable the entry is named after, when that one is UTF-8, is exact.
  */
-function renderUnit(
-  prepared: Prepared,
-  settings: ServiceSettings,
-  output: string | undefined,
-): string {
-  const { run, home } = prepared;
-  const description = singleLineOf(run.description) ?? run.name;
-  const { program } = run.host;
-  if ([...program, description, home, output ?? ''].some(holdsControlCharacter)) {
-    throw new FatalError(servicePhrase('unitHoldsControl', run.name));
+function repeatedOutsideUtf8(
+  host: Host,
+  [entry, value]: readonly [string, string],
+): string | undefined {
+  const variables = host.undecoded?.variables ?? [];
+  if (host.env[entry] === value && !variables.includes(entry)) {
+    return undefined;
   }
-  const variables = settings.environment?.(run.host) ?? {};
+  const repeated = variables.flatMap((variable) => {
+    const text = host.env[variable];
+    return text !== undefined && value.includes(text) ? [{ length: text.length, variable }] : [];
+  });
+  if (repeated.some(({ variable }) => variable === entry)) {
+    return entry;
+  }
+  // ES2022 has no toSorted, and flatMap returns a new array.
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const [longest] = repeated.sort(
+    (left, right) =>
+      right.length - left.length ||
+      Number(left.variable > right.variable) - Number(left.variable < right.variable),
+  );
+  return longest?.variable;
+}
+
+/**
+ * The variables the unit sets, sorted by name, or the refusal of one the file cannot hold: a control
+ * character, or a value that repeats a variable of `host.env` outside UTF-8, whose text the runtime replaced.
+ */
+function environmentOf(run: ChildRun, settings: ServiceSettings): readonly [string, string][] {
+  const { host, name } = run;
+  const variables = settings.environment?.(host) ?? {};
   // ES2022 has no toSorted, and Object.entries returns a new array.
   // oxlint-disable-next-line unicorn/no-array-sort
   const environment = Object.entries(variables).sort(
@@ -209,8 +232,33 @@ function renderUnit(
       entry.some((text) => holdsControlCharacter(text.replaceAll(/[\t\n\r]/gu, ''))),
     )
   ) {
+    throw new FatalError(servicePhrase('unitHoldsControl', name));
+  }
+  for (const entry of environment) {
+    const repeated = repeatedOutsideUtf8(host, entry);
+    if (repeated !== undefined) {
+      throw new FatalError(servicePhrase('variableNotUtf8', name, repeated));
+    }
+  }
+  return environment;
+}
+
+/**
+ * Renders the unit or refuses a value the file cannot hold. The description is read on one
+ * line first, as help reads it.
+ */
+function renderUnit(
+  prepared: Prepared,
+  settings: ServiceSettings,
+  output: string | undefined,
+): string {
+  const { run, home } = prepared;
+  const description = singleLineOf(run.description) ?? run.name;
+  const program = requiredProgram(run.name, run.host);
+  if ([...program, description, home, output ?? ''].some(holdsControlCharacter)) {
     throw new FatalError(servicePhrase('unitHoldsControl', run.name));
   }
+  const environment = environmentOf(run, settings);
   return prepared.backend.render({
     description,
     environment,

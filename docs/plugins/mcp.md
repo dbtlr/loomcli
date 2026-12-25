@@ -410,6 +410,7 @@ $ jsonkit mcp config
 `install` and `uninstall` check, in this order, before they start any program, and fail with a `FatalError` and exit 1 at the first that fails:
 
 - **Not on Windows.** On `win32`: `jsonkit mcp install registers with claude and codex on Linux and macOS. Print a client configuration with jsonkit mcp config and add it to your agent yourself.`, with `uninstall` in place of `install` for that child. `host.spawn` runs no shell, and an agent CLI installed as a `.cmd` file cannot start without one, so a present agent would read as one that cannot start.
+- **The program's path.** For `install`, a program path [outside UTF-8](../core/host.md#text-outside-utf-8), because a registration holds the command line as text, which would name another file: `jsonkit cannot write the command that starts it, because the path of its program, /opt/bin-\xFD/jsonkit, is not UTF-8. Move the program to a folder whose path is UTF-8, then run the command again.` Each byte outside UTF-8 shows as `\xFF`, and a literal U+FFFD in the path is text that registers.
 - **A control character.** For `install`, a word of the command line that holds a control character: `jsonkit cannot register its MCP server because its path holds a control character. Install jsonkit where its path has none.`
 - **The record's directory.** `applicationDirectory('installation', name, host)`, which answering `{ variable }` fails: `jsonkit cannot find its installation record because XDG_STATE_HOME is not an absolute path. Set XDG_STATE_HOME to an absolute path, then run the command again.`, naming the variable the lookup answers.
 - **The record.** The plugin's file of every agent the child may act on, as The record states, so a damaged file refuses even when its agent would be skipped.
@@ -436,7 +437,7 @@ $ jsonkit mcp config
 ### Config
 
 - **The object.** `config` writes `JSON.stringify({ mcpServers: { [name]: { command, args } } }, null, 2)` and a line feed to stdout, where `command` is the command line's first word and `args` the rest, `mcp` last. The bytes reach stdout as the plugin built them, through `out.render` with a view that escapes the text's markup delimiters, as the [completion](completion.md) plugin's print children write their scripts, and a reader that closes stdout early ends the run with 141.
-- **Nothing else.** It starts no program, reads no record, writes no file, and runs from every build and every platform. JSON escapes a control character, so no word is refused.
+- **Nothing else.** It starts no program, reads no record, writes no file, and runs from every build and every platform. JSON escapes a control character, so none is refused. A program path outside UTF-8 fails with the sentence `install` gives, under [Checks first](#checks-first), and prints nothing.
 
 ### Output
 

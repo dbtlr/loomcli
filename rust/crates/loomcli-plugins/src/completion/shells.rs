@@ -127,7 +127,7 @@ fn nu_data_folder(name: &str, host: &Host) -> Result<PathBuf, Error> {
 }
 
 /// The configuration folder: an absolute `XDG_CONFIG_HOME`, else `.config` under the home.
-fn config_folder(name: &str, host: &Host) -> Result<PathBuf, Error> {
+pub(super) fn config_folder(name: &str, host: &Host) -> Result<PathBuf, Error> {
     match absolute_variable(host, "XDG_CONFIG_HOME") {
         Some(folder) => Ok(folder.to_path_buf()),
         None => Ok(under(required_home(name, host)?, &[".config"])),

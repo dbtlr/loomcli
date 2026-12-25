@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use loomcli_core::Host;
+use loomcli_core::inputs::display_word;
 use serde_json::{Map, Value};
 
 use super::hook::AgentHook;
@@ -28,6 +29,16 @@ pub(super) struct HookEntry {
 pub(super) struct RecordedEntry {
     pub(super) entry: HookEntry,
     pub(super) recorded: JsonEntry,
+}
+
+/// The program's words, to compare and to show. A word outside UTF-8 shows each such byte as
+/// `\xFF`, so its command differs from the replaced text an older install wrote. It equals the
+/// command of a path that spells `\xFF` out. An install refuses such a word before it writes one.
+fn program_words(host: &Host) -> Vec<String> {
+    host.program_os()
+        .iter()
+        .map(|word| display_word(word))
+        .collect()
 }
 
 /// Words as the one string an agent hands to a shell.
@@ -56,9 +67,10 @@ fn handler_of(command: &str, hook: &AgentHook) -> Value {
 /// The entries this version writes, in the order each event and matcher first appears: a handler
 /// for each of the pair's hooks, a repeated one once.
 pub(super) fn declared_entries(host: &Host, hooks: &[AgentHook]) -> Vec<HookEntry> {
+    let program = program_words(host);
     let mut entries: Vec<(HookEntry, Vec<Value>)> = Vec::new();
     for hook in hooks {
-        let command = command_line(host.program.iter().chain(&hook.run));
+        let command = command_line(program.iter().chain(&hook.run));
         let handler = handler_of(&command, hook);
         let at = entries
             .iter()
@@ -142,10 +154,10 @@ struct Program {
 impl Program {
     /// The program's file is the last word of `host.program`, after a runtime that starts it.
     fn of(host: &Host) -> Self {
+        let program = program_words(host);
         Self {
-            line: command_line(&host.program),
-            name: host
-                .program
+            line: command_line(&program),
+            name: program
                 .last()
                 .and_then(|word| Path::new(word).file_name())
                 .map(|name| name.to_string_lossy().into_owned())

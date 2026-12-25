@@ -103,8 +103,7 @@ function guardedObserver(onProgress: InvokeOptions['onProgress']): GuardedObserv
  * another call copies from its handle.
  */
 function fieldsOf(host: Host): HandleFacts {
-  const { arch, ceiling, cwd, env, home, platform, program, readSource, runtime, tmpdir, uid } =
-    host;
+  const { arch, ceiling, cwd, env, home, platform, program, readSource, runtime, tmpdir } = host;
   // The call keeps its run's locale, which core always sets on a run's host.
   const captured = {
     arch,
@@ -123,7 +122,8 @@ function fieldsOf(host: Host): HandleFacts {
     // The call reads its run's time zone only when its own code reads it.
     timeZone: () => host.timeZone,
     tmpdir,
-    uid,
+    uid: host.uid,
+    undecoded: host.undecoded,
     // The call's waits go through its run's host, which holds the run's handle's wait.
     wait: host.wait ?? realWait,
   };

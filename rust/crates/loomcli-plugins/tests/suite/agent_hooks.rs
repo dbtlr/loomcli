@@ -14,8 +14,9 @@
 //! - Checks. Each refusal in its order, with no file changed at either agent.
 //! - Output. The JSON rows in the documented member order, and the change events.
 
+use std::ffi::OsString;
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 
@@ -149,7 +150,7 @@ async fn an_entry_quotes_each_word_a_shell_would_read_otherwise() {
     let on = machine(&["claude"]);
     let say = AgentHook::new(AgentHookEvent::Stop, ["say", "it's", "", "$HOME"]);
     let options = Options {
-        program: vec!["/home/me/my tools/notes"],
+        program: vec!["/home/me/my tools/notes".into()],
         ..Options::hooks([say])
     };
     on.run_with(&["install"], options).await;
@@ -1261,4 +1262,49 @@ async fn an_uninstall_reads_the_record_under_the_state_folder_the_variable_names
         );
         assert_eq!((text(&other.join("settings.json")), text(&record)), kept);
     }
+}
+
+/// A program path whose folder's name ends in byte 0xFD.
+fn native_program() -> OsString {
+    OsString::from_vec(b"/opt/bin-\xfd/notes".to_vec())
+}
+
+#[tokio::test]
+async fn an_install_refuses_a_program_path_outside_utf8_before_it_writes() {
+    let on = both();
+    let before = on.snapshot();
+    assert_eq!(
+        on.run_with(&["install"], Options::program(native_program()))
+            .await,
+        ran(
+            1,
+            "",
+            "notes cannot write the command that starts it, because the path of its program, /opt/bin-\\xFD/notes, is not UTF-8. Move the program to a folder whose path is UTF-8, then run the command again.\n"
+        )
+    );
+    assert_eq!(on.snapshot(), before);
+}
+
+#[tokio::test]
+async fn a_program_path_that_holds_a_literal_replacement_character_installs() {
+    let on = machine(&["claude"]);
+    let options = || Options::program("/opt/bin-\u{fffd}/notes");
+    let rows = on.rows_with(&["install"], options()).await;
+    assert_eq!(member(&rows, "change"), ["added"]);
+    assert_eq!(
+        read(&on.claude)["hooks"]["SessionStart"][0]["hooks"][0]["command"],
+        "'/opt/bin-\u{fffd}/notes' guide --hook"
+    );
+    // The entry runs the folder its text names, not this program, whose path has no text.
+    let rows = on
+        .rows_with(&["status", "--agent", "claude"], options())
+        .await;
+    assert_eq!(member(&rows, "state"), ["current"]);
+    let rows = on
+        .rows_with(
+            &["status", "--agent", "claude"],
+            Options::program(native_program()),
+        )
+        .await;
+    assert_eq!(member(&rows, "state"), ["stale"]);
 }

@@ -514,14 +514,24 @@ pub type EnvironmentAdditions = BTreeMap<String, String>;
 pub struct EnvironmentContext {
     /// The working directory.
     pub cwd: std::path::PathBuf,
-    /// The environment, with earlier hooks' additions.
+    /// The environment, with earlier hooks' additions. A value outside UTF-8 holds replacement
+    /// characters here; [`env_os`](Self::env_os) answers its exact bytes.
     pub env: Env,
+    pub(crate) native_env: crate::NativeEnv,
     /// The log, tagged with the hook's plugin. Events reach observers when preparation ends or is cancelled.
     pub log: Log,
     pub(crate) out: Out,
 }
 
 impl EnvironmentContext {
+    /// The exact value of one variable, as [`Host::env_os`](crate::Host::env_os) answers it. An
+    /// addition is text, so a hook that builds one from a variable checks `to_str` first: the
+    /// replacement characters in `env` can name another file.
+    #[must_use]
+    pub fn env_os(&self, name: &str) -> Option<&std::ffi::OsStr> {
+        crate::host::exact_value(&self.native_env, &self.env, name)
+    }
+
     /// Writes a warning to stderr. Accepts a [`crate::Message`] with its own view or a
     /// [`crate::StreamedMessage`] drawn through the warning lane.
     pub fn warn<'a>(

@@ -1,6 +1,8 @@
 //! Operator sentences and log templates for external commands.
 
-use crate::wording::shown;
+use std::path::Path;
+
+use crate::wording::{shown, shown_path};
 
 #[loomcli_core::messages(module = "external_commands")]
 mod sentences {
@@ -20,6 +22,14 @@ mod sentences {
             None => "the system refused to start it. Check that it is a program this system can run, or remove it from PATH.".to_owned(),
         };
         format!("{application} cannot run {program}, because {reason}")
+    }
+
+    pub(super) fn program_not_utf8(application: &str, program: &Path) -> String {
+        format!(
+            "{} cannot run {}, because that path is not UTF-8. Move the program to a folder whose path is UTF-8, or remove its folder from PATH.",
+            shown(application),
+            shown_path(program)
+        )
     }
 
     pub(super) const RUNNING: &str = "Running {program}.";

@@ -14,13 +14,15 @@ use super::run::{
     script_file, script_state, write_notices,
 };
 use super::shells::{
-    Shell, script_content, script_path, selected_shell, startup_line, startup_path,
+    Shell, config_folder, script_content, script_path, selected_shell, startup_line, startup_path,
 };
 use super::startup::{
     LinePlacement, LineRequest, StartupJudgement, judge_startup, must_release, place_line,
 };
 use super::{Verb, messages};
-use crate::installation::{Installed, InstalledLine, StartupLine, record_directory, required_home};
+use crate::installation::{
+    Installed, InstalledLine, StartupLine, record_directory, required_home, required_text,
+};
 
 /// Where a shell's script goes, and how its startup file is found.
 enum Place {
@@ -67,6 +69,9 @@ fn place_of(run: &ChildRun, shell: Shell) -> Result<Place, Error> {
         },
         Shell::Pwsh => {
             let home = required_home(name, host)?.to_path_buf();
+            // PowerShell reads its variables as text, so it would report a profile under another
+            // folder than the one a path outside UTF-8 names.
+            required_text(name, &config_folder(name, host)?)?;
             Place::Profile {
                 home,
                 script: script_path(shell, name, host)?,

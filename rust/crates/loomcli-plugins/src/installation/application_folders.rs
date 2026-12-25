@@ -1,6 +1,8 @@
 //! The folders the installing plugins read from the host, and the refusals of a host that cannot
 //! name one: the operator's home folder, `host.home`, and the installation record's directory. The
-//! skills, completion, and manpage plugins share them, so each says the same thing.
+//! skills, completion, and manpage plugins share them, so each says the same thing. The refusals of
+//! a path outside UTF-8 stand beside them: a file or a child program would take such a path as text
+//! that names another file.
 
 use std::path::{Path, PathBuf};
 
@@ -40,6 +42,37 @@ pub fn home_of(home: &Path) -> Option<&Path> {
 /// The refusal, naming the application `name`, when `host.home` is not an absolute path.
 pub fn required_home<'a>(name: &str, host: &'a Host) -> Result<&'a Path, FatalError> {
     home_of(&host.home).ok_or_else(|| home_refusal(name))
+}
+
+/// The words that start this application again, for a plugin that writes them into a file.
+///
+/// # Errors
+///
+/// The refusal, which exits 1 and names the application `name`, when a word is outside UTF-8. A
+/// literal U+FFFD is text.
+pub fn required_program<'a>(name: &str, host: &'a Host) -> Result<&'a [String], FatalError> {
+    match host
+        .program_os()
+        .iter()
+        .find(|word| word.to_str().is_none())
+    {
+        Some(word) => Err(FatalError::new(messages::program_not_utf8(
+            name,
+            Path::new(word),
+        ))),
+        None => Ok(&host.program),
+    }
+}
+
+/// A path as text, for a plugin that writes it into a file or passes it to a child program.
+///
+/// # Errors
+///
+/// The refusal, which exits 1 and names the application `name`, when the path is outside UTF-8. A
+/// literal U+FFFD is text.
+pub fn required_text<'a>(name: &str, path: &'a Path) -> Result<&'a str, FatalError> {
+    path.to_str()
+        .ok_or_else(|| FatalError::new(messages::path_not_text(name, path)))
 }
 
 /// The installation record's directory of the application `name`, or the refusal of an

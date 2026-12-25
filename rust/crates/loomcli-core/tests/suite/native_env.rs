@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use loomcli_core::{
-    Application, Command, Context, Issue, Opt, RunOptions, State, ValidationContext, Validator,
+    Application, Command, Context, EnvironmentAdditions, EnvironmentContext, Issue, Opt, Plugin,
+    RunOptions, State, ValidationContext, Validator,
 };
 use loomcli_testing::{MockFields, mock_process};
 
@@ -286,4 +287,55 @@ async fn a_content_option_opens_the_file_its_variable_names() {
         assert_eq!(ran(&app, fields).await, printed(text), "{name:?}");
     }
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Prints the program words as text, then their bytes.
+fn program_words() -> Application<loomcli_core::NoInputs, loomcli_core::NoResult, loomcli_core::Done>
+{
+    Application::new("notes").action(|ctx: Context| async move {
+        let words: Vec<PathBuf> = ctx.host.program_os().iter().map(PathBuf::from).collect();
+        ctx.out.print(ctx.host.program.join(" ")).await?;
+        ctx.out.print(bytes_of(&words)).await
+    })
+}
+
+#[tokio::test]
+async fn a_program_path_outside_utf8_keeps_its_bytes_beside_its_text() {
+    let path = native(b"/opt/bin-\xfd/notes");
+    assert_eq!(
+        ran(&program_words(), MockFields::new().program_os([path])).await,
+        printed("/opt/bin-\u{fffd}/notes\n/opt/bin-\\xfd/notes"),
+    );
+    // A literal replacement character is the path's own text.
+    let spelled = MockFields::new().program(["/opt/bin-\u{fffd}/notes"]);
+    assert_eq!(
+        ran(&program_words(), spelled).await,
+        printed("/opt/bin-\u{fffd}/notes\n/opt/bin-\\xef\\xbf\\xbd/notes"),
+    );
+}
+
+#[tokio::test]
+async fn an_environment_hook_reads_a_variables_exact_bytes() {
+    let app = Application::new("notes")
+        .plugins([Plugin::new("@acme/bytes").on_environment(
+            |context: EnvironmentContext| async move {
+                let shown = |name: &str| {
+                    context
+                        .env_os(name)
+                        .map_or("unset".to_owned(), |value| bytes_of(&[value.into()]))
+                };
+                Ok(EnvironmentAdditions::from([(
+                    "SEEN".to_owned(),
+                    format!("{} {} {}", shown("DATA"), shown("PLAIN"), shown("NONE")),
+                )]))
+            },
+        )])
+        .action(|ctx: Context| async move { ctx.out.print(ctx.host.env["SEEN"].clone()).await });
+    let fields = MockFields::new()
+        .env_os("DATA", native(b"/data-\xff"))
+        .env("PLAIN", "/data-\u{fffd}");
+    assert_eq!(
+        ran(&app, fields).await,
+        printed("/data-\\xff /data-\\xef\\xbf\\xbd unset"),
+    );
 }

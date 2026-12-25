@@ -328,6 +328,24 @@ export interface JavaScriptRuntime {
 }
 
 /**
+ * The text the JavaScript runtime could not decode. The runtime puts U+FFFD in place of a byte
+ * outside UTF-8, so the text can name another file, and it reads as a literal U+FFFD does. Code that
+ * writes such a path into a file, or starts a program by it, refuses it.
+ *
+ * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/host.md#text-outside-utf-8
+ * @public
+ */
+export interface UndecodedText {
+  /**
+   * The first word of `program` with each byte outside UTF-8 as `\xFF`, for a sentence that names
+   * it. Absent when the word is exact.
+   */
+  readonly program?: string;
+  /** The names of the variables in `env` whose values are outside UTF-8. */
+  readonly variables: readonly string[];
+}
+
+/**
  * Every process fact a run reads and every process effect it makes. A run binds one at entry and
  * never replaces it, and core copies its facts into the run's host.
  *
@@ -340,6 +358,12 @@ export interface ProcessHandle {
   readonly program: readonly string[];
   /** The process's environment variables. */
   readonly env: Readonly<Record<string, string | undefined>>;
+  /**
+   * What the runtime could not decode of `program` and `env`, or `undefined` when both are exact.
+   * The real process's handle finds it on Linux. A handle that holds none may omit it, and one that
+   * wraps another and passes on its `program` and `env` passes this on too.
+   */
+  readonly undecoded?: UndecodedText | undefined;
   /** The working directory, which throws when it cannot be read. */
   cwd(): string;
   /**
@@ -474,6 +498,11 @@ export interface Host {
    * `program` replaces the whole list, and an action's `invoke` keeps its run's.
    */
   program: readonly string[];
+  /**
+   * What the runtime could not decode of `program` and `env`, copied from the handle at entry, or
+   * `undefined` when both are exact. A variable environment preparation adds is exact.
+   */
+  readonly undecoded?: UndecodedText | undefined;
   /** The working directory, read when the run captured its host. */
   cwd: string;
   /**

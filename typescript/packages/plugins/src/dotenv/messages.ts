@@ -12,6 +12,10 @@ function lineMalformed(name: string, line: number, file: string): string {
   return `Skipped ${shown(name)} on line ${String(line)} of ${shown(file)}: the line is not a valid assignment. Correct the line, or remove it.`;
 }
 
+function referenceNotUtf8(variable: string, file: string): string {
+  return `The value of ${shown(variable)} is not UTF-8, so ${shown(file)} cannot refer to it. Set ${shown(variable)} to a UTF-8 value, or remove the reference from ${shown(file)}.`;
+}
+
 /** The `debug` log template for a file that imported one name, which names none. */
 const importedVariable = 'Imported {count} variable from {file}.';
 
@@ -35,6 +39,7 @@ export {
   importedVariable,
   importedVariables,
   lineMalformed,
+  referenceNotUtf8,
   skippedAlreadySet,
   skippedExcepted,
   skippedNotOnly,

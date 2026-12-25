@@ -1,6 +1,7 @@
 /*
  * What every child of `hooks` reads before it acts, in the order the contract states its checks:
- * the platform, the home, the record's directory, each agent's record, the agents, and each file.
+ * the platform, the program's path for an install, the home, the record's directory, each agent's
+ * record, the agents, and each file.
  */
 import { FatalError } from '@loomcli/core';
 import type { Host, Log, Phrase } from '@loomcli/core';
@@ -8,6 +9,7 @@ import type { Host, Log, Phrase } from '@loomcli/core';
 import { recordDirectory } from '../application-folders.js';
 import { realPath } from '../installation/disk.js';
 import { readRecorded } from '../installation/files.js';
+import { requiredProgram } from '../native-text.js';
 import { agentIn, directoryOf, recordName, selectedAgents } from './agents.js';
 import type { Agent } from './agents.js';
 import {
@@ -87,11 +89,17 @@ function recordedEntries(
   return (read.entries ?? []).flatMap((entry) => recordedEntry(entry) ?? []);
 }
 
-/** The checks before any agent's file: the platform, the home, the record's directory, and each record. */
+/**
+ * The checks before any agent's file: the platform, the program's path for an install, the home, the
+ * record's directory, and each record.
+ */
 function prepare(run: ChildRun, child: Child, named: AgentHookAgent | undefined): Prepared {
   const { host, name } = run;
   if (host.platform === 'win32') {
     throw new FatalError(hooksPhrase('hooksNotOnWindows', name, child));
+  }
+  if (child === 'install') {
+    requiredProgram(name, host);
   }
   const places = selectedAgents(named).map((agent) => ({
     agent,

@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use loomcli_core::inputs::display_word;
 use loomcli_core::{
     ChildExit, Error, FatalError, Host, Log, NoResult, Out, RunSignal, SpawnOptions,
 };
@@ -13,7 +14,9 @@ use loomcli_core::{
 use super::Child;
 use super::messages;
 use crate::change_events::program_run;
-use crate::installation::{PluginRecord, RecordedRegistration, RegistrationRead, record_directory};
+use crate::installation::{
+    PluginRecord, RecordedRegistration, RegistrationRead, record_directory, required_program,
+};
 use crate::wording::shown;
 
 /// One agent: the program that starts it and the words of each call the plugin makes. Each is one
@@ -101,11 +104,12 @@ pub(super) fn registration_name(application: &str) -> String {
     application.replace('.', "_")
 }
 
-/// The words that start this application's server again: `host.program`, then `mcp`.
-pub(super) fn command_line(host: &Host) -> Vec<String> {
-    let mut command = host.program.clone();
+/// The words that start the server of the application `name` again: `host.program`, then `mcp`, or
+/// the refusal of a program path outside UTF-8.
+pub(super) fn command_line(name: &str, host: &Host) -> Result<Vec<String>, FatalError> {
+    let mut command = required_program(name, host)?.to_vec();
     command.push("mcp".to_owned());
-    command
+    Ok(command)
 }
 
 /// What one call to an agent's program answered.
@@ -249,7 +253,7 @@ impl<'a> ChildRun<'a> {
                 RegistrationRead::Refused(refused) => {
                     return Err(FatalError::new(messages::record(
                         self.name,
-                        refused.path.to_string_lossy(),
+                        display_word(refused.path.as_os_str()),
                         child.word(),
                     ))
                     .into());

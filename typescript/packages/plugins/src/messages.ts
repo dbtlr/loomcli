@@ -4,7 +4,7 @@
  */
 import { escapeControlCharacters } from '@loomcli/core';
 
-import { shown } from './wording.js';
+import { shown, shownPath } from './wording.js';
 
 function homeNotAbsolute(name: string): string {
   return `${shown(name)} cannot find your home folder because HOME is not an absolute path. Set HOME to an absolute path, then run the command again.`;
@@ -12,6 +12,11 @@ function homeNotAbsolute(name: string): string {
 
 function recordDirectoryNotAbsolute(name: string, variable: string): string {
   return `${shown(name)} cannot find its installation record because ${shown(variable)} is not an absolute path. Set ${shown(variable)} to an absolute path, then run the command again.`;
+}
+
+/** A program path that no text names, in a plugin that writes the command. */
+function programNotUtf8(name: string, program: string): string {
+  return `${shown(name)} cannot write the command that starts it, because the path of its program, ${shownPath(program)}, is not UTF-8. Move the program to a folder whose path is UTF-8, then run the command again.`;
 }
 
 const single = 1;
@@ -77,6 +82,7 @@ export {
   oneRequiredGroup,
   programRunMessage,
   recordCount,
+  programNotUtf8,
   recordDirectoryNotAbsolute,
   requiredTogetherGroup,
   requiresGroup,

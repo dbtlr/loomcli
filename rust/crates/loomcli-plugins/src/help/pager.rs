@@ -45,13 +45,17 @@ fn under_ci(host: &Host) -> bool {
 
 /// The pager's command line when this run may page: stdout a terminal, a `TERM` that draws, not
 /// CI, and a `PAGER` that does not turn paging off. An empty or blank `PAGER`, or `cat`, is the
-/// operator's standard off switch.
+/// operator's standard off switch, and one outside UTF-8 cannot start.
 fn pager_of(host: &Host) -> Option<String> {
     let term = host.env.get("TERM").map_or("", String::as_str);
     if !host.terminal.stdout().is_tty || term.is_empty() || term == "dumb" || under_ci(host) {
         return None;
     }
-    let pager = host.env.get("PAGER").map_or(DEFAULT_PAGER, String::as_str);
+    // `host.spawn` takes the command line as text, so one outside UTF-8 names no pager to start.
+    let pager = match host.env_os("PAGER") {
+        Some(pager) => pager.to_str()?,
+        None => DEFAULT_PAGER,
+    };
     let command = pager.trim_matches(|character: char| {
         (character.is_whitespace() && character != '\u{85}') || character == '\u{feff}'
     });

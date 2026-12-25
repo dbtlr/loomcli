@@ -166,7 +166,8 @@ mod plugin {
         Command::new("config")
             .description("Print a client configuration that starts this application's MCP server.")
             .action(|context: Context| async move {
-                let text = client_configuration(&context.graph.name, &command_line(&context.host));
+                let name = &context.graph.name;
+                let text = client_configuration(name, &command_line(name, &context.host)?);
                 context.out.render(&text, &exact_text()).await
             })
     }

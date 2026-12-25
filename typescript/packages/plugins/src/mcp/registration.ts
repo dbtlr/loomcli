@@ -4,14 +4,19 @@
  */
 import type { Host } from '@loomcli/core';
 
+import { requiredProgram } from '../native-text.js';
+
 /** The registration name: the application's name with each `.` written as `_`. */
 function registrationName(applicationName: string): string {
   return applicationName.replaceAll('.', '_');
 }
 
-/** The words that start this application's server again: `host.program`, then `mcp`. */
-function commandLine(host: Host): readonly string[] {
-  return [...host.program, 'mcp'];
+/**
+ * The words that start the server of the application `name` again: `host.program`, then `mcp`, or
+ * the refusal of a program path outside UTF-8.
+ */
+function commandLine(name: string, host: Host): readonly string[] {
+  return [...requiredProgram(name, host), 'mcp'];
 }
 
 /** What one call to an agent's program answered. */

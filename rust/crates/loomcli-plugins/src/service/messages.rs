@@ -40,6 +40,15 @@ mod sentences {
         )
     }
 
+    /// A variable `environment` copies whose value the unit cannot hold.
+    pub(super) fn variable_not_utf8(name: &str, variable: &str) -> String {
+        let variable = shown(variable);
+        format!(
+            "{name} cannot write the value of {variable} into its service unit, because the value is not UTF-8. Set {variable} to a UTF-8 value, then run {name} service install again.",
+            name = shown(name)
+        )
+    }
+
     pub(super) fn output_folder_blocked(name: &str, folder: &Path) -> String {
         format!(
             "Cannot create the service output folder {} because a file sits where a folder is needed. Remove or rename the file, then run {} service install again.",

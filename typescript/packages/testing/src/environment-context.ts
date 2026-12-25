@@ -49,6 +49,7 @@ function environmentContext(hook: EnvironmentHook, values: EnvironmentValues): E
       get env() {
         return host.env ?? unstated('environmentContext', 'host.env');
       },
+      undecoded: host.undecoded,
     },
     log: logWith(values.log),
     out: { warn: resolved, ...values.out },

@@ -12,11 +12,6 @@ pub(super) fn normalize(path: &str) -> String {
     text(normalized(path.as_bytes()))
 }
 
-/// The parts joined with `/` and normalized.
-pub(super) fn join(parts: &[&str]) -> String {
-    text(joined(parts.iter().map(|part| part.as_bytes())))
-}
-
 /// The parts joined with `/` and normalized, each by its exact bytes, as a folder a variable names
 /// or one under the home is.
 pub(super) fn join_path(parts: &[&OsStr]) -> PathBuf {
@@ -101,7 +96,9 @@ fn parent(path: &[u8]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{dirname, join, normalize};
+    use super::{dirname, join_path, normalize};
+    use std::ffi::OsStr;
+    use std::path::Path;
 
     #[test]
     fn normalize_resolves_dots_and_keeps_a_trailing_separator() {
@@ -116,10 +113,13 @@ mod tests {
     #[test]
     fn join_normalizes_and_dirname_ignores_trailing_separators() {
         assert_eq!(
-            join(&["/home/me", ".local", "share"]),
-            "/home/me/.local/share"
+            join_path(&["/home/me", ".local", "share"].map(OsStr::new)),
+            Path::new("/home/me/.local/share")
         );
-        assert_eq!(join(&["/data/", "x", "..", "y"]), "/data/y");
+        assert_eq!(
+            join_path(&["/data/", "x", "..", "y"].map(OsStr::new)),
+            Path::new("/data/y")
+        );
         assert_eq!(dirname("/a/b/c"), "/a/b");
         assert_eq!(dirname("/a"), "/");
         assert_eq!(dirname("a"), ".");
