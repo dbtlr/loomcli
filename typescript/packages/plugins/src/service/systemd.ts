@@ -128,7 +128,8 @@ function lingeringOf(value: string | undefined): boolean | undefined {
  */
 async function readSession(service: Service): Promise<SessionReading> {
   const answer = await readCall(service.manager, {
-    args: ['show-user', String(service.uid), '--property=State,Linger'],
+    // Unlike systemctl, loginctl reads a comma as part of the name, prints nothing and exits 0.
+    args: ['show-user', String(service.uid), '--property=State', '--property=Linger'],
     program: 'loginctl',
     report: '',
   });

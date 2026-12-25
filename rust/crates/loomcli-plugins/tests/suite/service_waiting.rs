@@ -173,7 +173,7 @@ fn shown(active: &str, pid: u32) -> Answers {
             Answer::stdout(&format!("ActiveState={active}\nMainPID={pid}\n")),
         ),
         one(
-            format!("loginctl show-user {UID} --property=State,Linger"),
+            format!("loginctl show-user {UID} --property=State --property=Linger"),
             Answer::stdout("Linger=yes\n"),
         ),
     )

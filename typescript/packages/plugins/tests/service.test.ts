@@ -437,7 +437,7 @@ function startedText(unit: string, written: boolean, pid?: number): string {
 }
 
 /** The session read install makes on systemd once the start window passed. */
-const lingerRead = `loginctl show-user ${uid} --property=State,Linger`;
+const lingerRead = `loginctl show-user ${uid} --property=State --property=Linger`;
 
 /** The session check install, start, and restart make on launchd before they start the agent. */
 const domainRead = `launchctl print ${domain}`;
@@ -1371,7 +1371,7 @@ function shown(active: string, pid: number): Answers {
     [systemdShow]: {
       stdout: `ActiveState=${active}\nMainPID=${pid}\n`,
     },
-    [`loginctl show-user ${uid} --property=State,Linger`]: { stdout: 'Linger=yes\n' },
+    [`loginctl show-user ${uid} --property=State --property=Linger`]: { stdout: 'Linger=yes\n' },
   };
 }
 
@@ -1688,7 +1688,7 @@ describe('status', () => {
     const linger = await run(box, ['status'], {
       answers: {
         ...shown('active', 4120),
-        [`loginctl show-user ${uid} --property=State,Linger`]: { stdout: 'Linger=no\n' },
+        [`loginctl show-user ${uid} --property=State --property=Linger`]: { stdout: 'Linger=no\n' },
       },
     });
     expect(linger.stdout).toBe(
@@ -1716,7 +1716,7 @@ describe('status', () => {
     const scenario = {
       answers: {
         ...shown('active', 4120),
-        [`loginctl show-user ${uid} --property=State,Linger`]: { stdout: 'Linger=no\n' },
+        [`loginctl show-user ${uid} --property=State --property=Linger`]: { stdout: 'Linger=no\n' },
       },
       env: { LANG: 'de_DE.UTF-8' },
       german: true,
@@ -1746,7 +1746,9 @@ describe('status', () => {
         ...scenario,
         answers: {
           ...shown('active', 4120),
-          [`loginctl show-user ${uid} --property=State,Linger`]: { stdout: 'Linger=no\n' },
+          [`loginctl show-user ${uid} --property=State --property=Linger`]: {
+            stdout: 'Linger=no\n',
+          },
         },
         env: { LANG: 'de_DE.UTF-8' },
         german: true,
@@ -1776,7 +1778,7 @@ describe('status', () => {
     const scenario = {
       answers: {
         ...shown('active', 4120),
-        [`loginctl show-user ${uid} --property=State,Linger`]: {
+        [`loginctl show-user ${uid} --property=State --property=Linger`]: {
           stdout: 'State=active\nLinger=no\n',
         },
       },
@@ -1880,7 +1882,7 @@ function observedService(box: Box, platform: string) {
   const linux = platform === 'linux';
   const status = linux ? systemdShow : launchdPrint;
   const session = linux
-    ? `loginctl show-user ${uid} --property=State,Linger`
+    ? `loginctl show-user ${uid} --property=State --property=Linger`
     : `launchctl print ${domain}`;
   return {
     linux,
@@ -2632,7 +2634,7 @@ describe('the install result', () => {
     const result = await run(box, ['install', '--format', 'json'], {
       answers: {
         ...shown('active', 4120),
-        [`loginctl show-user ${uid} --property=State,Linger`]: {
+        [`loginctl show-user ${uid} --property=State --property=Linger`]: {
           stdout: 'State=active\nLinger=no\n',
         },
       },
@@ -2654,11 +2656,11 @@ describe('the install result', () => {
       output: { path: join(box.home, 'logs', 'notes.log'), exists: false },
       statusCommand: 'notes service status',
     });
-    expect(calls(box).at(-1)).toBe(`loginctl show-user ${uid} --property=State,Linger`);
+    expect(calls(box).at(-1)).toBe(`loginctl show-user ${uid} --property=State --property=Linger`);
     const text = await run(box, ['install'], {
       answers: {
         ...shown('active', 4120),
-        [`loginctl show-user ${uid} --property=State,Linger`]: {
+        [`loginctl show-user ${uid} --property=State --property=Linger`]: {
           stdout: 'State=active\nLinger=no\n',
         },
       },

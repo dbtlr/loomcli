@@ -26,7 +26,7 @@ async fn read_status(box_: &service_support::Sandbox, scenario: &Scenario) -> Va
 }
 
 fn linger_read() -> String {
-    format!("loginctl show-user {UID} --property=State,Linger")
+    format!("loginctl show-user {UID} --property=State --property=Linger")
 }
 
 /// The answers of one systemd show and a lingering user.

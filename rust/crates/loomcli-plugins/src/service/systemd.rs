@@ -162,7 +162,9 @@ pub(super) async fn read_session(unit: &Unit<'_>) -> Result<SessionReading, Erro
         args: vec![
             "show-user".to_owned(),
             unit.uid.to_string(),
-            "--property=State,Linger".to_owned(),
+            // Unlike systemctl, loginctl reads a comma as part of the name, prints nothing and exits 0.
+            "--property=State".to_owned(),
+            "--property=Linger".to_owned(),
         ],
         report: String::new(),
     };
