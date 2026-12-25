@@ -6,8 +6,8 @@ use loomcli_core::{Error, FatalError, Phrase};
 
 use super::backend::{Backend, Reading, StartMethod, Unit, Unreadable};
 use super::manager::{Answer, READ_LIMIT_SECONDS, Read};
-use super::messages;
 use super::status::ServiceSession;
+use super::{command_phrases, messages};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum StartVerb {
@@ -62,11 +62,11 @@ impl Unreadable {
             Read::TimedOut => messages::timed_out(
                 call.manager,
                 &call.target,
-                &call.command.report,
+                call.report(),
                 READ_LIMIT_SECONDS,
             ),
             Read::Answered(Answer::Exited { code, .. }) => {
-                messages::unreadable(call.manager, &call.target, &call.command.report, *code)
+                messages::unreadable(call.manager, &call.target, call.report(), *code)
             }
         }
     }
@@ -81,15 +81,13 @@ impl Unreadable {
             Read::TimedOut => FatalError::new(messages::start_read_timed_out(
                 call.manager,
                 &call.target,
-                &call.command.report,
+                call.report(),
                 READ_LIMIT_SECONDS,
                 verb.word(),
             )),
-            Read::Answered(Answer::Exited { code, .. }) => FatalError::new(messages::exited(
-                call.command.text(),
-                *code,
-                &call.command.report,
-            )),
+            Read::Answered(Answer::Exited { code, .. }) => {
+                FatalError::new(messages::exited(call.command.text(), *code, call.report()))
+            }
         }
     }
 }
@@ -98,11 +96,11 @@ fn start_failure(backend: Backend, unit: &Unit<'_>, reading: &Reading, verb: Sta
     if let Some(unreadable) = &reading.unreadable {
         return unreadable.start_failure(unit, verb).into();
     }
-    let report = backend.state_call(unit).command.report;
+    let state_call = backend.state_call(unit);
+    let report = state_call.report();
     FatalError::new(if reading.state == "restarting" {
-        messages::start_keeps_restarting(
-            unit.name,
-            unit.label,
+        command_phrases::start_keeps_restarting(
+            unit,
             backend.name(),
             report,
             reading.last_exit_code,
@@ -131,7 +129,8 @@ pub(super) async fn confirm_start(
         return Err(start_failure(backend, unit, &last, verb));
     }
     if was_replaced {
-        let report = backend.state_call(unit).command.report;
+        let state_call = backend.state_call(unit);
+        let report = state_call.report();
         return Err(FatalError::new(messages::replaced_during_check(
             unit.label,
             report,
@@ -153,24 +152,29 @@ pub(super) fn start_line(label: &str, verb: StartVerb, pid: Option<u64>) -> Phra
 }
 
 /// A failed status check explains the final reading after the ordinary status report. A launchd
-/// agent that is not loaded with no login session names the missing session.
+/// agent that is not loaded with no login session names the missing session, and a user service that
+/// is not installed names the system service that is, which `system_note` says.
 pub(super) fn check_failure(
     backend: Backend,
     unit: &Unit<'_>,
     reading: &Reading,
     was_replaced: bool,
     session: Option<&ServiceSession>,
+    system_note: Option<Phrase>,
 ) -> Error {
-    let report = backend.state_call(unit).command.report;
+    let state_call = backend.state_call(unit);
+    let report = state_call.report();
     let waits_for_login = session.is_some_and(|session| !session.logged_in);
     let phrase = if was_replaced {
         messages::replaced_during_check(unit.label, report, reading.last_exit_code)
     } else {
         match (reading.state.as_str(), &reading.unreadable) {
-            ("not installed", _) => messages::not_installed(unit.name, unit.label),
+            ("not installed", _) => {
+                system_note.unwrap_or_else(|| command_phrases::not_installed(unit))
+            }
             ("not loaded", _) if waits_for_login => messages::check_no_session(unit.label),
             ("inactive" | "not loaded", _) => {
-                messages::check_service_stopped(unit.name, unit.label, &reading.state)
+                command_phrases::check_service_stopped(unit, &reading.state)
             }
             (_, Some(unreadable))
                 if matches!(&unreadable.answer, Read::Answered(Answer::Missing(_))) =>

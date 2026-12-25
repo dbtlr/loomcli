@@ -1,11 +1,12 @@
-//! The systemd backend: `systemctl --user` for the unit, and `loginctl` for lingering.
+//! The systemd backend: `systemctl` for the unit, with `--user` for a user's, and `loginctl` for a
+//! user's lingering.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use loomcli_core::{Error, Host};
 
-use super::backend::{Reading, SessionReading, StateCall, Unit, decimal, normalized};
+use super::backend::{Reading, Scope, SessionReading, StateCall, Unit, decimal};
 use super::manager::{Answer, Call, READ_LIMIT, Read, SUCCEEDED};
 use super::messages;
 use super::status::ServiceSession;
@@ -16,48 +17,55 @@ use crate::installation::exists;
 const NOT_LOADED: i32 = 5;
 
 /// The unit name systemd knows the label's unit by.
-fn unit_name(label: &str) -> String {
+pub(super) fn unit_name(label: &str) -> String {
     format!("{label}.service")
 }
 
-/// The command whose report a failure about `name` points at.
-fn status_command(name: &str) -> String {
-    format!("systemctl --user status {name}")
+/// The service's manager as a sentence names it. A system service's calls leave out `--user`.
+fn manager_name(unit: &Unit<'_>) -> &'static str {
+    match unit.scope {
+        Scope::User => "systemctl --user",
+        Scope::System { .. } => "systemctl",
+    }
 }
 
-/// One `systemctl --user` call, its failure pointing at the status of `name`.
-fn systemctl(name: &str, args: &[&str]) -> Call {
+/// One `systemctl` call to the service's manager, its failure pointing at the status of `name`.
+fn systemctl(unit: &Unit<'_>, name: &str, args: &[&str]) -> Call {
     Call {
         program: "systemctl",
-        args: std::iter::once("--user")
+        args: unit
+            .scope
+            .is_user()
+            .then_some("--user")
+            .into_iter()
             .chain(args.iter().copied())
             .map(str::to_owned)
             .collect(),
-        report: status_command(name),
+        report: Some(format!("{} status {name}", manager_name(unit))),
     }
 }
 
 /// Reloads the manager's units, its failure pointing at the label's unit.
 pub(super) async fn reload(unit: &Unit<'_>) -> Result<(), Error> {
-    let call = systemctl(&unit_name(unit.label), &["daemon-reload"]);
+    let call = systemctl(unit, &unit_name(unit.label), &["daemon-reload"]);
     unit.manager.expect_change(&call, &[SUCCEEDED]).await?;
     Ok(())
 }
 
-/// Runs one `systemctl --user` call about the label's unit.
+/// Runs one `systemctl` call about the label's unit.
 pub(super) async fn unit_call(unit: &Unit<'_>, verb: &str) -> Result<(), Error> {
     let name = unit_name(unit.label);
     unit.manager
-        .expect_change(&systemctl(&name, &[verb, &name]), &[SUCCEEDED])
+        .expect_change(&systemctl(unit, &name, &[verb, &name]), &[SUCCEEDED])
         .await?;
     Ok(())
 }
 
-/// The unit's path: `<config>/systemd/user/<label>.service`.
-pub(super) fn unit_path(label: &str, home: &Path, host: &Host) -> PathBuf {
+/// The folder of the user's units: `<config>/systemd/user`.
+pub(super) fn user_units(home: &Path, host: &Host) -> PathBuf {
     let config = absolute_variable(host, "XDG_CONFIG_HOME")
         .map_or_else(|| home.join(".config"), Path::to_path_buf);
-    normalized(&config.join("systemd").join("user").join(unit_name(label)))
+    config.join("systemd").join("user")
 }
 
 /// Installs the unit: reloads when its file changed, then enables and restarts it.
@@ -77,13 +85,13 @@ pub(super) async fn retire(unit: &Unit<'_>, path: &Path) -> Result<(), Error> {
         .unwrap_or_default();
     unit.manager
         .expect_change(
-            &systemctl(&name, &["stop", &name]),
+            &systemctl(unit, &name, &["stop", &name]),
             &[SUCCEEDED, NOT_LOADED],
         )
         .await?;
     if exists(path)? {
         unit.manager
-            .expect_change(&systemctl(&name, &["disable", &name]), &[SUCCEEDED])
+            .expect_change(&systemctl(unit, &name, &["disable", &name]), &[SUCCEEDED])
             .await?;
     }
     Ok(())
@@ -166,7 +174,7 @@ pub(super) async fn read_session(unit: &Unit<'_>) -> Result<SessionReading, Erro
             "--property=State".to_owned(),
             "--property=Linger".to_owned(),
         ],
-        report: String::new(),
+        report: Some(String::new()),
     };
     let Read::Answered(Answer::Exited {
         code: SUCCEEDED,
@@ -175,7 +183,7 @@ pub(super) async fn read_session(unit: &Unit<'_>) -> Result<SessionReading, Erro
     else {
         return Ok(SessionReading::default());
     };
-    let properties = shown_properties(&stdout);
+    let properties = shown_properties(&stdout.text);
     let lingering = lingering_of(properties.get("Linger").map(String::as_str));
     let notes = if lingering == Some(false) {
         vec![messages::linger(unit.label).into()]
@@ -192,6 +200,7 @@ pub(super) fn state_call(unit: &Unit<'_>) -> StateCall {
     let name = unit_name(unit.label);
     StateCall {
         command: systemctl(
+            unit,
             &name,
             &[
                 "show",
@@ -199,7 +208,7 @@ pub(super) fn state_call(unit: &Unit<'_>) -> StateCall {
                 "--property=ActiveState,SubState,MainPID,NRestarts,Result,ExecMainCode,ExecMainStatus",
             ],
         ),
-        manager: "systemctl --user",
+        manager: manager_name(unit),
         target: name,
     }
 }

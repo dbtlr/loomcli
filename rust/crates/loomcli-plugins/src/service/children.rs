@@ -3,109 +3,43 @@
 //! module, with the unit recorded in the plugin's file `service.json`.
 
 use std::fs;
-use std::io::ErrorKind;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use loomcli_core::{Build, Env, Error, FatalError, Host, Log, Out, RunSignal};
+use loomcli_core::{Build, Env, Error, FatalError, Host, Out, Phrase};
 
-use super::Service;
-use super::backend::{Backend, InstallStart, Reading, SessionReading, Unit, normalized};
-use super::manager::{Manager, OnShutdown};
+use super::backend::{InstallStart, Reading, Scope, SessionReading, Unit};
+use super::installed_unit::require_output;
+use super::output_file::FOLDER_MODE;
+use super::plan::{InstallPlan, plan_install};
+use super::prepare::{ChildRun, Prepared};
 use super::stability::{StartVerb, confirm_start, start_line};
 use super::unit::UnitValues;
-use super::{Child, messages};
+use super::{
+    Child, EnvironmentContext, InstallContext, InstallOptions, Service, command_phrases, messages,
+};
 use crate::installation::{
     CommittedFile, InstallOutcome, InstallRequest, InstallationError, InstalledFile, Observed,
-    PluginRecord, RecordedRead, Refusal, RefusalReason, UninstallOutcome, UninstallRequest,
-    digest_of, exists, home_of, observe, record_directory, required_program, required_text,
+    RecordedRead, Refusal, RefusalReason, UninstallOutcome, UninstallRequest, digest_of, observe,
     target_refusals, write_failure,
 };
 
-/// The unit file's mode whatever the umask: the file holds the unit's environment values, and
-/// launchd refuses a plist its group or others can write.
-const UNIT_MODE: u32 = 0o600;
-
-/// The plugin's file in the installation record, `service.json`.
-const RECORD_NAME: &str = "service";
-
-/// What every child reads from its action context.
-pub(super) struct ChildRun<'a> {
-    pub(super) name: &'a str,
-    pub(super) description: Option<&'a str>,
-    pub(super) label: &'a str,
-    pub(super) host: &'a Host,
-    pub(super) signal: &'a RunSignal,
-    pub(super) on_shutdown: OnShutdown<'a>,
-    pub(super) log: &'a Log,
-}
-
-/// What the checks found: the run's unit, its backend, its home, and its record directory.
-pub(super) struct Prepared<'a> {
-    pub(super) unit: Unit<'a>,
-    pub(super) backend: Backend,
-    home: &'a Path,
-    record: PathBuf,
-}
-
-impl Prepared<'_> {
-    /// Resolves the output path against the unit's home without looking at the file system.
-    pub(super) fn output_path(&self, settings: &Service) -> Option<PathBuf> {
-        Some(normalized(&self.home.join(settings.output.as_deref()?)))
+/// The unit file's mode whatever the umask. A user's file holds the unit's environment values, which
+/// a system's manager shows to every account, and launchd refuses a plist its group or others can
+/// write.
+fn unit_mode(scope: &Scope) -> u32 {
+    match scope {
+        Scope::User => 0o600,
+        Scope::System { .. } => 0o644,
     }
-}
-
-/// The managers' environment: the host's, which on Linux gains `/run/user/<uid>` for an absent
-/// `XDG_RUNTIME_DIR`, because `sudo -u` drops it and `systemctl --user` needs it.
-fn manager_env(host: &Host, uid: u32) -> Env {
-    let mut env = host.env.clone();
-    if host.platform == "linux" && !env.contains_key("XDG_RUNTIME_DIR") {
-        env.insert("XDG_RUNTIME_DIR".to_owned(), format!("/run/user/{uid}"));
-    }
-    env
-}
-
-/// The checks every child makes, in order, before it reads or writes anything else: the platform,
-/// which selects the backend, and an absolute home.
-pub(super) fn prepare<'a>(run: &'a ChildRun<'a>) -> Result<Prepared<'a>, FatalError> {
-    let host = run.host;
-    let backend = Backend::of(&host.platform)
-        .ok_or_else(|| FatalError::new(messages::platform(run.name, &host.platform)))?;
-    let home = home_of(&host.home).ok_or_else(|| FatalError::new(messages::home(run.name)))?;
-    let uid = host
-        .uid
-        .ok_or_else(|| FatalError::new(messages::platform(run.name, &host.platform)))?;
-    let manager = Manager {
-        name: run.name,
-        env: manager_env(host, uid),
-        host,
-        signal: run.signal,
-        on_shutdown: run.on_shutdown,
-        log: run.log,
-    };
-    let path = backend.unit_path(run.label, home, host);
-    let record =
-        record_directory(run.name, host).map_err(|_| FatalError::new(messages::home(run.name)))?;
-    Ok(Prepared {
-        unit: Unit {
-            name: run.name,
-            label: run.label,
-            uid,
-            path,
-            manager,
-        },
-        backend,
-        home,
-        record,
-    })
 }
 
 /// The refusal of a build that is not distributed, which `install` alone makes.
-fn require_distributed(run: &ChildRun<'_>) -> Result<(), FatalError> {
-    match run.host.release.build {
+fn require_distributed(host: &Host, unit: &Unit<'_>) -> Result<(), FatalError> {
+    match host.release.build {
         Build::Distributed => Ok(()),
-        build => Err(FatalError::new(messages::build(
-            run.name,
+        build => Err(FatalError::new(command_phrases::build(
+            unit,
             build == Build::Development,
         ))),
     }
@@ -113,12 +47,11 @@ fn require_distributed(run: &ChildRun<'_>) -> Result<(), FatalError> {
 
 /// The files the plugin's file records, or the refusal of a damaged or unknown-format file.
 fn recorded_files(prepared: &Prepared<'_>, child: Child) -> Result<Vec<CommittedFile>, Error> {
-    let file = PluginRecord::new(&prepared.record, RECORD_NAME);
-    match file.read()? {
-        RecordedRead::Refused(refused) => Err(FatalError::new(messages::record(
-            prepared.unit.name,
+    match prepared.record.read()? {
+        RecordedRead::Refused(refused) => Err(FatalError::new(command_phrases::record(
+            &prepared.unit,
             &refused.path,
-            child.word(),
+            child,
         ))
         .into()),
         RecordedRead::Read { files, .. } => Ok(files),
@@ -126,21 +59,22 @@ fn recorded_files(prepared: &Prepared<'_>, child: Child) -> Result<Vec<Committed
 }
 
 /// The sentence one refusal of the unit's path states.
-fn refusal_of(name: &str, refusal: &Refusal) -> FatalError {
-    match refusal.reason {
-        RefusalReason::Unrecorded => FatalError::new(messages::unrecorded(name, &refusal.path)),
-        RefusalReason::Changed => FatalError::new(messages::changed(name, &refusal.path)),
+fn refusal_of(unit: &Unit<'_>, refusal: &Refusal) -> FatalError {
+    let path = &refusal.path;
+    FatalError::new(match refusal.reason {
+        RefusalReason::Unrecorded => command_phrases::unrecorded(unit, path),
+        RefusalReason::Changed => command_phrases::changed(unit, path),
         RefusalReason::Damaged | RefusalReason::UnknownFormat => {
-            FatalError::new(messages::record(name, &refusal.path, Child::Install.word()))
+            command_phrases::record(unit, path, Child::Install)
         }
-        _ => FatalError::new(messages::irregular(name, &refusal.path)),
-    }
+        _ => command_phrases::irregular(unit, path),
+    })
 }
 
 /// Fails with the first refusal, when there is one.
-fn refuse(name: &str, refused: &[Refusal]) -> Result<(), FatalError> {
+fn refuse(unit: &Unit<'_>, refused: &[Refusal]) -> Result<(), FatalError> {
     match refused.first() {
-        Some(refusal) => Err(refusal_of(name, refusal)),
+        Some(refusal) => Err(refusal_of(unit, refusal)),
         None => Ok(()),
     }
 }
@@ -174,33 +108,21 @@ fn repeated_outside_utf8<'a>(host: &'a Host, entry: &str, value: &str) -> Option
         .map(|(name, _)| name.as_str())
 }
 
-/// Renders the unit after checking that its paths, description, and environment can be stored.
-fn render_unit(
-    prepared: &Prepared<'_>,
-    run: &ChildRun<'_>,
+/// The variables the unit sets, sorted by name, or the refusal of one the file cannot hold.
+fn environment_of(
+    plan: &InstallPlan<'_>,
     settings: &Service,
-    output: Option<&Path>,
-) -> Result<String, Error> {
-    let description = run
-        .description
-        .map_or_else(|| run.name.to_owned(), single_line);
-    let program = required_program(run.name, run.host)?;
-    let home = required_text(run.name, prepared.home)?;
-    let output = output
-        .map(|path| required_text(run.name, path))
-        .transpose()?;
-    let holds = program
-        .iter()
-        .map(String::as_str)
-        .chain([description.as_str(), home])
-        .chain(output)
-        .any(|text| text.chars().any(char::is_control));
-    if holds {
-        return Err(FatalError::new(messages::control_character(run.name)).into());
-    }
-
+    context: &InstallContext,
+) -> Result<Vec<(String, String)>, Error> {
+    let (host, unit) = (&context.host, &plan.prepared.unit);
     let environment = match &settings.environment {
-        Some(environment) => environment(run.host)?,
+        Some(environment) => environment(
+            host,
+            &EnvironmentContext {
+                options: InstallOptions::of(context),
+                account: plan.account.as_ref().map(|account| &account.facts),
+            },
+        )?,
         None => Env::new(),
     };
     let mut environment: Vec<_> = environment.into_iter().collect();
@@ -209,47 +131,54 @@ fn render_unit(
             .chain(value.chars())
             .any(|character| character.is_control() && !matches!(character, '\t' | '\n' | '\r'))
     }) {
-        return Err(FatalError::new(messages::control_character(run.name)).into());
+        return Err(FatalError::new(command_phrases::control_character(unit)).into());
     }
     environment
         .sort_unstable_by(|(left, _), (right, _)| left.encode_utf16().cmp(right.encode_utf16()));
     if let Some(variable) = environment
         .iter()
-        .find_map(|(name, value)| repeated_outside_utf8(run.host, name, value))
+        .find_map(|(name, value)| repeated_outside_utf8(host, name, value))
     {
-        return Err(FatalError::new(messages::variable_not_utf8(run.name, variable)).into());
+        return Err(FatalError::new(command_phrases::variable_not_utf8(unit, variable)).into());
     }
-    let words: Vec<String> = program.iter().chain(&settings.run).cloned().collect();
-    Ok(prepared.backend.render(&UnitValues {
-        label: run.label,
-        words: &words,
-        home,
-        description: &description,
-        environment: &environment,
-        output,
-        stop_timeout: settings.stop_timeout,
-    }))
+    Ok(environment)
 }
 
-/// Creates the parent folder without opening the output file.
-fn create_output_folder(name: &str, output: &Path) -> Result<(), Error> {
-    let folder = output.parent().unwrap_or(output);
-    fs::create_dir_all(folder).map_err(|error| {
-        let sentence = match error.kind() {
-            ErrorKind::NotADirectory | ErrorKind::AlreadyExists => {
-                messages::output_folder_blocked(name, folder)
-            }
-            ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => {
-                messages::output_folder_unwritable(
-                    name,
-                    folder,
-                    error.kind() == ErrorKind::ReadOnlyFilesystem,
-                )
-            }
-            _ => return error.into(),
-        };
-        FatalError::new(sentence).into()
-    })
+/// Renders the unit after checking that its paths, description, and environment can be stored.
+fn render_unit(
+    plan: &InstallPlan<'_>,
+    run: &ChildRun<'_>,
+    settings: &Service,
+    context: &InstallContext,
+) -> Result<String, Error> {
+    let description = run
+        .description
+        .map_or_else(|| run.name.to_owned(), single_line);
+    let holds = plan
+        .program
+        .iter()
+        .chain([&description, &plan.working_directory])
+        .chain(&plan.output)
+        .any(|text| text.chars().any(char::is_control));
+    let Prepared { unit, backend, .. } = &plan.prepared;
+    if holds {
+        return Err(FatalError::new(command_phrases::control_character(unit)).into());
+    }
+    let environment = environment_of(plan, settings, context)?;
+    let words: Vec<String> = plan.program.iter().chain(&settings.run).cloned().collect();
+    Ok(backend.render(&UnitValues {
+        label: run.label,
+        words: &words,
+        working_directory: &plan.working_directory,
+        account: plan
+            .account
+            .as_ref()
+            .map(|account| account.facts.name.as_str()),
+        description: &description,
+        environment: &environment,
+        output: plan.output.as_deref(),
+        stop_timeout: settings.stop_timeout,
+    }))
 }
 
 /// A text with each line break, CRLF or one terminator, read as one space.
@@ -299,15 +228,14 @@ async fn write_unit<R>(
     prepared: &Prepared<'_>,
     out: &Out<R>,
     files: &[CommittedFile],
-    record: &PluginRecord,
     request: &InstallRequest,
 ) -> Result<(), Error> {
     let unit = &prepared.unit;
     for file in files.iter().filter(|file| file.path != unit.path) {
         prepared.backend.retire(unit, &file.path).await?;
     }
-    match record.install(request, unit.manager.signal)? {
-        InstallOutcome::Refused(refused) => refuse(unit.name, &refused).map_err(Error::from),
+    match prepared.record.install(request, unit.manager.signal)? {
+        InstallOutcome::Refused(refused) => refuse(unit, &refused).map_err(Error::from),
         InstallOutcome::Installed(done) => {
             out.info(&messages::wrote(&unit.path)).await?;
             report_removals(unit.name, out, &done.removed, &done.kept).await
@@ -320,10 +248,13 @@ async fn write_unit<R>(
 /// module's write sentence for the unit.
 fn give_unit_mode(unit: &Unit<'_>) -> Result<(), Error> {
     let path = &unit.path;
-    if matches!(observe(path)?, Observed::File { mode, .. } if mode != UNIT_MODE) {
-        fs::set_permissions(path, fs::Permissions::from_mode(UNIT_MODE)).map_err(|error| {
+    let wanted = unit_mode(&unit.scope);
+    if matches!(observe(path)?, Observed::File { mode, .. } if mode != wanted) {
+        fs::set_permissions(path, fs::Permissions::from_mode(wanted)).map_err(|error| {
             let another = owned_by_another(path, unit.uid);
-            unit_mode_failure(path, unit.name, another, error)
+            unit_mode_failure(path, another, error, || {
+                command_phrases::unit_owned_by_another(unit)
+            })
         })?;
     }
     Ok(())
@@ -336,21 +267,26 @@ fn owned_by_another(path: &Path, uid: u32) -> bool {
 }
 
 /// The failure for a unit mode change that failed with `error`. The system answers EPERM to a
-/// user who does not own the unit, and also for a file marked immutable, so the ownership
-/// sentence is said only when another user owns the unit. `ErrorKind::PermissionDenied` covers
+/// user who does not own the unit, and also for a file marked immutable, so the `owned` sentence is
+/// said only when another user owns the unit. `ErrorKind::PermissionDenied` covers
 /// EPERM and EACCES, so the raw OS error decides. Any other failure goes through the
 /// installed-files module's write mapping.
-fn unit_mode_failure(unit: &Path, name: &str, another: bool, error: std::io::Error) -> Error {
+fn unit_mode_failure(
+    unit: &Path,
+    another: bool,
+    error: std::io::Error,
+    owned: impl FnOnce() -> Phrase,
+) -> Error {
     if another && error.raw_os_error() == Some(nix::libc::EPERM) {
-        FatalError::new(messages::unit_owned_by_another(name, unit)).into()
+        FatalError::new(owned()).into()
     } else {
         InstallationError::from(write_failure(unit, error)).into()
     }
 }
 
-/// What `install` did: the checks' findings, whether it wrote the unit, and how it starts.
+/// What `install` did: its plan, whether it wrote the unit, and how it starts.
 pub(super) struct Installed<'a> {
-    pub(super) prepared: Prepared<'a>,
+    pub(super) plan: InstallPlan<'a>,
     pub(super) written: bool,
     /// The start window's final reading, which is running, or none for a unit left for the next
     /// login.
@@ -361,42 +297,44 @@ pub(super) struct Installed<'a> {
 /// `install`: the checks and refusals, then the unit written unless unchanged, given its mode,
 /// loaded, and started, or on launchd with no login session left for the next login.
 ///
-/// Checks writes before creating the output folder. A pending record takes the install path even
-/// when the unit matches, so the record is committed and the manager reloads. Setting the mode
-/// also tightens an unchanged unit an earlier release wrote with a wider mode. The session is the
-/// one the manager read before it started the unit, or, on systemd, the one read once the start
-/// window passed.
+/// Checks writes before creating the output folder, or a system service's output file. A pending
+/// record takes the install path even when the unit matches, so the record is committed and the
+/// manager reloads. Setting the mode also tightens an unchanged unit an earlier release wrote with a
+/// wider mode. The session is the one the manager read before it started the unit, or, on systemd,
+/// the one read once the start window passed.
 pub(super) async fn install_child<'a, R>(
     run: &'a ChildRun<'a>,
     out: &Out<R>,
     settings: &Service,
+    context: &InstallContext,
 ) -> Result<Installed<'a>, Error> {
-    let prepared = prepare(run)?;
-    require_distributed(run)?;
-    let output = prepared.output_path(settings);
-    let text = render_unit(&prepared, run, settings, output.as_deref())?;
-    let unit = &prepared.unit;
-    let files = recorded_files(&prepared, Child::Install)?;
-    refuse(run.name, &target_refusals(&[unit.path.as_path()], &files)?)?;
-    let record = PluginRecord::new(&prepared.record, RECORD_NAME).with_log(run.log);
+    let prepared = run.prepare()?;
+    require_distributed(run.host, &prepared.unit)?;
+    let plan = plan_install(prepared, settings, context).await?;
+    let text = render_unit(&plan, run, settings, context)?;
+    let prepared = &plan.prepared;
+    let (unit, record) = (&prepared.unit, &prepared.record);
+    let files = recorded_files(prepared, Child::Install)?;
+    refuse(unit, &target_refusals(&[unit.path.as_path()], &files)?)?;
     let unchanged = !record.has_pending()? && is_unchanged(&unit.path, &text, &files)?;
-    let request =
-        InstallRequest::new().files([InstalledFile::new(&unit.path, text).mode(UNIT_MODE)]);
+    let file = InstalledFile::new(&unit.path, text).mode(unit_mode(&unit.scope));
+    let mut request = InstallRequest::new().files([file]);
+    if !unit.scope.is_user() {
+        request = request.directory_mode(FOLDER_MODE);
+    }
     if !unchanged {
         record.check_install(&request)?;
     }
-    if let Some(output) = output {
-        create_output_folder(run.name, &output)?;
-    }
+    plan.make_output(run.log)?;
     if unchanged {
         out.info(&messages::unchanged(&unit.path)).await?;
     } else {
-        write_unit(&prepared, out, &files, &record, &request).await?;
+        write_unit(prepared, out, &files, &request).await?;
     }
     give_unit_mode(unit)?;
-    let (reading, session) = start_unit(&prepared, !unchanged).await?;
+    let (reading, session) = start_unit(prepared, !unchanged).await?;
     Ok(Installed {
-        prepared,
+        plan,
         written: !unchanged,
         reading,
         session,
@@ -432,8 +370,7 @@ async fn remove_units(
     out: &Out,
     files: &[CommittedFile],
 ) -> Result<(), Error> {
-    let unit = &prepared.unit;
-    let record = PluginRecord::new(&prepared.record, RECORD_NAME).with_log(run.log);
+    let (unit, record) = (&prepared.unit, &prepared.record);
     record.check_uninstall(&UninstallRequest::new())?;
     for file in files {
         prepared.backend.retire(unit, &file.path).await?;
@@ -442,13 +379,9 @@ async fn remove_units(
         UninstallOutcome::Refused(refused) => {
             let path = refused
                 .first()
-                .map_or_else(|| prepared.record.clone(), |refusal| refusal.path.clone());
-            return Err(FatalError::new(messages::record(
-                run.name,
-                &path,
-                Child::Uninstall.word(),
-            ))
-            .into());
+                .map_or_else(|| record.path(), |refusal| refusal.path.clone());
+            let sentence = command_phrases::record(unit, &path, Child::Uninstall);
+            return Err(FatalError::new(sentence).into());
         }
         UninstallOutcome::Uninstalled(done) => done,
     };
@@ -468,50 +401,39 @@ async fn remove_units(
 
 /// `uninstall`: the checks and refusals, then every recorded unit stopped and its file removed.
 pub(super) async fn uninstall_child(run: &ChildRun<'_>, out: &Out) -> Result<(), Error> {
-    let prepared = prepare(run)?;
+    let prepared = run.prepare()?;
     let files = recorded_files(&prepared, Child::Uninstall)?;
     let path = &prepared.unit.path;
-    if exists(path)? && !files.iter().any(|file| &file.path == path) {
+    if prepared.is_installed()? && !files.iter().any(|file| &file.path == path) {
         return Err(FatalError::new(messages::unrecorded_uninstall(run.name, path)).into());
     }
     if files.is_empty() {
+        prepared.refuse_system_instead(Child::Uninstall)?;
         return out.success(&messages::nothing_to_remove(run.label)).await;
     }
     remove_units(&prepared, run, out, &files).await
 }
 
-/// The children that call the manager for an installed unit.
-#[derive(Clone, Copy)]
-pub(super) enum Control {
-    Start,
-    Stop,
-    Restart,
-}
-
 /// `start`, `stop`, and `restart`: the manager's call for an installed unit, then its line.
-pub(super) async fn control(run: &ChildRun<'_>, out: &Out, verb: Control) -> Result<(), Error> {
-    let prepared = prepare(run)?;
-    if !exists(&prepared.unit.path)? {
-        return Err(FatalError::new(messages::not_installed(run.name, run.label)).into());
-    }
+pub(super) async fn control(run: &ChildRun<'_>, out: &Out) -> Result<(), Error> {
+    let prepared = run.prepare()?;
     let (unit, backend) = (&prepared.unit, prepared.backend);
-    let line = match verb {
-        Control::Start => {
-            let method = backend.start(unit).await?;
-            let last = confirm_start(backend, unit, StartVerb::Start, method).await?;
-            start_line(run.label, StartVerb::Start, last.pid)
-        }
-        Control::Stop => {
-            backend.stop(unit).await?;
-            messages::stopped(run.label)
-        }
-        Control::Restart => {
-            let method = backend.restart(unit).await?;
-            let last = confirm_start(backend, unit, StartVerb::Restart, method).await?;
-            start_line(run.label, StartVerb::Restart, last.pid)
-        }
+    if !prepared.is_installed()? {
+        prepared.refuse_system_instead(run.child)?;
+        return Err(FatalError::new(command_phrases::not_installed(unit)).into());
+    }
+    if run.child == Child::Stop {
+        backend.stop(unit).await?;
+        return out.success(&messages::stopped(run.label)).await;
+    }
+    require_output(&prepared)?;
+    let (verb, method) = if run.child == Child::Restart {
+        (StartVerb::Restart, backend.restart(unit).await?)
+    } else {
+        (StartVerb::Start, backend.start(unit).await?)
     };
-    out.success(&line).await
+    let last = confirm_start(backend, unit, verb, method).await?;
+    out.success(&start_line(run.label, verb, last.pid)).await
 }
 
 #[cfg(test)]
@@ -530,9 +452,9 @@ mod tests {
     fn mode_failure(raw: i32, another: bool) -> String {
         let error = unit_mode_failure(
             Path::new("/sandbox/units/notes.service"),
-            "notes",
             another,
             io::Error::from_raw_os_error(raw),
+            || messages::unit_owned_by_another("notes", Path::new("/sandbox/units/notes.service")),
         );
         failure_text(error)
     }

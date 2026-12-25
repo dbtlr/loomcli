@@ -1,4 +1,4 @@
-//! The launchd backend: `launchctl` in the user's `gui/<uid>` domain.
+//! The launchd backend: `launchctl` in the user's `gui/<uid>` domain, or in `system`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -9,8 +9,7 @@ use loomcli_core::Error;
 use loomcli_core::FatalError;
 
 use super::backend::{
-    InstallStart, Reading, SessionReading, StartMethod, StateCall, Unit, Unreadable, decimal,
-    normalized,
+    InstallStart, Reading, Scope, SessionReading, StartMethod, StateCall, Unit, Unreadable, decimal,
 };
 use super::manager::{Answer, Call, READ_LIMIT, Read, SUCCEEDED};
 use super::messages;
@@ -56,12 +55,15 @@ const POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// The plist's file extension.
 const EXTENSION: &str = ".plist";
 
-/// The user's launchd domain.
+/// The service's launchd domain: the user's login session, or the system.
 fn domain(unit: &Unit<'_>) -> String {
-    format!("gui/{}", unit.uid)
+    match unit.scope {
+        Scope::User => format!("gui/{}", unit.uid),
+        Scope::System { .. } => "system".to_owned(),
+    }
 }
 
-/// The launchd service target of one label in the user's domain.
+/// The launchd service target of one label in the service's domain.
 fn target(unit: &Unit<'_>, label: &str) -> String {
     format!("{}/{label}", domain(unit))
 }
@@ -71,7 +73,7 @@ fn launchctl(unit: &Unit<'_>, label: &str, args: &[&str]) -> Call {
     Call {
         program: "launchctl",
         args: args.iter().map(|word| (*word).to_owned()).collect(),
-        report: format!("launchctl print {}", target(unit, label)),
+        report: Some(format!("launchctl print {}", target(unit, label))),
     }
 }
 
@@ -93,7 +95,13 @@ async fn unload(unit: &Unit<'_>, label: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Loads the plist at the unit's path into the user's domain.
+/// Enables the label's agent, because launchd refuses to load one that is disabled.
+async fn enable(unit: &Unit<'_>) -> Result<(), Error> {
+    let call = launchctl(unit, unit.label, &["enable", &target(unit, unit.label)]);
+    unit.manager.expect_change(&call, &[SUCCEEDED]).await
+}
+
+/// Loads the plist at the unit's path into the service's domain.
 async fn bootstrap(unit: &Unit<'_>) -> Result<StartMethod, Error> {
     let path = unit.path.to_string_lossy();
     let call = launchctl(unit, unit.label, &["bootstrap", &domain(unit), &path]);
@@ -122,7 +130,7 @@ fn domain_call(unit: &Unit<'_>) -> StateCall {
         command: Call {
             program: "launchctl",
             args: vec!["print".to_owned(), name.clone()],
-            report: format!("launchctl print {name}"),
+            report: Some(format!("launchctl print {name}")),
         },
         manager: "launchctl",
         target: name,
@@ -166,8 +174,12 @@ async fn require_session_read(unit: &Unit<'_>, verb: StartVerb) -> Result<Sessio
     Err(Unreadable { call, answer }.start_failure(unit, verb).into())
 }
 
-/// Fails `start` or `restart` with the plain sentence when there is no login session.
+/// Fails `start` or `restart` with the plain sentence when there is no login session. A system
+/// service needs none, so launchd is not asked.
 async fn require_session(unit: &Unit<'_>, verb: StartVerb) -> Result<(), Error> {
+    if !unit.scope.is_user() {
+        return Ok(());
+    }
     let reading = require_session_read(unit, verb).await?;
     if reading.session.is_some_and(|session| session.logged_in) {
         Ok(())
@@ -176,39 +188,52 @@ async fn require_session(unit: &Unit<'_>, verb: StartVerb) -> Result<(), Error> 
     }
 }
 
-/// Kickstarts a loaded agent, or bootstraps one that is not loaded.
+/// Kickstarts a loaded agent, or bootstraps one that is not loaded. A system service is enabled
+/// first, so one an earlier `launchctl disable` disabled starts.
 async fn kickstart_or_bootstrap(unit: &Unit<'_>, kill: bool) -> Result<StartMethod, Error> {
     if is_loaded(unit, unit.label).await? {
-        kickstart(unit, kill).await
-    } else {
-        bootstrap(unit).await
+        return kickstart(unit, kill).await;
     }
+    if !unit.scope.is_user() {
+        enable(unit).await?;
+    }
+    bootstrap(unit).await
 }
 
-/// The unit's path: `<home>/Library/LaunchAgents/<label>.plist`.
-pub(super) fn unit_path(label: &str, home: &Path) -> PathBuf {
-    normalized(
-        &home
-            .join("Library")
-            .join("LaunchAgents")
-            .join(format!("{label}{EXTENSION}")),
-    )
+/// Enables, unloads, and loads the agent, so launchd runs the plist on disk.
+async fn reload(unit: &Unit<'_>) -> Result<StartMethod, Error> {
+    enable(unit).await?;
+    unload(unit, unit.label).await?;
+    bootstrap(unit).await
+}
+
+/// The name of the label's plist.
+pub(super) fn unit_file(label: &str) -> String {
+    format!("{label}{EXTENSION}")
+}
+
+/// The folder of the user's agents: `<home>/Library/LaunchAgents`.
+pub(super) fn user_units(home: &Path) -> PathBuf {
+    home.join("Library").join("LaunchAgents")
 }
 
 /// Checks for a login session, then enables the agent, unloads it, and loads it again, changed or
 /// not, so launchd always runs the plist on disk. An earlier install that stopped between its write
 /// and its bootstrap is finished this way. With no login session it starts nothing: launchd
-/// loads the plist at the next login, and `RunAtLoad` starts it.
+/// loads the plist at the next login, and `RunAtLoad` starts it. A system service needs no session.
 pub(super) async fn install(unit: &Unit<'_>) -> Result<InstallStart, Error> {
+    if !unit.scope.is_user() {
+        return Ok(InstallStart::Now {
+            method: reload(unit).await?,
+            session: None,
+        });
+    }
     let session = require_session_read(unit, StartVerb::Install).await?;
     if !session.session.is_some_and(|session| session.logged_in) {
         return Ok(InstallStart::AtLogin { session });
     }
-    let call = launchctl(unit, unit.label, &["enable", &target(unit, unit.label)]);
-    unit.manager.expect_change(&call, &[SUCCEEDED]).await?;
-    unload(unit, unit.label).await?;
     Ok(InstallStart::Now {
-        method: bootstrap(unit).await?,
+        method: reload(unit).await?,
         session: Some(session),
     })
 }

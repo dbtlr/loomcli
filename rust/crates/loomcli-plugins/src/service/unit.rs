@@ -1,5 +1,6 @@
-//! The unit files the plugin writes: a systemd user unit on Linux and a launchd property list on
-//! macOS. Each is the contract's text with its values substituted, ending in one newline.
+//! The unit files the plugin writes: a systemd unit on Linux and a launchd property list on macOS,
+//! for a user or for an account of the system. Each is the contract's text with its values
+//! substituted, ending in one newline. What a system unit names is read back from that text.
 
 use std::num::NonZeroU64;
 
@@ -9,11 +10,20 @@ const MILLISECONDS_PER_SECOND: u64 = 1_000;
 pub(super) struct UnitValues<'a> {
     pub(super) label: &'a str,
     pub(super) words: &'a [String],
-    pub(super) home: &'a str,
+    pub(super) working_directory: &'a str,
+    /// The account a system service runs as, `None` for a user service.
+    pub(super) account: Option<&'a str>,
     pub(super) description: &'a str,
     pub(super) environment: &'a [(String, String)],
     pub(super) output: Option<&'a str>,
     pub(super) stop_timeout: Option<NonZeroU64>,
+}
+
+/// What a unit says of the account it runs as and the file its output goes to.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct UnitNames {
+    pub(super) account: Option<String>,
+    pub(super) output: Option<String>,
 }
 
 /// A value systemd expands no specifier in: every `%` doubled.
@@ -41,7 +51,7 @@ fn environment_line(name: &str, value: &str) -> String {
     format!("Environment={assignment}")
 }
 
-/// The systemd user unit that runs the words from the home folder and always restarts them.
+/// The systemd unit that runs the words from the working directory and always restarts them.
 pub(super) fn systemd_unit(values: &UnitValues<'_>) -> String {
     let words: Vec<String> = values.words.iter().map(|word| exec_word(word)).collect();
     let mut lines = vec![
@@ -51,11 +61,19 @@ pub(super) fn systemd_unit(values: &UnitValues<'_>) -> String {
         String::new(),
         "[Service]".to_owned(),
         format!("ExecStart={}", words.join(" ")),
-        format!("WorkingDirectory={}", without_specifiers(values.home)),
+    ];
+    if let Some(account) = values.account {
+        lines.push(format!("User={}", without_specifiers(account)));
+    }
+    lines.extend([
+        format!(
+            "WorkingDirectory={}",
+            without_specifiers(values.working_directory)
+        ),
         "Restart=always".to_owned(),
         "RestartSec=10".to_owned(),
         "SuccessExitStatus=130 143".to_owned(),
-    ];
+    ]);
     lines.extend(
         values
             .environment
@@ -71,10 +89,14 @@ pub(super) fn systemd_unit(values: &UnitValues<'_>) -> String {
     if let Some(timeout) = values.stop_timeout {
         lines.push(format!("TimeoutStopSec={timeout}ms"));
     }
+    let target = match values.account {
+        Some(_) => "multi-user.target",
+        None => "default.target",
+    };
     lines.extend([
         String::new(),
         "[Install]".to_owned(),
-        "WantedBy=default.target".to_owned(),
+        format!("WantedBy={target}"),
         String::new(),
     ]);
     lines.join("\n")
@@ -96,7 +118,7 @@ fn xml_text(value: &str) -> String {
     text
 }
 
-/// The launchd user agent that runs the words from the home folder and keeps them alive.
+/// The launchd job that runs the words from the working directory and keeps them alive.
 pub(super) fn launchd_plist(values: &UnitValues<'_>) -> String {
     let mut lines = vec![
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>".to_owned(),
@@ -117,7 +139,17 @@ pub(super) fn launchd_plist(values: &UnitValues<'_>) -> String {
     lines.extend([
         "  </array>".to_owned(),
         "  <key>WorkingDirectory</key>".to_owned(),
-        format!("  <string>{}</string>", xml_text(values.home)),
+        format!("  <string>{}</string>", xml_text(values.working_directory)),
+    ]);
+    if let Some(account) = values.account {
+        lines.extend([
+            "  <key>UserName</key>".to_owned(),
+            format!("  <string>{}</string>", xml_text(account)),
+            "  <key>InitGroups</key>".to_owned(),
+            "  <true/>".to_owned(),
+        ]);
+    }
+    lines.extend([
         "  <key>RunAtLoad</key>".to_owned(),
         "  <true/>".to_owned(),
         "  <key>KeepAlive</key>".to_owned(),
@@ -152,4 +184,47 @@ pub(super) fn launchd_plist(values: &UnitValues<'_>) -> String {
     }
     lines.extend(["</dict>".to_owned(), "</plist>".to_owned(), String::new()]);
     lines.join("\n")
+}
+
+/// The account and the output a rendered systemd unit names.
+pub(super) fn named_in_unit(unit: &str) -> UnitNames {
+    let value_of = |directive: &str| {
+        unit.lines()
+            .find_map(|line| line.strip_prefix(directive))
+            .filter(|value| !value.is_empty())
+            .map(|value| value.replace("%%", "%"))
+    };
+    UnitNames {
+        account: value_of("User="),
+        output: value_of("StandardOutput=append:"),
+    }
+}
+
+/// The text an XML value holds, each entity [`xml_text`] writes read back, `&` last so no entity
+/// is read out of another's text.
+fn text_of_xml(value: &str) -> String {
+    value
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+/// The account and the output a rendered plist names, read from the keys of its outer dictionary.
+pub(super) fn named_in_plist(plist: &str) -> UnitNames {
+    let value_of = |key: &str| {
+        let key = format!("  <key>{key}</key>");
+        plist
+            .lines()
+            .skip_while(|line| *line != key)
+            .nth(1)?
+            .strip_prefix("  <string>")?
+            .strip_suffix("</string>")
+            .map(text_of_xml)
+    };
+    UnitNames {
+        account: value_of("UserName"),
+        output: value_of("StandardOutPath"),
+    }
 }

@@ -157,7 +157,7 @@ fn create_subfolders(staging: &Path, path: &str, made: &mut BTreeSet<PathBuf>) -
     for segment in segments {
         directory = directory.join(segment);
         if !made.contains(&directory) {
-            disk::make_directory(&directory)?;
+            disk::make_directory(&directory, None)?;
             made.insert(directory.clone());
         }
     }
@@ -246,7 +246,7 @@ pub fn write_folder(
 ) -> Result<(), InstallationError> {
     let leftovers = remove_folder_leftovers(path)?;
     let staging = staging_path(path);
-    disk::make_directory(&staging).map_err(|error| write_failure(path, error))?;
+    disk::make_directory(&staging, None).map_err(|error| write_failure(path, error))?;
     let attempt = fill_folder(&staging, files)
         .and_then(|()| Ok(swap_in(&staging, path)?))
         .map_err(|error| match error {

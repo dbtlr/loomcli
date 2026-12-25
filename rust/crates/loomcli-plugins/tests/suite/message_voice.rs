@@ -13,8 +13,8 @@ const VIEW_ROW: &str = "The text view escapes the row whole.";
 const NOTE: &str = "The JSON view prints the note as it is, and the text view escapes it whole.";
 
 /// The pack's plain text. Every other sentence is a `FatalError`'s, a lane message, or a hint.
-/// The service plugin's `missing_sentence` is a status note too, and repeats only names the author
-/// or Loom chose.
+/// The service plugin's `missing_sentence` and `installed_as_system_note` are status notes too, and
+/// repeat only names the author or Loom chose.
 const PLAIN: &[Plain<'_>] = &[
     Plain::new(
         "agent_hooks/messages.rs",
@@ -103,7 +103,13 @@ const PLAIN: &[Plain<'_>] = &[
     ),
     Plain::new(
         "service/messages.rs",
-        &["linger", "no_session", "timed_out", "unreadable"],
+        &[
+            "linger",
+            "no_session",
+            "root_program",
+            "timed_out",
+            "unreadable",
+        ],
         NOTE,
     ),
     Plain::new(

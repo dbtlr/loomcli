@@ -12,7 +12,7 @@ use std::fs::{self, File, Metadata, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -123,7 +123,7 @@ pub(super) fn is_missing(error: &io::Error) -> bool {
 }
 
 /// The path's own metadata, without following a symbolic link, or `None` when nothing is there.
-pub(super) fn lstat(path: &Path) -> io::Result<Option<Metadata>> {
+pub(crate) fn lstat(path: &Path) -> io::Result<Option<Metadata>> {
     match fs::symlink_metadata(path) {
         Ok(metadata) => Ok(Some(metadata)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -286,7 +286,7 @@ pub(super) fn rename(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// Creates `path` exclusively with `mode` before the umask, for appending or for writing.
-fn create_exclusively(path: &Path, mode: u32, append: bool) -> io::Result<File> {
+pub(crate) fn create_exclusively(path: &Path, mode: u32, append: bool) -> io::Result<File> {
     probe(Step::BeforeExclusiveCreate(path));
     let mut options = OpenOptions::new();
     if append {
@@ -442,17 +442,23 @@ pub fn remove_staging_files(path: &Path, log: Option<&Log>) -> io::Result<()> {
     Ok(())
 }
 
-/// Creates one directory, with no parent created, passing the step to the probe first.
-pub(super) fn make_directory(path: &Path) -> io::Result<()> {
+/// Creates one directory, with no parent created, passing the step to the probe first. A `mode`
+/// bounds the permission bits the umask allows.
+pub(super) fn make_directory(path: &Path, mode: Option<u32>) -> io::Result<()> {
     probe(Step::BeforeCreateDirectory(path));
-    fs::create_dir(path)
+    let mut builder = fs::DirBuilder::new();
+    if let Some(mode) = mode {
+        builder.mode(mode);
+    }
+    builder.create(path)
 }
 
 /// Creates one directory whose parent exists, with the permission bits `mode` names whatever the
 /// umask, when it names any; one another process created first is no error and keeps its own
 /// mode.
 pub fn create_directory(path: &Path, mode: Option<u32>) -> io::Result<()> {
-    match make_directory(path) {
+    // The mode bounds the directory until the change below, so no one else writes there first.
+    match make_directory(path, mode) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(()),
         Err(error) => return Err(error),

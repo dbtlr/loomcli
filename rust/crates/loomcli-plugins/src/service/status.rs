@@ -88,6 +88,9 @@ pub struct ServiceStatus {
     pub label: String,
     /// The unit file's path.
     pub unit: String,
+    /// The account a system service runs as, `None` for a user service.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     /// Whether a file is at the unit's path.
     pub installed: bool,
     /// Whether the manager reports a running process.
@@ -106,8 +109,8 @@ pub struct ServiceStatus {
     /// The user's login session, when the session read answered for an installed unit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<ServiceSession>,
-    /// Sentences about the user's session and an unreadable state, in English. A view prints each
-    /// through [`localized_text`].
+    /// Sentences about the user's session, an unreadable state, and an installed system service, in
+    /// English. A view prints each through [`localized_text`].
     pub notes: Vec<String>,
     #[serde(skip)]
     pub(super) phrases: TextPhrases,
@@ -140,9 +143,10 @@ pub struct ServiceStatusResult {
 
 /// Every member name [`ServiceStatus`] declares, present or omitted. A unit test serializes a
 /// result with every member present and compares its keys with this list.
-pub(super) const RESERVED_MEMBERS: [&str; 12] = [
+pub(super) const RESERVED_MEMBERS: [&str; 13] = [
     "label",
     "unit",
+    "account",
     "installed",
     "running",
     "state",
@@ -155,10 +159,12 @@ pub(super) const RESERVED_MEMBERS: [&str; 12] = [
     "logs",
 ];
 
-/// Where `status` read the state: the label, the unit's path, and whether a file is there.
+/// Where `status` read the state: the label, the unit's path, its account, and whether a file is
+/// there.
 pub(super) struct Subject<'a> {
     pub(super) label: &'a str,
     pub(super) unit: &'a std::path::Path,
+    pub(super) account: Option<String>,
     pub(super) installed: bool,
 }
 
@@ -166,7 +172,7 @@ impl ServiceStatus {
     /// Loom's status result, from what the manager answered, what the session read found, and the
     /// destinations read before either.
     pub(super) fn of(
-        subject: &Subject<'_>,
+        subject: Subject<'_>,
         reading: &Reading,
         session: &SessionReading,
         output: Option<ServiceFile>,
@@ -176,6 +182,7 @@ impl ServiceStatus {
         Self {
             label: subject.label.to_owned(),
             unit: subject.unit.to_string_lossy().into_owned(),
+            account: subject.account,
             installed: subject.installed,
             running: reading.running,
             state: reading.state.clone(),
@@ -207,6 +214,30 @@ pub(super) fn output_of(path: PathBuf) -> ServiceFile {
     }
 }
 
+/// Where a unit that names no output sends its console output: the manager's capture.
+fn manager_capture(host: &Host) -> ServiceLogs {
+    ServiceLogs::Manager {
+        capture: if host.platform == "linux" {
+            ServiceConsoleCapture::Journald
+        } else {
+            ServiceConsoleCapture::None
+        },
+    }
+}
+
+/// Where a system service's logs go, which its installed unit names. The run that reads them is not
+/// the service's account, so the logging plugin's own files are left out.
+pub(super) fn system_logs_of(
+    graph: &CommandGraph,
+    host: &Host,
+    installed: bool,
+    has_output: bool,
+) -> Result<Option<ServiceLogs>, Error> {
+    let facts = read_extension(&graph.root, &LOGGING_FILES)?;
+    let is_captured = installed && !has_output && facts.is_some_and(|facts| facts.files.is_empty());
+    Ok(is_captured.then(|| manager_capture(host)))
+}
+
 /// Resolves the logging plugin's file fact against the status host without creating files.
 pub(super) fn logs_of(
     graph: &CommandGraph,
@@ -217,13 +248,7 @@ pub(super) fn logs_of(
         return Ok(None);
     };
     if facts.files.is_empty() {
-        return Ok((!has_output).then_some(ServiceLogs::Manager {
-            capture: if host.platform == "linux" {
-                ServiceConsoleCapture::Journald
-            } else {
-                ServiceConsoleCapture::None
-            },
-        }));
+        return Ok((!has_output).then(|| manager_capture(host)));
     }
     let directories = DirectoryFacts::from(host);
     let resolved = resolve_logging_files(&facts, &graph.name, &directories);
@@ -262,6 +287,14 @@ fn summary_of(status: &ServiceStatus, context: &ViewContext) -> String {
         Some(pid) => format!("running (pid {pid})"),
         None => "running".to_owned(),
     }
+}
+
+/// The `account` row of a system service.
+pub(super) fn account_rows(
+    account: Option<&str>,
+    context: &ViewContext,
+) -> Option<(String, String)> {
+    account.map(|account| (context.localize(&messages::ACCOUNT_LABEL), shown(account)))
 }
 
 /// The `output` row of a configured stdout and stderr file, kept whole.
@@ -322,14 +355,15 @@ pub(super) fn note_rows(
         .collect()
 }
 
-/// The status text view: `<label>: <summary>`, then `unit`, `output`, each `log`, each `note`, and
-/// each scalar member the author added. Manager words and paths are escaped and paths kept whole.
+/// The status text view: `<label>: <summary>`, then `unit`, `account`, `output`, each `log`, each
+/// `note`, and each scalar member the author added. Manager words and paths are escaped and paths kept whole.
 pub(super) fn status_text(result: &ServiceStatusResult, context: &ViewContext) -> String {
     let status = &result.status;
     let mut rows: Vec<(String, String)> = vec![(
         context.localize(&messages::UNIT_LABEL),
         nowrap(&shown(&status.unit)),
     )];
+    rows.extend(account_rows(status.account.as_deref(), context));
     rows.extend(output_rows(status.output.as_ref(), context));
     rows.extend(log_rows(status.logs.as_ref(), context));
     rows.extend(note_rows(status, &status.notes, context));

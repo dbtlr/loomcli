@@ -175,6 +175,8 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
+#[cfg(feature = "service")]
+pub(crate) use application_folders::required_program_path;
 pub use application_folders::{
     absolute_variable, home_of, home_refusal, record_directory, required_home, required_program,
     required_text,
@@ -184,6 +186,8 @@ pub use disk::{
     exists, missing_parents, observe, real_path, remove_empty_directory, remove_staging_files,
     replace_file, retired_path, set_probe, staging_path,
 };
+#[cfg(feature = "service")]
+pub(crate) use disk::{create_exclusively, lstat};
 pub use entries::{EntryChange, EntryOutcome, InstalledEntry};
 #[cfg(feature = "agent-hooks")]
 pub(crate) use entries::{JsonFileRead, read_json_file, same_entry};
@@ -200,14 +204,14 @@ pub(crate) use folders::{changed_references, stale_files};
 #[cfg(feature = "agent-hooks")]
 pub(crate) use json_text::{equal_json, read_strict};
 pub use lines::{InstalledLine, StartupLinesOutcome};
-#[cfg(feature = "agent-hooks")]
+#[cfg(any(feature = "agent-hooks", feature = "service"))]
 pub(crate) use reach::read_failure;
 #[cfg(feature = "service")]
 pub(crate) use reach::write_failure;
 pub use record::{
     Committed, CommittedFile, FolderDigest, FolderPrior, JsonEntry, Pending, PendingEntry,
-    PendingFile, PendingFolder, PendingLine, PendingRegistration, PluginFile, RecordedFolder,
-    RecordedRegistration, StartupLine, is_line_text, plugin_file_path,
+    PendingFile, PendingFolder, PendingLine, PendingRegistration, PluginFile, RecordModes,
+    RecordedFolder, RecordedRegistration, StartupLine, is_line_text, plugin_file_path,
 };
 pub use refresh::{Refresh, RefreshContext, refresh_by_running};
 #[cfg(feature = "agent-hooks")]

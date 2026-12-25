@@ -64,6 +64,17 @@ pub fn required_program<'a>(name: &str, host: &'a Host) -> Result<&'a [String], 
     }
 }
 
+/// The path of a program as text, for a plugin that writes a command into a file.
+///
+/// # Errors
+///
+/// The refusal [`required_program`] makes, when the path is outside UTF-8.
+#[cfg(feature = "service")]
+pub(crate) fn required_program_path<'a>(name: &str, path: &'a Path) -> Result<&'a str, FatalError> {
+    path.to_str()
+        .ok_or_else(|| FatalError::new(messages::program_not_utf8(name, path)))
+}
+
 /// A path as text, for a plugin that writes it into a file or passes it to a child program.
 ///
 /// # Errors

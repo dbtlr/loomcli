@@ -10,8 +10,8 @@ use std::task::Poll;
 use std::time::Duration;
 
 use loomcli_core::{
-    Child, ChildExit, ChildStream, Env, Error, FatalError, Host, KillSignal, Log, Registration,
-    RunSignal, ShutdownEvent, SpawnOptions,
+    Child, ChildExit, ChildOutput, ChildStream, Env, Error, FatalError, Host, KillSignal, Log,
+    Registration, RunSignal, ShutdownEvent, SpawnOptions,
 };
 
 use super::messages;
@@ -24,7 +24,7 @@ pub(super) type OnShutdown<'a> =
 /// What one call answered: the code it exited with and its standard output, or that it never
 /// started.
 pub(super) enum Answer {
-    Exited { code: i32, stdout: String },
+    Exited { code: i32, stdout: ChildOutput },
     Missing(Arc<io::Error>),
 }
 
@@ -34,11 +34,12 @@ pub(super) enum Read {
     TimedOut,
 }
 
-/// One call: the program and its words, and the command whose report a failure points at.
+/// One call: the program and its words, and the command whose report a failure points at. A program
+/// that is no service manager has none.
 pub(super) struct Call {
     pub(super) program: &'static str,
     pub(super) args: Vec<String>,
-    pub(super) report: String,
+    pub(super) report: Option<String>,
 }
 
 impl Call {
@@ -77,14 +78,11 @@ pub(super) const READ_LIMIT: Duration = Duration::from_secs(READ_LIMIT_SECONDS);
 /// What a call that ended answered.
 fn answer_of(exit: ChildExit) -> Answer {
     match exit {
-        ChildExit::Exited { code, stdout, .. } => Answer::Exited {
-            code,
-            stdout: stdout.text,
-        },
+        ChildExit::Exited { code, stdout, .. } => Answer::Exited { code, stdout },
         ChildExit::Unstarted { error } => Answer::Missing(error),
         ChildExit::Abandoned { stdout, .. } => Answer::Exited {
             code: FAILED,
-            stdout: stdout.text,
+            stdout,
         },
         // A way of ending that core adds later started nothing the plugin can read.
         _ => Answer::Missing(Arc::new(io::Error::other(
@@ -141,7 +139,7 @@ impl Manager<'_> {
         &self,
         call: &Call,
         accepted: &[i32],
-    ) -> Result<(i32, String), Error> {
+    ) -> Result<(i32, ChildOutput), Error> {
         self.expect(call, accepted, false).await
     }
 
@@ -157,7 +155,7 @@ impl Manager<'_> {
         call: &Call,
         accepted: &[i32],
         changes_unit: bool,
-    ) -> Result<(i32, String), Error> {
+    ) -> Result<(i32, ChildOutput), Error> {
         self.signal.throw_if_cancelled()?;
         let exit = self.start(call).exited().await;
         self.signal.throw_if_cancelled()?;
@@ -169,16 +167,22 @@ impl Manager<'_> {
             }
         }
         match answer_of(exit) {
-            Answer::Missing(error) => Err(FatalError::with_cause(
-                messages::missing_sentence(self.name, call.program),
-                Error::from(error),
-            )
-            .into()),
+            Answer::Missing(error) => {
+                let sentence = match &call.report {
+                    Some(_) => messages::missing_sentence(self.name, call.program),
+                    None => messages::program_missing(self.name, call.program),
+                };
+                Err(FatalError::with_cause(sentence, Error::from(error)).into())
+            }
             Answer::Exited { code, stdout } => {
                 if accepted.contains(&code) {
                     Ok((code, stdout))
                 } else {
-                    Err(FatalError::new(messages::exited(call.text(), code, &call.report)).into())
+                    let sentence = match &call.report {
+                        Some(report) => messages::exited(call.text(), code, report),
+                        None => messages::program_exited(call.text(), code),
+                    };
+                    Err(FatalError::new(sentence).into())
                 }
             }
         }
