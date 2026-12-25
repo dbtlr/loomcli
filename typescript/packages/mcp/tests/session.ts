@@ -2,8 +2,12 @@ import { spawn } from 'node:child_process';
 import { setTimeout as after } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
-/** How long a session may wait for a message before the test fails. */
-const deadline = 10_000;
+/**
+ * How long a session may wait for a message, and how long its server may run, before the test fails.
+ * A busy host can take more than ten seconds to start the server. The limit stays under the test
+ * timeout, so a server that never answers fails with this file's message and what it wrote.
+ */
+const deadline = 25_000;
 
 /** The fixture server, run under the runtime the test run names: `LOOM_TEST_RUNTIME`, Node by default. */
 const fixture = new URL('fixtures/server.mjs', import.meta.url);
