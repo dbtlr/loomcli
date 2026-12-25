@@ -2223,8 +2223,9 @@ the unit left installed and no result sent.
 
 `status` sends a `ServiceStatusResult` built the same way: a flattened `status: ServiceStatus`, with
 `output` then `logs` after `notes` when present, then `extras`. Its `text` view is the declared view
-`views::service_status()`, identity `@loomcli/plugins/service/status`, and shows the `output`,
-`log`, and `note` rows below the unit path and the author's rows after them. `.status(callback)` is
+`views::service_status()`, identity `@loomcli/plugins/service/status`, and shows the `account` row of
+a system service, then the `output`, `log`, and `note` rows, below the unit path and the author's
+rows after them. `.status(callback)` is
 called once for an installed unit with a `StatusContext`, which holds the result and the status
 run's host, signal, log, and `invoke` method, and returns `StatusMembers`. A name a `ServiceStatus`
 member takes is dropped at run time, and an `Err` takes the ordinary failure path with no report.

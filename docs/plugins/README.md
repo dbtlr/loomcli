@@ -75,5 +75,5 @@ export const hello = new Application('hello', {
 
 - [Logging](logging.md): open it when an application writes log events to JSONL files, the console, or an OpenTelemetry logger, each with its own level.
 - [Self-update](self-update.md): open it when an installed application updates itself or notices a new release.
-- [Service](service.md): open it when an application runs as a user service.
+- [Service](service.md): open it when an application runs as a service, for the user or for a named account.
 - [Agent hooks](agent-hooks.md): open it when an application has a coding agent run one of its Commands at the agent's own events, such as the start of a session.

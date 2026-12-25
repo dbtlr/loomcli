@@ -418,7 +418,7 @@ The release fact that says how the running application was installed and who own
 _Avoid_: Installer, install source, distribution channel
 
 **Installation record**:
-The directory, one per application and per user in the platform's state directory, that says how the application was installed and which files its installers wrote. Its `install.json` holds the installation, which an installer script and self-update write and core reads into the release facts when its path is the running executable; each first-party plugin that installs files keeps what it installed, files with their digests, whole folders with the digest of each file inside, startup lines, or JSON entries, in files of its own there. A file the application writes there under a name no first-party writer uses is the application's own.
+The directory, one per application and per user in the platform's state directory, that says how the application was installed and which files its installers wrote. Its `install.json` holds the installation, which an installer script and self-update write and core reads into the release facts when its path is the running executable; each first-party plugin that installs files keeps what it installed, files with their digests, whole folders with the digest of each file inside, startup lines, or JSON entries, in files of its own there. A file the application writes there under a name no first-party writer uses is the application's own. A system service has a separate record, one per application and computer, as [The record](plugins/service.md#installing-a-system-service) states.
 _Avoid_: Receipt, installation receipt, journal, ledger, manifest
 
 **Startup line**:

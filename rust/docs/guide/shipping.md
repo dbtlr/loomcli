@@ -234,7 +234,7 @@ async fn main() {
 }
 ```
 
-Every call to `systemctl`, `loginctl`, and `launchctl` goes through `host.spawn`, so a test scripts those programs on the mock process with `MockFields::script`.
+Every call to `systemctl`, `loginctl`, and `launchctl` goes through `host.spawn`, so a test scripts those programs on the mock process with `MockFields::script`. A system install also starts `getent` and `runuser` on Linux, and `dscl` and `sudo` on macOS, the same way.
 
 ### A system service
 

@@ -5,7 +5,7 @@
 
 ### Migration
 
-**Affected surface.** The type checker reports every affected site. The surface is an `installed` or `status` callback of `service()` that returns a member named `account`. In JavaScript nothing reports it, and Loom drops the member.
+**Affected surface.** An `installed` or `status` callback of `service()` that returns a member named `account`, which Loom drops at run time. The type checker reports a callback whose returned type names `account`. It reports nothing for one that returns a value typed as an open record, such as `Record<string, unknown>`, or in JavaScript, so search those callbacks for the name.
 
 **Why.** Both results now hold `account`, the account a system service runs as, and Loom's own members keep their names whatever a callback returns.
 
@@ -33,7 +33,7 @@ service({
 
 **Steps.**
 
-1. Rename the `account` member in each `installed` and `status` callback.
+1. Rename the `account` member in each `installed` and `status` callback, those the type checker does not report included.
 2. Read the new name wherever a replaced view, a script, or a tool reads `account` from the result of `service install` or `service status`.
 
 **Validation.** Run the application's typecheck. Then run `<application> service status --format json`, or the application's own JSON option, and check that the renamed member is there.
