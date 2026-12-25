@@ -69,7 +69,7 @@ type RustRun = FileRun & RunHost;
 interface RustTarget {
   readonly fresh: boolean;
   readonly planSkills: () => Promise<SkillRootPlan | undefined>;
-  readonly layout: Pick<ScaffoldLayout, 'changelog' | 'changes' | 'guide' | 'installer'>;
+  readonly layout: Pick<ScaffoldLayout, 'guide' | 'guideChangelog' | 'installer'>;
   readonly name: string | undefined;
   readonly postInstall: PostInstall | undefined;
   readonly tagPrefix: string | undefined;
@@ -212,7 +212,7 @@ export async function initRust(run: RustRun, target: RustTarget, only: readonly 
     writeManaged(run, clippyPath, clippyConfig, { syntax: 'toml' });
   }
   if (selected('changes')) {
-    writeManaged(run, target.layout.guide, fragmentGuide(target.layout, 'rust'));
+    writeManaged(run, target.layout.guide, fragmentGuide(target.layout.guideChangelog, 'rust'));
   }
   if (skills !== undefined) {
     writeSkills(run, skills, await rustSkills());

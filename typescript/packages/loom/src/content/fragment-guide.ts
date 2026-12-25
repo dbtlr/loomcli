@@ -1,21 +1,18 @@
-import type { ChangelogFiles } from '../helpers/changelog.js';
 import type { PackageLanguage } from '../helpers/loom-config.js';
 
-/** Where a cut sets the version, by the package's language. */
+/** Where a cut sets the version, by the package's language, naming the manifest rather than a path. */
 const versionFile = {
-  rust: 'the version in `Cargo.toml` and the requirement of each path dependency on a package it versions',
-  typescript: '`version` in `package.json`',
+  rust: "the version in the package's `Cargo.toml`, or in the workspace root's when the package inherits it, and the requirement of each path dependency on a package it versions",
+  typescript: "`version` in the package's `package.json`",
 } as const;
 
 /**
- * The fragment guide `loom init` manages at `<changes>/README.md`, without its header, naming the
- * package's fragment folder and changelog relative to the package directory. It opens with a blank
- * line, which separates the header init puts above it from the title.
+ * The fragment guide `loom init` manages at `<changes>/README.md`, without its header. Its reader
+ * is in the fragment folder, wherever that folder sits, so it calls the folder this directory and
+ * names the changelog by `changelog`, its path from that folder. It opens with a blank line, which
+ * separates the header init puts above it from the title.
  */
-export function fragmentGuide(
-  { changelog, changes }: ChangelogFiles,
-  language: PackageLanguage = 'typescript',
-): string {
+export function fragmentGuide(changelog: string, language: PackageLanguage = 'typescript'): string {
   return `
 # Change fragments
 
@@ -25,7 +22,7 @@ This directory holds the package's pending changelog entries, one fragment per c
 
 - \`breaking.<slug>.md\` is a breaking change, \`feature.<slug>.md\` a feature, and \`<slug>.md\` a fix.
 - Choose a unique, nonempty slug, such as \`feature.list-by-tag.md\`. A bare \`feature.md\` or \`breaking.md\` is invalid.
-- Keep fragments directly in \`${changes}/\`. A subdirectory or a file that is not Markdown is invalid. A hidden entry, one whose name starts with \`.\`, is ignored.
+- Keep fragments directly in this directory. A subdirectory or a file that is not Markdown is invalid. A hidden entry, one whose name starts with \`.\`, is ignored.
 - This \`README.md\` is the guide, not a fragment.
 
 ## Write the entry

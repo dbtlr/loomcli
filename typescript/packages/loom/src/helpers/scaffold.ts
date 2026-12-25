@@ -4,7 +4,7 @@ import { safeParse } from 'valibot';
 
 import { withoutByteOrderMark } from './byte-order-mark.js';
 import { jsonObject } from './json-object.js';
-import { changelogFiles, packageRelative } from './loom-config.js';
+import { packageRelative } from './loom-config.js';
 import type { PackagePaths } from './loom-config.js';
 import { parseManifest } from './manifest.js';
 import { checkScript, toolDependencies, toolRanges } from './tooling.js';
@@ -375,15 +375,15 @@ export function addMissingKeys(
 /**
  * Where a scaffold writes each file whose place a key decides, and the paths its content names, each
  * relative to the package directory with `/` between segments. `bin` is the bundle `loom build`
- * writes for the entry, and `guide` the fragment guide in the fragment folder.
+ * writes for the entry, and `guide` the fragment guide in the fragment folder. `guideChangelog` is
+ * the one path relative to that folder instead: the changelog as the guide names it.
  */
 export interface ScaffoldLayout {
   readonly application: string;
   readonly bin: string;
-  readonly changelog: string;
-  readonly changes: string;
   readonly entry: string;
   readonly guide: string;
+  readonly guideChangelog: string;
   readonly installer: string;
   readonly source: string;
   readonly test: string;
@@ -395,9 +395,9 @@ export function scaffoldLayout(directory: string, paths: PackagePaths): Scaffold
   return {
     application: at(paths.application),
     bin: at(join(paths.out, `${parse(paths.entry).name}.js`)),
-    ...changelogFiles(directory, paths),
     entry: at(paths.entry),
     guide: at(join(paths.changes, 'README.md')),
+    guideChangelog: packageRelative(paths.changes, paths.changelog),
     installer: at(paths.installer),
     source: at(paths.source),
     test: at(join(paths.source, 'application.test.ts')),

@@ -1,14 +1,14 @@
-<!-- Managed by loom init. sha256:3b93a607673decc17488bd9d6b35c710903e96f2cbfa0109f0cc545d21ca248f -->
+<!-- Managed by loom init. sha256:1a8ace93b9e4ab9a419271c550f80011b6d9413bdb9f563b6c6e14d6d667d89c -->
 
 # Change fragments
 
-This directory holds the package's pending changelog entries, one fragment per change. `loom changelog write` cuts the next version from them into `../../CHANGELOG.md`.
+This directory holds the package's pending changelog entries, one fragment per change. `loom changelog write` cuts the next version from them into `../CHANGELOG.md`.
 
 ## Name the fragment
 
 - `breaking.<slug>.md` is a breaking change, `feature.<slug>.md` a feature, and `<slug>.md` a fix.
 - Choose a unique, nonempty slug, such as `feature.list-by-tag.md`. A bare `feature.md` or `breaking.md` is invalid.
-- Keep fragments directly in `../../.changes/`. A subdirectory or a file that is not Markdown is invalid. A hidden entry, one whose name starts with `.`, is ignored.
+- Keep fragments directly in this directory. A subdirectory or a file that is not Markdown is invalid. A hidden entry, one whose name starts with `.`, is ignored.
 - This `README.md` is the guide, not a fragment.
 
 ## Write the entry
@@ -64,6 +64,6 @@ The highest kind present decides the next version.
 ## Check and cut
 
 - `loom changelog check` validates every fragment, exits 1 for an invalid one, and names it. It needs no git history, so CI can run it.
-- `loom changelog write` prepends the release section to `../../CHANGELOG.md`, sets the version in `Cargo.toml` and the requirement of each path dependency on a package it versions, and deletes the consumed fragments. It orders entries by the commit that added each fragment, so it needs full git history. `--date YYYY-MM-DD` dates the release, `--narrative FILE` copies prose above the entries, and `--dry-run` prints the section and the next version and writes nothing.
-- `loom changelog notes VERSION` prints a cut version's section from `../../CHANGELOG.md`, or the pending fragments for the package's current prerelease.
+- `loom changelog write` prepends the release section to `../CHANGELOG.md`, sets the version in the package's `Cargo.toml`, or in the workspace root's when the package inherits it, and the requirement of each path dependency on a package it versions, and deletes the consumed fragments. It orders entries by the commit that added each fragment, so it needs full git history. `--date YYYY-MM-DD` dates the release, `--narrative FILE` copies prose above the entries, and `--dry-run` prints the section and the next version and writes nothing.
+- `loom changelog notes VERSION` prints a cut version's section from `../CHANGELOG.md`, or the pending fragments for the package's current prerelease.
 - `write` refreshes no lockfile, so run your package manager after a cut.
