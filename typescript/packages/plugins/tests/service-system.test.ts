@@ -1222,6 +1222,12 @@ describe('without --system', () => {
       stderr: `${note}\n`,
       stdout: report,
     });
+    // A process an earlier user service left, and a user manager that cannot answer.
+    for (const answer of [running.linux, { code: 1 }]) {
+      const answers = { [userShow]: answer };
+      const checked = await runSystem(box, ['status', '--check'], { answers, uid });
+      expect(checked).toMatchObject({ status: 1, stderr: `${note}\n` });
+    }
   });
 
   it('a user service of its own, or no system service, keeps every sentence', async () => {

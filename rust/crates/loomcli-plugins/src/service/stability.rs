@@ -152,15 +152,13 @@ pub(super) fn start_line(label: &str, verb: StartVerb, pid: Option<u64>) -> Phra
 }
 
 /// A failed status check explains the final reading after the ordinary status report. A launchd
-/// agent that is not loaded with no login session names the missing session, and a user service that
-/// is not installed names the system service that is, which `system_note` says.
+/// agent that is not loaded with no login session names the missing session.
 pub(super) fn check_failure(
     backend: Backend,
     unit: &Unit<'_>,
     reading: &Reading,
     was_replaced: bool,
     session: Option<&ServiceSession>,
-    system_note: Option<Phrase>,
 ) -> Error {
     let state_call = backend.state_call(unit);
     let report = state_call.report();
@@ -169,9 +167,7 @@ pub(super) fn check_failure(
         messages::replaced_during_check(unit.label, report, reading.last_exit_code)
     } else {
         match (reading.state.as_str(), &reading.unreadable) {
-            ("not installed", _) => {
-                system_note.unwrap_or_else(|| command_phrases::not_installed(unit))
-            }
+            ("not installed", _) => command_phrases::not_installed(unit),
             ("not loaded", _) if waits_for_login => messages::check_no_session(unit.label),
             ("inactive" | "not loaded", _) => {
                 command_phrases::check_service_stopped(unit, &reading.state)

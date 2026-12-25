@@ -1666,6 +1666,12 @@ async fn without_the_option_status_notes_the_system_service_and_check_fails_with
             stdout: report,
         }
     );
+    // A process an earlier user service left, and a user manager that cannot answer.
+    for answer in [running("linux"), Answer::code(1)] {
+        let scenario = absent().answer(user_show(), answer);
+        let ran = run_system(&system, &["status", "--check"], scenario).await;
+        assert_eq!((ran.status, ran.stderr), (1, format!("{note}\n")));
+    }
 }
 
 #[tokio::test]

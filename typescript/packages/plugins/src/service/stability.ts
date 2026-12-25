@@ -130,12 +130,10 @@ async function confirmStart(
   return last;
 }
 
-/** What a status check judges: the final reading, and the note about a system service, if any. */
+/** What a status check judges. */
 interface Checked extends Pick<SessionReading, 'session'> {
   readonly last: Reading;
   readonly replaced: boolean;
-  /** Says that the system service is the one installed, for a check of the user's. */
-  readonly systemNote?: Phrase | undefined;
 }
 
 /**
@@ -144,11 +142,11 @@ interface Checked extends Pick<SessionReading, 'session'> {
  */
 function stoppedFailure(
   { service }: ManagedUnit,
-  { last: reading, session, systemNote }: Checked,
+  { last: reading, session }: Checked,
 ): FatalError | undefined {
   const { label } = service;
   if (reading.state === 'not installed') {
-    return new FatalError(systemNote ?? serviceNotInstalled(service, label));
+    return new FatalError(serviceNotInstalled(service, label));
   }
   if (reading.state !== 'not loaded' && reading.state !== 'inactive') {
     return undefined;

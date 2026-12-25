@@ -6,8 +6,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use loomcli_core::{
-    Command, Context, Error, Fresh, Group, Inputs, NoInputs, NoResult, Opt, Registration,
-    ResultViews, ShutdownEvent, ValueResult,
+    Command, Context, Error, FatalError, Fresh, Group, Inputs, NoInputs, NoResult, Opt,
+    Registration, ResultViews, ShutdownEvent, ValueResult,
 };
 use serde_json::Map;
 
@@ -246,7 +246,8 @@ async fn read_status(
 
 /// `status`: one result, what `status` read with the author's members merged after it for an
 /// installed unit.
-/// With `--check`, the report precedes any failure of the stability check.
+/// With `--check`, the report precedes any failure: the note's, when the system service is the one
+/// installed, whatever the user's manager answered, or the stability check's.
 async fn act_status(
     declared: &Declared,
     context: &Context<StatusInputs, ValueResult<ServiceStatusResult>>,
@@ -298,14 +299,19 @@ async fn act_status(
         .out
         .results(ServiceStatusResult::merged(result, extras))
         .await?;
-    if context.inputs.check && (!read.reading.running || read.replaced) {
+    if !context.inputs.check {
+        return Ok(());
+    }
+    if let Some(note) = system_note {
+        return Err(FatalError::new(note).into());
+    }
+    if !read.reading.running || read.replaced {
         return Err(check_failure(
             prepared.backend,
             &prepared.unit,
             &read.reading,
             read.replaced,
             login.as_ref(),
-            system_note,
         ));
     }
     Ok(())

@@ -3,7 +3,7 @@
  * child declares an option about a system service. The places a system service lives in are an
  * argument, which `service()` fills with the real ones and a test with folders of its own.
  */
-import { Command, plugin } from '@loomcli/core';
+import { Command, FatalError, plugin } from '@loomcli/core';
 import type { ActionContext, Phrase, Plugin } from '@loomcli/core';
 
 import { json } from '../json-views.js';
@@ -191,12 +191,13 @@ async function readStatus(prepared: Prepared, settings: ServiceSettings, context
   const read = await readForStatus(prepared, installed, context.options.check === true);
   const notes = systemNote === undefined ? read.notes : [...read.notes, systemNote];
   const subject = { ...prepared.service, account, installed };
-  return { read: { ...read, systemNote }, result: statusOf(subject, { ...read, notes }, found) };
+  return { read, result: statusOf(subject, { ...read, notes }, found), systemNote };
 }
 
 /**
  * `status`: the checks, then one result: what status read, with the author's members merged after it
- * for an installed unit. With `--check`, the report precedes any failure of the stability check.
+ * for an installed unit. With `--check`, the report precedes any failure: the note's, when the system
+ * service is the one installed, whatever the user's manager answered, or the stability check's.
  */
 async function actStatus(
   declared: Declared,
@@ -204,11 +205,14 @@ async function actStatus(
 ): Promise<void> {
   const { settings } = declared;
   const prepared = prepare(childRun(declared, 'status', context));
-  const { read, result } = await readStatus(prepared, settings, context);
+  const { read, result, systemNote } = await readStatus(prepared, settings, context);
   const extras = await statusExtras(settings, result, context);
   await context.out.results(mergeMembers(result, extras, statusMembers));
-  if (context.options.check === true && (!read.last.running || read.replaced)) {
-    throw checkFailure(prepared, read);
+  if (context.options.check !== true) {
+    return;
+  }
+  if (systemNote !== undefined || !read.last.running || read.replaced) {
+    throw systemNote === undefined ? checkFailure(prepared, read) : new FatalError(systemNote);
   }
 }
 
