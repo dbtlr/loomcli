@@ -1119,7 +1119,7 @@ pub fn started_text(unit: &Path, written: bool, pid: Option<u32>) -> String {
 
 /// The session read install makes on systemd once the start window passed.
 pub fn linger_read() -> String {
-    format!("loginctl show-user {UID} --property=State,Linger")
+    format!("loginctl show-user {UID} --property=State --property=Linger")
 }
 
 /// The session check install, start, and restart make on launchd before they start the agent.
@@ -1197,7 +1197,7 @@ impl ObservedService {
         let (status, session, report, record) = if linux {
             (
                 SHOW.to_owned(),
-                format!("loginctl show-user {UID} --property=State,Linger"),
+                format!("loginctl show-user {UID} --property=State --property=Linger"),
                 "systemctl --user status com.acme.notes.service".to_owned(),
                 sandbox.linux_record(),
             )

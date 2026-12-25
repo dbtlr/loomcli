@@ -381,7 +381,7 @@ async fn an_install_on_linux_reads_the_session_after_the_start_window_and_report
     assert_eq!(box_.calls().last().unwrap(), &linger_read());
     assert_eq!(
         box_.calls().last().unwrap(),
-        &format!("loginctl show-user {UID} --property=State,Linger")
+        &format!("loginctl show-user {UID} --property=State --property=Linger")
     );
     let text = run(&box_, &["service", "install"], &scenario).await;
     assert_eq!(text.status, 0, "{}", text.stderr);
