@@ -1,7 +1,6 @@
-import { width } from '@loomcli/core';
+import { localizedText, width } from '@loomcli/core';
 import type { ViewContext } from '@loomcli/core';
 
-import { localizedNotes } from '../phrased-notes.js';
 import { shown } from '../wording.js';
 import { skillsPhrase } from './phrases.js';
 import type { SkillStatus } from './types.js';
@@ -20,7 +19,7 @@ function statusText(row: Readonly<SkillStatus>, index: number, context: ViewCont
           shown(file),
         ])
       : []),
-    ...localizedNotes(row.notes, context).map((note): [string, string] => [
+    ...localizedText(row, 'notes', context).map((note): [string, string] => [
       context.localize(skillsPhrase('noteLabel')),
       shown(note),
     ]),

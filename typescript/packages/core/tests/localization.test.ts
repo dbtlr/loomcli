@@ -20,6 +20,9 @@
  * - Logging. A `-v` line fills the localized template while an `onLog` hook reads the English one.
  * - Carriers. `phrasedIssue` keeps an issue's shape, `issuePhrase` follows the message,
  *   `failureLines` follows a failure's lines, and `replaceValue` swaps one value.
+ * - A view's data. `phrasedData` keeps the literal object's shape, and `localizedText` answers a
+ *   member in the run's language while it reads a phrase's English text: a string by its own
+ *   phrase, a list entry by entry. A spread keeps a list's translations and loses a string's.
  */
 import {
   Application,
@@ -29,9 +32,11 @@ import {
   failureLines,
   InputError,
   issuePhrase,
+  localizedText,
   LoomError,
   override,
   phrasebook,
+  phrasedData,
   phrasedIssue,
   phrases,
   plugin,
@@ -39,6 +44,7 @@ import {
   replaceValue,
   resolveLocale,
   UsageError,
+  view,
 } from '@loomcli/core';
 import type { LogEvent, Phrase, Plugin, Provider, StandardSchemaV1 } from '@loomcli/core';
 import { localization } from '@loomcli/plugins/localization';
@@ -628,3 +634,84 @@ test('a plugin that installs a list of phrasebooks keeps the first that holds a 
 const installed: Plugin = german();
 // oxlint-disable-next-line typescript/no-meaningless-void-operator
 void installed;
+
+/** A view context that marks what it localizes, so a test tells a rendered phrase from its text. */
+const marking = () =>
+  viewContext({ render: () => '' }, { localize: (phrase) => `<${phrase.text}>` });
+
+test('phrasedData keeps the shape of the literal object, its members in order', () => {
+  const rows = [{ id: 1 }];
+  const data = phrasedData({
+    issue: say('emptyTitle'),
+    label: 'notes',
+    none: [],
+    notes: [say('checkLater'), 'as written'],
+    rows,
+  });
+  const literal = {
+    issue: 'The title is empty.',
+    label: 'notes',
+    none: [],
+    notes: ['Check again later.', 'as written'],
+    rows: [{ id: 1 }],
+  };
+  expect(data).toStrictEqual(literal);
+  expect(JSON.stringify(data)).toBe(JSON.stringify(literal));
+  expect(data.rows).toBe(rows);
+});
+
+test('localizedText answers a member while it reads its phrase, and the member itself otherwise', () => {
+  const data = phrasedData({ hint: undefined, issue: say('emptyTitle'), typed: 'list' });
+  expect(localizedText(data, 'issue', marking())).toBe('<The title is empty.>');
+  expect(localizedText(data, 'typed', marking())).toBe('list');
+  expect(localizedText(data, 'hint', marking())).toBeUndefined();
+  const optional: { readonly note?: string } = {};
+  expect(localizedText(optional, 'note', marking())).toBeUndefined();
+  const reworded = Object.assign(phrasedData({ issue: say('emptyTitle') }), { issue: 'Mine.' });
+  expect(localizedText(reworded, 'issue', marking())).toBe('Mine.');
+  const swapped = Object.assign(phrasedData({ issue: say('emptyTitle'), other: 'x' }), {
+    other: 'The title is empty.',
+  });
+  expect(localizedText(swapped, 'other', marking())).toBe('The title is empty.');
+});
+
+test('localizedText answers each entry of a list by its text', () => {
+  const data = phrasedData({ notes: ['mine', say('checkLater'), say('emptyTitle')] });
+  const localized = ['mine', '<Check again later.>', '<The title is empty.>'];
+  expect(localizedText(data, 'notes', marking())).toStrictEqual(localized);
+});
+
+test('a spread keeps the translations of a list and loses those of a string', () => {
+  const data = phrasedData({ issue: say('emptyTitle'), notes: [say('checkLater')] });
+  const spread = { ...data, health: 'ok' };
+  expect(localizedText(spread, 'notes', marking())).toStrictEqual(['<Check again later.>']);
+  expect(localizedText(spread, 'issue', marking())).toBe('The title is empty.');
+  const rebuilt = { notes: data.notes.map((note) => note) };
+  expect(localizedText(rebuilt, 'notes', marking())).toStrictEqual(['Check again later.']);
+  expect(localizedText(structuredClone(data), 'notes', marking())).toStrictEqual([
+    'Check again later.',
+  ]);
+});
+
+test('localizedText reads the message of an issue phrasedIssue made', () => {
+  const issue = phrasedIssue(say('emptyTitle'));
+  expect(localizedText(issue, 'message', marking())).toBe('<The title is empty.>');
+});
+
+test("an overriding view prints its data's text in the phrasebook", async () => {
+  const page = view<{ readonly notes: readonly string[] }>('localization-test/page', {
+    render: ({ notes: lines }) => `${lines.join(' ')}\n`,
+  });
+  const app = new Application('notes', {
+    plugins: [german()],
+    views: [
+      override(page, {
+        render: (data, context) => `${localizedText(data, 'notes', context).join('|')}\n`,
+      }),
+    ],
+  }).action(async ({ out }) => {
+    await out.render(phrasedData({ notes: [say('checkLater'), say('savedIn', 'a', 'b')] }), page);
+  });
+  const { stdout } = await ran(app, [], { LANG: 'de_DE.UTF-8' });
+  expect(stdout).toBe('Später erneut prüfen.|Saved "a" in b.\n');
+});

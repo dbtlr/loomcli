@@ -63,6 +63,7 @@ mod status;
 mod survey;
 mod types;
 mod uninstall;
+pub mod views;
 mod wording;
 
 use loomcli_core::Plugin;

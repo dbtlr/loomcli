@@ -2,13 +2,15 @@
 
 use std::sync::Arc;
 
-use loomcli_core::{Command, Context, Inputs, Plugin, RowView, RowViews, RowsResult};
+use loomcli_core::{
+    Command, Context, Inputs, Plugin, RowView, RowViews, RowsResult, ViewContribution,
+};
 use loomcli_validators::one_of;
 
 use super::change;
 use super::hook::AgentHook;
 use super::install::{install_hooks, say_after_install};
-use super::status::{self, hooks_status};
+use super::status::hooks_status;
 use super::survey::ChildRun;
 use super::types::{AgentHookAgent, AgentHookChange, AgentHookStatus};
 use super::uninstall::{say_after_uninstall, uninstall_hooks};
@@ -97,7 +99,7 @@ fn status_command(hooks: &Arc<[AgentHook]>) -> Command<StatusInputs, RowsResult<
         .inputs::<StatusInputs>()
         .rows(
             RowViews::new()
-                .view("text", RowView::new(status::text))
+                .view("text", super::views::agent_hook_status())
                 .view("json", json::<[AgentHookStatus]>()),
         )
         .action(
@@ -142,9 +144,11 @@ fn uninstall_command(
 
 /// The plugin: the `hooks` group and its three children.
 pub(super) fn plugin(hooks: Arc<[AgentHook]>) -> Plugin {
-    Plugin::new(format!("{PACKAGE_NAME}/agent-hooks")).commands([Command::new("hooks")
-        .description("Manage this application's hooks in your coding agents.")
-        .command(install_command(&hooks))
-        .command(status_command(&hooks))
-        .command(uninstall_command(&hooks))])
+    Plugin::new(format!("{PACKAGE_NAME}/agent-hooks"))
+        .views([ViewContribution::from(super::views::agent_hook_status())])
+        .commands([Command::new("hooks")
+            .description("Manage this application's hooks in your coding agents.")
+            .command(install_command(&hooks))
+            .command(status_command(&hooks))
+            .command(uninstall_command(&hooks))])
 }

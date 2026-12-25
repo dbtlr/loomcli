@@ -70,6 +70,11 @@ function overLimit(values: readonly unknown[], max: number): string {
   return `Cannot select ${quotedValues(values)}: at most ${String(max)} can be selected. Deselect a choice to select ${values.length === 1 ? 'it' : 'one'}.`;
 }
 
+/** Two issues said on one line, each a whole sentence. */
+function issueSentences(first: string, second: string): string {
+  return `${first} ${second}`;
+}
+
 function logLinesDropped(dropped: number): string {
   return dropped === 1
     ? '1 earlier line was dropped.'
@@ -147,6 +152,7 @@ export {
   hoursUnit,
   interactionUnavailable,
   invalidAnswer,
+  issueSentences,
   logLinesDropped,
   minutesUnit,
   moreChoices,

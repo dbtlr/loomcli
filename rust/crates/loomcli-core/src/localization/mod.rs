@@ -68,10 +68,12 @@
 //! fn main() {}
 //! ```
 
+mod data;
 mod phrase;
 mod phrasebook;
 mod text;
 
+pub use data::{PhrasedData, TextPhrases, localized_text};
 pub use phrase::Phrase;
 pub use phrasebook::{Phrasebook, PhrasebookModule};
 pub use text::MessageText;

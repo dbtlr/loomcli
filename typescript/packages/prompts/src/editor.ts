@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { FatalError } from '@loomcli/core';
+import { FatalError, phrasedData } from '@loomcli/core';
 import type { Phrase, Region, StandardSchemaV1 } from '@loomcli/core';
 
 import { controls, pasteOff, showCursor } from './controls.js';
@@ -10,7 +10,6 @@ import { askLineByLine } from './lines.js';
 import { promptPhrase, rejection } from './phrases.js';
 import { asking, liveReader, validateAnswer } from './question.js';
 import type { PromptContext } from './types.js';
-import { withIssue } from './view-text.js';
 import { answeredLine, questionFrame } from './views.js';
 
 /**
@@ -241,9 +240,7 @@ async function askEditor<Options, Output>(
   let issue: string | Phrase | undefined = undefined;
   let answered: { value: string; lines: number } | undefined = undefined;
   const frame = (editing: boolean) =>
-    draw.frame(
-      withIssue({ editing, issue: undefined, kind: 'editor', message: settings.message }, issue),
-    );
+    draw.frame(phrasedData({ editing, issue, kind: 'editor', message: settings.message }));
   try {
     await frame(false);
     // The question shows now, so keys left from the reads an earlier question took are not its own.

@@ -687,7 +687,7 @@ One package's sentences in one language, written by an author or a community: a 
 _Avoid_: Catalog, message catalog (the validator catalog is the validators `@loomcli/validators` ships), translation (a translator turns a foreign throw into a failure), language pack, locale file
 
 **Phrase**:
-One sentence of a message module said with its values, with its English text computed on first read and where a phrasebook finds the sentence. A failure line, an `out` line, a log template, a hint, an issue, or a view's label carries a phrase, and a phrase may stand for a string value of another, so sentences compose. Core renders it in the run's language where it renders text for a person, falling back to the English, while every surface a machine reads keeps the English.
+One sentence of a message module said with its values, with its English text computed on first read and where a phrasebook finds the sentence. A failure line, an `out` line, a log template, a hint, an issue, a view's label, or text in a [view's data](core/localization.md#translated-text-in-a-views-data) carries a phrase, and a phrase may stand for a string value of another, so sentences compose. Core renders it in the run's language where it renders text for a person, falling back to the English, while every surface a machine reads keeps the English.
 _Avoid_: Message key, message reference, localized string
 
 **Localization**:

@@ -47,7 +47,9 @@ pub mod __private;
 /// The asynchronous sequence [`RowSource::stream`] and [`StreamedMessage::new`] read, re-exported
 /// so an author can name it without depending on `futures-core`.
 pub use futures_core::Stream;
-pub use localization::{MessageText, Phrase, Phrasebook, PhrasebookModule};
+pub use localization::{
+    MessageText, Phrase, Phrasebook, PhrasebookModule, PhrasedData, TextPhrases, localized_text,
+};
 pub use loomcli_derive::{Failure, Inputs, message_registry, messages};
 
 pub use application::{Application, GroupApplication, RunOptions};

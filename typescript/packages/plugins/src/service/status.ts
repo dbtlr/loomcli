@@ -1,10 +1,9 @@
 import { existsSync, statSync } from 'node:fs';
 
-import { nowrap, readExtension } from '@loomcli/core';
+import { localizedText, nowrap, phrasedData, readExtension } from '@loomcli/core';
 import type { CommandGraph, ContextualStyle, Host, Phrase, ViewContext } from '@loomcli/core';
 
 import { loggingFiles, resolveLoggingFiles } from '../logging/extension.js';
-import { localizedNotes, phrasedNotes } from '../phrased-notes.js';
 import { shown } from '../wording.js';
 import type { Reading } from './backend.js';
 import { memberRows, rowsText } from './members.js';
@@ -57,7 +56,7 @@ function statusOf(
   { last: reading, notes, session }: Observed,
   { logs, output }: Destinations,
 ): ServiceStatus {
-  return {
+  return phrasedData({
     label,
     unit,
     installed,
@@ -67,10 +66,10 @@ function statusOf(
     ...(reading.restarts === undefined ? {} : { restarts: reading.restarts }),
     ...(reading.lastExitCode === undefined ? {} : { lastExitCode: reading.lastExitCode }),
     ...(session === undefined ? {} : { session }),
-    notes: phrasedNotes(notes),
+    notes,
     ...(output === undefined ? {} : { output }),
     ...(logs === undefined ? {} : { logs }),
-  };
+  });
 }
 
 /** Reads the configured console output destination without creating anything. */
@@ -153,7 +152,7 @@ function statusText(status: Readonly<ServiceStatusResult>, context: ViewContext)
     [localize(servicePhrase('unitLabel')), nowrap(shown(status.unit))],
     ...outputRows(status.output, style, localize),
     ...logRows(status.logs, style, localize),
-    ...localizedNotes(status.notes, context).map((note): Row => [
+    ...localizedText(status, 'notes', context).map((note): Row => [
       localize(servicePhrase('noteLabel')),
       shown(note),
     ]),

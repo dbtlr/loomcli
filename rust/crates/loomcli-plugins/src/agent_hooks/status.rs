@@ -1,7 +1,7 @@
 //! `hooks status`: each declared entry at each agent it acts on, and the recorded entries this
 //! version does not write that a file still holds. It writes nothing.
 
-use loomcli_core::{Error, Phrase, ViewContext, inputs::display_word};
+use loomcli_core::{Error, Phrase, ViewContext, inputs::display_word, localized_text};
 
 use super::survey::{ChildRun, Declared, Held, Recorded, Survey, prepare};
 use super::types::{AgentHookAgent, AgentHookState, AgentHookStatus};
@@ -37,7 +37,7 @@ fn notes_of(name: &str, agent: AgentHookAgent, declared: &Declared) -> Vec<Phras
 
 /// The row of one entry at one agent.
 fn row(name: &str, survey: &Survey<'_>, declared: &Declared) -> AgentHookStatus {
-    let note_phrases = notes_of(name, survey.agent.name, declared);
+    let notes = notes_of(name, survey.agent.name, declared);
     AgentHookStatus {
         agent: survey.agent.name,
         event: declared.entry.event,
@@ -45,11 +45,8 @@ fn row(name: &str, survey: &Survey<'_>, declared: &Declared) -> AgentHookStatus 
         commands: declared.entry.commands.clone(),
         state: declared.state,
         file: display_word(survey.agent.file.as_os_str()),
-        notes: note_phrases
-            .iter()
-            .map(|note| note.text().to_owned())
-            .collect(),
-        note_phrases,
+        notes: notes.iter().map(|note| note.text().to_owned()).collect(),
+        phrases: notes.into_iter().collect(),
     }
 }
 
@@ -112,11 +109,11 @@ pub(super) fn text(row: &AgentHookStatus, index: usize, context: &ViewContext) -
             .iter()
             .map(|command| (context.localize(&messages::COMMAND_LABEL), shown(command))),
     );
-    rows.extend(row.notes.iter().enumerate().map(|(at, note)| {
-        // A phrase says the note only while the row still holds the text it came with.
-        let phrase = row.note_phrases.get(at).filter(|said| said.text() == note);
-        let note = phrase.map_or_else(|| note.clone(), |said| context.localize(said));
-        (context.localize(&messages::NOTE_LABEL), shown(&note))
+    rows.extend(row.notes.iter().map(|note| {
+        (
+            context.localize(&messages::NOTE_LABEL),
+            shown(&localized_text(row, note, context)),
+        )
     }));
     format!(
         "{}{} for {}: {}\n{}",

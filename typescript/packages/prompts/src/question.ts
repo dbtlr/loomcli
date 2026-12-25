@@ -1,4 +1,4 @@
-import { questionValidationOptions } from '@loomcli/core';
+import { phrasedData, questionValidationOptions } from '@loomcli/core';
 import type { Phrase, Region, StandardSchemaV1 } from '@loomcli/core';
 
 import { controls, hideCursor, pasteOff, showCursor } from './controls.js';
@@ -8,7 +8,6 @@ import { askLineByLine } from './lines.js';
 import { promptPhrase, rejection } from './phrases.js';
 import { openReader } from './reader.js';
 import type { PromptContext } from './types.js';
-import { withHint, withIssue } from './view-text.js';
 import { answeredLine, cancelledLine, questionFrame } from './views.js';
 import type { QuestionFrame } from './views.js';
 
@@ -32,12 +31,13 @@ function liveReader<Options>(context: PromptContext<Options>, region: Region) {
     throw error;
   }
 }
-function displayAnswer(kind: string, raw: string, value: unknown): string | undefined {
+/** What the answered line shows: a phrase for a confirm answer, and nothing for a secret. */
+function displayAnswer(kind: string, raw: string, value: unknown): string | Phrase | undefined {
   if (kind === 'secret') {
     return undefined;
   }
   if (kind === 'confirm') {
-    return promptPhrase(value ? 'yesAnswer' : 'noAnswer').text;
+    return promptPhrase(value ? 'yesAnswer' : 'noAnswer');
   }
   return raw;
 }
@@ -79,7 +79,7 @@ function asking<Options>(
      * bracketed paste turned off when the run's last open question has `released` stdin.
      */
     async finish(
-      answer: { value: string | undefined; lines?: number } | undefined,
+      answer: { value: string | Phrase | undefined; lines?: number } | undefined,
       released: boolean,
     ) {
       unhide?.();
@@ -87,12 +87,12 @@ function asking<Options>(
         if (region.closedBy === undefined) {
           await (answer
             ? region.draw(
-                {
+                phrasedData({
                   answer: answer.value,
                   kind,
                   message,
                   ...(answer.lines === undefined ? {} : { lines: answer.lines }),
-                },
+                }),
                 answeredLine,
               )
             : region.draw({ message }, cancelledLine));
@@ -158,26 +158,20 @@ async function askText<Options, Output>(
   const draw = asking(context, settings, { reader, region });
   const line = new TypedLine();
   let issue: string | Phrase | undefined = undefined;
-  let answered: { value: string | undefined } | undefined = undefined;
+  let answered: { value: string | Phrase | undefined } | undefined = undefined;
   const confirm = settings.kind === 'confirm';
-  const hint = confirm ? confirmLegend(settings.hint) : settings.hint;
+  // The live legend holds its brackets, which the line view draws itself.
+  const hint = confirm ? `[${confirmLegend(settings.hint)}]` : settings.hint;
   const frame = () =>
     draw.frame(
-      withIssue(
-        withHint(
-          {
-            cursor: settings.kind === 'secret' ? 0 : line.cursor,
-            hint: undefined,
-            issue: undefined,
-            kind: settings.kind,
-            message: settings.message,
-            typed: settings.kind === 'secret' ? '' : line.value,
-          },
-          hint,
-          confirm,
-        ),
+      phrasedData({
+        cursor: settings.kind === 'secret' ? 0 : line.cursor,
+        hint,
         issue,
-      ),
+        kind: settings.kind,
+        message: settings.message,
+        typed: settings.kind === 'secret' ? '' : line.value,
+      }),
     );
   try {
     await frame();
@@ -242,12 +236,11 @@ async function askTextLines<Options, Output>(
   const secret = settings.kind === 'secret';
   return askLineByLine(context, { message: settings.message, region }, async (line) => {
     const row = () =>
-      line.print(
-        withHint(
-          { hint: undefined, kind: settings.kind, message: settings.message },
-          settings.kind === 'confirm' ? confirmLegend(settings.hint) : settings.hint,
-        ),
-      );
+      line.print({
+        hint: settings.kind === 'confirm' ? confirmLegend(settings.hint) : settings.hint,
+        kind: settings.kind,
+        message: settings.message,
+      });
     line.reasking(row);
     await row();
     while (true) {

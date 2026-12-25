@@ -1,0 +1,1 @@
+- Fix the `skills status` text to escape control characters, line breaks, and bidirectional marks in a phrasebook's note, as the notes of `service install`, `service status`, and `hooks status` already are. A note that holds a right-to-left mark now shows `\u200f`, so leave such marks out of the sentence. English output is unchanged.

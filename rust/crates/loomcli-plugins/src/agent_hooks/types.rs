@@ -1,6 +1,6 @@
 //! The rows the children report, and the closed sets their members hold.
 
-use loomcli_core::Phrase;
+use loomcli_core::{Phrase, PhrasedData, TextPhrases};
 use serde::Serialize;
 
 /// Defines an enum whose variants the agents, the operator, and the rows spell one way.
@@ -183,11 +183,17 @@ pub struct AgentHookStatus {
     pub state: AgentHookState,
     /// The agent's file, as configured, before any link is resolved.
     pub file: String,
-    /// What the operator can do about the state, and what the agent needs before it runs the hook.
+    /// What the operator can do about the state, and what the agent needs before it runs the hook,
+    /// in English. A view prints each through [`localized_text`](loomcli_core::localized_text).
     pub notes: Vec<String>,
-    /// The phrase behind each note, for a view to localize.
     #[serde(skip)]
-    pub(super) note_phrases: Vec<Phrase>,
+    pub(super) phrases: TextPhrases,
+}
+
+impl PhrasedData for AgentHookStatus {
+    fn text_phrases(&self) -> &TextPhrases {
+        &self.phrases
+    }
 }
 
 /// One row of `hooks install` or `hooks uninstall`: what the run did to one entry at one agent.

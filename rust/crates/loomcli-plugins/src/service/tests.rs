@@ -319,7 +319,7 @@ fn the_text_view_keeps_each_log_row_whole_for_line_breaking() {
         last_exit_code: None,
         session: None,
         notes: Vec::new(),
-        note_phrases: Default::default(),
+        phrases: Default::default(),
         output: None,
         logs: Some(ServiceLogs::Files {
             files: vec![
@@ -431,7 +431,7 @@ fn the_reserved_member_names_are_every_member_of_the_install_result_in_its_order
         pid: Some(4120),
         session: Some(ServiceSession::new(true, Some(false))),
         notes: Vec::new(),
-        note_phrases: Default::default(),
+        phrases: Default::default(),
         output: Some(ServiceFile {
             path: "/o".to_owned(),
             exists: true,

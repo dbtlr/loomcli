@@ -33,7 +33,9 @@ const ownMessage =
 const exceptions: VoiceExceptions = {
   escaping: {
     'messages.ts': {
+      '${first}': { reason: issue, sites: 1 },
       '${issueSentence}': { reason: issue, sites: 1 },
+      '${second}': { reason: issue, sites: 1 },
     },
   },
   gathering: {

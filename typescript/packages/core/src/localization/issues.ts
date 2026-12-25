@@ -1,15 +1,18 @@
 /*
- * The phrase an issue carries, kept beside it in a `WeakMap` so the issue holds no member beyond
- * its own: deep equality reads it as equal to the literal issue. Its key order is not promised,
+ * The phrase an issue carries, kept as the phrase of its `message` as a view's data keeps one, so
+ * deep equality reads the issue as equal to the literal issue. Its key order is not promised,
  * because `phrasedIssue` writes `message` after the fields. Core registers the phrase again
  * wherever it copies an issue; a copy core does not make carries none.
  */
 import type { StandardSchemaV1 } from '@standard-schema/spec';
 
+import { keepPhrases, keptPhrase } from './data.js';
 import type { Phrase } from './phrase.js';
 
-/** The phrase registered for each issue core or a joining package built through `phrasedIssue`. */
-const issuePhrases = new WeakMap<object, Phrase>();
+/** Keeps the phrase behind an issue's `message`. */
+function keepIssuePhrase(issue: StandardSchemaV1.Issue, phrase: Phrase): void {
+  keepPhrases(issue, new Map([['message', phrase]]));
+}
 
 /** A new plain object, which an issue's members are assigned onto. */
 function blank(): object {
@@ -45,7 +48,7 @@ function phrasedIssue<Fields extends object>(
   const issue: StandardSchemaV1.Issue & Omit<Fields, 'message'> = Object.assign(blank(), fields, {
     message: phrase.text,
   });
-  issuePhrases.set(issue, phrase);
+  keepIssuePhrase(issue, phrase);
   return issue;
 }
 
@@ -69,15 +72,14 @@ function phrasedIssue<Fields extends object>(
  * @public
  */
 function issuePhrase(issue: StandardSchemaV1.Issue): Phrase | undefined {
-  const phrase = issuePhrases.get(issue);
-  return phrase !== undefined && phrase.text === issue.message ? phrase : undefined;
+  return keptPhrase(issue, 'message', issue.message);
 }
 
 /** Registers the phrase one issue carries for a copy core made of it, and answers the copy. */
 function carriedIssue<Issue extends StandardSchemaV1.Issue>(from: object, copy: Issue): Issue {
-  const phrase = issuePhrases.get(from);
-  if (phrase !== undefined && phrase.text === copy.message) {
-    issuePhrases.set(copy, phrase);
+  const phrase = keptPhrase(from, 'message', copy.message);
+  if (phrase !== undefined) {
+    keepIssuePhrase(copy, phrase);
   }
   return copy;
 }

@@ -5,9 +5,13 @@ use crate::messages;
 
 use std::sync::Arc;
 
-use loomcli_core::{DeclaredView, Glyph, View, ViewContext, escape, view};
+use loomcli_core::{
+    DeclaredView, Glyph, MessageText, PhrasedData, TextPhrases, View, ViewContext, escape,
+    localized_text, view,
+};
 
 use crate::line::graphemes;
+use crate::question::Shown;
 use crate::wording::literal;
 
 /// The kind of a question, which its frame and its answered line carry.
@@ -349,12 +353,20 @@ impl From<ListFrame> for QuestionFrame {
 pub struct AnsweredLine {
     /// The question's message.
     pub message: String,
-    /// The answer as a display string; `None` for a secret.
+    /// The answer as a display string; `None` for a secret. A confirm question's is the English
+    /// `yes` or `no`, which a view prints through [`localized_text`].
     pub answer: Option<String>,
     /// The question's kind; `None` reads as a typed answer.
     pub kind: Option<QuestionKind>,
     /// An editor answer's line count.
     pub lines: Option<usize>,
+    phrases: TextPhrases,
+}
+
+impl PhrasedData for AnsweredLine {
+    fn text_phrases(&self) -> &TextPhrases {
+        &self.phrases
+    }
 }
 
 impl AnsweredLine {
@@ -366,6 +378,23 @@ impl AnsweredLine {
             answer,
             kind: None,
             lines: None,
+            phrases: TextPhrases::default(),
+        }
+    }
+
+    /// The line a question of `kind` leaves, with the phrase behind its answer.
+    pub(crate) fn shown(message: String, kind: QuestionKind, shown: &Shown) -> Self {
+        let answer = shown.value.as_ref();
+        Self {
+            message,
+            answer: answer.map(|answer| answer.english().into_owned()),
+            kind: Some(kind),
+            lines: shown.lines,
+            phrases: answer
+                .and_then(MessageText::phrase)
+                .cloned()
+                .into_iter()
+                .collect(),
         }
     }
 
@@ -1608,12 +1637,9 @@ fn render_answered(data: &AnsweredLine, context: &ViewContext) -> String {
     let drawn = if answer.is_empty() && data.kind == Some(QuestionKind::Multiselect) {
         style.dim().apply(&context.localize(&messages::NONE))
     } else {
-        let text = match (data.kind, answer.as_str()) {
-            (Some(QuestionKind::Confirm), "yes") => context.localize(&messages::YES_ANSWER),
-            (Some(QuestionKind::Confirm), "no") => context.localize(&messages::NO_ANSWER),
-            _ => answer.clone(),
-        };
-        style.highlight().apply(&literal(&text))
+        style
+            .highlight()
+            .apply(&literal(&localized_text(data, answer, context)))
     };
     format!(
         "{} {} {} {drawn}\n",

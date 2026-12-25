@@ -20,6 +20,10 @@
       "types": "./dist/src/agent-hooks/plugin.d.ts",
       "import": "./dist/src/agent-hooks/plugin.js"
     },
+    "./agent-hooks/views": {
+      "types": "./dist/src/agent-hooks/views.d.ts",
+      "import": "./dist/src/agent-hooks/views.js"
+    },
     "./background": {
       "types": "./dist/src/background/plugin.d.ts",
       "import": "./dist/src/background/plugin.js"
@@ -171,6 +175,10 @@
     "./skills/extension": {
       "types": "./dist/src/skills/extension.d.ts",
       "import": "./dist/src/skills/extension.js"
+    },
+    "./skills/views": {
+      "types": "./dist/src/skills/views.d.ts",
+      "import": "./dist/src/skills/views.js"
     },
     "./step": {
       "types": "./dist/src/step.d.ts",

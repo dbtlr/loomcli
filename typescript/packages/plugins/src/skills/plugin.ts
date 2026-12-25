@@ -13,7 +13,6 @@ import { recordCall } from './registry.js';
 import { selectedCommands } from './selection.js';
 import { identity, judgeSettings } from './settings.js';
 import type { Declared } from './settings.js';
-import { statusText } from './status-text.js';
 import type { Target } from './targets.js';
 import type {
   SkillStatus,
@@ -24,6 +23,7 @@ import type {
   FolderSkillsSettings,
   SkillsSettings,
 } from './types.js';
+import { skillStatus } from './views.js';
 
 /** `claude`, or `agents` for Codex and the other agents that read the shared folder. */
 const agentInput = oneOf(['claude', 'agents']);
@@ -146,7 +146,7 @@ function statusCommand(declared: Declared) {
       short: 'C',
       type: 'string',
     })
-    .rows<SkillStatus>({ views: { text: { row: statusText } } })
+    .rows<SkillStatus>({ views: { text: skillStatus } })
     .views({ json: json<readonly SkillStatus[]>() })
     .action(async (context) => {
       const { statusRows } = await import('./status.js');
@@ -229,6 +229,7 @@ function skills(settings: SkillsSettings | FolderSkillsSettings): Plugin {
       recordGraph(graph, read);
       return undefined;
     },
+    views: [skillStatus],
   });
 }
 

@@ -662,6 +662,29 @@ A question draws in an input region, which it opens with `out.region({ input: tr
 | `cancelledLine` | `message`                                                                                 | `? Service port · cancelled`                          |
 | `questionLine`  | One piece of a question asked line by line, the [`QuestionLine`](#line-pieces) below      | `Project name [my-app]: `                             |
 
+**Text in the run's language.** The frame data holds Loom's sentences in English: the `issue` of `questionFrame` and of `questionLine`, the `none` a `refine` row's `hint` reads, and the `yes` or `no` of a confirm question's `answer`. A view that replaces one of these prints them through [`localizedText`](../core/localization.md#translated-text-in-a-views-data). One that reads the member directly prints English in every locale, and nothing warns about it. A view may still compare the member, such as an `answer` with `yes`. When an issue holds two sentences, the phrasebook sentence `issueSentences` joins them. Data an application builds, and a spread of a question's data, hold no translation of a string, so the default views print their `yes` as written. A replacement that passes a changed copy to Loom's view gives the copy the translated text.
+
+```ts
+import { escapeControlCharacters, localizedText, override } from '@loomcli/core';
+import { answeredLine, questionFrame } from '@loomcli/prompts/views';
+
+export const views = [
+  // Loom's own frame, one blank row above it, with its issue in upper case.
+  override(questionFrame, {
+    render: (data, context) => {
+      const issue = localizedText(data, 'issue', context)?.toUpperCase();
+      return `\n${questionFrame.render({ ...data, issue }, context)}`;
+    },
+  }),
+  override(answeredLine, {
+    render: (data, context) => {
+      const answer = localizedText(data, 'answer', context) ?? '';
+      return `${data.message}: ${context.style.escape(escapeControlCharacters(answer))}\n`;
+    },
+  }),
+];
+```
+
 `cursor` is the typed line's cursor, a grapheme index into `typed` from 0 to its grapheme count, the unit the editing keys move by. A view draws graphemes, so a grapheme index names a place it can draw, where a code unit or code point offset could fall inside an emoji or an accented letter. A secret's `typed` field is always the empty string and its `cursor` always 0, because a cursor that moved would show the secret's length. A question always supplies `cursor`, and the frame data declares it optional, so data an application builds by hand for `out.draw(data, questionFrame)` draws without one: an absent `cursor` is the end of `typed`, and the default view draws the cursor block over one space after the last grapheme. The default views use core's style tokens and glyphs:
 
 | Frame                    | Rendering                                                                                                     |

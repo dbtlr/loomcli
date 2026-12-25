@@ -8,17 +8,34 @@
  * - A format plugin failure prints its German sentence, and core's frame around an issue stays
  *   English when only the plugin pack's phrasebook is installed.
  * - The suggestions plugin's fix replaces the issue inside core's line and renders in German.
+ * - A view that replaces the rows of `skills status` or `hooks status` prints each note in German
+ *   through `localizedText`, while the JSON rows keep the English. `service.test.ts` holds the same
+ *   for the service views, and `prompts` for its own.
  * - Every subpath entry's declarations load the pack's registry member, so
  *   `phrasebook('@loomcli/plugins', …)` compiles for an author who imports any one of them.
  */
+import { mkdtempSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import { Application, Command, escapeControlCharacters, phrasebook } from '@loomcli/core';
-import type { View } from '@loomcli/core';
+import {
+  Application,
+  Command,
+  escapeControlCharacters,
+  localizedText,
+  override,
+  phrasebook,
+} from '@loomcli/core';
+import type { Plugin, View, ViewOverride } from '@loomcli/core';
+import { agentHooks } from '@loomcli/plugins/agent-hooks';
+import { agentHookStatus } from '@loomcli/plugins/agent-hooks/views';
 import { format } from '@loomcli/plugins/format';
 import { help } from '@loomcli/plugins/help';
 import { helpCommand } from '@loomcli/plugins/help/extension';
 import { localization } from '@loomcli/plugins/localization';
+import { skills } from '@loomcli/plugins/skills';
+import { skillStatus } from '@loomcli/plugins/skills/views';
 import { suggestions } from '@loomcli/plugins/suggestions';
 import { mockProcess } from '@loomcli/testing';
 import { oneOf } from '@loomcli/validators';
@@ -27,6 +44,10 @@ import { z } from 'zod';
 
 /** A German phrasebook for a few of the pack's sentences and labels. */
 const pluginsDe = phrasebook('@loomcli/plugins', {
+  'agent-hooks': {
+    missingHookNote: (name, agent) =>
+      `Füge ihn mit ${escapeControlCharacters(name)} hooks install --agent ${escapeControlCharacters(agent)} hinzu.`,
+  },
   format: {
     fieldsNeedEncoding: () =>
       'Die Option "--fields" gilt nur für json- und jsonl-Ausgaben. Entferne --fields.',
@@ -38,6 +59,9 @@ const pluginsDe = phrasebook('@loomcli/plugins', {
     commandsHeading: 'BEFEHLE',
     repeatableFact: 'wiederholbar',
     usageHeading: 'VERWENDUNG',
+  },
+  skills: {
+    globalSkillMissing: (install) => `Installiere ihn mit ${install}.`,
   },
   suggestions: {
     valueSuggestion: (name) => `Meintest du "${escapeControlCharacters(name)}"?`,
@@ -131,6 +155,67 @@ test("the suggestions plugin's fix replaces the issue inside core's line, in Ger
   expect(stderr).toBe('kit: Option "--mode": Meintest du "json"?\n');
   const english = await ran(app, ['--mode', 'jsno'], {});
   expect(english.stderr).toBe('kit: Option "--mode": Did you mean "json"?\n');
+});
+
+/** Runs `notes <argv>` in German on a mock process whose home is an empty temporary folder. */
+async function reported(plugins: Plugin, replacement: ViewOverride, argv: readonly string[]) {
+  const home = mkdtempSync(join(tmpdir(), 'loom-localized-rows-'));
+  try {
+    const mock = mockProcess({
+      argv: [...argv],
+      env: { LANG: 'de_DE.UTF-8' },
+      home,
+      platform: 'linux',
+      program: ['/home/me/.local/bin/notes'],
+      release: { build: 'distributed' },
+    });
+    const app = new Application('notes', {
+      plugins: [plugins, format(), german()],
+      views: [replacement],
+    });
+    await expect(app.run({ process: mock })).resolves.toBe(0);
+    return mock.stdout.text;
+  } finally {
+    rmSync(home, { force: true, recursive: true });
+  }
+}
+
+test('a view that replaces the rows of skills status prints each note in German', async () => {
+  const plugins = skills({
+    skills: [{ files: () => [{ content: '# Notes\n', path: 'SKILL.md' }], name: 'notes' }],
+  });
+  const replacement = override(skillStatus, {
+    row: (row, _index, context) =>
+      `${row.skill}: ${localizedText(row, 'notes', context).join(' ')}\n`,
+  });
+  const argv = ['skills', 'status', '--agent', 'claude'];
+  await expect(reported(plugins, replacement, argv)).resolves.toBe(
+    'notes: Installiere ihn mit notes skills install --agent claude.\n',
+  );
+  expect(
+    JSON.parse(await reported(plugins, replacement, [...argv, '--format', 'json'])),
+  ).toMatchObject([
+    {
+      notes: [
+        'Run notes skills install --agent claude to install it, once no skill reads modified or unmanaged.',
+      ],
+    },
+  ]);
+});
+
+test('a view that replaces the rows of hooks status prints each note in German', async () => {
+  const plugins = agentHooks({ hooks: [{ event: 'Stop', run: ['save'] }] });
+  const replacement = override(agentHookStatus, {
+    row: (row, _index, context) =>
+      `${row.event}: ${localizedText(row, 'notes', context).join(' ')}\n`,
+  });
+  const argv = ['hooks', 'status', '--agent', 'codex'];
+  await expect(reported(plugins, replacement, argv)).resolves.toBe(
+    'Stop: Füge ihn mit notes hooks install --agent codex hinzu.\n',
+  );
+  expect(
+    JSON.parse(await reported(plugins, replacement, [...argv, '--format', 'json'])),
+  ).toMatchObject([{ notes: ['Run notes hooks install --agent codex to add it.'] }]);
 });
 
 /** The manifest's exports map, each subpath with its declaration file. */

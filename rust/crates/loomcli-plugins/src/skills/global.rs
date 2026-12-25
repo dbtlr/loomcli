@@ -9,7 +9,7 @@ use loomcli_core::{CommandGraph, Error, FatalError, Host, Log, NoResult, Out, Ru
 
 use super::Declared;
 use super::load::{LoadedSkill, load_for_run};
-use super::targets::{Place, Target, global_places, selected_targets};
+use super::targets::{Place, SkillTarget, global_places, selected_targets};
 use super::{WritingVerb, messages};
 use crate::installation::{
     InstallOutcome, InstallRequest, InstallationError, Installed, InstalledFolder, PluginRecord,
@@ -28,8 +28,8 @@ pub(super) struct ChildRun<'a, R = NoResult> {
 }
 
 /// The plugin's file in the installation record for a target, `skills.<target>`.
-pub(super) fn record_name(target: Target) -> String {
-    format!("skills.{}", target.name())
+pub(super) fn record_name(target: SkillTarget) -> String {
+    format!("skills.{}", target.as_str())
 }
 
 /// A folder an install writes, with the name of the skill it holds.
@@ -54,7 +54,7 @@ fn folders_in(directory: &Path, loaded: &[LoadedSkill]) -> Vec<NamedFolder> {
 /// record's directory.
 pub(super) fn prepare<R>(
     run: &ChildRun<'_, R>,
-    agent: Option<Target>,
+    agent: Option<SkillTarget>,
 ) -> Result<(Vec<Place>, PathBuf), Error> {
     let places = global_places(run.name, run.host, &selected_targets(agent))?;
     let record = record_directory(run.name, run.host)?;
@@ -189,7 +189,7 @@ fn failure_of(run: &ChildRun<'_>, verb: WritingVerb, refused: &[Refusal]) -> Err
 /// What `install` and `update` read from the command line.
 pub(super) struct InstallRequestFacts {
     pub(super) verb: WritingVerb,
-    pub(super) agent: Option<Target>,
+    pub(super) agent: Option<SkillTarget>,
     pub(super) force: bool,
 }
 
@@ -210,7 +210,7 @@ async fn report_install(
         run.out.info(&line).await?;
     }
     for named in &entry.wanted {
-        let target = entry.recorded.place.target.name();
+        let target = entry.recorded.place.target.as_str();
         let line = match verb {
             WritingVerb::Update => messages::updated(&named.name, target, &named.folder.path),
             WritingVerb::Install => messages::installed(&named.name, target, &named.folder.path),
@@ -401,7 +401,7 @@ async fn remove_target(run: &ChildRun<'_>, record: &Path, entry: &Recorded) -> R
 /// the child states each.
 pub(super) async fn uninstall_global(
     run: &ChildRun<'_>,
-    agent: Option<Target>,
+    agent: Option<SkillTarget>,
 ) -> Result<(), Error> {
     let (places, record) = prepare(run, agent)?;
     let acting = acting_places(run, places, false).await?;

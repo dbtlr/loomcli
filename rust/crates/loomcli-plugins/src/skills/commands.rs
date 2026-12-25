@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use loomcli_core::{Command, Context, Error, Inputs, Plugin, RowView, RowViews, RowsResult};
+use loomcli_core::{
+    Command, Context, Error, Inputs, Plugin, RowViews, RowsResult, ViewContribution,
+};
 use loomcli_validators::one_of;
 
 use super::Declared;
@@ -11,7 +13,7 @@ use super::WritingVerb;
 use super::global::{ChildRun, InstallRequestFacts, install_global, uninstall_global};
 use super::project::{ProjectDirectory, ProjectRequest, directory_needs_project, install_project};
 use super::status::{self, SkillStatus};
-use super::targets::Target;
+use super::targets::SkillTarget;
 use crate::PACKAGE_NAME;
 use crate::format::views::json;
 
@@ -41,8 +43,8 @@ struct UninstallInputs {
 }
 
 /// The target `--agent` named; the validator already limited the value to the two names.
-fn target_of(agent: Option<&str>) -> Option<Target> {
-    agent.and_then(Target::named)
+fn target_of(agent: Option<&str>) -> Option<SkillTarget> {
+    agent.and_then(SkillTarget::named)
 }
 
 /// The run a child acts on, read from its action context.
@@ -143,7 +145,7 @@ fn status_command(declared: &Arc<Declared>) -> Command<StatusInputs, RowsResult<
         .inputs::<StatusInputs>()
         .rows(
             RowViews::new()
-                .view("text", RowView::new(status::text))
+                .view("text", super::views::skill_status())
                 .view("json", json::<[SkillStatus]>()),
         )
         .action(
@@ -184,6 +186,7 @@ pub(super) fn plugin(declared: Declared) -> Plugin {
             super::graphs::record(graph, &selections);
             Ok(())
         })
+        .views([ViewContribution::from(super::views::skill_status())])
         .commands([Command::new("skills")
             .description("Install this application's agent skills.")
             .command(install_command(&declared))

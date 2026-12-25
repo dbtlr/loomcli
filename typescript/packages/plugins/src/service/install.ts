@@ -1,10 +1,9 @@
 /*
  * The install result: Loom's members, the names they reserve, and the install text view.
  */
-import { nowrap } from '@loomcli/core';
+import { localizedText, nowrap, phrasedData } from '@loomcli/core';
 import type { ViewContext } from '@loomcli/core';
 
-import { localizedNotes, phrasedNotes } from '../phrased-notes.js';
 import { shown } from '../wording.js';
 import type { Installed } from './children.js';
 import { memberRows, rowsText } from './members.js';
@@ -38,7 +37,7 @@ function installOf(
 ): ServiceInstall {
   const { prepared, reading, session, start, written } = installed;
   const { label, unit } = prepared.service;
-  return {
+  return phrasedData({
     label,
     unit,
     manager: prepared.backend.name,
@@ -47,11 +46,11 @@ function installOf(
     running: reading?.running ?? false,
     ...(reading?.pid === undefined ? {} : { pid: reading.pid }),
     ...(session.session === undefined ? {} : { session: session.session }),
-    notes: phrasedNotes(session.notes),
+    notes: session.notes,
     ...(output === undefined ? {} : { output }),
     ...(logs === undefined ? {} : { logs }),
     statusCommand: command,
-  };
+  });
 }
 
 /**
@@ -69,7 +68,7 @@ function installText(result: Readonly<ServiceInstallResult>, context: ViewContex
     [localize(servicePhrase('unitLabel')), nowrap(style.escape(unitRow))],
     ...outputRows(result.output, style, localize),
     ...logRows(result.logs, style, localize),
-    ...localizedNotes(result.notes, context).map((note): Row => [
+    ...localizedText(result, 'notes', context).map((note): Row => [
       localize(servicePhrase('noteLabel')),
       shown(note),
     ]),

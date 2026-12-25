@@ -123,6 +123,26 @@ The same holds for the rest of your code. A validator that throws, instead of re
 - A defect never reaches an override in a development build. In a distributed build, `override(InternalError, …)` replaces the generic message for a defect. A declaration fault that reaches a run is a `DeclarationError`, which does not extend `InternalError`, so replace its message with `override(DeclarationError, …)`.
 - Under `run()`, when the view a failed run reads declares a media type that a [failure encoder](../../../../../../docs/core/failure-views.md#failure-encoders) answers, such as the formatter's `application/json`, the encoder writes the failure form on stderr and no view renders. A failed run reads the view a middleware assigned, as `--format json` does, else an invocation's starting view, else the declared default. It never reads the piped view. So a script that asked for `--format json` reads JSON on failure too, and a run that prints JSON in a pipe only through its piped view writes the failure's text.
 
+## Print Loom's text in a view that replaces its own
+
+When you replace a view of a plugin or a prompt, some of its data is a sentence of Loom's: the `notes` of `serviceInstall`, `serviceStatus`, `skillStatus`, and `agentHookStatus`, the `issue` of `questionFrame` and `questionLine`, the `hint` of a `refine` row, and the `answer` of a confirm question's `answeredLine`. The data is English, so its JSON is the same in every locale. Read it through `localizedText(data, member, context)`, which answers the run's language. A view that reads the member directly stays in English, with no warning.
+
+```ts
+import { escapeControlCharacters, localizedText, override } from "@loomcli/core";
+import { serviceStatus } from "@loomcli/plugins/service/views";
+
+export const briefStatus = override(serviceStatus, {
+  render: (status, context) =>
+    [`${status.label}: ${status.state}`, ...localizedText(status, "notes", context)]
+      .map((line) => `${context.style.escape(escapeControlCharacters(line))}\n`)
+      .join(""),
+});
+```
+
+- Pass the data the view received. A spread keeps the translations of its lists and loses those of its strings, and a list you filter or map loses its own. To hand a changed copy to Loom's view, put the translated text in the copy.
+- Test it with a whole run: install `localization()` with a phrasebook and set `mockProcess({ locale: 'de-DE' })`.
+- A plugin of your own makes such data with `phrasedData`, under [Translated text in a view's data](../../../../../../docs/core/localization.md#translated-text-in-a-views-data).
+
 ## Write the message in the failure voice
 
 Every operator message says what went wrong and what to do instead. [Failure message voice](../../../../../../docs/core/failures.md#failure-message-voice) states the rules Loom's own messages follow; Loom cannot check yours, so apply them yourself:

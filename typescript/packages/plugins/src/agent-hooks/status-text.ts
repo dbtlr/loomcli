@@ -2,10 +2,9 @@
  * The text view of a `hooks status` row, apart from the module that reads the agents' files, so a
  * run of another Command never loads that one.
  */
-import { width } from '@loomcli/core';
+import { localizedText, width } from '@loomcli/core';
 import type { ViewContext } from '@loomcli/core';
 
-import { localizedNotes } from '../phrased-notes.js';
 import { shown } from '../wording.js';
 import { hooksPhrase } from './phrases.js';
 import type { AgentHookStatus } from './types.js';
@@ -24,7 +23,7 @@ function statusText(row: Readonly<AgentHookStatus>, index: number, context: View
     ...row.commands.map(
       (command) => [localize(hooksPhrase('hookCommandLabel')), shown(command)] as const,
     ),
-    ...localizedNotes(row.notes, context).map(
+    ...localizedText(row, 'notes', context).map(
       (note) => [localize(hooksPhrase('hookNoteLabel')), shown(note)] as const,
     ),
   ];

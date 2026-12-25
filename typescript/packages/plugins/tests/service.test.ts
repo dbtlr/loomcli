@@ -203,6 +203,7 @@ interface Scenario {
   readonly description?: string | null;
   readonly status?: 'extras' | 'reserved' | 'throw';
   readonly overrideStatus?: boolean;
+  readonly overrideNotes?: boolean;
   readonly installed?: 'extras' | 'reserved' | 'throw';
   readonly overrideInstall?: boolean;
   readonly answers?: Answers;
@@ -258,6 +259,7 @@ async function run(box: Box, argv: string[], scenario: Scenario = {}) {
     platform: scenario.platform ?? 'linux',
     status: scenario.status,
     overrideStatus: scenario.overrideStatus,
+    overrideNotes: scenario.overrideNotes,
     installed: scenario.installed,
     overrideInstall: scenario.overrideInstall,
     callbackLog: box.callbackLog,
@@ -1730,6 +1732,39 @@ describe('status', () => {
       'Lingering is off, so com.acme.notes stops when you log out. Run loginctl enable-linger to keep it running.',
     ]);
   });
+
+  it.each([
+    { child: 'install', scenario: { installed: 'extras' } },
+    { child: 'status', scenario: { status: 'extras' } },
+  ] as const)(
+    "a view that replaces the $child text prints the merged result's notes in the run language",
+    async ({ child, scenario }) => {
+      const box = sandbox();
+      const first = await run(box, ['install']);
+      expect(first.status).toBe(0);
+      const localized = {
+        ...scenario,
+        answers: {
+          ...shown('active', 4120),
+          [`loginctl show-user ${uid} --property=State,Linger`]: { stdout: 'Linger=no\n' },
+        },
+        env: { LANG: 'de_DE.UTF-8' },
+        german: true,
+        overrideNotes: true,
+      } satisfies Scenario;
+      const text = await run(box, [child], localized);
+      expect(text.stdout).toBe(
+        '127.0.0.1:8080\nLingering ist aus, also hält com.acme.notes beim Abmelden an.\n',
+      );
+      const json = await run(box, [child, '--format', 'json'], localized);
+      expect(JSON.parse(json.stdout)).toMatchObject({
+        listen: '127.0.0.1:8080',
+        notes: [
+          'Lingering is off, so com.acme.notes stops when you log out. Run loginctl enable-linger to keep it running.',
+        ],
+      });
+    },
+  );
 
   it("the author's members follow Loom's in status, scalars print as rows under the notes, and the callback receives Loom's result", async () => {
     const box = sandbox();

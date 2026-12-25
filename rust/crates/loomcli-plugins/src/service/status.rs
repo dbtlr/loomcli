@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use loomcli_core::inputs::display_word;
 use loomcli_core::{
-    CommandGraph, DirectoryFacts, Error, Host, MessageText, ViewContext, nowrap, read_extension,
+    CommandGraph, DirectoryFacts, Error, Host, MessageText, PhrasedData, TextPhrases, ViewContext,
+    localized_text, nowrap, read_extension,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -17,7 +18,6 @@ use super::messages;
 use crate::aligned_rows::aligned_rows;
 use crate::logging::extension::{LOGGING_FILES, resolve_logging_files};
 use crate::wording::shown;
-use loomcli_core::Phrase;
 
 /// The user's login session, as the session read reported it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -106,16 +106,23 @@ pub struct ServiceStatus {
     /// The user's login session, when the session read answered for an installed unit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<ServiceSession>,
-    /// Sentences about the user's session and an unreadable state.
+    /// Sentences about the user's session and an unreadable state, in English. A view prints each
+    /// through [`localized_text`].
     pub notes: Vec<String>,
     #[serde(skip)]
-    pub(super) note_phrases: NotePhrases,
+    pub(super) phrases: TextPhrases,
     /// The configured stdout and stderr file, when set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<ServiceFile>,
     /// Where logs go, when the logging plugin provides its file fact.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub logs: Option<ServiceLogs>,
+}
+
+impl PhrasedData for ServiceStatus {
+    fn text_phrases(&self) -> &TextPhrases {
+        &self.phrases
+    }
 }
 
 /// The result `status` sends: Loom's members, then the members the `status` callback added, in the
@@ -165,7 +172,7 @@ impl ServiceStatus {
         output: Option<ServiceFile>,
         logs: Option<ServiceLogs>,
     ) -> Self {
-        let (notes, note_phrases) = notes_of(&session.notes);
+        let (notes, phrases) = notes_of(&session.notes);
         Self {
             label: subject.label.to_owned(),
             unit: subject.unit.to_string_lossy().into_owned(),
@@ -177,7 +184,7 @@ impl ServiceStatus {
             last_exit_code: reading.last_exit_code,
             session: session.session,
             notes,
-            note_phrases,
+            phrases,
             output,
             logs,
         }
@@ -298,24 +305,19 @@ pub(super) fn log_rows(logs: Option<&ServiceLogs>, context: &ViewContext) -> Vec
     }
 }
 
-/// One `note` row per note, localized through its phrase when the phrase still reads as the note.
+/// One `note` row per note, in the run's language.
 pub(super) fn note_rows(
+    data: &impl PhrasedData,
     notes: &[String],
-    phrases: &NotePhrases,
     context: &ViewContext,
 ) -> Vec<(String, String)> {
     notes
         .iter()
-        .enumerate()
-        .map(|(index, note)| {
-            let phrase = phrases
-                .0
-                .get(index)
-                .and_then(Option::as_ref)
-                .filter(|phrase| phrase.text() == note);
-            let value =
-                phrase.map_or_else(|| shown(note), |phrase| shown(&context.localize(phrase)));
-            (context.localize(&messages::NOTE_LABEL), value)
+        .map(|note| {
+            (
+                context.localize(&messages::NOTE_LABEL),
+                shown(&localized_text(data, note, context)),
+            )
         })
         .collect()
 }
@@ -330,7 +332,7 @@ pub(super) fn status_text(result: &ServiceStatusResult, context: &ViewContext) -
     )];
     rows.extend(output_rows(status.output.as_ref(), context));
     rows.extend(log_rows(status.logs.as_ref(), context));
-    rows.extend(note_rows(&status.notes, &status.note_phrases, context));
+    rows.extend(note_rows(status, &status.notes, context));
     rows.extend(member_rows(&result.extras));
     format!(
         "{}: {}\n{}",
@@ -340,25 +342,16 @@ pub(super) fn status_text(result: &ServiceStatusResult, context: &ViewContext) -
     )
 }
 
-/// The notes as English text, and the phrase each one came from, for a view to localize.
-pub(super) fn notes_of(notes: &[MessageText]) -> (Vec<String>, NotePhrases) {
+/// The notes as English text, and the phrases behind them.
+pub(super) fn notes_of(notes: &[MessageText]) -> (Vec<String>, TextPhrases) {
     (
         notes
             .iter()
             .map(|note| note.english().into_owned())
             .collect(),
-        NotePhrases(notes.iter().map(|note| note.phrase().cloned()).collect()),
+        notes
+            .iter()
+            .filter_map(|note| note.phrase().cloned())
+            .collect(),
     )
 }
-
-/// Phrase metadata has no bearing on equality, which compares the public English notes.
-#[derive(Clone, Debug, Default)]
-pub(super) struct NotePhrases(Vec<Option<Phrase>>);
-
-impl PartialEq for NotePhrases {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-impl Eq for NotePhrases {}

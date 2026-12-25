@@ -461,7 +461,7 @@ pub(crate) async fn ask_editor<I, R: 'static, T>(
                             context.out.draw(&answered, &answered_line()).await?;
                         } else {
                             answered = Some(Shown {
-                                value: Some(first),
+                                value: Some(first.into()),
                                 lines: Some(lines.len()),
                             });
                         }

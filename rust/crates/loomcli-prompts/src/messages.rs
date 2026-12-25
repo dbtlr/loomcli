@@ -79,6 +79,11 @@ mod sentences {
         format!("{}: {sentence}", escape_control_characters(label))
     }
 
+    /// Two issues said on one line, each a whole sentence.
+    pub(crate) fn issue_sentences(first: &str, second: &str) -> String {
+        format!("{first} {second}")
+    }
+
     pub(crate) fn unselectable(values: &[String]) -> String {
         format!(
             "Cannot select {}. Choose from the list.",

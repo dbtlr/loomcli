@@ -6,6 +6,9 @@
 //! replacement receives the whole result, the author's members included, and owns its own
 //! escaping, layout, and final newline. The `json` view is unchanged.
 //!
+//! A result's notes are English, so a replacement prints each through
+//! [`localized_text`](loomcli_core::localized_text), with `result.install` or `result.status`.
+//!
 //! ```
 //! use loomcli_core::{Application, Command, Context, View, ViewContext, override_view};
 //! use loomcli_plugins::service::service;

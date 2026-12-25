@@ -347,6 +347,20 @@ export const notes = new Application('notes', {
 
 An application replaces either view with `override` under [Views](../core/views.md). A replacement receives the merged result, including the author's members typed as `unknown`. It changes the text presentation alone. The bare `json()` view continues to render the same data independently.
 
+The result's `notes` are English, as they are in its JSON. A replacement prints them through [`localizedText`](../core/localization.md#translated-text-in-a-views-data), which answers them in the run's language, and keeps doing so on the merged result. A replacement that reads `notes` directly prints English in every locale, and nothing warns about it.
+
+```ts
+import { escapeControlCharacters, localizedText, override } from '@loomcli/core';
+import { serviceInstall } from '@loomcli/plugins/service/views';
+
+export const briefInstall = override(serviceInstall, {
+  render: (install, context) =>
+    [`Installed ${install.label}.`, ...localizedText(install, 'notes', context)]
+      .map((line) => `${context.style.escape(escapeControlCharacters(line))}\n`)
+      .join(''),
+});
+```
+
 ## At -v and in the log
 
 | Level | Line | When |

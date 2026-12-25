@@ -162,6 +162,30 @@ Feature `localization`. Use `localization().language(tag, books)` to install a p
 - **Operator**. Loom matches phrasebooks against the first subtag of the run's canonical locale. The first nonempty value of `LC_ALL`, `LC_MESSAGES`, or `LANG` sets the locale unless the process handle supplies one. `LANG=de_AT.UTF-8` selects the `de` phrasebooks.
 - **Author**. Supply translations for the packages whose sentences you want to localize. Loom uses the first installed phrasebook that supplies each sentence and falls back to English for missing translations. Machine-readable failure forms and log records keep the English text. Plain fallback failure reports use English, and declared descriptions keep their original wording.
 
+#### Print a translation in your own view
+
+A view that replaces one of Loom's reads its notes in English. Pass each through `localized_text`, with the data that holds it, to print it in the run's language. Without the call the view prints English, and nothing warns about it.
+
+```rust
+use loomcli_core::{RowView, ViewContext, escape_control_characters, localized_text, override_view};
+use loomcli_plugins::skills::views::{SkillStatus, skill_status};
+
+let brief = override_view(
+	skill_status(),
+	RowView::new(|row: &SkillStatus, _index: usize, context: &ViewContext| {
+		let shown = |text: &str| context.style.escape(&escape_control_characters(text));
+		let mut lines = format!("{}: {}\n", shown(&row.skill), row.state.as_str());
+		for note in &row.notes {
+			lines += &format!("  {}\n", shown(&localized_text(row, note, context)));
+		}
+		lines
+	}),
+);
+# let _ = brief;
+```
+
+`service::views::service_install()` and `service_status()`, `agent_hooks::views::agent_hook_status()`, and a confirm question's `answer` in `loomcli_prompts::views::answered_line()` work the same way. A question's issue and hint are already translated.
+
 #### Write a phrasebook
 
 For each message module you want to translate, implement its generated trait in the package's `phrasebooks` module. Override a method for each translated sentence and return `Some` with the translation. The remaining methods default to `None`. Escape each value exactly as the English body does. A sentence in marked text, which is a `FatalError`'s, an output method's, or a hint, takes `escape(&escape_control_characters(value))`. The question in the prompts' `interaction_unavailable` is the author's marked text already, so it takes `escape_control_characters(value)` alone, which keeps its styles. A sentence in plain text, which is every other failure's or an issue, takes `escape_control_characters(value)` alone, because Loom escapes it whole. For a path or URL the English body frames with `nowrap`, use `nowrap(&escape(&escape_control_characters(value)))` with the public functions from `loomcli_core`. Preserve values that the English body repeats as written, such as a validator's issue sentence.

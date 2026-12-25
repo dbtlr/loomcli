@@ -70,6 +70,8 @@ export { plugin } from './plugins/plugin.js';
 export { processHandle } from './host/process-handle.js';
 export { resolveTimeZone } from './host/time-zone.js';
 export { resolveLocale } from './host/locale.js';
+export { localizedText, phrasedData } from './localization/data.js';
+export type { EnglishText, LocalizedText } from './localization/data.js';
 export { issuePhrase, phrasedIssue } from './localization/issues.js';
 export { failureLines } from './localization/lines.js';
 export { Phrase, phrases, replaceValue } from './localization/phrase.js';

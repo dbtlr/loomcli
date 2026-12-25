@@ -17,6 +17,7 @@ mod editing;
 mod editor;
 mod line_questions;
 mod lists;
+mod localization;
 mod message_voice;
 mod progress;
 mod questions;
