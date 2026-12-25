@@ -2169,15 +2169,27 @@ be resolved or searched leaves the decision to the child. A refresh child that e
 
 ### Service
 
-`service(label, run)` builds the plugin for one systemd user unit on Linux or one launchd
-user agent on macOS. The label is a reverse-DNS name. The run words route to an application
-Command with an action. The builder has three optional unit settings.
+`service(label, run)` builds the plugin for one systemd unit on Linux or one launchd job on
+macOS: the user's, or with `--system` the system's, when the application allows it. The label is a reverse-DNS name. The run words route to an application
+Command with an action. The builder has these optional unit settings.
 
 | Setter | Contract |
 | --- | --- |
-| `.environment(callback)` | Install calls `Fn(&Host) -> Result<Env, Error>` with the install run's host. The unit stores the returned names and values in name order. The unit file has mode `600`, so only the account that installs the service, and root, can read them. A callback error takes the ordinary failure path. |
-| `.output(path)` | The manager appends stdout and stderr to the same file. A relative path resolves against the host's home. Install creates the parent folder before calling the manager. Uninstall keeps the output file and folder. |
+| `.environment(callback)` | Install calls `Fn(&Host, &EnvironmentContext<'_>) -> Result<Env, Error>` with the install run's host, its `options`, and the `account` of a system service, `None` for a user service. The unit stores the returned names and values in name order. A user service's unit file has mode `600`, so only the account that installs the service, and root, can read them. Every account can read those of a system service. A callback error takes the ordinary failure path. |
+| `.output(path)` | The manager appends stdout and stderr to the same file. A relative path resolves against the host's home. Install creates the parent folder before calling the manager. A system service keeps a relative path's file name in the platform's log folder, and install creates the file for the account. Uninstall keeps the output file and folder. |
 | `.stop_timeout(milliseconds)` | A positive `u64` in milliseconds. Set it above the Application's shutdown timeout. Loom writes systemd's `TimeoutStopSec` in milliseconds and launchd's `ExitTimeOut` in whole seconds rounded up. On macOS 26.4 and later, launchd caps the effective timeout at 60 seconds. |
+| `.system()` | Allows a system service with Loom's choices. |
+| `.system_with(callback)` | Allows a system service. `install --system` calls `Fn(SystemContext<'_>) -> BoxFuture<'_, Result<SystemChoices, Error>>` once, after it reads the account and before it writes anything. The later of the two calls stands. |
+
+`options` in both contexts is an `InstallOptions`, read by name as `ctx.option::<T>(name)` reads an
+action's: every global option and every option of `service install`, one a plugin adds in
+`on_command_attach` included. `SystemContext` also holds `host`, `account: &ServiceAccount`,
+`program: SystemProgram`, with `path` and `changeable`, `output: Option<&Path>`, and
+`working_directory: &Path`. Its paths and the account's `home` are native. `SystemChoices` is a
+builder with `.output(path)`, `.working_directory(path)`, and `.program(path)`, each an
+`impl Into<PathBuf>`, and its default keeps Loom's choices. A chosen path outside UTF-8 fails
+install, because a unit file and a child's arguments hold text.
+[A system service](../../../docs/plugins/service.md#a-system-service) states the behavior.
 
 An empty output path or a zero timeout raises the `@loomcli/plugins/service/settings`
 declaration diagnostic at its setter. Install refuses control characters in the paths and
@@ -2193,7 +2205,8 @@ write. If the fact declares no files and `output` is unset, `status` reports `Se
 with `ServiceConsoleCapture::Journald` or `ServiceConsoleCapture::None`. The `service` feature can
 read the file fact with the logging writers disabled.
 
-`ServiceStatus` carries `session: Option<ServiceSession>` after
+`ServiceStatus` and `ServiceInstall` carry `account: Option<String>` after `unit`, for a system
+service alone. `ServiceStatus` carries `session: Option<ServiceSession>` after
 `last_exit_code`; the JSON spells its members `loggedIn` and `lingering`. On launchd, `install`,
 `start`, and `restart` read `launchctl print gui/<uid>` before they activate the agent, under the
 five-second read limit, and with no login session `install` leaves the agent for the next login.

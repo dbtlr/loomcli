@@ -855,7 +855,7 @@ async fn a_returned_working_directory_the_account_cannot_open_fails() {
 const STRICT_UMASK: &str = "LOOM_TEST_STRICT_UMASK";
 
 /// The files a system install leaves, whose modes no umask decides. It runs under the umask of the
-/// test process, and under 077 through [`the_files_hold_their_modes_under_a_strict_umask`].
+/// test process, and under 777 through [`the_files_hold_their_modes_under_a_strict_umask`].
 #[tokio::test]
 async fn the_files_hold_their_modes() {
     for platform in PLATFORMS {
@@ -880,10 +880,13 @@ async fn the_files_hold_their_modes() {
 }
 
 // The umask belongs to the whole process, so this binary starts again under a shell that sets it.
+// One that takes every bit away shows that each mode is set and none is left to the umask.
 #[test]
 fn the_files_hold_their_modes_under_a_strict_umask() {
+    // The folder that holds every sandbox exists before the child needs it.
+    drop(SystemBox::linux());
     let child = std::process::Command::new("/bin/sh")
-        .args(["-c", "umask 077 && exec \"$@\"", "sh"])
+        .args(["-c", "umask 777 && exec \"$@\"", "sh"])
         .arg(std::env::current_exe().unwrap())
         .args([
             "--exact",

@@ -500,9 +500,9 @@ Feature `self-update`; `self_update()`, with `.after_replace(hook)`, `.notices(o
 
 ### Service
 
-Feature `service`. `service(label, run)` declares a per-user service.
+Feature `service`. `service(label, run)` declares a service that runs one of the application's Commands, for the user or, when the application allows it, for a named account.
 
-- **Author:** `.environment(callback)` writes the environment values returned by the callback to the unit file only. `.output(path)` puts stdout and stderr on the same file in the unit. `.stop_timeout(milliseconds)` puts the manager's stop timeout in the unit. `.installed(callback)` and `.status(callback)` add the application's own members to the results of `install` and `status`.
+- **Author:** `.environment(callback)` writes the environment values returned by the callback, which reads the host, the options of the install, and the account, to the unit file only. `.system()` allows [a system service](shipping.md#a-system-service), and `.system_with(callback)` allows one with a callback that decides each install. `.output(path)` puts stdout and stderr on the same file in the unit. `.stop_timeout(milliseconds)` puts the manager's stop timeout in the unit. `.installed(callback)` and `.status(callback)` add the application's own members to the results of `install` and `status`.
 - **Operator:** `service status` shows an `output` row when the unit has an output file and one `log` row per file the logging plugin writes. When the logging plugin is installed but writes to no file, and the unit has no output file, one `log` row says where the service manager sends the console output: to journald under systemd, and nowhere under launchd.
 
 See [the service plugin in the shipping guide](shipping.md#the-service-plugin).
