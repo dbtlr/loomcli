@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use loomcli_core::{
-    AnyPlugin, Application, Build, Command, Context, GroupApplication, Opt, ReleaseFacts,
+    AnyPlugin, Application, Build, Command, Context, Env, GroupApplication, Opt, ReleaseFacts,
     RunOptions,
 };
 use loomcli_testing::{MockFields, ProgramAnswer, ProgramCall, Waits, mock_process};
@@ -84,10 +84,10 @@ fn places_in(root: &Path, owner: u32) -> PlacesByManager {
     }
 }
 
-/// One call a scripted program received: the `PATH` it saw and its words.
+/// One call a scripted program received: its environment and its words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Call {
-    pub(super) path: String,
+    pub(super) env: Env,
     pub(super) words: String,
 }
 
@@ -473,7 +473,7 @@ impl Script {
             .collect::<Vec<_>>()
             .join(" ");
         self.calls.lock().unwrap().push(Call {
-            path: call.env.get("PATH").cloned().unwrap_or_default(),
+            env: call.env.clone(),
             words: words.clone(),
         });
         let mut used = self.used.lock().unwrap();

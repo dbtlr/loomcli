@@ -46,6 +46,8 @@ use super::{ServiceAccount, SystemChoices};
 const INSTALL: [&str; 4] = ["install", "--system", "--account", "svc"];
 const AGAIN: &str = "sudo notes service install --system --account svc";
 const PLATFORMS: [&str; 2] = ["linux", "darwin"];
+/// The `PATH` every call of a system service receives.
+const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/tools";
 
 /// Joins the words of a case after another's.
 fn with<'a>(words: &[&'a str], more: &[&'a str]) -> Vec<&'a str> {
@@ -782,6 +784,26 @@ async fn a_script_a_runtime_runs_is_read_and_a_word_that_is_no_path_is_not_asked
 }
 
 #[tokio::test]
+async fn a_check_receives_path_alone() {
+    for platform in PLATFORMS {
+        let system = SystemBox::new(platform);
+        let scenario = Scenario {
+            env: vec![("DEPLOY_TOKEN", "s3cret".into())],
+            ..Scenario::default()
+        };
+        installed(&system, scenario).await;
+        let checks: Vec<Env> = system
+            .records()
+            .into_iter()
+            .filter(|call| call.words.starts_with("runuser ") || call.words.starts_with("sudo "))
+            .map(|call| call.env)
+            .collect();
+        let path = Env::from([("PATH".to_owned(), SYSTEM_PATH.to_owned())]);
+        assert_eq!(checks, [path.clone(), path]);
+    }
+}
+
+#[tokio::test]
 async fn another_exit_code_of_a_check_names_the_whole_call() {
     let system = SystemBox::linux();
     let call = system.asks("-x", &system.program);
@@ -1096,7 +1118,7 @@ async fn on_linux_the_unit_names_the_account_and_is_reloaded_enabled_and_restart
         ]
     );
     for call in system.records() {
-        assert_eq!(call.path, "/usr/bin:/bin:/usr/sbin:/sbin:/opt/tools");
+        assert_eq!(call.env["PATH"], SYSTEM_PATH);
     }
     let unit = system.unit.display();
     assert_eq!(lines(&ran.stderr), [format!("Wrote {unit}.")]);

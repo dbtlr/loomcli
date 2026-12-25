@@ -58,6 +58,8 @@ const boxes: SystemBox[] = [];
 const install = ['install', '--system', '--account', 'svc'];
 const again = 'sudo notes service install --system --account svc';
 const platforms: Platform[] = ['linux', 'darwin'];
+/** The `PATH` every call of a system service receives. */
+const systemPath = '/usr/bin:/bin:/usr/sbin:/sbin:/opt/tools';
 
 function sandbox(platform: Platform = 'linux'): SystemBox {
   const box = systemBox(platform);
@@ -603,6 +605,13 @@ describe('the program', () => {
     ]);
   });
 
+  it.each(platforms)('on %s, a check receives PATH alone', async (platform) => {
+    const box = sandbox(platform);
+    await installed(box, { env: { DEPLOY_TOKEN: 's3cret' } });
+    const checks = box.calls.filter(({ words }) => /^(?:runuser|sudo) /u.test(words));
+    expect(checks.map(({ env }) => env)).toEqual([{ PATH: systemPath }, { PATH: systemPath }]);
+  });
+
   it('another exit code of a check names the whole call', async () => {
     const box = sandbox();
     const call = asks(box, '-x', box.program);
@@ -839,9 +848,7 @@ describe('the unit', () => {
       box.show,
       box.show,
     ]);
-    expect(box.calls.map(({ path }) => path)).toEqual(
-      box.calls.map(() => '/usr/bin:/bin:/usr/sbin:/sbin:/opt/tools'),
-    );
+    expect(box.calls.map(({ env }) => env.PATH)).toEqual(box.calls.map(() => systemPath));
     expect(result).toEqual({
       status: 0,
       stderr: expect.stringContaining(`Wrote ${box.unit}.\n`),

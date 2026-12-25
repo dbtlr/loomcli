@@ -83,7 +83,7 @@ function systemBox(platform: Platform) {
   folder(places.logs);
   return {
     accountHome: folder(join(root, 'home/svc')),
-    calls: [] as { path: string; words: string }[],
+    calls: [] as { env: Readonly<Record<string, string | undefined>>; words: string }[],
     home: folder(join(root, 'home/me')),
     log: join(places.logs, 'notes/notes.log'),
     places,
@@ -172,7 +172,7 @@ function programsOf(box: SystemBox, answers: Answers, missing: readonly string[]
         throw new Error(`No ${name} here.`);
       }
       const words = [name, ...call.args].join(' ');
-      box.calls.push({ path: call.env.PATH ?? '', words });
+      box.calls.push({ env: call.env, words });
       const rule = answers[words] ?? {};
       const results = Array.isArray(rule) ? rule : [rule];
       const turn = used.get(words) ?? 0;

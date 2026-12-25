@@ -159,7 +159,8 @@ pub(super) async fn look_up_account(
     account.ok_or_else(|| FatalError::new(messages::account_missing(name)).into())
 }
 
-/// Whether the account can use a path, as `test` answers when the account runs it.
+/// Whether the account can use a path, as `test` answers when the account runs it. The account can
+/// read the environment of its own processes, so this one receives none of root's but `PATH`.
 pub(super) async fn can_use(
     manager: &Manager<'_>,
     backend: Backend,
@@ -180,6 +181,14 @@ pub(super) async fn can_use(
             "sudo",
             &["-n", "-u", account, "--", "/bin/test", flag, path],
         ),
+    };
+    let path = manager.env.get("PATH");
+    let manager = Manager {
+        env: path
+            .map(|path| ("PATH".to_owned(), path.clone()))
+            .into_iter()
+            .collect(),
+        ..*manager
     };
     let (code, _) = manager.expect_read(&ask, &[SUCCEEDED, REFUSED]).await?;
     Ok(code == SUCCEEDED)

@@ -138,7 +138,10 @@ async function lookUpAccount(
   return account;
 }
 
-/** Whether the account can use a path, as `test` answers when the account runs it. */
+/**
+ * Whether the account can use a path, as `test` answers when the account runs it. The account can
+ * read the environment of its own processes, so this one receives none of root's but `PATH`.
+ */
 async function canUse(
   manager: Manager,
   platform: keyof PlacesByManager,
@@ -149,7 +152,8 @@ async function canUse(
   }: { readonly account: string; readonly flag: Access; readonly path: string },
 ): Promise<boolean> {
   const call = accounts[platform].ask(account, flag, path);
-  const { code } = await expectRead(manager, call, [succeeded, refused]);
+  const { PATH } = manager.env;
+  const { code } = await expectRead({ ...manager, env: { PATH } }, call, [succeeded, refused]);
   return code === succeeded;
 }
 
