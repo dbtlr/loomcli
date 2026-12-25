@@ -46,7 +46,7 @@ loomcli-voice = { path = "tools/voice" }
 opentelemetry = { version = "0.33.1", default-features = false, features = ["logs"] }
 conformance-harness = { path = "conformance/harness" }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 tokio = { version = "1", default-features = false }
 tokio-util = { version = "0.7", default-features = false }
 futures-core = { version = "0.3", default-features = false, features = ["std"] }
@@ -54,13 +54,13 @@ proc-macro2 = "1"
 quote = "1"
 syn = { version = "3", features = ["full"] }
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
-url = "2"
+url = "2.5.9"
 rustix = { version = "1", default-features = false, features = ["std", "termios", "process", "net"] }
 nix = { version = "0.32", default-features = false }
 dns-lookup = { version = "4", default-features = false }
-signal-hook = { version = "0.3", default-features = false }
+signal-hook = { version = "0.4", default-features = false }
 regex = { version = "1", default-features = false, features = ["std", "unicode"] }
-sha2 = { version = "0.10", default-features = false }
+sha2 = { version = "0.11", default-features = false }
 subtle = { version = "2", default-features = false }
 unicode-normalization = { version = "0.1", default-features = false, features = ["std"] }
 toml = { version = "1", default-features = false, features = ["std", "parse", "preserve_order"] }

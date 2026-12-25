@@ -116,6 +116,7 @@ const facts = new Application('notes').action(({ host, out }) =>
 
 const exitCode = process.exitCode;
 const argv = [...process.argv];
+
 afterEach(() => {
   process.exitCode = exitCode;
   process.argv = [...argv];

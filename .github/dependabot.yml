@@ -3,7 +3,10 @@ version: 2
 updates:
   # No ignore rules: each group update is applied by hand with its holds. @loomcli/eslint-plugin
   # stays on TypeScript ^6 while typescript-eslint 8 rejects TypeScript 7, and @types/node stays on
-  # the 22.x line that core's engines floor names.
+  # the 22.x line that core's engines floor names. The rest of the workspace stays on TypeScript
+  # 7.0, because 7.1 with skipLibCheck accepts an invalid Register augmentation that the type checks
+  # require it to reject. pnpm moves only together with its pins in mise.toml, the workflows and
+  # @loomcli/loom, because `loom release cut` runs its own pnpm in the workspace.
   - package-ecosystem: npm
     directory: /typescript
     schedule:
@@ -14,7 +17,8 @@ updates:
           - '*'
 
   # The Rust workspace. Its crates name each dependency through [workspace.dependencies] in
-  # rust/Cargo.toml, so one group update covers the workspace.
+  # rust/Cargo.toml, so one group update covers the workspace. saphyr-parser stays on 0.3, because
+  # 0.4 changes which YAML configuration files Loom accepts, some values and some error positions.
   - package-ecosystem: cargo
     directory: /rust
     schedule:

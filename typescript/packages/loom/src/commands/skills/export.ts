@@ -129,14 +129,12 @@ export const exportApplicationSkills: ActionHandler<typeof exportSkills> = async
       try {
         stats = lstatSync(target);
       } catch (error) {
-        if (
-          !(
-            typeof error === 'object' &&
-            error !== null &&
-            'code' in error &&
-            error.code === 'ENOENT'
-          )
-        ) {
+        if (!(
+          typeof error === 'object' &&
+          error !== null &&
+          'code' in error &&
+          error.code === 'ENOENT'
+        )) {
           throw error;
         }
       }

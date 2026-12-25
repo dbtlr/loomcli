@@ -380,6 +380,8 @@ class Destination {
   }
 
   /** Hands text to the stream in the call, recording a failure as the destination's own. */
+  // `writeFirst` calls it on another destination, a use the rule does not see.
+  // oxlint-disable-next-line eslint/no-unused-private-class-members
   private handOver(text: string): void {
     if (text === '' || this.state.kind !== 'ok') {
       return;
