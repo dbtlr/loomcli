@@ -146,6 +146,38 @@ export const notes = new Application("notes", {
 ```
 
 - **Restart a service unit after a replace.** A [service unit](../../../../../../docs/plugins/service.md) runs `host.program` and keeps the replaced process running, so run `path` with `service restart` from `afterReplace`. The restart command confirms that the process stays running across two manager readings three seconds apart. The unit runs the copy that installed it, so install the service from the installed binary.
+- **Allow a system service when the application serves a computer rather than a user.** `system: true` adds `--system` to every `service` Command and `--account` to `service install`, so `sudo notes service install --system --account svc` installs one that starts at boot, runs as `svc`, and needs nobody logged in, under [A system service](../../../../../../docs/plugins/service.md#a-system-service). Install the binary in a folder every account can open, such as `/usr/local/bin`.
+- **Decide each system install with a function.** Set `system` to a function when Loom's defaults do not fit. It receives the account, the install's options, the program, and the paths Loom chose before anything is written. Return `output`, `workingDirectory`, or `program` to replace a path, return nothing to keep them, or throw a `FatalError` to refuse. `sudo` drops most environment variables, so read a value the service needs from `options` in `environment`, and keep secrets out of it, because every account can read a system unit's variables:
+
+```ts
+import { Application, Command, FatalError } from "@loomcli/core";
+import { service } from "@loomcli/plugins/service";
+
+const serve = new Command("serve")
+  .option("data", { env: "NOTES_DATA", type: "string" })
+  .action(async () => {});
+
+export const notes = new Application("notes", {
+  plugins: [
+    service({
+      label: "com.acme.notes",
+      run: ["serve"],
+      system: ({ account, program }) => {
+        if (account.name === "root" && program.changeable !== undefined) {
+          throw new FatalError(
+            "notes runs as root only from a folder that root alone can change. Install it in /usr/local/bin, then run the command again.",
+          );
+        }
+        return { output: "/srv/notes/notes.log" };
+      },
+      environment: (_host, { account }): Record<string, string> =>
+        account === undefined ? {} : { NOTES_DATA: `${account.home}/notes` },
+    }),
+  ],
+}).command(serve);
+```
+
+- **Restart a system service as root after an update.** Only root can restart one, so an operator runs `sudo notes service restart --system` after replacing the binary. An `afterReplace` hook can run `path` with `service restart --system` only when the update itself runs as root. When the output file is gone, `start` and `restart` fail and name the install to run again.
 - **Report your own facts from the service.** The `installed` and `status` settings of `service()` each return an object whose members `service install` and `service status` add to their results, such as `status: ({ result }) => ({ health: result.running ? 'ok' : 'down' })`, under [The author's members](../../../../../../docs/plugins/service.md#the-authors-members). Do not write a second status Command for them.
 - **A failing hook fails the run after the update line.** The new binary and its record stay.
 

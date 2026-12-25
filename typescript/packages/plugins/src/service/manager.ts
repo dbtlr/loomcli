@@ -22,11 +22,14 @@ type Answer =
 /** What one read answered: as a call does, or that the plugin's own limit ended it. */
 type Read = Answer | { readonly kind: 'timedOut' };
 
-/** One call: the program and its words, and the command whose report a failure points at. */
+/**
+ * One call: the program and its words, and the command whose report a failure points at. A program
+ * that is no service manager has none.
+ */
 interface Call {
   readonly program: string;
   readonly args: readonly string[];
-  readonly report: string;
+  readonly report?: string;
 }
 
 /**
@@ -131,6 +134,23 @@ function callText(call: Call): string {
   return [call.program, ...call.args].join(' ');
 }
 
+/** The failure of a call whose program cannot be started. */
+function missingFailure({ name }: Manager, { program, report }: Call, error: unknown): FatalError {
+  return new FatalError(
+    servicePhrase(report === undefined ? 'programMissing' : 'managerMissing', name, program),
+    error === undefined ? undefined : { cause: error },
+  );
+}
+
+/** The failure of a call that exits with a code the plugin does not accept. */
+function exitedFailure(call: Call, code: number): FatalError {
+  return new FatalError(
+    call.report === undefined
+      ? servicePhrase('programExited', callText(call), code)
+      : servicePhrase('managerExited', callText(call), code, call.report),
+  );
+}
+
 /**
  * Runs one call that reads and answers its code and output when it exits with one of the accepted
  * codes. A program that cannot be started, and any other code, fail with exit 1.
@@ -144,13 +164,10 @@ async function expectRead(
   const accepted = 'changes' in selection ? selection.changes : selection;
   const answer = await run(manager, call, changing ? accepted : []);
   if (answer.kind === 'missing') {
-    throw new FatalError(
-      servicePhrase('managerMissing', manager.name, call.program),
-      answer.error === undefined ? undefined : { cause: answer.error },
-    );
+    throw missingFailure(manager, call, answer.error);
   }
   if (!accepted.includes(answer.code)) {
-    throw new FatalError(servicePhrase('managerExited', callText(call), answer.code, call.report));
+    throw exitedFailure(call, answer.code);
   }
   return answer;
 }

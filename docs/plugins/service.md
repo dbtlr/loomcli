@@ -1,11 +1,11 @@
 ---
-description: "The service plugin: running an application as a user service."
+description: "The service plugin: running an application as a user service, or as a system service for a named account."
 binds: all
 ---
 
 # Service plugin
 
-This page documents the service plugin, which runs one of an application's Commands as a user service the platform supervises, and starts, stops, restarts, reports on, and removes it. An author installs it so an operator can keep the application running in the background.
+This page documents the service plugin, which runs one of an application's Commands as a service the platform supervises, for the user or for [a named account](#a-system-service), and starts, stops, restarts, reports on, and removes it. An author installs it so an operator can keep the application running in the background.
 
 ```ts sketch
 // @loomcli/plugins/service
@@ -14,6 +14,7 @@ import type { ActionContext, DeclaredView, Host, Log, Plugin } from '@loomcli/co
 export interface ServiceStatus {
   readonly label: string; // the settings' label
   readonly unit: string; // the unit file's path
+  readonly account?: string; // the account a system service runs as, absent for a user service
   readonly installed: boolean; // whether a file is at the unit's path
   readonly running: boolean; // whether the manager reports a running process
   readonly state: string; // the manager's state word, activating, restarting, not installed, not loaded, or unknown
@@ -21,7 +22,7 @@ export interface ServiceStatus {
   readonly restarts?: number; // how often the manager started the process again, when it reports a count
   readonly lastExitCode?: number; // the code the last process exited with, when the manager reports one
   readonly session?: ServiceSession; // the user's login session, when the session read answered
-  readonly notes: readonly string[]; // sentences about the user's session and an unreadable state
+  readonly notes: readonly string[]; // sentences about the user's session, an unreadable state, and an installed system service
   readonly output?: { readonly path: string; readonly exists: boolean };
   readonly logs?: ServiceLogs;
 }
@@ -44,13 +45,14 @@ export type ServiceLogs =
 export interface ServiceInstall {
   readonly label: string; // the settings' label
   readonly unit: string; // the unit file's path
+  readonly account?: string; // the account a system service runs as, absent for a user service
   readonly manager: 'systemd' | 'launchd';
   readonly written: boolean; // whether this run wrote the unit file
   readonly start: 'now' | 'at-login'; // started now, or starts at the user's next login
   readonly running: boolean; // whether the start window ended with a running process
   readonly pid?: number; // the running process, when the manager reports one
   readonly session?: ServiceSession;
-  readonly notes: readonly string[]; // sentences about the user's session
+  readonly notes: readonly string[]; // sentences about the user's session, and a root service whose program others can change
   readonly output?: { readonly path: string; readonly exists: boolean };
   readonly logs?: ServiceLogs;
   readonly statusCommand: string; // the command that reports on the service, such as notes service status
@@ -64,15 +66,41 @@ export interface InstalledContext {
   readonly signal: AbortSignal; // the run signal
   readonly log: Log; // the run's log
 }
+export interface ServiceAccount {
+  readonly name: string; // the account's name in the user database
+  readonly home: string; // its home folder
+}
+export interface EnvironmentContext {
+  readonly options: Readonly<Record<string, unknown>>; // the validated options of the install run
+  readonly account?: ServiceAccount; // the account a system service runs as, absent for a user service
+}
+export interface SystemContext {
+  readonly host: Host; // the run's host
+  readonly account: ServiceAccount; // the account the service will run as
+  readonly options: Readonly<Record<string, unknown>>; // the validated options of the install run
+  readonly program: {
+    readonly path: string; // the first word of the program the unit runs
+    readonly changeable?: string; // the first path an account other than root can change on the way to a file of the program
+  };
+  readonly output?: string; // the output file Loom chose, absent when the setting is
+  readonly workingDirectory: string; // the folder Loom chose
+}
+export interface SystemChoices {
+  readonly output?: string; // an absolute path for stdout and stderr
+  readonly workingDirectory?: string; // an absolute path the service runs from
+  readonly program?: string; // an absolute path to run in place of the program that ran install
+}
 export interface ServiceSettings {
   /** The unit's reverse-DNS name, such as com.acme.notes. */
   readonly label: string;
   /** The argument words the unit runs the application with, such as ['serve']. */
   readonly run: readonly string[];
   /** Variables the unit sets, computed from the host running install. */
-  readonly environment?: (host: Host) => Readonly<Record<string, string>>;
-  /** A file for stdout and stderr, absolute or relative to the host's home. */
+  readonly environment?: (host: Host, context: EnvironmentContext) => Readonly<Record<string, string>>;
+  /** A file for stdout and stderr, absolute, or relative to the host's home for a user service. A system service keeps a relative path's file name in the platform's log folder. */
   readonly output?: string;
+  /** Allows a system service that runs as a named account: true for Loom's defaults, or a function that decides each install. */
+  readonly system?: true | ((context: SystemContext) => Promise<SystemChoices | void> | SystemChoices | void);
   /** The manager's stop timeout in milliseconds. launchd caps it at 60 seconds on macOS 26.4 and later. */
   readonly stopTimeout?: number;
   /** Members install adds to its result, after Loom's own. */
@@ -144,11 +172,12 @@ $ notes service uninstall
 Removed /home/me/.config/systemd/user/com.acme.notes.service.
 ```
 
-`service()` is the service plugin. It installs one of the application's own Commands as a per-user service the platform supervises, a systemd user unit on Linux and a launchd user agent on macOS, and starts, stops, restarts, reports, and removes it. Its identity is `@loomcli/plugins/service`, and its whole contribution is one [plugin Command](../core/plugin-contract.md#plugin-commands) group, one graph check, and two declared views, `serviceInstall` and `serviceStatus`, which it lists under its `views` and which the results of `install` and `status` render.
+`service()` is the service plugin. It installs one of the application's own Commands as a service the platform supervises, and starts, stops, restarts, reports, and removes it. Its identity is `@loomcli/plugins/service`, and its whole contribution is one [plugin Command](../core/plugin-contract.md#plugin-commands) group, one graph check, and two declared views, `serviceInstall` and `serviceStatus`, which it lists under its `views` and which the results of `install` and `status` render.
 
+- **Two kinds.** Without `--system`, a child acts on the user service: a systemd user unit on Linux and a launchd user agent on macOS. With it, a child acts on the system service: a systemd system unit and a launchd daemon, under [A system service](#a-system-service).
 - **Settings.** At the call, `service()` throws a `DeclarationError` marked on the invalid setting under [the service settings rule](../core/diagnostics.md#loomclipluginsservicesettings). A label is two or more segments joined by `.`, each a letter or digit followed by letters, digits, and `-`, and at most 247 characters long so `<label>.service` fits systemd's 255-character unit name. When set, `output` must be a nonempty path, and `stopTimeout` must be a positive whole number of milliseconds. On macOS 26.4 and later, launchd caps the effective timeout at 60 seconds. The graph check judges the run words.
 - **The run words.** On every graph build, the plugin's `onGraphBuilt` hook reads `run` with [`locate`](../core/graph-inspection.md#locating-a-word), and throws a `DeclarationError` unless the words route to a Command with an action and every word reads: an option word names a declared option and has its value, a plain word fills an argument, before a bare `--` or after one, and a word after a bare `--` on a Command that declares the [passthrough mode](../core/options.md#passthrough) reaches its passthrough: [`@loomcli/plugins/service/run-unrouted`](../core/diagnostics.md#loomclipluginsservicerun-unrouted). The diagnostic repeats the words, passed through [`escapeControlCharacters`](../core/styles.md#strings-and-composition) and joined by spaces. So an unknown or renamed Command, a group, an unknown or misplaced option, an option still waiting for its value, and an unexpected argument each fail the build, except that on a Command with children that declares arguments a plain word that names no child fills one of them, as the parser reads it under [Judging the built graph](../core/lifecycle-hooks.md#judging-the-built-graph). No validator runs, so a value its validator rejects, and a required option or argument the words leave out, fail when the unit runs.
-- **The Commands.** `service`, visible, with the description `Run this application as a background service.`, and six children, each visible with no arguments: `install`, `Install the service and start it.`; `uninstall`, `Stop the service and remove it.`; `start`, `Start the service.`; `stop`, `Stop the service.`; `restart`, `Restart the service.`; and `status`, `Report whether the service is running.` `status` declares the Boolean option `--check`, `Exit with 1 unless the service stays running for three seconds.`, and the other five declare no options. `status` declares the result `ServiceStatusResult` with the views `text`, its default, the declared view `serviceStatus`, and `json: json()` from the [formatter](format.md), so an installed formatter selects either and adds `jsonl`. `install` declares the result `ServiceInstallResult` with the views `text`, its default, the declared view `serviceInstall`, and `json: json()`. The other four declare none. A root that declares arguments holds the plugin's Commands like any children, so such an application can install the plugin, and an application installs it once, because a second `service` collides under [Plugin Commands](../core/plugin-contract.md#plugin-commands).
+- **The Commands.** `service`, visible, with the description `Run this application as a background service.`, and six children, each visible with no arguments: `install`, `Install the service and start it.`; `uninstall`, `Stop the service and remove it.`; `start`, `Start the service.`; `stop`, `Stop the service.`; `restart`, `Restart the service.`; and `status`, `Report whether the service is running.` `status` declares the Boolean option `--check`, `Exit with 1 unless the service stays running for three seconds.`, and the other five declare no options. The `system` setting adds [two more](#a-system-service). `status` declares the result `ServiceStatusResult` with the views `text`, its default, the declared view `serviceStatus`, and `json: json()` from the [formatter](format.md), so an installed formatter selects either and adds `jsonl`. `install` declares the result `ServiceInstallResult` with the views `text`, its default, the declared view `serviceInstall`, and `json: json()`. The other four declare none. A root that declares arguments holds the plugin's Commands like any children, so such an application can install the plugin, and an application installs it once, because a second `service` collides under [Plugin Commands](../core/plugin-contract.md#plugin-commands).
 - **Checks first.** Every child checks, in this order, before it reads or writes anything else, and fails with a `FatalError` and exit 1 at the first that fails. The platform: `host.platform` `linux` selects the systemd backend and `darwin` the launchd backend, and any other fails with `notes cannot run a service on win32. Run it on Linux with systemd or macOS with launchd.` Then the home, [`host.home`](../core/host.md#the-home-and-temporary-folders), which every child requires to be absolute on both platforms, because the unit runs from it: `notes cannot find its service unit because HOME is not an absolute path. Set HOME to an absolute path, then run the command again.` Then, for `install` alone, the build, under Building below.
 - **The unit's path.** On Linux, `<config>/systemd/user/<label>.service`, where `<config>` is `XDG_CONFIG_HOME` from `host.env` when it is absolute, else `<home>/.config`. On macOS, `<home>/Library/LaunchAgents/<label>.plist`. `<home>` is `host.home`.
 - **What the unit runs.** The unit runs [`host.program`](../core/host.md) followed by `run`, with the home as its working directory. If set, `environment` runs once per install with the install host. Use `environment: ({ env }) => ({ PATH: env.PATH ?? '' })` to copy PATH from the install run. The manager supplies the remaining environment. A variable copied from `host.env` must hold UTF-8, under [The unit](#the-unit). The variables are written into the unit file, which has mode `600`, so only the account that installed the service, and root, can read them. The unit's description is the application's description, on one line with each line break read as one space, as help reads it, or its name when it has none.
@@ -274,7 +303,7 @@ The pause between readings and the launchd unload poll use [`host.wait`](../core
   - For `not loaded` on launchd or `inactive` on systemd, name the state and give the start command. For example, `com.acme.notes is not loaded. Run notes service start to start it.`
   - If the manager could not be started, reuse the missing program message under **An unreadable state**, such as `notes cannot find systemctl. Install systemd, or run the command where it is available.`
   - Otherwise name the state and the manager's command, as in `The state of com.acme.notes is restarting. Run systemctl --user status com.acme.notes.service to see why.` On macOS use `launchctl print gui/501/com.acme.notes`.
-- **Names.** `service`, `ServiceSettings`, `ServiceStatus`, `ServiceStatusExtras`, `ServiceStatusResult`, `StatusContext`, `ServiceSession`, `ServiceLogs`, `ServiceInstall`, `ServiceInstallExtras`, `ServiceInstallResult`, and `InstalledContext` are exported from `@loomcli/plugins/service`. `serviceInstall`, `serviceStatus`, `ServiceInstall`, `ServiceInstallResult`, `ServiceStatus`, `ServiceStatusResult`, `ServiceLogs`, and `ServiceSession` are exported from `@loomcli/plugins/service/views`, so a replacement view imports its data types beside the view.
+- **Names.** `service`, `ServiceSettings`, `ServiceStatus`, `ServiceStatusExtras`, `ServiceStatusResult`, `StatusContext`, `ServiceSession`, `ServiceLogs`, `ServiceInstall`, `ServiceInstallExtras`, `ServiceInstallResult`, `InstalledContext`, `ServiceAccount`, `EnvironmentContext`, `SystemContext`, and `SystemChoices` are exported from `@loomcli/plugins/service`. `serviceInstall`, `serviceStatus`, `ServiceInstall`, `ServiceInstallResult`, `ServiceStatus`, `ServiceStatusResult`, `ServiceLogs`, and `ServiceSession` are exported from `@loomcli/plugins/service/views`, so a replacement view imports its data types beside the view.
 
 ## The install result
 
@@ -289,10 +318,105 @@ Installed com.acme.notes. It starts at the next login.
   next    Run notes service status after logging in to check on it.
 ```
 
-- **The result.** Once the unit is in place, and started or left for the next login, `install` sends one `ServiceInstallResult` through `out.results`. Its members appear in the order `ServiceInstall` lists them: `label`; `unit`, the unit file's path; `manager`, `systemd` or `launchd`; `written`, `true` when this run wrote the unit and `false` when it was unchanged; `start`, `now` after a start window that passed or `at-login` for a launchd agent installed with no login session; `running`, `true` for `now` and `false` for `at-login`; `pid`, the final reading's process when the manager reports one; `session`, as status reads it; `notes`, the session's note, as status words it; `output` and `logs`, as status reads them, after the start window; and `statusCommand`, `<name> service status`. Absent members are omitted, as in status. A failed start window, a failed session check, and every failure above send no result.
+- **The result.** Once the unit is in place, and started or left for the next login, `install` sends one `ServiceInstallResult` through `out.results`. Its members appear in the order `ServiceInstall` lists them: `label`; `unit`, the unit file's path; `account`, for a system service alone; `manager`, `systemd` or `launchd`; `written`, `true` when this run wrote the unit and `false` when it was unchanged; `start`, `now` after a start window that passed or `at-login` for a launchd agent installed with no login session; `running`, `true` for `now` and `false` for `at-login`; `pid`, the final reading's process when the manager reports one; `session`, as status reads it; `notes`, the session's note, as status words it, or for a system service the note about a root service's program; `output` and `logs`, as status reads them, after the start window; and `statusCommand`, `<name> service status`. Absent members are omitted, as in status. A failed start window, a failed session check, and every failure above send no result.
 - **The session.** On systemd, `install` reads the session as status does, after the start window. On launchd, the session check supplies it, so no second domain read runs.
 - **The author's members.** When `installed` is set, `install` calls it once, after Loom builds the result and before it sends it, under either start, and merges the object it returns under [The author's members](#the-authors-members).
 - **The text view.** `text` is the declared view `serviceInstall`, identity `@loomcli/plugins/service/install`, which an application replaces under [Replacing a text view](#replacing-a-text-view). Loom's view prints a headline, then two-space-indented rows, the names padded to the longest name plus two spaces, as status's view pads them. The headline is `Installed <label> and started it (pid <pid>).`, `Installed <label> and started it.` without a pid, or `Installed <label>. It starts at the next login.` for `at-login`. The rows are `unit`, the unit's path followed by `(written)` or `(unchanged)`; the `output` row and each `log` row, as status words them; `note` and each note; [the author's rows](#the-authors-members); and `next`, `Run <name> service status to check on it.`, or `Run <name> service status after logging in to check on it.` for `at-login`. Loom's words and paths pass through `escapeControlCharacters`.
+
+## A system service
+
+A user service runs in its owner's login session. A system service runs as an account the operator names, starts at boot, and needs nobody logged in. An author allows it with `system: true`, and the operator chooses it with `--system`:
+
+```text
+$ sudo notes service install --system --account svc
+Wrote /etc/systemd/system/com.acme.notes.service.
+Installed com.acme.notes and started it (pid 4120).
+  unit     /etc/systemd/system/com.acme.notes.service (written)
+  account  svc
+  output   /var/log/notes/notes.log
+  next     Run notes service status --system to check on it.
+$ notes service status --system
+com.acme.notes: running (pid 4120)
+  unit     /etc/systemd/system/com.acme.notes.service
+  account  svc
+  output   /var/log/notes/notes.log
+$ sudo notes service uninstall --system
+Removed /etc/systemd/system/com.acme.notes.service.
+```
+
+An author who needs something other than Loom's defaults sets `system` to a function, which decides each install before anything is written:
+
+```ts
+import { Application, Command, FatalError } from '@loomcli/core';
+import { service } from '@loomcli/plugins/service';
+
+const serve = new Command('serve').option('data', { env: 'NOTES_DATA', type: 'string' }).action(async () => {});
+
+export const notes = new Application('notes', {
+  plugins: [
+    service({
+      label: 'com.acme.notes',
+      run: ['serve'],
+      system: ({ account, program }) => {
+        if (account.name === 'root' && program.changeable !== undefined) {
+          throw new FatalError('notes runs as root only from a folder that root alone can change. Install it in /usr/local/bin, then run the command again.');
+        }
+        return { output: '/srv/notes/notes.log' };
+      },
+      environment: (_host, { account }): Record<string, string> =>
+        account === undefined ? {} : { NOTES_DATA: `${account.home}/notes` },
+    }),
+  ],
+}).command(serve);
+```
+
+Everything on this page holds for a system service except what this section states.
+
+### What the author decides
+
+- **The setting.** `system: true` allows a system service with Loom's defaults. A function allows it too, and `install --system` calls it once, after it reads the account and before it writes anything. It can return a promise. It is not called for a user service or by another child.
+- **What it receives.** `host`, the run's host. `account`, `{ name, home }` from the user database. `options`, as `environment` receives them. `program`, `{ path, changeable }`: `path` is the first word of the program, and `changeable` is the first folder or file that an account other than root can change, under [Who can change a path](#who-can-change-a-path), on the way to the first word or to a later word that is an absolute path, such as a script a runtime runs. It is absent when only root can change them all. `output` and `workingDirectory`, the paths Loom chose, `output` absent when the setting is.
+- **What it returns.** Any of `output`, `workingDirectory`, and `program`, each an absolute path that replaces Loom's choice, or nothing to keep them all. `program` replaces every word of `host.program`, and the `run` words follow it. Loom judges the paths it returns as it judges its own.
+- **Refusing.** A function that throws or rejects stops the install on the [ordinary failure path](#when-author-code-fails), with nothing written. A thrown `FatalError` gives the operator the author's own sentence.
+- **Values from the command line.** `sudo` drops most environment variables, so a value a system service needs comes from an option. `environment` receives `{ options, account }` as its second argument. `options` is the whole record the `install` action receives: every global option, the application's and its plugins', and every option of `service install`, `--system` and `--account` included. An author adds one as a global option, or on `service install` alone from a plugin's [`onCommandAttach`](../core/lifecycle-hooks.md) hook. `account` is absent for a user service, whose `environment` receives `options` too.
+- **Secrets.** Keep secrets out of a system service's `environment`. The managers show a system unit's variables to every account, as `systemctl show` and `launchctl print` do. Have the application read a secret from a file the account owns.
+
+### Installing a system service
+
+- **The options.** When the author allows a system service, all six children declare the Boolean option `--system`, `Act on the system service, which starts at boot and runs as a named account.`, and `install` declares the string option `--account`, `The account the system service runs as.` On `install` the two are [required together](../core/options.md#declared-option-groups), so every install names the account and none is remembered from an earlier one. A name that is empty, starts with `-`, or holds `/`, white space, or a control character is an input error with exit 2: `Option "--account": Expected an account name with no "/" or space that does not start with "-".` Without the setting, neither option exists.
+- **Root.** Every child but `status` needs user ID 0 with `--system`. Another user fails with exit 1, after the platform check and before anything is read or written: `notes cannot install a system service without root. Run the command again with sudo.`, with the child's verb in place of `install`. It never falls back to a user service. A `--system` run takes no path from `host.home`, which `sudo` on macOS leaves as the caller's, so it makes no check of the home.
+- **The account.** `install` runs `getent passwd <name>` on Linux, and on macOS `dscl . -read /Users/<name> RecordName UniqueID PrimaryGroupID NFSHomeDirectory`. It uses the name the database holds, which on macOS is the first `RecordName` value, with its user ID, group ID, and home. A value that `dscl` prints on its own indented line is read whole. Exit 2 from `getent`, exit 56 from `dscl`, and an entry with no absolute home fail with exit 1: `There is no account svc that can run a service on this computer. Create the account, or name another one with --account.` `root` is an account like any other.
+- **The unit.** Its path is `/etc/systemd/system/<label>.service` on Linux and `/Library/LaunchDaemons/<label>.plist` on macOS. It is owned by root with mode `644`, as each platform's own units are, because its contents are not private. The systemd unit adds `User=<account>` after `ExecStart`, and is `WantedBy=multi-user.target`. The plist adds `UserName` and a true `InitGroups` after `WorkingDirectory`. From these both managers give the process the account's groups. Its `HOME`, `USER`, and `LOGNAME` come from the user database. systemd sets the three from `User=`. The plist writes them in `EnvironmentVariables`, because launchd leaves them out for root. A variable `environment` returns under one of those names wins.
+- **The program.** The unit runs [`host.program`](../core/host.md), as a user service does, unless the author returned another, and Loom makes no copy of it. `install` checks that the account can execute the first word and read each later word that is an absolute path, and fails with exit 1 naming the first it cannot: `svc cannot run /home/me/.local/bin/notes. Install notes in a folder every account can open, such as /usr/local/bin, then run the command again.` When the account has user ID 0, as `root` does, and the program the unit runs has a `changeable` path, `install` goes ahead and adds a note to the result: `An account other than root can change /home/me, so it can run a program of its own as root through com.acme.notes. Install notes in a folder that root alone can change, such as /usr/local/bin, then run sudo notes service install --system --account root again.`
+- **The working directory.** It is the account's home when the account can open it, and otherwise `/`, because the home of a system account often does not exist. A folder the author returned that the account cannot open fails with exit 1: `svc cannot open /srv/notes, which com.acme.notes runs from. Give svc access to that folder, then run the command again.`
+- **When the checks run.** Loom asks whether the account can open its home before it calls the `system` function, which receives the answer as `workingDirectory`. The checks of the program, of a working directory the function returned, and of the output run in that order once it returns. All of them come before `install` creates a folder, writes a file, or stops an earlier unit.
+- **Asking for the account.** The program and working-directory checks run `/usr/bin/test` as the account through `runuser -u <account> --` on Linux, and `/bin/test` through `sudo -n -u <account> --` on macOS, with `-x` for a program or a folder and `-r` for a later word. Each check receives only `PATH` from the run's environment, because the account can read what its own processes receive. Exit 0 is yes and exit 1 is no.
+- **Output.** A relative `output` keeps its file name and goes to the platform's log folder: `output: 'logs/notes.log'` is `/var/log/notes/notes.log` on Linux and `/Library/Logs/notes/notes.log` on macOS, where the folder is the application's name. An absolute path is used as written. Root creates each missing folder with mode `755`, then the file, owned by the account and its group with mode `600`, whatever the umask, and never opens it through a link. It creates a missing file even when the unit is unchanged. A folder on the way that is a link to a folder that does not exist fails as a recorded path does, under Paths that fail: `Cannot reach /var/log/notes/notes.log because one of its folders is a link to a folder that does not exist. Create that folder or remove the link, then run the command again.` Two more failures exit 1 before the unit is written:
+  - The file's folder, or one on the way to it, is one an account other than root can change, so that account could point root's file elsewhere: `notes cannot keep its service output in /srv/notes, because an account other than root can change that folder. Give the folder to root and let only root write to it, then run the command again.` It names the first such folder. `/var/log` and `/Library/Logs` pass when they are above the file's own folder, because the system owns their modes. A file directly in one of them gets the ordinary check of that folder.
+  - Something at the file's path that is not a regular file the account owns, as after an install for another account: `/var/log/notes/notes.log is not a file that svc owns. Remove it, then run the command again.`
+- **The record.** The unit is recorded in `/var/lib/loomcli/<app>/installation/service.json` on Linux and `/Library/Application Support/loomcli/<app>/installation/service.json` on macOS. Root creates each missing folder with mode `755`, and the file with mode `600`, whatever the umask. It is apart from the user's [installation record](../core/installation-record.md), and out of `/var/lib/<app>`, which can be the account's home. So a user service and a system service of one application are installed and removed independently. The service plugin writes nothing in the account's home.
+
+### Who can change a path
+
+A path is one that only root can change when every folder on the way to it, and the file itself, belongs to root and gives neither its group nor others write permission. Loom walks the path from `/` and follows each link it meets, so the folders a link leads through count, and the link's own mode does not. For an output, it walks the folders that exist and creates the missing ones only after they pass, and the rule under Output judges a file that is already there. This one reading decides `program.changeable`, the note about a root service, and the refusal of an output folder.
+
+### Running a system service
+
+- **The managers.** systemd calls leave out `--user`, as in `systemctl restart com.acme.notes.service`, and run no `loginctl`. launchd's domain is `system`, as in `launchctl print system/com.acme.notes`. There is no session, so launchd makes no session check, `start` in the install result is always `now`, and `session` is absent.
+- **Finding programs.** With `--system`, the programs a child runs are looked for in `/usr/bin`, `/bin`, `/usr/sbin`, and `/sbin` before the run's own `PATH`, so root runs the system's copy.
+- **The other calls.** The user database read and the account checks have no time limit, and each writes a `Ran` line at `-v` as a manager read does. One that cannot be started fails with `notes cannot start runuser. Check that it is installed and that root can run it, then run the command again.` One that exits with a code this section does not name fails with `getent passwd svc exited with 3. Run it as root to see why.` Each exits 1.
+- **Stop and start.** A stopped system service starts again at the next boot, on both platforms. `start` and `restart` on launchd run `enable` before `bootstrap`, so a service an earlier `launchctl disable` disabled starts.
+- **A missing output file.** The unit file says where the output goes. When that file is gone, `start` and `restart` fail with exit 1 before they call the manager, because systemd would make a new one that every account can read, and launchd could not start the service: `/var/log/notes/notes.log is missing, and only install creates it. Run sudo notes service install --system --account svc.` To clear the output, empty the file and leave it in place.
+- **The results.** `account` follows `unit` in both results and is present for a system service alone. `install` reports the account it installed. `status` reads the account and the output file from the unit file, which every account can read, and leaves out each one that file does not name. A unit the run cannot read gives no account, output, or capture row. The text views print the `account` row after `unit`. `statusCommand` is `notes service status --system`. `logs` is absent when the logging plugin declares files, because the run that reads them is not the service's account. The console capture row, and `logs` of kind `manager`, follow the unit file and not the `output` setting: they appear only when the run read that file and it names no output.
+- **Log events.** Creating the output file records `File written.` Creating its folders records nothing.
+- **Commands in sentences.** With `--system`, every sentence on this page that tells the operator to run a `notes service` command gives the form that works: `sudo` in front for every child but `status`, `--system` after the child, and for `install` also `--account` with the account, or `<account>` when the run knows none, as in `com.acme.notes is not installed as a system service. Run sudo notes service install --system --account <account> first.` The sentence about a build ends `then run the built notes service install --system --account svc with sudo.` A sentence that says what an earlier install did, such as `was not written by notes service install`, stays as it is.
+
+### Without `--system`
+
+When the author allows a system service, an operator can leave the option out by mistake.
+
+- **The system service is the one installed.** No user unit is installed, and a file is at the system unit's path. `start`, `stop`, and `restart` fail with exit 1 and run nothing that changes a unit: `com.acme.notes is installed as a system service. Run sudo notes service stop --system.`, naming the child. `uninstall` does the same when the user's record lists no unit either. `status` reports what the user's manager answers, with `installed` false and the note `com.acme.notes is installed as a system service. Run notes service status --system to check on it.` `--check` fails after that report with the note's sentence, whatever the manager answered.
+- **Root in another user's home.** `install` as user ID 0 fails when `host.home` belongs to another user, as under `sudo` on macOS, because it would leave root's files in that user's home for a service that user cannot manage: `notes cannot install a user service as root in /Users/me. Run the command again without sudo, or run sudo notes service install --system --account <account> for a system service.` It exits 1 before anything is written.
 
 ## The author's members
 
@@ -374,4 +498,4 @@ An accepted call that changes the unit records `Program run.` instead, so it sho
 
 ## When author code fails
 
-An `environment` callback that throws, or an `installed` or `status` callback that throws or rejects, takes the [ordinary failure path](../core/failures.md#the-ordinary-failure-path), and an author's catch is final. A failed `installed` or `status` callback sends no result. After a failed `installed`, the unit stays as `install` left it, started or waiting for the next login, with the lines already printed standing. The plugin does not judge the members a callback returns, so a member the selected view cannot print is the author's defect and fails the same way.
+An `environment` callback that throws, or a `system`, `installed`, or `status` callback that throws or rejects, takes the [ordinary failure path](../core/failures.md#the-ordinary-failure-path), and an author's catch is final. A failed `system` callback has written nothing. A failed `system`, `installed`, or `status` callback sends no result. After a failed `installed`, the unit stays as `install` left it, started or waiting for the next login, with the lines already printed standing. The plugin does not judge the members a callback returns, so a member the selected view cannot print is the author's defect and fails the same way.

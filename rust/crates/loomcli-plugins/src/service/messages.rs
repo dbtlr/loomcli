@@ -3,6 +3,7 @@
 use super::status::ServiceConsoleCapture;
 use crate::wording::{shown, shown_path};
 use loomcli_core::escape_control_characters;
+use loomcli_core::inputs::display_word;
 use std::path::Path;
 
 #[loomcli_core::messages(module = "service")]
@@ -140,6 +141,263 @@ mod sentences {
             "{} was not written by {name} service install, so uninstall leaves it alone. Remove it with whatever installed it.",
             shown_path(path),
             name = shown(name)
+        )
+    }
+
+    /*
+     * A system service's form of each sentence above that names a Command. `command` is the whole
+     * Command in the form that works, such as `sudo notes service install --system --account svc`.
+     */
+
+    /// The build's own Command follows `the built`, so `sudo` closes the sentence.
+    pub(super) fn system_build(name: &str, development: bool, command: &str) -> String {
+        let kind = if development {
+            "a development build"
+        } else {
+            "a source build"
+        };
+        format!(
+            "{} is {kind}, so it cannot install a service that would outlive it. Build it with loom build, then run the built {} with sudo.",
+            shown(name),
+            shown(command)
+        )
+    }
+
+    pub(super) fn system_changed(name: &str, path: &Path, command: &str) -> String {
+        format!(
+            "{} changed since {} service install wrote it, so install leaves it alone. Remove it, then run {} again.",
+            shown_path(path),
+            shown(name),
+            shown(command)
+        )
+    }
+
+    pub(super) fn system_control_character(name: &str, command: &str) -> String {
+        format!(
+            "{} cannot write its service unit because a path, the description, or an environment variable holds a control character the unit cannot store. Remove the character, then run {} again.",
+            shown(name),
+            shown(command)
+        )
+    }
+
+    pub(super) fn system_variable_not_utf8(name: &str, variable: &str, command: &str) -> String {
+        let variable = shown(variable);
+        format!(
+            "{} cannot write the value of {variable} into its service unit, because the value is not UTF-8. Set {variable} to a UTF-8 value, then run {} again.",
+            shown(name),
+            shown(command)
+        )
+    }
+
+    pub(super) fn system_output_folder_blocked(folder: &Path, command: &str) -> String {
+        format!(
+            "Cannot create the service output folder {} because a file sits where a folder is needed. Remove or rename the file, then run {} again.",
+            shown_path(folder),
+            shown(command)
+        )
+    }
+
+    pub(super) fn system_output_folder_unwritable(
+        folder: &Path,
+        read_only: bool,
+        command: &str,
+    ) -> String {
+        let folder = shown_path(folder);
+        let command = shown(command);
+        if read_only {
+            format!(
+                "Cannot create the service output folder {folder} because the file system is read-only. Make the location writable, then run {command} again."
+            )
+        } else {
+            format!(
+                "Cannot create the service output folder {folder} because you do not have permission to write or search there. Make the location writable and searchable, then run {command} again."
+            )
+        }
+    }
+
+    pub(super) fn system_irregular(path: &Path, command: &str) -> String {
+        format!(
+            "{} is not a regular file, so install leaves it alone. Remove it, then run {} again.",
+            shown_path(path),
+            shown(command)
+        )
+    }
+
+    pub(super) fn system_not_installed(label: &str, command: &str) -> String {
+        format!(
+            "{} is not installed as a system service. Run {} first.",
+            shown(label),
+            shown(command)
+        )
+    }
+
+    pub(super) fn system_record(name: &str, record: &Path, command: &str) -> String {
+        format!(
+            "{} cannot be read, so {} will not change the files it lists. Remove it and the files it lists, then run {} again.",
+            shown_path(record),
+            shown(name),
+            shown(command)
+        )
+    }
+
+    pub(super) fn system_unit_owned_by_another(path: &Path, command: &str) -> String {
+        format!(
+            "Cannot set the mode of {} because another account owns the file. Remove it or change its owner, then run {} again.",
+            shown_path(path),
+            shown(command)
+        )
+    }
+
+    pub(super) fn system_unrecorded(name: &str, path: &Path, command: &str) -> String {
+        format!(
+            "{} was not written by {} service install, so install leaves it alone. Remove it, or uninstall it with whatever installed it, then run {} again.",
+            shown_path(path),
+            shown(name),
+            shown(command)
+        )
+    }
+
+    pub(super) fn system_check_service_stopped(label: &str, state: &str, command: &str) -> String {
+        format!(
+            "{} is {}. Run {} to start it.",
+            shown(label),
+            shown(state),
+            shown(command)
+        )
+    }
+
+    pub(super) fn system_start_keeps_restarting(
+        label: &str,
+        manager: &str,
+        report: &str,
+        exit: Option<u64>,
+        command: &str,
+    ) -> String {
+        let code = match exit {
+            Some(code) => format!(" with {code}"),
+            None => String::new(),
+        };
+        format!(
+            "{} started, then exited{code}, and {} keeps restarting it. Run {} to see why, or {} to stop it.",
+            shown(label),
+            shown(manager),
+            shown(report),
+            shown(command)
+        )
+    }
+
+    /// A child that changes a system service, run by another user than root.
+    pub(super) fn system_needs_root(name: &str, child: &str) -> String {
+        format!(
+            "{} cannot {} a system service without root. Run the command again with sudo.",
+            shown(name),
+            shown(child)
+        )
+    }
+
+    /// The issue of an `--account` value that names no account.
+    pub(super) const ACCOUNT_NAME_ISSUE: &str =
+        "Expected an account name with no \"/\" or space that does not start with \"-\".";
+
+    /// A name the user database does not hold, or whose entry has no absolute home.
+    pub(super) fn account_missing(account: &str) -> String {
+        format!(
+            "There is no account {} that can run a service on this computer. Create the account, or name another one with --account.",
+            shown(account)
+        )
+    }
+
+    /// The first file of the program the account cannot execute, or cannot read.
+    pub(super) fn account_cannot_run(name: &str, account: &str, path: &Path) -> String {
+        format!(
+            "{} cannot run {}. Install {} in a folder every account can open, such as /usr/local/bin, then run the command again.",
+            shown(account),
+            shown_path(path),
+            shown(name)
+        )
+    }
+
+    /// The working directory the author chose, which the account cannot open.
+    pub(super) fn account_cannot_open(account: &str, label: &str, path: &Path) -> String {
+        let account = shown(account);
+        format!(
+            "{account} cannot open {}, which {} runs from. Give {account} access to that folder, then run the command again.",
+            shown_path(path),
+            shown(label)
+        )
+    }
+
+    /// The first folder on the way to the output that an account other than root can change.
+    pub(super) fn output_folder_changeable(name: &str, folder: &Path) -> String {
+        format!(
+            "{} cannot keep its service output in {}, because an account other than root can change that folder. Give the folder to root and let only root write to it, then run the command again.",
+            shown(name),
+            shown_path(folder)
+        )
+    }
+
+    /// Something at the output's path that is no regular file of the account's.
+    pub(super) fn output_not_owned(account: &str, path: &Path) -> String {
+        format!(
+            "{} is not a file that {} owns. Remove it, then run the command again.",
+            shown_path(path),
+            shown(account)
+        )
+    }
+
+    /// The output file the unit names, which is gone when `start` or `restart` runs.
+    pub(super) fn output_missing(path: &Path, command: &str) -> String {
+        format!(
+            "{} is missing, and only install creates it. Run {}.",
+            shown_path(path),
+            shown(command)
+        )
+    }
+
+    /// A child run without `--system` when the system service is the one installed.
+    pub(super) fn installed_as_system(label: &str, command: &str) -> String {
+        format!(
+            "{} is installed as a system service. Run {}.",
+            shown(label),
+            shown(command)
+        )
+    }
+
+    /// The same for `status`, as its note, and as the failure of `--check`.
+    pub(super) fn installed_as_system_note(label: &str, command: &str) -> String {
+        format!(
+            "{} is installed as a system service. Run {} to check on it.",
+            shown(label),
+            shown(command)
+        )
+    }
+
+    /// An install of a user service by root in a home that is another user's, as under sudo on
+    /// macOS.
+    pub(super) fn root_in_another_home(name: &str, home: &Path, command: &str) -> String {
+        format!(
+            "{} cannot install a user service as root in {}. Run the command again without sudo, or run {} for a system service.",
+            shown(name),
+            shown_path(home),
+            shown(command)
+        )
+    }
+
+    /// A program that is no service manager, such as the user database's reader, that cannot be
+    /// started.
+    pub(super) fn program_missing(name: &str, program: &str) -> String {
+        format!(
+            "{} cannot start {}. Check that it is installed and that root can run it, then run the command again.",
+            shown(name),
+            shown(program)
+        )
+    }
+
+    /// A call of such a program that exits with a code the plugin does not expect.
+    pub(super) fn program_exited(call: &str, code: i32) -> String {
+        format!(
+            "{} exited with {code}. Run it as root to see why.",
+            shown(call)
         )
     }
 
@@ -373,6 +631,17 @@ mod sentences {
         format!("There is no login session, so {label} starts when you log in.")
     }
 
+    /// The note about a root service whose program an account other than root can change.
+    pub(super) fn root_program(command: &str, label: &str, name: &str, path: &Path) -> String {
+        format!(
+            "An account other than root can change {}, so it can run a program of its own as root through {}. Install {} in a folder that root alone can change, such as /usr/local/bin, then run {} again.",
+            escape_control_characters(&display_word(path.as_os_str())),
+            escape_control_characters(label),
+            escape_control_characters(name),
+            escape_control_characters(command)
+        )
+    }
+
     /// The note of a state read that ran out.
     pub(super) fn timed_out(manager: &str, target: &str, report: &str, seconds: u64) -> String {
         format!(
@@ -433,6 +702,7 @@ mod sentences {
     }
 
     pub(super) const UNIT_LABEL: &str = "unit";
+    pub(super) const ACCOUNT_LABEL: &str = "account";
     pub(super) const OUTPUT_LABEL: &str = "output";
     pub(super) const LOG_LABEL: &str = "log";
     pub(super) const NOTE_LABEL: &str = "note";

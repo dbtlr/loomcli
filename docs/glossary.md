@@ -418,7 +418,7 @@ The release fact that says how the running application was installed and who own
 _Avoid_: Installer, install source, distribution channel
 
 **Installation record**:
-The directory, one per application and per user in the platform's state directory, that says how the application was installed and which files its installers wrote. Its `install.json` holds the installation, which an installer script and self-update write and core reads into the release facts when its path is the running executable; each first-party plugin that installs files keeps what it installed, files with their digests, whole folders with the digest of each file inside, startup lines, or JSON entries, in files of its own there. A file the application writes there under a name no first-party writer uses is the application's own.
+The directory, one per application and per user in the platform's state directory, that says how the application was installed and which files its installers wrote. Its `install.json` holds the installation, which an installer script and self-update write and core reads into the release facts when its path is the running executable; each first-party plugin that installs files keeps what it installed, files with their digests, whole folders with the digest of each file inside, startup lines, or JSON entries, in files of its own there. A file the application writes there under a name no first-party writer uses is the application's own. A system service has a separate record, one per application and computer, as [The record](plugins/service.md#installing-a-system-service) states.
 _Avoid_: Receipt, installation receipt, journal, ledger, manifest
 
 **Startup line**:
@@ -1213,7 +1213,7 @@ The self-update plugin's look for a newer release behind the update notice: the 
 _Avoid_: Update notice (for the check), version check, update poll
 
 **Service unit**:
-The file that has the platform supervise one of the application's own Commands for the user: a systemd user unit on Linux or a launchd user agent on macOS, named by the application's reverse-DNS label. The service plugin writes it through the installation record, runs `host.program` with the declared argument words from home, and starts, stops, restarts, reports, and removes it.
+The file that has the platform supervise one of the application's own Commands, named by the application's reverse-DNS label. For a **user service** it is a systemd user unit on Linux or a launchd user agent on macOS, and for a **system service**, which starts at boot and runs as an account the operator names, a systemd system unit or a launchd daemon. The service plugin writes it, runs `host.program` with the declared argument words, and starts, stops, restarts, reports, and removes it.
 _Avoid_: Daemon (for the file), job, supervisor config
 
 **Start window**:

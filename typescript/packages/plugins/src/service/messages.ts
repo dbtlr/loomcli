@@ -10,6 +10,9 @@ import { shown, shownPath } from '../wording.js';
 
 type Child = 'install' | 'uninstall';
 
+/** Every child of the `service` group, as a system service's sentences name one. */
+type ServiceChild = Child | 'restart' | 'start' | 'status' | 'stop';
+
 function serviceFromBuild(name: string, build: string): string {
   return `${shown(name)} is ${build === 'development' ? 'a development build' : 'a source build'}, so it cannot install a service that would outlive it. Build it with loom build, then run the built ${shown(name)} service install.`;
 }
@@ -70,6 +73,116 @@ function unitUnrecordedUninstall(name: string, path: string): string {
   return `${shownPath(path)} was not written by ${shown(name)} service install, so uninstall leaves it alone. Remove it with whatever installed it.`;
 }
 
+/*
+ * A system service's form of each sentence above that names a Command. `command` is the whole
+ * Command in the form that works, such as `sudo notes service install --system --account svc`.
+ */
+
+/** The build's own Command follows `the built`, so `sudo` closes the sentence. */
+function systemServiceFromBuild(name: string, build: string, command: string): string {
+  return `${shown(name)} is ${build === 'development' ? 'a development build' : 'a source build'}, so it cannot install a service that would outlive it. Build it with loom build, then run the built ${shown(command)} with sudo.`;
+}
+
+function systemUnitChanged(name: string, path: string, command: string): string {
+  return `${shownPath(path)} changed since ${shown(name)} service install wrote it, so install leaves it alone. Remove it, then run ${shown(command)} again.`;
+}
+
+function systemUnitHoldsControl(name: string, command: string): string {
+  return `${shown(name)} cannot write its service unit because a path, the description, or an environment variable holds a control character the unit cannot store. Remove the character, then run ${shown(command)} again.`;
+}
+
+function systemVariableNotUtf8(name: string, variable: string, command: string): string {
+  return `${shown(name)} cannot write the value of ${shown(variable)} into its service unit, because the value is not UTF-8. Set ${shown(variable)} to a UTF-8 value, then run ${shown(command)} again.`;
+}
+
+function systemUnitNotRegular(path: string, command: string): string {
+  return `${shownPath(path)} is not a regular file, so install leaves it alone. Remove it, then run ${shown(command)} again.`;
+}
+
+function systemUnitOwnedByAnother(path: string, command: string): string {
+  return `Cannot set the mode of ${shownPath(path)} because another account owns the file. Remove it or change its owner, then run ${shown(command)} again.`;
+}
+
+function systemUnitUnrecorded(name: string, path: string, command: string): string {
+  return `${shownPath(path)} was not written by ${shown(name)} service install, so install leaves it alone. Remove it, or uninstall it with whatever installed it, then run ${shown(command)} again.`;
+}
+
+function systemOutputFolderBlocked(path: string, command: string): string {
+  return `Cannot create the service output folder ${shownPath(path)} because a file sits where a folder is needed. Remove or rename the file, then run ${shown(command)} again.`;
+}
+
+function systemOutputFolderUnwritable(path: string, readOnly: boolean, command: string): string {
+  return readOnly
+    ? `Cannot create the service output folder ${shownPath(path)} because the file system is read-only. Make the location writable, then run ${shown(command)} again.`
+    : `Cannot create the service output folder ${shownPath(path)} because you do not have permission to write or search there. Make the location writable and searchable, then run ${shown(command)} again.`;
+}
+
+function systemRecordUnreadable(name: string, record: string, command: string): string {
+  return `${shownPath(record)} cannot be read, so ${shown(name)} will not change the files it lists. Remove it and the files it lists, then run ${shown(command)} again.`;
+}
+
+function systemServiceNotInstalled(label: string, command: string): string {
+  return `${shown(label)} is not installed as a system service. Run ${shown(command)} first.`;
+}
+
+function systemCheckServiceStopped(label: string, state: string, command: string): string {
+  return `${shown(label)} is ${shown(state)}. Run ${shown(command)} to start it.`;
+}
+
+/** A child that changes a system service, run by another user than root. */
+function systemNeedsRoot(name: string, child: ServiceChild): string {
+  return `${shown(name)} cannot ${shown(child)} a system service without root. Run the command again with sudo.`;
+}
+
+/** The issue of an `--account` value that names no account. */
+const accountNameIssue =
+  'Expected an account name with no "/" or space that does not start with "-".';
+
+/** A name the user database does not hold, or whose entry has no absolute home. */
+function accountMissing(account: string): string {
+  return `There is no account ${shown(account)} that can run a service on this computer. Create the account, or name another one with --account.`;
+}
+
+/** The first file of the program the account cannot execute, or cannot read. */
+function accountCannotRun(name: string, account: string, path: string): string {
+  return `${shown(account)} cannot run ${shownPath(path)}. Install ${shown(name)} in a folder every account can open, such as /usr/local/bin, then run the command again.`;
+}
+
+/** The working directory the author chose, which the account cannot open. */
+function accountCannotOpen(account: string, label: string, path: string): string {
+  return `${shown(account)} cannot open ${shownPath(path)}, which ${shown(label)} runs from. Give ${shown(account)} access to that folder, then run the command again.`;
+}
+
+/** The first folder on the way to the output that an account other than root can change. */
+function outputFolderChangeable(name: string, folder: string): string {
+  return `${shown(name)} cannot keep its service output in ${shownPath(folder)}, because an account other than root can change that folder. Give the folder to root and let only root write to it, then run the command again.`;
+}
+
+/** Something at the output's path that is no regular file of the account's. */
+function outputNotOwned(account: string, path: string): string {
+  return `${shownPath(path)} is not a file that ${shown(account)} owns. Remove it, then run the command again.`;
+}
+
+/** The output file the unit names, which is gone when `start` or `restart` runs. */
+function outputMissing(path: string, command: string): string {
+  return `${shownPath(path)} is missing, and only install creates it. Run ${shown(command)}.`;
+}
+
+/** A child run without `--system` when the system service is the one installed. */
+function installedAsSystem(label: string, command: string): string {
+  return `${shown(label)} is installed as a system service. Run ${shown(command)}.`;
+}
+
+/** The same for `status`, as its note, and as the failure of `--check`. */
+function installedAsSystemNote(label: string, command: string): string {
+  return `${shown(label)} is installed as a system service. Run ${shown(command)} to check on it.`;
+}
+
+/** An install of a user service by root in a home that is another user's, as under sudo on macOS. */
+function rootInAnotherHome(name: string, home: string, command: string): string {
+  return `${shown(name)} cannot install a user service as root in ${shownPath(home)}. Run the command again without sudo, or run ${shown(command)} for a system service.`;
+}
+
 const packages: Readonly<Record<string, string>> = {
   launchctl: 'launchd',
   loginctl: 'systemd',
@@ -82,6 +195,16 @@ function managerMissing(name: string, program: string): string {
 
 function managerExited(call: string, code: number, report: string): string {
   return `${shown(call)} exited with ${String(code)}. Run ${shown(report)} to see why.`;
+}
+
+/** A program that is no service manager, such as the user database's reader, that cannot be started. */
+function programMissing(name: string, program: string): string {
+  return `${shown(name)} cannot start ${shown(program)}. Check that it is installed and that root can run it, then run the command again.`;
+}
+
+/** A call of such a program that exits with a code the plugin does not expect. */
+function programExited(call: string, code: number): string {
+  return `${shown(call)} exited with ${String(code)}. Run it as root to see why.`;
 }
 
 function fileGone(path: string): string {
@@ -138,6 +261,23 @@ interface RestartDetails extends StartReport {
 
 function startKeepsRestarting({ name, label, manager, report, exit }: RestartDetails): string {
   return `${shown(label)} started, then exited${exit === undefined ? '' : ` with ${shown(String(exit))}`}, and ${shown(manager)} keeps restarting it. Run ${shown(report)} to see why, or ${shown(name)} service stop to stop it.`;
+}
+
+interface SystemRestartDetails extends StartReport {
+  /** The Command that stops the service, such as `sudo notes service stop --system`. */
+  readonly command: string;
+  /** The manager restarting the service. */
+  readonly manager: string;
+}
+
+function systemStartKeepsRestarting({
+  command,
+  exit,
+  label,
+  manager,
+  report,
+}: SystemRestartDetails): string {
+  return `${shown(label)} started, then exited${exit === undefined ? '' : ` with ${shown(String(exit))}`}, and ${shown(manager)} keeps restarting it. Run ${shown(report)} to see why, or ${shown(command)} to stop it.`;
 }
 
 interface NotRunning extends StartReport {
@@ -227,6 +367,21 @@ function noSessionNote(label: string): string {
   return `There is no login session, so ${escapeControlCharacters(label)} starts when you log in.`;
 }
 
+interface RootProgram {
+  /** The Command that installs the service as root again. */
+  readonly command: string;
+  /** The service's label. */
+  readonly label: string;
+  /** The application's name. */
+  readonly name: string;
+  /** The first path on the way to the program that another account can change. */
+  readonly path: string;
+}
+
+function rootProgramNote({ command, label, name, path }: RootProgram): string {
+  return `An account other than root can change ${escapeControlCharacters(path)}, so it can run a program of its own as root through ${escapeControlCharacters(label)}. Install ${escapeControlCharacters(name)} in a folder that root alone can change, such as /usr/local/bin, then run ${escapeControlCharacters(command)} again.`;
+}
+
 function timedOutNote({ manager, report, target }: UnreadableCall, seconds: number): string {
   return `${escapeControlCharacters(manager)} did not report ${escapeControlCharacters(target)} within ${String(seconds)} seconds, so status ended the call. Run ${escapeControlCharacters(report)} to see why.`;
 }
@@ -266,14 +421,45 @@ function managerLogRow(capture: 'journald' | 'none'): string {
 /** The row label of the unit's path in the status text view. */
 const unitLabel = 'unit';
 
+/** The row label of the account a system service runs as. */
+const accountLabel = 'account';
+
 /** The row label of a log in the status text view. */
 const logLabel = 'log';
 
 /** The row label of a note in the status text view. */
 const noteLabel = 'note';
 
-export type { Child, UnreadableCall };
+export type { Child, RestartDetails, ServiceChild, UnreadableCall };
 export {
+  accountCannotOpen,
+  accountCannotRun,
+  accountLabel,
+  accountMissing,
+  accountNameIssue,
+  installedAsSystem,
+  installedAsSystemNote,
+  outputFolderChangeable,
+  outputMissing,
+  outputNotOwned,
+  programExited,
+  programMissing,
+  rootInAnotherHome,
+  rootProgramNote,
+  systemCheckServiceStopped,
+  systemNeedsRoot,
+  systemOutputFolderBlocked,
+  systemOutputFolderUnwritable,
+  systemRecordUnreadable,
+  systemServiceFromBuild,
+  systemServiceNotInstalled,
+  systemStartKeepsRestarting,
+  systemUnitChanged,
+  systemUnitHoldsControl,
+  systemUnitNotRegular,
+  systemUnitOwnedByAnother,
+  systemUnitUnrecorded,
+  systemVariableNotUtf8,
   variableNotUtf8,
   checkNoSession,
   checkServiceState,

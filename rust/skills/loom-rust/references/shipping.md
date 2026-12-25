@@ -117,6 +117,40 @@ loomcli_testing::assert_assembles(&notes);
 ```
 
 - **Restart a service unit after a replace.** A [service unit](../../../docs/guide/shipping.md#the-service-plugin) keeps the replaced process running, so start `context.path` with `service restart` through `context.host.spawn` from `after_replace`. The unit runs the copy that installed it, so install the service from the installed binary.
+- **Allow a system service when the application serves a computer rather than a user.** `.system()` adds `--system` to every `service` Command and `--account` to `service install`, so `sudo notes service install --system --account svc` installs one that starts at boot, runs as `svc`, and needs nobody logged in, under [A system service](../../../docs/guide/shipping.md#a-system-service). Install the binary in a folder every account can open, such as `/usr/local/bin`.
+- **Decide each system install with a callback.** Call `.system_with(callback)` when Loom's defaults do not fit. It receives the account, the install's options, the program, and the paths Loom chose before anything is written. Return `SystemChoices::new()` with `.output(path)`, `.working_directory(path)`, or `.program(path)` to replace a path, return it unchanged to keep them, or return a `FatalError` to refuse. `sudo` drops most environment variables, so read a value the service needs from `context.options` in `.environment(callback)`, and keep secrets out of it, because every account can read a system unit's variables:
+
+```rust
+use loomcli_core::{Application, Command, Context, Env, FatalError, Opt};
+use loomcli_plugins::service::{SystemChoices, service};
+
+let notes = Application::new("notes")
+    .plugins((service("com.acme.notes", ["serve"])
+        .system_with(|system| {
+            Box::pin(async move {
+                if system.account.name == "root" && system.program.changeable.is_some() {
+                    return Err(FatalError::new("notes runs as root only from a folder that root alone can change. Install it in /usr/local/bin, then run the command again.").into());
+                }
+                Ok(SystemChoices::new().output("/srv/notes/notes.log"))
+            })
+        })
+        .environment(|_, context| {
+            let Some(account) = context.account else {
+                return Ok(Env::new());
+            };
+            let data = account.home.join("notes").display().to_string();
+            Ok(Env::from([("NOTES_DATA".to_owned(), data)]))
+        }),))
+    .description("Keep notes.")
+    .command(
+        Command::new("serve")
+            .option("data", Opt::string().env(["NOTES_DATA"]))
+            .action(|context: Context| async move { context.out.print("serving").await }),
+    );
+loomcli_testing::assert_assembles(&notes);
+```
+
+- **Restart a system service as root after an update.** Only root can restart one, so an operator runs `sudo notes service restart --system` after replacing the binary. An `after_replace` hook can start `context.path` with `service restart --system` only when the update itself runs as root. When the output file is gone, `start` and `restart` fail and name the install to run again.
 - **Report your own facts from the service.** `service(label, run).installed(callback)` and `.status(callback)` each return a JSON map whose members `service install` and `service status` add to their results, under [the service plugin](../../../docs/guide/shipping.md#the-service-plugin). Do not write a second status Command for them.
 - **A failing hook fails the run after the update line.** The new binary and its record stay.
 

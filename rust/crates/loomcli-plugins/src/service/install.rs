@@ -1,7 +1,7 @@
 //! The install result: Loom's members, the author's members merged after them, and the install
 //! text view.
 
-use loomcli_core::{PhrasedData, TextPhrases, ViewContext, nowrap};
+use loomcli_core::{MessageText, PhrasedData, TextPhrases, ViewContext, nowrap};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -10,7 +10,8 @@ use super::children::Installed;
 use super::members::{member_rows, unreserved};
 use super::messages;
 use super::status::{
-    ServiceFile, ServiceLogs, ServiceSession, log_rows, note_rows, notes_of, output_rows,
+    ServiceFile, ServiceLogs, ServiceSession, account_rows, log_rows, note_rows, notes_of,
+    output_rows,
 };
 use crate::aligned_rows::aligned_rows;
 
@@ -19,9 +20,9 @@ use crate::aligned_rows::aligned_rows;
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum ServiceManager {
-    /// A systemd user unit, on Linux.
+    /// systemd, on Linux.
     Systemd,
-    /// A launchd user agent, on macOS.
+    /// launchd, on macOS.
     Launchd,
 }
 
@@ -45,6 +46,9 @@ pub struct ServiceInstall {
     pub label: String,
     /// The unit file's path.
     pub unit: String,
+    /// The account a system service runs as, `None` for a user service.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     /// The manager that supervises the unit.
     pub manager: ServiceManager,
     /// Whether this run wrote the unit file, `false` when it was unchanged.
@@ -59,8 +63,8 @@ pub struct ServiceInstall {
     /// The user's login session, when the session read answered.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<ServiceSession>,
-    /// Sentences about the user's session, in English. A view prints each through
-    /// [`localized_text`](loomcli_core::localized_text).
+    /// Sentences about the user's session, and a root service whose program others can change, in
+    /// English. A view prints each through [`localized_text`](loomcli_core::localized_text).
     pub notes: Vec<String>,
     #[serde(skip)]
     pub(super) phrases: TextPhrases,
@@ -96,9 +100,10 @@ pub struct ServiceInstallResult {
 
 /// Every member name [`ServiceInstall`] declares, present or omitted. A unit test serializes a
 /// result with every member present and compares its keys with this list.
-pub(super) const RESERVED_MEMBERS: [&str; 12] = [
+pub(super) const RESERVED_MEMBERS: [&str; 13] = [
     "label",
     "unit",
+    "account",
     "manager",
     "written",
     "start",
@@ -119,12 +124,19 @@ impl ServiceInstall {
         logs: Option<ServiceLogs>,
         status_command: String,
     ) -> Self {
-        let (notes, phrases) = notes_of(&installed.session.notes);
-        let prepared = &installed.prepared;
+        let plan = &installed.plan;
+        let mut notes = installed.session.notes.clone();
+        notes.extend(plan.note.clone().map(MessageText::from));
+        let (notes, phrases) = notes_of(&notes);
+        let prepared = &plan.prepared;
         let reading = installed.reading.as_ref();
         Self {
             label: prepared.unit.label.to_owned(),
             unit: prepared.unit.path.to_string_lossy().into_owned(),
+            account: plan
+                .account
+                .as_ref()
+                .map(|account| account.facts.name.clone()),
             manager: match prepared.backend {
                 Backend::Systemd => ServiceManager::Systemd,
                 Backend::Launchd => ServiceManager::Launchd,
@@ -155,8 +167,8 @@ impl ServiceInstallResult {
     }
 }
 
-/// The install text view: the headline, then `unit`, `output`, each `log`, each `note`, each scalar
-/// member the author added, and `next`. Loom's words and paths are escaped and paths kept whole.
+/// The install text view: the headline, then `unit`, `account`, `output`, each `log`, each `note`,
+/// each scalar member the author added, and `next`. Loom's words and paths are escaped and paths kept whole.
 pub(super) fn install_text(result: &ServiceInstallResult, context: &ViewContext) -> String {
     let install = &result.install;
     let at_login = install.start == ServiceStart::AtLogin;
@@ -170,6 +182,7 @@ pub(super) fn install_text(result: &ServiceInstallResult, context: &ViewContext)
         context.localize(&messages::UNIT_LABEL),
         nowrap(&context.style.escape(&context.localize(&unit_row))),
     )];
+    rows.extend(account_rows(install.account.as_deref(), context));
     rows.extend(output_rows(install.output.as_ref(), context));
     rows.extend(log_rows(install.logs.as_ref(), context));
     rows.extend(note_rows(install, &install.notes, context));

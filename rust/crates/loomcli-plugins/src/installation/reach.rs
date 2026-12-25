@@ -46,7 +46,7 @@ pub(super) fn dangling(path: &Path) -> io::Error {
 
 /// Read a path without following its final link, naming the startup file or other original
 /// path if a dangling directory link hides it.
-pub(super) fn lstat_if_present(path: &Path, named: &Path) -> io::Result<Option<Metadata>> {
+pub(crate) fn lstat_if_present(path: &Path, named: &Path) -> io::Result<Option<Metadata>> {
     let metadata = disk::lstat(path)?;
     if metadata.is_none() && has_dangling_link(&disk::parent_of(path))? {
         return Err(dangling(named));

@@ -80,6 +80,7 @@ import type {
   PluginFileRead,
   RecordedFolder,
   RecordedRegistration,
+  RecordModes,
   StartupLine,
 } from './record.js';
 
@@ -170,9 +171,17 @@ type UninstallOutcome =
 
 const EMPTY = 0;
 
-/** Whose files: the record directory, which the caller resolves, and the plugin. */
-interface RecordRequest {
+/**
+ * The record directory, which the caller resolves, and the modes of the plugin's file and of the
+ * folders above it, when the caller names any.
+ */
+interface RecordPlace {
   readonly record: string;
+  readonly recordModes?: RecordModes;
+}
+
+/** Whose files: the record directory and the plugin. */
+interface RecordRequest extends RecordPlace {
   readonly plugin: string;
 }
 
@@ -196,9 +205,16 @@ interface UninstallRequest extends RecordChange {
   readonly releaseEntries?: readonly JsonEntry[];
 }
 
+/** How a run writes the plugin's file: the log that records each write, and the file's modes. */
+type RecordWrite = Pick<RecordChange, 'log' | 'recordModes'>;
+
 /** Writes the plugin's file and records the write. */
-function writeRecordFile(path: string, file: Committed | Pending, log: Log): void {
-  writePluginFile(path, file);
+function writeRecordFile(
+  path: string,
+  file: Committed | Pending,
+  { log, recordModes }: RecordWrite,
+): void {
+  writePluginFile(path, file, recordModes);
   fileWritten(log, { path });
 }
 
@@ -369,11 +385,12 @@ function examine(path: string): Found | { readonly refused: Refusal<RecordRefusa
  * the file's leftover staging files removed, and a pending file recovered, its stopped run's
  * leftovers removed and the resolution `recoveredOf` read written as committed.
  */
-function settle({ committed, path, read }: Found, log: Log): void {
+function settle({ committed, path, read }: Found, write: RecordWrite): void {
+  const { log } = write;
   recordLeftovers(log, removeStagingFiles(path));
   if (read.kind === 'read' && read.file.state === 'pending') {
     removeRecoveryLeftovers(read.file, log);
-    writeRecordFile(path, committed, log);
+    writeRecordFile(path, committed, write);
   }
 }
 
@@ -657,16 +674,17 @@ function install(request: InstallRequest): InstallOutcome {
   const prepared = prepareInstall(path, listed);
   if ('refused' in prepared) {
     if (prepared.found !== undefined) {
-      settle(prepared.found, request.log);
+      settle(prepared.found, request);
     }
     return { refused: prepared.refused, status: 'refused' };
   }
-  settle(prepared.found, request.log);
+  settle(prepared.found, request);
   request.signal.throwIfAborted();
   return carryOut(path, prepared.plan, {
     listed,
     log: request.log,
     removals: prepared.removals,
+    ...(request.recordModes === undefined ? {} : { recordModes: request.recordModes }),
   });
 }
 
@@ -870,9 +888,8 @@ function entriesMember(actions: readonly EntryAction[]): {
  * What carrying out an install reads beside its plan: what it lists, the run's log, and what it
  * removes of the recorded files and folders it no longer lists.
  */
-interface Carrying {
+interface Carrying extends RecordWrite {
   readonly listed: Listed;
-  readonly log: Log;
   readonly removals: Removals;
 }
 
@@ -884,10 +901,10 @@ function linesMember(actions: readonly LineAction[]): { readonly lines?: Startup
 /** The writes of an install, which do not stop between targets once the pending file is written. */
 function carryOut(path: string, plan: InstallPlan, carrying: Carrying): InstallOutcome {
   const { listed, log } = carrying;
-  writeRecordFile(path, plan.pending, log);
+  writeRecordFile(path, plan.pending, carrying);
   writeTargets(plan, carrying);
   const { kept, removed } = applyRemovals(carrying.removals, log);
-  writeRecordFile(path, plan.committed, log);
+  writeRecordFile(path, plan.committed, carrying);
   return {
     kept,
     removed,
@@ -929,7 +946,7 @@ function uninstall(request: UninstallRequest): UninstallOutcome {
   if ('refused' in prepared) {
     return { refused: [prepared.refused], status: 'refused' };
   }
-  settle(prepared.found, request.log);
+  settle(prepared.found, request);
   request.signal.throwIfAborted();
   const outcome = removeEverything(prepared, request.log);
   removeIfPresent(path, request.log);
@@ -1125,11 +1142,11 @@ function adoptDirectories(
   if (found === undefined) {
     throw changedMeanwhile(path);
   }
-  settle(found, request.log);
+  settle(found, request);
   const { committed } = found;
   const directories = [...new Set([...committed.directories, ...request.directories])];
   if (directories.length !== committed.directories.length) {
-    writeRecordFile(path, { ...committed, directories }, request.log);
+    writeRecordFile(path, { ...committed, directories }, request);
   }
 }
 
@@ -1192,7 +1209,7 @@ interface PendingRegistrationRequest extends RecordChange {
 
 /** Writes the plugin's file pending, before the agent's call that adds or removes the registration. */
 function writePendingRegistration(request: PendingRegistrationRequest): void {
-  const { log, name, plugin, record } = request;
+  const { name, plugin, record } = request;
   const prior = request.prior ?? null;
   const intended = request.intended ?? null;
   const file: Pending = {
@@ -1204,7 +1221,7 @@ function writePendingRegistration(request: PendingRegistrationRequest): void {
     registrations: [{ intended, name, prior }],
     state: 'pending',
   };
-  writeRecordFile(pluginFilePath(record, plugin), file, log);
+  writeRecordFile(pluginFilePath(record, plugin), file, request);
 }
 
 /**
@@ -1217,7 +1234,7 @@ function removeStagingOfPluginFile(request: RecordChange): void {
 
 /** Writes the plugin's file committed, once the agent's call settled, with what it holds now. */
 function writeCommittedRegistration(request: RecordChange & RecordedRegistration): void {
-  const { command, log, name, plugin, record } = request;
+  const { command, name, plugin, record } = request;
   const file: Committed = {
     directories: [],
     entries: [],
@@ -1227,7 +1244,7 @@ function writeCommittedRegistration(request: RecordChange & RecordedRegistration
     registrations: [{ command, name }],
     state: 'committed',
   };
-  writeRecordFile(pluginFilePath(record, plugin), file, log);
+  writeRecordFile(pluginFilePath(record, plugin), file, request);
 }
 
 /** Deletes the plugin's file, which records nothing once nothing is registered. */
@@ -1242,6 +1259,7 @@ export type {
   InstallRequest,
   RecordedRead,
   RecordChange,
+  RecordPlace,
   RecordRefusalReason,
   RecordRequest,
   Refusal,

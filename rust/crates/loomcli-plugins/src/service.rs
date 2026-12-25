@@ -1,14 +1,17 @@
-//! The service plugin: runs one of the application's own Commands as a per-user service the
-//! platform supervises, a systemd user unit on Linux and a launchd user agent on macOS, and starts,
-//! stops, restarts, reports on, and removes it.
+//! The service plugin: runs one of the application's own Commands as a service the platform
+//! supervises, and starts, stops, restarts, reports on, and removes it. The service is the user's, a
+//! systemd user unit on Linux and a launchd user agent on macOS. When the application allows it with
+//! [`Service::system`] or [`Service::system_with`] and the operator names `--system`, it is the
+//! system's, a systemd system unit or a launchd daemon that starts at boot and runs as the account
+//! `--account` names.
 //!
 //! [`service()`] contributes the `service` Command group, a graph check, and the declared views
 //! [`views::service_install`] and [`views::service_status`]. Its six children are `install`, which writes the unit, records it in
 //! the installation record's file `service.json`, loads it, and starts it, or on launchd with no
 //! login session leaves it to start at the next login, and sends a [`ServiceInstallResult`] with
 //! the views `text` and `json`; `uninstall`; `start`; `stop`; `restart`; and `status`, whose result
-//! is a [`ServiceStatusResult`] with the views `text` and `json`. Every call to `systemctl --user`, `loginctl`,
-//! and `launchctl` goes through `host.spawn`, so a test scripts the programs on the mock process.
+//! is a [`ServiceStatusResult`] with the views `text` and `json`. Every call to `systemctl`, `loginctl`,
+//! `launchctl`, and the programs that read and ask about an account goes through `host.spawn`, so a test scripts the programs on the mock process.
 //! Start confirmation and `status --check` compare manager readings three seconds apart. A failed
 //! check exits 1 and leaves the unit file and its installation record in place.
 //!
@@ -18,7 +21,7 @@
 //!
 //! The required settings are the unit's reverse-DNS `label` and the `run` words the unit runs the
 //! application with. The builder can also set the unit's environment, output file, and stop
-//! timeout. A label outside the grammar panics at the [`service()`] call with the
+//! timeout, and allow a system service. A label outside the grammar panics at the [`service()`] call with the
 //! `@loomcli/plugins/service/settings` diagnostic. On every graph build the plugin checks that the
 //! `run` words route to a Command that has an action; words that do not fail the build with
 //! `@loomcli/plugins/service/run-unrouted`.
@@ -49,34 +52,55 @@
 //! # let _ = application;
 //! ```
 
+mod account;
 mod backend;
 mod children;
+mod command_phrases;
+mod commands;
+mod decision;
 mod install;
+mod installed_unit;
 mod launchd;
 mod manager;
 mod members;
 pub(crate) mod messages;
 
-/// The children whose record refusal a sentence names.
+/// The children of the `service` group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Child {
     Install,
     Uninstall,
+    Start,
+    Stop,
+    Restart,
+    Status,
 }
 
 impl Child {
-    pub(super) fn word(self) -> &'static str {
+    fn word(self) -> &'static str {
         match self {
             Child::Install => "install",
             Child::Uninstall => "uninstall",
+            Child::Start => "start",
+            Child::Stop => "stop",
+            Child::Restart => "restart",
+            Child::Status => "status",
         }
     }
 }
 
+mod output_file;
+mod path_walk;
+mod places;
+mod plan;
+mod prepare;
 mod route;
 mod settings;
 mod stability;
 mod status;
+mod system;
+#[cfg(all(test, feature = "format", feature = "logging", feature = "verbose"))]
+mod system_tests;
 mod systemd;
 #[cfg(test)]
 mod tests;
@@ -87,25 +111,22 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use loomcli_core::{
-    AnyPlugin, BoxFuture, Command, Context, Env, Error, Group, Host, Inputs, InvocationOutcome,
-    InvocationValues, InvokeOptions, Log, NoInputs, NoResult, Plugin, Registration, ResultViews,
-    RunSignal, ShutdownEvent, ValueResult, ViewContribution,
+    AnyPlugin, BoxFuture, Context, Env, Error, Host, InvocationOutcome, InvocationValues,
+    InvokeOptions, Log, NoInputs, Plugin, RunSignal, ValueResult, ViewContribution,
 };
 use serde_json::{Map, Value};
 
-use self::backend::SessionReading;
-use self::children::{ChildRun, Control, control, install_child, prepare, uninstall_child};
-use self::manager::OnShutdown;
-use self::stability::{check_failure, compare};
-use self::status::{Subject, logs_of, output_of};
+use self::commands::{StatusInputs, service_command};
+use self::places::{PlacesByManager, system_places};
 use crate::PACKAGE_NAME;
-use crate::format::json;
-use crate::installation::exists;
 
 pub use self::install::{ServiceInstall, ServiceInstallResult, ServiceManager, ServiceStart};
 pub use self::status::{
     ServiceConsoleCapture, ServiceFile, ServiceLogs, ServiceSession, ServiceStatus,
     ServiceStatusResult,
+};
+pub use self::system::{
+    EnvironmentContext, InstallOptions, ServiceAccount, SystemChoices, SystemContext, SystemProgram,
 };
 
 /// The members a `status` callback adds to the status result, or the error that fails `status` on
@@ -116,7 +137,23 @@ pub type StatusMembers = Result<Map<String, Value>, Error>;
 type StatusCallback =
     Box<dyn for<'a> Fn(StatusContext<'a>) -> BoxFuture<'a, StatusMembers> + Send + Sync>;
 
-type Environment = Box<dyn Fn(&Host) -> Result<Env, Error> + Send + Sync>;
+type Environment = Box<dyn Fn(&Host, &EnvironmentContext<'_>) -> Result<Env, Error> + Send + Sync>;
+
+/// The `system` callback an application sets: called once by each `install --system`.
+type SystemCallback = Box<
+    dyn for<'a> Fn(SystemContext<'a>) -> BoxFuture<'a, Result<SystemChoices, Error>> + Send + Sync,
+>;
+
+/// How the application allows a system service.
+enum System {
+    /// With Loom's own choices.
+    Defaults,
+    /// With a callback that decides each install.
+    Decided(SystemCallback),
+}
+
+/// The context of the `install` action, which the author's callbacks read through.
+type InstallContext = Context<NoInputs, ValueResult<ServiceInstallResult>>;
 
 /// The members an `installed` callback adds to the install result, or the error that fails
 /// `install` on the ordinary failure path.
@@ -137,7 +174,7 @@ pub struct InstalledContext<'a> {
     pub signal: RunSignal,
     /// The run's log.
     pub log: Log,
-    context: &'a Context<NoInputs, ValueResult<ServiceInstallResult>>,
+    context: &'a InstallContext,
 }
 
 impl InstalledContext<'_> {
@@ -188,6 +225,7 @@ pub struct Service {
     environment: Option<Environment>,
     output: Option<String>,
     stop_timeout: Option<NonZeroU64>,
+    system: Option<System>,
     installed: Option<InstalledCallback>,
     status: Option<StatusCallback>,
 }
@@ -209,26 +247,42 @@ pub fn service(label: &str, run: impl IntoIterator<Item = impl Into<String>>) ->
         environment: None,
         output: None,
         stop_timeout: None,
+        system: None,
         installed: None,
         status: None,
     }
 }
 
 impl Service {
-    /// Sets the unit's environment from the host running `service install`. The values are
-    /// written into the unit file, which has mode `600`, so only the account that installs the
-    /// service, and root, can read them. A callback error fails install through the ordinary
-    /// failure path.
+    /// Sets the unit's environment, computed from the host running `service install` and the
+    /// install's options. A user service's values are written into a unit file with mode `600`, so
+    /// only the account that installs the service, and root, can read them. Every account can read
+    /// those of a system service, so give it no secret here. `sudo` drops most variables, so a
+    /// system service reads its values from [`EnvironmentContext::options`]. A callback error fails
+    /// install through the ordinary failure path.
+    ///
+    /// ```
+    /// use loomcli_core::Env;
+    /// use loomcli_plugins::service::service;
+    ///
+    /// let settings = service("com.acme.notes", ["serve"]).environment(|host, _| {
+    ///     let path = host.env.get("PATH").cloned().unwrap_or_default();
+    ///     Ok(Env::from([("PATH".to_owned(), path)]))
+    /// });
+    /// # let _ = settings;
+    /// ```
     pub fn environment<F>(mut self, environment: F) -> Self
     where
-        F: Fn(&Host) -> Result<Env, Error> + Send + Sync + 'static,
+        F: Fn(&Host, &EnvironmentContext<'_>) -> Result<Env, Error> + Send + Sync + 'static,
     {
         self.environment = Some(Box::new(environment));
         self
     }
 
-    /// Sends the unit's stdout and stderr to the same file. A relative path resolves from the
-    /// host's home. Install creates the file's parent folder, and the manager opens the file.
+    /// Sends the unit's stdout and stderr to the same file. For a user service, a relative path
+    /// resolves from the host's home, and install creates the file's parent folder for the manager
+    /// to open the file in. A system service keeps a relative path's file name in the platform's log
+    /// folder, and install creates the file for the account.
     ///
     /// # Panics
     ///
@@ -238,6 +292,45 @@ impl Service {
         let path = path.into();
         settings::judge_output(&path);
         self.output = Some(path);
+        self
+    }
+
+    /// Allows a system service with Loom's own choices: one that starts at boot and runs as the
+    /// account the operator names with `service install --system --account <account>`. The later of
+    /// this call and [`Service::system_with`] stands.
+    pub fn system(mut self) -> Self {
+        self.system = Some(System::Defaults);
+        self
+    }
+
+    /// Allows a system service, as [`Service::system`] does, with a callback that decides each
+    /// install. `install --system` calls it once, after it reads the account and before it writes
+    /// anything, and no other child does. It returns the paths to use in place of Loom's, written
+    /// `|system| Box::pin(async move { … })`, and [`SystemChoices::default`] keeps them all. An error
+    /// stops the install through the ordinary failure path, with nothing written.
+    ///
+    /// ```
+    /// use loomcli_core::FatalError;
+    /// use loomcli_plugins::service::{SystemChoices, service};
+    ///
+    /// let settings = service("com.acme.notes", ["serve"]).system_with(|system| {
+    ///     Box::pin(async move {
+    ///         if system.account.name == "root" && system.program.changeable.is_some() {
+    ///             return Err(FatalError::new("Install notes in /usr/local/bin.").into());
+    ///         }
+    ///         Ok(SystemChoices::new().output("/srv/notes/notes.log"))
+    ///     })
+    /// });
+    /// # let _ = settings;
+    /// ```
+    pub fn system_with<F>(mut self, system: F) -> Self
+    where
+        F: for<'a> Fn(SystemContext<'a>) -> BoxFuture<'a, Result<SystemChoices, Error>>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.system = Some(System::Decided(Box::new(system)));
         self
     }
 
@@ -318,9 +411,14 @@ impl Service {
     /// The plugin: the `service` group, the graph check of the `run` words, and the declared
     /// install and status views. Its identity is `@loomcli/plugins/service`.
     pub fn plugin(self) -> Plugin {
+        self.plugin_in(system_places())
+    }
+
+    /// The plugin, with the places its system service lives in.
+    fn plugin_in(self, places: PlacesByManager) -> Plugin {
         let run = self.run.clone();
         Plugin::new(format!("{PACKAGE_NAME}/service"))
-            .commands([service_command(self)])
+            .commands([service_command(self, places)])
             .views([
                 ViewContribution::from(views::service_install()),
                 ViewContribution::from(views::service_status()),
@@ -333,216 +431,4 @@ impl From<Service> for AnyPlugin {
     fn from(settings: Service) -> Self {
         settings.plugin().into()
     }
-}
-
-/// The run a child acts on, read from its action context.
-fn child_run<'a, I, R>(
-    context: &'a Context<I, R>,
-    label: &'a str,
-    on_shutdown: OnShutdown<'a>,
-) -> ChildRun<'a> {
-    ChildRun {
-        log: &context.log,
-        name: &context.graph.name,
-        description: context.graph.description.as_deref(),
-        label,
-        host: &context.host,
-        signal: &context.signal,
-        on_shutdown,
-    }
-}
-
-/// The shutdown registration of a context, as the manager calls take it.
-fn shutdown_of<I: Sync, R: Sync>(
-    context: &Context<I, R>,
-) -> impl Fn(Box<dyn FnOnce(ShutdownEvent) + Send>) -> Registration + Send + Sync + '_ {
-    move |handler| context.on_shutdown(handler)
-}
-
-/// What a child with no result does.
-#[derive(Clone, Copy)]
-enum Verb {
-    Uninstall,
-    Control(Control),
-}
-
-/// One child with no arguments and no options, its action reading the run.
-fn child(settings: &Arc<Service>, name: &str, description: &str, verb: Verb) -> Command {
-    let settings = Arc::clone(settings);
-    Command::new(name)
-        .description(description)
-        .action(move |context: Context| {
-            let settings = Arc::clone(&settings);
-            async move {
-                let on_shutdown = shutdown_of(&context);
-                let run = child_run(&context, &settings.label, &on_shutdown);
-                match verb {
-                    Verb::Uninstall => uninstall_child(&run, &context.out).await,
-                    Verb::Control(each) => control(&run, &context.out, each).await,
-                }
-            }
-        })
-}
-
-#[derive(Inputs)]
-struct StatusInputs {
-    /// Exit with 1 unless the service stays running for three seconds.
-    #[option]
-    check: bool,
-}
-
-/// `install`: the checks, the unit written, recorded, and started, then one result: Loom's
-/// members read once the unit is in place, with the author's members merged after them.
-fn install_command(
-    settings: &Arc<Service>,
-) -> Command<NoInputs, ValueResult<ServiceInstallResult>> {
-    let settings = Arc::clone(settings);
-    let views = ResultViews::new()
-        .declared("text", views::service_install())
-        .view("json", json::<ServiceInstallResult>())
-        .default_view("text");
-    Command::new("install")
-        .description("Install the service and start it.")
-        .result(views)
-        .action(
-            move |context: Context<NoInputs, ValueResult<ServiceInstallResult>>| {
-                let settings = Arc::clone(&settings);
-                async move {
-                    let on_shutdown = shutdown_of(&context);
-                    let run = child_run(&context, &settings.label, &on_shutdown);
-                    let installed = install_child(&run, &context.out, &settings).await?;
-                    let output = installed.prepared.output_path(&settings).map(output_of);
-                    let logs = logs_of(&context.graph, &context.host, output.is_some())?;
-                    let status_command = format!("{} service status", context.graph.name);
-                    let result = ServiceInstall::of(&installed, output, logs, status_command);
-                    let extras = match &settings.installed {
-                        Some(installed) => {
-                            installed(InstalledContext {
-                                result: &result,
-                                host: Arc::clone(&context.host),
-                                signal: context.signal.clone(),
-                                log: context.log.clone(),
-                                context: &context,
-                            })
-                            .await?
-                        }
-                        None => Map::new(),
-                    };
-                    context
-                        .out
-                        .results(ServiceInstallResult::merged(result, extras))
-                        .await
-                }
-            },
-        )
-}
-
-/// `status`: one result, what `status` read with the author's members merged after it for an
-/// installed unit.
-/// With `--check`, the report precedes any failure of the stability check.
-fn status_command(
-    settings: &Arc<Service>,
-) -> Command<StatusInputs, ValueResult<ServiceStatusResult>> {
-    let settings = Arc::clone(settings);
-    let views = ResultViews::new()
-        .declared("text", views::service_status())
-        .view("json", json::<ServiceStatusResult>())
-        .default_view("text");
-    Command::new("status")
-        .description("Report whether the service is running.")
-        .inputs::<StatusInputs>()
-        .result(views)
-        .action(
-            move |context: Context<StatusInputs, ValueResult<ServiceStatusResult>>| {
-                let settings = Arc::clone(&settings);
-                async move {
-                    let on_shutdown = shutdown_of(&context);
-                    let run = child_run(&context, &settings.label, &on_shutdown);
-                    let prepared = prepare(&run)?;
-                    // Snapshot the destinations before the manager calls can log to them.
-                    let output = prepared.output_path(&settings).map(output_of);
-                    let logs = logs_of(&context.graph, &context.host, output.is_some())?;
-                    let installed = exists(&prepared.unit.path)?;
-                    let (backend, unit) = (prepared.backend, &prepared.unit);
-                    let first = backend.read(unit, installed).await?;
-                    let check = context.inputs.check;
-                    let (reading, replaced) = if check && first.running {
-                        compare(backend, unit, installed, &first).await?
-                    } else {
-                        (first, false)
-                    };
-                    let mut session = if installed {
-                        backend.read_session(unit).await?
-                    } else {
-                        SessionReading::default()
-                    };
-                    if let Some(unreadable) = &reading.unreadable {
-                        session.notes.insert(0, unreadable.note(unit).into());
-                    }
-                    let subject = Subject {
-                        label: &settings.label,
-                        unit: &prepared.unit.path,
-                        installed,
-                    };
-                    let result = ServiceStatus::of(&subject, &reading, &session, output, logs);
-                    let login = result.session;
-                    let extras = match (&settings.status, installed) {
-                        (Some(status), true) => {
-                            status(StatusContext {
-                                result: &result,
-                                host: Arc::clone(&context.host),
-                                signal: context.signal.clone(),
-                                log: context.log.clone(),
-                                context: &context,
-                            })
-                            .await?
-                        }
-                        _ => Map::new(),
-                    };
-                    context
-                        .out
-                        .results(ServiceStatusResult::merged(result, extras))
-                        .await?;
-                    if check && (!reading.running || replaced) {
-                        let failure =
-                            check_failure(backend, unit, &reading, replaced, login.as_ref());
-                        return Err(failure);
-                    }
-                    Ok(())
-                }
-            },
-        )
-}
-
-/// The `service` group and its six children.
-fn service_command(settings: Service) -> Command<NoInputs, NoResult, Group> {
-    let settings = Arc::new(settings);
-    Command::new("service")
-        .description("Run this application as a background service.")
-        .command(install_command(&settings))
-        .command(child(
-            &settings,
-            "uninstall",
-            "Stop the service and remove it.",
-            Verb::Uninstall,
-        ))
-        .command(child(
-            &settings,
-            "start",
-            "Start the service.",
-            Verb::Control(Control::Start),
-        ))
-        .command(child(
-            &settings,
-            "stop",
-            "Stop the service.",
-            Verb::Control(Control::Stop),
-        ))
-        .command(child(
-            &settings,
-            "restart",
-            "Restart the service.",
-            Verb::Control(Control::Restart),
-        ))
-        .command(status_command(&settings))
 }

@@ -681,17 +681,46 @@ pub(super) fn serialize(file: &PluginFile) -> io::Result<String> {
     Ok(format!("{text}\n"))
 }
 
+/// The permission bits of the plugin's file and of each missing folder above it, whatever the
+/// umask, for a record outside the user's home. The umask decides them when a record names none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RecordModes {
+    /// The plugin's file's bits.
+    pub file: u32,
+    /// The bits of each missing folder the write creates.
+    pub folder: u32,
+}
+
+/// How a run writes the plugin's file: the log that records each write, and the file's modes.
+#[derive(Clone, Copy)]
+pub(super) struct RecordWrite<'a> {
+    pub(super) log: Option<&'a Log>,
+    pub(super) modes: Option<RecordModes>,
+}
+
+/// Creates the record directory when it is missing, each folder with the bits `modes` names.
+fn create_record_folder(path: &Path, modes: Option<RecordModes>) -> io::Result<()> {
+    let Some(modes) = modes else {
+        return fs::create_dir_all(disk::parent_of(path));
+    };
+    for folder in disk::missing_parents(path)? {
+        disk::create_directory(&folder, Some(modes.folder))?;
+    }
+    Ok(())
+}
+
 /// Replaces the plugin's file whole, creating the record directory when it is missing.
 pub(super) fn write_plugin_file(
     path: &Path,
     file: &PluginFile,
-    log: Option<&Log>,
+    write: RecordWrite<'_>,
 ) -> Result<(), InstallationError> {
     let text = serialize(file)?;
-    fs::create_dir_all(disk::parent_of(path)).map_err(|error| write_failure(path, error))?;
-    disk::replace_file(path, text.as_bytes(), ReplaceOptions::new())
+    create_record_folder(path, write.modes).map_err(|error| write_failure(path, error))?;
+    let options = ReplaceOptions::new().maybe_mode(write.modes.map(|modes| modes.file));
+    disk::replace_file(path, text.as_bytes(), options)
         .map_err(|error| error.map_io(|error| write_failure(path, error)))?;
-    if let Some(log) = log {
+    if let Some(log) = write.log {
         file_written(log, path);
     }
     Ok(())

@@ -48,8 +48,8 @@ pub use super::install::{ServiceInstall, ServiceInstallResult, ServiceManager, S
 pub use super::status::{ServiceLogs, ServiceSession, ServiceStatus, ServiceStatusResult};
 
 /// The install view, `@loomcli/plugins/service/install`: a headline that says whether the service
-/// started or starts at the next login, then the rows `unit`, `output`, `log`, `note`, each string,
-/// number, or boolean member the `installed` callback added, and `next`.
+/// started or starts at the next login, then the rows `unit`, `account`, `output`, `log`, `note`,
+/// each string, number, or boolean member the `installed` callback added, and `next`.
 pub fn service_install() -> DeclaredView<ServiceInstallResult> {
     view(
         &format!("{PACKAGE_NAME}/service/install"),
@@ -58,7 +58,8 @@ pub fn service_install() -> DeclaredView<ServiceInstallResult> {
 }
 
 /// The status view, `@loomcli/plugins/service/status`: `<label>: <summary>`, then the rows `unit`,
-/// `output`, `log`, `note`, and each string, number, or boolean member the `status` callback added.
+/// `account`, `output`, `log`, `note`, and each string, number, or boolean member the `status`
+/// callback added.
 pub fn service_status() -> DeclaredView<ServiceStatusResult> {
     view(
         &format!("{PACKAGE_NAME}/service/status"),

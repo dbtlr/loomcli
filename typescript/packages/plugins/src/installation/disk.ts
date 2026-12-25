@@ -319,7 +319,8 @@ function recordLeftovers(log: Log, removed: readonly string[]): void {
  */
 function createDirectory(path: string, mode?: number): void {
   try {
-    mkdirSync(path);
+    // The mode bounds what the umask allows until the change below, so no one else writes there first.
+    mkdirSync(path, mode === undefined ? {} : { mode });
   } catch (error) {
     if (errorCode(error) !== 'EEXIST') {
       throw error;

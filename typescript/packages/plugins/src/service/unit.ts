@@ -1,6 +1,7 @@
 /*
- * The unit files the plugin writes: a systemd user unit on Linux and a launchd property list on
- * macOS. Each is the contract's text with its values substituted, ending in one newline.
+ * The unit files the plugin writes: a systemd unit on Linux and a launchd property list on macOS,
+ * for a user or for an account of the system. Each is the contract's text with its values
+ * substituted, ending in one newline. What a system unit names is read back from that text.
  */
 
 const millisecondsPerSecond = 1000;
@@ -9,11 +10,19 @@ const millisecondsPerSecond = 1000;
 interface UnitValues {
   readonly label: string;
   readonly words: readonly string[];
-  readonly home: string;
+  readonly workingDirectory: string;
+  /** The account a system service runs as, absent for a user service. */
+  readonly account?: string | undefined;
   readonly description: string;
   readonly environment: readonly (readonly [name: string, value: string])[];
   readonly output: string | undefined;
   readonly stopTimeout: number | undefined;
+}
+
+/** What a unit says of the account it runs as and the file its output goes to. */
+interface UnitNames {
+  readonly account?: string;
+  readonly output?: string;
 }
 
 /** A value systemd expands no specifier in: every `%` doubled. */
@@ -41,7 +50,7 @@ function environmentLine([name, value]: readonly [string, string]): string {
   return `Environment=${assignment}`;
 }
 
-/** The systemd user unit that runs the words from the home directory and always restarts them. */
+/** The systemd unit that runs the words from the working directory and always restarts them. */
 function systemdUnit(values: UnitValues): string {
   // The append directive consumes the rest of the line as a path, with no quote or escape parsing.
   const output =
@@ -58,7 +67,8 @@ function systemdUnit(values: UnitValues): string {
     '',
     '[Service]',
     `ExecStart=${values.words.map(execWord).join(' ')}`,
-    `WorkingDirectory=${withoutSpecifiers(values.home)}`,
+    ...(values.account === undefined ? [] : [`User=${withoutSpecifiers(values.account)}`]),
+    `WorkingDirectory=${withoutSpecifiers(values.workingDirectory)}`,
     'Restart=always',
     'RestartSec=10',
     'SuccessExitStatus=130 143',
@@ -67,7 +77,7 @@ function systemdUnit(values: UnitValues): string {
     ...(values.stopTimeout === undefined ? [] : [`TimeoutStopSec=${BigInt(values.stopTimeout)}ms`]),
     '',
     '[Install]',
-    'WantedBy=default.target',
+    `WantedBy=${values.account === undefined ? 'default.target' : 'multi-user.target'}`,
     '',
   ].join('\n');
 }
@@ -86,7 +96,7 @@ function xmlText(value: string): string {
   return value.replaceAll(/["&'<>]/gu, (character) => entities[character] ?? character);
 }
 
-/** The launchd user agent that runs the words from the home directory and keeps them alive. */
+/** The launchd job that runs the words from the working directory and keeps them alive. */
 function launchdPlist(values: UnitValues): string {
   const environment = values.environment.length
     ? [
@@ -120,7 +130,15 @@ function launchdPlist(values: UnitValues): string {
     ...values.words.map((word) => `    <string>${xmlText(word)}</string>`),
     '  </array>',
     '  <key>WorkingDirectory</key>',
-    `  <string>${xmlText(values.home)}</string>`,
+    `  <string>${xmlText(values.workingDirectory)}</string>`,
+    ...(values.account === undefined
+      ? []
+      : [
+          '  <key>UserName</key>',
+          `  <string>${xmlText(values.account)}</string>`,
+          '  <key>InitGroups</key>',
+          '  <true/>',
+        ]),
     '  <key>RunAtLoad</key>',
     '  <true/>',
     '  <key>KeepAlive</key>',
@@ -141,5 +159,68 @@ function launchdPlist(values: UnitValues): string {
   ].join('\n');
 }
 
-export type { UnitValues };
-export { launchdPlist, systemdUnit };
+/** The names found in a unit, without the ones it lacks. */
+function namesOf(account: string | undefined, output: string | undefined): UnitNames {
+  return {
+    ...(account === undefined ? {} : { account }),
+    ...(output === undefined ? {} : { output }),
+  };
+}
+
+/**
+ * The directives of a systemd unit's `[Service]` sections by name, read as systemd reads them: white
+ * space around a name and its value does not count, the last assignment wins, and one in another
+ * section, such as the `[Install]` that ends the unit, is ignored.
+ */
+function directivesOf(unit: string): ReadonlyMap<string, string> {
+  const directives = new Map<string, string>();
+  const form = /^[ \t]*(?<name>[^\s=]+)[ \t]*=(?<value>.*)$/u;
+  let section = '';
+  for (const line of unit.split(/\r?\n/u)) {
+    section = /^[ \t]*\[(?<section>.*)\][ \t]*$/u.exec(line)?.groups?.section ?? section;
+    const { name, value } = form.exec(line)?.groups ?? {};
+    if (section === 'Service' && name !== undefined && value !== undefined) {
+      directives.set(name, value.replaceAll(/^[ \t]+|[ \t]+$/gu, ''));
+    }
+  }
+  return directives;
+}
+
+/** The account and the output a systemd unit names, neither from an assignment that is empty. */
+function namedInUnit(unit: string): UnitNames {
+  const directives = directivesOf(unit);
+  const valueOf = (directive: string, form: RegExp): string | undefined =>
+    form.exec(directives.get(directive) ?? '')?.groups?.value?.replaceAll('%%', '%');
+  return namesOf(
+    valueOf('User', /^(?<value>.+)$/u),
+    valueOf('StandardOutput', /^append:(?<value>.+)$/u),
+  );
+}
+
+/** The text an XML value holds, each entity `xmlText` writes read back. */
+function textOfXml(value: string): string {
+  const characters = new Map(
+    Object.entries(entities).map(([character, entity]) => [entity, character]),
+  );
+  return value.replaceAll(
+    /&(?:quot|amp|apos|lt|gt);/gu,
+    (entity) => characters.get(entity) ?? entity,
+  );
+}
+
+/**
+ * The account and the output a plist names, whatever white space sets its keys apart. The names of
+ * the service's variables are keys too, so their dictionary is left out.
+ */
+function namedInPlist(plist: string): UnitNames {
+  const keys = plist.replace(/<key>EnvironmentVariables<\/key>[ \t\r\n]*<dict>.*?<\/dict>/su, '');
+  const valueOf = (key: string): string | undefined => {
+    const found = new RegExp(`<key>${key}</key>[ \\t\\r\\n]*<string>(?<value>.*?)</string>`, 'su');
+    const value = found.exec(keys)?.groups?.value;
+    return value === undefined ? undefined : textOfXml(value);
+  };
+  return namesOf(valueOf('UserName'), valueOf('StandardOutPath'));
+}
+
+export type { UnitNames, UnitValues };
+export { launchdPlist, namedInPlist, namedInUnit, systemdUnit };

@@ -7,11 +7,11 @@ import type { ServiceInstallResult, ServiceStatusResult } from './types.js';
 
 /**
  * The declared view of the result `service install` sends: a headline that says whether the
- * service started or starts at the next login, then the rows `unit`, `output`, `log`, `note`, each
- * string, number, or boolean member the `installed` callback added, and `next`. An application
- * replaces it with `override(serviceInstall, …)`; the replacement receives the whole result, the
- * author's members included, which read as `unknown`. Its `notes` are English, so a replacement
- * prints them through `localizedText`. The JSON view is unchanged.
+ * service started or starts at the next login, then the rows `unit`, `account` for a system service,
+ * `output`, `log`, `note`, each string, number, or boolean member the `installed` callback added, and
+ * `next`. An application replaces it with `override(serviceInstall, …)`; the replacement receives the
+ * whole result, the author's members included, which read as `unknown`. Its `notes` are English, so a
+ * replacement prints them through `localizedText`. The JSON view is unchanged.
  *
  * @example
  * ```ts
@@ -42,10 +42,11 @@ export const serviceInstall = view<ServiceInstallResult>(`${packageName}/service
 
 /**
  * The declared view of the result `service status` sends: `<label>: <summary>`, then the rows
- * `unit`, `output`, `log`, `note`, and each string, number, or boolean member the `status` callback
- * added. An application replaces it with `override(serviceStatus, …)`; the replacement receives the
- * whole result, the author's members included, which read as `unknown`. Its `notes` are English, so
- * a replacement prints them through `localizedText`. The JSON view is unchanged.
+ * `unit`, `account` for a system service, `output`, `log`, `note`, and each string, number, or boolean
+ * member the `status` callback added. An application replaces it with `override(serviceStatus, …)`;
+ * the replacement receives the whole result, the author's members included, which read as `unknown`.
+ * Its `notes` are English, so a replacement prints them through `localizedText`. The JSON view is
+ * unchanged.
  *
  * @example
  * ```ts

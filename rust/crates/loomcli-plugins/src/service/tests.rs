@@ -41,7 +41,8 @@ fn values(words: &[String]) -> UnitValues<'_> {
         stop_timeout: None,
         label: "com.acme.notes",
         words,
-        home: "/home/me 50%",
+        working_directory: "/home/me 50%",
+        account: None,
         description: "Notes 100% & <sync>",
     }
 }
@@ -161,9 +162,10 @@ fn status_of(
     notes: &[MessageText],
 ) -> ServiceStatus {
     ServiceStatus::of(
-        &Subject {
+        Subject {
             label: "com.acme.notes",
             unit: std::path::Path::new(unit),
+            account: None,
             installed,
         },
         &reading,
@@ -311,6 +313,7 @@ fn the_text_view_keeps_each_log_row_whole_for_line_breaking() {
     let status = ServiceStatus {
         label: "l.m".to_owned(),
         unit: "/u".to_owned(),
+        account: None,
         installed: true,
         running: false,
         state: "inactive".to_owned(),
@@ -424,6 +427,7 @@ fn the_reserved_member_names_are_every_member_of_the_install_result_in_its_order
     let install = ServiceInstall {
         label: "com.acme.notes".to_owned(),
         unit: "/u".to_owned(),
+        account: Some("svc".to_owned()),
         manager: ServiceManager::Launchd,
         written: true,
         start: ServiceStart::Now,
@@ -458,6 +462,7 @@ fn the_reserved_member_names_are_every_member_of_the_status_result_in_its_order(
         ..reading("active", true, Some(4120))
     };
     let status = ServiceStatus {
+        account: Some("svc".to_owned()),
         session: Some(ServiceSession::new(true, Some(false))),
         output: Some(ServiceFile {
             path: "/o".to_owned(),

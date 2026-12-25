@@ -1,0 +1,1 @@
+- Fix `service status`, `start`, `stop`, `restart`, and `uninstall` when the folder of the unit cannot be searched. They name the path and the step, where they printed `Something went wrong.`

@@ -5,7 +5,7 @@ binds: rust
 
 # Shipping
 
-An application ships as one binary. The `loom` toolchain scaffolds the package, cuts its version from change fragments, builds the binary with cargo with its release facts baked in, renders the installer script that installs a release binary from GitHub, and renders a Homebrew formula. Two plugins act on the installed binary: self-update replaces it with a newer verified release, and the service plugin runs one of its Commands as a user service.
+An application ships as one binary. The `loom` toolchain scaffolds the package, cuts its version from change fragments, builds the binary with cargo with its release facts baked in, renders the installer script that installs a release binary from GitHub, and renders a Homebrew formula. Two plugins act on the installed binary: self-update replaces it with a newer verified release, and the service plugin runs one of its Commands as a service, for the user or for a named account.
 
 ## The loom toolchain
 
@@ -188,7 +188,7 @@ The feature adds the Sigstore project's Rust crates `sigstore-verify`, `sigstore
 
 ## The service plugin
 
-Feature `service`. `service(label, run)` runs one of the application's own Commands as a per-user service the platform supervises: a systemd user unit on Linux and a launchd user agent on macOS. `label` is the unit's reverse-DNS name, and `run` the words the unit runs the application with. The plugin adds the `service` Command group:
+Feature `service`. `service(label, run)` runs one of the application's own Commands as a service the platform supervises: the user's, a systemd user unit on Linux and a launchd user agent on macOS, or [a system service](#a-system-service) that runs as a named account. `label` is the unit's reverse-DNS name, and `run` the words the unit runs the application with. The plugin adds the `service` Command group:
 
 - `service install` writes the unit, records it in the installation record, loads it, and starts it. It is refused for a source or development build, which the service would outlive. On macOS with no login session, such as over SSH, it writes and records the agent and leaves it to start at the next login. It sends a `ServiceInstallResult` on stdout with `text` and `json` views; `.installed(callback)` adds the application's own members, and `override_view(views::service_install(), …)` replaces the text.
 - `service uninstall`, `start`, `stop`, and `restart` act on the installed unit. On macOS, `start` and `restart` fail with no login session.
@@ -196,7 +196,7 @@ Feature `service`. `service(label, run)` runs one of the application's own Comma
 - `service status` reports the unit's state as a result with `text` and `json` views. The text view shows an `output` row when the unit has an output file and one `log` row per file the logging plugin writes. When the logging plugin is installed but writes to no file, and the unit has no output file, one `log` row says where the service manager sends the console output: to journald under systemd, and nowhere under launchd. `.status(callback)` adds the application's own members, and `override_view(views::service_status(), …)` replaces the text.
 - `service status --check` reports the final state once and exits 1 unless the process passes the same stability check. Ordinary status exits 0 whenever it reports. The typed status exposes `restarts` and `last_exit_code` when available. The JSON view spells the second field `lastExitCode`.
 
-`.environment(callback)` writes the environment values returned by the callback to the unit file only. `.output(path)` sets the unit's stdout and stderr destinations to the same file. `.stop_timeout(milliseconds)` writes the manager's stop timeout as `TimeoutStopSec` on systemd or `ExitTimeOut` on launchd, which takes whole seconds rounded up.
+`.environment(callback)` writes the environment values returned by the callback to the unit file only. The callback takes the host and an `EnvironmentContext`, whose `options` reads every option of the install by name, as `context.options.option::<Option<String>>("data")?`, and whose `account` is the account a system service runs as. `.output(path)` sets the unit's stdout and stderr destinations to the same file. `.stop_timeout(milliseconds)` writes the manager's stop timeout as `TimeoutStopSec` on systemd or `ExitTimeOut` on launchd, which takes whole seconds rounded up.
 
 The plugin never touches a file it did not record, and every graph build checks that the `run` words route to a Command with an action.
 
@@ -234,4 +234,42 @@ async fn main() {
 }
 ```
 
-Every call to `systemctl --user`, `loginctl`, and `launchctl` goes through `host.spawn`, so a test scripts those programs on the mock process with `MockFields::script`.
+Every call to `systemctl`, `loginctl`, and `launchctl` goes through `host.spawn`, so a test scripts those programs on the mock process with `MockFields::script`. A system install also starts `getent` and `runuser` on Linux, and `dscl` and `sudo` on macOS, the same way.
+
+### A system service
+
+A user service runs in its owner's login session. A system service starts at boot, runs as an account the operator names, and needs nobody logged in. `.system()` allows one with Loom's defaults: every child gains `--system`, and `install` gains `--account`, so `sudo notes service install --system --account svc` installs a systemd system unit or a launchd daemon. Without the setting, neither option exists. [The service plugin reference](../../../docs/plugins/service.md#a-system-service) states where each file goes, who may change it, and what each child checks.
+
+`.system_with(callback)` allows one too, with a callback that decides each install before anything is written. It receives a `SystemContext`: the host, the `account`, the install's `options`, the `program` that ran `install` with the first path on the way to it that an account other than root can change, and the `output` and `working_directory` Loom chose. Its paths are native, so a name outside UTF-8 keeps its bytes. It returns a `SystemChoices`, whose `.output(path)`, `.working_directory(path)`, and `.program(path)` replace Loom's choices and whose default keeps them, or an error, which stops the install:
+
+```rust
+use loomcli_core::{Application, Command, Context, Env, FatalError, Opt};
+use loomcli_plugins::service::{SystemChoices, service};
+
+let notes = Application::new("notes")
+    .plugins((service("com.acme.notes", ["serve"])
+        .system_with(|system| {
+            Box::pin(async move {
+                if system.account.name == "root" && system.program.changeable.is_some() {
+                    return Err(FatalError::new("notes runs as root only from a folder that root alone can change. Install it in /usr/local/bin, then run the command again.").into());
+                }
+                Ok(SystemChoices::new().output("/srv/notes/notes.log"))
+            })
+        })
+        .environment(|_, context| {
+            let Some(account) = context.account else {
+                return Ok(Env::new());
+            };
+            let data = account.home.join("notes").display().to_string();
+            Ok(Env::from([("NOTES_DATA".to_owned(), data)]))
+        }),))
+    .description("Keep notes.")
+    .command(
+        Command::new("serve")
+            .option("data", Opt::string().env(["NOTES_DATA"]))
+            .action(|context: Context| async move { context.out.print("serving").await }),
+    );
+loomcli_testing::assert_assembles(&notes);
+```
+
+`sudo` drops most environment variables, so a value the service needs comes from an option of the install, which both callbacks read through `options`. Keep secrets out of the environment of a system service, because the managers show it to every account.

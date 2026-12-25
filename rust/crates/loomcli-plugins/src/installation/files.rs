@@ -51,8 +51,9 @@ use super::reach::write_failure;
 use super::record::serialize;
 use super::record::{
     Committed, CommittedFile, FolderPrior, JsonEntry, Pending, PendingFile, PendingFolder,
-    PendingLine, PendingRegistration, PluginFile, PluginFileRead, RecordProblem, RecordedFolder,
-    RecordedRegistration, StartupLine, plugin_file_path, read_plugin_file, write_plugin_file,
+    PendingLine, PendingRegistration, PluginFile, PluginFileRead, RecordModes, RecordProblem,
+    RecordWrite, RecordedFolder, RecordedRegistration, StartupLine, plugin_file_path,
+    read_plugin_file, write_plugin_file,
 };
 use super::startup::NotFile;
 use super::{Cancellation, InstallationError, read_signal};
@@ -432,6 +433,7 @@ pub struct PluginRecord {
     record: PathBuf,
     plugin: String,
     log: Option<Log>,
+    modes: Option<RecordModes>,
 }
 
 /// What an install will do, written as the pending plugin's file before it touches any target.
@@ -534,8 +536,9 @@ fn kept<T, R>(
 fn recover(
     path: &Path,
     pending: &Pending,
-    log: Option<&Log>,
+    write: RecordWrite<'_>,
 ) -> Result<Committed, InstallationError> {
+    let log = write.log;
     for entry in &pending.files {
         disk::remove_staging_files(&entry.path, log)?;
     }
@@ -546,7 +549,7 @@ fn recover(
         remove_entry_leftovers(entry, log)?;
     }
     let committed = recovered_of(pending, |entry| recovered_line(entry, log))?;
-    write_plugin_file(path, &PluginFile::Committed(committed.clone()), log)?;
+    write_plugin_file(path, &PluginFile::Committed(committed.clone()), write)?;
     Ok(committed)
 }
 
@@ -737,6 +740,7 @@ impl PluginRecord {
             record: record.into(),
             plugin: plugin.into(),
             log: None,
+            modes: None,
         }
     }
 
@@ -745,6 +749,22 @@ impl PluginRecord {
     pub fn with_log(mut self, log: &Log) -> Self {
         self.log = Some(log.clone());
         self
+    }
+
+    /// Names the permission bits the plugin's file and each missing folder above it take whatever
+    /// the umask, for a record outside the user's home.
+    #[must_use]
+    pub fn with_modes(mut self, modes: RecordModes) -> Self {
+        self.modes = Some(modes);
+        self
+    }
+
+    /// How this record's file is written.
+    fn write(&self) -> RecordWrite<'_> {
+        RecordWrite {
+            log: self.log.as_ref(),
+            modes: self.modes,
+        }
     }
 
     /// The plugin's file's path: `<record>/<plugin>.json`.
@@ -769,7 +789,7 @@ impl PluginRecord {
         Ok(Ok(match file {
             None => Committed::default(),
             Some(PluginFile::Committed(committed)) => committed,
-            Some(PluginFile::Pending(pending)) => recover(&path, &pending, self.log.as_ref())?,
+            Some(PluginFile::Pending(pending)) => recover(&path, &pending, self.write())?,
         }))
     }
 
@@ -832,7 +852,7 @@ impl PluginRecord {
         }
         let plan = plan_install(request, &committed, targets)?;
         read_signal(signal)?;
-        carry_out(&path, &plan, request, self.log.as_ref())
+        carry_out(&path, &plan, request, self.write())
     }
 
     /// What the plugin's file records for a check that writes nothing: a pending file as recovery
@@ -1110,7 +1130,7 @@ impl PluginRecord {
                     directories: adopted,
                     ..committed
                 }),
-                self.log.as_ref(),
+                self.write(),
             )?;
         }
         Ok(true)
@@ -1198,7 +1218,7 @@ impl PluginRecord {
                 }],
                 ..Pending::default()
             }),
-            self.log.as_ref(),
+            self.write(),
         )
     }
 
@@ -1222,7 +1242,7 @@ impl PluginRecord {
                 }],
                 ..Committed::default()
             }),
-            self.log.as_ref(),
+            self.write(),
         )
     }
 
@@ -1599,9 +1619,10 @@ fn carry_out(
     path: &Path,
     plan: &InstallPlan,
     request: &InstallRequest,
-    log: Option<&Log>,
+    write: RecordWrite<'_>,
 ) -> Result<InstallOutcome, InstallationError> {
-    write_plugin_file(path, &PluginFile::Pending(plan.pending.clone()), log)?;
+    let log = write.log;
+    write_plugin_file(path, &PluginFile::Pending(plan.pending.clone()), write)?;
     for directory in &plan.created {
         disk::create_directory(directory, request.directory_mode)
             .map_err(|error| write_failure(directory, error))?;
@@ -1630,7 +1651,7 @@ fn carry_out(
     apply_entries(&plan.entries, log)?;
     let (removed, kept) = remove_recorded(&plan.removals, log)?;
     let (removed_folders, kept_folders) = remove_folders(&plan.folder_removals, log)?;
-    write_plugin_file(path, &PluginFile::Committed(plan.committed.clone()), log)?;
+    write_plugin_file(path, &PluginFile::Committed(plan.committed.clone()), write)?;
     Ok(InstallOutcome::Installed(Installed {
         written: request
             .files

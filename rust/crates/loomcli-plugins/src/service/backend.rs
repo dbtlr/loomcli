@@ -7,14 +7,29 @@ use loomcli_core::{Error, Host, MessageText};
 
 use super::manager::{Answer, Call, Manager, READ_LIMIT, Read, SUCCEEDED};
 use super::status::ServiceSession;
-use super::unit::UnitValues;
+use super::unit::{UnitNames, UnitValues};
 use super::{launchd, systemd};
+
+/// Whose service a child acts on: the user's own, or the system's, with the account it runs as when
+/// the run knows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Scope {
+    User,
+    System { account: Option<String> },
+}
+
+impl Scope {
+    pub(super) fn is_user(&self) -> bool {
+        *self == Scope::User
+    }
+}
 
 /// One run's service: who runs it, its label, where its unit lives, and how its calls run.
 pub(super) struct Unit<'a> {
     /// The application's name.
     pub(super) name: &'a str,
     pub(super) label: &'a str,
+    pub(super) scope: Scope,
     /// The process's user id, the one fact the plugin reads from the process.
     pub(super) uid: u32,
     /// The unit file's path.
@@ -60,6 +75,13 @@ pub(super) struct StateCall {
     pub(super) target: String,
 }
 
+impl StateCall {
+    /// The command whose report a failure of the read points at.
+    pub(super) fn report(&self) -> &str {
+        self.command.report.as_deref().unwrap_or_default()
+    }
+}
+
 /// What a session read found: the session when it answered, and the note it adds.
 #[derive(Default)]
 pub(super) struct SessionReading {
@@ -103,12 +125,21 @@ impl Backend {
         }
     }
 
-    /// The unit's path under the home folder and the environment.
-    pub(super) fn unit_path(self, label: &str, home: &Path, host: &Host) -> PathBuf {
+    /// The name of the label's unit file.
+    pub(super) fn unit_file(self, label: &str) -> String {
         match self {
-            Backend::Systemd => systemd::unit_path(label, home, host),
-            Backend::Launchd => launchd::unit_path(label, home),
+            Backend::Systemd => systemd::unit_name(label),
+            Backend::Launchd => launchd::unit_file(label),
         }
+    }
+
+    /// The path of a user's unit under the home folder and the environment.
+    pub(super) fn user_unit(self, label: &str, home: &Path, host: &Host) -> PathBuf {
+        let folder = match self {
+            Backend::Systemd => systemd::user_units(home, host),
+            Backend::Launchd => launchd::user_units(home),
+        };
+        normalized(&folder.join(self.unit_file(label)))
     }
 
     /// The unit file's text.
@@ -116,6 +147,14 @@ impl Backend {
         match self {
             Backend::Systemd => super::unit::systemd_unit(values),
             Backend::Launchd => super::unit::launchd_plist(values),
+        }
+    }
+
+    /// The account and the output a rendered unit names, each absent when it names none.
+    pub(super) fn named_in(self, unit: &str) -> UnitNames {
+        match self {
+            Backend::Systemd => super::unit::named_in_unit(unit),
+            Backend::Launchd => super::unit::named_in_plist(unit),
         }
     }
 
@@ -201,8 +240,8 @@ impl Backend {
                 code: SUCCEEDED,
                 stdout,
             }) => match self {
-                Backend::Systemd => systemd::read_shown(&stdout, installed),
-                Backend::Launchd => launchd::read_printed(&stdout),
+                Backend::Systemd => systemd::read_shown(&stdout.text, installed),
+                Backend::Launchd => launchd::read_printed(&stdout.text),
             },
             Read::Answered(Answer::Exited { code, .. })
                 if self == Backend::Launchd && launchd::NOT_LOADED_CODES.contains(&code) =>
@@ -221,8 +260,11 @@ impl Backend {
     }
 
     /// The user's session and its note, from a bounded read that fails nothing but a cancelled
-    /// run.
+    /// run. A system service needs none, so nothing is read for one.
     pub(super) async fn read_session(self, unit: &Unit<'_>) -> Result<SessionReading, Error> {
+        if !unit.scope.is_user() {
+            return Ok(SessionReading::default());
+        }
         match self {
             Backend::Systemd => systemd::read_session(unit).await,
             Backend::Launchd => launchd::read_session(unit).await,

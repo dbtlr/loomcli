@@ -9,15 +9,16 @@ import type { Reading } from './backend.js';
 import { memberRows, rowsText } from './members.js';
 import type { ReservedMembers, Row } from './members.js';
 import { servicePhrase } from './phrases.js';
-import type { ServiceSession, ServiceStatus, ServiceStatusResult } from './types.js';
+import type { ServiceLogs, ServiceSession, ServiceStatus, ServiceStatusResult } from './types.js';
 
 /** A logging fact with no files leaves console capture to the manager. */
 const emptyFiles = 0;
 
-/** Where status read the state: the label, the unit's path, and whether a file is there. */
+/** Where status read the state: the label, the unit's path, its account, and whether a file is there. */
 interface Subject {
   readonly label: string;
   readonly unit: string;
+  readonly account: string | undefined;
   readonly installed: boolean;
 }
 
@@ -25,6 +26,7 @@ interface Subject {
 const statusMembers: ReservedMembers<ServiceStatus> = {
   label: true,
   unit: true,
+  account: true,
   installed: true,
   running: true,
   state: true,
@@ -43,6 +45,11 @@ interface Destinations {
   readonly output: ServiceStatus['output'];
 }
 
+/** The output a system unit names, which is absent when it names none. */
+interface UnitOutput {
+  readonly output?: string | undefined;
+}
+
 /** What status read of the service: the last reading, the session, and the notes. */
 interface Observed {
   readonly last: Reading;
@@ -52,13 +59,14 @@ interface Observed {
 
 /** Loom's status result, its members in the order the type lists them. */
 function statusOf(
-  { label, unit, installed }: Subject,
+  { account, label, unit, installed }: Subject,
   { last: reading, notes, session }: Observed,
   { logs, output }: Destinations,
 ): ServiceStatus {
   return phrasedData({
     label,
     unit,
+    ...(account === undefined ? {} : { account }),
     installed,
     running: reading.running,
     state: reading.state,
@@ -84,6 +92,11 @@ function outputOf(path: string | undefined): ServiceStatus['output'] {
   }
 }
 
+/** Where a unit that names no output sends its console output: the manager's capture. */
+function managerCapture(host: Host): ServiceLogs {
+  return { kind: 'manager', capture: host.platform === 'linux' ? 'journald' : 'none' };
+}
+
 /** Resolves the logging plugin's files for the status host, without creating them. */
 function logsOf(graph: CommandGraph, host: Host, hasOutput: boolean): ServiceStatus['logs'] {
   const facts = readExtension(graph.root, loggingFiles);
@@ -91,12 +104,7 @@ function logsOf(graph: CommandGraph, host: Host, hasOutput: boolean): ServiceSta
     return undefined;
   }
   if (facts.files.length === emptyFiles) {
-    return hasOutput
-      ? undefined
-      : {
-          kind: 'manager',
-          capture: host.platform === 'linux' ? 'journald' : 'none',
-        };
+    return hasOutput ? undefined : managerCapture(host);
   }
   const resolved = resolveLoggingFiles(facts, { application: graph.name, host });
   return {
@@ -121,6 +129,24 @@ function destinationsOf(
 }
 
 /**
+ * A system service's destinations, which its unit names, and none for a unit the run could not read.
+ * The run that reads them is not the service's account, so the logging plugin's own files are left
+ * out.
+ */
+function systemDestinationsOf(
+  { graph, host }: { readonly graph: CommandGraph; readonly host: Host },
+  unit: UnitOutput | undefined,
+): Destinations {
+  if (unit === undefined) {
+    return { logs: undefined, output: undefined };
+  }
+  const { output } = unit;
+  const facts = readExtension(graph.root, loggingFiles);
+  const captured = output === undefined && facts?.files.length === emptyFiles;
+  return { logs: captured ? managerCapture(host) : undefined, output: outputOf(output) };
+}
+
+/**
  * The summary after the label: running with its pid, running, an installed agent waiting for the
  * next login, or the state word.
  */
@@ -142,7 +168,7 @@ function summaryOf(status: ServiceStatus, localize: (phrase: Phrase) => string):
 }
 
 /**
- * The status text view: `<label>: <summary>`, then the unit's path, `output`, each `log`, each
+ * The status text view: `<label>: <summary>`, then the unit's path, `account`, `output`, each `log`, each
  * `note`, and each scalar member the author added. Manager words and paths are escaped, and file
  * paths are kept whole for line breaking.
  */
@@ -150,6 +176,7 @@ function statusText(status: Readonly<ServiceStatusResult>, context: ViewContext)
   const { localize, style } = context;
   return rowsText(`${shown(status.label)}: ${shown(summaryOf(status, localize))}`, [
     [localize(servicePhrase('unitLabel')), nowrap(shown(status.unit))],
+    ...accountRows(status.account, localize),
     ...outputRows(status.output, style, localize),
     ...logRows(status.logs, style, localize),
     ...localizedText(status, 'notes', context).map((note): Row => [
@@ -158,6 +185,11 @@ function statusText(status: Readonly<ServiceStatusResult>, context: ViewContext)
     ]),
     ...memberRows<ServiceStatus>(status, statusMembers),
   ]);
+}
+
+/** The account a system service runs as gets a row. */
+function accountRows(account: string | undefined, localize: (phrase: Phrase) => string): Row[] {
+  return account === undefined ? [] : [[localize(servicePhrase('accountLabel')), shown(account)]];
 }
 
 /** The redirected stdout and stderr file gets a row when configured. */
@@ -196,5 +228,14 @@ function logRows(
   });
 }
 
-export { destinationsOf, logRows, outputRows, statusMembers, statusOf, statusText };
-export type { Destinations };
+export {
+  accountRows,
+  destinationsOf,
+  logRows,
+  outputRows,
+  statusMembers,
+  statusOf,
+  statusText,
+  systemDestinationsOf,
+};
+export type { Destinations, UnitOutput };

@@ -659,7 +659,7 @@ fn noted_views() -> [loomcli_core::ViewOverride; 2] {
 pub fn application(sandbox: &Sandbox, scenario: &Scenario) -> App {
     let mut settings = service(&scenario.label, scenario.run.iter().map(String::as_str));
     if let Some(variables) = scenario.environment.clone() {
-        settings = settings.environment(move |host| {
+        settings = settings.environment(move |host, _| {
             let mut variables = variables.clone();
             variables.insert(
                 "PATH".to_owned(),
