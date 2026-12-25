@@ -50,17 +50,24 @@ const config: Linter.Config[] = [
   },
 ];
 
-test('the declarations Loom ships in its own packages and conformance inputs pass every rule', () => {
-  expect(sourceDirectories).toContain('conformance/apps/sources/src');
-  const files = sourceDirectories.flatMap((directory) => sourceFiles(directory));
-  expect(files.length).toBeGreaterThan(50);
-  const reports = files.flatMap((path) =>
-    linter
-      .verify(readFileSync(join(root, path), 'utf8'), config, path)
-      .map(({ line, message, ruleId }) => `${path}:${line} ${ruleId}: ${message}`),
-  );
-  expect(reports).toEqual([]);
-});
+/** The time to lint every file in `sourceDirectories` in one test, which a busy host slows past 30 seconds. */
+const lintTimeout = 120_000;
+
+test(
+  'the declarations Loom ships in its own packages and conformance inputs pass every rule',
+  () => {
+    expect(sourceDirectories).toContain('conformance/apps/sources/src');
+    const files = sourceDirectories.flatMap((directory) => sourceFiles(directory));
+    expect(files.length).toBeGreaterThan(50);
+    const reports = files.flatMap((path) =>
+      linter
+        .verify(readFileSync(join(root, path), 'utf8'), config, path)
+        .map(({ line, message, ruleId }) => `${path}:${line} ${ruleId}: ${message}`),
+    );
+    expect(reports).toEqual([]);
+  },
+  lintTimeout,
+);
 
 test('the same configuration reports a declaration that breaks a rule, so a pass is not vacuous', () => {
   const code =
