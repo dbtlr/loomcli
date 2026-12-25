@@ -6,6 +6,7 @@
  * frame, which reads the height at each frame it builds and draws the smaller of each share and
  * the rows the others' latest frames leave, so the stack never grows taller than the terminal.
  */
+import type { Out, Region } from '@loomcli/core';
 
 /**
  * Each line's share of `budget` log rows, in opening order: equal shares, none above its need, the
@@ -53,6 +54,8 @@ interface TreeRows {
   readonly need: () => number;
   /** Draws the tree's frame again, at its shares under the same rule. */
   readonly redraw: () => void;
+  /** Draws the tree's frame when an open or an update still waits for the frame timer. */
+  readonly catchUp: () => void;
 }
 
 /** The open lines and the trees that draw on one terminal, each in opening order. */
@@ -205,5 +208,35 @@ function joinTree(terminal: Terminal, tree: TreeRows): TreePlace {
   return placed;
 }
 
-export { logShares, joinTree };
+/** Draws every tree on the terminal whose newest lines still wait for its frame timer. */
+function catchUpTrees(terminal: Terminal): void {
+  for (const place of registries.get(terminal)?.trees ?? []) {
+    place.tree.catchUp();
+  }
+}
+
+/**
+ * Opens a question's region. Core holds every other frame still while a question is open, so each
+ * tree whose newest lines wait for its frame timer draws them as the question is asked and as it
+ * closes.
+ */
+function questionRegion(context: {
+  readonly host: { readonly terminal: { readonly stderr: Terminal } };
+  readonly out: Pick<Out, 'region'>;
+}): Region {
+  const { stderr } = context.host.terminal;
+  catchUpTrees(stderr);
+  const region = context.out.region({ input: true });
+  // A question that waited its turn opens as this one closes, and holds the frames again.
+  region.signal.addEventListener(
+    'abort',
+    () => {
+      catchUpTrees(stderr);
+    },
+    { once: true },
+  );
+  return region;
+}
+
+export { logShares, joinTree, questionRegion };
 export type { TreePlace, Seat };

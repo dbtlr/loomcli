@@ -1,6 +1,7 @@
 import { validateLinkedValue } from '@loomcli/core';
 import type { Phrase, Region, StandardSchemaV1 } from '@loomcli/core';
 
+import { questionRegion } from './height.js';
 import { TypedLine, graphemes } from './line.js';
 import { askLineByLine } from './lines.js';
 import type { LineAsking } from './lines.js';
@@ -174,7 +175,7 @@ async function askList<Options, Args>(
   );
   const search = settings.search === true || settings.source !== undefined;
   // A region that is not live is a terminal that does not move its cursor, so it asks line by line.
-  const region = context.out.region({ input: true });
+  const region = questionRegion(context);
   if (!region.live) {
     return askListLines(context, settings, { multiple, region, search, supplied, values });
   }
