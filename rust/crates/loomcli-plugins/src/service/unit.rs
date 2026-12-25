@@ -186,17 +186,19 @@ pub(super) fn launchd_plist(values: &UnitValues<'_>) -> String {
     lines.join("\n")
 }
 
-/// The account and the output a rendered systemd unit names.
+/// The account and the output a systemd unit names. systemd ignores white space around the `=`.
 pub(super) fn named_in_unit(unit: &str) -> UnitNames {
-    let value_of = |directive: &str| {
-        unit.lines()
-            .find_map(|line| line.strip_prefix(directive))
-            .filter(|value| !value.is_empty())
-            .map(|value| value.replace("%%", "%"))
+    let value_of = |directive: &str, prefix: &str| {
+        unit.lines().find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            let value = value.trim_start_matches([' ', '\t']).strip_prefix(prefix)?;
+            (key.trim_end_matches([' ', '\t']) == directive && !value.is_empty())
+                .then(|| value.replace("%%", "%"))
+        })
     };
     UnitNames {
-        account: value_of("User="),
-        output: value_of("StandardOutput=append:"),
+        account: value_of("User", ""),
+        output: value_of("StandardOutput", "append:"),
     }
 }
 
@@ -211,17 +213,26 @@ fn text_of_xml(value: &str) -> String {
         .replace("&amp;", "&")
 }
 
-/// The account and the output a rendered plist names, read from the keys of its outer dictionary.
+/// What follows a key of a plist, after the white space XML allows there.
+fn after_key<'a>(plist: &'a str, key: &str) -> Option<(&'a str, &'a str)> {
+    let (before, after) = plist.split_once(&format!("<key>{key}</key>"))?;
+    Some((before, after.trim_start_matches([' ', '\t', '\r', '\n'])))
+}
+
+/// A plist without the dictionary of the service's variables, whose names are keys too.
+fn without_variables(plist: &str) -> Option<String> {
+    let (before, after) = after_key(plist, "EnvironmentVariables")?;
+    let (_, rest) = after.strip_prefix("<dict>")?.split_once("</dict>")?;
+    Some(format!("{before}{rest}"))
+}
+
+/// The account and the output a plist names, whatever white space sets its keys apart.
 pub(super) fn named_in_plist(plist: &str) -> UnitNames {
+    let keys = without_variables(plist).unwrap_or_else(|| plist.to_owned());
     let value_of = |key: &str| {
-        let key = format!("  <key>{key}</key>");
-        plist
-            .lines()
-            .skip_while(|line| *line != key)
-            .nth(1)?
-            .strip_prefix("  <string>")?
-            .strip_suffix("</string>")
-            .map(text_of_xml)
+        let (_, after) = after_key(&keys, key)?;
+        let (value, _) = after.strip_prefix("<string>")?.split_once("</string>")?;
+        Some(text_of_xml(value))
     };
     UnitNames {
         account: value_of("UserName"),

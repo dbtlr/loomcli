@@ -23,7 +23,7 @@ import { judgeRun } from './route.js';
 import { identity, judgeSettings } from './settings.js';
 import { checkFailure, readForStatus } from './stability.js';
 import { destinationsOf, statusMembers, statusOf, systemDestinationsOf } from './status.js';
-import type { Destinations } from './status.js';
+import type { Destinations, UnitOutput } from './status.js';
 import type {
   ServiceInstallResult,
   ServiceSettings,
@@ -106,15 +106,15 @@ function childrenOf(declared: Declared) {
   };
 }
 
-/** Where the service's output and logs go: as the settings say, or as a system unit names. */
+/** Where the service's output and logs go: as the settings say, or as a system unit the run read names. */
 function destinations(
   context: ChildContext,
   prepared: Prepared,
-  { output, settings }: { readonly output: string | undefined; readonly settings: ServiceSettings },
+  { settings, unit }: { readonly settings: ServiceSettings; readonly unit: UnitOutput | undefined },
 ): Destinations {
   return prepared.place.kind === 'user'
     ? destinationsOf(context, userOutput(prepared.place.home, settings.output))
-    : systemDestinationsOf(context, { installed: isInstalled(prepared), output });
+    : systemDestinationsOf(context, unit);
 }
 
 /**
@@ -130,7 +130,7 @@ async function actInstall(
   const { output, prepared } = installed.plan;
   const result = installOf(
     installed,
-    destinations(context, prepared, { output, settings }),
+    destinations(context, prepared, { settings, unit: { output } }),
     commandOf(prepared.service, 'status'),
   );
   const { host, invoke, log, signal } = context;
@@ -184,13 +184,13 @@ function systemNoteOf(prepared: Prepared): Phrase | undefined {
  * call, so status's own log records never decide whether a file exists.
  */
 async function readStatus(prepared: Prepared, settings: ServiceSettings, context: ChildContext) {
-  const { account, output } = installedNames(prepared);
-  const found = destinations(context, prepared, { output, settings });
+  const names = installedNames(prepared);
+  const found = destinations(context, prepared, { settings, unit: names });
   const installed = isInstalled(prepared);
   const systemNote = systemNoteOf(prepared);
   const read = await readForStatus(prepared, installed, context.options.check === true);
   const notes = systemNote === undefined ? read.notes : [...read.notes, systemNote];
-  const subject = { ...prepared.service, account, installed };
+  const subject = { ...prepared.service, account: names?.account, installed };
   return { read, result: statusOf(subject, { ...read, notes }, found), systemNote };
 }
 

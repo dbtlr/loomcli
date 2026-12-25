@@ -1404,6 +1404,85 @@ async fn status_reads_the_account_and_the_output_from_the_unit() {
     }
 }
 
+/// Rewrites the installed unit as an editor or a formatter can, without changing a value.
+fn reformat(system: &SystemBox) {
+    let text = fs::read_to_string(&system.unit).unwrap();
+    let lines = text.lines().map(|line| {
+        if system.platform == "linux" {
+            return line.replacen('=', " = ", 1);
+        }
+        let words = line.trim_start_matches(' ');
+        "\t".repeat((line.len() - words.len()) / 2) + words
+    });
+    fs::write(&system.unit, lines.collect::<Vec<_>>().join("\n") + "\n").unwrap();
+}
+
+#[tokio::test]
+async fn status_and_start_read_a_unit_an_editor_formatted() {
+    for platform in PLATFORMS {
+        let system = SystemBox::new(platform);
+        // Variables that share a name with a key of the plist, which holds them before its output.
+        let scenario = Scenario::default().settings(|service| {
+            service.output("notes.log").environment(|_, _| {
+                Ok(Env::from([
+                    ("StandardOutPath".to_owned(), "/srv/other.log".to_owned()),
+                    ("UserName".to_owned(), "other".to_owned()),
+                ]))
+            })
+        });
+        installed(&system, scenario).await;
+        reformat(&system);
+        let console = Scenario {
+            logging: Some(Logs::Console),
+            ..Scenario::default()
+        };
+        let status = run_system(&system, &["status", "--system"], console).await;
+        assert_eq!(
+            status.stdout,
+            format!(
+                "com.acme.notes: running (pid 4120)
+  unit     {}
+  account  svc
+  output   {}
+",
+                system.unit.display(),
+                system.log.display()
+            )
+        );
+        fs::remove_file(&system.log).unwrap();
+        assert_eq!(
+            run_system(&system, &["start", "--system"], Scenario::default()).await,
+            failure(&format!(
+                "{} is missing, and only install creates it. Run {AGAIN}.",
+                system.log.display()
+            ))
+        );
+        assert_eq!(system.calls(), Vec::<String>::new());
+    }
+}
+
+#[tokio::test]
+async fn status_says_nothing_of_a_unit_it_cannot_read() {
+    if uid() == 0 {
+        return;
+    }
+    let system = SystemBox::linux();
+    installed(&system, Scenario::default()).await;
+    set_mode(&system.unit, 0o000);
+    let console = Scenario {
+        logging: Some(Logs::Console),
+        ..Scenario::default()
+    };
+    let status = run_system(&system, &["status", "--system"], console).await;
+    assert_eq!(
+        status.stdout,
+        format!(
+            "com.acme.notes: running (pid 4120)\n  unit  {}\n",
+            system.unit.display()
+        )
+    );
+}
+
 #[tokio::test]
 async fn status_leaves_out_what_a_unit_does_not_name() {
     let system = SystemBox::linux();

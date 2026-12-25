@@ -12,19 +12,18 @@ use super::prepare::Prepared;
 use super::unit::UnitNames;
 use super::{Child, messages};
 
-/// What a system service's unit names: nothing for a user's, a missing, or an unreadable unit.
-pub(super) fn installed_names(prepared: &Prepared<'_>) -> UnitNames {
+/// What a system service's unit names, or `None` for a user's, a missing, or an unreadable unit.
+pub(super) fn installed_names(prepared: &Prepared<'_>) -> Option<UnitNames> {
     if prepared.unit.scope.is_user() {
-        return UnitNames::default();
+        return None;
     }
-    fs::read(&prepared.unit.path)
-        .map(|unit| prepared.backend.named_in(&String::from_utf8_lossy(&unit)))
-        .unwrap_or_default()
+    let unit = fs::read(&prepared.unit.path).ok()?;
+    Some(prepared.backend.named_in(&String::from_utf8_lossy(&unit)))
 }
 
 /// Fails a start whose output file is gone, because the manager would create one others can read.
 pub(super) fn require_output(prepared: &Prepared<'_>) -> Result<(), Error> {
-    let UnitNames { account, output } = installed_names(prepared);
+    let UnitNames { account, output } = installed_names(prepared).unwrap_or_default();
     let Some(output) = output.filter(|output| !Path::new(output).exists()) else {
         return Ok(());
     };

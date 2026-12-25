@@ -167,11 +167,13 @@ function namesOf(account: string | undefined, output: string | undefined): UnitN
   };
 }
 
-/** The account and the output a rendered systemd unit names. */
+/** The account and the output a systemd unit names. systemd ignores white space around the `=`. */
 function namedInUnit(unit: string): UnitNames {
-  const valueOf = (directive: string): string | undefined =>
-    new RegExp(`^${directive}(?<value>.+)$`, 'mu').exec(unit)?.groups?.value?.replaceAll('%%', '%');
-  return namesOf(valueOf('User='), valueOf('StandardOutput=append:'));
+  const valueOf = (directive: string, prefix = ''): string | undefined =>
+    new RegExp(`^${directive}[ \\t]*=[ \\t]*(?![ \\t])${prefix}(?<value>.+)$`, 'mu')
+      .exec(unit)
+      ?.groups?.value?.replaceAll('%%', '%');
+  return namesOf(valueOf('User'), valueOf('StandardOutput', 'append:'));
 }
 
 /** The text an XML value holds, each entity `xmlText` writes read back. */
@@ -185,11 +187,15 @@ function textOfXml(value: string): string {
   );
 }
 
-/** The account and the output a rendered plist names, read from the keys of its outer dictionary. */
+/**
+ * The account and the output a plist names, whatever white space sets its keys apart. The names of
+ * the service's variables are keys too, so their dictionary is left out.
+ */
 function namedInPlist(plist: string): UnitNames {
+  const keys = plist.replace(/<key>EnvironmentVariables<\/key>[ \t\r\n]*<dict>.*?<\/dict>/su, '');
   const valueOf = (key: string): string | undefined => {
-    const found = new RegExp(`^ {2}<key>${key}</key>\n {2}<string>(?<value>.*)</string>$`, 'mu');
-    const value = found.exec(plist)?.groups?.value;
+    const found = new RegExp(`<key>${key}</key>[ \\t\\r\\n]*<string>(?<value>.*?)</string>`, 'su');
+    const value = found.exec(keys)?.groups?.value;
     return value === undefined ? undefined : textOfXml(value);
   };
   return namesOf(valueOf('UserName'), valueOf('StandardOutPath'));

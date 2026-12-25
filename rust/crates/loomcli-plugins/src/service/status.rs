@@ -225,16 +225,18 @@ fn manager_capture(host: &Host) -> ServiceLogs {
     }
 }
 
-/// Where a system service's logs go, which its installed unit names. The run that reads them is not
-/// the service's account, so the logging plugin's own files are left out.
+/// Where a system service's logs go, which its unit names, and nowhere for a unit the run could not
+/// read. The run that reads them is not the service's account, so the logging plugin's own files are
+/// left out.
 pub(super) fn system_logs_of(
     graph: &CommandGraph,
     host: &Host,
-    installed: bool,
+    is_unit_read: bool,
     has_output: bool,
 ) -> Result<Option<ServiceLogs>, Error> {
     let facts = read_extension(&graph.root, &LOGGING_FILES)?;
-    let is_captured = installed && !has_output && facts.is_some_and(|facts| facts.files.is_empty());
+    let is_captured =
+        is_unit_read && !has_output && facts.is_some_and(|facts| facts.files.is_empty());
     Ok(is_captured.then(|| manager_capture(host)))
 }
 

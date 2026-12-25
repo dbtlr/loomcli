@@ -169,6 +169,17 @@ function plistText(box: SystemBox, home = box.accountHome): string {
 `;
 }
 
+/** Rewrites the installed unit as an editor or a formatter can, without changing a value. */
+function reformat({ platform, unit }: SystemBox): void {
+  const text = readFileSync(unit, 'utf8');
+  writeFileSync(
+    unit,
+    platform === 'linux'
+      ? text.replaceAll(/^(?<name>\w+)=/gmu, '$<name> = ')
+      : text.replaceAll(/^ +/gmu, (indent) => '\t'.repeat(indent.length / 2)),
+  );
+}
+
 /** What the lookup reads from one answer of the user database. */
 async function lookedUp(platform: keyof typeof systemPlaces, stdout: string) {
   let read: Awaited<ReturnType<typeof lookUpAccount>> | undefined = undefined;
@@ -1042,6 +1053,40 @@ describe('status', () => {
       notes: [],
       output: { exists: true, path: log },
     });
+  });
+
+  it.each(platforms)(
+    'on %s, reads a unit an editor formatted, and so does start',
+    async (platform) => {
+      const box = sandbox(platform);
+      // Variables that share a name with a key of the plist, which holds them before its output.
+      await installed(box, {
+        settings: {
+          environment: () => ({ StandardOutPath: '/srv/other.log', UserName: 'other' }),
+          output: 'notes.log',
+        },
+      });
+      reformat(box);
+      const status = await runSystem(box, ['status', '--system'], { logging: 'console' });
+      expect(status.stdout).toBe(`com.acme.notes: running (pid 4120)
+  unit     ${box.unit}
+  account  svc
+  output   ${box.log}
+`);
+      rmSync(box.log);
+      await expect(runSystem(box, ['start', '--system'])).resolves.toEqual(
+        failure(`${box.log} is missing, and only install creates it. Run ${again}.`),
+      );
+      expect(callsOf(box)).toEqual([]);
+    },
+  );
+
+  it.skipIf(uid === 0)('says nothing of a unit it cannot read', async () => {
+    const box = sandbox();
+    await installed(box);
+    chmodSync(box.unit, 0o000);
+    const status = await runSystem(box, ['status', '--system'], { logging: 'console' });
+    expect(status.stdout).toBe(`com.acme.notes: running (pid 4120)\n  unit  ${box.unit}\n`);
   });
 
   it('leaves out what a unit does not name', async () => {

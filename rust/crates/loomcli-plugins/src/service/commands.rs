@@ -108,18 +108,20 @@ impl Declared {
         })
     }
 
-    /// Where the service's logs go: as the logging plugin says, or as a system unit names.
+    /// Where the service's logs go: as the logging plugin says, or as a system unit names, when the
+    /// run read it.
     fn logs<I, R>(
         &self,
         context: &Context<I, R>,
         prepared: &Prepared<'_>,
         output: Option<&ServiceFile>,
+        is_unit_read: bool,
     ) -> Result<Option<ServiceLogs>, Error> {
         let (graph, host) = (&context.graph, &context.host);
         if prepared.unit.scope.is_user() {
             logs_of(graph, host, output.is_some())
         } else {
-            system_logs_of(graph, host, prepared.is_installed()?, output.is_some())
+            system_logs_of(graph, host, is_unit_read, output.is_some())
         }
     }
 }
@@ -158,7 +160,7 @@ async fn act_install(declared: &Declared, context: &InstallContext) -> Result<()
     let installed = install_child(&run, &context.out, settings, context).await?;
     let plan = &installed.plan;
     let output = plan.output.as_ref().map(|path| output_of(path.into()));
-    let logs = declared.logs(context, &plan.prepared, output.as_ref())?;
+    let logs = declared.logs(context, &plan.prepared, output.as_ref(), true)?;
     let unit = &plan.prepared.unit;
     let status_command = command_of(unit.name, &unit.scope, Child::Status);
     let result = ServiceInstall::of(&installed, output, logs, status_command);
@@ -215,10 +217,11 @@ async fn read_status(
     context: &Context<StatusInputs, ValueResult<ServiceStatusResult>>,
     prepared: &Prepared<'_>,
     output: Option<&Path>,
+    is_unit_read: bool,
 ) -> Result<Read, Error> {
     // Snapshot the destinations before the manager calls can log to them.
     let output = output.map(|path| output_of(path.to_path_buf()));
-    let logs = declared.logs(context, prepared, output.as_ref())?;
+    let logs = declared.logs(context, prepared, output.as_ref(), is_unit_read)?;
     let installed = prepared.is_installed()?;
     let (backend, unit) = (prepared.backend, &prepared.unit);
     let first = backend.read(unit, installed).await?;
@@ -256,7 +259,9 @@ async fn act_status(
     let on_shutdown = shutdown_of(context);
     let run = declared.child_run(Child::Status, context, &on_shutdown)?;
     let prepared = run.prepare()?;
-    let UnitNames { account, output } = installed_names(&prepared);
+    let names = installed_names(&prepared);
+    let is_unit_read = names.is_some();
+    let UnitNames { account, output } = names.unwrap_or_default();
     let output = prepared
         .user_output(settings)
         .or_else(|| output.map(Into::into));
@@ -264,7 +269,14 @@ async fn act_status(
         let command = system_command(run.name, Child::Status);
         messages::installed_as_system_note(run.label, command)
     });
-    let mut read = read_status(declared, context, &prepared, output.as_deref()).await?;
+    let mut read = read_status(
+        declared,
+        context,
+        &prepared,
+        output.as_deref(),
+        is_unit_read,
+    )
+    .await?;
     let notes = &mut read.session.notes;
     notes.extend(system_note.clone().map(Into::into));
     let installed = prepared.is_installed()?;

@@ -45,6 +45,11 @@ interface Destinations {
   readonly output: ServiceStatus['output'];
 }
 
+/** The output a system unit names, which is absent when it names none. */
+interface UnitOutput {
+  readonly output?: string | undefined;
+}
+
 /** What status read of the service: the last reading, the session, and the notes. */
 interface Observed {
   readonly last: Reading;
@@ -124,15 +129,20 @@ function destinationsOf(
 }
 
 /**
- * A system service's destinations, which its installed unit names. The run that reads them is not
- * the service's account, so the logging plugin's own files are left out.
+ * A system service's destinations, which its unit names, and none for a unit the run could not read.
+ * The run that reads them is not the service's account, so the logging plugin's own files are left
+ * out.
  */
 function systemDestinationsOf(
   { graph, host }: { readonly graph: CommandGraph; readonly host: Host },
-  { installed, output }: { readonly installed: boolean; readonly output: string | undefined },
+  unit: UnitOutput | undefined,
 ): Destinations {
+  if (unit === undefined) {
+    return { logs: undefined, output: undefined };
+  }
+  const { output } = unit;
   const facts = readExtension(graph.root, loggingFiles);
-  const captured = installed && output === undefined && facts?.files.length === emptyFiles;
+  const captured = output === undefined && facts?.files.length === emptyFiles;
   return { logs: captured ? managerCapture(host) : undefined, output: outputOf(output) };
 }
 
@@ -228,4 +238,4 @@ export {
   statusText,
   systemDestinationsOf,
 };
-export type { Destinations };
+export type { Destinations, UnitOutput };
