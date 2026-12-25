@@ -1517,6 +1517,27 @@ async fn status_reads_the_last_assignment_of_a_directive() {
 }
 
 #[tokio::test]
+async fn status_reads_the_directives_of_the_service_sections_alone() {
+    let system = SystemBox::linux();
+    let service = "[Service]\nUser=svc\nStandardOutput=append:/a.log\n";
+    let appended = " [Install] \nUser=root\nStandardOutput=append:/b.log\n";
+    for (unit, account) in [
+        (format!("{service}{appended}"), "svc"),
+        (
+            format!("{service}{appended}[Service]\nUser=other\n"),
+            "other",
+        ),
+    ] {
+        fs::write(&system.unit, unit).unwrap();
+        let words = ["status", "--system", "--format", "json"];
+        let ran = run_system(&system, &words, Scenario::default()).await;
+        let status: Value = serde_json::from_str(&ran.stdout).unwrap();
+        assert_eq!(status["account"], account);
+        assert_eq!(status["output"]["path"], "/a.log");
+    }
+}
+
+#[tokio::test]
 async fn status_says_nothing_of_a_unit_it_cannot_read() {
     if uid() == 0 {
         return;

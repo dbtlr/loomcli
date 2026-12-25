@@ -1108,6 +1108,22 @@ describe('status', () => {
     });
   });
 
+  it('reads the directives of the service sections alone, as systemd does', async () => {
+    const box = sandbox();
+    const service = '[Service]\nUser=svc\nStandardOutput=append:/a.log\n';
+    const appended = ' [Install] \nUser=root\nStandardOutput=append:/b.log\n';
+    writeFileSync(box.unit, `${service}${appended}`);
+    const status = ['status', '--system', '--format', 'json'];
+    const first = await runSystem(box, status);
+    expect(JSON.parse(first.stdout)).toMatchObject({ account: 'svc', output: { path: '/a.log' } });
+    writeFileSync(box.unit, `${service}${appended}[Service]\nUser=other\n`);
+    const second = await runSystem(box, status);
+    expect(JSON.parse(second.stdout)).toMatchObject({
+      account: 'other',
+      output: { path: '/a.log' },
+    });
+  });
+
   it.skipIf(uid === 0)('says nothing of a unit it cannot read', async () => {
     const box = sandbox();
     await installed(box);

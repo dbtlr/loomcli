@@ -168,15 +168,18 @@ function namesOf(account: string | undefined, output: string | undefined): UnitN
 }
 
 /**
- * The directives of a systemd unit by name, read as systemd reads them: white space around a name
- * and its value does not count, and the last assignment wins.
+ * The directives of a systemd unit's `[Service]` sections by name, read as systemd reads them: white
+ * space around a name and its value does not count, the last assignment wins, and one in another
+ * section, such as the `[Install]` that ends the unit, is ignored.
  */
 function directivesOf(unit: string): ReadonlyMap<string, string> {
   const directives = new Map<string, string>();
   const form = /^[ \t]*(?<name>[^\s=]+)[ \t]*=(?<value>.*)$/u;
+  let section = '';
   for (const line of unit.split(/\r?\n/u)) {
+    section = /^[ \t]*\[(?<section>.*)\][ \t]*$/u.exec(line)?.groups?.section ?? section;
     const { name, value } = form.exec(line)?.groups ?? {};
-    if (name !== undefined && value !== undefined) {
+    if (section === 'Service' && name !== undefined && value !== undefined) {
       directives.set(name, value.replaceAll(/^[ \t]+|[ \t]+$/gu, ''));
     }
   }

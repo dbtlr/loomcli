@@ -187,15 +187,22 @@ pub(super) fn launchd_plist(values: &UnitValues<'_>) -> String {
 }
 
 /// The account and the output a systemd unit names, read as systemd reads a directive: white space
-/// around its name and its value does not count, and the last assignment wins.
+/// around its name and its value does not count, the last assignment wins, and one outside the
+/// `[Service]` sections, such as in the `[Install]` that ends the unit, is ignored.
 pub(super) fn named_in_unit(unit: &str) -> UnitNames {
     let blank = [' ', '\t'];
+    let mut in_service = false;
+    let mut directives = Vec::new();
+    for line in unit.lines().map(|line| line.trim_matches(blank)) {
+        if line.starts_with('[') && line.ends_with(']') {
+            in_service = line == "[Service]";
+        } else if in_service && let Some((name, value)) = line.split_once('=') {
+            directives.push((name.trim_matches(blank), value.trim_matches(blank)));
+        }
+    }
     let value_of = |directive: &str, prefix: &str| {
-        let (_, value) = unit
-            .lines()
-            .filter_map(|line| line.split_once('='))
-            .rfind(|(name, _)| name.trim_matches(blank) == directive)?;
-        let value = value.trim_matches(blank).strip_prefix(prefix)?;
+        let (_, value) = directives.iter().rfind(|(name, _)| *name == directive)?;
+        let value = value.strip_prefix(prefix)?;
         (!value.is_empty()).then(|| value.replace("%%", "%"))
     };
     UnitNames {
