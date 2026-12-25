@@ -37,6 +37,7 @@ import type {
   SignalListener,
   SignalSource,
 } from './types.js';
+import { undecodedText } from './undecoded.js';
 import { realWait } from './wait.js';
 
 /** Process stream declarations assume a terminal, but pipes omit isTTY at runtime. */
@@ -932,6 +933,14 @@ function processHandle(fields: ProcessFields = {}): ProcessHandle {
     },
     get uid() {
       return uid === undefined ? process.getuid?.() : uid.value;
+    },
+    get undecoded() {
+      return 'undecoded' in fields
+        ? fields.undecoded
+        : undecodedText({
+            env: env === undefined ? process.env : undefined,
+            program: program === undefined ? process.execPath : undefined,
+          });
     },
     wait: realWait,
     ...(env === undefined && cwd === undefined ? { publishEnv: publishToProcess } : {}),

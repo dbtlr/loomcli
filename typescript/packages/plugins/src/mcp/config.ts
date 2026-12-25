@@ -11,7 +11,7 @@ const indent = 2;
 
 /** The configuration's bytes: an `mcpServers` object with this application's server, and a line feed. */
 function clientConfiguration(name: string, host: Host): string {
-  const [command, ...args] = commandLine(host);
+  const [command, ...args] = commandLine(name, host);
   return `${JSON.stringify({ mcpServers: { [registrationName(name)]: { command, args } } }, undefined, indent)}\n`;
 }
 

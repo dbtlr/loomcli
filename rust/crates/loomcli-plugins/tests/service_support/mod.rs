@@ -323,7 +323,7 @@ pub struct Scenario {
     pub output_folder_watch: Option<OutputFolderWatch>,
     pub log_events: Option<Arc<Mutex<Vec<LogEvent>>>>,
     pub platform: String,
-    pub program: Vec<String>,
+    pub program: Vec<std::ffi::OsString>,
     pub build: Build,
     pub label: String,
     pub run: Vec<String>,
@@ -361,7 +361,7 @@ impl Default for Scenario {
             output_folder_watch: None,
             log_events: None,
             platform: "linux".to_owned(),
-            program: vec!["/opt/notes/bin/notes".to_owned()],
+            program: vec!["/opt/notes/bin/notes".into()],
             build: Build::Distributed,
             label: "com.acme.notes".to_owned(),
             run: ["serve", "--port", "8080"]
@@ -442,8 +442,12 @@ impl Scenario {
     }
 
     pub fn program(self, words: &[&str]) -> Self {
+        self.program_os(words)
+    }
+
+    pub fn program_os(self, words: &[impl AsRef<std::ffi::OsStr>]) -> Self {
         Self {
-            program: words.iter().map(|word| (*word).to_owned()).collect(),
+            program: words.iter().map(|word| word.as_ref().to_owned()).collect(),
             ..self
         }
     }
@@ -861,7 +865,7 @@ fn fields_of(
         .cwd(sandbox.cwd.clone())
         .platform(scenario.platform.clone())
         .uid(Some(UID))
-        .program(scenario.program.clone())
+        .program_os(scenario.program.clone())
         .release(ReleaseFacts::new(scenario.build))
         .waits(if scenario.real_waits {
             Waits::Real
@@ -874,6 +878,9 @@ fn fields_of(
     }
     for (name, value) in &scenario.native_env {
         fields = fields.env_os(name, value);
+        if name == "HOME" {
+            fields = fields.home(value);
+        }
     }
     if scenario.narrow_terminal {
         fields = fields

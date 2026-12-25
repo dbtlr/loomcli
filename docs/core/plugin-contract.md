@@ -250,7 +250,7 @@ type EnvironmentHook = (context: EnvironmentContext) =>
 	Readonly<Record<string, string>> | void | Promise<Readonly<Record<string, string>> | void>;
 
 interface EnvironmentContext {
-	readonly host: { readonly cwd: Host['cwd']; readonly env: Readonly<Host['env']> };
+	readonly host: { readonly cwd: Host['cwd']; readonly env: Readonly<Host['env']>; readonly undecoded?: Host['undecoded'] };
 	readonly out: Pick<Out, 'warn'>;
 	readonly log: Log;
 }

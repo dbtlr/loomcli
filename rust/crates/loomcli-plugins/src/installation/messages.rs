@@ -25,6 +25,24 @@ mod sentences {
 
     pub(super) const PATH_NOT_UTF8: &str = "The installation record holds UTF-8 paths, and the path of a file it would list is not UTF-8. Use a folder whose path is UTF-8, then run the command again.";
 
+    /// The refusal of a program path that no text names, by a plugin that writes the command.
+    pub(super) fn program_not_utf8(name: &str, program: &std::path::Path) -> String {
+        format!(
+            "{} cannot write the command that starts it, because the path of its program, {}, is not UTF-8. Move the program to a folder whose path is UTF-8, then run the command again.",
+            shown(name),
+            shown_path(program)
+        )
+    }
+
+    /// The refusal of any other path that a plugin writes into a file or hands on as text.
+    pub(super) fn path_not_text(name: &str, path: &std::path::Path) -> String {
+        format!(
+            "{} cannot use {}, because that path is not UTF-8. Use a folder whose path is UTF-8, then run the command again.",
+            shown(name),
+            shown_path(path)
+        )
+    }
+
     pub(super) fn startup_file_unreadable(path: &str) -> String {
         format!(
             "Startup file \"{}\" is one the process may not read.",

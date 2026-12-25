@@ -1,6 +1,7 @@
 //! `self-update --refresh-notice`: the lookup the update notices' middleware starts in a detached
 //! child, which resolves the newest version on the running binary's channel and writes the cache.
 
+use loomcli_core::inputs::display_word;
 use loomcli_core::{
     ApplicationDirectory, DirectoryFacts, DirectoryLookup, FatalError, Host, application_directory,
 };
@@ -56,7 +57,7 @@ pub(crate) async fn refresh_notice(name: &str, host: &Host, client: &Client) -> 
     };
     let path = write_cache(&directory, &entry).map_err(|error| {
         Stop::from(FatalError::with_cause(
-            messages::cache_write(name, directory.to_string_lossy()),
+            messages::cache_write(name, display_word(directory.as_os_str())),
             error,
         ))
     })?;

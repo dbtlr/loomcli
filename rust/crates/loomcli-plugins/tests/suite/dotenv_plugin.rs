@@ -1357,3 +1357,97 @@ fn a_name_listed_twice_is_listed_once_and_valid_names_do_not_panic() {
 #[cfg(feature = "verbose")]
 #[path = "../dotenv_support/lines.rs"]
 mod lines;
+
+// A variable whose value is outside UTF-8.
+
+/// Runs the case with `DATA` holding a path whose last byte is 0xFF, beside a `PATH` with such an
+/// entry.
+#[cfg(unix)]
+async fn native_run(files: &[(&'static str, &'static str)]) -> Ran {
+    use std::os::unix::ffi::OsStringExt;
+    let native = |bytes: &[u8]| std::ffi::OsString::from_vec(bytes.to_vec());
+    let case = Case::files(files)
+        .names(&["CONFIG", "SECOND", "TOKEN"])
+        .settings(Settings::Except(vec!["UNLISTED"]));
+    let (_scratch, fields) = prepare(&case);
+    let process = mock_process(
+        fields
+            .env_os("DATA", native(b"/data-\xff"))
+            .env_os("PATH", native(b"/usr/bin:/tools-\xff")),
+    );
+    let code = application(case.names.clone(), case.settings.clone())
+        .run(RunOptions::new().process(Arc::clone(&process) as Arc<dyn ProcessHandle>))
+        .await;
+    Ran {
+        code: code.get(),
+        stdout: process.stdout_text(),
+        stderr: process.stderr_text(),
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_reference_to_a_variable_outside_utf8_fails_the_run_and_names_it() {
+    let refusal = |file: &str| {
+        format!(
+            "The value of DATA is not UTF-8, so {file} cannot refer to it. Set DATA to a UTF-8 value, or remove the reference from {file}.\n"
+        )
+    };
+    for (files, file) in [
+        (vec![(".env", "CONFIG=${DATA}/c.json")], ".env"),
+        (vec![(".env", "CONFIG=\"$DATA/c.json\"")], ".env"),
+        (vec![(".env", "CONFIG=${DATA:-/data}")], ".env"),
+        (vec![(".env", "CONFIG=${NONE:-$DATA}")], ".env"),
+        // An imported name reads the reference through a name the settings leave out, in the file
+        // that holds the reference.
+        (
+            vec![
+                (".env.local", "UNLISTED=$DATA"),
+                (".env", "CONFIG=$UNLISTED"),
+            ],
+            ".env.local",
+        ),
+        (
+            vec![(".env", "UNLISTED=$DATA\nCONFIG=$UNLISTED/c.json")],
+            ".env",
+        ),
+    ] {
+        let ran = native_run(&files).await;
+        assert_eq!(
+            (ran.code, ran.stdout.as_str(), ran.stderr.as_str()),
+            (1, "", refusal(file).as_str()),
+            "{files:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_reference_to_a_variable_outside_utf8_fails_nothing_when_no_import_reads_it() {
+    for text in [
+        // The process holds PATH, so the file's value is never read.
+        "PATH=$PATH:/opt/bin\nTOKEN=kept",
+        "UNLISTED=$DATA\nTOKEN=kept",
+        "CONFIG=$DATA\nCONFIG=/plain\nTOKEN=kept",
+        "CONFIG='$DATA'\nTOKEN=kept",
+        "TOKEN=${TOKEN:-kept}",
+    ] {
+        let ran = native_run(&[(".env", text)]).await;
+        assert_eq!((ran.code, ran.stderr.as_str()), (0, ""), "{text}");
+        assert_eq!(ran.env()["TOKEN"], "kept", "{text}");
+    }
+    // A more specific file's value wins.
+    let ran = native_run(&[(".env.local", "CONFIG=/plain"), (".env", "CONFIG=$DATA")]).await;
+    assert_eq!((ran.code, ran.stderr.as_str()), (0, ""));
+    assert_eq!(ran.env()["CONFIG"], "/plain");
+}
+
+#[tokio::test]
+async fn a_reference_expands_a_literal_replacement_character() {
+    let case = Case::files(&[(".env", "TOKEN=${DATA}/c.json")])
+        .env(&[("DATA", "/data-\u{fffd}")])
+        .settings(Settings::None);
+    let ran = run_case(case).await;
+    assert_eq!((ran.code, ran.stderr.as_str()), (0, ""));
+    assert_eq!(ran.env()["TOKEN"], "/data-\u{fffd}/c.json");
+}

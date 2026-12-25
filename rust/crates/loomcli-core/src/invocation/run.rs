@@ -1091,6 +1091,7 @@ async fn prepare_environment(
         let context = EnvironmentContext {
             cwd: host.cwd.clone(),
             env: env.clone(),
+            native_env: host.native_env.clone(),
             log: deferred.bind(identity),
             out: Out {
                 run: Arc::clone(&state),

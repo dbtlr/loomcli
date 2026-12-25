@@ -8,6 +8,7 @@ import type { Host } from '@loomcli/core';
 
 import type { JsonEntry } from '../installation/files.js';
 import { equalJson } from '../installation/json-text.js';
+import { shownProgram } from '../native-text.js';
 import { isRecord } from '../plain-data.js';
 import { shellWord } from '../shell-quoting.js';
 import { isAgentHookEvent } from './types.js';
@@ -51,7 +52,7 @@ function commandLine(words: readonly string[]): string {
 function handlerOf(host: Host, { run, statusMessage, timeoutSeconds }: AgentHook): Handler {
   return {
     type: 'command',
-    command: commandLine([...host.program, ...run]),
+    command: commandLine([...shownProgram(host), ...run]),
     ...(timeoutSeconds === undefined ? {} : { timeout: timeoutSeconds }),
     ...(statusMessage === undefined ? {} : { statusMessage }),
   };
@@ -125,7 +126,8 @@ interface Program {
 const lastWord = -1;
 
 function programOf(host: Host): Program {
-  return { line: commandLine(host.program), name: basename(host.program.at(lastWord) ?? '') };
+  const words = shownProgram(host);
+  return { line: commandLine(words), name: basename(words.at(lastWord) ?? '') };
 }
 
 /** Whether a word, its quotes taken out, is the program file's name or a path that ends in it. */

@@ -536,7 +536,7 @@ pub struct MockFields {
     pub(crate) now: Option<SystemTime>,
     waits: Waits,
     pub(crate) locale: Option<String>,
-    pub(crate) program: Option<Vec<String>>,
+    pub(crate) program: Option<Vec<OsString>>,
     pub(crate) read_source: Option<loomcli_core::ReadSource>,
     pub(crate) stdin: Option<Vec<u8>>,
     pub(crate) terminal: Option<MockTerminal>,
@@ -691,6 +691,13 @@ impl MockFields {
 
     /// Sets the program words argv omits.
     pub fn program(self, program: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.program_os(program.into_iter().map(|word| OsString::from(word.into())))
+    }
+
+    /// Sets the program words argv omits to native words, such as a path outside UTF-8. As in the
+    /// real process, `program` holds such a word with replacement characters and
+    /// [`Host::program_os`](loomcli_core::Host::program_os) its exact bytes.
+    pub fn program_os(self, program: impl IntoIterator<Item = impl Into<OsString>>) -> Self {
         Self {
             program: Some(program.into_iter().map(Into::into).collect()),
             ..self
@@ -788,7 +795,7 @@ pub struct MockProcess {
     waits: Waits,
     waited: Mutex<Vec<Duration>>,
     locale: Option<String>,
-    program: Vec<String>,
+    program: Vec<OsString>,
     read_source: Option<loomcli_core::ReadSource>,
     release: ReleaseFacts,
     programs: BTreeMap<String, Program>,
@@ -912,7 +919,7 @@ pub fn mock_process(fields: MockFields) -> Arc<MockProcess> {
         locale: fields.locale,
         program: fields
             .program
-            .unwrap_or_else(|| DEFAULT_PROGRAM.map(str::to_owned).to_vec()),
+            .unwrap_or_else(|| DEFAULT_PROGRAM.map(OsString::from).to_vec()),
         read_source: fields.read_source,
         release: fields
             .release
@@ -1023,6 +1030,12 @@ impl ProcessHandle for MockProcess {
         self.argv.clone()
     }
     fn program(&self) -> Vec<String> {
+        self.program
+            .iter()
+            .map(|word| word.to_string_lossy().into_owned())
+            .collect()
+    }
+    fn native_program(&self) -> Vec<OsString> {
         self.program.clone()
     }
     fn env(&self) -> Env {

@@ -22,7 +22,7 @@ fn entry(word: &str) -> String {
 
 fn options(word: &str) -> Options {
     Options {
-        program: vec!["notes"],
+        program: vec!["notes".into()],
         ..Options::hooks([AgentHook::new(AgentHookEvent::Stop, [word])])
     }
 }
@@ -173,7 +173,7 @@ async fn every_edit_of_a_run_is_written_in_the_layout_of_the_file_as_found() {
     let hooks = [AgentHookEvent::SessionEnd, AgentHookEvent::Stop]
         .map(|event| AgentHook::new(event, ["x"]));
     let options = Options {
-        program: vec!["notes"],
+        program: vec!["notes".into()],
         ..Options::hooks(hooks)
     };
     on.run_with(&["install"], options).await;
@@ -255,7 +255,7 @@ async fn numbers_are_equal_by_value() {
     let hook = || {
         let hook = AgentHook::new(AgentHookEvent::Stop, ["x"]).timeout_seconds(10);
         Options {
-            program: vec!["notes"],
+            program: vec!["notes".into()],
             ..Options::hooks([hook])
         }
     };

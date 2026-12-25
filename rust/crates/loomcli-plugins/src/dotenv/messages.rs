@@ -19,6 +19,14 @@ mod sentences {
         )
     }
 
+    pub(super) fn reference_not_utf8(variable: &str, file: &str) -> String {
+        format!(
+            "The value of {variable} is not UTF-8, so {file} cannot refer to it. Set {variable} to a UTF-8 value, or remove the reference from {file}.",
+            variable = shown(variable),
+            file = shown(file)
+        )
+    }
+
     pub(super) const IMPORTED_ONE: &str = "Imported {count} variable from {file}.";
 
     pub(super) const IMPORTED_MANY: &str = "Imported {count} variables from {file}.";

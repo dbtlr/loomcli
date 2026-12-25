@@ -18,7 +18,8 @@ use super::{Child, messages};
 use crate::installation::{
     CommittedFile, InstallOutcome, InstallRequest, InstallationError, InstalledFile, Observed,
     PluginRecord, RecordedRead, Refusal, RefusalReason, UninstallOutcome, UninstallRequest,
-    digest_of, exists, home_of, observe, record_directory, target_refusals, write_failure,
+    digest_of, exists, home_of, observe, record_directory, required_program, required_text,
+    target_refusals, write_failure,
 };
 
 /// The unit file's mode whatever the umask: the file holds the unit's environment values, and
@@ -144,6 +145,35 @@ fn refuse(name: &str, refused: &[Refusal]) -> Result<(), FatalError> {
     }
 }
 
+/// The variable of `host.env` outside UTF-8 whose replaced text a value of the unit repeats, alone
+/// or joined to other text. One such variable can hold the text of another, as `PATH` holds `HOME`,
+/// so the variable the entry is named after comes first, and then the one with the longest text. A
+/// value equal to the variable the entry is named after, when that one is UTF-8, is exact.
+fn repeated_outside_utf8<'a>(host: &'a Host, entry: &str, value: &str) -> Option<&'a str> {
+    if host.env_os(entry).and_then(std::ffi::OsStr::to_str) == Some(value) {
+        return None;
+    }
+    let repeated: Vec<_> = host
+        .env
+        .iter()
+        .filter(|(name, text)| {
+            value.contains(text.as_str())
+                && host
+                    .env_os(name)
+                    .is_some_and(|held| held.to_str().is_none())
+        })
+        .collect();
+    repeated
+        .iter()
+        .find(|(name, _)| *name == entry)
+        .or_else(|| {
+            repeated
+                .iter()
+                .min_by_key(|(_, text)| std::cmp::Reverse(text.encode_utf16().count()))
+        })
+        .map(|(name, _)| name.as_str())
+}
+
 /// Renders the unit after checking that its paths, description, and environment can be stored.
 fn render_unit(
     prepared: &Prepared<'_>,
@@ -154,15 +184,16 @@ fn render_unit(
     let description = run
         .description
         .map_or_else(|| run.name.to_owned(), single_line);
-    let home = prepared.home.to_string_lossy();
-    let output = output.map(Path::to_string_lossy);
-    let holds = run
-        .host
-        .program
+    let program = required_program(run.name, run.host)?;
+    let home = required_text(run.name, prepared.home)?;
+    let output = output
+        .map(|path| required_text(run.name, path))
+        .transpose()?;
+    let holds = program
         .iter()
         .map(String::as_str)
-        .chain([description.as_str(), &home])
-        .chain(output.as_deref())
+        .chain([description.as_str(), home])
+        .chain(output)
         .any(|text| text.chars().any(char::is_control));
     if holds {
         return Err(FatalError::new(messages::control_character(run.name)).into());
@@ -182,20 +213,20 @@ fn render_unit(
     }
     environment
         .sort_unstable_by(|(left, _), (right, _)| left.encode_utf16().cmp(right.encode_utf16()));
-    let words: Vec<String> = run
-        .host
-        .program
+    if let Some(variable) = environment
         .iter()
-        .chain(&settings.run)
-        .cloned()
-        .collect();
+        .find_map(|(name, value)| repeated_outside_utf8(run.host, name, value))
+    {
+        return Err(FatalError::new(messages::variable_not_utf8(run.name, variable)).into());
+    }
+    let words: Vec<String> = program.iter().chain(&settings.run).cloned().collect();
     Ok(prepared.backend.render(&UnitValues {
         label: run.label,
         words: &words,
-        home: &home,
+        home,
         description: &description,
         environment: &environment,
-        output: output.as_deref(),
+        output,
         stop_timeout: settings.stop_timeout,
     }))
 }

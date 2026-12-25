@@ -13,6 +13,7 @@ use super::types::{AgentHookAgent, AgentHookState};
 use super::{Child, messages};
 use crate::installation::{
     InstallationError, JsonEntry, PluginRecord, RecordedRead, real_path, record_directory,
+    required_program,
 };
 
 /// What a child reads from its action: the application, the run, and the lanes it writes.
@@ -89,7 +90,7 @@ pub(super) fn record_refusal(name: &str, record: &std::path::Path, child: Child)
     })
 }
 
-/// The checks before any agent's file: the platform, the home, the record's directory, and each
+/// The checks before any agent's file: the platform, the program's path for an install, the home, the record's directory, and each
 /// record.
 pub(super) fn prepare<'a, Row>(
     run: &ChildRun<'a, Row>,
@@ -99,6 +100,9 @@ pub(super) fn prepare<'a, Row>(
     let ChildRun { name, host, .. } = *run;
     if host.platform == "win32" {
         return Err(FatalError::new(messages::not_on_windows(name, child.word())).into());
+    }
+    if child == Child::Install {
+        required_program(name, host)?;
     }
     let places = selected_agents(named)
         .into_iter()

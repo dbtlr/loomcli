@@ -473,6 +473,18 @@ async fn a_control_character_in_the_cache_path_is_escaped() {
     );
 }
 
+#[tokio::test]
+async fn a_program_path_outside_utf8_starts_no_refresh() {
+    use std::os::unix::ffi::OsStringExt;
+
+    let box_ = Sandbox::new();
+    let native = std::ffi::OsString::from_vec(b"/opt/bin-\xff/notes".to_vec());
+    // A refresh under the text of the path would panic, because no script answers it.
+    let ran = run(fields(&box_, &["add", "-v"]).program_os([native]), false).await;
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert!(!ran.stderr.contains("Started"), "{}", ran.stderr);
+}
+
 /// A mock whose child fails synchronously at spawn, as a missing executable does on the host.
 struct NoChild(Arc<MockProcess>);
 

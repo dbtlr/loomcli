@@ -787,8 +787,15 @@ impl KillSignal {
 pub trait ProcessHandle: Send + Sync + 'static {
     /// The original words after the program, including native path bytes.
     fn argv(&self) -> Vec<OsString>;
-    /// The program words argv omits.
+    /// The program words argv omits. A word outside UTF-8 holds replacement characters here, and
+    /// its own bytes in [`native_program`](Self::native_program).
     fn program(&self) -> Vec<String>;
+    /// The exact words of [`program`](Self::program), in the same order. Core reads them beside
+    /// `program` at capture, for [`Host::program_os`]. The default answers the text: a handle that
+    /// wraps another and passes on its `program` passes this on too.
+    fn native_program(&self) -> Vec<OsString> {
+        self.program().into_iter().map(OsString::from).collect()
+    }
     /// The environment. A value outside UTF-8 holds replacement characters here, and its own bytes
     /// in [`native_env`](Self::native_env).
     fn env(&self) -> Env;
@@ -881,7 +888,8 @@ pub trait ProcessHandle: Send + Sync + 'static {
 
 /// Fields that replace the real process's own in [`process_handle`]: every member of the handle but
 /// the signal source, `spawn`, the exit code, and `publish_env`, as the reference's `ProcessFields`
-/// allows, and `native_env`, which is empty when `env` is replaced.
+/// allows, `native_env`, which is empty when `env` is replaced, and `native_program`, which is the text of
+/// `program` when that is replaced.
 #[derive(Clone, Default)]
 #[must_use]
 pub struct ProcessFields {
@@ -1221,8 +1229,10 @@ pub enum InterruptSignal {
 pub struct Host {
     /// The original argument words, including the exact bytes of Unix paths.
     pub argv: Vec<OsString>,
-    /// The program words argv omits.
+    /// The program words argv omits. A word outside UTF-8 holds replacement characters here; write
+    /// or start the program only when [`Host::program_os`] shows that it is text.
     pub program: Vec<String>,
+    pub(crate) native_program: Vec<OsString>,
     /// The working directory.
     pub cwd: PathBuf,
     /// The ceiling the handle supplied for the project configuration walk.
@@ -1302,6 +1312,14 @@ impl Host {
     #[must_use]
     pub fn env_os(&self, name: &str) -> Option<&OsStr> {
         exact_value(&self.native_env, &self.env, name)
+    }
+
+    /// The exact program words, in the order of `program`: the original bytes of a path outside
+    /// UTF-8. A word whose `to_str` answers `None` has no text that names the program, so code that
+    /// writes the command into a file refuses it. A literal U+FFFD in a word is text.
+    #[must_use]
+    pub fn program_os(&self) -> &[OsString] {
+        &self.native_program
     }
 
     /// The run's effective IANA time zone. Inherited hosts share the handle's first read.

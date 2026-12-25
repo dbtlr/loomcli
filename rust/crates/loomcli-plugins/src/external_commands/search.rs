@@ -2,16 +2,26 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use loomcli_core::inputs::display_word;
 use loomcli_core::{Env, Host, Log, LogFields, escape_control_characters};
 
 use super::messages;
 
-pub(super) fn find_program(name: &str, host: &Host, log: &Log) -> Option<String> {
+/// The first program named `name` in an absolute entry of `PATH`. Each entry is read by its exact
+/// bytes, so a folder outside UTF-8 is searched and never the one its text spells. The Windows
+/// branch reads the text in `host.env`.
+pub(super) fn find_program(name: &str, host: &Host, log: &Log) -> Option<PathBuf> {
     let windows = host.platform == "win32";
-    let separator = if windows { ';' } else { ':' };
     let suffixes: &[&str] = if windows { &[".com", ".exe"] } else { &[""] };
-    for folder in path_value(&host.env, windows)?.split(separator) {
-        let path = Path::new(folder);
+    let folders: Vec<PathBuf> = if windows {
+        windows_path(&host.env)?
+            .split(';')
+            .map(PathBuf::from)
+            .collect()
+    } else {
+        std::env::split_paths(host.env_os("PATH")?).collect()
+    };
+    for path in &folders {
         // On Windows, the reference considers a path rooted at the current drive absolute too.
         let absolute = if cfg!(windows) {
             path.has_root()
@@ -26,13 +36,16 @@ pub(super) fn find_program(name: &str, host: &Host, log: &Log) -> Option<String>
             if candidate.metadata().is_ok_and(|facts| facts.is_file())
                 && (windows || may_execute(&candidate))
             {
-                return Some(candidate.to_string_lossy().into_owned());
+                return Some(candidate);
             }
         }
         log.trace(
             messages::NOT_IN,
             LogFields::new()
-                .field("folder", escape_control_characters(folder))
+                .field(
+                    "folder",
+                    escape_control_characters(&display_word(path.as_os_str())),
+                )
                 .field("program", escape_control_characters(name)),
         );
     }
@@ -40,14 +53,10 @@ pub(super) fn find_program(name: &str, host: &Host, log: &Log) -> Option<String>
 }
 
 /// Windows uses the first case-insensitive match in key order, as libuv does.
-fn path_value(env: &Env, windows: bool) -> Option<&str> {
-    if windows {
-        env.iter()
-            .find(|(key, _)| key.eq_ignore_ascii_case("PATH"))
-            .map(|(_, value)| value.as_str())
-    } else {
-        env.get("PATH").map(String::as_str)
-    }
+fn windows_path(env: &Env) -> Option<&str> {
+    env.iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("PATH"))
+        .map(|(_, value)| value.as_str())
 }
 
 /// Joins a portable filename to a rooted directory, resolving dot segments before lookup.

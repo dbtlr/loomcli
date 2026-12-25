@@ -128,6 +128,7 @@ pub fn environment_context(run: &UnitRun) -> EnvironmentContext {
     EnvironmentContext {
         cwd: run.state.host.cwd.clone(),
         env: run.state.host.env.clone(),
+        native_env: run.state.host.native_env.clone(),
         log: run.log(None),
         out: run.out(Channel::plain()),
     }

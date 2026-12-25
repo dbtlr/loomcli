@@ -7,6 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use loomcli_core::inputs::display_word;
 use loomcli_core::{
     ApplicationDirectory, DirectoryFacts, DirectoryLookup, Error, FatalError, Host, Installation,
     Log, LogFields, Out, RunSignal, application_directory,
@@ -137,12 +138,7 @@ fn unwritable(directories: &[&Path]) -> Option<(String, io::Error)> {
     directories.iter().find_map(|directory| {
         rustix::fs::access(*directory, rustix::fs::Access::WRITE_OK)
             .err()
-            .map(|error| {
-                (
-                    directory.to_string_lossy().into_owned(),
-                    io::Error::from(error),
-                )
-            })
+            .map(|error| (display_word(directory.as_os_str()), io::Error::from(error)))
     })
 }
 

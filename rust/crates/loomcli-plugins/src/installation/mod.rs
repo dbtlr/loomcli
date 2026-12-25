@@ -58,6 +58,7 @@
 //! | --- | --- |
 //! | The record directory, or the operator-facing refusal | [`record_directory`]`(name, &host)` |
 //! | The home folder, or its refusal | [`required_home`], [`home_refusal`], [`home_of`], [`absolute_variable`] |
+//! | The program's words or a path as text, or the refusal of one outside UTF-8 | [`required_program`], [`required_text`] |
 //! | One plugin's file | [`PluginRecord::new`]`(record, plugin)` |
 //! | Install files, folders, startup lines, JSON entries | [`PluginRecord::install`] with an [`InstallRequest`] |
 //! | Check whether an install can write, without changing files | `PluginRecord::check_install` with an [`InstallRequest`] |
@@ -175,7 +176,8 @@ use std::io;
 use std::path::PathBuf;
 
 pub use application_folders::{
-    absolute_variable, home_of, home_refusal, record_directory, required_home,
+    absolute_variable, home_of, home_refusal, record_directory, required_home, required_program,
+    required_text,
 };
 pub use disk::{
     Observed, PERMISSION_BITS, ReplaceOptions, Step, create_directory, create_new, digest_of,

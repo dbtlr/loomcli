@@ -22,6 +22,11 @@ function unitHoldsControl(name: string): string {
   return `${shown(name)} cannot write its service unit because a path, the description, or an environment variable holds a control character the unit cannot store. Remove the character, then run ${shown(name)} service install again.`;
 }
 
+/** A variable `environment` copies whose value the unit cannot hold. */
+function variableNotUtf8(name: string, variable: string): string {
+  return `${shown(name)} cannot write the value of ${shown(variable)} into its service unit, because the value is not UTF-8. Set ${shown(variable)} to a UTF-8 value, then run ${shown(name)} service install again.`;
+}
+
 function unitHomeNotAbsolute(name: string): string {
   return `${shown(name)} cannot find its service unit because HOME is not an absolute path. Set HOME to an absolute path, then run the command again.`;
 }
@@ -269,6 +274,7 @@ const noteLabel = 'note';
 
 export type { Child, UnreadableCall };
 export {
+  variableNotUtf8,
   checkNoSession,
   checkServiceState,
   checkServiceStopped,

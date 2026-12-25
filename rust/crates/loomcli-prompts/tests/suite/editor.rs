@@ -1130,8 +1130,8 @@ async fn a_tmpdir_outside_utf8_is_refused_before_a_file_is_made_or_an_editor_sta
     assert_eq!(
         answered(&answer),
         Some(Err(format!(
-            "vi|None|Cannot write the editor's file in \"{}\" (EILSEQ). Set TMPDIR to a folder you can write to, then run the command again.",
-            replaced.display()
+            "vi|None|Cannot write the editor's file in \"{}/t\\xFF\" (EILSEQ). Set TMPDIR to a folder you can write to, then run the command again.",
+            folder.0.display()
         )))
     );
     assert_eq!(starts.load(Ordering::SeqCst), 0);
@@ -1289,4 +1289,28 @@ async fn a_rejected_plain_editor_answer_prints_the_issue_and_reopens_without_con
         );
         assert!(!mock.is_raw());
     }
+}
+
+#[tokio::test]
+async fn an_editor_outside_utf8_never_starts_the_program_its_text_spells() {
+    use std::os::unix::ffi::OsStringExt;
+    let folder = Folder::new();
+    let native = std::ffi::OsString::from_vec(b"/opt/tools-\xff/nano".to_vec());
+    let mock = editing_with(
+        MockFields::new().env_os("EDITOR", native),
+        &[("TMPDIR", folder.path())],
+        80,
+        vec![entry("\r")],
+        |_| Ok(ProgramAnswer::new()),
+    );
+    let (app, answer) = asking("edit", || EditorSettings::new("Notes"));
+    assert_eq!(run(app, &mock).await, 1);
+    assert_eq!(
+        answered(&answer),
+        Some(Err(
+            "/opt/tools-\\xFF/nano|None|The editor \"/opt/tools-\\xFF/nano\" could not start. Set VISUAL or EDITOR to an editor you have installed, then run the command again.".to_owned()
+        ))
+    );
+    assert!(mock.calls().is_empty());
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 0);
 }

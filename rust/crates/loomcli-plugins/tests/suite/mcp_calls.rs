@@ -1260,3 +1260,41 @@ fn an_excluded_option_that_a_requirement_needs_fails_the_build_in_the_singular_a
         "Command \"send\" makes option \"message\" require options \"subject\" and \"file\" and excludes \"file\" from its MCP tool, so a call that supplies \"message\" always fails."
     );
 }
+
+/// Runs `kit mcp <child>` for a program whose path is outside UTF-8, with a stand-in for each
+/// agent, and answers the exit code, the output, and the calls the agents received.
+async fn native_program_run(child: &str) -> (u8, String, String, usize) {
+    use std::os::unix::ffi::OsStringExt;
+
+    let program = std::ffi::OsString::from_vec(b"/opt/bin-\xfd/kit".to_vec());
+    let mut fields = loomcli_testing::MockFields::new()
+        .argv(["mcp", child])
+        .program_os([program]);
+    for agent in ["claude", "codex"] {
+        fields = fields.script(agent, |_| async {
+            Ok(loomcli_testing::ProgramAnswer::new())
+        });
+    }
+    let process = loomcli_testing::mock_process(fields);
+    let code = listing()
+        .run(loomcli_core::RunOptions::new().process(process.clone()))
+        .await;
+    (
+        code.get(),
+        process.stdout_text(),
+        process.stderr_text(),
+        process.calls().len(),
+    )
+}
+
+#[tokio::test]
+async fn a_registration_refuses_a_program_path_outside_utf8_before_it_calls_an_agent() {
+    let refusal = "kit cannot write the command that starts it, because the path of its program, /opt/bin-\\xFD/kit, is not UTF-8. Move the program to a folder whose path is UTF-8, then run the command again.\n";
+    for child in ["install", "config"] {
+        assert_eq!(
+            native_program_run(child).await,
+            (1, String::new(), refusal.to_owned(), 0),
+            "{child}"
+        );
+    }
+}

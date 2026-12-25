@@ -457,7 +457,11 @@ calling `validate`.
 name another file. When an action reads a path from a variable itself, use
 `context.host.env_os("NOTES_HOME")`, which returns the exact value as `std::env::var_os` does.
 
-Use `MockFields::argv` and `MockFields::env_os` with `OsString` values to test native paths.
+`context.host.program` holds text in the same way. Before an action writes the command that starts
+the application into a file, it checks that each word of `context.host.program_os()` is text with
+`to_str()`, and refuses the write when one is not.
+
+Use `MockFields::argv`, `MockFields::env_os`, and `MockFields::program_os` with `OsString` values to test native paths.
 
 ## Output, results, and views
 

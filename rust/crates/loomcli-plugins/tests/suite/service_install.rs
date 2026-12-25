@@ -844,3 +844,152 @@ async fn the_unit_is_under_the_folder_xdg_config_home_names_by_its_bytes() {
     assert_eq!(fs::read_to_string(&other).unwrap(), "other profile");
     assert_eq!(box_.calls(), Vec::<String>::new());
 }
+
+/// A path whose last folder's name ends in byte 0xFF.
+fn native_path(start: &std::path::Path) -> std::ffi::OsString {
+    use std::os::unix::ffi::OsStringExt;
+
+    let mut bytes = start.as_os_str().as_encoded_bytes().to_vec();
+    bytes.push(0xff);
+    std::ffi::OsString::from_vec(bytes)
+}
+
+#[tokio::test]
+async fn an_install_refuses_a_program_path_outside_utf8_before_it_writes() {
+    let box_ = sandbox();
+    let mut program = native_path("/opt/bin-".as_ref());
+    program.push("/notes");
+    let refused = run(
+        &box_,
+        &["service", "install"],
+        &Scenario::default()
+            .output("log/notes.log")
+            .program_os(&[program]),
+    )
+    .await;
+    assert_eq!(
+        refused,
+        ran(
+            1,
+            "",
+            "notes cannot write the command that starts it, because the path of its program, /opt/bin-\\xFF/notes, is not UTF-8. Move the program to a folder whose path is UTF-8, then run the command again.\n"
+        )
+    );
+    assert!(!box_.home.join("log").exists());
+    assert_eq!(fs::read_dir(&box_.config).map_or(0, Iterator::count), 0);
+    assert_eq!(box_.calls(), Vec::<String>::new());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_install_refuses_a_home_outside_utf8_which_the_unit_would_name() {
+    use crate::native_pair::pair;
+
+    let box_ = sandbox();
+    let (selected, spelled) = pair(&box_.home, "home");
+    let scenario = Scenario::default()
+        .output("log/notes.log")
+        .with_native_env("HOME", selected.as_os_str());
+    let refused = run(&box_, &["service", "install"], &scenario).await;
+    assert_eq!(
+        refused,
+        ran(
+            1,
+            "",
+            &format!(
+                "notes cannot use {}/home\\xFF, because that path is not UTF-8. Use a folder whose path is UTF-8, then run the command again.\n",
+                box_.home.display()
+            )
+        )
+    );
+    for folder in [&selected, &spelled] {
+        assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
+    }
+    assert_eq!(box_.calls(), Vec::<String>::new());
+
+    // A literal U+FFFD is the folder's own name.
+    let home = spelled.to_str().unwrap();
+    let scenario = Scenario::default().home(home);
+    let installed = run(&box_, &["service", "install"], &scenario).await;
+    assert_eq!(installed.status, 0, "{}", installed.stderr);
+    let unit = box_.config.join("systemd/user/com.acme.notes.service");
+    assert!(
+        fs::read_to_string(unit)
+            .unwrap()
+            .contains(&format!("WorkingDirectory={home}\n"))
+    );
+}
+
+#[tokio::test]
+async fn an_install_refuses_to_copy_a_variable_outside_utf8_into_the_unit() {
+    let box_ = sandbox();
+    let path = native_path("/opt/tools".as_ref());
+    // What an `environment` callback that copies PATH reads from `host.env`.
+    let copied = || Scenario::default().environment([("PATH", "/opt/tools\u{fffd}")]);
+    let refused = run(
+        &box_,
+        &["service", "install"],
+        &copied().with_native_env("PATH", &path),
+    )
+    .await;
+    assert_eq!(
+        refused,
+        ran(
+            1,
+            "",
+            "notes cannot write the value of PATH into its service unit, because the value is not UTF-8. Set PATH to a UTF-8 value, then run notes service install again.\n"
+        )
+    );
+    assert_eq!(box_.calls(), Vec::<String>::new());
+
+    let installed = run(&box_, &["service", "install"], &copied()).await;
+    assert_eq!(installed.status, 0, "{}", installed.stderr);
+}
+
+#[tokio::test]
+async fn a_refused_unit_names_the_variable_its_value_repeats() {
+    let box_ = sandbox();
+    let folder = native_path("/srv/data".as_ref());
+    let mut search = std::ffi::OsString::from("/usr/bin:");
+    search.push(&folder);
+    search.push("/bin");
+    // PATH has a folder added, and one of its own folders is under HOME.
+    let added = Scenario::default()
+        .environment([("PATH", "/opt/notes/bin:/usr/bin:/srv/data\u{fffd}/bin")])
+        .with_native_env("PATH", &search)
+        .with_native_env("HOME_FOLDER", &folder);
+    // A shell sets PWD to the value WORKSPACE holds.
+    let shared = Scenario::default()
+        .environment([("WORKSPACE", "/srv/data\u{fffd}")])
+        .with_native_env("PWD", &folder)
+        .with_native_env("WORKSPACE", &folder);
+    // No entry has the variable's own name, so the longest text is the one it repeats.
+    let renamed = Scenario::default()
+        .environment([("NOTES_PATH", "/usr/bin:/srv/data\u{fffd}/bin")])
+        .with_native_env("PATH", &search)
+        .with_native_env("HOME_FOLDER", &folder);
+    for (scenario, variable) in [(added, "PATH"), (shared, "WORKSPACE"), (renamed, "PATH")] {
+        assert_eq!(
+            run(&box_, &["service", "install"], &scenario).await,
+            ran(
+                1,
+                "",
+                &format!(
+                    "notes cannot write the value of {variable} into its service unit, because the value is not UTF-8. Set {variable} to a UTF-8 value, then run notes service install again.\n"
+                )
+            )
+        );
+    }
+    assert_eq!(box_.calls(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn an_install_copies_an_exact_variable_another_one_outside_utf8_reads_like() {
+    let box_ = sandbox();
+    let scenario = Scenario::default()
+        .environment([("DATA", "/srv/data\u{fffd}")])
+        .with_native_env("DATA", "/srv/data\u{fffd}".as_ref())
+        .with_native_env("OLD_DATA", &native_path("/srv/data".as_ref()));
+    let installed = run(&box_, &["service", "install"], &scenario).await;
+    assert_eq!(installed.status, 0, "{}", installed.stderr);
+}

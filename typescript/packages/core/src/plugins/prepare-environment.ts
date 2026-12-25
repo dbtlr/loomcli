@@ -12,11 +12,13 @@ import type { BuiltPlugin } from './plugin.js';
 interface EnvironmentContext {
   /**
    * The host's working directory and a read-only snapshot of its environment, including the
-   * additions earlier hooks made.
+   * additions earlier hooks made. `undecoded` names each variable whose text the runtime replaced,
+   * so a hook that builds a path from one refuses it.
    */
   readonly host: {
     readonly cwd: Host['cwd'];
     readonly env: Readonly<Host['env']>;
+    readonly undecoded?: Host['undecoded'];
   };
   /**
    * The output channel's `warn`, for the operator. A hook records what it did through `log`, which
@@ -60,7 +62,7 @@ async function callHook(
 ): Promise<[string, string][]> {
   const { host, out } = setup;
   const answer = await installed.onEnvironment?.({
-    host: { cwd: host.cwd, env: Object.freeze({ ...host.env }) },
+    host: { cwd: host.cwd, env: Object.freeze({ ...host.env }), undecoded: host.undecoded },
     log: log(installed.identity),
     out,
   });

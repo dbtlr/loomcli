@@ -198,6 +198,7 @@ export type {
   SignalListener,
   SignalSource,
   SpawnOptions,
+  UndecodedText,
 } from './host/types.js';
 export type {
   ArgumentConfig,

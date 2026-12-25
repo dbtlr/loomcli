@@ -181,6 +181,10 @@ fn notice_line(run: &Qualified, newer: &Version) -> loomcli_core::Phrase {
 /// Starts `[...program, 'self-update', '--refresh-notice']` as a detached child in the cache
 /// directory, with the run's environment. Checks for an immediate start failure and releases it.
 fn start_refresh(host: &Host, run: &Qualified) -> bool {
+    // A child starts by text, and a program path outside UTF-8 has none that names it.
+    if host.program_os().iter().any(|word| word.to_str().is_none()) {
+        return false;
+    }
     let Some((command, words)) = host.program.split_first() else {
         return false;
     };

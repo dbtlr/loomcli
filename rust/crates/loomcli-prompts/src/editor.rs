@@ -2,10 +2,12 @@
 //! text the file holds when the editor exits is the answer.
 
 use crate::messages;
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use loomcli_core::inputs::display_word;
 use loomcli_core::{
     ChildExit, ChildStream, Context, Error, Failure, FatalError, KillSignal, MessageText,
     ProcessSignal, SpawnOptions, ValidationContext, ValueLink, question_validation_context,
@@ -181,15 +183,12 @@ pub(crate) async fn ask_editor<I, R: 'static, T>(
     begun: Begun,
     judge: impl Fn(&str, &ValidationContext) -> Result<T, MessageText>,
 ) -> Result<T, Error> {
-    let command = [
-        context.host.env.get("VISUAL"),
-        context.host.env.get("EDITOR"),
-    ]
-    .into_iter()
-    .flatten()
-    .find(|value| !value.trim().is_empty())
-    .cloned()
-    .unwrap_or_else(|| "vi".to_owned());
+    let chosen = ["VISUAL", "EDITOR"]
+        .into_iter()
+        .filter_map(|name| context.host.env_os(name))
+        .find(|value| value.to_str().is_none_or(|value| !value.trim().is_empty()))
+        .unwrap_or(OsStr::new("vi"));
+    let command = display_word(chosen);
     let Begun {
         mut reader,
         mut draw,
@@ -254,6 +253,16 @@ pub(crate) async fn ask_editor<I, R: 'static, T>(
                 }
             }
             issue = None;
+            // `host.spawn` takes the command line as text, so one outside UTF-8 would start the
+            // program its replacement characters name.
+            if chosen.to_str().is_none() {
+                return Err(EditorError::new(
+                    messages::editor_not_started(&command),
+                    &command,
+                    None,
+                )
+                .into());
+            }
             let created = (|| -> io::Result<()> {
                 let existing = folder
                     .lock()
@@ -289,7 +298,7 @@ pub(crate) async fn ask_editor<I, R: 'static, T>(
             if let Err(error) = created {
                 return Err(EditorError::new(
                     messages::editor_file_unwritable(
-                        context.host.tmpdir.to_string_lossy(),
+                        display_word(context.host.tmpdir.as_os_str()),
                         system_code(&error),
                     ),
                     &command,

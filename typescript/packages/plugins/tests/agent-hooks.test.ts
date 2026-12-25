@@ -32,6 +32,7 @@ import { dirname, join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
 import { Application } from '@loomcli/core';
+import type { UndecodedText } from '@loomcli/core';
 import { agentHooks } from '@loomcli/plugins/agent-hooks';
 import type { AgentHook, AgentHookChange } from '@loomcli/plugins/agent-hooks';
 import { format } from '@loomcli/plugins/format';
@@ -66,6 +67,7 @@ interface Options {
   readonly platform?: string;
   readonly program?: readonly string[];
   readonly build?: 'development' | 'distributed' | 'source';
+  readonly undecoded?: UndecodedText;
 }
 
 /** A home with the named agents' directories, and the paths the plugin reads under it. */
@@ -103,6 +105,7 @@ async function run(on: Machine, argv: readonly string[], options: Options = {}) 
     platform: options.platform ?? 'linux',
     program: options.program ?? [program],
     release: { build: options.build ?? 'distributed' },
+    undecoded: options.undecoded,
   });
   const code = await new Application('notes', {
     plugins: [agentHooks({ hooks: options.hooks ?? [guide] }), format(), verbose()],
@@ -776,5 +779,24 @@ describe('the output', () => {
     ]);
     const removed = await eventsOf(run(on, ['uninstall', '-v']));
     expect(removed.map((line) => line.includes('File removed.'))).toEqual([false, true]);
+  });
+});
+
+describe('a program path outside UTF-8', () => {
+  it('reads an entry that names the text of the path as stale', async () => {
+    const on = machine(['claude']);
+    const spelled = { program: ['/opt/bin-\u{fffd}/notes'] };
+    await run(on, ['install'], spelled);
+    const state = async (options: Options): Promise<unknown> => {
+      const { stdout } = await run(
+        on,
+        ['status', '--agent', 'claude', '--format', 'json'],
+        options,
+      );
+      return JSON.parse(stdout);
+    };
+    await expect(state(spelled)).resolves.toMatchObject([{ state: 'current' }]);
+    const undecoded = { program: String.raw`/opt/bin-\xFD/notes`, variables: [] };
+    await expect(state({ ...spelled, undecoded })).resolves.toMatchObject([{ state: 'stale' }]);
   });
 });

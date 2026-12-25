@@ -4,6 +4,8 @@ pub(crate) mod messages;
 mod search;
 mod system_error;
 
+use std::path::PathBuf;
+
 use loomcli_core::{
     Activation, ChildExit, ChildStream, ExitCode, InvokedBy, LogFields, MiddlewareContext, Next,
     NoOptions, Outcome, Plugin, SpawnOptions, escape_control_characters, is_portable_name,
@@ -20,8 +22,14 @@ pub fn external_commands() -> Plugin<NoOptions> {
 }
 
 async fn middleware(ctx: MiddlewareContext<NoOptions>, next: Next) -> Outcome {
-    let Some((program, rest)) = program_for(&ctx) else {
+    let Some((found, rest)) = program_for(&ctx) else {
         return next.run().await.map(|_| ());
+    };
+    // A child starts by text, so a path with none that names it is refused.
+    let Some(program) = found.to_str() else {
+        return Err(ctx
+            .out
+            .fatal(messages::program_not_utf8(&ctx.graph.name, &found)));
     };
     // Spawn arguments are text. Never forward a display spelling as a filename.
     let rest = rest
@@ -31,7 +39,7 @@ async fn middleware(ctx: MiddlewareContext<NoOptions>, next: Next) -> Outcome {
         .ok_or_else(|| loomcli_core::InputError::new(messages::UTF8_ARGUMENTS, vec![]))?;
     ctx.log.debug(
         messages::RUNNING,
-        LogFields::new().field("program", escape_control_characters(&program)),
+        LogFields::new().field("program", escape_control_characters(program)),
     );
     let ended = ctx
         .out
@@ -43,7 +51,7 @@ async fn middleware(ctx: MiddlewareContext<NoOptions>, next: Next) -> Outcome {
                 .signal(ctx.signal.token());
             let ended = ctx
                 .host
-                .spawn(&program, rest.iter().copied(), options.clone())
+                .spawn(program, rest.iter().copied(), options.clone())
                 .exited()
                 .await;
             let ChildExit::Unstarted { error } = &ended else {
@@ -55,7 +63,7 @@ async fn middleware(ctx: MiddlewareContext<NoOptions>, next: Next) -> Outcome {
                 return ended;
             }
 
-            let args = std::iter::once(program.as_str()).chain(rest);
+            let args = std::iter::once(program).chain(rest);
             match ctx.host.spawn("/bin/sh", args, options).exited().await {
                 ChildExit::Unstarted { .. } => ended,
                 shell => shell,
@@ -68,7 +76,7 @@ async fn middleware(ctx: MiddlewareContext<NoOptions>, next: Next) -> Outcome {
             let code = system_error::start_code(&error);
             return Err(ctx.out.fatal(messages::cannot_run(
                 &ctx.graph.name,
-                &program,
+                program,
                 code.as_deref(),
             )));
         }
@@ -78,7 +86,7 @@ async fn middleware(ctx: MiddlewareContext<NoOptions>, next: Next) -> Outcome {
     Ok(())
 }
 
-fn program_for(ctx: &MiddlewareContext<NoOptions>) -> Option<(String, &[std::ffi::OsString])> {
+fn program_for(ctx: &MiddlewareContext<NoOptions>) -> Option<(PathBuf, &[std::ffi::OsString])> {
     let unknown = ctx.unknown_command.as_deref()?;
     let (first, rest) = ctx.host.argv.split_first()?;
     let word = unknown.word.to_str()?;

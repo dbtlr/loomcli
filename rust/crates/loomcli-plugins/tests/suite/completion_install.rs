@@ -1300,7 +1300,94 @@ async fn a_startup_file_is_judged_in_the_folder_zdotdir_names() {
     assert_eq!(ran.status, 0, "{}", ran.stderr);
     assert!(b.script("zsh").is_file());
     assert_eq!(b.recorded("zsh")["lines"], json!([]));
+    assert!(
+        ran.stderr.contains(&format!(
+            "jsonkit cannot change {}/zdot\\xFF/.zshrc, so add this line to it yourself:",
+            b.root.display()
+        )),
+        "{}",
+        ran.stderr
+    );
     for folder in [&selected, &spelled] {
         assert_eq!(names_in(folder).len(), 0);
     }
+}
+
+/// What a run says of a path it cannot pass on as text.
+#[cfg(target_os = "linux")]
+fn path_not_utf8(path: &str) -> String {
+    format!(
+        "jsonkit cannot use {path}, because that path is not UTF-8. Use a folder whose path is UTF-8, then run the command again.\n"
+    )
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn pwsh_is_not_asked_for_a_profile_whose_folder_it_would_report_as_other_text() {
+    use crate::completion_support::install::{answer_of, fake_pwsh};
+    use crate::native_pair::pair;
+
+    for (variable, folder) in [("HOME", "/.config"), ("XDG_CONFIG_HOME", "")] {
+        let b = Sandbox::new();
+        let (selected, spelled) = pair(&b.root, "folder");
+        let bin = b.root.join("bin");
+        // PowerShell reports the folder its variable's text spells.
+        let profile = spelled.join("powershell/profile.ps1");
+        let (_, fake) = fake_pwsh(&bin, &answer_of(profile.to_str().unwrap()), 0, false);
+        let scenario = Scenario::new()
+            .unset("XDG_CONFIG_HOME")
+            .native_env(variable, selected.as_os_str())
+            .pwsh_env(&b, &bin)
+            .program(fake.clone());
+        let before = b.trees();
+        let ran = run(&b, &["completion", "install", "pwsh"], scenario).await;
+        let shown = format!("{}/folder\\xFF{folder}", b.root.display());
+        assert_eq!(
+            (ran.status, ran.stderr),
+            (1, path_not_utf8(&shown)),
+            "{variable}"
+        );
+        assert!(!b.root.join("pwsh.log").exists(), "{variable}");
+        assert_eq!(names_in(&spelled).len(), 0, "{variable}");
+        assert_eq!(b.trees(), before, "{variable}");
+
+        // A literal U+FFFD is the folder's own name.
+        let scenario = Scenario::new()
+            .unset("XDG_CONFIG_HOME")
+            .env(variable, spelled.to_str().unwrap())
+            .pwsh_env(&b, &bin)
+            .program(fake);
+        let ran = run(&b, &["completion", "install", "pwsh"], scenario).await;
+        assert_eq!(ran.status, 0, "{variable}: {}", ran.stderr);
+        assert!(profile.is_file(), "{variable}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn pwsh_is_found_on_path_by_the_bytes_of_its_folder() {
+    use crate::completion_support::install::{answer_of, fake_pwsh};
+    use crate::native_pair::pair;
+
+    let b = Sandbox::new();
+    let (selected, spelled) = pair(&b.root, "bin");
+    let profile = b.root.join("profile.ps1");
+    let answer = answer_of(profile.to_str().unwrap());
+    let (_, wrong) = fake_pwsh(&spelled, &answer, 0, false);
+    fake_pwsh(&selected, &answer, 0, false);
+    let scenario = Scenario::new()
+        .pwsh_env(&b, &selected)
+        .native_env("PATH", selected.as_os_str())
+        .program(wrong);
+    let before = b.trees();
+    let ran = run(&b, &["completion", "install", "pwsh"], scenario).await;
+    assert_eq!(
+        (ran.status, ran.stderr),
+        (
+            1,
+            path_not_utf8(&format!("{}/bin\\xFF/pwsh", b.root.display()))
+        )
+    );
+    assert!(!b.root.join("pwsh.log").exists());
+    assert_eq!(b.trees(), before);
 }

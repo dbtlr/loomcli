@@ -14,6 +14,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use loomcli_core::inputs::display_word;
 use loomcli_core::{Error, FatalError, Host, LogFields};
 use sigstore_trust_root::TrustedRoot;
 use sigstore_tuf::transport::FetchFuture;
@@ -226,7 +227,7 @@ fn trust_root_failure(faults: Faults, places: &Places<'_>, cause: Option<String>
         folder,
         temporary,
     } = places;
-    let folder_text = folder.to_string_lossy();
+    let folder_text = display_word(folder.as_os_str());
     if let Some(unanswered) = faults
         .unanswered
         .filter(|unanswered| names_host(&unanswered.name))
@@ -240,7 +241,7 @@ fn trust_root_failure(faults: Faults, places: &Places<'_>, cause: Option<String>
         );
     }
     let sentence =
-        messages::trust_root_not_current(name, &folder_text, temporary.to_string_lossy());
+        messages::trust_root_not_current(name, &folder_text, display_word(temporary.as_os_str()));
     match cause {
         Some(cause) => FatalError::with_cause(sentence, io::Error::other(cause)),
         None => FatalError::new(sentence),

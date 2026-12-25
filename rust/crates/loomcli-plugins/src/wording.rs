@@ -1,6 +1,6 @@
 //! Shared escaping and formatting for plugin messages.
 
-#[cfg(feature = "installation")]
+#[cfg(any(feature = "external-commands", feature = "installation"))]
 use std::path::Path;
 
 use loomcli_core::{escape, escape_control_characters};
@@ -14,12 +14,18 @@ pub(crate) fn shown(value: &str) -> String {
 }
 
 /// A value as [`shown`] repeats it, kept whole when a message wraps.
-#[cfg(any(feature = "config", feature = "installation"))]
+#[cfg(any(
+    feature = "config",
+    feature = "external-commands",
+    feature = "installation"
+))]
 pub(crate) fn nowrap_value(value: &str) -> String {
     loomcli_core::nowrap(&shown(value))
 }
 
-#[cfg(feature = "installation")]
+/// A path as [`nowrap_value`] repeats it, with each byte outside UTF-8 as `\xFF`, so the operator
+/// reads which file it is.
+#[cfg(any(feature = "external-commands", feature = "installation"))]
 pub(crate) fn shown_path(path: &Path) -> String {
-    nowrap_value(&path.to_string_lossy())
+    nowrap_value(&loomcli_core::inputs::display_word(path.as_os_str()))
 }

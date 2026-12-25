@@ -482,6 +482,7 @@ export interface EnvironmentContext {
     readonly host: {
         readonly cwd: Host['cwd'];
         readonly env: Readonly<Host['env']>;
+        readonly undecoded?: Host['undecoded'];
     };
     readonly log: Log;
     readonly out: Pick<Out, 'warn'>;
@@ -914,6 +915,7 @@ export interface Host {
     readonly timeZone: string;
     tmpdir: string;
     uid: number | undefined;
+    readonly undecoded?: UndecodedText | undefined;
     wait?: (milliseconds: number, options?: {
         readonly signal?: AbortSignal;
     }) => Promise<void>;
@@ -1578,6 +1580,7 @@ export interface ProcessHandle {
     readonly timeZone: string;
     readonly tmpdir: string;
     readonly uid: number | undefined;
+    readonly undecoded?: UndecodedText | undefined;
     readonly wait?: (milliseconds: number, options?: {
         readonly signal?: AbortSignal;
     }) => Promise<void>;
@@ -2005,6 +2008,12 @@ export type Translator<Thrown extends object> = (error: Thrown) => LoomError | u
 export interface TypedInputs {
     readonly arguments: ReadonlyMap<string, readonly string[]>;
     readonly options: ReadonlyMap<string, readonly string[]>;
+}
+
+// @public
+export interface UndecodedText {
+    readonly program?: string;
+    readonly variables: readonly string[];
 }
 
 // @public @sealed

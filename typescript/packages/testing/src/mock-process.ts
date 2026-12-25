@@ -1088,6 +1088,7 @@ function mockProcess(fields: MockFields = {}): MockProcess {
     tmpdir: fields.tmpdir ?? absoluteOf(env, 'TMPDIR') ?? defaultTmpdir,
     transcript,
     uid,
+    undecoded: fields.undecoded,
     ...mockWaits(fields.waits),
     ...(fields.readSource === undefined ? {} : { readSource: fields.readSource }),
     ...(fields.locale === undefined ? {} : { locale: fields.locale }),

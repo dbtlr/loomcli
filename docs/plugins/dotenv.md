@@ -87,6 +87,13 @@ A reference reads the value the name holds at that point: its value in the hook'
 A reference to a name nothing has given a value reads as empty, and `${NAME:-default}` reads `default` in its place. An empty value is a value, so `${NAME:-default}` reads it rather than the default, as Bun reads one.
 A name runs through letters, digits, and underscores, so `$1abc` is a reference to the name `1abc`. Where `dotenv-expand` differs from Bun, taking the default for an empty value, reading a name that starts with a digit as literal text, and scanning an expanded value again, the plugin follows Bun. The default may hold references of its own, and a closing brace matches its own `${`.
 A value from the environment is never expanded, and an expanded value is never scanned again.
+A reference to a variable of the environment whose value is [outside UTF-8](../core/host.md#text-outside-utf-8) has no text that names the same file, so a value the plugin would import with one fails the run with a `FatalError` and exit 1, before any input validates. It names the variable and the file that holds the reference, never the value:
+
+```text
+The value of DATA is not UTF-8, so .env cannot refer to it. Set DATA to a UTF-8 value, or remove the reference from .env.
+```
+
+The rule follows a reference through another name, so `BASE=$DATA` and then `NOTES_CONFIG=$BASE/c.json` fails too, with the file that refers to `DATA`. A reference fails nothing in a value the plugin does not import: a name the environment or a more specific file already holds, such as `PATH=$PATH:/opt/bin`, a name an allow list or a deny list leaves out, or an assignment a later line of the file replaces. A literal U+FFFD in a variable expands as any text does. In TypeScript the plugin finds such a variable on Linux alone, and a value Bun expanded from its own `.env` reading is already in the process.
 A reference reads every valid assignment the files define, including a name an allow list or a deny list keeps the plugin from importing.
 
 `\$` reads as one `$` in an unquoted and in a double-quoted value, and no other backslash in an unquoted value is an escape.

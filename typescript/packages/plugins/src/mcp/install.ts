@@ -222,7 +222,7 @@ async function noteBuild(run: ChildRun): Promise<void> {
 /** The checks `install` makes, in order, before it starts any program. */
 async function checkFirst(run: ChildRun, named: AgentName | undefined) {
   refuseWindows(run, 'install');
-  const command = commandLine(run.host);
+  const command = commandLine(run.name, run.host);
   if (command.some(holdsControlCharacter)) {
     throw new FatalError(mcpPhrase('pathHoldsControl', run.name));
   }
