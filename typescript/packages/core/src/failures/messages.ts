@@ -4,7 +4,7 @@
  * `tests/message-voice.test.ts` holds this module to the failure message voice.
  */
 import { escapeControlCharacters } from '../support/controls.js';
-import { quoted, routedSentence } from './wording.js';
+import { quoted, routedSentence, routedSubject } from './wording.js';
 
 /** Names a list joins, each escaped, separated by `separator`. */
 function escapedList(names: readonly string[], separator: string): string {
@@ -111,6 +111,21 @@ function misplacedOption(spelling: string, commands: readonly (readonly string[]
 }
 
 /**
+ * The option the routed Command does not take, though a Command above it declares it: `takers` holds
+ * the path of each Command there that does, and an empty path is the root.
+ */
+function optionNotTaken(
+  command: readonly string[],
+  spelling: string,
+  takers: readonly (readonly string[])[],
+): string {
+  const names = takers.map((path) => (path.length === 0 ? routedSubject(path) : path.join(' ')));
+  // A path of one joined name makes the subject name the whole path, not its last word.
+  const routed = command.length === 0 ? command : [command.join(' ')];
+  return `${routedSentence(routed)} does not take ${quoted(spelling)}. Commands that take it: ${escapedList(names, ', ')}.`;
+}
+
+/**
  * A Command that needs a terminal, run where stdin or stderr is not one or under CI: the routed
  * Command, and the command line to run at a terminal, which names the application.
  */
@@ -134,6 +149,7 @@ export {
   missingAttachedValue,
   missingSubcommand,
   missingValue,
+  optionNotTaken,
   repeatedOption,
   separateValues,
   undeclaredArgument,

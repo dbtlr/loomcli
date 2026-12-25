@@ -69,6 +69,8 @@ const shown = (value: string) => `„${escapeControlCharacters(value)}“`;
 const coreDe = phrasebook('@loomcli/core', {
   failures: {
     genericDefect: 'Etwas ist schiefgelaufen.',
+    optionNotTaken: (command, spelling, takers) =>
+      `${shown(command.join(' '))} kennt ${shown(spelling)} nicht. Möglich bei: ${takers.map((path) => path.join(' ')).join(', ')}.`,
     unknownOption: (spelling) => `Unbekannte Option ${shown(spelling)}.`,
     unknownOptionBeforeArguments: (spelling) =>
       `Unbekannte Option ${shown(spelling)}. Übergib sie nach "--" als Argument.`,
@@ -180,6 +182,17 @@ test('a core failure sentence renders in the phrasebook, its value escaped as th
     stdout: '',
   });
   expect(shown('--bo\u0007gus')).not.toContain('\u0007');
+});
+
+test('an option the routed Command does not take reads in the language of the run', async () => {
+  const app = new Application('notes', { plugins: [german()] }).command(
+    new Command('vault')
+      .option('vault', { type: 'string' })
+      .command(new Command('list').action(() => {}))
+      .command(new Command('status').option('vault', { type: 'string' }).action(() => {})),
+  );
+  const { stderr } = await ran(app, ['vault', 'list', '--vault', 'x'], { LANG: 'de_DE' });
+  expect(stderr).toBe('notes: „vault list“ kennt „--vault“ nicht. Möglich bei: vault status.\n');
 });
 
 test('a region-tagged locale uses its language, and a language with no list renders English', async () => {

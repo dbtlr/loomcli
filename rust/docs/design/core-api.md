@@ -1366,6 +1366,13 @@ continue to declare `FailureExitCode`, which holds values from 1 through 125.
 
 `TerminalUnavailableError::new(application, command)` takes the application name and routed path. `command()` returns that path, empty for the root. `NonCallableCommandError::new(command, candidates)` takes the same two arguments and `.argument(word)` adds the escapable spelling. `argument_word()` returns `Option<&str>`, with `None` on invocations by name. It carries the spelling used to route to a group from a parent with arguments and passthrough off on an argv run. The failure suggests placing `--` before that spelling to pass it as an argument.
 
+`MisplacedOptionError::new(spelling, commands)` names the Commands the option belongs to, and
+`MisplacedOptionError::not_taken(spelling, command, commands)` says that the routed `command` does
+not take the option and names the Commands that do. `command()` returns that path as
+`Option<&[String]>`, with `None` from `new`. An empty path in `commands()` is the root. The
+[shared rule](../../../docs/core/commands.md#an-option-the-routed-command-does-not-take) decides
+which one core raises.
+
 `MissingValueError::for_arity(spelling, arity, received, refused)` takes the declared and
 received word counts as `usize` and the terminating option spelling as `Option<&str>`. The
 refused spelling excludes attached text. A short group such as `-old` gives `-o`. At the
@@ -1571,7 +1578,7 @@ The chain is `invocation::chain`. A plugin's middleware joins it when its activa
 
 <a name="formatter-options"></a>
 
-**Formatter options.** The formatter adds the control option `--format` to every Command that declares a result. It adds `--fields` only when it supplies a missing `json` or `jsonl` view. A Command whose author declares both views can declare its own `fields` option. If that Command has no such option, supplying `--fields` gives the unknown-option error (exit 2). The formatter hides both control options on groups for routing. A group's `--format` accepts `json` and `jsonl`, with `ndjson` as an alias of `jsonl`, and sets the run's media type. Its `--fields` is parsed and validated for the formatter's own options. The group has no result to transform.
+**Formatter options.** The formatter adds the control option `--format` to every Command that declares a result. It adds `--fields` only when it supplies a missing `json` or `jsonl` view. A Command whose author declares both views can declare its own `fields` option. If that Command has no such option, supplying `--fields` gives the misplaced-option error, or the unknown-option error when there is no Command to name (exit 2). The formatter hides both control options on groups for routing. A group's `--format` accepts `json` and `jsonl`, with `ndjson` as an alias of `jsonl`, and sets the run's media type. Its `--fields` is parsed and validated for the formatter's own options. The group has no result to transform.
 
 On a result Command the formatter records the views it appended in the `@loomcli/plugins/format/provided-views` Command extension. For a valid request, `--fields` sets a JSON transform when one of those views is selected. If the operator requests field selection on another view, the formatter raises an `InputError` with exit 2 before it calls `next.run()`. A help middleware installed after the formatter therefore has no chance to take over the refusal. The refusal names the available formatter views and options. With a held fault, the formatter leaves the fault to the boundary. A refusal for an invocation by name uses `fields` and `format` in place of their CLI spellings.
 

@@ -137,6 +137,42 @@ test('only a real local parse calls hooks and the first claim ends the calls', a
   expect(seen).toEqual([]);
 });
 
+test('a hook hears an option only a group above declares when it follows the Command', async () => {
+  const hook = plugin('compat', {
+    onUnknownOption: ({ path }) =>
+      path[1] === 'find' ? { remap: ['--limit=5'], takesValue: true } : undefined,
+  });
+  const app = new Application('app', { plugins: [hook] }).command(
+    new Command('vault')
+      .option('vault', { type: 'string' })
+      .command(
+        new Command('find')
+          .option('limit', { type: 'string' })
+          .action(({ options, out }) => out.print(options.limit ?? 'none')),
+      )
+      .command(new Command('list').action(() => {}))
+      .command(new Command('status').option('vault', { type: 'string' }).action(() => {})),
+  );
+  await expect(run(app, ['vault', 'find', '--vault', 'x'])).resolves.toEqual({
+    code: 0,
+    stderr: '',
+    stdout: '5\n',
+  });
+  await expect(run(app, ['vault', 'list', '--vault', 'x'])).resolves.toEqual({
+    code: 2,
+    stderr:
+      'app: Command "vault list" does not take "--vault". Commands that take it: vault status.\n',
+    stdout: '',
+  });
+  // Routing already read the group's own option, so no hook hears it.
+  await expect(run(app, ['vault', '--vault', 'x', 'find'])).resolves.toEqual({
+    code: 2,
+    stderr:
+      'app: Command "vault find" does not take "--vault". Commands that take it: vault status.\n',
+    stdout: '',
+  });
+});
+
 test('a hook can hold an application failure or reject a value on a flag', async () => {
   const app = new Application('app', {
     plugins: [

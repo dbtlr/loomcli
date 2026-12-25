@@ -1,5 +1,5 @@
 import type { BuiltGraph } from '../commands/build.js';
-import type { ArgumentSlot, BuiltCommand } from '../commands/types.js';
+import type { ArgumentSlot, BuiltCommand, RoutedChild } from '../commands/types.js';
 import {
   LoomError,
   MisplacedOptionError,
@@ -447,6 +447,12 @@ interface AwaitingValue {
   spelling: string;
 }
 
+/** One Command of the graph with its path from the root. */
+interface PlacedCommand {
+  command: BuiltCommand;
+  path: readonly string[];
+}
+
 /**
  * The state one reading carries from word to word, through routing and the routed Command's words
  * alike. `read` counts every occurrence and positional read so far, and `at` is the order of the one
@@ -455,6 +461,8 @@ interface AwaitingValue {
  * `faulted` names every option with an occurrence that faulted, held or not.
  */
 interface ReadState {
+  /** The Commands routing passed through to reach `command`, the nearest first. */
+  above: PlacedCommand[];
   /** Only a full local parse can ask plugins to handle an unknown option. */
   hooks: BuiltGraph['globals'] | undefined;
   at: number;
@@ -500,30 +508,71 @@ function keep(state: ReadState, fault: HeldFault): void {
   }
 }
 
+/** Whether a listing shows a Command: it is neither hidden nor deprecated. */
+function isListed(command: BuiltCommand): boolean {
+  return !command.hidden && command.deprecated === undefined;
+}
+
 /**
- * The visible Commands below one Command that declare a spelling, as paths from the root in
- * authoring order. A hidden or deprecated Command, and every Command below it, is left out, as a
- * listing leaves it out.
+ * The visible Commands below one Command that declare a spelling, in authoring order. A hidden or
+ * deprecated Command, and every Command below it, is left out, as a listing leaves it out.
  */
-function declarers(command: BuiltCommand, path: readonly string[], spelling: string): string[][] {
-  const found: string[][] = [];
+function declarers({ command, path }: PlacedCommand, spelling: string): PlacedCommand[] {
+  const found: PlacedCommand[] = [];
   for (const [name, child] of command.children) {
-    const below = [...path, name];
-    if (!child.hidden && child.deprecated === undefined) {
+    const below = { command: child, path: [...path, name] };
+    if (isListed(child)) {
       if (child.table.has(spelling)) {
         found.push(below);
       }
-      found.push(...declarers(child, below, spelling));
+      found.push(...declarers(below, spelling));
     }
   }
   return found;
 }
 
+/** Whether a Command runs with the option a spelling names, and does not hide that option. */
+function takes(command: BuiltCommand, spelling: string): boolean {
+  const name = command.table.get(spelling)?.name;
+  return (
+    command.dispatch !== undefined &&
+    command.inputs.some(
+      (input) => input.kind === 'option' && input.name === name && input.config.hidden !== true,
+    )
+  );
+}
+
+/**
+ * The paths of the Commands that take an option the routed Command does not, when a group routing
+ * passed through declares its spelling: the group itself, then the Commands below it. A group often
+ * declares an option only to carry it to a child, so a Command with no action and one that hides the
+ * option are left out. The nearest group that declares the spelling decides, even when it has no
+ * Command to name. A global option is in every table, the routed Command's included, so the spelling
+ * here is always a group's own.
+ */
+function takersAbove(state: ReadState, spelling: string): (readonly string[])[] {
+  const group = state.above.find(({ command }) => command.table.has(spelling));
+  if (group === undefined) {
+    return [];
+  }
+  const own = isListed(group.command) ? [group] : [];
+  return [...own, ...declarers(group, spelling)]
+    .filter(({ command }) => takes(command, spelling))
+    .map(({ path }) => path);
+}
+
 /** The fault a spelling the routed Command's table does not hold reports. */
 function unplaced(state: ReadState, spelling: string): LoomError {
-  const commands = declarers(state.command, state.path, spelling);
-  return commands.length > 0
-    ? new MisplacedOptionError(spelling, commands)
+  const below = declarers(state, spelling);
+  if (below.length > 0) {
+    return new MisplacedOptionError(
+      spelling,
+      below.map(({ path }) => path),
+    );
+  }
+  const takers = takersAbove(state, spelling);
+  return takers.length > 0
+    ? new MisplacedOptionError(spelling, takers, [...state.path])
     : unknownOption(state.command, spelling);
 }
 
@@ -798,9 +847,7 @@ function bindPending(state: ReadState): void {
  * offers none. A deprecated child typed in full still routes.
  */
 function candidatesOf(command: BuiltCommand): string[] {
-  return [...command.children]
-    .filter(([, child]) => !child.hidden && child.deprecated === undefined)
-    .map(([name]) => name);
+  return [...command.children].filter(([, child]) => isListed(child)).map(([name]) => name);
 }
 
 /**
@@ -852,6 +899,16 @@ function routeOption(routing: Routing, state: ReadState, index: number): number 
 }
 
 /**
+ * Moves the reading into a child. An alias routes like the canonical name, and the path reports
+ * that name alone.
+ */
+function enter(state: ReadState, child: RoutedChild): void {
+  state.above.unshift({ command: state.command, path: [...state.path] });
+  state.command = child.command;
+  state.path.push(child.name);
+}
+
+/**
  * A plain word under routing that is exactly a child's name or alias descends, and an unknown child
  * is the one fault raised here. A plain word that names no child ends routing as the first argument
  * of a Command that declares arguments, and so does any plain word under a Command with no
@@ -865,11 +922,9 @@ function descend(routing: Routing, state: ReadState, index: number): number {
   if (!child) {
     return endAtWord(routing, state, index);
   }
-  // An alias routes like the canonical name, and the path it walks reports that name alone.
   state.escapable =
     command.arguments.length > 0 && command.passthrough === undefined ? word : undefined;
-  state.command = child.command;
-  state.path.push(child.name);
+  enter(state, child);
   routing.walked?.(Object.freeze([...state.path]));
   return 1;
 }
@@ -944,11 +999,7 @@ function claimOption(
   source: { word: string; following: Following },
 ): number | undefined {
   const { hooks } = state;
-  if (
-    !hooks ||
-    !isDeclaredName(spelling.slice(2)) ||
-    declarers(state.command, state.path, spelling).length > 0
-  ) {
+  if (!hooks || !isDeclaredName(spelling.slice(2)) || declarers(state, spelling).length > 0) {
     return undefined;
   }
   const { option, next } = unknownOccurrence(state.path, spelling, source);
@@ -1143,6 +1194,7 @@ function readWords(
   const { partial, stopped, walked } = options;
   const routing: Routing = { graph, stopped, walked, words };
   const state: ReadState = {
+    above: [],
     at: 0,
     awaiting: undefined,
     command: graph.root,
@@ -1342,6 +1394,7 @@ function optionsOf(
  */
 function heldValues(read: WordsRead): OptionValues {
   const scratch: ReadState = {
+    above: [],
     at: 0,
     awaiting: undefined,
     command: read.command,

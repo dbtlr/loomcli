@@ -1,6 +1,8 @@
 //! Sentences the core failure classes report.
 
-use super::wording::{Offered, escaped_list, offering, quoted, routed_sentence};
+use super::wording::{
+    Offered, command_sentence, command_subject, escaped_list, offering, quoted, routed_sentence,
+};
 
 #[loomcli_core::messages(module = "failures")]
 mod sentences {
@@ -170,6 +172,32 @@ mod sentences {
                 escaped_list(names, ", ")
             ),
         }
+    }
+
+    /// The option the routed Command does not take, though a Command above it declares it: `takers`
+    /// holds the path of each Command there that does, joined by spaces, and an empty one is the root.
+    pub(crate) fn option_not_taken(
+        command: &[String],
+        spelling: &str,
+        takers: &[String],
+    ) -> String {
+        let names = takers
+            .iter()
+            .map(|name| {
+                if name.is_empty() {
+                    command_subject(None)
+                } else {
+                    name.clone()
+                }
+            })
+            .collect::<Vec<_>>();
+        let path = command.join(" ");
+        format!(
+            "{} does not take {}. Commands that take it: {}.",
+            command_sentence((!path.is_empty()).then_some(path.as_str())),
+            quoted(spelling),
+            escaped_list(&names, ", ")
+        )
     }
 
     pub(crate) const WORKING_DIRECTORY_UNREADABLE: &str = "The current working directory cannot be read. Change to a directory that exists and run the command again.";

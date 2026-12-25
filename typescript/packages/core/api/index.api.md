@@ -1252,8 +1252,9 @@ export interface MiddlewareContext<Options extends PluginOptions = PluginOptions
 
 // @public @sealed
 export class MisplacedOptionError extends UsageError {
-    constructor(spelling: string, commands: readonly (readonly string[])[]);
+    constructor(spelling: string, commands: readonly (readonly string[])[], command?: readonly string[]);
     static readonly code: string;
+    readonly command: readonly string[] | undefined;
     readonly commands: readonly (readonly string[])[];
     readonly spelling: string;
 }

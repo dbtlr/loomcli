@@ -1,0 +1,19 @@
+{
+  "description": "Options that a group and some of its Commands declare, given to a Command that does not take them.",
+  "cases": [
+    {"id":"group-options-before-one","app":"group-options","argv":["vault","--vault","x","list"]},
+    {"id":"group-options-after-one","app":"group-options","argv":["vault","list","--vault","x"],"note":"The same sentence as before the Command's name."},
+    {"id":"group-options-before-attached","app":"group-options","argv":["vault","--vault=x","list"]},
+    {"id":"group-options-before-several","app":"group-options","argv":["vault","--root","x","list"]},
+    {"id":"group-options-after-several","app":"group-options","argv":["vault","list","--root","x"]},
+    {"id":"group-options-before-hidden-command","app":"group-options","argv":["vault","--key","x","list"],"note":"Only a hidden Command takes the option, so nothing is named."},
+    {"id":"group-options-after-hidden-command","app":"group-options","argv":["vault","list","--key","x"]},
+    {"id":"group-options-before-callable-group","app":"group-options","argv":["note","--tag","x","show"],"note":"The group has an action and shows the option, so it is named first."},
+    {"id":"group-options-after-callable-group","app":"group-options","argv":["note","show","--tag","x"]},
+    {"id":"group-options-before-undeclared","app":"group-options","argv":["vault","--nope","list"]},
+    {"id":"group-options-after-undeclared","app":"group-options","argv":["vault","list","--nope"]},
+    {"id":"group-options-elsewhere","app":"group-options","argv":["vault","list","--tag","x"],"note":"Another group's Commands take the option, and none is named."},
+    {"id":"group-options-near-miss","app":"group-options","argv":["vault","status","--valut","x"],"note":"The suggestions plugin offers the near spelling."},
+    {"id":"group-options-taken","app":"group-options","argv":["vault","--vault","x","status"],"note":"The routed Command takes the option the group carried to it."}
+  ]
+}

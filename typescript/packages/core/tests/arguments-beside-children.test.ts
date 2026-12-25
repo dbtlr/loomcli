@@ -63,7 +63,9 @@ test('a word that names a child routes first, and one that names none after a gr
 test('a root option read before a child name binds to the child routing reaches', async () => {
   const { code, stderr } = await printed(textstat(), ['--lines', 'completion', 'bash']);
   expect(code).toBe(2);
-  expect(stderr).toContain('Unknown option "--lines"');
+  expect(stderr).toBe(
+    'textstat: Command "completion bash" does not take "--lines". Commands that take it: the root Command.\n',
+  );
 });
 
 test.each([

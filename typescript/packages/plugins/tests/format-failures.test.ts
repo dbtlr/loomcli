@@ -1,8 +1,11 @@
 // Acceptance plan: see packages/core/tests/failure-encoders.test.ts.
 
+import { Application, Command } from '@loomcli/core';
+import { format } from '@loomcli/plugins/format';
 import { expect, test } from 'vite-plus/test';
 
 import { run as fixtureRun } from './fixtures/format-failures.js';
+import { runOnMock } from './fixtures/in-process.ts';
 
 async function run(scenario: string, argv: string[]) {
   return await fixtureRun([scenario, ...argv]);
@@ -79,4 +82,24 @@ test('a failure after rows under the row view writes the rows, then the incomple
       'Output is incomplete: Command "walk" stopped after 1 rows, 1 written.\nThe key "b" is refused.\n',
     stdout: 'a\n',
   });
+});
+
+/** A Command that declares no result. */
+const clear = () => new Command('clear').action(() => {});
+
+test('--format on a Command with no result names the Commands of its own group, and none of another group', async () => {
+  const list = new Command('list')
+    .result<unknown>({ views: { text: { render: () => 'text\n' } } })
+    .action(({ out }) => out.results({ id: 1 }));
+  const app = new Application('notes', { plugins: [format()] })
+    .command(new Command('note').command(list).command(clear()))
+    .command(new Command('cache').command(clear()));
+  const named = await runOnMock(app, { argv: ['note', 'clear', '--format', 'json'] });
+  expect(named.stderr).toBe(
+    'notes: Command "note clear" does not take "--format". Commands that take it: note list.\n',
+  );
+  const unnamed = await runOnMock(app, { argv: ['cache', 'clear', '--format', 'json'] });
+  expect(unnamed.stderr).toBe(
+    'notes: Unknown option "--format". Supply a declared option; prefix a hyphenated path with "./".\n',
+  );
 });

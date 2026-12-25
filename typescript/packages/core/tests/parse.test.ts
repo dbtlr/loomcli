@@ -157,11 +157,12 @@ test("a parent's own option reaches the Command routing reaches, at every depth"
   });
 });
 
-test("a parent's own option the routed Command does not declare is an unknown option", async () => {
+test("a parent's own option the routed Command does not declare names the Commands that take it", async () => {
   await expect(held(['--verbose', 'get', 'a.b'], 'rooted')).resolves.toEqual({
-    message:
-      'Unknown option "--verbose". Supply a declared option; prefix a hyphenated path with "./".',
-    name: 'UnknownOptionError',
+    command: ['get'],
+    commands: [[]],
+    message: 'Command "get" does not take "--verbose". Commands that take it: the root Command.',
+    name: 'MisplacedOptionError',
     path: ['get'],
     spelling: '--verbose',
   });
@@ -209,9 +210,124 @@ test("a parent's own option that faulted under its declaration is misplaced when
     spelling: '--pretty',
   });
   await expect(held(['--verbose=1', 'get', 'a.b'], 'rooted')).resolves.toMatchObject({
-    name: 'UnknownOptionError',
+    command: ['get'],
+    name: 'MisplacedOptionError',
     spelling: '--verbose',
   });
+});
+
+/** The fault of an option the routed Command does not take, with the Commands its sentence names. */
+function notTaken(command: string[], spelling: string, commands: string[][]) {
+  const takers = commands.map((path) => (path.length === 0 ? 'the root Command' : path.join(' ')));
+  return {
+    command,
+    commands,
+    message: `Command "${command.join(' ')}" does not take "${spelling}". Commands that take it: ${takers.join(', ')}.`,
+    name: 'MisplacedOptionError',
+    path: command,
+    spelling,
+  };
+}
+
+/** The fault of an option no Command can be named for. */
+function unknown(path: string[], spelling: string) {
+  return {
+    message: `Unknown option "${spelling}". Supply a declared option; prefix a hyphenated path with "./".`,
+    name: 'UnknownOptionError',
+    path,
+    spelling,
+  };
+}
+
+test('an option a group declares reads alike before and after a Command that does not take it', async () => {
+  const expected = {
+    command: ['vault', 'list'],
+    commands: [['vault', 'status']],
+    message: 'Command "vault list" does not take "--vault". Commands that take it: vault status.',
+    name: 'MisplacedOptionError',
+    path: ['vault', 'list'],
+    spelling: '--vault',
+  };
+  await expect(held(['vault', '--vault', 'x', 'list'], 'grouped')).resolves.toEqual(expected);
+  await expect(held(['vault', 'list', '--vault', 'x'], 'grouped')).resolves.toEqual(expected);
+  await expect(held(['vault', '--vault=x', 'list'], 'grouped')).resolves.toEqual(expected);
+  await expect(held(['vault', 'list', '--vault=x'], 'grouped')).resolves.toEqual(expected);
+});
+
+test.each([
+  ['a short letter', ['-v', 'x'], '-v', [['vault', 'status']]],
+  ['an alias', ['--store', 'x'], '--store', [['vault', 'status']]],
+  ['a negated form', ['--no-hooks'], '--no-hooks', [['vault', 'status']]],
+  [
+    'an option several Commands take',
+    ['--root', 'x'],
+    '--root',
+    [
+      ['vault', 'status'],
+      ['vault', 'check'],
+    ],
+  ],
+  [
+    'an option a nested group hides',
+    ['--format', 'x'],
+    '--format',
+    [
+      ['vault', 'status'],
+      ['vault', 'index', 'build'],
+    ],
+  ],
+] satisfies [string, string[], string, string[][]][])(
+  '%s a group declares names each visible Command there that takes it',
+  async (_form, words, spelling, commands) => {
+    const expected = notTaken(['vault', 'list'], spelling, commands);
+    await expect(held(['vault', ...words, 'list'], 'grouped')).resolves.toEqual(expected);
+    await expect(held(['vault', 'list', ...words], 'grouped')).resolves.toEqual(expected);
+  },
+);
+
+test('a group with an action is named first, unless it hides the option', async () => {
+  await expect(held(['note', '--tag', 'x', 'show'], 'grouped')).resolves.toEqual(
+    notTaken(['note', 'show'], '--tag', [['note'], ['note', 'add']]),
+  );
+  await expect(held(['note', 'show', '--draft'], 'grouped')).resolves.toEqual(
+    notTaken(['note', 'show'], '--draft', [['note', 'add']]),
+  );
+});
+
+test('the nearest group that declares the option decides, at any depth', async () => {
+  await expect(held(['vault', 'index', 'drop', '--format', 'x'], 'grouped')).resolves.toEqual(
+    notTaken(['vault', 'index', 'drop'], '--format', [['vault', 'index', 'build']]),
+  );
+  // The nested group declares the option and has nothing to name, so `vault status` is not named.
+  await expect(held(['vault', 'index', 'drop', '--vault', 'x'], 'grouped')).resolves.toEqual(
+    unknown(['vault', 'index', 'drop'], '--vault'),
+  );
+  // Of the Commands of `vault` that take `--secret`, each is hidden or deprecated, or hides it. The
+  // Root and `other` take it too, and core does not look that far out.
+  await expect(held(['vault', '--secret', 'x', 'list'], 'grouped')).resolves.toEqual(
+    unknown(['vault', 'list'], '--secret'),
+  );
+  // Routing stops at the spelling `vault index` does not declare, so that group is the one named.
+  await expect(held(['vault', 'index', '--trace', 'drop'], 'grouped')).resolves.toEqual(
+    notTaken(['vault', 'index'], '--trace', [[]]),
+  );
+  await expect(held(['vault', 'index', 'drop', '--trace'], 'grouped')).resolves.toEqual(
+    notTaken(['vault', 'index', 'drop'], '--trace', [[]]),
+  );
+});
+
+test('a hidden group is never named, and the Commands the operator reached through it are', async () => {
+  await expect(held(['attic', '--dust', 'shut'], 'grouped')).resolves.toEqual(
+    notTaken(['attic', 'shut'], '--dust', [['attic', 'open']]),
+  );
+});
+
+test('an option no group on the path declares stays unknown, whoever else declares it', async () => {
+  for (const spelling of ['--nowhere', '--nope', '--tag']) {
+    await expect(held(['vault', 'list', spelling], 'grouped')).resolves.toEqual(
+      unknown(['vault', 'list'], spelling),
+    );
+  }
 });
 
 test("a plain word after a parent's own option that names no child is the unknown command", async () => {

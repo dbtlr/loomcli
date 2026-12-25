@@ -878,6 +878,8 @@ impl AwaitingValue {
 /// alike. `read` counts every occurrence and positional read so far, and `at` is the order of the one
 /// being applied. `supplied` holds each option name with the order in which it was first supplied.
 struct ReadState<'g> {
+    /// The Commands routing passed through to reach `command`, from the root.
+    above: Vec<&'g GrammarCommand>,
     at: usize,
     awaiting: Option<AwaitingValue>,
     command: &'g GrammarCommand,
@@ -964,11 +966,37 @@ impl<'g> ReadState<'g> {
         true
     }
 
+    /// The Commands that take an option the routed Command does not, when a group routing passed
+    /// through declares its spelling: the group itself, then the Commands below it. A group often
+    /// declares an option only to carry it to a child, so a Command with no action and one that
+    /// hides the option are left out. The nearest group that declares the spelling decides, even
+    /// when it has no Command to name. A global option is in every table, the routed Command's
+    /// included, so the spelling here is always a group's own.
+    fn takers_above(&self, spelling: &str) -> Vec<&'g GrammarCommand> {
+        self.above
+            .iter()
+            .rev()
+            .find(|group| lookup(&group.table, spelling).is_some())
+            .map(|group| {
+                let own = is_listed(group).then_some(*group);
+                own.into_iter()
+                    .chain(declarers(group, spelling))
+                    .filter(|command| takes(command, spelling))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    }
+
     /// The failure a spelling the routed Command's table does not hold reports.
     fn unplaced(&self, spelling: &str) -> Error {
-        let commands = declarers(self.command, &self.path, spelling);
-        if !commands.is_empty() {
-            return MisplacedOptionError::new(spelling, commands).into();
+        let below = declarers(self.command, spelling);
+        if !below.is_empty() {
+            return MisplacedOptionError::new(spelling, paths_of(&below)).into();
+        }
+        let takers = self.takers_above(spelling);
+        if !takers.is_empty() {
+            return MisplacedOptionError::not_taken(spelling, self.path.clone(), paths_of(&takers))
+                .into();
         }
         if self.command.node.passthrough.is_none() && !self.command.arguments.is_empty() {
             return UnknownOptionError::before_arguments(spelling).into();
@@ -1200,7 +1228,7 @@ impl<'g> ReadState<'g> {
         let (name, inline) = long_parts(word);
         let spelling = name.to_str()?;
         if !crate::is_declared_name(spelling.strip_prefix("--")?)
-            || !declarers(self.command, &self.path, spelling).is_empty()
+            || !declarers(self.command, spelling).is_empty()
         {
             return None;
         }
@@ -1307,22 +1335,45 @@ impl<'g> ReadState<'g> {
     }
 }
 
-/// The visible Commands below one Command that declare a spelling, as paths from the root in
-/// authoring order. A hidden or deprecated Command, and every Command below it, is left out.
-fn declarers(command: &GrammarCommand, path: &[String], spelling: &str) -> Vec<Vec<String>> {
+/// Whether a listing shows a Command: it is neither hidden nor deprecated.
+fn is_listed(command: &GrammarCommand) -> bool {
+    !command.hidden && !command.deprecated
+}
+
+/// The visible Commands below one Command that declare a spelling, in authoring order. A hidden or
+/// deprecated Command, and every Command below it, is left out.
+fn declarers<'g>(command: &'g GrammarCommand, spelling: &str) -> Vec<&'g GrammarCommand> {
     let mut found = Vec::new();
-    for (name, child) in &command.children {
-        if child.hidden || child.deprecated {
+    for (_, child) in &command.children {
+        if !is_listed(child) {
             continue;
         }
-        let mut below = path.to_vec();
-        below.push(name.clone());
         if lookup(&child.table, spelling).is_some() {
-            found.push(below.clone());
+            found.push(child.as_ref());
         }
-        found.extend(declarers(child, &below, spelling));
+        found.extend(declarers(child, spelling));
     }
     found
+}
+
+/// Whether a Command runs with the option a spelling names, and does not hide that option.
+fn takes(command: &GrammarCommand, spelling: &str) -> bool {
+    command.action.is_some()
+        && lookup(&command.table, spelling).is_some_and(|entry| {
+            command
+                .node
+                .options
+                .iter()
+                .any(|option| option.name() == entry.name && !option.hidden())
+        })
+}
+
+/// The path of each Command from the root.
+fn paths_of(commands: &[&GrammarCommand]) -> Vec<Vec<String>> {
+    commands
+        .iter()
+        .map(|command| command.node.path.clone())
+        .collect()
 }
 
 /// The names a routing failure offers: the canonical names of the visible, current children, in
@@ -1331,7 +1382,7 @@ pub(crate) fn candidates_of(command: &GrammarCommand) -> Vec<String> {
     command
         .children
         .iter()
-        .filter(|(_, child)| !child.hidden && !child.deprecated)
+        .filter(|(_, child)| is_listed(child))
         .map(|(name, _)| name.clone())
         .collect()
 }
@@ -1491,6 +1542,7 @@ pub(crate) fn read_words<'g>(
     partial: bool,
 ) -> Result<WordsRead<'g>, RoutingFailure<'g>> {
     let mut state = ReadState {
+        above: Vec::new(),
         at: 0,
         awaiting: None,
         command: &grammar.root,
@@ -1627,6 +1679,7 @@ fn route<'g>(
             // An alias routes like the canonical name, and the path reports that name alone.
             state.escapable = (!command.arguments.is_empty() && command.node.passthrough.is_none())
                 .then(|| display_word(word));
+            state.above.push(command);
             state.command = child;
             state.path.push(name.clone());
             1

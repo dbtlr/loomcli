@@ -605,8 +605,9 @@ impl<O: Inputs> Plugin<O> {
     ///
     /// Return `Ok(None)` to decline, `Ok(Some(claim))` to handle or remap the occurrence,
     /// or `Err(failure)` to hold that error. The first claim or failure ends the calls.
-    /// Declared and misplaced options keep their usual behavior. Partial reads, including
-    /// completion, and invocations by name never call this hook.
+    /// Declared options, and options a visible Command below the routed one declares, keep their
+    /// usual behavior. Partial reads, including completion, and invocations by name never call
+    /// this hook.
     #[track_caller]
     pub fn on_unknown_option(
         mut self,

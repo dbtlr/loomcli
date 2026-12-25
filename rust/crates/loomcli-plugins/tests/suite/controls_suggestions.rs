@@ -510,6 +510,45 @@ async fn a_misplaced_option_keeps_core_text_which_already_names_the_command_that
 }
 
 #[tokio::test]
+async fn an_option_a_group_declares_reads_the_near_spelling_or_the_commands_that_take_it() {
+    let app = Application::new("kit").plugins([suggestions()]).command(
+        Command::new("vault")
+            .option("vault", Opt::string().hidden())
+            .command(
+                Command::new("list")
+                    .option("limit", Opt::string())
+                    .action(dispatch),
+            )
+            .command(
+                Command::new("status")
+                    .option("vault", Opt::string())
+                    .action(dispatch),
+            ),
+    );
+    for (argv, sentence) in [
+        (
+            ["vault", "status", "--valut", "x"],
+            "Unknown option \"--valut\". Did you mean \"--vault\"?",
+        ),
+        (
+            ["vault", "list", "--limt", "2"],
+            "Unknown option \"--limt\". Did you mean \"--limit\"?",
+        ),
+        (
+            ["vault", "list", "--vault", "x"],
+            "Command \"vault list\" does not take \"--vault\". Commands that take it: vault status.",
+        ),
+    ] {
+        let process = mock_process(MockFields::new().argv(argv));
+        let code = app
+            .run(RunOptions::new().process(Arc::clone(&process) as Arc<dyn ProcessHandle>))
+            .await;
+        assert_eq!(code.get(), 2);
+        assert_eq!(process.stderr_text(), format!("kit: {sentence}\n"));
+    }
+}
+
+#[tokio::test]
 async fn an_input_error_and_a_fatal_error_an_action_throws_keep_core_text() {
     same_as_core(&["work", "x", "--end", "input"]).await;
     same_as_core(&["work", "x", "--end", "fatal"]).await;

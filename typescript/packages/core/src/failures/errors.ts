@@ -442,8 +442,9 @@ export class UnexpectedArgumentError extends UsageError {
 }
 
 /**
- * An option word that the Command routing reached does not declare, and no visible Command
- * below it does either.
+ * An option word that the Command routing reached does not declare, when no visible Command below
+ * it does either, and the nearest Command above it that declares it, if any, has no Command to
+ * name.
  *
  * @example
  * ```ts
@@ -709,10 +710,16 @@ export class RepeatedOptionError extends UsageError {
 }
 
 /**
- * An option word the Command routing reached does not declare, while a visible Command below it
- * does, such as a Command's own option typed before its name, or a parent's own option the routed
- * Command declares with another value class. `commands` holds each such Command's path from the
- * root, in authoring order.
+ * An option word that belongs to other Commands than the one routing reached. `commands` holds the
+ * path from the root of each Command the sentence names, in authoring order. The sentence takes one
+ * of two forms:
+ *
+ * - The option belongs to a visible Command below the routed one, such as a Command's own option
+ *   typed before its name, or to the routed Command, which declares a parent's own option with
+ *   another value class.
+ * - The routed Command does not take an option a Command above it declares, typed before or after
+ *   the routed Command's name. `command` holds the routed path, and `commands` those that take the
+ *   option, from the declaring Command and the Commands below it.
  *
  * @example
  * ```ts
@@ -723,6 +730,10 @@ export class RepeatedOptionError extends UsageError {
  * console.log(failure.spelling); // --force
  * console.log(failure.commands); // [['cache', 'clear']]
  * console.log(failure.exitCode); // 2
+ *
+ * const notTaken = new MisplacedOptionError('--vault', [['vault', 'status']], ['vault', 'list']);
+ *
+ * console.log(notTaken.command); // ['vault', 'list']
  * ```
  *
  * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/failures.md
@@ -740,14 +751,27 @@ export class MisplacedOptionError extends UsageError {
    */
   readonly spelling: string;
   /**
-   * The path from the root of each visible Command below the routed one that declares the option,
-   * in authoring order, or the routed Command's own path alone when it declares a parent's own
-   * option with another value class.
+   * The path from the root of each Command the sentence names, in authoring order. An empty path is
+   * the root.
    */
   readonly commands: readonly (readonly string[])[];
+  /**
+   * The path of the routed Command when it does not take an option a Command above it declares, and
+   * `undefined` when the option belongs to the Commands named.
+   */
+  readonly command: readonly string[] | undefined;
 
-  constructor(spelling: string, commands: readonly (readonly string[])[]) {
-    super(failurePhrase('misplacedOption', spelling, commands));
+  constructor(
+    spelling: string,
+    commands: readonly (readonly string[])[],
+    command?: readonly string[],
+  ) {
+    super(
+      command === undefined
+        ? failurePhrase('misplacedOption', spelling, commands)
+        : failurePhrase('optionNotTaken', command, spelling, commands),
+    );
+    this.command = command;
     this.commands = commands;
     this.name = 'MisplacedOptionError';
     this.spelling = spelling;

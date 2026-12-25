@@ -1,0 +1,1 @@
+group-options: Command "vault list" does not take "--root". Commands that take it: vault status, vault check.
