@@ -2,6 +2,7 @@ import { questionValidationOptions } from '@loomcli/core';
 import type { Phrase, Region, StandardSchemaV1 } from '@loomcli/core';
 
 import { controls, hideCursor, pasteOff, showCursor } from './controls.js';
+import { questionRegion } from './height.js';
 import { TypedLine, graphemes } from './line.js';
 import { askLineByLine } from './lines.js';
 import { promptPhrase, rejection } from './phrases.js';
@@ -148,7 +149,7 @@ async function askText<Options, Output>(
   } & ({ option?: string; argument?: never } | { argument: string; option?: never }),
 ): Promise<string | Output> {
   // A region that is not live is a terminal that does not move its cursor, so it asks line by line.
-  const region = context.out.region({ input: true });
+  const region = questionRegion(context);
   if (!region.live) {
     return askTextLines(context, settings, region);
   }

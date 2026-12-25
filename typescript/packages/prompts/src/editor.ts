@@ -5,6 +5,7 @@ import { FatalError } from '@loomcli/core';
 import type { Phrase, Region, StandardSchemaV1 } from '@loomcli/core';
 
 import { controls, pasteOff, showCursor } from './controls.js';
+import { questionRegion } from './height.js';
 import { askLineByLine } from './lines.js';
 import { promptPhrase, rejection } from './phrases.js';
 import { asking, liveReader, validateAnswer } from './question.js';
@@ -229,7 +230,7 @@ async function askEditor<Options, Output>(
   const command =
     [context.host.env.VISUAL, context.host.env.EDITOR].find((value) => value?.trim()) ?? 'vi';
   // A region that is not live is a terminal that does not move its cursor, so it asks line by line.
-  const region = context.out.region({ input: true });
+  const region = questionRegion(context);
   if (!region.live) {
     return askEditorLines(context, settings, { command, region });
   }

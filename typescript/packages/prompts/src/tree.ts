@@ -44,6 +44,13 @@ const LOG_ROWS = 5;
 /** The lines a line keeps of its log to write when it fails when its settings name no count. */
 const LOG_LIMIT = 1000;
 
+/**
+ * The running lines up to which a tree draws at every open and update: one screen of a standard
+ * terminal. A frame costs what its rows cost, so a loop that opened every task of a larger tree with
+ * a frame each would spend seconds drawing.
+ */
+const EAGER_LINES = 24;
+
 /** The lane a plain line goes through. */
 type Mark = 'error' | 'info' | 'success' | 'warning';
 
@@ -106,6 +113,10 @@ interface Tree {
   live: boolean;
   /** The tree's place among the trees that share the terminal's height, while it draws. */
   place: TreePlace | undefined;
+  /** When the tree last built a frame. */
+  drawn: number;
+  /** Whether an open or an update since the last frame waits for the frame timer. */
+  waiting: boolean;
   /** The root's frame timer, while the tree draws. */
   timer: ReturnType<typeof setInterval> | undefined;
   /** How many of the tree's lines have finished, which orders its finished rows. */
@@ -403,7 +414,26 @@ function drawTree(line: Line): Promise<void> {
   if (!root.tree.live || root.state !== 'running') {
     return Promise.resolve();
   }
-  return root.region.draw(treeFrame(root), progressLine);
+  const drawing = root.region.draw(treeFrame(root), progressLine);
+  root.tree.drawn = Date.now();
+  root.tree.waiting = false;
+  return drawing;
+}
+
+/**
+ * Draws the tree for a line that opened or changed. A tree of more than `EAGER_LINES` running lines
+ * whose last frame is younger than the root's spinner interval leaves it to the frame timer, whose
+ * next tick draws every line, so a loop of opens or updates draws at most once an interval.
+ */
+function drawSoon(line: Line): void {
+  const { spinner, tree } = rootOf(line);
+  const soon =
+    tree.opens - tree.finishes > EAGER_LINES && Date.now() - tree.drawn < spinner.interval;
+  if (soon) {
+    tree.waiting = true;
+  } else {
+    void drawTree(line);
+  }
 }
 
 /**
@@ -612,7 +642,7 @@ function handleOf(line: Line): Progress {
         ...(label === undefined ? {} : { label }),
         ...(total === undefined ? {} : { total }),
       });
-      void drawTree(line);
+      drawSoon(line);
     },
     warn: (message) => finish(line, 'warned', message),
   };
@@ -633,7 +663,7 @@ function openTask(parent: Line, settings: ProgressSettings): Progress {
   task.held = true;
   if (tree.live) {
     task.place = tree.place?.seat(() => task.book.rows().length);
-    void drawTree(task);
+    drawSoon(task);
   } else {
     void task.writePlain('info', task.label);
   }
@@ -649,6 +679,7 @@ function openTask(parent: Line, settings: ProgressSettings): Progress {
 function openRoot(context: ProgressContext, look: Look, settings: ProgressSettings): Progress {
   const tree: Tree = {
     context,
+    drawn: 0,
     finished: [],
     finishes: 0,
     held: 0,
@@ -658,6 +689,7 @@ function openRoot(context: ProgressContext, look: Look, settings: ProgressSettin
     place: undefined,
     released: 0,
     timer: undefined,
+    waiting: false,
   };
   const root = new Line(tree, undefined, settings);
   const { region } = root;
@@ -671,6 +703,11 @@ function openRoot(context: ProgressContext, look: Look, settings: ProgressSettin
     const stderr = context.host?.terminal.stderr;
     if (stderr !== undefined) {
       tree.place = joinTree(stderr, {
+        catchUp: () => {
+          if (tree.waiting) {
+            void drawTree(root);
+          }
+        },
         need: () => tree.held,
         redraw: () => {
           void drawTree(root);

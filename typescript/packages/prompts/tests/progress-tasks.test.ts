@@ -23,6 +23,10 @@
  * - One row while it runs. Every row of a running frame keeps to one row at every width, its parts
  *   giving way in turn, while an end line drawn on its own keeps its whole text; finished tasks with
  *   long labels leave no row behind.
+ * - A large tree. Up to 24 running lines, each open and update draws a frame. Past that, a loop of
+ *   opens or updates draws none until the frame timer's next tick, which shows every line, an open
+ *   once the last frame is an interval old draws at once. A question shows the lines that waited, as
+ *   it is asked and as it closes, and an ending writes them.
  * - Where the tree does not draw. Piped, under `TERM=dumb`, CI, `--plain`, `-q`, and an invocation
  *   by name, each line writes its plain lines when they happen, in the order they happen, a task's
  *   text stepping in after the glyph.
@@ -42,11 +46,11 @@ import { expect, test, vi } from 'vite-plus/test';
 
 import { replay, until } from '../../../scripts/test-screen.js';
 import type { Recorded } from '../../../scripts/test-screen.js';
-import { progress, progressStyle } from '../src/index.js';
+import { progress, progressStyle, text as askText } from '../src/index.js';
 import type { Progress } from '../src/index.js';
 import { progressLine } from '../src/views.js';
 import type { ProgressLine } from '../src/views.js';
-import { recording } from './support.js';
+import { observing, recording } from './support.js';
 
 /** One frame the root drew: the data its view received and the default view's plain text for it. */
 interface Drawn {
@@ -71,6 +75,10 @@ interface Setup {
   readonly terminal?: 'tty' | 'pipe' | 'invoke';
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly argv?: readonly string[];
+  /** The spinner's interval, 100 ms when omitted. */
+  readonly interval?: number;
+  /** What the operator types at the terminal. */
+  readonly keys?: readonly string[];
   readonly render?: (data: ProgressLine, context: ViewContext) => string;
   /** Overrides the info and error lane views, each to draw its name, a colon, and the message. */
   readonly laneOverride?: boolean;
@@ -108,6 +116,8 @@ async function grouped(
     argv = [],
     columns = 60,
     env = {},
+    interval = spinner.interval,
+    keys,
     laneOverride,
     render,
     rows = 24,
@@ -119,13 +129,18 @@ async function grouped(
   const mock = mockProcess({
     argv: [...argv],
     env: { ...noColor, ...env },
-    terminal: { columns, rows, streams: terminal === 'tty' ? ['stderr'] : [] },
+    terminal: {
+      columns,
+      ...(keys === undefined ? {} : { keys }),
+      rows,
+      streams: terminal === 'tty' ? ['stderr'] : [],
+    },
   });
   const screen = recording(mock);
   const caller = new AbortController();
   const app = new Application('deploy', {
     description: 'Show a task group.',
-    plugins: [progressStyle({ spinner }), verbose(), plainPlugin()],
+    plugins: [progressStyle({ spinner: { ...spinner, interval } }), verbose(), plainPlugin()],
     views: [
       override(progressLine, {
         render: (data, context) => {
@@ -1593,3 +1608,174 @@ test.each([
     await expect(shown(outcome)).resolves.toEqual(['✔ Copying · 0.0s']);
   },
 );
+
+/** Opens `count` tasks under `line`, in one synchronous loop. */
+function openMany(line: Progress, count: number): void {
+  for (let index = 1; index <= count; index += 1) {
+    line.task({ label: `Task ${String(index)}` });
+  }
+}
+
+test('200 tasks opened in one loop draw a frame each up to one screen of lines, then wait for the tick', async () => {
+  const counts: number[] = [];
+  const outcome = await grouped(
+    async (context, { mark, tick }) => {
+      const deploying = progress(context, { label: 'Deploying' });
+      openMany(deploying, 200);
+      await mark('opened');
+      tick();
+      await mark('ticked');
+      await deploying.end('Deployed');
+    },
+    {
+      render: (data, context) => {
+        counts.push(data.tasks?.length ?? 0);
+        return progressLine.render(data, context);
+      },
+      rows: 250,
+    },
+  );
+  // The root's first frame, 23 tasks that fill 24 lines, the tick's frame, and the end line.
+  expect(counts).toHaveLength(26);
+  expect(counts.slice(-3)).toEqual([23, 200, 0]);
+  const screen = await shown(outcome, 'ticked');
+  expect(screen).toHaveLength(201);
+  expect(screen.at(-1)).toBe('  ◐ Task 200 · 0.1s');
+  await expect(shown(outcome)).resolves.toEqual(['✔ Deployed · 0.1s']);
+});
+
+test('in a large tree, a task opened an interval after the last frame draws at once', async () => {
+  const outcome = await grouped(
+    async (context, { mark }) => {
+      const deploying = progress(context, { label: 'Deploying' });
+      openMany(deploying, 30);
+      // The clock moves and no timer fires, as while the action works without yielding.
+      vi.setSystemTime(spinner.interval);
+      deploying.task({ label: 'Opened later' });
+      await mark('opened');
+    },
+    { rows: 250 },
+  );
+  const screen = await shown(outcome, 'opened');
+  expect(screen).toHaveLength(32);
+  expect(screen.at(-1)).toBe('  ◐ Opened later · 0.0s');
+});
+
+test('in a large tree, updates wait for the tick, which shows them all', async () => {
+  const counts: number[] = [];
+  const outcome = await grouped(
+    async (context, { mark, tick }) => {
+      const deploying = progress(context, { label: 'Deploying' });
+      const tasks = Array.from({ length: 30 }, (_task, index) =>
+        deploying.task({ label: `Task ${String(index)}`, total: 2 }),
+      );
+      tick();
+      const before = counts.length;
+      for (const task of tasks) {
+        task.update({ completed: 1 });
+      }
+      expect(counts).toHaveLength(before);
+      tick();
+      expect(counts).toHaveLength(before + 1);
+      await mark('ticked');
+    },
+    {
+      render: (data, context) => {
+        counts.push(data.tasks?.length ?? 0);
+        return progressLine.render(data, context);
+      },
+      rows: 250,
+    },
+  );
+  const screen = await shown(outcome, 'ticked');
+  expect(screen.filter((row) => row.includes(' 1/2 '))).toHaveLength(30);
+});
+
+test('in a large tree with a slow spinner, a loop of opens waits for the tick too', async () => {
+  const outcome = await grouped(
+    async (context, { mark }) => {
+      openMany(progress(context, { label: 'Deploying' }), 30);
+      await mark('opened');
+    },
+    { interval: 400, rows: 250 },
+  );
+  await expect(shown(outcome, 'opened')).resolves.toHaveLength(24);
+});
+
+test('a question asked right after a loop of opens shows every task above it', async () => {
+  const outcome = await grouped(
+    async (context, { mark }) => {
+      openMany(progress(context, { label: 'Deploying' }), 30);
+      const asked = askText(
+        {
+          ...context,
+          out: observing(context.out, () => mark('asking')),
+        },
+        { message: 'Continue' },
+      );
+      await asked;
+    },
+    { keys: ['yes\r'], rows: 250 },
+  );
+  const screen = await shown(outcome, 'asking');
+  expect(screen.slice(0, 31).at(-1)).toBe('  ◐ Task 30 · 0.0s');
+  expect(screen[31]).toContain('Continue');
+});
+
+test('a question that waited its turn shows the tasks opened while the one before it was open', async () => {
+  const outcome = await grouped(
+    async (context, { cancel, mark }) => {
+      const deploying = progress(context, { label: 'Deploying' });
+      let opened = false;
+      const first = {
+        ...context,
+        out: observing(context.out, () => {
+          if (!opened) {
+            opened = true;
+            openMany(deploying, 30);
+          }
+        }),
+      };
+      const second = {
+        ...context,
+        out: observing(context.out, async () => {
+          await mark('second');
+          cancel();
+        }),
+      };
+      await Promise.all([
+        askText(first, { message: 'First' }),
+        askText(second, { message: 'Second' }),
+      ]);
+    },
+    { keys: ['yes\r'], rows: 250 },
+  );
+  const screen = await shown(outcome, 'second');
+  expect(screen.filter((row) => row.includes('Task '))).toHaveLength(30);
+  expect(screen.at(-1)).toContain('Second');
+});
+
+test.each<[string, (line: Progress) => Promise<void>]>([
+  ['fail', (line) => line.fail()],
+  ['warn', (line) => line.warn()],
+])('a %s right after a loop of opens writes every task', async (_name, end) => {
+  const outcome = await grouped(async (context) => {
+    const deploying = progress(context, { label: 'Deploying' });
+    openMany(deploying, 30);
+    await end(deploying);
+  });
+  const screen = await shown(outcome);
+  expect(screen).toHaveLength(31);
+  expect(screen.at(-1)).toContain('Task 30 · 0.0s');
+});
+
+test('an action that throws right after a loop of opens writes every task above the report', async () => {
+  const outcome = await grouped((context) => {
+    openMany(progress(context, { label: 'Deploying' }), 30);
+    throw new FatalError('The registry refused the image.');
+  });
+  const screen = await shown(outcome);
+  expect(outcome.code).toBe(1);
+  expect(screen[30]).toContain('  ✘ Task 30 · ');
+  expect(screen.filter((row) => row.includes('✘ Task'))).toHaveLength(30);
+});
