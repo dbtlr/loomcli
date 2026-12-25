@@ -3,13 +3,22 @@ import type { Phrase } from '@loomcli/core';
 import { readCall, succeeded } from './manager.js';
 import type { Call, Manager, Read } from './manager.js';
 import type { ServiceSession, ServiceStatus } from './types.js';
-import type { UnitValues } from './unit.js';
+import type { UnitNames, UnitValues } from './unit.js';
+
+/**
+ * Whose service a child acts on: the user's own, or the system's, with the account it runs as when
+ * the run knows it.
+ */
+type Scope =
+  | { readonly kind: 'user' }
+  | { readonly account?: string | undefined; readonly kind: 'system' };
 
 /** One run's service: who runs it, its label, where its unit lives, and how its calls run. */
 interface Service {
   /** The application's name. */
   readonly name: string;
   readonly label: string;
+  readonly scope: Scope;
   /** The process's user id, the one fact the plugin reads from the process. */
   readonly uid: number;
   /** The unit file's path. */
@@ -25,8 +34,13 @@ type Reading = State &
     | { readonly kind: 'unreadable'; readonly call: StateCall; readonly answer: Read }
   );
 
+/** A call of a service manager, whose own report a failure points at. */
+interface ManagerCall extends Call {
+  readonly report: string;
+}
+
 /** A bounded state read, with the manager and target as its failure names them. */
-interface StateCall extends Call {
+interface StateCall extends ManagerCall {
   readonly manager: string;
   readonly target: string;
 }
@@ -51,9 +65,13 @@ type InstallStart =
 /** What one platform's manager does for each child. The plugin exports no such seam. */
 interface Backend {
   readonly name: 'systemd' | 'launchd';
-  /** The unit's path under the home directory and the environment. */
-  readonly unitPath: (label: string, home: string, env: Manager['env']) => string;
+  /** The name of the label's unit file. */
+  readonly unitFile: (label: string) => string;
+  /** The folder of a user's units under the home directory and the environment. */
+  readonly userUnits: (home: string, env: Manager['env']) => string;
   readonly render: (values: UnitValues) => string;
+  /** The account and the output a rendered unit names, each absent when it names none. */
+  readonly namedIn: (unit: string) => UnitNames;
   /**
    * Loads and starts the unit once its file is in place, `written` when the file changed, or
    * leaves it for the next login when the manager has no session to load it in.
@@ -95,6 +113,11 @@ async function readUnit({ backend, service }: ManagedUnit, installed: boolean): 
   return { answer, call, kind: 'unreadable', running: false, state: 'unknown' };
 }
 
+/** The user's session. A system service needs none, so nothing is read for one. */
+async function readUserSession({ backend, service }: ManagedUnit): Promise<SessionReading> {
+  return service.scope.kind === 'user' ? await backend.readSession(service) : { notes: [] };
+}
+
 /** Reads the manager's unsigned decimal values, which can be absent. */
 function decimal(value: string | undefined): number | undefined {
   if (value === undefined || !/^\d+$/u.test(value)) {
@@ -121,10 +144,12 @@ export type {
   InstallStart,
   Backend,
   ManagedUnit,
+  ManagerCall,
   Reading,
+  Scope,
   Service,
   SessionReading,
   StartMethod,
   StateCall,
 };
-export { decimal, processId, readUnit, signalExitCode };
+export { decimal, processId, readUnit, readUserSession, signalExitCode };

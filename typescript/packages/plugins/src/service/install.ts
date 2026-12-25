@@ -9,12 +9,13 @@ import type { Installed } from './children.js';
 import { memberRows, rowsText } from './members.js';
 import type { ReservedMembers, Row } from './members.js';
 import { servicePhrase } from './phrases.js';
-import { logRows, outputRows } from './status.js';
+import { accountRows, logRows, outputRows } from './status.js';
 import type { Destinations } from './status.js';
 import type { ServiceInstall, ServiceInstallResult } from './types.js';
 
 /** Every member name `ServiceInstall` declares. */
 const installMembers: ReservedMembers<ServiceInstall> = {
+  account: true,
   label: true,
   logs: true,
   manager: true,
@@ -35,18 +36,20 @@ function installOf(
   { logs, output }: Destinations,
   command: string,
 ): ServiceInstall {
-  const { prepared, reading, session, start, written } = installed;
+  const { plan, reading, session, start, written } = installed;
+  const { account, prepared } = plan;
   const { label, unit } = prepared.service;
   return phrasedData({
     label,
     unit,
+    ...(account === undefined ? {} : { account: account.name }),
     manager: prepared.backend.name,
     written,
     start,
     running: reading?.running ?? false,
     ...(reading?.pid === undefined ? {} : { pid: reading.pid }),
     ...(session.session === undefined ? {} : { session: session.session }),
-    notes: session.notes,
+    notes: [...session.notes, ...plan.notes],
     ...(output === undefined ? {} : { output }),
     ...(logs === undefined ? {} : { logs }),
     statusCommand: command,
@@ -54,7 +57,7 @@ function installOf(
 }
 
 /**
- * The install text view: the headline, then `unit`, `output`, each `log`, each `note`, each scalar
+ * The install text view: the headline, then `unit`, `account`, `output`, each `log`, each `note`, each scalar
  * member the author added, and `next`. Loom's words and paths are escaped and paths kept whole.
  */
 function installText(result: Readonly<ServiceInstallResult>, context: ViewContext): string {
@@ -66,6 +69,7 @@ function installText(result: Readonly<ServiceInstallResult>, context: ViewContex
   const unitRow = localize(servicePhrase('installedUnitRow', result.unit, result.written));
   const rows: Row[] = [
     [localize(servicePhrase('unitLabel')), nowrap(style.escape(unitRow))],
+    ...accountRows(result.account, localize),
     ...outputRows(result.output, style, localize),
     ...logRows(result.logs, style, localize),
     ...localizedText(result, 'notes', context).map((note): Row => [

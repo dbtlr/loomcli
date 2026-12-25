@@ -10,7 +10,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 
 import { isRecord } from '../plain-data.js';
-import { errorCode, replaceFile } from './disk.js';
+import { createDirectory, errorCode, missingParents, replaceFile } from './disk.js';
 import { reading, writing } from './reach.js';
 
 /** A recorded file and the digest the module wrote to it. */
@@ -534,11 +534,27 @@ function serialize(file: PluginFile): string {
   return `${JSON.stringify(members)}\n`;
 }
 
+/**
+ * The permission bits of the plugin's file and of each missing folder above it, whatever the umask,
+ * for a record outside the user's home. The umask decides them when a record names none.
+ */
+interface RecordModes {
+  readonly file: number;
+  readonly folder: number;
+}
+
 /** Replaces the plugin's file whole, creating the record directory when it is missing. */
-function writePluginFile(path: string, file: PluginFile): void {
+function writePluginFile(path: string, file: PluginFile, modes?: RecordModes): void {
   writing(path, () => {
-    mkdirSync(dirname(path), { recursive: true });
-    replaceFile(path, serialize(file));
+    if (modes === undefined) {
+      mkdirSync(dirname(path), { recursive: true });
+      replaceFile(path, serialize(file));
+      return;
+    }
+    for (const folder of missingParents(path)) {
+      createDirectory(folder, modes.folder);
+    }
+    replaceFile(path, serialize(file), { mode: modes.file });
   });
 }
 
@@ -557,6 +573,7 @@ export type {
   PluginFileRead,
   RecordedFolder,
   RecordedRegistration,
+  RecordModes,
   StartupLine,
 };
 export { isLineText, nothingRecorded, pluginFilePath, readPluginFile, writePluginFile };

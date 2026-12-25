@@ -2,11 +2,17 @@ import { basename, isAbsolute, join } from 'node:path';
 
 import { observe } from '../installation/disk.js';
 import { decimal, processId, signalExitCode } from './backend.js';
-import type { Backend, Service, SessionReading, StartMethod, StateCall } from './backend.js';
+import type {
+  Backend,
+  ManagerCall,
+  Service,
+  SessionReading,
+  StartMethod,
+  StateCall,
+} from './backend.js';
 import { expectChange, readCall, succeeded } from './manager.js';
-import type { Call } from './manager.js';
 import { servicePhrase } from './phrases.js';
-import { systemdUnit } from './unit.js';
+import { namedInUnit, systemdUnit } from './unit.js';
 
 /** `systemctl stop`'s code for a unit that is not loaded. */
 const notLoaded = 5;
@@ -16,25 +22,34 @@ function unitName(label: string): string {
   return `${label}.service`;
 }
 
-/** The command whose report a failure about `name` points at. */
-function statusCommand(name: string): string {
-  return `systemctl --user status ${name}`;
+/** The option that names the user's manager, which a system service's calls leave out. */
+function managerWords({ scope }: Service): readonly string[] {
+  return scope.kind === 'user' ? ['--user'] : [];
 }
 
-/** One `systemctl --user` call, its failure pointing at the status of `name`. */
-function systemctl(name: string, ...args: string[]): Call {
-  return { args: ['--user', ...args], program: 'systemctl', report: statusCommand(name) };
+/** The service's manager as a sentence names it. */
+function managerName(service: Service): string {
+  return ['systemctl', ...managerWords(service)].join(' ');
+}
+
+/** One `systemctl` call to the service's manager, its failure pointing at the status of `name`. */
+function systemctl(service: Service, name: string, ...args: string[]): ManagerCall {
+  return {
+    args: [...managerWords(service), ...args],
+    program: 'systemctl',
+    report: `${managerName(service)} status ${name}`,
+  };
 }
 
 /** Reloads the manager's units, its failure pointing at the label's unit. */
 async function reload(service: Service): Promise<void> {
-  await expectChange(service.manager, systemctl(unitName(service.label), 'daemon-reload'));
+  await expectChange(service.manager, systemctl(service, unitName(service.label), 'daemon-reload'));
 }
 
-/** Runs one `systemctl --user` call about the label's unit. */
+/** Runs one `systemctl` call about the label's unit. */
 async function unitCall(service: Service, verb: string): Promise<void> {
   const name = unitName(service.label);
-  await expectChange(service.manager, systemctl(name, verb, name));
+  await expectChange(service.manager, systemctl(service, name, verb, name));
 }
 
 async function startUnit(service: Service, verb: 'start' | 'restart'): Promise<StartMethod> {
@@ -42,12 +57,12 @@ async function startUnit(service: Service, verb: 'start' | 'restart'): Promise<S
   return 'start';
 }
 
-/** The unit's path: `<config>/systemd/user/<label>.service`. */
-function unitPath(label: string, home: string, env: Readonly<Record<string, string | undefined>>) {
+/** The folder of the user's units: `<config>/systemd/user`. */
+function userUnits(home: string, env: Readonly<Record<string, string | undefined>>): string {
   const configured = env.XDG_CONFIG_HOME;
   const config =
     configured !== undefined && isAbsolute(configured) ? configured : join(home, '.config');
-  return join(config, 'systemd', 'user', unitName(label));
+  return join(config, 'systemd', 'user');
 }
 
 /** The values one `systemctl show` output holds, by property name. */
@@ -156,17 +171,18 @@ function stateCall(service: Service): StateCall {
   const name = unitName(service.label);
   return {
     ...systemctl(
+      service,
       name,
       'show',
       name,
       '--property=ActiveState,SubState,MainPID,NRestarts,Result,ExecMainCode,ExecMainStatus',
     ),
-    manager: 'systemctl --user',
+    manager: managerName(service),
     target: name,
   };
 }
 
-/** The systemd backend: `systemctl --user` for the unit, and `loginctl` for lingering. */
+/** The systemd backend: `systemctl` for the unit, and `loginctl` for a user's lingering. */
 const systemd: Backend = {
   afterRemoval: reload,
   install: async (service, written) => {
@@ -177,21 +193,26 @@ const systemd: Backend = {
     return { kind: 'now', method: await startUnit(service, 'restart') };
   },
   name: 'systemd',
+  namedIn: namedInUnit,
   readSession,
   readState: readShown,
   render: systemdUnit,
   restart: (service) => startUnit(service, 'restart'),
   retire: async (service, path) => {
     const name = basename(path);
-    await expectChange(service.manager, systemctl(name, 'stop', name), [succeeded, notLoaded]);
+    await expectChange(service.manager, systemctl(service, name, 'stop', name), [
+      succeeded,
+      notLoaded,
+    ]);
     if (observe(path).kind !== 'absent') {
-      await expectChange(service.manager, systemctl(name, 'disable', name));
+      await expectChange(service.manager, systemctl(service, name, 'disable', name));
     }
   },
   start: (service) => startUnit(service, 'start'),
   stateCall,
   stop: (service) => unitCall(service, 'stop'),
-  unitPath,
+  unitFile: unitName,
+  userUnits,
 };
 
 export { readShown, systemd };

@@ -1,8 +1,13 @@
 import { FatalError } from '@loomcli/core';
 import type { Phrase } from '@loomcli/core';
 
-import { readUnit } from './backend.js';
+import { readUnit, readUserSession } from './backend.js';
 import type { ManagedUnit, Reading, SessionReading, StartMethod } from './backend.js';
+import {
+  checkServiceStopped,
+  serviceNotInstalled,
+  startKeepsRestarting,
+} from './command-phrases.js';
 import { callText, pause, readLimitSeconds } from './manager.js';
 import { servicePhrase } from './phrases.js';
 
@@ -67,12 +72,12 @@ function startFailure(
   if (reading.kind === 'unreadable') {
     return unreadableStart(service.name, reading, verb);
   }
-  const { label, name } = service;
+  const { label } = service;
   const { report } = backend.stateCall(service);
   const exit = reading.lastExitCode;
   return new FatalError(
     reading.state === 'restarting'
-      ? servicePhrase('startKeepsRestarting', { exit, label, manager: backend.name, name, report })
+      ? startKeepsRestarting(service, { exit, label, manager: backend.name, report })
       : servicePhrase('startNotRunning', { exit, label, report, state: reading.state }),
   );
 }
@@ -125,18 +130,25 @@ async function confirmStart(
   return last;
 }
 
+/** What a status check judges: the final reading, and the note about a system service, if any. */
+interface Checked extends Pick<SessionReading, 'session'> {
+  readonly last: Reading;
+  readonly replaced: boolean;
+  /** Says that the system service is the one installed, for a check of the user's. */
+  readonly systemNote?: Phrase | undefined;
+}
+
 /**
  * The failure of a status check that found the unit not installed or stopped, with the missing
  * login session named for a launchd agent that has none, or none for any other state.
  */
 function stoppedFailure(
   { service }: ManagedUnit,
-  reading: Reading,
-  session: SessionReading['session'],
+  { last: reading, session, systemNote }: Checked,
 ): FatalError | undefined {
-  const { label, name } = service;
+  const { label } = service;
   if (reading.state === 'not installed') {
-    return new FatalError(servicePhrase('serviceNotInstalled', name, label));
+    return new FatalError(systemNote ?? serviceNotInstalled(service, label));
   }
   if (reading.state !== 'not loaded' && reading.state !== 'inactive') {
     return undefined;
@@ -145,21 +157,18 @@ function stoppedFailure(
   return new FatalError(
     waitsForLogin
       ? servicePhrase('checkNoSession', label)
-      : servicePhrase('checkServiceStopped', name, label, reading.state),
+      : checkServiceStopped(service, label, reading.state),
   );
 }
 
 /** A failed status check explains the final reading after the ordinary status report. */
-function checkFailure(
-  unit: ManagedUnit,
-  read: { readonly last: Reading; readonly replaced: boolean } & Pick<SessionReading, 'session'>,
-): FatalError {
-  const { last: reading, session } = read;
+function checkFailure(unit: ManagedUnit, read: Checked): FatalError {
+  const { last: reading } = read;
   const { label, name } = unit.service;
   if (read.replaced) {
     return replacementFailure(unit, reading);
   }
-  const stopped = stoppedFailure(unit, reading, session);
+  const stopped = stoppedFailure(unit, read);
   if (stopped !== undefined) {
     return stopped;
   }
@@ -178,15 +187,13 @@ function checkFailure(
 
 /** Reads the unit and any session note, comparing two states only for a running status check. */
 async function readForStatus(unit: ManagedUnit, installed: boolean, check: boolean) {
-  const { backend, service } = unit;
+  const { service } = unit;
   const first = await readUnit(unit, installed);
   const { last, replaced } =
     check && first.running
       ? await compare(unit, installed, first)
       : { last: first, replaced: false };
-  const sessionRead: SessionReading = installed
-    ? await backend.readSession(service)
-    : { notes: [] };
+  const sessionRead: SessionReading = installed ? await readUserSession(unit) : { notes: [] };
   const notes =
     last.kind === 'unreadable'
       ? [unreadableNote(service.name, last), ...sessionRead.notes]

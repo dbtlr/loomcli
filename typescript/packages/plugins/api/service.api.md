@@ -10,6 +10,12 @@ import type { Log } from '@loomcli/core';
 import type { Plugin as Plugin_2 } from '@loomcli/core';
 
 // @public @sealed
+export interface EnvironmentContext {
+    readonly account?: ServiceAccount;
+    readonly options: Readonly<Record<string, unknown>>;
+}
+
+// @public @sealed
 export interface InstalledContext {
     readonly host: Host;
     readonly invoke: ActionContext<unknown>['invoke'];
@@ -22,7 +28,14 @@ export interface InstalledContext {
 export function service(settings: ServiceSettings): Plugin_2;
 
 // @public @sealed
+export interface ServiceAccount {
+    readonly home: string;
+    readonly name: string;
+}
+
+// @public @sealed
 export interface ServiceInstall {
+    readonly account?: string;
     readonly label: string;
     readonly logs?: ServiceLogs;
     readonly manager: 'systemd' | 'launchd';
@@ -68,17 +81,19 @@ export interface ServiceSession {
 
 // @public
 export interface ServiceSettings {
-    readonly environment?: (host: Host) => Readonly<Record<string, string>>;
+    readonly environment?: (host: Host, context: EnvironmentContext) => Readonly<Record<string, string>>;
     readonly installed?: (context: InstalledContext) => Promise<ServiceInstallExtras> | ServiceInstallExtras;
     readonly label: string;
     readonly output?: string;
     readonly run: readonly string[];
     readonly status?: (context: StatusContext) => Promise<ServiceStatusExtras> | ServiceStatusExtras;
     readonly stopTimeout?: number;
+    readonly system?: true | ((context: SystemContext) => Promise<SystemChoices | void> | SystemChoices | void);
 }
 
 // @public @sealed
 export interface ServiceStatus {
+    readonly account?: string;
     readonly installed: boolean;
     readonly label: string;
     readonly lastExitCode?: number;
@@ -111,6 +126,26 @@ export interface StatusContext {
     readonly log: Log;
     readonly result: ServiceStatus;
     readonly signal: AbortSignal;
+}
+
+// @public
+export interface SystemChoices {
+    readonly output?: string;
+    readonly program?: string;
+    readonly workingDirectory?: string;
+}
+
+// @public @sealed
+export interface SystemContext {
+    readonly account: ServiceAccount;
+    readonly host: Host;
+    readonly options: Readonly<Record<string, unknown>>;
+    readonly output?: string;
+    readonly program: {
+        readonly path: string;
+        readonly changeable?: string;
+    };
+    readonly workingDirectory: string;
 }
 
 // (No @packageDocumentation comment for this package)

@@ -8,6 +8,7 @@ import { DeclaredView } from '@loomcli/core';
 
 // @public @sealed
 export interface ServiceInstall {
+    readonly account?: string;
     readonly label: string;
     readonly logs?: ServiceLogs;
     readonly manager: 'systemd' | 'launchd';
@@ -51,6 +52,7 @@ export interface ServiceSession {
 
 // @public @sealed
 export interface ServiceStatus {
+    readonly account?: string;
     readonly installed: boolean;
     readonly label: string;
     readonly lastExitCode?: number;

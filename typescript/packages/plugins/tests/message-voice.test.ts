@@ -232,7 +232,8 @@ const note = 'The JSON view prints the note as it is, and the text view escapes 
 
 /**
  * The pack's plain text. Every other sentence is a FatalError's, a lane message, or a hint.
- * `managerMissing` is a status note too, and repeats only names the author or Loom chose.
+ * `managerMissing` and `installedAsSystemNote` are status notes too, and repeat only names the author
+ * or Loom chose.
  */
 const plain: PlainText = {
   'agent-hooks/messages.ts': {
@@ -288,6 +289,7 @@ const plain: PlainText = {
     logFileRow: viewRow,
     noSessionNote: note,
     outputFileRow: viewRow,
+    rootProgramNote: note,
     timedOutNote: note,
   },
   'skills/messages.ts': {

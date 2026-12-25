@@ -23,15 +23,22 @@ interface Position {
 
 type ReaderFormat = 'TOML' | 'YAML';
 
-interface RestartDetails extends StartReport {
+interface RootProgram {
+    readonly command: string;
+    readonly label: string;
     readonly name: string;
-    readonly manager: string;
+    readonly path: string;
 }
 
 interface StartReport {
     readonly label: string;
     readonly report: string;
     readonly exit: number | undefined;
+}
+
+interface SystemRestartDetails extends StartReport {
+    readonly command: string;
+    readonly manager: string;
 }
 
 interface Unread {
@@ -681,11 +688,28 @@ declare const versionIssue = "Supply a semantic version, such as 1.4.0.";
 
 type Child = 'install' | 'uninstall';
 
+interface RestartDetails extends StartReport {
+    readonly name: string;
+    readonly manager: string;
+}
+
+type ServiceChild = Child | 'restart' | 'start' | 'status' | 'stop';
+
 interface UnreadableCall {
     readonly manager: string;
     readonly target: string;
     readonly report: string;
 }
+
+declare function accountCannotOpen(account: string, label: string, path: string): string;
+
+declare function accountCannotRun(name: string, account: string, path: string): string;
+
+declare const accountLabel = "account";
+
+declare function accountMissing(account: string): string;
+
+declare const accountNameIssue = "Expected an account name with no \"/\" or space that does not start with \"-\".";
 
 declare function callUnreadableNote({ manager, report, target }: UnreadableCall, code: number): string;
 
@@ -698,6 +722,10 @@ declare function checkServiceStopped(name: string, label: string, state: string)
 declare function fileGone(path: string): string;
 
 declare function fileKept(name: string, path: string): string;
+
+declare function installedAsSystem(label: string, command: string): string;
+
+declare function installedAsSystemNote(label: string, command: string): string;
 
 declare function installedAtLogin(label: string): string;
 
@@ -735,11 +763,21 @@ declare function outputFileRow(path: string, exists: boolean): string;
 
 declare function outputFolderBlocked(name: string, path: string): string;
 
+declare function outputFolderChangeable(name: string, folder: string): string;
+
 declare function outputFolderUnwritable(name: string, path: string, readOnly: boolean): string;
 
 declare const outputLabel = "output";
 
+declare function outputMissing(path: string, command: string): string;
+
+declare function outputNotOwned(account: string, path: string): string;
+
 declare function platformUnsupported(name: string, platform: string): string;
+
+declare function programExited(call: string, code: number): string;
+
+declare function programMissing(name: string, program: string): string;
 
 declare const ranManagerCall = "Ran {call}.";
 
@@ -752,6 +790,10 @@ declare function replacedDuringCheck(label: string, report: string, exit: number
 declare function restartedService(label: string): string;
 
 declare function restartedServiceWithPid(label: string, pid: number): string;
+
+declare function rootInAnotherHome(name: string, home: string, command: string): string;
+
+declare function rootProgramNote({ command, label, name, path }: RootProgram): string;
 
 declare function serviceFromBuild(name: string, build: string): string;
 
@@ -768,6 +810,34 @@ declare function startedService(label: string): string;
 declare function startedServiceWithPid(label: string, pid: number): string;
 
 declare function stoppedService(label: string): string;
+
+declare function systemCheckServiceStopped(label: string, state: string, command: string): string;
+
+declare function systemNeedsRoot(name: string, child: ServiceChild): string;
+
+declare function systemOutputFolderBlocked(path: string, command: string): string;
+
+declare function systemOutputFolderUnwritable(path: string, readOnly: boolean, command: string): string;
+
+declare function systemRecordUnreadable(name: string, record: string, command: string): string;
+
+declare function systemServiceFromBuild(name: string, build: string, command: string): string;
+
+declare function systemServiceNotInstalled(label: string, command: string): string;
+
+declare function systemStartKeepsRestarting({ command, exit, label, manager, report, }: SystemRestartDetails): string;
+
+declare function systemUnitChanged(name: string, path: string, command: string): string;
+
+declare function systemUnitHoldsControl(name: string, command: string): string;
+
+declare function systemUnitNotRegular(path: string, command: string): string;
+
+declare function systemUnitOwnedByAnother(path: string, command: string): string;
+
+declare function systemUnitUnrecorded(name: string, path: string, command: string): string;
+
+declare function systemVariableNotUtf8(name: string, variable: string, command: string): string;
 
 declare function timedOutNote({ manager, report, target }: UnreadableCall, seconds: number): string;
 

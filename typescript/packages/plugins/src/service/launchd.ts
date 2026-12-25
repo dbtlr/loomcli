@@ -6,6 +6,7 @@ import { decimal, processId, signalExitCode } from './backend.js';
 import type {
   InstallStart,
   Backend,
+  ManagerCall,
   Service,
   SessionReading,
   StartMethod,
@@ -20,9 +21,9 @@ import {
   readLimitSeconds,
   succeeded,
 } from './manager.js';
-import type { Call, Read } from './manager.js';
+import type { Read } from './manager.js';
 import { servicePhrase } from './phrases.js';
-import { launchdPlist } from './unit.js';
+import { launchdPlist, namedInPlist } from './unit.js';
 
 /** `launchctl`'s code for a service or domain that is not loaded. */
 const notLoaded = 113;
@@ -57,18 +58,18 @@ const pollInterval = 250;
 /** The plist's file extension. */
 const extension = '.plist';
 
-/** The user's launchd domain. */
-function domain(service: Service): string {
-  return `gui/${service.uid}`;
+/** The service's launchd domain: the user's login session, or the system. */
+function domain({ scope, uid }: Service): string {
+  return scope.kind === 'user' ? `gui/${uid}` : 'system';
 }
 
-/** The launchd service target of one label in the user's domain. */
+/** The launchd service target of one label in the service's domain. */
 function target(service: Service, label: string): string {
   return `${domain(service)}/${label}`;
 }
 
 /** One `launchctl` call about `label`, its failure pointing at that service's own report. */
-function launchctl(service: Service, label: string, ...args: string[]): Call {
+function launchctl(service: Service, label: string, ...args: string[]): ManagerCall {
   return { args, program: 'launchctl', report: `launchctl print ${target(service, label)}` };
 }
 
@@ -91,7 +92,13 @@ async function unload(service: Service, label: string): Promise<void> {
   }
 }
 
-/** Loads the plist at the unit's path into the user's domain. */
+/** Enables the label's agent, because launchd refuses to load one that is disabled. */
+async function enable(service: Service): Promise<void> {
+  const call = launchctl(service, service.label, 'enable', target(service, service.label));
+  await expectChange(service.manager, call);
+}
+
+/** Loads the plist at the unit's path into the service's domain. */
 async function bootstrap(service: Service): Promise<StartMethod> {
   const call = launchctl(service, service.label, 'bootstrap', domain(service), service.unit);
   await expectChange(service.manager, call);
@@ -176,19 +183,39 @@ function sessionCheckFailure(
   );
 }
 
-/** Fails `start` or `restart` with the plain sentence when there is no login session. */
+/**
+ * Fails `start` or `restart` with the plain sentence when there is no login session. A system
+ * service needs none, so launchd is not asked.
+ */
 async function requireSession(service: Service, verb: 'restart' | 'start'): Promise<void> {
+  if (service.scope.kind === 'system') {
+    return;
+  }
   const { session } = await requireSessionRead(service, verb);
   if (session?.loggedIn !== true) {
     throw new FatalError(servicePhrase('noSessionToStart', service.label, verb));
   }
 }
 
-/** Kickstarts a loaded agent with `flags`, or bootstraps one that is not loaded. */
+/**
+ * Kickstarts a loaded agent with `flags`, or bootstraps one that is not loaded. A system service is
+ * enabled first, so one an earlier `launchctl disable` disabled starts.
+ */
 async function kickstartOrBootstrap(service: Service, ...flags: string[]): Promise<StartMethod> {
-  return (await isLoaded(service, service.label))
-    ? kickstart(service, ...flags)
-    : bootstrap(service);
+  if (await isLoaded(service, service.label)) {
+    return kickstart(service, ...flags);
+  }
+  if (service.scope.kind === 'system') {
+    await enable(service);
+  }
+  return bootstrap(service);
+}
+
+/** Enables, unloads, and loads the agent, so launchd runs the plist on disk. */
+async function reload(service: Service): Promise<StartMethod> {
+  await enable(service);
+  await unload(service, service.label);
+  return bootstrap(service);
 }
 
 /** The members of `print`'s top level, one tab in, by name. */
@@ -269,23 +296,24 @@ function stateCall(service: Service): StateCall {
   };
 }
 
-/** The launchd backend: `launchctl` in the user's `gui/<uid>` domain. */
+/** The launchd backend: `launchctl` in the user's `gui/<uid>` domain, or in `system`. */
 const launchd: Backend = {
   afterRemoval: async () => {},
   // Changed or not, the agent is unloaded and loaded again, so launchd always runs the plist on disk.
   // An earlier install that stopped between its write and its bootstrap is finished this way.
   // With no login session, launchd loads the plist at the next login and RunAtLoad starts it.
   install: async (service): Promise<InstallStart> => {
+    if (service.scope.kind === 'system') {
+      return { kind: 'now', method: await reload(service) };
+    }
     const session = await requireSessionRead(service, 'install');
     if (session.session?.loggedIn !== true) {
       return { kind: 'at-login', session };
     }
-    const call = launchctl(service, service.label, 'enable', target(service, service.label));
-    await expectChange(service.manager, call);
-    await unload(service, service.label);
-    return { kind: 'now', method: await bootstrap(service), session };
+    return { kind: 'now', method: await reload(service), session };
   },
   name: 'launchd',
+  namedIn: namedInPlist,
   notLoadedCodes,
   readSession,
   readState: readPrinted,
@@ -301,7 +329,8 @@ const launchd: Backend = {
   },
   stateCall,
   stop: (service) => unload(service, service.label),
-  unitPath: (label, home) => join(home, 'Library', 'LaunchAgents', `${label}${extension}`),
+  unitFile: (label) => `${label}${extension}`,
+  userUnits: (home) => join(home, 'Library', 'LaunchAgents'),
 };
 
 export { launchd, readPrinted };
