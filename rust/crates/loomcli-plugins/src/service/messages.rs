@@ -387,7 +387,7 @@ mod sentences {
     /// started.
     pub(super) fn program_missing(name: &str, program: &str) -> String {
         format!(
-            "{} cannot find {}. Install it, or run the command where it is available.",
+            "{} cannot start {}. Check that it is installed and that root can run it, then run the command again.",
             shown(name),
             shown(program)
         )

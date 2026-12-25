@@ -378,7 +378,7 @@ async fn another_exit_code_of_the_lookup_names_the_call() {
 }
 
 #[tokio::test]
-async fn a_missing_program_that_is_no_manager_says_to_install_it() {
+async fn a_program_that_is_no_manager_and_cannot_start_says_what_to_check() {
     for (platform, program) in [
         ("linux", "getent"),
         ("linux", "runuser"),
@@ -393,7 +393,7 @@ async fn a_missing_program_that_is_no_manager_says_to_install_it() {
         assert_eq!(
             run_system(&system, &INSTALL, scenario).await,
             failure(&format!(
-                "notes cannot find {program}. Install it, or run the command where it is available."
+                "notes cannot start {program}. Check that it is installed and that root can run it, then run the command again."
             ))
         );
         system.assert_nothing_written();
@@ -823,7 +823,9 @@ async fn a_root_service_whose_program_others_can_change_installs_with_a_note() {
     let system = SystemBox::linux();
     let above = system.root.join("usr/local");
     set_mode(&above, 0o775);
-    let ran = run_system(&system, &ROOT_INSTALL, Scenario::default()).await;
+    let root = || passwd("root", 0, &system.account_home);
+    let scenario = Scenario::default().answer("getent passwd root", root());
+    let ran = run_system(&system, &ROOT_INSTALL, scenario).await;
     assert_eq!(ran.status, 0, "{}", ran.stderr);
     assert_eq!(
         ran.stdout,
@@ -843,13 +845,38 @@ async fn a_root_service_whose_program_others_can_change_installs_with_a_note() {
     let returned = run_system(
         &system,
         &ROOT_INSTALL,
-        returning(SystemChoices::new().program(program)),
+        returning(SystemChoices::new().program(program)).answer("getent passwd root", root()),
     )
     .await;
     assert_eq!(returned.status, 0, "{}", returned.stderr);
     assert!(!returned.stdout.contains("  note "), "{}", returned.stdout);
-    let other = installed(&system, Scenario::default()).await;
+    let svc = passwd("svc", 999, &system.account_home);
+    let other = installed(
+        &system,
+        Scenario::default().answer("getent passwd svc", svc),
+    )
+    .await;
     assert!(!other.stdout.contains("  note "), "{}", other.stdout);
+}
+
+#[tokio::test]
+async fn an_account_with_user_id_0_under_another_name_gets_the_note() {
+    let system = SystemBox::linux();
+    let above = system.root.join("usr/local");
+    set_mode(&above, 0o775);
+    let toor = passwd("toor", 0, &system.account_home);
+    let ran = run_system(
+        &system,
+        &["install", "--system", "--account", "toor"],
+        Scenario::default().answer("getent passwd toor", toor),
+    )
+    .await;
+    assert_eq!(ran.status, 0, "{}", ran.stderr);
+    let note = format!(
+        "  note     An account other than root can change {}, ",
+        above.display()
+    );
+    assert!(ran.stdout.contains(&note), "{}", ran.stdout);
 }
 
 #[tokio::test]
@@ -1409,7 +1436,10 @@ fn reformat(system: &SystemBox) {
     let text = fs::read_to_string(&system.unit).unwrap();
     let lines = text.lines().map(|line| {
         if system.platform == "linux" {
-            return line.replacen('=', " = ", 1);
+            return line.split_once('=').map_or_else(
+                || line.to_owned(),
+                |(name, value)| format!("  {name} = {value} "),
+            );
         }
         let words = line.trim_start_matches(' ');
         "\t".repeat((line.len() - words.len()) / 2) + words
@@ -1459,6 +1489,31 @@ async fn status_and_start_read_a_unit_an_editor_formatted() {
         );
         assert_eq!(system.calls(), Vec::<String>::new());
     }
+}
+
+#[tokio::test]
+async fn status_reads_the_last_assignment_of_a_directive() {
+    let system = SystemBox::linux();
+    let unit =
+        "[Service]\nUser=svc\nUser=other\nStandardOutput=append:/a.log\nStandardOutput=journal\n";
+    fs::write(&system.unit, unit).unwrap();
+    let status = run_system(&system, &["status", "--system"], Scenario::default()).await;
+    assert_eq!(
+        status.stdout,
+        format!(
+            "com.acme.notes: running (pid 4120)\n  unit     {}\n  account  other\n",
+            system.unit.display()
+        )
+    );
+    fs::write(&system.unit, "[Service]\nUser=svc\nUser=\n").unwrap();
+    let status = run_system(&system, &["status", "--system"], Scenario::default()).await;
+    assert_eq!(
+        status.stdout,
+        format!(
+            "com.acme.notes: running (pid 4120)\n  unit  {}\n",
+            system.unit.display()
+        )
+    );
 }
 
 #[tokio::test]

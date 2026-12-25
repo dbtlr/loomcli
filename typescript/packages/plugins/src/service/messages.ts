@@ -199,7 +199,7 @@ function managerExited(call: string, code: number, report: string): string {
 
 /** A program that is no service manager, such as the user database's reader, that cannot be started. */
 function programMissing(name: string, program: string): string {
-  return `${shown(name)} cannot find ${shown(program)}. Install it, or run the command where it is available.`;
+  return `${shown(name)} cannot start ${shown(program)}. Check that it is installed and that root can run it, then run the command again.`;
 }
 
 /** A call of such a program that exits with a code the plugin does not expect. */

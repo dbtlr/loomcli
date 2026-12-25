@@ -186,15 +186,17 @@ pub(super) fn launchd_plist(values: &UnitValues<'_>) -> String {
     lines.join("\n")
 }
 
-/// The account and the output a systemd unit names. systemd ignores white space around the `=`.
+/// The account and the output a systemd unit names, read as systemd reads a directive: white space
+/// around its name and its value does not count, and the last assignment wins.
 pub(super) fn named_in_unit(unit: &str) -> UnitNames {
+    let blank = [' ', '\t'];
     let value_of = |directive: &str, prefix: &str| {
-        unit.lines().find_map(|line| {
-            let (key, value) = line.split_once('=')?;
-            let value = value.trim_start_matches([' ', '\t']).strip_prefix(prefix)?;
-            (key.trim_end_matches([' ', '\t']) == directive && !value.is_empty())
-                .then(|| value.replace("%%", "%"))
-        })
+        let (_, value) = unit
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .rfind(|(name, _)| name.trim_matches(blank) == directive)?;
+        let value = value.trim_matches(blank).strip_prefix(prefix)?;
+        (!value.is_empty()).then(|| value.replace("%%", "%"))
     };
     UnitNames {
         account: value_of("User", ""),

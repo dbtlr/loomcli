@@ -17,6 +17,7 @@ import type { Manager } from './manager.js';
 import { checkOutput } from './output-file.js';
 import { firstChangeable } from './path-walk.js';
 import { servicePhrase } from './phrases.js';
+import { root } from './places.js';
 import type { PlacesByManager, SystemPlaces } from './places.js';
 import type { ServiceSettings, SystemChoices } from './types.js';
 
@@ -116,7 +117,7 @@ async function requireOpen(deciding: Deciding, folder: string): Promise<void> {
 /** The note about a root service whose program another account can change, or none. */
 function rootNotes(deciding: Deciding, label: string, program: readonly string[]) {
   const { account, places, subject } = deciding;
-  const changeable = account.name === 'root' ? changeableIn(program, places) : undefined;
+  const changeable = account.uid === root ? changeableIn(program, places) : undefined;
   return changeable === undefined
     ? []
     : [

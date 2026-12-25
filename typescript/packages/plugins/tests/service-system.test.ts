@@ -175,7 +175,7 @@ function reformat({ platform, unit }: SystemBox): void {
   writeFileSync(
     unit,
     platform === 'linux'
-      ? text.replaceAll(/^(?<name>\w+)=/gmu, '$<name> = ')
+      ? text.replaceAll(/^(?<name>\w+)=(?<value>.*)$/gmu, '  $<name> = $<value> ')
       : text.replaceAll(/^ +/gmu, (indent) => '\t'.repeat(indent.length / 2)),
   );
 }
@@ -234,10 +234,10 @@ async function changeableOf(box: SystemBox, program: readonly string[], owner = 
   return read;
 }
 
-/** The user database's entry for root. */
-function rootAnswer(box: SystemBox) {
+/** The user database's entry for an account with the user ID given. */
+function entryOf(box: SystemBox, name: string, id: number) {
   return {
-    'getent passwd root': { stdout: `root:x:0:0:root:${box.accountHome}:/bin/sh\n` },
+    [`getent passwd ${name}`]: { stdout: `${name}:x:${id}:0::${box.accountHome}:/bin/sh\n` },
   };
 }
 
@@ -376,12 +376,12 @@ describe('the account', () => {
     ['darwin', 'dscl'],
     ['darwin', 'sudo'],
   ] satisfies [Platform, string][])(
-    'on %s, a missing %s says to install it',
+    'on %s, a missing %s says what to check',
     async (platform, program) => {
       const box = sandbox(platform);
       await expect(runSystem(box, install, { missing: [program] })).resolves.toEqual(
         failure(
-          `notes cannot find ${program}. Install it, or run the command where it is available.`,
+          `notes cannot start ${program}. Check that it is installed and that root can run it, then run the command again.`,
         ),
       );
       nothingWritten(box);
@@ -636,7 +636,7 @@ describe('the program', () => {
   it('a root service whose program others can change installs with a note', async () => {
     const box = sandbox();
     chmodSync(join(box.root, 'usr/local'), 0o775);
-    const result = await runSystem(box, rootInstall, { answers: rootAnswer(box) });
+    const result = await runSystem(box, rootInstall, { answers: entryOf(box, 'root', 0) });
     const note = `An account other than root can change ${join(box.root, 'usr/local')}, so it can run a program of its own as root through com.acme.notes. Install notes in a folder that root alone can change, such as /usr/local/bin, then run sudo notes service install --system --account root again.`;
     expect(result.stdout).toBe(
       `Installed com.acme.notes and started it (pid 4120).
@@ -649,17 +649,28 @@ describe('the program', () => {
     expect(result.status).toBe(0);
   });
 
+  it('an account with user ID 0 under another name gets the note', async () => {
+    const box = sandbox();
+    chmodSync(join(box.root, 'usr/local'), 0o775);
+    const words = ['install', '--system', '--account', 'toor'];
+    const result = await runSystem(box, words, { answers: entryOf(box, 'toor', 0) });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(
+      `  note     An account other than root can change ${join(box.root, 'usr/local')}, `,
+    );
+  });
+
   it('the note judges the program the author returned, and another account gets none', async () => {
     const box = sandbox();
     chmodSync(join(box.root, 'usr/local'), 0o775);
     const program = executable(join(box.root, 'opt/notes'));
     const returned = await runSystem(box, rootInstall, {
-      answers: rootAnswer(box),
+      answers: entryOf(box, 'root', 0),
       settings: { system: () => ({ program }) },
     });
     expect(returned.status).toBe(0);
     expect(returned.stdout).not.toContain('  note ');
-    const other = await runSystem(box, install);
+    const other = await runSystem(box, install, { answers: entryOf(box, 'svc', 999) });
     expect(other.status).toBe(0);
     expect(other.stdout).not.toContain('  note ');
   });
@@ -1080,6 +1091,22 @@ describe('status', () => {
       expect(callsOf(box)).toEqual([]);
     },
   );
+
+  it('reads the last assignment of a directive, as systemd does', async () => {
+    const box = sandbox();
+    writeFileSync(
+      box.unit,
+      '[Service]\nUser=svc\nUser=other\nStandardOutput=append:/a.log\nStandardOutput=journal\n',
+    );
+    const result = await runSystem(box, ['status', '--system']);
+    expect(result.stdout).toBe(
+      `com.acme.notes: running (pid 4120)\n  unit     ${box.unit}\n  account  other\n`,
+    );
+    writeFileSync(box.unit, '[Service]\nUser=svc\nUser=\n');
+    await expect(runSystem(box, ['status', '--system'])).resolves.toMatchObject({
+      stdout: `com.acme.notes: running (pid 4120)\n  unit  ${box.unit}\n`,
+    });
+  });
 
   it.skipIf(uid === 0)('says nothing of a unit it cannot read', async () => {
     const box = sandbox();

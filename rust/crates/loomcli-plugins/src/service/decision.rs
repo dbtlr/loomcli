@@ -12,7 +12,7 @@ use super::backend::{Backend, Unit};
 use super::command_phrases::command_of;
 use super::output_file::check_output;
 use super::path_walk::first_changeable;
-use super::places::SystemPlaces;
+use super::places::{ROOT, SystemPlaces};
 use super::{
     Child, InstallContext, InstallOptions, Service, System, SystemChoices, SystemContext,
     SystemProgram, messages,
@@ -139,7 +139,7 @@ impl Deciding<'_> {
 
     /// The note about a root service whose program another account can change, or none.
     fn root_note(&self, program: &[String]) -> Result<Option<Phrase>, Error> {
-        if self.account.facts.name != "root" {
+        if self.account.uid != ROOT {
             return Ok(None);
         }
         let Unit {

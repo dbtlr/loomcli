@@ -167,13 +167,31 @@ function namesOf(account: string | undefined, output: string | undefined): UnitN
   };
 }
 
-/** The account and the output a systemd unit names. systemd ignores white space around the `=`. */
+/**
+ * The directives of a systemd unit by name, read as systemd reads them: white space around a name
+ * and its value does not count, and the last assignment wins.
+ */
+function directivesOf(unit: string): ReadonlyMap<string, string> {
+  const directives = new Map<string, string>();
+  const form = /^[ \t]*(?<name>[^\s=]+)[ \t]*=(?<value>.*)$/u;
+  for (const line of unit.split(/\r?\n/u)) {
+    const { name, value } = form.exec(line)?.groups ?? {};
+    if (name !== undefined && value !== undefined) {
+      directives.set(name, value.replaceAll(/^[ \t]+|[ \t]+$/gu, ''));
+    }
+  }
+  return directives;
+}
+
+/** The account and the output a systemd unit names, neither from an assignment that is empty. */
 function namedInUnit(unit: string): UnitNames {
-  const valueOf = (directive: string, prefix = ''): string | undefined =>
-    new RegExp(`^${directive}[ \\t]*=[ \\t]*(?![ \\t])${prefix}(?<value>.+)$`, 'mu')
-      .exec(unit)
-      ?.groups?.value?.replaceAll('%%', '%');
-  return namesOf(valueOf('User'), valueOf('StandardOutput', 'append:'));
+  const directives = directivesOf(unit);
+  const valueOf = (directive: string, form: RegExp): string | undefined =>
+    form.exec(directives.get(directive) ?? '')?.groups?.value?.replaceAll('%%', '%');
+  return namesOf(
+    valueOf('User', /^(?<value>.+)$/u),
+    valueOf('StandardOutput', /^append:(?<value>.+)$/u),
+  );
 }
 
 /** The text an XML value holds, each entity `xmlText` writes read back. */
