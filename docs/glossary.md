@@ -1255,7 +1255,7 @@ The throwaway crate the Rust language adapter writes under a package's Cargo tar
 _Avoid_: Helper crate, shim, probe binary
 
 **Toolchain configuration file**:
-`loom.config.json`, the configuration file the `loom` bin reads at or below the package directory and never above it. Its `paths` key names where the package keeps what the bin reads and writes, each path defaulting to the convention and resolving against the package directory, `paths.skillRoot` among them, the one key `loom init` itself may write, its `postInstall` key holds the post-install command and message, and its `npm` key turns on the launcher package and platform packages. A command option beats the file, and the file beats the convention.
+`loom.config.json`, the configuration file the `loom` bin reads at or below the package directory and never above it. Its `paths` key names where the package keeps what the bin reads and writes, each path defaulting to the convention and resolving against the package directory, `paths.skillRoot` among them except when it holds `<repository>`. `paths.skillRoot` is the one key `loom init` itself may write. The file's `postInstall` key holds the post-install command and message, and its `npm` key turns on the launcher package and platform packages. A command option beats the file, and the file beats the convention.
 _Avoid_: Loom config, toolchain settings, rc file
 
 **Entry**:
@@ -1275,7 +1275,7 @@ A file `loom init` keeps current, such as the fragment guide, marked by a header
 _Avoid_: Generated file, owned file, vendored file
 
 **Skill root**:
-The directory under which `loom init` writes the skills it manages: each skill's folder at `.agents/skills/<name>/` and a relative symbolic link to it at `.claude/skills/<name>`. `paths.skillRoot` in the toolchain configuration file names it. Without the key, init finds the nearest directory at or above the package that holds `.git`, or else a workspace file, confirms it at a terminal, and writes the answer as the key; off a terminal the skill root is the package directory.
+The directory under which `loom init` writes the skills it manages: each skill's folder at `.agents/skills/<name>/` and a relative symbolic link to it at `.claude/skills/<name>`. `paths.skillRoot` in the toolchain configuration file names it, as a path or as `<repository>`: the nearest directory at or above the package that holds `.git`, or else a workspace file, or with neither the package directory. Without the key, init finds that directory, confirms it at a terminal, and writes the answer as the key; off a terminal the skill root is the package directory.
 _Avoid_: Skills root, repository root (for the setting), skills folder, agent target
 
 **Authoring skill**:
