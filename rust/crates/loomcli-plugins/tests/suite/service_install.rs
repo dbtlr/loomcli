@@ -731,6 +731,37 @@ async fn an_output_folder_under_one_the_user_can_write_but_not_search_asks_for_b
 }
 
 #[tokio::test(start_paused = true)]
+async fn every_child_that_looks_for_the_unit_names_it_when_its_folder_cannot_be_searched() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let box_ = sandbox();
+    let unit = box_.unit_path("linux");
+    let folder = unit.parent().unwrap();
+    fs::create_dir_all(folder).unwrap();
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o600)).unwrap();
+    let mut results = Vec::new();
+    for child in ["status", "start", "stop", "restart", "uninstall"] {
+        results.push(run(&box_, &["service", child], &Scenario::default()).await);
+    }
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();
+    for result in results {
+        assert_eq!(
+            result,
+            ran(
+                1,
+                "",
+                &format!(
+                    "Cannot read {} because you do not have permission to reach or read it. Make it readable, then run the command again.\n",
+                    unit.display()
+                )
+            )
+        );
+    }
+    assert_eq!(box_.calls(), Vec::<String>::new());
+}
+
+#[tokio::test(start_paused = true)]
 async fn uninstall_names_a_record_folder_it_cannot_list_before_it_stops_or_disables_the_unit() {
     if rustix::process::geteuid().is_root() {
         return;

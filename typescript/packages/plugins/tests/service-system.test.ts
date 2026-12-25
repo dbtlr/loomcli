@@ -726,6 +726,12 @@ describe('the output', () => {
       ({ log }) => `${log} is not a file that svc owns. Remove it, then run the command again.`,
     ],
     [
+      'a folder that is a link to nothing',
+      ({ log, root }) => symlinkSync(join(root, 'gone'), dirname(log)),
+      ({ log }) =>
+        `Cannot reach ${log} because one of its folders is a link to a folder that does not exist. Create that folder or remove the link, then run the command again.`,
+    ],
+    [
       'a file where the folder is needed',
       ({ log }) => {
         writeFileSync(dirname(log), '');

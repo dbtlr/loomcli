@@ -16,7 +16,8 @@ use super::places::SystemPlaces;
 use super::{command_phrases, messages};
 use crate::change_events::file_written;
 use crate::installation::{
-    InstallationError, create_directory, create_exclusively, lstat, missing_parents, write_failure,
+    InstallationError, create_directory, create_exclusively, lstat, lstat_if_present,
+    missing_parents, write_failure,
 };
 
 /// The mode of each folder root creates, whatever the umask.
@@ -95,7 +96,7 @@ pub(super) fn check_output(
     if !walked.last().is_some_and(|last| last.metadata.is_dir()) {
         return Err(FatalError::new(command_phrases::output_folder_blocked(unit, folder)).into());
     }
-    let held = lstat(output).map_err(InstallationError::from)?;
+    let held = lstat_if_present(output, output).map_err(InstallationError::from)?;
     if held.is_some_and(|held| !held.is_file() || held.uid() != account.uid) {
         let sentence = messages::output_not_owned(&account.facts.name, output);
         return Err(FatalError::new(sentence).into());

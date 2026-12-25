@@ -175,12 +175,7 @@ impl Prepared<'_> {
 
     /// Whether anything is at the unit's path: a file, a link, a directory, or any other kind.
     pub(super) fn is_installed(&self) -> Result<bool, Error> {
-        match exists(&self.unit.path) {
-            Err(error) if !self.unit.scope.is_user() => Err(InstallationError::from(error).into()),
-            // A user's unit folder that cannot be read still reaches core as a foreign error, where
-            // the reference names the path.
-            found => Ok(found?),
-        }
+        Ok(exists(&self.unit.path).map_err(InstallationError::from)?)
     }
 
     /// Whether the system service is the one installed, for a child that acts on the user's.

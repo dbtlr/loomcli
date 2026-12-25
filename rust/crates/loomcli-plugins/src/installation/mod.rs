@@ -207,7 +207,7 @@ pub use lines::{InstalledLine, StartupLinesOutcome};
 #[cfg(any(feature = "agent-hooks", feature = "service"))]
 pub(crate) use reach::read_failure;
 #[cfg(feature = "service")]
-pub(crate) use reach::write_failure;
+pub(crate) use reach::{lstat_if_present, write_failure};
 pub use record::{
     Committed, CommittedFile, FolderDigest, FolderPrior, JsonEntry, Pending, PendingEntry,
     PendingFile, PendingFolder, PendingLine, PendingRegistration, PluginFile, RecordModes,

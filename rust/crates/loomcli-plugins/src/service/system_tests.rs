@@ -943,7 +943,14 @@ type Occupy = fn(&SystemBox) -> String;
 
 #[tokio::test]
 async fn an_output_root_cannot_keep_for_the_account_fails_before_the_unit_is_written() {
-    let refusals: [Occupy; 4] = [
+    let refusals: [Occupy; 5] = [
+        |system| {
+            symlink(system.root.join("gone"), system.log.parent().unwrap()).unwrap();
+            format!(
+                "Cannot reach {} because one of its folders is a link to a folder that does not exist. Create that folder or remove the link, then run the command again.",
+                system.log.display()
+            )
+        },
         |system| {
             let above = folder(system.log.parent().unwrap());
             set_mode(&above, 0o777);

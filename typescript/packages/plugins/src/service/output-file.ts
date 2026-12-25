@@ -19,7 +19,7 @@ import { FatalError } from '@loomcli/core';
 import type { Log } from '@loomcli/core';
 
 import { fileWritten } from '../change-events.js';
-import { createDirectory, missingParents } from '../installation/disk.js';
+import { createDirectory, lstatIfPresent, missingParents } from '../installation/disk.js';
 import { reading, writing } from '../installation/reach.js';
 import type { Account } from './account.js';
 import { outputFolderBlocked } from './command-phrases.js';
@@ -65,9 +65,12 @@ function changeableFolder(
   )?.path;
 }
 
-/** Refuses anything at the output's path but a regular file the account owns. */
+/**
+ * Refuses anything at the output's path but a regular file the account owns, and a path below a link
+ * to a folder that is not there.
+ */
 function requireOwnFile(path: string, account: Account): void {
-  const stats = reading(path, () => lstatSync(path, { throwIfNoEntry: false }));
+  const stats = lstatIfPresent(path);
   if (stats !== undefined && !(stats.isFile() && stats.uid === account.uid)) {
     throw new FatalError(servicePhrase('outputNotOwned', account.name, path));
   }
