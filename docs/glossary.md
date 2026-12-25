@@ -1213,7 +1213,7 @@ The self-update plugin's look for a newer release behind the update notice: the 
 _Avoid_: Update notice (for the check), version check, update poll
 
 **Service unit**:
-The file that has the platform supervise one of the application's own Commands for the user: a systemd user unit on Linux or a launchd user agent on macOS, named by the application's reverse-DNS label. The service plugin writes it through the installation record, runs `host.program` with the declared argument words from home, and starts, stops, restarts, reports, and removes it.
+The file that has the platform supervise one of the application's own Commands, named by the application's reverse-DNS label. For a **user service** it is a systemd user unit on Linux or a launchd user agent on macOS, and for a **system service**, which starts at boot and runs as an account the operator names, a systemd system unit or a launchd daemon. The service plugin writes it, runs `host.program` with the declared argument words, and starts, stops, restarts, reports, and removes it.
 _Avoid_: Daemon (for the file), job, supervisor config
 
 **Start window**:
