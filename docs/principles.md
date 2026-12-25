@@ -33,6 +33,8 @@ Say what went wrong and how to proceed, in a [failure](core/failures.md) for the
 
 Authors can skip, replace or work around defaults. Core installs no plugins. First-party plugins use the same [public contract](core/plugin-contract.md) as anyone else. If help needs a private privilege, ask what an author writing a replacement would need.
 
+When the right answer depends on how an application works, the author decides. Where the choices are known, offer them as a setting, with Loom's choice as the default. Where they are open, offer a hook that receives the facts Loom has gathered. Loom refuses only what it cannot do safely or correctly itself, and a risk the author may accept is a fact to report.
+
 Constrain a declaration only when a projection needs that constraint to work. Name the projection and the affected Command. An MCP tool name limit gives core no reason to cap how deeply Commands nest.
 
 ## 5. One system per concept
