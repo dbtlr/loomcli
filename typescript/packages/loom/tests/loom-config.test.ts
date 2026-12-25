@@ -10,8 +10,9 @@
  *   it. `paths.application` and `paths.entry` place their modules, and the entry and the test
  *   import the application module by its relative path.
  * - `paths.out` names the entry's bundle in the scaffold's `bin`.
- * - `paths.changes` and `paths.changelog` move the fragment guide, and its text names the
- *   configured folder and changelog; the changelog skill names no package's paths.
+ * - `paths.changes` and `paths.changelog` move the fragment guide. Its text calls its folder this
+ *   directory and names the changelog relative to it, in the default layout and with folders
+ *   outside the package; the changelog skill names no package's paths.
  *   `changelog check` reads the configured folder.
  * - `paths.installer` renders `install.sh` at a monorepo's root and checks its drift there.
  * - A new application uses conventions whatever the configuration holds, a file `--config` names
@@ -23,7 +24,7 @@
  *   `.yml` file fails with code 2, naming its format, and a file of any other name reads as JSON.
  */
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { mockProcess } from '@loomcli/testing';
 import { afterEach, expect, test } from 'vite-plus/test';
@@ -126,7 +127,7 @@ test("paths.out names the entry's bundle in the scaffold's bin", async () => {
   expect(JSON.parse(read(directory, 'package.json')).bin).toEqual({ notes: 'build/cli.js' });
 });
 
-test('paths.changes and paths.changelog move the fragment guide, whose text names them, and the changelog skill names neither', async () => {
+test('paths.changes and paths.changelog move the fragment guide, which names the changelog from its folder, and the changelog skill names neither', async () => {
   const directory = configuredPackage({
     paths: { changelog: 'docs/CHANGELOG.md', changes: 'notes/changes' },
   });
@@ -136,11 +137,9 @@ test('paths.changes and paths.changelog move the fragment guide, whose text name
     'Wrote notes/changes/README.md.',
     'Wrote .agents/skills/loom-changelog/SKILL.md.',
   ]);
-  const changelog = { changelog: 'docs/CHANGELOG.md', changes: 'notes/changes' };
   const guide = read(directory, 'notes/changes/README.md');
-  expect(guide).toBe(renderManaged(fragmentGuide(changelog)));
-  expect(guide).toContain('`notes/changes/`');
-  expect(guide).toContain('`docs/CHANGELOG.md`');
+  expect(guide).toBe(renderManaged(fragmentGuide('../../docs/CHANGELOG.md')));
+  expect(guide).not.toContain('notes/changes');
   expect(guide).not.toContain('.changes');
   expect(read(directory, '.agents/skills/loom-typescript/SKILL.md')).not.toContain('notes/changes');
   const skill = read(directory, '.agents/skills/loom-changelog/SKILL.md');
@@ -383,3 +382,44 @@ test('--config naming a TOML or YAML file fails, because the bin reads JSON alon
     runLoom(directory, ['changelog', 'check', '--config', 'other.conf']),
   ).resolves.toEqual({ status: 0, stderr: '', stdout: 'Checked 1 fragment.\n' });
 });
+
+test.each([
+  ['the default layout', 'package.json', {}],
+  [
+    'both outside the package',
+    'package.json',
+    { changelog: '../../CHANGELOG.md', changes: '../../.changes' },
+  ],
+  ['the fragment folder alone outside the package', 'package.json', { changes: '../../.changes' }],
+  [
+    'both outside a Rust package',
+    'Cargo.toml',
+    { changelog: '../../CHANGELOG.md', changes: '../../.changes' },
+  ],
+])(
+  'with %s, each path the fragment guide prints resolves from its folder',
+  async (_name, manifest, paths: { changelog?: string; changes?: string }) => {
+    const root = temporaryRoot('loom-config-');
+    const directory = join(root, 'crates/core');
+    put(
+      directory,
+      manifest,
+      manifest === 'Cargo.toml'
+        ? '[package]\nname = "core"\nversion = "1.0.0"\n'
+        : '{ "name": "core", "version": "1.0.0" }\n',
+    );
+    put(directory, 'loom.config.json', `${JSON.stringify({ paths })}\n`);
+    const result = await runLoom(directory, ['init', '--only', 'changes'], root);
+    expect(result.status).toBe(0);
+    const folder = resolve(directory, paths.changes ?? '.changes');
+    const guide = readFileSync(join(folder, 'README.md'), 'utf8');
+    expect(guide).toContain('Keep fragments directly in this directory.');
+    const changelogs = [...guide.matchAll(/`(?<path>[^`\s]*CHANGELOG\.md)`/gu)].map(
+      (match) => match.groups?.path ?? '',
+    );
+    expect(changelogs).toHaveLength(3);
+    for (const path of changelogs) {
+      expect(resolve(folder, path)).toBe(resolve(directory, paths.changelog ?? 'CHANGELOG.md'));
+    }
+  },
+);

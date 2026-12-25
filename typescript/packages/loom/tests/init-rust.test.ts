@@ -51,7 +51,6 @@ import {
   rustEntry,
   rustLibraryRoot,
 } from '../src/content/rust-scaffold.js';
-import { conventionalFiles } from '../src/helpers/changelog.js';
 import { loomVersion } from '../src/helpers/loom-version.js';
 import { renderManaged } from '../src/helpers/managed.js';
 import { put, removeRoots, temporaryRoot } from './fixture.js';
@@ -200,7 +199,7 @@ test('in an empty directory --language rust scaffolds a new Rust application and
   expect(read(directory, 'src/main.rs')).toBe(rustEntry('notes'));
   expect(read(directory, testPath)).toBe(rustAssemblyTest('notes'));
   expect(read(directory, 'clippy.toml')).toBe(renderManaged(clippyConfig, 'toml'));
-  expect(read(directory, guidePath)).toBe(renderManaged(fragmentGuide(conventionalFiles, 'rust')));
+  expect(read(directory, guidePath)).toBe(renderManaged(fragmentGuide('../CHANGELOG.md', 'rust')));
   expect(read(directory, skillPath)).toBe(renderManaged(changelogSkill, 'markdown', loomVersion));
   const absent = [
     'package.json',
@@ -218,7 +217,9 @@ test('the fragment guide names cargo and Cargo.toml in a Rust package, not the T
   const directory = emptyDirectory();
   await runLoom(directory, ['init', '--language', 'rust']);
   const guide = read(directory, guidePath);
-  expect(guide).toContain('sets the version in `Cargo.toml`');
+  expect(guide).toContain(
+    "sets the version in the package's `Cargo.toml`, or in the workspace root's when the package inherits it,",
+  );
   expect(guide).not.toMatch(/package\.json|pnpm|npx|tsc/u);
 });
 

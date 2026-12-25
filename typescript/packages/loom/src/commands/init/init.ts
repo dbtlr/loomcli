@@ -595,7 +595,7 @@ async function runInit(
     writeLint(context);
   }
   if (selected('changes')) {
-    writeManaged(context, layout.guide, fragmentGuide(layout));
+    writeManaged(context, layout.guide, fragmentGuide(layout.guideChangelog));
   }
   if (run.skills !== undefined) {
     writeSkills(context, run.skills, await typescriptSkills());

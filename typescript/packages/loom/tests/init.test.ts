@@ -66,7 +66,6 @@ import { changelogSkill } from '../src/content/changelog-skill.js';
 import { fragmentGuide } from '../src/content/fragment-guide.js';
 import { installerScript } from '../src/content/installer-script.js';
 import { eslintConfig, oxlintConfig, typescriptConfig } from '../src/content/scaffold.js';
-import { conventionalFiles } from '../src/helpers/changelog.js';
 import { renderManaged } from '../src/helpers/managed.js';
 import { toolRanges } from '../src/helpers/tooling.js';
 import { put, removeRoots, temporaryRoot } from './fixture.js';
@@ -102,7 +101,7 @@ const testPath = 'src/application.test.ts';
 const skillPath = '.agents/skills/loom-changelog/SKILL.md';
 
 /** The fragment guide and the changelog skill a package with no configuration file gets. */
-const guide = fragmentGuide(conventionalFiles);
+const guide = fragmentGuide('../CHANGELOG.md');
 const skill = changelogSkill;
 
 /** The folder of the authoring skill, and each file the running loom renders there. */
