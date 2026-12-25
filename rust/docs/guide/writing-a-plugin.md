@@ -255,7 +255,7 @@ fn filters() -> Plugin {
 
 The hook sees the canonical path and the long spelling, including `--`. The candidate value is an `Option<&OsStr>`. When `attached` is true it holds everything after the first `=`, even an empty value. Otherwise it holds the next word if a string option could take it. `OptionClaim::string()` requires a value. `OptionClaim::flag()` rejects an attached value and leaves the following word alone. Omit `remap` to handle the occurrence directly. A replacement must be a complete option word, with any value attached. It cannot call the hook again or change a setting already applied, such as verbosity.
 
-Return `Ok(None)` to let the next plugin try, or `Err(error)` to hold a failure. If every plugin declines, the usual error stands. Declared spellings and misplaced options keep precedence. A bare `--` ends option parsing. Completion and invocation by name never call the hook. The application can describe its syntax in help. See the [shared hook contract](../../../docs/core/lifecycle-hooks.md#handling-an-unknown-long-option).
+Return `Ok(None)` to let the next plugin try, or `Err(error)` to hold a failure. If every plugin declines, the usual error stands. Declared spellings keep precedence, and so does an option that a visible Command below the routed one declares. A bare `--` ends option parsing. Completion and invocation by name never call the hook. The application can describe its syntax in help. See the [shared hook contract](../../../docs/core/lifecycle-hooks.md#handling-an-unknown-long-option).
 
 ## Extensions
 

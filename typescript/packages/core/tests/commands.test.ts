@@ -137,7 +137,7 @@ test.each([
   // The root's own -p carries routing on to get, which does not declare it.
   [
     ['--file', 'data.json', '-p', 'get', 'a.b'],
-    'Unknown option "-p". Supply a declared option; prefix a hyphenated path with "./".',
+    'Command "get" does not take "-p". Commands that take it: the root Command.',
   ],
   [['--file', 'data.json', 'get'], 'Argument "path" requires a value. Supply a value for "path".'],
   [
@@ -154,7 +154,7 @@ test.each([
   ],
   [
     ['-qp', '--file', 'data.json', 'get', 'a.b'],
-    'Unknown option "-p". Supply a declared option; prefix a hyphenated path with "./".',
+    'Command "get" does not take "-p". Commands that take it: the root Command.',
   ],
   [
     ['-qZ', '--file', 'data.json', 'get', 'a.b'],
@@ -162,7 +162,7 @@ test.each([
   ],
   [
     ['--file', 'data.json', 'get', '--pretty', 'a.b'],
-    'Unknown option "--pretty". Supply a declared option; prefix a hyphenated path with "./".',
+    'Command "get" does not take "--pretty". Commands that take it: the root Command.',
   ],
   [['--file'], 'Option "--file" requires a value. Supply a value after "--file".'],
   // The missing value is held, and routing continues to the unknown command, which ranks first.

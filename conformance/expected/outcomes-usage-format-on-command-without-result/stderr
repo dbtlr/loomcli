@@ -1,2 +1,2 @@
-outcomes: Unknown option "--format". Supply a declared option, or pass it as an argument after "--".
+outcomes: Command "show" does not take "--format". Commands that take it: the root Command, entries.
 Run "outcomes show --help" to see the usage.

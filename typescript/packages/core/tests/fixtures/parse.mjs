@@ -1,4 +1,11 @@
-import { Application, Command, override, plugin, UsageError } from '@loomcli/core';
+import {
+  Application,
+  Command,
+  MisplacedOptionError,
+  override,
+  plugin,
+  UsageError,
+} from '@loomcli/core';
 
 import { scenario as fixtureScenario } from './scenario.mjs';
 
@@ -13,6 +20,7 @@ async function runFixture(words, fixtureOptions = {}) {
     const facts = {
       render: (failure, { path }) =>
         `${JSON.stringify({
+          command: failure instanceof MisplacedOptionError ? failure.command : undefined,
           commands: failure.commands,
           message: failure.message,
           name: failure.name,
@@ -141,7 +149,73 @@ async function runFixture(words, fixtureOptions = {}) {
         .action(report([]));
     }
 
-    const code = await (scenario === 'rooted' ? rooted() : kit()).run({
+    /**
+     * Groups that declare options some of their children take. `vault` hides `--vault` and `--root`,
+     * as a group that only carries them to a child does, and `note` has an action. The root has one
+     * too, and declares `--trace`, which no child takes, and `--secret`, which `vault` declares too.
+     */
+    function grouped() {
+      const text = { type: 'string' };
+      const flag = { type: 'boolean' };
+      const leaf = (name, options = {}, settings = {}) => {
+        let command = new Command(name, settings);
+        for (const [option, config] of Object.entries(options)) {
+          command = command.option(option, config);
+        }
+        return command.passthrough().action(report([name]));
+      };
+      const vault = new Command('vault')
+        .option('vault', { aliases: ['store'], hidden: true, short: 'v', type: 'string' })
+        .option('root', { hidden: true, type: 'string' })
+        .option('hooks', { hidden: true, polarity: 'both', type: 'boolean' })
+        .option('secret', { hidden: true, type: 'string' })
+        .option('format', { hidden: true, type: 'string' })
+        .command(leaf('list'))
+        .command(
+          leaf('status', {
+            format: text,
+            hooks: { polarity: 'both', type: 'boolean' },
+            root: text,
+            vault: { aliases: ['store'], short: 'v', type: 'string' },
+          }),
+        )
+        .command(leaf('check', { root: text }))
+        .command(leaf('repair', { root: text, secret: text, vault: text }, { hidden: true }))
+        .command(leaf('fix', { secret: text, vault: text }, { deprecated: 'Use check instead.' }))
+        .command(leaf('audit', { secret: { hidden: true, type: 'string' } }))
+        .command(
+          new Command('index')
+            .option('format', { hidden: true, type: 'string' })
+            .option('vault', { hidden: true, type: 'string' })
+            .command(leaf('build', { format: text }))
+            .command(leaf('drop')),
+        );
+      const note = new Command('note')
+        .option('tag', text)
+        .option('draft', { hidden: true, type: 'boolean' })
+        .command(leaf('add', { draft: flag, tag: text }))
+        .command(leaf('show'))
+        .passthrough()
+        .action(report(['note']));
+      const attic = new Command('attic', { hidden: true })
+        .option('dust', flag)
+        .command(leaf('open', { dust: flag }))
+        .command(leaf('shut'))
+        .passthrough()
+        .action(report(['attic']));
+      return new Application('grouped', { plugins: [help], views: [override(UsageError, facts)] })
+        .option('trace', flag)
+        .option('secret', text)
+        .command(vault)
+        .command(note)
+        .command(attic)
+        .command(leaf('other', { nowhere: flag, secret: text, vault: text }))
+        .passthrough()
+        .action(report([]));
+    }
+
+    const scenarios = { grouped, rooted };
+    const code = await (scenarios[scenario] ?? kit)().run({
       process: createProcess({ argv }),
     });
     writeStdout(`resolved:${code}\n`);

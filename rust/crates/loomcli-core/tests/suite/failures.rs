@@ -424,6 +424,14 @@ fn each_token_fault_states_what_went_wrong_and_what_to_do() {
             )),
             "Option \"-p\" belongs to command \"cache clear\". Supply it after \"cache clear\".",
         ),
+        (
+            Box::new(MisplacedOptionError::not_taken(
+                "--vault",
+                path(&["vault", "list"]),
+                vec![path(&[]), path(&["vault", "status"])],
+            )),
+            "Command \"vault list\" does not take \"--vault\". Commands that take it: the root Command, vault status.",
+        ),
     ];
     for (failure, message) in cases {
         assert_eq!(failure.message(), message);
@@ -451,6 +459,14 @@ fn a_token_fault_keeps_its_facts() {
     assert_eq!((value.spelling(), value.value()), ("--quiet", "1"));
     let misplaced = MisplacedOptionError::new("-m", vec![vec!["get".to_owned()]]);
     assert_eq!(misplaced.commands(), [vec!["get".to_owned()]]);
+    assert_eq!(misplaced.command(), None);
+    let not_taken = MisplacedOptionError::not_taken(
+        "-m",
+        vec!["keys".to_owned()],
+        vec![vec!["get".to_owned()]],
+    );
+    assert_eq!(not_taken.commands(), [vec!["get".to_owned()]]);
+    assert_eq!(not_taken.command(), Some(&["keys".to_owned()][..]));
 }
 
 /// A right-to-left override, which would reorder the rest of a line on a terminal.

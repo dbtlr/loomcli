@@ -31,6 +31,9 @@ fn facts(path: &[String], error: &Error) -> Value {
     facts.insert("name".into(), json!(failure.class().name()));
     facts.insert("path".into(), json!(path));
     if let Some(misplaced) = failure.downcast_ref::<MisplacedOptionError>() {
+        if let Some(command) = misplaced.command() {
+            facts.insert("command".into(), json!(command));
+        }
         facts.insert("commands".into(), json!(misplaced.commands()));
         facts.insert("spelling".into(), json!(misplaced.spelling()));
     }
@@ -268,7 +271,14 @@ fn a_parents_own_option_faults_where_routing_reached() {
     let app = rooted();
     assert_eq!(
         held(&app, &["--verbose", "get", "a.b"]),
-        unknown("--verbose", &["get"])
+        json!({
+            "command": ["get"],
+            "commands": [[]],
+            "message": "Command \"get\" does not take \"--verbose\". Commands that take it: the root Command.",
+            "name": "MisplacedOptionError",
+            "path": ["get"],
+            "spelling": "--verbose",
+        })
     );
     assert_matches(
         &held(&app, &["--verbose", "--quiet=1", "get", "a.b"]),
@@ -296,7 +306,7 @@ fn a_parents_own_option_faults_where_routing_reached() {
     );
     assert_matches(
         &held(&app, &["--verbose=1", "get", "a.b"]),
-        &json!({ "name": "UnknownOptionError", "spelling": "--verbose" }),
+        &json!({ "command": ["get"], "name": "MisplacedOptionError", "spelling": "--verbose" }),
     );
     assert_eq!(
         held(&app, &["-p", "nope"]),

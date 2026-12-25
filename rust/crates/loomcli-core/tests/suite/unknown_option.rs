@@ -191,6 +191,45 @@ async fn only_local_parsing_calls_hooks_and_the_first_claim_wins() {
 }
 
 #[tokio::test]
+async fn a_hook_hears_an_option_only_a_group_above_declares_when_it_follows_the_command() {
+    let hook = Plugin::new("compat").on_unknown_option(|option| {
+        Ok((option.path == ["vault", "find"]).then(|| OptionClaim::string().remap(["--limit=5"])))
+    });
+    let vault = Command::new("vault")
+        .option("vault", Opt::string())
+        .command(
+            Command::new("find")
+                .option("limit", Opt::string())
+                .action(report),
+        )
+        .command(Command::new("list").action(report))
+        .command(
+            Command::new("status")
+                .option("vault", Opt::string())
+                .action(report),
+        );
+    let app = Application::new("app").plugins([hook]).command(vault);
+    let not_taken = |command: &str| {
+        usage(&format!(
+            "app: Command \"vault {command}\" does not take \"--vault\". Commands that take it: vault status."
+        ))
+    };
+    assert_eq!(
+        dispatched(&app, &["vault", "find", "--vault", "x"]).await["options"],
+        json!({ "limit": "5" })
+    );
+    assert_eq!(
+        run(&app, &["vault", "list", "--vault", "x"]).await,
+        not_taken("list")
+    );
+    // Routing already read the group's own option, so no hook hears it.
+    assert_eq!(
+        run(&app, &["vault", "--vault", "x", "find"]).await,
+        not_taken("find")
+    );
+}
+
+#[tokio::test]
 async fn a_hook_can_fail_or_handle_a_flag_without_reentering_the_hook() {
     let hook = Plugin::new("legacy").on_unknown_option(|option| match option.spelling {
         "--retired" => Err(InputError::new("This filter has retired. Use --eq.", vec![]).into()),

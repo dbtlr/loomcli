@@ -1,3 +1,2 @@
-projections: Unknown option "-o". Supply a declared option; prefix a hyphenated path with "./".
+projections: Command "ping" does not take "-o". Commands that take it: the root Command.
 Run "projections ping --help" to see the usage.
-Run "projections ping --about" to describe this command.

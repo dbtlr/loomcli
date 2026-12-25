@@ -98,6 +98,97 @@ fn rooted() -> App {
         .action(report)
 }
 
+/// Groups that declare options some of their children take. `vault` hides its options, as a group
+/// that only carries them to a child does, and `note` has an action. The root has one too, and
+/// declares `--trace`, which no child takes, and `--secret`, which `vault` declares too.
+fn grouped() -> App {
+    let vault_option = || Opt::string().short('v').aliases(["store"]);
+    let index = Command::new("index")
+        .option("format", Opt::string().hidden())
+        .option("vault", Opt::string().hidden())
+        .command(
+            Command::new("build")
+                .option("format", Opt::string())
+                .action(report),
+        )
+        .command(Command::new("drop").action(report));
+    let vault = Command::new("vault")
+        .option("vault", vault_option().hidden())
+        .option("root", Opt::string().hidden())
+        .option("hooks", Opt::boolean().polarity(Polarity::Both).hidden())
+        .option("secret", Opt::string().hidden())
+        .option("format", Opt::string().hidden())
+        .command(Command::new("list").action(report))
+        .command(
+            Command::new("status")
+                .option("format", Opt::string())
+                .option("hooks", Opt::boolean().polarity(Polarity::Both))
+                .option("root", Opt::string())
+                .option("vault", vault_option())
+                .action(report),
+        )
+        .command(
+            Command::new("check")
+                .option("root", Opt::string())
+                .action(report),
+        )
+        .command(
+            Command::new("repair")
+                .hidden()
+                .option("root", Opt::string())
+                .option("secret", Opt::string())
+                .option("vault", Opt::string())
+                .action(report),
+        )
+        .command(
+            Command::new("fix")
+                .deprecated("Use check instead.")
+                .option("secret", Opt::string())
+                .option("vault", Opt::string())
+                .action(report),
+        )
+        .command(
+            Command::new("audit")
+                .option("secret", Opt::string().hidden())
+                .action(report),
+        )
+        .command(index);
+    let note = Command::new("note")
+        .option("tag", Opt::string())
+        .option("draft", Opt::boolean().hidden())
+        .command(
+            Command::new("add")
+                .option("draft", Opt::boolean())
+                .option("tag", Opt::string())
+                .action(report),
+        )
+        .command(Command::new("show").action(report))
+        .action(report);
+    let attic = Command::new("attic")
+        .hidden()
+        .option("dust", Opt::boolean())
+        .command(
+            Command::new("open")
+                .option("dust", Opt::boolean())
+                .action(report),
+        )
+        .command(Command::new("shut").action(report))
+        .action(report);
+    let other = Command::new("other")
+        .option("nowhere", Opt::boolean())
+        .option("secret", Opt::string())
+        .option("vault", Opt::string())
+        .action(report);
+    Application::new("grouped")
+        .option("trace", Opt::boolean())
+        .option("secret", Opt::string())
+        .command(vault)
+        .command(note)
+        .command(attic)
+        .command(other)
+        .action(report)
+}
+
 const UNKNOWN: &str = "Supply a declared option; prefix a hyphenated path with \"./\".";
 
 fn unknown(application: &str, spelling: &str) -> Ran {
@@ -237,21 +328,118 @@ async fn a_parents_own_option_reaches_the_command_routing_reaches_at_every_depth
 }
 
 #[tokio::test]
-async fn a_parents_own_option_the_routed_command_does_not_declare_is_an_unknown_option() {
+async fn a_parents_own_option_the_routed_command_does_not_declare_names_the_commands_that_take_it()
+{
     let app = rooted();
     assert_eq!(
         run(&app, &["--verbose", "get", "a.b"]).await,
         usage(
-            "rooted: Unknown option \"--verbose\". Supply a declared option, or pass it as an argument after \"--\"."
+            "rooted: Command \"get\" does not take \"--verbose\". Commands that take it: the root Command."
         )
     );
     // The parent's option precedes the later global fault in word order, so it is the one held.
     assert_eq!(
         run(&app, &["--verbose", "--quiet=1", "get", "a.b"]).await,
         usage(
-            "rooted: Unknown option \"--verbose\". Supply a declared option, or pass it as an argument after \"--\"."
+            "rooted: Command \"get\" does not take \"--verbose\". Commands that take it: the root Command."
         )
     );
+}
+
+/// The fault of an option the routed Command does not take, with the Commands its sentence names.
+fn not_taken(command: &str, spelling: &str, takers: &str) -> Ran {
+    usage(&format!(
+        "grouped: Command \"{command}\" does not take \"{spelling}\". Commands that take it: {takers}."
+    ))
+}
+
+#[tokio::test]
+async fn an_option_a_group_declares_reads_alike_before_and_after_a_command_that_does_not_take_it() {
+    let app = grouped();
+    let cases: [(&[&str], &str, &str); 7] = [
+        (&["--vault", "x"], "--vault", "vault status"),
+        (&["--vault=x"], "--vault", "vault status"),
+        (&["-v", "x"], "-v", "vault status"),
+        (&["--store", "x"], "--store", "vault status"),
+        (&["--no-hooks"], "--no-hooks", "vault status"),
+        (&["--root", "x"], "--root", "vault status, vault check"),
+        (
+            &["--format", "x"],
+            "--format",
+            "vault status, vault index build",
+        ),
+    ];
+    for (words, spelling, takers) in cases {
+        let expected = not_taken("vault list", spelling, takers);
+        assert_eq!(
+            run(&app, &[&["vault"], words, &["list"]].concat()).await,
+            expected
+        );
+        assert_eq!(
+            run(&app, &[&["vault", "list"], words].concat()).await,
+            expected
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_group_with_an_action_is_named_first_unless_it_hides_the_option() {
+    let app = grouped();
+    assert_eq!(
+        run(&app, &["note", "--tag", "x", "show"]).await,
+        not_taken("note show", "--tag", "note, note add")
+    );
+    assert_eq!(
+        run(&app, &["note", "show", "--draft"]).await,
+        not_taken("note show", "--draft", "note add")
+    );
+}
+
+#[tokio::test]
+async fn the_nearest_group_that_declares_the_option_decides_at_any_depth() {
+    let app = grouped();
+    assert_eq!(
+        run(&app, &["vault", "index", "drop", "--format", "x"]).await,
+        not_taken("vault index drop", "--format", "vault index build")
+    );
+    // The nested group declares the option and has nothing to name, so `vault status` is not named.
+    assert_eq!(
+        run(&app, &["vault", "index", "drop", "--vault", "x"]).await,
+        unknown("grouped", "--vault")
+    );
+    // Of the Commands of `vault` that take `--secret`, each is hidden or deprecated, or hides it. The
+    // root and `other` take it too, and core does not look that far out.
+    assert_eq!(
+        run(&app, &["vault", "--secret", "x", "list"]).await,
+        unknown("grouped", "--secret")
+    );
+    // Routing stops at the spelling `vault index` does not declare, so that group is the one named.
+    assert_eq!(
+        run(&app, &["vault", "index", "--trace", "drop"]).await,
+        not_taken("vault index", "--trace", "the root Command")
+    );
+    assert_eq!(
+        run(&app, &["vault", "index", "drop", "--trace"]).await,
+        not_taken("vault index drop", "--trace", "the root Command")
+    );
+}
+
+#[tokio::test]
+async fn a_hidden_group_is_never_named_and_the_commands_reached_through_it_are() {
+    assert_eq!(
+        run(&grouped(), &["attic", "--dust", "shut"]).await,
+        not_taken("attic shut", "--dust", "attic open")
+    );
+}
+
+#[tokio::test]
+async fn an_option_no_group_on_the_path_declares_stays_unknown_whoever_else_declares_it() {
+    for spelling in ["--nowhere", "--nope", "--tag"] {
+        assert_eq!(
+            run(&grouped(), &["vault", "list", spelling]).await,
+            unknown("grouped", spelling)
+        );
+    }
 }
 
 #[tokio::test]
@@ -287,7 +475,7 @@ async fn a_value_class_the_routed_command_declares_differently_is_misplaced() {
     assert_eq!(
         run(&app, &["--verbose=1", "get", "a.b"]).await,
         usage(
-            "rooted: Unknown option \"--verbose\". Supply a declared option, or pass it as an argument after \"--\"."
+            "rooted: Command \"get\" does not take \"--verbose\". Commands that take it: the root Command."
         )
     );
 }
@@ -797,7 +985,8 @@ async fn rejects_each_structural_fault_without_dispatch() {
         // The root's own -p carries routing on to get, which does not declare it.
         (
             &["--file", "data.json", "-p", "get", "a.b"],
-            format!("Unknown option \"-p\". {UNKNOWN}"),
+            "Command \"get\" does not take \"-p\". Commands that take it: the root Command."
+                .to_owned(),
         ),
         (
             &["--file", "data.json", "get", "a.b", "c.d"],
@@ -813,7 +1002,8 @@ async fn rejects_each_structural_fault_without_dispatch() {
         ),
         (
             &["-qp", "--file", "data.json", "get", "a.b"],
-            format!("Unknown option \"-p\". {UNKNOWN}"),
+            "Command \"get\" does not take \"-p\". Commands that take it: the root Command."
+                .to_owned(),
         ),
         (
             &["-qZ", "--file", "data.json", "get", "a.b"],
@@ -821,7 +1011,8 @@ async fn rejects_each_structural_fault_without_dispatch() {
         ),
         (
             &["--file", "data.json", "get", "--pretty", "a.b"],
-            format!("Unknown option \"--pretty\". {UNKNOWN}"),
+            "Command \"get\" does not take \"--pretty\". Commands that take it: the root Command."
+                .to_owned(),
         ),
         (
             &["--file"],

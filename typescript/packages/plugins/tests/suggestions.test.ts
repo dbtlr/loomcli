@@ -50,7 +50,7 @@
  * `@loomcli/plugins/suggestions`, compiles against its declaration, and prints a suggestion.
  */
 
-import { Application } from '@loomcli/core';
+import { Application, Command } from '@loomcli/core';
 import { suggestions } from '@loomcli/plugins/suggestions';
 import { mockProcess } from '@loomcli/testing';
 import { oneOf } from '@loomcli/validators';
@@ -368,6 +368,28 @@ describe('the sentence', () => {
       'kit: Option "--color" belongs to command "opts". Supply it after "opts".\n',
     );
     expect(plugin).toEqual(core);
+  });
+});
+
+describe('an option a group declares', () => {
+  const app = new Application('kit', { plugins: [suggestions()] }).command(
+    new Command('vault')
+      .option('vault', { hidden: true, type: 'string' })
+      .command(new Command('list').option('limit', { type: 'string' }).action(() => {}))
+      .command(new Command('status').option('vault', { type: 'string' }).action(() => {})),
+  );
+
+  it.each([
+    [['vault', 'status', '--valut', 'x'], 'Unknown option "--valut". Did you mean "--vault"?'],
+    [['vault', 'list', '--limt', '2'], 'Unknown option "--limt". Did you mean "--limit"?'],
+    [
+      ['vault', 'list', '--vault', 'x'],
+      'Command "vault list" does not take "--vault". Commands that take it: vault status.',
+    ],
+  ])('%j reads the near spelling, or the Commands that take it', async (argv, sentence) => {
+    const mock = mockProcess({ argv });
+    await expect(app.run({ process: mock })).resolves.toBe(2);
+    expect(mock.stderr.text).toBe(`kit: ${sentence}\n`);
   });
 });
 

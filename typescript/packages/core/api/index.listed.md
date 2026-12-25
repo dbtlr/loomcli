@@ -948,6 +948,8 @@ declare function missingSubcommand(command: readonly string[], candidates: reado
 
 declare function missingValue(spelling: string): string;
 
+declare function optionNotTaken(command: readonly string[], spelling: string, takers: readonly (readonly string[])[]): string;
+
 declare function repeatedOption(spelling: string): string;
 
 declare function separateValues(spelling: string): string;

@@ -259,6 +259,19 @@ importers:
         specifier: workspace:*
         version: link:../../../packages/loom
 
+  conformance/apps/group-options:
+    dependencies:
+      '@loomcli/core':
+        specifier: workspace:*
+        version: link:../../../packages/core
+      '@loomcli/plugins':
+        specifier: workspace:*
+        version: link:../../../packages/plugins
+    devDependencies:
+      '@loomcli/loom':
+        specifier: workspace:*
+        version: link:../../../packages/loom
+
   conformance/apps/interrupted:
     dependencies:
       '@loomcli/core':

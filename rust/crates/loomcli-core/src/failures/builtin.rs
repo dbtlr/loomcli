@@ -540,7 +540,14 @@ impl RepeatedOptionError {
     }
 }
 
-/// An option word a visible Command below the one routing reached declares.
+/// An option word that belongs to other Commands than the one routing reached.
+///
+/// The sentence takes one of two forms:
+///
+/// - From [`new`](Self::new), the option belongs to a visible Command below the routed one, or to
+///   the routed Command, which declares a parent's own option with another value class.
+/// - From [`not_taken`](Self::not_taken), the routed Command does not take an option a Command
+///   above it declares, typed before or after the routed Command's name.
 #[derive(Debug, Failure)]
 #[failure(code = "misplaced-option")]
 pub struct MisplacedOptionError {
@@ -548,6 +555,12 @@ pub struct MisplacedOptionError {
     base: UsageError,
     spelling: String,
     commands: Vec<Vec<String>>,
+    command: Option<Vec<String>>,
+}
+
+/// Each path as the name a sentence gives it, its words joined by single spaces.
+fn joined_paths(paths: &[Vec<String>]) -> Vec<String> {
+    paths.iter().map(|path| path.join(" ")).collect()
 }
 
 impl MisplacedOptionError {
@@ -557,13 +570,31 @@ impl MisplacedOptionError {
         Self {
             base: UsageError::new(messages::misplaced_option(
                 &spelling,
-                &commands
-                    .iter()
-                    .map(|path| path.join(" "))
-                    .collect::<Vec<_>>(),
+                &joined_paths(&commands),
             )),
             spelling,
             commands,
+            command: None,
+        }
+    }
+
+    /// The spelling the routed Command does not take, the routed Command's path, and the paths of
+    /// the Commands that take it. An empty path is the root.
+    pub fn not_taken(
+        spelling: impl Into<String>,
+        command: Vec<String>,
+        commands: Vec<Vec<String>>,
+    ) -> Self {
+        let spelling = spelling.into();
+        Self {
+            base: UsageError::new(messages::option_not_taken(
+                &command,
+                &spelling,
+                &joined_paths(&commands),
+            )),
+            spelling,
+            commands,
+            command: Some(command),
         }
     }
 
@@ -573,10 +604,18 @@ impl MisplacedOptionError {
         &self.spelling
     }
 
-    /// The paths from the root of the Commands that declare it, in authoring order.
+    /// The path from the root of each Command the sentence names, in authoring order. An empty path
+    /// is the root.
     #[must_use]
     pub fn commands(&self) -> &[Vec<String>] {
         &self.commands
+    }
+
+    /// The path of the routed Command when it does not take an option a Command above it declares,
+    /// and `None` when the option belongs to the Commands named.
+    #[must_use]
+    pub fn command(&self) -> Option<&[String]> {
+        self.command.as_deref()
     }
 }
 

@@ -1,0 +1,1 @@
+group-options: Command "note show" does not take "--tag". Commands that take it: note, note add.
