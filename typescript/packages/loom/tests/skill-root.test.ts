@@ -30,6 +30,9 @@
  * 18, 19. The earlier `loom` folder, unedited, edited, headerless, linked, and under `--force`.
  * 20. A skill root at the home directory fails before anything is written.
  * 21. A linked `.claude` or `.claude/skills` gets no link and one warning.
+ * 22. `"<repository>"` names the root found on each run: a saved answer follows a package moved to
+ *     another depth, a workspace file finds the root, with no root the package directory is it, in a
+ *     TypeScript and a Rust package, only as the whole string, and the home refusal names it.
  */
 import {
   existsSync,
@@ -38,6 +41,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   symlinkSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -156,7 +160,7 @@ function skillLines(prefix: string): string[] {
 
 /** The line a run off a terminal prints for a found root it did not take. */
 function hint(value: string, kind = 'repository') {
-  return `The agent skills are in the package directory. To write them at ${value} instead, where agents working from the ${kind} root find them, set paths.skillRoot to "${value}" in loom.config.json.`;
+  return `The agent skills are in the package directory. To write them at ${value} instead, where agents working from the ${kind} root find them, set paths.skillRoot to "<repository>" in loom.config.json.`;
 }
 
 const question = 'Where should loom init write the agent skills?';
@@ -189,7 +193,7 @@ test('1. a confirmed root writes the skills and links there and the key in a new
   expectSkillsAt(root, '.');
   expect(read(root, join(typescriptFolder, 'SKILL.md'))).toMatch(/^---\nname: loom-typescript\n/u);
   expect(JSON.parse(read(root, 'apps/notes/loom.config.json'))).toEqual({
-    paths: { skillRoot: '../..' },
+    paths: { skillRoot: '<repository>' },
   });
   expect(existsSync(join(root, 'apps/notes/.agents'))).toBe(false);
   expect(existsSync(join(root, 'apps/notes/.claude'))).toBe(false);
@@ -355,7 +359,7 @@ test('7. an existing loom.config.json keeps its comments and other keys when it 
       '  "name": "notes",',
       '  "paths": {',
       '    "source": "src", // Sources.',
-      '    "skillRoot": "../.."',
+      '    "skillRoot": "<repository>"',
       '  }',
       '}',
       '',
@@ -370,48 +374,48 @@ test.each([
   [
     'an object on one line',
     '{ "name": "notes" }\n',
-    '{ "name": "notes", "paths": { "skillRoot": "../.." } }\n',
+    '{ "name": "notes", "paths": { "skillRoot": "<repository>" } }\n',
   ],
   [
     'an object with a trailing comma and a comment',
     '{\n  "name": "notes", // Mine.\n}\n',
-    '{\n  "name": "notes", // Mine.\n  "paths": {\n    "skillRoot": "../.."\n  }\n}\n',
+    '{\n  "name": "notes", // Mine.\n  "paths": {\n    "skillRoot": "<repository>"\n  }\n}\n',
   ],
   [
     'a paths object whose last member’s comment holds a comma',
     '{\n  "paths": {\n    "changelog": "CHANGELOG.md" // the log, kept by hand\n  }\n}\n',
-    '{\n  "paths": {\n    "changelog": "CHANGELOG.md", // the log, kept by hand\n    "skillRoot": "../.."\n  }\n}\n',
+    '{\n  "paths": {\n    "changelog": "CHANGELOG.md", // the log, kept by hand\n    "skillRoot": "<repository>"\n  }\n}\n',
   ],
   [
     'an object whose last member’s comment holds a comma',
     '{\n  "name": "notes" // the release name, lowercase\n}\n',
-    '{\n  "name": "notes", // the release name, lowercase\n  "paths": {\n    "skillRoot": "../.."\n  }\n}\n',
+    '{\n  "name": "notes", // the release name, lowercase\n  "paths": {\n    "skillRoot": "<repository>"\n  }\n}\n',
   ],
   [
     'an object whose comment on its own line after the last member holds a comma',
     '{\n  "name": "notes"\n  // paths: set later, maybe\n}\n',
-    '{\n  "name": "notes",\n  "paths": {\n    "skillRoot": "../.."\n  }\n  // paths: set later, maybe\n}\n',
+    '{\n  "name": "notes",\n  "paths": {\n    "skillRoot": "<repository>"\n  }\n  // paths: set later, maybe\n}\n',
   ],
   [
     'an object whose block comment after the last member holds a comma',
     '{ "name": "notes" /* lowercase, short */ }\n',
-    '{ "name": "notes", "paths": { "skillRoot": "../.." } /* lowercase, short */ }\n',
+    '{ "name": "notes", "paths": { "skillRoot": "<repository>" } /* lowercase, short */ }\n',
   ],
   [
     'an object whose trailing comma is on a line of its own',
     '{\n  "name": "notes"\n  ,\n}\n',
-    '{\n  "name": "notes",\n  "paths": {\n    "skillRoot": "../.."\n  }\n  ,\n}\n',
+    '{\n  "name": "notes",\n  "paths": {\n    "skillRoot": "<repository>"\n  }\n  ,\n}\n',
   ],
   [
     'a paths object whose trailing comma follows a comment on a later line',
     '{\n  "paths": {\n    "source": "src" // The sources.\n    ,\n  }\n}\n',
-    '{\n  "paths": {\n    "source": "src", // The sources.\n    "skillRoot": "../.."\n    ,\n  }\n}\n',
+    '{\n  "paths": {\n    "source": "src", // The sources.\n    "skillRoot": "<repository>"\n    ,\n  }\n}\n',
   ],
-  ['an empty object', '{}\n', '{\n  "paths": {\n    "skillRoot": "../.."\n  }\n}\n'],
+  ['an empty object', '{}\n', '{\n  "paths": {\n    "skillRoot": "<repository>"\n  }\n}\n'],
   [
     'an empty paths object',
     '{\n\t"paths": {}\n}\n',
-    '{\n\t"paths": {\n\t\t"skillRoot": "../.."\n\t}\n}\n',
+    '{\n\t"paths": {\n\t\t"skillRoot": "<repository>"\n\t}\n}\n',
   ],
 ])('7. %s gains the key and keeps the rest', async (_name, before, after) => {
   const root = monorepo({ 'apps/notes/loom.config.json': before });
@@ -724,7 +728,7 @@ test('15. a new application asks and writes its own loom.config.json, ignoring t
   expect(result.status).toBe(0);
   expect(result.stderr).toContain(question);
   expect(JSON.parse(read(root, 'apps/new/loom.config.json'))).toEqual({
-    paths: { skillRoot: '../..' },
+    paths: { skillRoot: '<repository>' },
   });
   expect(read(root, 'apps/loom.config.json')).toBe(above);
   expectSkillsAt(root, '.');
@@ -913,3 +917,80 @@ test.each([
     expect(dirname(join(root, 'other'))).toBe(root);
   },
 );
+
+/** A configuration file whose skill root is the reserved value. */
+const rootKey = '{ "paths": { "skillRoot": "<repository>" } }\n';
+
+test.each([
+  ['TypeScript', 'package.json', typescriptManifest],
+  ['Rust', 'Cargo.toml', rustManifest],
+])(
+  '22. the saved answer of a %s package still names the repository root after the package moves to another depth',
+  async (_language, manifest, body) => {
+    const root = sandbox({ [`apps/notes/${manifest}`]: body });
+    const first = await run(root, 'apps/notes', ['init', '--only', 'skill'], { keys: [enter] });
+    expect(first.status).toBe(0);
+    // The question shows the directory it writes to, and the file holds the reserved value.
+    expect(first.stderr).toContain('../..');
+    expect(JSON.parse(read(root, 'apps/notes/loom.config.json'))).toEqual({
+      paths: { skillRoot: '<repository>' },
+    });
+    mkdirSync(join(root, 'apps/tools/cli'), { recursive: true });
+    renameSync(join(root, 'apps/notes'), join(root, 'apps/tools/cli/notes'));
+    const moved = await run(root, 'apps/tools/cli/notes', ['init', '--only', 'skill'], {
+      keys: [],
+    });
+    expect(moved).toEqual({ status: 0, stderr: '', stdout: '' });
+    expect(existsSync(join(root, 'apps/tools/.agents'))).toBe(false);
+    expect(existsSync(join(root, 'apps/tools/cli/notes/.agents'))).toBe(false);
+  },
+);
+
+test('22. with no .git, "<repository>" names the workspace root, with no question and no line', async () => {
+  const root = sandbox(
+    {
+      'apps/notes/loom.config.json': rootKey,
+      'apps/notes/package.json': typescriptManifest,
+      'pnpm-workspace.yaml': 'packages:\n  - apps/*\n',
+    },
+    [],
+  );
+  const result = await run(root, 'apps/notes', ['init', '--only', 'skill'], { keys: [] });
+  expect(result).toEqual({
+    status: 0,
+    stderr: '',
+    stdout: [...skillLines('../..'), ''].join('\n'),
+  });
+  expectSkillsAt(root, '.');
+});
+
+test('22. with neither marker, "<repository>" names the package directory', async () => {
+  const root = sandbox(
+    { 'apps/notes/loom.config.json': rootKey, 'apps/notes/package.json': typescriptManifest },
+    [],
+  );
+  const result = await run(root, 'apps/notes', ['init', '--only', 'skill']);
+  expect(result).toEqual({ status: 0, stderr: '', stdout: [...skillLines(''), ''].join('\n') });
+  expectSkillsAt(root, 'apps/notes');
+});
+
+test('22. "<repository>" inside a longer path is a folder name', async () => {
+  const root = monorepo({
+    'apps/notes/loom.config.json': '{ "paths": { "skillRoot": "<repository>/shared" } }\n',
+  });
+  const result = await run(root, 'apps/notes', ['init', '--only', 'skill']);
+  expect(result.status).toBe(0);
+  expectSkillsAt(root, 'apps/notes/<repository>/shared');
+});
+
+test('22. "<repository>" that falls back to a package above the home directory fails and names the value', async () => {
+  const root = sandbox({ 'loom.config.json': rootKey, 'package.json': typescriptManifest }, []);
+  mkdirSync(join(root, 'home'));
+  const before = snapshot(root);
+  const result = await run(root, '.', ['init', '--only', 'skill'], { home: join(root, 'home') });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain(
+    'paths.skillRoot in loom.config.json names <repository>, which here is the package directory, your home directory or a folder above it, where .agents/skills and .claude/skills are the global skill folders of every agent on this machine. Run loom init in a package below your home directory, or set paths.skillRoot to a folder below it.',
+  );
+  expect(snapshot(root)).toEqual(before);
+});

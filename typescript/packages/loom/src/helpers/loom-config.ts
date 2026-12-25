@@ -37,6 +37,14 @@ import {
 const pathValue = optional(pipe(string(), minLength(1)));
 
 /**
+ * The value of `paths.skillRoot` that names the found root: the nearest repository root, or else
+ * workspace root, or with neither the package directory. `loom init` finds it on each run, so a
+ * package that moves inside its repository keeps its skill root. Only that key takes it, and only
+ * as the whole string.
+ */
+const repositoryRootValue = '<repository>';
+
+/**
  * The application's release name: a portable name, because it becomes a file name,
  * a URL segment, a Ruby string, and a shell word. Any other value is an issue at `name`.
  */
@@ -129,8 +137,9 @@ const packageLanguages = ['rust', 'typescript'] as const;
  * does not describe, so an unknown key is ignored. `language` decides a package's language only
  * when its manifests cannot. `name` is the release name that `loom build`,
  * `loom release formula`, and `loom init` read, and `tagPrefix` the text before `v<version>` in a
- * release's tag, which `loom build --release`, `loom release formula`, and `loom init` read. `paths.skillRoot` names the
- * skill root, which only `loom init` reads. The file names no skills folder, which
+ * release's tag, which `loom build --release`, `loom release formula`, and `loom init` read.
+ * `paths.skillRoot` names the
+ * skill root, as a path or as `<repository>`, which only `loom init` reads. The file names no skills folder, which
  * the skills plugin's `folder` setting names. `sharedVersion` passes through as written, and
  * `loom changelog write` checks it as one value and fails on a malformed one.
  */
@@ -257,4 +266,4 @@ export type PackageLanguage = (typeof packageLanguages)[number];
 /** One release asset platform, such as `linux-x64-musl`. */
 export type NpmPlatform = (typeof npmPlatforms)[number];
 
-export { npmPlatforms };
+export { npmPlatforms, repositoryRootValue };

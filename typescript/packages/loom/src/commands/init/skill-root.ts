@@ -7,7 +7,7 @@ import { parse } from 'smol-toml';
 
 import { withoutByteOrderMark } from '../../helpers/byte-order-mark.js';
 import { withPathKey } from '../../helpers/config-key.js';
-import { packageRelative } from '../../helpers/loom-config.js';
+import { packageRelative, repositoryRootValue } from '../../helpers/loom-config.js';
 import type { LoomConfig } from '../../helpers/loom-config.js';
 import { readFile, write, writeFile } from './files.js';
 import type { FileRun } from './files.js';
@@ -20,15 +20,17 @@ import {
   skillRootIsHome,
   skillRootKeyIsHome,
   skillRootQuestion,
+  skillRootRepositoryIsHome,
   workspaceRootChoice,
 } from './messages.js';
 
 /*
  * The skill root of one `loom init` run: the directory under which init writes the
- * skills it manages. `paths.skillRoot` names it. Without the key, init finds the nearest repository
- * root, or else workspace root, at or above the package directory, asks at a terminal, and writes
- * the answer as the key; off a terminal the skill root is the package directory, and init names the
- * key in one line after the skill lines.
+ * skills it manages. `paths.skillRoot` names it, as a path or as `<repository>`, the found root.
+ * The found root is the nearest repository root, or else workspace root, at or above the package
+ * directory. Without the key, init asks at a terminal whether to use it and writes the answer as
+ * the key; off a terminal the skill root is the package directory, and init names the key in one
+ * line after the skill lines.
  */
 
 /** The configuration file the bin reads and the one key init writes into it. */
@@ -46,7 +48,7 @@ interface FoundRoot {
 /**
  * Where the run writes the skills, and what it does beside them: the key it writes, as the value
  * and the file it adds the key to, or `undefined` to create `loom.config.json`; and the root it
- * names off a terminal, which it did not take.
+ * names off a terminal, which it did not take, as the path to it and the marker that found it.
  */
 interface SkillRootPlan {
   readonly hint?: { readonly kind: RootKind; readonly value: string };
@@ -169,20 +171,25 @@ function foundRoot(directory: string, host: PlanContext['host']): FoundRoot {
  * Refuses a skill root whose real path is the home directory or a directory above it, where
  * `.agents/skills` and `.claude/skills` are the global folders of every agent on the machine.
  */
-function refuseHome(context: PlanContext, root: string, keyed: boolean) {
+function refuseHome(context: PlanContext, root: string, keyed?: string) {
   const home = realOrResolved(context.host.home);
   if (!isInside(home, realOrResolved(root))) {
     return;
   }
   const shown = packageRelative(context.directory, root);
-  if (keyed) {
-    const file = packageRelative(
-      context.directory,
-      context.configFile ?? join(context.directory, configFileName),
-    );
-    throw new Error(skillRootKeyIsHome(file, shown));
+  if (keyed === undefined) {
+    throw new Error(skillRootIsHome(shown));
   }
-  throw new Error(skillRootIsHome(shown));
+  const file = packageRelative(
+    context.directory,
+    context.configFile ?? join(context.directory, configFileName),
+  );
+  // The found root is never at or above home, so there `<repository>` is the package directory.
+  throw new Error(
+    keyed === repositoryRootValue
+      ? skillRootRepositoryIsHome(file)
+      : skillRootKeyIsHome(file, shown),
+  );
 }
 
 /** Asks where to write the skills, the found root first and by default, then the package directory. */
@@ -204,18 +211,22 @@ async function askRoot(context: PlanContext, found: FoundRoot & { kind: RootKind
 
 /**
  * The skill root of a run that writes the piece `skill`, decided before init writes any file: the
- * key's value when it is set; else, at a terminal, the root the operator picks, which the run then
- * writes as the key; else the package directory. A root at or above the home directory fails.
+ * directory the key names when it is set; else, at a terminal, the one the operator picks, which
+ * the run then writes as the key; else the package directory. A root at or above the home
+ * directory fails.
  */
 async function planSkillRoot(context: PlanContext): Promise<SkillRootPlan> {
   const { directory } = context;
   const keyed = context.noConfig ? undefined : context.config.paths?.skillRoot;
   if (keyed !== undefined) {
-    const root = resolve(directory, keyed);
-    refuseHome(context, root, true);
+    const root =
+      keyed === repositoryRootValue
+        ? foundRoot(directory, context.host).directory
+        : resolve(directory, keyed);
+    refuseHome(context, root, keyed);
     return { root };
   }
-  refuseHome(context, directory, false);
+  refuseHome(context, directory);
   const found = foundRoot(directory, context.host);
   if (found.kind === undefined || found.directory === directory) {
     return { root: directory };
@@ -226,8 +237,10 @@ async function planSkillRoot(context: PlanContext): Promise<SkillRootPlan> {
   }
   const answer = await askRoot(context, { directory: found.directory, kind: found.kind });
   const root = resolve(directory, answer);
-  refuseHome(context, root, false);
-  return { key: { file: context.configFile, value: answer }, root };
+  refuseHome(context, root);
+  // The accepted found root is saved by name, so it stays the root after the package moves.
+  const saved = answer === '.' ? answer : repositoryRootValue;
+  return { key: { file: context.configFile, value: saved }, root };
 }
 
 /** A new `loom.config.json` that holds `paths.skillRoot` alone. */

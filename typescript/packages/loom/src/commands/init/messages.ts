@@ -191,13 +191,17 @@ function configWithoutObject(file: string): string {
 
 function skillRootHint(value: string, kind: 'repository' | 'workspace'): string {
   if (kind === 'workspace') {
-    return `The agent skills are in the package directory. To write them at ${escaped(value)} instead, where agents working from the workspace root find them, set paths.skillRoot to "${escaped(value)}" in loom.config.json.`;
+    return `The agent skills are in the package directory. To write them at ${escaped(value)} instead, where agents working from the workspace root find them, set paths.skillRoot to "<repository>" in loom.config.json.`;
   }
-  return `The agent skills are in the package directory. To write them at ${escaped(value)} instead, where agents working from the repository root find them, set paths.skillRoot to "${escaped(value)}" in loom.config.json.`;
+  return `The agent skills are in the package directory. To write them at ${escaped(value)} instead, where agents working from the repository root find them, set paths.skillRoot to "<repository>" in loom.config.json.`;
 }
 
 function skillRootKeyIsHome(file: string, value: string): string {
   return `paths.skillRoot in ${escaped(file)} names ${escaped(value)}, which is your home directory or a folder above it, where .agents/skills and .claude/skills are the global skill folders of every agent on this machine. Set paths.skillRoot to a folder below your home directory, such as the repository root, then run loom init again.`;
+}
+
+function skillRootRepositoryIsHome(file: string): string {
+  return `paths.skillRoot in ${escaped(file)} names <repository>, which here is the package directory, your home directory or a folder above it, where .agents/skills and .claude/skills are the global skill folders of every agent on this machine. Run loom init in a package below your home directory, or set paths.skillRoot to a folder below it.`;
 }
 
 function skillRootIsHome(value: string): string {
@@ -300,6 +304,7 @@ export {
   skillRootIsHome,
   skillRootKeyIsHome,
   skillRootQuestion,
+  skillRootRepositoryIsHome,
   staleSkillFile,
   testRunnerQuestion,
   typescriptOption,
