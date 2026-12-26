@@ -1,5 +1,5 @@
 import { appendFileSync, closeSync, renameSync, statSync, unlinkSync } from 'node:fs';
-import { dirname, join, parse } from 'node:path';
+import { join, parse } from 'node:path';
 
 import { createFolders, isMissing, openLog } from './created.js';
 import type { Ownership } from './created.js';
@@ -115,7 +115,7 @@ function appendFailure({ ownership, path }: FileSink, record: string): unknown {
 function append(sink: FileSink, record: string): LoggingError | undefined {
   let failure = appendFailure(sink, record);
   if (isMissing(failure)) {
-    const uncreated = createFolders(dirname(sink.path), sink.ownership);
+    const uncreated = createFolders(sink.path, sink.ownership);
     if (uncreated !== undefined) {
       return uncreated;
     }

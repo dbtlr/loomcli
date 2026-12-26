@@ -97,7 +97,7 @@ interface Log {
 }
 
 /**
- * Where a hook writes: the outermost run's environment, home, platform, and stderr, which is
+ * Where a hook writes: the outermost run's environment, home, platform, user ID, and stderr, which is
  * `null` under an invocation by name, because that writes to no process stream, and a `log` that
  * records under the hook's own plugin.
  *

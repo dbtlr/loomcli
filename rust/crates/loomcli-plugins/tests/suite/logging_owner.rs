@@ -62,6 +62,8 @@ async fn a_run_as_root_in_folders_its_user_owns_creates_the_folders_and_the_file
     let result = run(&sandbox, &TWO, as_root(), settings).await;
     assert_eq!(result.reports, Vec::<String>::new());
     assert_eq!(lines(&file).len(), 2);
+    assert_eq!(names(&sandbox.root), ["home", "one", "state", "work"]);
+    assert_eq!(names(&sandbox.root.join("one")), ["two"]);
 }
 
 #[tokio::test]
@@ -125,7 +127,7 @@ async fn a_folder_that_cannot_be_given_its_user_is_removed_and_reported_with_its
         result.reports,
         [reported("EPERM", "create-directory", &outer)]
     );
-    assert!(!outer.exists());
+    assert_eq!(names(&sandbox.root), ["home", "state", "work"]);
 }
 
 #[tokio::test]
@@ -186,6 +188,18 @@ async fn any_other_run_creates_the_file_a_link_names_with_the_mode() {
     assert_eq!(result.reports, Vec::<String>::new());
     assert_eq!(lines(&target).len(), 2);
     assert_eq!(mode_of(&target), MODE);
+}
+
+#[tokio::test]
+async fn a_chain_of_links_to_a_missing_file_is_followed_a_relative_one_from_its_own_folder() {
+    let sandbox = Sandbox::new();
+    let elsewhere = sandbox.root.join("elsewhere");
+    fs::create_dir(sandbox.directory()).unwrap();
+    fs::create_dir(&elsewhere).unwrap();
+    symlink("../../elsewhere/second.jsonl", &sandbox.file).unwrap();
+    symlink("../target.jsonl", elsewhere.join("second.jsonl")).unwrap();
+    run(&sandbox, &TWO, Facts::default(), logging()).await;
+    assert_eq!(lines(&sandbox.root.join("target.jsonl")).len(), 2);
 }
 
 #[tokio::test]

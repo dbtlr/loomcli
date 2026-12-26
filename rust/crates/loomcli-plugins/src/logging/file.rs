@@ -121,9 +121,7 @@ fn append(sink: &FileSink<'_>, record: &str) -> Option<LoggingError> {
     if failure.kind() != ErrorKind::NotFound {
         return Some(failed(failure));
     }
-    if let Some(directory) = sink.path.parent()
-        && let Err(failure) = create_folders(directory, sink.ownership)
-    {
+    if let Err(failure) = create_folders(sink.path, sink.ownership) {
         return Some(failure);
     }
     append_once(sink, record).err().map(failed)

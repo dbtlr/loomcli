@@ -2,7 +2,10 @@
 //! and who they belong to. A run as root gives each one away, so a log in a user's home stays the
 //! user's.
 
+use std::collections::hash_map::RandomState;
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
+use std::hash::BuildHasher;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
@@ -122,32 +125,108 @@ fn missing_folders(folder: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(missing)
 }
 
-/// Creates one folder and answers whether this run made it: another process may have, just before.
-fn make_folder(folder: &Path) -> io::Result<bool> {
-    match fs::create_dir(folder) {
-        Ok(()) => Ok(true),
-        Err(error) if error.kind() == ErrorKind::AlreadyExists && folder.is_dir() => Ok(false),
-        Err(error) => Err(error),
-    }
+/// Whether a folder another process made is at `path` now, after creating it there failed.
+fn made_by_another(error: &io::Error, path: &Path) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::AlreadyExists | ErrorKind::DirectoryNotEmpty
+    ) && path.is_dir()
 }
 
-/// Creates the log's folder and each one missing above it, giving each away before it creates the
-/// next. The failure names the log's folder when one could not be created, and the folder itself
-/// when it could not be given away, which removes it.
-pub(super) fn create_folders(directory: &Path, ownership: Ownership) -> Result<(), LoggingError> {
-    let failed = |path: &Path, cause| {
-        LoggingError::failed(LoggingErrorKind::CreateDirectory, path.to_path_buf(), cause)
-    };
-    for folder in missing_folders(directory).map_err(|cause| failed(directory, cause))? {
-        if make_folder(&folder).map_err(|cause| failed(directory, cause))? {
-            give_folder(&folder, holder_of(&folder), ownership).map_err(|cause| {
-                // The first failure is the one to report.
-                let _ = fs::remove_dir(&folder);
-                failed(&folder, cause)
-            })?;
+/// A path beside `folder`, `.<name>.<random>.loom-staging`, unique to the attempt.
+fn staging_path(folder: &Path) -> PathBuf {
+    let random = RandomState::new().hash_one(std::process::id());
+    let mut name = OsString::from(".");
+    name.push(folder.file_name().unwrap_or_default());
+    name.push(format!(".{random:016x}.loom-staging"));
+    folder.with_file_name(name)
+}
+
+/// The failure to create the folder at `path` or to give it away.
+fn uncreated(path: &Path, cause: io::Error) -> LoggingError {
+    LoggingError::failed(LoggingErrorKind::CreateDirectory, path.to_path_buf(), cause)
+}
+
+/// Creates the missing folders, the outermost first, for a run that is not root's.
+fn make_folders(missing: &[PathBuf], directory: &Path) -> Result<(), LoggingError> {
+    for folder in missing {
+        if let Err(cause) = fs::create_dir(folder)
+            && !made_by_another(&cause, folder)
+        {
+            return Err(uncreated(directory, cause));
         }
     }
     Ok(())
+}
+
+/// Creates the missing folders and the empty log file under `staging`, each given away.
+fn stage(
+    staging: &Path,
+    missing: &[PathBuf],
+    path: &Path,
+    ownership: Ownership,
+) -> Result<(), LoggingError> {
+    let directory = holder_of(path);
+    let mut staged = staging.to_path_buf();
+    for (index, folder) in missing.iter().enumerate() {
+        if index > 0 {
+            staged.push(folder.file_name().unwrap_or_default());
+        }
+        fs::create_dir(&staged).map_err(|cause| uncreated(directory, cause))?;
+        give_folder(&staged, holder_of(&staged), ownership)
+            .map_err(|cause| uncreated(folder, cause))?;
+    }
+    staged.push(path.file_name().unwrap_or_default());
+    open_new(&staged, ownership)
+        .map(|_| ())
+        .map_err(|cause| LoggingError::failed(LoggingErrorKind::Append, path.to_path_buf(), cause))
+}
+
+/// Creates the missing folders and the log file as root, beside the outermost folder's place, and
+/// renames them there at once when each has its owner. So no other run finds a folder that is still
+/// root's and leaves what it creates inside to root, and none is replaced under a run that uses it,
+/// because a rename replaces only an empty folder. A folder another process made first stays.
+fn place_folders(
+    missing: &[PathBuf],
+    path: &Path,
+    ownership: Ownership,
+) -> Result<(), LoggingError> {
+    let Some(outermost) = missing.first() else {
+        return Ok(());
+    };
+    let staging = staging_path(outermost);
+    let placed = stage(&staging, missing, path, ownership).and_then(|()| {
+        match fs::rename(&staging, outermost) {
+            Err(cause) if !made_by_another(&cause, outermost) => {
+                Err(uncreated(holder_of(path), cause))
+            }
+            renamed => Ok(renamed.is_ok()),
+        }
+    });
+    if !matches!(placed, Ok(true)) {
+        // The first failure is the one to report.
+        let _ = fs::remove_dir_all(&staging);
+    }
+    placed.map(|_| ())
+}
+
+/// Creates each folder missing on the way to the log at `path`, and as root the log file too. The
+/// failure names the log's folder when a folder could not be created, and otherwise the folder or
+/// file that could not be given away.
+pub(super) fn create_folders(path: &Path, ownership: Ownership) -> Result<(), LoggingError> {
+    let directory = holder_of(path);
+    loop {
+        // Another process may have made only the first of them, so they are read again.
+        let missing = missing_folders(directory).map_err(|cause| uncreated(directory, cause))?;
+        if missing.is_empty() {
+            return Ok(());
+        }
+        if ownership.as_root {
+            place_folders(&missing, path, ownership)?;
+        } else {
+            make_folders(&missing, directory)?;
+        }
+    }
 }
 
 /// Opens the file at `path` to append, or answers `None` when no file is there.
@@ -176,20 +255,19 @@ fn open_new(path: &Path, ownership: Ownership) -> io::Result<Option<File>> {
     Ok(Some(file))
 }
 
-/// Opens or creates the file the link at `path` names. Root creates nothing there, because it would
-/// keep the file or hand it over wherever the link points.
-fn open_through_link(path: &Path, ownership: Ownership) -> io::Result<File> {
-    if ownership.as_root {
-        return OpenOptions::new().append(true).open(path);
+/// The path the link at `path` names, or `None` when no link is there.
+fn linked_path(path: &Path) -> io::Result<Option<PathBuf>> {
+    if !fs::symlink_metadata(path).is_ok_and(|found| found.is_symlink()) {
+        return Ok(None);
     }
-    let file = creating(ownership.mode).create(true).open(path)?;
-    set_mode(&file, ownership.mode)?;
-    Ok(file)
+    Ok(Some(holder_of(path).join(fs::read_link(path)?)))
 }
 
 /// Opens the log file to append, creating it in a folder that is there. Only a file this call
 /// created changes hands. One another process created first is opened, and one it then rotated away
-/// is created again, so only a link to a missing file is left without one.
+/// is created again, so only a link to a missing file is left without one. A run that is not root's
+/// creates the file the link names. Root creates nothing there, because it would keep the file or
+/// hand it over wherever the link points.
 pub(super) fn open_log(path: &Path, ownership: Ownership) -> io::Result<File> {
     loop {
         if let Some(file) = open_existing(path)? {
@@ -198,8 +276,13 @@ pub(super) fn open_log(path: &Path, ownership: Ownership) -> io::Result<File> {
         if let Some(file) = open_new(path, ownership)? {
             return Ok(file);
         }
-        if fs::symlink_metadata(path).is_ok_and(|found| found.is_symlink()) {
-            return open_through_link(path, ownership);
+        if let Some(linked) = linked_path(path)? {
+            // Opening the link again as root answers the system's own error for the missing file.
+            return if ownership.as_root {
+                OpenOptions::new().append(true).open(path)
+            } else {
+                open_log(&linked, ownership)
+            };
         }
     }
 }

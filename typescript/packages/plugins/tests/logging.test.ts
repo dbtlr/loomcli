@@ -671,6 +671,8 @@ test('a run as root in folders its user owns creates the folders and the file, a
   const result = await run(box, bursts(2), { onError: 'print', uid: rootId }, { file });
   expect(result).toEqual({ status: 0, stderr: '', stdout: '' });
   expect(lines(file)).toHaveLength(2);
+  expect(readdirSync(join(box.root, 'one'))).toEqual(['two']);
+  expect(readdirSync(box.root).toSorted(compare)).toEqual(['home', 'one', 'state', 'work']);
 });
 
 test.skipIf(!unprivileged || spareGroup === undefined)(
@@ -721,7 +723,7 @@ test.skipIf(!unprivileged)(
     const settings = { file: join(outer, 'two', 'notes.jsonl'), user: another };
     const result = await run(box, bursts(1), facts, settings);
     expect(result.stdout).toBe(failureOf('EPERM', 'create-directory', outer));
-    expect(existsSync(outer)).toBe(false);
+    expect(readdirSync(box.root).toSorted(compare)).toEqual(['home', 'state', 'work']);
   },
 );
 
@@ -784,6 +786,16 @@ test('any other run creates the file a link names, with the mode', async () => {
   expect(result.stdout).toBe('');
   expect(lines(target)).toHaveLength(2);
   expect(statSync(target).mode & permissionBits).toBe(0o664);
+});
+
+test('a chain of links to a missing file is followed, a relative one from its own folder', async () => {
+  const box = sandbox();
+  mkdirSync(dirname(box.file));
+  mkdirSync(join(box.root, 'elsewhere'));
+  symlinkSync('../../elsewhere/second.jsonl', box.file);
+  symlinkSync('../target.jsonl', join(box.root, 'elsewhere', 'second.jsonl'));
+  await run(box, bursts(2));
+  expect(lines(join(box.root, 'target.jsonl'))).toHaveLength(2);
 });
 
 test('as root a link to a file that exists is appended to', async () => {
