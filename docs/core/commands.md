@@ -280,7 +280,7 @@ With `--vault` declared on the group `vault` and on `vault status`, but not on `
 norn: Command "vault list" does not take "--vault". Commands that take it: vault status.
 ```
 
-A group often declares an option only to carry it to a child. Supplying the option after the group's name alone runs nothing, so no case names the group. With the same declarations, `norn --vault x` reports:
+A group often declares an option only to carry it to a child. Supplying the option after the group's name alone runs nothing, so cases 2 and 3 never name the group. With the same declarations, `norn --vault x` reports:
 
 ```text
 norn: Option "--vault" belongs to command "vault status". Supply it after "vault status".
