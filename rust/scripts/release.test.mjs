@@ -112,7 +112,7 @@ if (args[0] !== 'api' || !args.includes('--include')) {
 /**
  * Stands in for cargo. `package` writes a crate file whose bytes depend on the crate and the commit,
  * and `publish` lists the same bytes in the folder index, as a registry does. It fails for the crate
- * STAND_IN_REFUSE names.
+ * STAND_IN_REFUSE names, and refuses the upload alone of the one STAND_IN_REFUSE_UPLOAD names.
  */
 const standInCargo = `#!/usr/bin/env node
 const { spawnSync } = require('node:child_process');
@@ -126,7 +126,8 @@ const version = /^version = "(.*)"/m.exec(readFileSync('Cargo.toml', 'utf8'))[1]
 const commit = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
 const bytes = (crate) => crate + ' ' + version + ' ' + commit;
 for (const crate of after('-p')) {
-  if (crate === process.env.STAND_IN_REFUSE) {
+  const { STAND_IN_REFUSE: any, STAND_IN_REFUSE_UPLOAD: upload } = process.env;
+  if (crate === any || (args[0] === 'publish' && crate === upload)) {
     process.stderr.write('error: ' + crate + ' is refused\\n');
     process.exit(101);
   }
@@ -595,6 +596,165 @@ describe('package', () => {
     // The guard's tests hold it to this list of requirements.
     assert.deepEqual([...required].sort(), requirements);
   });
+});
+
+describe('publish', () => {
+  /** A repository whose checksums file holds what its release commit packages. */
+  function checkedFixture() {
+    const fixture = new Fixture();
+    writeFileSync(fixture.sums, sumsOf('0.22.0', fixture.first));
+    return fixture;
+  }
+
+  const publish = (fixture, args = [], options = {}) =>
+    fixture.run(
+      [
+        'publish',
+        `--sums=${fixture.sums}`,
+        '--registry=local',
+        `--index=${options.index ?? pathToFileURL(fixture.index).href}`,
+        ...args,
+      ],
+      options,
+    );
+
+  /** The crates each `cargo publish` named, in order. */
+  const uploads = (fixture) =>
+    fixture
+      .recorded('cargo')
+      .filter(({ args }) => args[0] === 'publish')
+      .map(({ args }) => args[args.indexOf('-p') + 1]);
+
+  test('publishes every crate in order, from packages it does not build', async () => {
+    const fixture = checkedFixture();
+
+    const result = await publish(fixture);
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(uploads(fixture), crates);
+    for (const { args, cwd } of fixture.recorded('cargo')) {
+      assert.equal(cwd, join(fixture.root, 'rust'));
+      assert.ok(args.includes('--no-verify') && args.includes('--locked'));
+      assert.equal(args[args.indexOf('--registry') + 1], 'local');
+    }
+  });
+
+  test('finishes a release that stopped partway, and a third run uploads nothing', async () => {
+    const fixture = checkedFixture();
+
+    assert.equal((await publish(fixture, ['--limit=3'])).code, 0);
+    assert.deepEqual(uploads(fixture), crates.slice(0, 3));
+    assert.equal((await publish(fixture)).code, 0);
+    assert.deepEqual(uploads(fixture), crates);
+    const third = await publish(fixture);
+
+    assert.equal(third.code, 0);
+    assert.match(third.stdout, /Nothing to publish/u);
+    assert.deepEqual(uploads(fixture), crates);
+  });
+
+  test('stops at the first upload that fails, and a later run continues there', async () => {
+    const fixture = checkedFixture();
+    // Only the upload is refused, because the packages are made before it.
+    const refused = await publish(fixture, [], { env: { STAND_IN_REFUSE_UPLOAD: 'loomcli-mcp' } });
+
+    assert.equal(refused.code, 1);
+    assert.match(refused.stderr, /loomcli-mcp/u);
+    assert.deepEqual(uploads(fixture), crates.slice(0, 5));
+    assert.equal((await publish(fixture)).code, 0);
+    assert.deepEqual(uploads(fixture).slice(5), crates.slice(4));
+  });
+
+  test('stops before the first upload when a published crate has other bytes', async () => {
+    const fixture = checkedFixture();
+    fixture.list('loomcli-testing', '0.22.0', digest('another source'));
+
+    const result = await publish(fixture);
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /loomcli-testing/u);
+    assert.ok(result.stderr.includes(digest('another source')));
+    assert.deepEqual(uploads(fixture), []);
+  });
+
+  test('stops before it reads the index when its packages differ from the checked ones', async () => {
+    const fixture = checkedFixture();
+    const sums = sumsOf('0.22.0', fixture.first);
+    const wrong = [
+      ['another checksum', sums.replace(/^[0-9a-f]{64}(?=  loomcli-core-)/mu, digest('other'))],
+      ['a crate left out', sums.replace(/^.*loomcli-core-.*\n/mu, '')],
+      ['an empty file', ''],
+    ];
+
+    for (const [name, text] of wrong) {
+      writeFileSync(fixture.sums, text);
+      const result = await publish(fixture, [], { index: 'http://127.0.0.1:1' });
+
+      assert.equal(result.code, 1, name);
+      assert.match(result.stderr, /loomcli-core/u, name);
+      assert.doesNotMatch(result.stderr, /index/u, name);
+    }
+    assert.deepEqual(uploads(fixture), []);
+  });
+
+  test('publishes nothing when one index read fails', async (context) => {
+    const fixture = checkedFixture();
+    const index = await serveIndex(context, (crate) => ({
+      status: crate === 'loomcli-testing' ? 500 : 404,
+    }));
+
+    const result = await publish(fixture, [], { index });
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /loomcli-testing.*500/u);
+    assert.deepEqual(uploads(fixture), []);
+  });
+
+  test('ends after the comparisons with --check-only', async () => {
+    const fixture = checkedFixture();
+
+    const passed = await publish(fixture, ['--check-only']);
+    fixture.list('loomcli-style', '0.22.0', digest('another source'));
+    const failed = await publish(fixture, ['--check-only']);
+
+    assert.equal(passed.code, 0, passed.stderr);
+    assert.equal(failed.code, 1);
+    assert.deepEqual(uploads(fixture), []);
+  });
+
+  test('refuses a commit after the release commit', async () => {
+    const fixture = checkedFixture();
+    fixture.write('docs/page.md', 'A page.\n');
+    fixture.commit('docs: add a page');
+
+    assert.equal((await publish(fixture)).code, 1);
+    assert.deepEqual(fixture.recorded('cargo'), []);
+  });
+
+  test('refuses a registry without its index, and an index without its registry', async () => {
+    const fixture = checkedFixture();
+    const sums = `--sums=${fixture.sums}`;
+
+    for (const option of ['--registry=local', `--index=${pathToFileURL(fixture.index).href}`]) {
+      const result = await fixture.run(['publish', sums, option]);
+
+      assert.equal(result.code, 2);
+      assert.match(result.stderr, /--registry and --index/u);
+    }
+    assert.deepEqual(fixture.recorded('cargo'), []);
+  });
+
+  for (const limit of ['0', '-1', 'three', '']) {
+    test(`refuses --limit=${limit} with status 2`, async () => {
+      const fixture = checkedFixture();
+
+      const result = await publish(fixture, [`--limit=${limit}`]);
+
+      assert.equal(result.code, 2);
+      assert.match(result.stderr, /^--limit/u);
+      assert.deepEqual(fixture.recorded('cargo'), []);
+    });
+  }
 });
 
 describe('guard', () => {

@@ -21,6 +21,8 @@ const usage = `Usage: release.mjs <command>
       Read what the release still misses, and check the release commit when anything is.
   package --sums <file> [--no-verify] [--registry <name>]
       Package the crates at the release commit, and write the SHA-256 of each one to the file.
+  publish --sums <file> [--check-only] [--limit <n>] [--registry <name> --index <url>]
+      Compare the packages with the file and the index, then publish the crates the index misses.
   guard --base <commit> [--head <commit>] --title <text>
       Check the version a pull request carries, and everything a release pull request pins to it.
 `;
@@ -367,6 +369,66 @@ function writePackages({ 'no-verify': unverified = false, registry, sums }) {
   process.stdout.write(lines.join(''));
 }
 
+/** Stops unless this checkout's packages are the ones whose checksums the file holds. */
+function requireSums(sums, packages, version) {
+  const lines = readFileSync(sums, 'utf8').split('\n');
+  const differing = [...packages].filter(
+    ([crate, checksum]) => !lines.includes(`${checksum}  ${packageName(crate, version)}`),
+  );
+  if (differing.length > 0) {
+    throw new Failure(
+      `${sums} does not hold the checksum of ${differing.map(([crate]) => crate).join(', ')} as packaged here. Nothing was uploaded. Check that both runs used the release commit and the pinned toolchain, then package again.`,
+    );
+  }
+}
+
+/** Stops when the index lists a crate with other bytes than its package. */
+function requireSameSource(packages, listed, version) {
+  const differing = [...packages].filter(
+    ([crate, checksum]) => ![undefined, checksum].includes(listed.get(crate)),
+  );
+  if (differing.length > 0) {
+    const lines = differing.map(
+      ([crate, checksum]) => `  ${crate}: the index lists ${listed.get(crate)}, packaged ${checksum}`,
+    );
+    throw new Failure(
+      `${version} was published from another source:\n${lines.join('\n')}\nPublish nothing more until that is settled. rust/docs/maintaining/release.md says how, under "When the workflow stops".`,
+    );
+  }
+}
+
+/** Publishes the crates the index misses, once every package matches the checked checksums. */
+async function publish({ 'check-only': checkOnly = false, index, limit, registry, sums }) {
+  if (limit !== undefined && !/^[1-9]\d*$/u.test(limit)) {
+    throw new InvalidArguments('--limit takes a whole number above zero.');
+  }
+  const repository = findRepository();
+  const { version } = requireReleaseCheckout(repository);
+  const packages = packageCrates(repository, version, { registry, verify: false });
+  requireSums(sums, packages, version);
+  const listed = await readIndex(index, version);
+  requireSameSource(packages, listed, version);
+  const missing = crates.filter((crate) => listed.get(crate) === undefined);
+  process.stdout.write(
+    missing.length === 0
+      ? `Nothing to publish: the index lists all eight crates at ${version}.\n`
+      : `The index misses ${missing.join(', ')} at ${version}.\n`,
+  );
+  if (checkOnly) {
+    return;
+  }
+  for (const crate of missing.slice(0, limit)) {
+    // cargo waits for the index to list the crate, so the next one resolves it.
+    const args = ['publish', '--no-verify', '--locked', ...registryArguments(registry), '-p', crate];
+    if (!cargo(repository, args)) {
+      throw new Failure(
+        `cargo publish failed for ${crate}, and its reason is above. The crates before it are published. Correct the cause, then run this again, which publishes the rest.`,
+      );
+    }
+    process.stdout.write(`Published ${crate} ${version}.\n`);
+  }
+}
+
 function printCommit() {
   process.stdout.write(`${findRelease(findRepository()).commit}\n`);
 }
@@ -501,6 +563,9 @@ function guard({ base, head, title }) {
   process.stdout.write('Rust release checks passed.\n');
 }
 
+/** Where a command that publishes reads and writes: crates.io, or a registry on this computer. */
+const registryOptions = { index: { type: 'string' }, registry: { type: 'string' } };
+
 const indexOption = { default: cratesIoIndex, type: 'string' };
 
 const commands = {
@@ -524,6 +589,16 @@ const commands = {
     run: writePackages,
   },
   plan: { options: { index: indexOption }, run: plan },
+  publish: {
+    options: {
+      ...registryOptions,
+      'check-only': { type: 'boolean' },
+      limit: { type: 'string' },
+      sums: { type: 'string' },
+    },
+    required: ['sums'],
+    run: publish,
+  },
 };
 
 async function main([name, ...args]) {
@@ -547,6 +622,13 @@ async function main([name, ...args]) {
   }
   if (values.index !== undefined && !/^(?:https?|file):\/\//u.test(values.index)) {
     throw new InvalidArguments('--index takes an http://, https://, or file:// URL.');
+  }
+  // One without the other would compare with one registry and publish to another.
+  if (command.options.index === registryOptions.index) {
+    if ((values.index === undefined) !== (values.registry === undefined)) {
+      throw new InvalidArguments('--registry and --index name one registry, so give both or neither.');
+    }
+    values.index ??= cratesIoIndex;
   }
   await command.run(values);
 }
