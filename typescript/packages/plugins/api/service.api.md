@@ -81,6 +81,7 @@ export interface ServiceSession {
 
 // @public
 export interface ServiceSettings {
+    readonly allowRootInstall?: true;
     readonly environment?: (host: Host, context: EnvironmentContext) => Readonly<Record<string, string>>;
     readonly installed?: (context: InstalledContext) => Promise<ServiceInstallExtras> | ServiceInstallExtras;
     readonly label: string;

@@ -38,9 +38,12 @@ function userOutput(home: string, output: string | undefined): string | undefine
   return output === undefined ? undefined : resolve(home, output);
 }
 
-/** Refuses root's install of a user service in another user's home, as under `sudo` on macOS. */
-function requireOwnHome({ run }: Prepared, home: string): void {
-  if (run.host.uid !== root || homeOwner(home) === root) {
+/**
+ * Refuses root's install of a user service in another user's home, as under `sudo` on macOS, unless
+ * the author allows it.
+ */
+function requireOwnHome({ run }: Prepared, home: string, settings: ServiceSettings): void {
+  if (settings.allowRootInstall === true || run.host.uid !== root || homeOwner(home) === root) {
     return;
   }
   if (run.system === undefined) {
@@ -51,7 +54,7 @@ function requireOwnHome({ run }: Prepared, home: string): void {
 }
 
 function planUser(prepared: Prepared, home: string, settings: ServiceSettings): InstallPlan {
-  requireOwnHome(prepared, home);
+  requireOwnHome(prepared, home, settings);
   return {
     account: undefined,
     notes: [],

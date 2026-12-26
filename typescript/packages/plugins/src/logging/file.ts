@@ -1,5 +1,5 @@
 import { appendFileSync, closeSync, renameSync, statSync, unlinkSync } from 'node:fs';
-import { parse } from 'node:path';
+import { dirname, parse } from 'node:path';
 
 import { createFolders, isMissing, openLog } from './created.js';
 import type { Ownership } from './created.js';
@@ -109,31 +109,21 @@ function appendFailure({ ownership, path }: FileSink, record: string): unknown {
   }
 }
 
-/** Creates the missing folders, then appends, and answers the failure of the step that failed. */
-function createAndAppend(sink: FileSink, record: string): LoggingError | undefined {
-  const { ownership, path } = sink;
-  const uncreated = createFolders(path, ownership);
-  if (uncreated !== undefined) {
-    return uncreated;
-  }
-  const failure = appendFailure(sink, record);
-  return failure === undefined ? undefined : new LoggingError('append', { cause: failure, path });
-}
-
 /**
- * Appends the record with one synchronous write, creating what is missing. It answers the failure
- * of the step that failed, or `undefined` when the record was written. Creating is tried twice,
- * because a run as root that starts at the same time can replace a folder this run just made.
+ * Appends the record with one synchronous write, creating a missing directory once. It answers the
+ * failure of the step that failed, or `undefined` when the record was written.
  */
 function append(sink: FileSink, record: string): LoggingError | undefined {
-  const failure = appendFailure(sink, record);
-  if (failure === undefined) {
-    return undefined;
+  const { ownership, path } = sink;
+  let failure = appendFailure(sink, record);
+  if (isMissing(failure)) {
+    const uncreated = createFolders(dirname(path), ownership);
+    if (uncreated !== undefined) {
+      return uncreated;
+    }
+    failure = appendFailure(sink, record);
   }
-  if (!isMissing(failure)) {
-    return new LoggingError('append', { cause: failure, path: sink.path });
-  }
-  return createAndAppend(sink, record) === undefined ? undefined : createAndAppend(sink, record);
+  return failure === undefined ? undefined : new LoggingError('append', { cause: failure, path });
 }
 
 /**

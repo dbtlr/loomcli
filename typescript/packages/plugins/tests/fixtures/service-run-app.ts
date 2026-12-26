@@ -23,6 +23,7 @@ interface Scenario {
   environment?: Readonly<Record<string, string>> | undefined;
   output?: string | undefined;
   stopTimeout?: number | undefined;
+  allowRootInstall?: true | undefined;
   logging?: 'files' | 'console' | undefined;
   logFiles?: readonly string[] | undefined;
   cwd: string;
@@ -141,6 +142,7 @@ function serviceApplication(scenario: Scenario) {
           : { environment: ({ env }) => ({ ...scenario.environment, PATH: env.PATH ?? '' }) }),
         ...(scenario.output === undefined ? {} : { output: scenario.output }),
         ...(scenario.stopTimeout === undefined ? {} : { stopTimeout: scenario.stopTimeout }),
+        ...(scenario.allowRootInstall === undefined ? {} : { allowRootInstall: true }),
         ...(installed === undefined
           ? {}
           : { installed: async (context) => await membersOf(installed, context) }),

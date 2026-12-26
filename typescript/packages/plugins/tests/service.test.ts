@@ -66,7 +66,8 @@
  *   next login, with `--check` naming the missing session.
  * - Under sudo on macOS. As user ID 0 in a home another user owns, reached through a link or not,
  *   each child but `install` calls launchctl on the domain of the home's owner, and `install` exits 1
- *   with its sentence, writes nothing, and calls nothing, after the build check. On `linux` the calls
+ *   with its sentence, writes nothing, and calls nothing, after the build check, unless the author
+ *   sets `allowRootInstall`. On `linux` the calls
  *   keep the run's own user ID.
  * - The install result. With a session, install reads the domain first and then makes the calls and
  *   the start window it always has, sending the started result with its pid; on `linux` it reads
@@ -219,6 +220,7 @@ interface Scenario {
   readonly signal?: AbortSignal;
   /** The run's user ID, the test's own when unnamed. */
   readonly uid?: number;
+  readonly allowRootInstall?: true;
 }
 
 function showCall(label: string): string {
@@ -260,6 +262,7 @@ async function run(box: Box, argv: string[], scenario: Scenario = {}) {
     environment: scenario.environment,
     output: scenario.output,
     stopTimeout: scenario.stopTimeout,
+    allowRootInstall: scenario.allowRootInstall,
     logging: scenario.logging,
     logFiles: scenario.logFiles,
     label: scenario.label,
@@ -2495,6 +2498,23 @@ describe.skipIf(uid === 0)("as root in another user's home", () => {
       expect(existsSync(launchdPath(box))).toBe(false);
       expect(readdirSync(box.state)).toEqual([]);
       expect(readdirSync(box.config)).toEqual([]);
+    },
+  );
+
+  it.each(['darwin', 'linux'])(
+    'install on %s goes ahead when the author allows it',
+    async (platform) => {
+      const box = sandbox();
+      const answers = platform === 'darwin' ? noSession(125) : {};
+      const result = await run(box, ['install'], {
+        allowRootInstall: true,
+        answers,
+        platform,
+        uid: 0,
+      });
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain('Installed com.acme.notes');
+      expect(calls(box).length).toBeGreaterThan(0);
     },
   );
 

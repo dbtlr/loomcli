@@ -320,6 +320,7 @@ pub struct Scenario {
     pub environment: Option<Env>,
     pub output: Option<String>,
     pub stop_timeout: Option<u64>,
+    pub allow_root_install: bool,
     pub output_folder_watch: Option<OutputFolderWatch>,
     pub log_events: Option<Arc<Mutex<Vec<LogEvent>>>>,
     pub platform: String,
@@ -363,6 +364,7 @@ impl Default for Scenario {
             environment: None,
             output: None,
             stop_timeout: None,
+            allow_root_install: false,
             output_folder_watch: None,
             log_events: None,
             platform: "linux".to_owned(),
@@ -440,6 +442,14 @@ impl Scenario {
     pub fn platform(self, platform: &str) -> Self {
         Self {
             platform: platform.to_owned(),
+            ..self
+        }
+    }
+
+    /// Lets root install into another user's home.
+    pub fn allow_root_install(self) -> Self {
+        Self {
+            allow_root_install: true,
             ..self
         }
     }
@@ -678,6 +688,9 @@ pub fn application(sandbox: &Sandbox, scenario: &Scenario) -> App {
     }
     if let Some(output) = &scenario.output {
         settings = settings.output(output);
+    }
+    if scenario.allow_root_install {
+        settings = settings.allow_root_install();
     }
     if let Some(timeout) = scenario.stop_timeout {
         settings = settings.stop_timeout(timeout);

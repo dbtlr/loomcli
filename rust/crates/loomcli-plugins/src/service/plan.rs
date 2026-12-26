@@ -26,9 +26,15 @@ pub(super) struct InstallPlan<'a> {
     pub(super) note: Option<Phrase>,
 }
 
-/// Refuses root's install of a user service in another user's home, as under `sudo` on macOS.
-fn require_own_home(prepared: &Prepared<'_>, host: &Host, home: &Path) -> Result<(), FatalError> {
-    if host.uid != Some(ROOT) || home_owner(home) == ROOT {
+/// Refuses root's install of a user service in another user's home, as under `sudo` on macOS, unless
+/// the author allows it.
+fn require_own_home(
+    prepared: &Prepared<'_>,
+    settings: &Service,
+    host: &Host,
+    home: &Path,
+) -> Result<(), FatalError> {
+    if settings.allow_root_install || host.uid != Some(ROOT) || home_owner(home) == ROOT {
         return Ok(());
     }
     let name = prepared.unit.name;
@@ -46,7 +52,7 @@ fn plan_user<'a>(
     settings: &Service,
     context: &InstallContext,
 ) -> Result<InstallPlan<'a>, Error> {
-    require_own_home(&prepared, &context.host, home)?;
+    require_own_home(&prepared, settings, &context.host, home)?;
     let name = prepared.unit.name;
     let program = required_program(name, &context.host)?.to_vec();
     let working_directory = required_text(name, home)?.to_owned();

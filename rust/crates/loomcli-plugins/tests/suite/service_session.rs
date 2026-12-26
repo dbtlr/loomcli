@@ -158,6 +158,29 @@ async fn as_root_install_is_refused_with_nothing_written_and_nothing_called() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn as_root_install_goes_ahead_when_the_author_allows_it() {
+    for platform in ["darwin", "linux"] {
+        let box_ = sandbox();
+        let Some(owner) = home_owner(&box_) else {
+            return;
+        };
+        let answers = if platform == "darwin" {
+            one(format!("launchctl print gui/{owner}"), Answer::exit(125))
+        } else {
+            one(SHOW, Answer::stdout("ActiveState=active\nMainPID=4120\n"))
+        };
+        let scenario = Scenario::default()
+            .platform(platform)
+            .uid(0)
+            .allow_root_install()
+            .answers(answers);
+        let result = run(&box_, &["service", "install"], &scenario).await;
+        assert_eq!(result.status, 0, "{platform}: {}", result.stderr);
+        assert!(box_.unit_path(platform).exists(), "{platform}");
+    }
+}
+
 // no login session
 
 #[tokio::test(start_paused = true)]

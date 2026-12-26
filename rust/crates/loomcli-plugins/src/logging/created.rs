@@ -2,10 +2,7 @@
 //! and who they belong to. A run as root gives each one away, so a log in a user's home stays the
 //! user's.
 
-use std::collections::hash_map::RandomState;
-use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
-use std::hash::BuildHasher;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
@@ -125,21 +122,13 @@ fn missing_folders(folder: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(missing)
 }
 
-/// Whether a folder another process made is at `path` now, after creating it there failed.
-fn made_by_another(error: &io::Error, path: &Path) -> bool {
-    matches!(
-        error.kind(),
-        ErrorKind::AlreadyExists | ErrorKind::DirectoryNotEmpty
-    ) && path.is_dir()
-}
-
-/// A path beside `folder`, `.<name>.<random>.loom-staging`, unique to the attempt.
-fn staging_path(folder: &Path) -> PathBuf {
-    let random = RandomState::new().hash_one(std::process::id());
-    let mut name = OsString::from(".");
-    name.push(folder.file_name().unwrap_or_default());
-    name.push(format!(".{random:016x}.loom-staging"));
-    folder.with_file_name(name)
+/// Creates one folder and answers whether this run made it: another process may have, just before.
+fn make_folder(folder: &Path) -> io::Result<bool> {
+    match fs::create_dir(folder) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists && folder.is_dir() => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// The failure to create the folder at `path` or to give it away.
@@ -147,85 +136,23 @@ fn uncreated(path: &Path, cause: io::Error) -> LoggingError {
     LoggingError::failed(LoggingErrorKind::CreateDirectory, path.to_path_buf(), cause)
 }
 
-/// Creates `folders` under `staging`, and the empty log file when none is missing after them, each
-/// given away.
-fn stage(
-    staging: &Path,
-    folders: &[PathBuf],
-    log: (&Path, bool),
-    ownership: Ownership,
-) -> Result<(), LoggingError> {
-    let (path, complete) = log;
-    let mut staged = staging.to_path_buf();
-    for (index, folder) in folders.iter().enumerate() {
-        if index > 0 {
-            staged.push(folder.file_name().unwrap_or_default());
-        }
-        fs::create_dir(&staged).map_err(|cause| uncreated(holder_of(path), cause))?;
-        give_folder(&staged, holder_of(&staged), ownership)
-            .map_err(|cause| uncreated(folder, cause))?;
-    }
-    if !complete {
-        return Ok(());
-    }
-    staged.push(path.file_name().unwrap_or_default());
-    open_new(&staged, ownership)
-        .map(|_| ())
-        .map_err(|cause| LoggingError::failed(LoggingErrorKind::Append, path.to_path_buf(), cause))
-}
-
-/// Creates the missing folders, up to a `..`, and the log file when none is left, as root, beside
-/// the outermost folder's place, and renames them there at once when each has its owner. So no other
-/// run finds a folder that is still root's and leaves what it creates inside to root. A folder
-/// another process made first stays: a rename would replace an empty one, and a file that process is
-/// creating inside would fail as missing. The check leaves only the moment between it and the
-/// rename for that.
-fn place_folders(
-    missing: &[PathBuf],
-    path: &Path,
-    ownership: Ownership,
-) -> Result<(), LoggingError> {
-    let folders = missing
-        .iter()
-        .position(|folder| folder.file_name().is_none())
-        .map_or(missing, |dots| &missing[..dots]);
-    let Some(outermost) = folders.first() else {
-        return Ok(());
-    };
-    let staging = staging_path(outermost);
-    let complete = folders.len() == missing.len();
-    let placed = stage(&staging, folders, (path, complete), ownership).and_then(|()| {
-        if outermost.exists() {
-            return Ok(());
-        }
-        match fs::rename(&staging, outermost) {
-            Err(cause) if !made_by_another(&cause, outermost) => {
-                Err(uncreated(holder_of(path), cause))
-            }
-            _ => Ok(()),
-        }
-    });
-    // Nothing is left there after the rename, and the first failure is the one to report.
-    let _ = fs::remove_dir_all(&staging);
-    placed
-}
-
-/// Creates each folder missing on the way to the log at `path`, and as root the log file with them.
-/// The failure names the log's folder when a folder could not be created, and otherwise the folder
-/// or file that could not be given away.
-pub(super) fn create_folders(path: &Path, ownership: Ownership) -> Result<(), LoggingError> {
-    let directory = holder_of(path);
+/// Creates the log's folder and each one missing above it, and as root gives each away before it
+/// creates the next. The failure names the log's folder when one could not be created, and the
+/// folder itself when root could not give it away, which removes it.
+pub(super) fn create_folders(directory: &Path, ownership: Ownership) -> Result<(), LoggingError> {
     if !ownership.as_root {
         return fs::create_dir_all(directory).map_err(|cause| uncreated(directory, cause));
     }
-    loop {
-        // Another process may have made only the first of them, and more may follow a `..`.
-        let missing = missing_folders(directory).map_err(|cause| uncreated(directory, cause))?;
-        if missing.is_empty() {
-            return Ok(());
+    for folder in missing_folders(directory).map_err(|cause| uncreated(directory, cause))? {
+        if make_folder(&folder).map_err(|cause| uncreated(directory, cause))? {
+            give_folder(&folder, holder_of(&folder), ownership).map_err(|cause| {
+                // The first failure is the one to report.
+                let _ = fs::remove_dir(&folder);
+                uncreated(&folder, cause)
+            })?;
         }
-        place_folders(&missing, path, ownership)?;
     }
+    Ok(())
 }
 
 /// Opens the file at `path` to append, or answers `None` when no file is there.

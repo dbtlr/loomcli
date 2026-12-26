@@ -304,6 +304,17 @@ export interface ServiceSettings {
     | true
     | ((context: SystemContext) => Promise<SystemChoices | void> | SystemChoices | void);
   /**
+   * Lets `service install` as root write a user service into another user's home, as under `sudo` on
+   * macOS. Loom refuses it by default, because the unit then belongs to root, and its user needs root
+   * to change or remove it.
+   *
+   * @example
+   * ```ts
+   * allowRootInstall: true
+   * ```
+   */
+  readonly allowRootInstall?: true;
+  /**
    * The manager's stop timeout in milliseconds. Set it above the Application's `shutdown.timeout`.
    * On macOS 26.4 and later, launchd caps the effective timeout at 60 seconds.
    *
