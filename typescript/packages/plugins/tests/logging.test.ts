@@ -763,6 +763,59 @@ test('a file already there keeps its mode, and with no mode the umask decides', 
   expect(statSync(other).mode & permissionBits).toBe(0o640);
 });
 
+test.each([
+  ['..', ['a', '..', 'b', 'n.jsonl'], ['a', 'b']],
+  ['.. twice', ['a', 'c', '..', '..', 'b', 'n.jsonl'], ['a', 'b']],
+  ['.', ['a', '.', 'b', '.', 'n.jsonl'], ['a']],
+  ['a doubled slash', ['a', '', 'b', '', 'n.jsonl'], ['a']],
+])('as root a missing folder before %s in the path is created', async (_case, words, made) => {
+  const box = sandbox();
+  const file = [box.work, ...words].join('/');
+  const result = await run(box, bursts(2), { onError: 'print', uid: rootId }, { file });
+  expect(result.stdout).toBe('');
+  expect(lines(file)).toHaveLength(2);
+  expect(readdirSync(box.work).toSorted(compare)).toEqual(made);
+});
+
+test.skipIf(!unprivileged || spareGroup === undefined)(
+  'as root a new folder after a link and .. takes the group of the folder the system resolves',
+  async () => {
+    const box = sandbox();
+    const real = join(box.root, 'real');
+    mkdirSync(join(real, 'v5'), { recursive: true });
+    chownSync(real, process.getuid?.() ?? rootId, spareGroup ?? rootId);
+    symlinkSync(join(real, 'v5'), join(box.work, 'current'));
+    const file = `${box.work}/current/../logs/n.jsonl`;
+    await run(box, bursts(1), { uid: rootId }, { file });
+    expect(readdirSync(box.work)).toEqual(['current']);
+    expect(statSync(join(real, 'logs')).gid).toBe(spareGroup);
+    expect(statSync(join(real, 'logs', 'n.jsonl')).gid).toBe(spareGroup);
+  },
+);
+
+test('a rotated copy after a link and .. stays beside the file', async () => {
+  const box = sandbox();
+  mkdirSync(join(box.root, 'real', 'v5'), { recursive: true });
+  symlinkSync(join(box.root, 'real', 'v5'), join(box.work, 'current'));
+  const file = `${box.work}/current/../n.jsonl`;
+  const result = await run(box, bursts(2), { onError: 'print' }, { file, keep: 1, maxBytes: 200 });
+  expect(result.stdout).toBe('');
+  expect(readdirSync(join(box.root, 'real')).toSorted(compare)).toEqual([
+    'n.1.jsonl',
+    'n.jsonl',
+    'v5',
+  ]);
+  expect(readdirSync(box.work)).toEqual(['current']);
+});
+
+test('as root a link to a missing folder reports create-directory', async () => {
+  const box = sandbox();
+  symlinkSync(join(box.root, 'gone'), dirname(box.file));
+  const result = await run(box, bursts(1), { onError: 'print', uid: rootId });
+  expect(result.stdout).toContain('"kind":"create-directory"');
+  expect(readdirSync(box.state)).toEqual(['heimdall']);
+});
+
 test('as root a link to a missing file creates nothing and reports append', async () => {
   const box = sandbox();
   const target = join(box.root, 'target.jsonl');

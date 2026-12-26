@@ -147,34 +147,26 @@ fn uncreated(path: &Path, cause: io::Error) -> LoggingError {
     LoggingError::failed(LoggingErrorKind::CreateDirectory, path.to_path_buf(), cause)
 }
 
-/// Creates the missing folders, the outermost first, for a run that is not root's.
-fn make_folders(missing: &[PathBuf], directory: &Path) -> Result<(), LoggingError> {
-    for folder in missing {
-        if let Err(cause) = fs::create_dir(folder)
-            && !made_by_another(&cause, folder)
-        {
-            return Err(uncreated(directory, cause));
-        }
-    }
-    Ok(())
-}
-
-/// Creates the missing folders and the empty log file under `staging`, each given away.
+/// Creates `folders` under `staging`, and the empty log file when none is missing after them, each
+/// given away.
 fn stage(
     staging: &Path,
-    missing: &[PathBuf],
-    path: &Path,
+    folders: &[PathBuf],
+    log: (&Path, bool),
     ownership: Ownership,
 ) -> Result<(), LoggingError> {
-    let directory = holder_of(path);
+    let (path, complete) = log;
     let mut staged = staging.to_path_buf();
-    for (index, folder) in missing.iter().enumerate() {
+    for (index, folder) in folders.iter().enumerate() {
         if index > 0 {
             staged.push(folder.file_name().unwrap_or_default());
         }
-        fs::create_dir(&staged).map_err(|cause| uncreated(directory, cause))?;
+        fs::create_dir(&staged).map_err(|cause| uncreated(holder_of(path), cause))?;
         give_folder(&staged, holder_of(&staged), ownership)
             .map_err(|cause| uncreated(folder, cause))?;
+    }
+    if !complete {
+        return Ok(());
     }
     staged.push(path.file_name().unwrap_or_default());
     open_new(&staged, ownership)
@@ -182,35 +174,42 @@ fn stage(
         .map_err(|cause| LoggingError::failed(LoggingErrorKind::Append, path.to_path_buf(), cause))
 }
 
-/// Creates the missing folders and the log file as root, beside the outermost folder's place, and
-/// renames them there at once when each has its owner. So no other run finds a folder that is still
-/// root's and leaves what it creates inside to root, and none is replaced under a run that uses it,
-/// because a rename replaces only an empty folder. A folder another process made first stays.
+/// Creates the missing folders, up to a `..`, and the log file when none is left, beside the
+/// outermost folder's place, and renames them there at once when each has its owner. So no other
+/// run finds a folder that is still root's and leaves what it creates inside to root, and none finds
+/// an empty one, which another run's rename would replace while a file is created inside. A folder
+/// another process made first stays.
 fn place_folders(
     missing: &[PathBuf],
     path: &Path,
     ownership: Ownership,
 ) -> Result<(), LoggingError> {
-    let Some(outermost) = missing.first() else {
+    let folders = missing
+        .iter()
+        .position(|folder| folder.file_name().is_none())
+        .map_or(missing, |dots| &missing[..dots]);
+    let Some(outermost) = folders.first() else {
         return Ok(());
     };
     let staging = staging_path(outermost);
-    let placed = stage(&staging, missing, path, ownership).and_then(|()| {
+    let complete = folders.len() == missing.len();
+    let placed = stage(&staging, folders, (path, complete), ownership).and_then(|()| {
+        if outermost.exists() {
+            return Ok(());
+        }
         match fs::rename(&staging, outermost) {
             Err(cause) if !made_by_another(&cause, outermost) => {
                 Err(uncreated(holder_of(path), cause))
             }
-            renamed => Ok(renamed.is_ok()),
+            _ => Ok(()),
         }
     });
-    if !matches!(placed, Ok(true)) {
-        // The first failure is the one to report.
-        let _ = fs::remove_dir_all(&staging);
-    }
-    placed.map(|_| ())
+    // Nothing is left there after the rename, and the first failure is the one to report.
+    let _ = fs::remove_dir_all(&staging);
+    placed
 }
 
-/// Creates each folder missing on the way to the log at `path`, and as root the log file too. The
+/// Creates each folder missing on the way to the log at `path`, and the log file with them. The
 /// failure names the log's folder when a folder could not be created, and otherwise the folder or
 /// file that could not be given away.
 pub(super) fn create_folders(path: &Path, ownership: Ownership) -> Result<(), LoggingError> {
@@ -221,11 +220,7 @@ pub(super) fn create_folders(path: &Path, ownership: Ownership) -> Result<(), Lo
         if missing.is_empty() {
             return Ok(());
         }
-        if ownership.as_root {
-            place_folders(&missing, path, ownership)?;
-        } else {
-            make_folders(&missing, directory)?;
-        }
+        place_folders(&missing, path, ownership)?;
     }
 }
 

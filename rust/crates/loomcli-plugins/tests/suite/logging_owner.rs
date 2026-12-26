@@ -168,6 +168,52 @@ async fn a_file_already_there_keeps_its_mode() {
 }
 
 #[tokio::test]
+async fn as_root_a_missing_folder_before_dots_or_a_doubled_slash_is_created() {
+    for (words, made) in [
+        ("a/../b/n.jsonl", vec!["a", "b"]),
+        ("a/c/../../b/n.jsonl", vec!["a", "b"]),
+        ("a/./b/./n.jsonl", vec!["a"]),
+        ("a//b//n.jsonl", vec!["a"]),
+    ] {
+        let sandbox = Sandbox::new();
+        let file = format!("{}/{words}", sandbox.work.display());
+        let result = run(&sandbox, &TWO, as_root(), logging().file(&file)).await;
+        assert_eq!(result.reports, Vec::<String>::new(), "{words}");
+        assert_eq!(lines(Path::new(&file)).len(), 2, "{words}");
+        assert_eq!(names(&sandbox.work), made, "{words}");
+    }
+}
+
+#[tokio::test]
+async fn as_root_a_new_folder_after_a_link_and_dots_takes_the_group_of_the_folder_the_system_resolves()
+ {
+    let sandbox = Sandbox::new();
+    let Some(group) = spare_group(&sandbox).filter(|_| unprivileged()) else {
+        return;
+    };
+    let real = sandbox.root.join("real");
+    fs::create_dir_all(real.join("v5")).unwrap();
+    chown(&real, None, Some(group)).unwrap();
+    symlink(real.join("v5"), sandbox.work.join("current")).unwrap();
+    let file = format!("{}/current/../logs/n.jsonl", sandbox.work.display());
+    run(&sandbox, &ONE, as_root(), logging().file(file)).await;
+    assert_eq!(names(&sandbox.work), ["current"]);
+    for path in [real.join("logs"), real.join("logs").join("n.jsonl")] {
+        assert_eq!(fs::metadata(&path).unwrap().gid(), group, "{path:?}");
+    }
+}
+
+#[tokio::test]
+async fn as_root_a_link_to_a_missing_folder_reports_create_directory() {
+    let sandbox = Sandbox::new();
+    symlink(sandbox.root.join("gone"), sandbox.directory()).unwrap();
+    let result = run(&sandbox, &ONE, as_root(), logging()).await;
+    assert_eq!(result.reports.len(), 1);
+    assert!(result.reports[0].contains("\"create-directory\""));
+    assert_eq!(names(&sandbox.state), ["heimdall"]);
+}
+
+#[tokio::test]
 async fn as_root_a_link_to_a_missing_file_creates_nothing_and_reports_append() {
     let sandbox = Sandbox::new();
     let target = link_to_missing(&sandbox);

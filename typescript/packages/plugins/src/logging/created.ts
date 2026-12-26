@@ -18,7 +18,7 @@ import {
   statSync,
 } from 'node:fs';
 import type { Stats } from 'node:fs';
-import { dirname, isAbsolute } from 'node:path';
+import { basename, dirname, isAbsolute } from 'node:path';
 
 import { stagingPath } from '../installation/disk.js';
 import { LoggingError } from './error.js';
@@ -36,6 +36,9 @@ interface Ownership {
 }
 
 const appending = constants.O_WRONLY | constants.O_APPEND;
+
+const none = -1;
+const first = 0;
 
 /** The permission bits a file is created with before the umask, when none are configured. */
 const defaultMode = 0o666;
@@ -144,19 +147,6 @@ function openNew(path: string, ownership: Ownership): number | undefined {
   return descriptor;
 }
 
-/** Creates the missing folders, the outermost first, for a run that is not root's. */
-function makeFolders(missing: readonly string[]): void {
-  for (const folder of missing) {
-    try {
-      mkdirSync(folder);
-    } catch (error) {
-      if (!madeByAnother(error, folder)) {
-        throw error;
-      }
-    }
-  }
-}
-
 /** Creates one folder and gives it away, or throws the failure, which names it as `folder`. */
 function stageFolder(staged: string, folder: string, ownership: Ownership): void {
   mkdirSync(staged);
@@ -184,54 +174,82 @@ function stageFile(staged: string, path: string, ownership: Ownership): void {
   }
 }
 
-/** What a run as root creates at once: the missing folders, the outermost first, and the log file. */
-interface Placing {
-  readonly missing: readonly string[];
-  readonly outermost: string;
-  readonly path: string;
+/** A staging path beside `folder`. Joining the two would drop a `..` the system resolves after a link. */
+function stagingBeside(folder: string): string {
+  return `${dirname(folder)}/${basename(stagingPath(folder))}`;
 }
 
-/**
- * Creates the missing folders and the log file as root, beside the outermost folder's place, and
- * renames them there at once when each has its owner. So no other run finds a folder that is still
- * root's and leaves what it creates inside to root, and none is replaced under a run that uses it,
- * because a rename replaces only an empty folder. A folder another process made first stays.
- */
-function placeFolders({ missing, outermost, path }: Placing, ownership: Ownership): void {
-  const staging = stagingPath(outermost);
+/** Whether a path ends in `.` or `..`, which name a folder that is there once the one before it is. */
+function endsInDots(path: string): boolean {
+  return ['.', '..'].includes(basename(path));
+}
+
+/** What a run creates at once: folders, the outermost first, and the log file. */
+interface Placing {
+  readonly folders: readonly string[];
+  readonly outermost: string;
+  /** The log file, or `undefined` when more folders are missing after these. */
+  readonly file: string | undefined;
+}
+
+/** The missing folders up to a `.` or `..`, and the log file when none is missing after them. */
+function placingOf(missing: readonly string[], outermost: string, path: string): Placing {
+  const dots = missing.findIndex(endsInDots);
+  return dots === none
+    ? { file: path, folders: missing, outermost }
+    : { file: undefined, folders: missing.slice(first, dots), outermost };
+}
+
+/** Creates the folders and the log file under `staging`, each given away. */
+function stage(staging: string, { file, folders, outermost }: Placing, ownership: Ownership): void {
   const staged = (place: string): string => `${staging}${place.slice(outermost.length)}`;
-  try {
-    for (const folder of missing) {
-      stageFolder(staged(folder), folder, ownership);
-    }
-    stageFile(staged(path), path, ownership);
-    renameSync(staging, outermost);
-  } catch (error) {
-    rmSync(staging, { force: true, recursive: true });
-    if (!madeByAnother(error, outermost)) {
-      throw error;
-    }
+  for (const folder of folders) {
+    stageFolder(staged(folder), folder, ownership);
+  }
+  if (file !== undefined) {
+    stageFile(staged(file), file, ownership);
   }
 }
 
-/** Creates the missing folders, and as root the log file too, until none is missing. */
+/**
+ * Creates the folders and the log file beside the outermost folder's place, and renames them there
+ * at once when each has its owner. So no other run finds a folder that is still root's and leaves
+ * what it creates inside to root, and none finds an empty one, which another run's rename would
+ * replace while a file is created inside. A folder another process made first stays.
+ */
+function placeFolders(placing: Placing, ownership: Ownership): void {
+  const { outermost } = placing;
+  const staging = stagingBeside(outermost);
+  try {
+    stage(staging, placing, ownership);
+    if (statSync(outermost, { throwIfNoEntry: false }) === undefined) {
+      renameSync(staging, outermost);
+    }
+  } catch (error) {
+    if (!madeByAnother(error, outermost)) {
+      throw error;
+    }
+  } finally {
+    rmSync(staging, { force: true, recursive: true });
+  }
+}
+
+/** Creates the missing folders and the log file, until no folder is missing. */
 function createMissing(path: string, ownership: Ownership): void {
   const missing = missingFolders(dirname(path));
   const [outermost] = missing;
   if (outermost === undefined) {
     return;
   }
-  if (ownership.asRoot) {
-    placeFolders({ missing, outermost, path }, ownership);
-  } else {
-    makeFolders(missing);
+  if (!endsInDots(outermost)) {
+    placeFolders(placingOf(missing, outermost, path), ownership);
   }
-  // Another process may have made only the first of them.
+  // Another process may have made only the first of them, and more may follow a `..`.
   createMissing(path, ownership);
 }
 
 /**
- * Creates each folder missing on the way to the log at `path`, and as root the log file too. It
+ * Creates each folder missing on the way to the log at `path`, and the log file with them. It
  * answers the failure, which names the log's folder when a folder could not be created, and
  * otherwise the folder or file that could not be given away.
  */

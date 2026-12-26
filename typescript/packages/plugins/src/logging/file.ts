@@ -1,5 +1,5 @@
 import { appendFileSync, closeSync, renameSync, statSync, unlinkSync } from 'node:fs';
-import { join, parse } from 'node:path';
+import { parse } from 'node:path';
 
 import { createFolders, isMissing, openLog } from './created.js';
 import type { Ownership } from './created.js';
@@ -29,7 +29,8 @@ const FIRST = 1;
  */
 function copyName(path: string, number: number): string {
   const { dir, ext, name } = parse(path);
-  return join(dir, `${name}.${number}${ext}`);
+  // Joining the two would drop a `..` the system resolves after a link.
+  return `${dir}/${name}.${number}${ext}`;
 }
 
 /** The size of a regular file now, or 0 when it is absent or must not rotate. */
