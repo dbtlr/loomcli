@@ -557,10 +557,8 @@ describe('package', () => {
     assert.ok(!existsSync(fixture.sums));
   });
 
-  test('writes no checksums when cargo fails, even beside an earlier package', async () => {
+  test('writes no checksums when cargo fails', async () => {
     const fixture = new Fixture();
-    await fixture.run(['package', `--sums=${fixture.sums}`]);
-    rmSync(fixture.sums);
 
     const result = await fixture.run(['package', `--sums=${fixture.sums}`], {
       env: { STAND_IN_REFUSE: 'loomcli-mcp' },

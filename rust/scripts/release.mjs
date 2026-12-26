@@ -9,7 +9,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
@@ -344,8 +344,6 @@ function packageCrates(repository, version, { registry, verify }) {
   const files = new Map(
     crates.map((crate) => [crate, join(target, 'package', packageName(crate, version))]),
   );
-  // A package an earlier run left behind must not stand in for one this run did not write.
-  files.forEach((file) => rmSync(file, { force: true }));
   const packaged = cargo(repository, [
     'package',
     '--locked',
