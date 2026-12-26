@@ -2,4 +2,3 @@
 - Fix the rotated copies of a log whose path holds `..` after a link to a folder. They landed in the folder that holds the link, not beside the log.
 - Add `user`, `group`, and `mode` to the logging plugin's file settings. `user` and `group` are numeric IDs that replace the folder's for what root creates, and `mode` sets the permission bits of each new log file whatever the umask.
 - Add `uid` to the log destination an `onLog` hook receives, the user ID of the outermost run's host. `logDestination({ uid })` sets it in a test.
-- Change a run as root to create nothing when the log's path is a link to a file that does not exist. The record is lost and the failure is reported to `onError`. Create the file first, as its user, to log through such a link.
