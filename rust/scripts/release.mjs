@@ -17,6 +17,8 @@ const usage = `Usage: release.mjs <command>
       Print the release commit, which set the version HEAD carries.
   plan [--index <url>]
       Read what the release still misses, and check the release commit when anything is.
+  guard --base <commit> [--head <commit>] --title <text>
+      Check the version a pull request carries, and everything a release pull request pins to it.
 `;
 
 const githubRepository = 'dbtlr/loomcli';
@@ -31,6 +33,16 @@ const crates = [
   'loomcli-plugins',
   'loomcli-prompts',
   'loomcli-testing',
+];
+
+/** The published crates another one depends on, which `[workspace.dependencies]` versions. */
+const requirements = [
+  'loomcli-core',
+  'loomcli-derive',
+  'loomcli-mcp',
+  'loomcli-plugins',
+  'loomcli-style',
+  'loomcli-validators',
 ];
 
 const cratesIoIndex = 'https://index.crates.io';
@@ -71,6 +83,20 @@ function findRepository() {
   return git(process.cwd(), ['rev-parse', '--show-toplevel']).replace(/\n$/u, '');
 }
 
+function resolveCommit(repository, revision) {
+  const { status, stdout } = runProgram(
+    'git',
+    ['rev-parse', '--verify', '--quiet', '--end-of-options', `${revision}^{commit}`],
+    { cwd: repository },
+  );
+  if (status !== 0) {
+    throw new Failure(
+      `This checkout has no commit "${revision}". Fetch it, or name another, then run this again.`,
+    );
+  }
+  return stdout.trim();
+}
+
 /** A file's text at a commit, or undefined when the commit has no such file. */
 function readAt(repository, commit, path) {
   const entry = git(repository, ['ls-tree', '-z', commit, '--', path]);
@@ -99,6 +125,18 @@ function workspaceVersion(repository, commit) {
   return tomlTable(manifest, 'workspace.package')
     .map((line) => /^version\s*=\s*"([^"]+)"/u.exec(line)?.[1])
     .find((version) => version !== undefined);
+}
+
+/** The version of each requirement on a published crate at a commit, undefined where it has none. */
+function requirementVersions(repository, commit) {
+  const manifest = readAt(repository, commit, 'rust/Cargo.toml') ?? '';
+  const lines = tomlTable(manifest, 'workspace.dependencies');
+  return new Map(
+    requirements.map((crate) => {
+      const entry = lines.find((line) => line.split(/[\s=]/u)[0] === crate) ?? '';
+      return [crate, /^[^#]*[{,]\s*version\s*=\s*"([^"]+)"/u.exec(entry)?.[1]];
+    }),
+  );
 }
 
 /**
@@ -293,10 +331,110 @@ async function plan({ index }) {
   }
 }
 
+const releasePrefix = 'chore(rust): Release';
+const releaseForm = /^chore\(rust\): Release rust\/v((?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}) - \S.*$/u;
+
+/** Whether a stable version comes after another one, which may be a prerelease. */
+function isAbove(version, earlier) {
+  const [next, last] = [version, earlier].map((each) => each.split('-')[0].split('.').map(Number));
+  const position = next.findIndex((part, index) => part !== last[index]);
+  return position === -1 ? earlier.includes('-') : next[position] > last[position];
+}
+
+/** The rules of a pull request that releases nothing: the version stays as it is. */
+function checkOrdinary(repository, base, head) {
+  const advice = `Restore it, or give the pull request the title of a release, ${releasePrefix} rust/v<version> - <description>.`;
+  const before = new Map([
+    ['The version in [workspace.package]', workspaceVersion(repository, base)],
+    ...requirementVersions(repository, base),
+  ]);
+  const now = [workspaceVersion(repository, head), ...requirementVersions(repository, head).values()];
+  return [...before].flatMap(([name, version], index) =>
+    version === now[index]
+      ? []
+      : [
+          `${name} changes from ${version ?? 'no version'} to ${now[index] ?? 'no version'} in rust/Cargo.toml. ${advice}`,
+        ],
+  );
+}
+
+/** The rules of a pull request whose merge publishes a version. */
+function checkRelease(repository, base, head, title) {
+  const failures = [];
+  const carried = workspaceVersion(repository, head);
+  const titled = releaseForm.exec(title)?.[1];
+  if (titled === undefined) {
+    failures.push(
+      `The title begins with ${releasePrefix} and is not a release's title. Write it as ${releasePrefix} rust/v<version> - <description>, with a stable version.`,
+    );
+  }
+  // Without a version in the title, the other checks hold the pull request to the one it carries.
+  const version = titled ?? carried ?? 'an unknown version';
+  if (carried !== version) {
+    failures.push(
+      `[workspace.package] in rust/Cargo.toml has ${carried ?? 'no version'}. Set it to ${version}, the title's version.`,
+    );
+  }
+  for (const [crate, required] of requirementVersions(repository, head)) {
+    if (required !== version) {
+      failures.push(
+        `The requirement on ${crate} in rust/Cargo.toml has ${required ?? 'no version'}. Set it to ${version}.`,
+      );
+    }
+  }
+  const previous = workspaceVersion(repository, base);
+  if (previous === undefined || !isAbove(version, previous)) {
+    failures.push(
+      `${version} is not above ${previous ?? 'a version at the merge base'}. Cut a version that is.`,
+    );
+  }
+  const tag = tagOf(version);
+  if (git(repository, ['for-each-ref', `refs/tags/${tag}`]) !== '') {
+    failures.push(`The tag ${tag} exists. Cut a version that has no tag.`);
+  }
+  const changelog = readAt(repository, head, 'rust/CHANGELOG.md') ?? '';
+  if (!changelog.split('\n').some((line) => line.startsWith(`## v${version} `))) {
+    failures.push(
+      `rust/CHANGELOG.md has no section for ${version}. Cut the version with loom changelog write.`,
+    );
+  }
+  const pending = git(repository, ['ls-tree', '--name-only', '-z', head, '--', 'rust/.changes/'])
+    .split('\0')
+    .filter((path) => path !== '' && !/\/(?:README\.md|\.[^/]*)$/u.test(path));
+  for (const path of pending) {
+    failures.push(`${path} is still pending. Cut the version again, so its notes hold the entry.`);
+  }
+  return [...failures, ...checkPins(repository, head, version)];
+}
+
+/** Checks a pull request from Git objects alone, and names every check it fails. */
+function guard({ base, head, title }) {
+  const repository = findRepository();
+  const from = resolveCommit(repository, base);
+  const to = resolveCommit(repository, head);
+  const mergeBase = git(repository, ['merge-base', from, to]).trim();
+  const failures = title.startsWith(releasePrefix)
+    ? checkRelease(repository, mergeBase, to, title)
+    : checkOrdinary(repository, mergeBase, to);
+  if (failures.length > 0) {
+    throw new Failure(failures.join('\n'));
+  }
+  process.stdout.write('Rust release checks passed.\n');
+}
+
 const indexOption = { default: cratesIoIndex, type: 'string' };
 
 const commands = {
   commit: { options: {}, run: printCommit },
+  guard: {
+    options: {
+      base: { type: 'string' },
+      head: { default: 'HEAD', type: 'string' },
+      title: { type: 'string' },
+    },
+    required: ['base', 'title'],
+    run: guard,
+  },
   plan: { options: { index: indexOption }, run: plan },
 };
 
@@ -314,6 +452,10 @@ async function main([name, ...args]) {
     ({ values } = parseArgs({ args, options: command.options }));
   } catch (error) {
     throw new InvalidArguments(error.message);
+  }
+  const missing = command.required?.find((option) => values[option] === undefined);
+  if (missing !== undefined) {
+    throw new InvalidArguments(`${name} needs --${missing}.`);
   }
   if (values.index !== undefined && !/^(?:https?|file):\/\//u.test(values.index)) {
     throw new InvalidArguments('--index takes an http://, https://, or file:// URL.');

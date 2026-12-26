@@ -452,6 +452,169 @@ describe('plan', () => {
   });
 });
 
+describe('guard', () => {
+  const releaseTitle = 'chore(rust): Release rust/v0.23.0 - system services';
+  const passed = { code: 0, stderr: '', stdout: 'Rust release checks passed.\n' };
+
+  /** Commits a cut on a branch, after `change` edits it, and guards it against main. */
+  async function guardCut(title, change = () => {}, version = '0.23.0') {
+    const fixture = new Fixture();
+    fixture.git('switch', '--quiet', '--create', 'release');
+    fixture.cut(version);
+    change(fixture);
+    fixture.commit(title);
+    return fixture.run(['guard', '--base=main', `--title=${title}`]);
+  }
+
+  /** The failures a run named, one on each line. */
+  function failuresOf(result) {
+    assert.equal(result.code, 1);
+    assert.equal(result.stdout, '');
+    return result.stderr.trim().split('\n');
+  }
+
+  test('passes a release that satisfies every rule', async () => {
+    assert.deepEqual(await guardCut(releaseTitle), passed);
+  });
+
+  test('passes an ordinary pull request, and compares it with the merge base', async () => {
+    const fixture = new Fixture();
+    fixture.git('switch', '--quiet', '--create', 'topic');
+    fixture.write('rust/.changes/fix.md', '- Fix a command.\n');
+    fixture.edit('rust/Cargo.toml', 'serde = { version = "1"', 'serde = { version = "2"');
+    fixture.commit('fix(rust): a command');
+    fixture.git('switch', '--quiet', 'main');
+    fixture.cut('0.23.0');
+    fixture.commit(releaseTitle);
+
+    const args = ['guard', '--base=main', '--head=topic', '--title=fix(rust): a command'];
+
+    assert.deepEqual(await fixture.run(args), passed);
+  });
+
+  test('refuses an ordinary pull request that changes the version', async () => {
+    const [first, ...others] = failuresOf(await guardCut('feat(rust): system services'));
+
+    assert.match(first, /\[workspace\.package\].*0\.22\.0.*0\.23\.0.*chore\(rust\): Release/u);
+    assert.equal(others.length, requirements.length);
+  });
+
+  test('refuses an ordinary pull request that changes one requirement', async () => {
+    const fixture = new Fixture();
+    fixture.git('switch', '--quiet', '--create', 'topic');
+    fixture.edit(
+      'rust/Cargo.toml',
+      'path = "crates/loomcli-mcp", version = "0.22.0"',
+      'path = "crates/loomcli-mcp", version = "0.23.0"',
+    );
+    fixture.commit('fix(mcp): a requirement');
+
+    const failures = failuresOf(
+      await fixture.run(['guard', '--base', 'main', '--title', 'fix(mcp): a requirement']),
+    );
+
+    assert.equal(failures.length, 1);
+    assert.match(failures[0], /loomcli-mcp.*0\.22\.0.*0\.23\.0/u);
+  });
+
+  for (const title of [
+    'chore(rust): Release rust/v0.23.0',
+    'chore(rust): Release rust/v0.23.0 - ',
+    'chore(rust): Release 0.23.0 - system services',
+    'chore(rust): Release rust/v0.23.0-rc.1 - system services',
+    'chore(rust): Release rust/v0.23.0 - system services\nand more',
+    'chore(rust): Released',
+  ]) {
+    test(`refuses the title ${JSON.stringify(title)}`, async () => {
+      const failures = failuresOf(await guardCut(title));
+
+      assert.equal(failures.length, 1);
+      assert.match(failures[0], /title.*chore\(rust\): Release rust\/v<version> - <description>/u);
+    });
+  }
+
+  const rules = [
+    ['a workspace version', 'rust/Cargo.toml', '\nversion = "0.23.0"', '\nversion = "0.23.1"', /\[workspace\.package\].*0\.23\.1/u],
+    ['a requirement', 'rust/Cargo.toml', 'style", version = "0.23.0"', 'style", version = "0.22.0"', /loomcli-style.*0\.22\.0/u],
+    ['a requirement with no version', 'rust/Cargo.toml', 'style", version = "0.23.0"', 'style"', /loomcli-style.*no version/u],
+    ['a changelog section', 'rust/CHANGELOG.md', '## v0.23.0 ', '## v0.23.01 ', /CHANGELOG\.md.*0\.23\.0/u],
+    ['a README link', 'rust/crates/loomcli-core/README.md', 'blob/rust/v0.23.0/', 'blob/main/', /loomcli-core\/README\.md.*blob\/main/u],
+    ['the skill', 'rust/skills/loom-rust/SKILL.md', '"0.23.0"', '"0.22.0"', /SKILL\.md.*0\.22\.0/u],
+  ];
+  for (const [name, path, from, to, expected] of rules) {
+    test(`refuses a release that misses ${name}`, async () => {
+      const result = await guardCut(releaseTitle, (fixture) => fixture.edit(path, from, to));
+      const failures = failuresOf(result);
+
+      assert.equal(failures.length, 1);
+      assert.match(failures[0], expected);
+    });
+  }
+
+  test('refuses a release that leaves a fragment pending', async () => {
+    const result = await guardCut(releaseTitle, (fixture) =>
+      fixture.write('rust/.changes/feature.list.md', '- Add a list.\n'),
+    );
+
+    const failures = failuresOf(result);
+
+    assert.equal(failures.length, 1);
+    assert.match(failures[0], /^rust\/\.changes\/feature\.list\.md is still pending/u);
+  });
+
+  test('refuses a release whose tag exists', async () => {
+    const result = await guardCut(releaseTitle, (fixture) => fixture.git('tag', 'rust/v0.23.0'));
+
+    const failures = failuresOf(result);
+
+    assert.equal(failures.length, 1);
+    assert.match(failures[0], /^The tag rust\/v0\.23\.0 exists/u);
+  });
+
+  for (const version of ['0.22.0', '0.9.0']) {
+    test(`refuses a release of ${version} over 0.22.0`, async () => {
+      const title = `chore(rust): Release rust/v${version} - services`;
+      const failures = failuresOf(await guardCut(title, () => {}, version));
+
+      assert.equal(failures.length, 1);
+      assert.match(failures[0], /above 0\.22\.0/u);
+    });
+  }
+
+  test('names every failed check in one run', async () => {
+    const result = await guardCut(releaseTitle, (fixture) => {
+      for (const [, path, from, to] of rules.filter(([name]) => !name.includes('no version'))) {
+        fixture.edit(path, from, to);
+      }
+      fixture.write('rust/.changes/fix.md', '- Fix a command.\n');
+      fixture.git('tag', 'rust/v0.23.0');
+    });
+
+    assert.equal(failuresOf(result).length, 7);
+  });
+
+  test('reads commits, not the working tree', async () => {
+    const fixture = new Fixture();
+    fixture.cut('0.23.0');
+
+    assert.deepEqual(await fixture.run(['guard', '--base=HEAD', '--title=docs: a page']), passed);
+  });
+
+  test('fails for a base the checkout does not hold', async () => {
+    const result = await new Fixture().run(['guard', '--base=--all', '--title=docs: a page']);
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /--all/u);
+  });
+
+  test('requires a base and a title', async () => {
+    const fixture = new Fixture();
+
+    assert.equal((await fixture.run(['guard', '--base=main'])).code, 2);
+    assert.equal((await fixture.run(['guard', '--title=docs: a page'])).code, 2);
+  });
+});
+
 describe('arguments', () => {
   for (const args of [[], ['ship'], ['commit', '--force'], ['commit', 'main']]) {
     test(`refuses "${args.join(' ')}" with status 2`, async () => {
