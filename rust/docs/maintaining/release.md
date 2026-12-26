@@ -9,7 +9,7 @@ A Rust release publishes eight crates to crates.io at one version, then records 
 
 A minor version names the feature set shared across languages. Release that minor when Rust provides the whole set. The implementations can publish on different dates and ship patch fixes independently. Rust keeps its own [change fragments](../../.changes/README.md) and [changelog](../../CHANGELOG.md). [`loom changelog write`](../../../docs/toolchain/changelog.md) updates the version and the matching internal requirements together.
 
-The workflow, the pull request guard, and a maintainer who [publishes by hand](#publish-by-hand) all run `rust/scripts/release.mjs`, which needs Node.js, Git, and cargo, and installs nothing.
+The workflow, the pull request guard, and a maintainer who [publishes by hand](#publish-by-hand) all run `rust/scripts/release.mjs`, which needs Node.js, Git, and cargo, and `gh` to record a release, and installs nothing. It acts on the Git checkout that holds the working directory, wherever the script itself is, and runs from any directory in that checkout.
 
 ## What a release publishes
 
@@ -64,7 +64,7 @@ The cut sets the skill's `metadata.version` to the release version, even when th
 
 ## Write the narrative
 
-Read the Migration section of each pending breaking fragment before the cut. When one says that the compiler does not report a change, write a narrative that names each such change, and check each line against its fragment and the source. The merge publishes the notes, so a narrative that is missing at the cut is missing from the release. When every change is reported, leave the narrative out.
+Read the Migration section of each pending breaking fragment before the cut. When one says that the compiler does not report a change, write a narrative that names each such change, and check each line against its fragment and the source. The merge publishes the notes, so a narrative that is missing at the cut is missing from the release. When every change is reported and the cut supersedes no unpublished version, leave the narrative out.
 
 ## Cut the version
 
@@ -93,25 +93,27 @@ The commit is the pull request's title, `chore(rust): Release rust/v<version> - 
 
 Push the branch and open a pull request. When the commit changes `skills/loom-rust/SKILL.md`, give the pull request the `skip-changelog` label, and state in its description that the change records the skill's release review. The [PR guard](../../../docs/maintaining/pr-guards.md#ordinary-prs) asks for the label because `rust/skills/` is an input of the `@loomcli/loom` build, and a version alone changes nothing the skill teaches. Review the diff: the version line, the six requirement lines, the changelog section, the deleted fragments, the pinned links in the eight READMEs, the skill's `metadata.version`, and the versions of the members that inherit it in `Cargo.lock`. The [guard](../../../docs/maintaining/pr-guards.md#rust-releases) checks the title, the version, the links, the skill, and the changelog.
 
-Merging the pull request publishes the release. Merge it once the checks pass, and watch the run of `Release Rust` that the merge starts.
+Merging the pull request publishes the release. Squash-merge it once the checks pass, so that the release commit is the whole reviewed pull request, and watch the run of `Release Rust` that the merge starts.
 
 ## The workflow
 
 `release-rust.yml` runs on every push to `main`, and on `workflow_dispatch` with no inputs. It is a separate file from the [TypeScript workflow](../../../docs/maintaining/release-workflow.md), because crates.io and npm each trust one workflow by its file name, so neither workflow can publish the other language. All runs share the concurrency group `release-rust`, and a running release is never cancelled.
 
-The signal is the version in the root's `[workspace.package]`, not the title of a commit. The **release commit** is the first-parent commit on `main` that set that version. Every run publishes, checks, and tags that commit, whatever landed on `main` after it, so the eight crates and the tag come from one source. A run reads its scripts from the commit that started it, so a fix to the workflow reaches a release that has already been cut.
+The signal is the version in the root's `[workspace.package]`, not the title of a commit. The **release commit** is the first-parent commit on `main` that set that version. Every run publishes, checks, and tags that commit, whatever landed on `main` after it, so the eight crates and the tag come from one source. A run reads its scripts from the commit that started it, so a fix to the workflow reaches a release that has already been cut. Each job checks out the starting commit with full history and finds the version and the release commit itself, and `release.mjs commit` fails in a shallow clone. A job takes only three things from another: whether to run, the checksums, which it compares with its own packages, and the notes, which are text.
 
 | Job | Runs when | Permission | Environment |
 | --- | --- | --- | --- |
 | `plan` | Every run | `contents: read` | None |
 | `check` | A crate is missing | `contents: read` | None |
-| `publish` | A crate is missing | `id-token: write` | `release` |
+| `publish` | A crate is missing | `id-token: write`, `contents: read` | `release` |
 | `record` | The tag or the Release is missing | `contents: write` | `release` |
 
-- **`plan`** reads the version, the release commit, each crate's entry in the crates.io index, the tag, and the GitHub Release. When nothing is missing, the run ends there. Otherwise it stops the run when a crate's README links to the repository at any ref but `rust/v<version>`, when the authoring skill's `metadata.version` is not the version, or when the tag exists and names a commit other than the release commit. When the Release is missing, it also writes the notes, the version's section of `rust/CHANGELOG.md`, with the [release tool](../../../docs/maintaining/release-workflow.md#release-tool), so a section that cannot be read stops the run before anything is published.
+- **`plan`** reads the version, the release commit, each crate's entry in the crates.io index, the tag, and the GitHub Release. When nothing is missing, the run ends there. Otherwise it reads the crate READMEs, the authoring skill, and `rust/CHANGELOG.md` at the release commit, and stops the run when a `blob/` or `tree/` link into `dbtlr/loomcli` in a crate's README names any ref but `rust/v<version>`, when the authoring skill's `metadata.version` is not the version, or when the tag exists and names a commit other than the release commit. When the Release is missing, it also writes the notes, the version's section of `rust/CHANGELOG.md`, with the [release tool](../../../docs/maintaining/release-workflow.md#release-tool), so a section that cannot be read stops the run before anything is published.
 - **`check`** runs the [checks](#check-the-release-commit) on the release commit and packages the eight crates, building each one from its packaged form. It hands on the SHA-256 of each package.
 - **`publish`** compiles nothing and runs no build script, so no dependency's code runs in the job that can ask for a token. It packages the crates again without building them, and stops unless all eight match the checksums from `check`. It then compares every crate the index already lists at the version with its package, and stops before the first upload when one differs. Only then does it exchange GitHub's OIDC token for a crates.io token, which lasts 30 minutes and is revoked when the job ends. It publishes the missing crates in the order above, and stops at the first failure.
 - **`record`** packages the crates once more without building them, and stops unless the index lists all eight with the same checksums. It then creates the annotated tag `rust/v<version>` on the release commit, and the GitHub Release with the notes. The Release is never marked as the latest: `loom`'s installer reads `releases/latest`, which belongs to TypeScript's releases. An existing tag on the release commit and an existing Release are kept as they are.
+
+`publish` and `record` restore no cache, because a cache can carry in code from a job that ran a dependency's code.
 
 A package's bytes depend only on the commit and the toolchain, because cargo writes the commit into each package and nothing else varies. The checksum comparison therefore proves that a crate on crates.io was built from the release commit.
 
@@ -129,27 +131,30 @@ Every third-party action is pinned to a full commit SHA with its version in a co
   | Workflow filename | `release-rust.yml` |
   | Environment | `release` |
 
-  A crate without one fails its upload, and so does a value that differs. The crates before it stay published. Add or correct the publisher, then re-run the failed job. crates.io attaches a trusted publisher only to a crate that exists, so a maintainer publishes the first version of a new crate by hand.
+  A crate without one fails its upload, and so does a value that differs, except an empty Environment, which fails nothing and removes that crate's pin to `main`. Read each saved publisher back. The crates before it stay published. Add or correct the publisher, then re-run the failed job. crates.io attaches a trusted publisher only to a crate that exists, so a maintainer publishes the first version of a new crate by hand.
 - The `release` environment admits `main` alone, holds no secret, and has no reviewer. The [TypeScript workflow](../../../docs/maintaining/release-workflow.md#repository-settings) shares it.
 
 ## When the workflow stops
 
 - **A network failure, a rate limit, or a runner that was lost.** Re-run the failed jobs with `gh run rerun <run-id> --failed`. The run reads what is published and finishes the rest.
 - **A defect in the workflow or in `release.mjs`.** Fix it on `main` through an ordinary pull request. The merge starts a new run, which publishes the same release commit.
-- **A check fails, and no crate is published.** The version cannot be published by the workflow. Fix the cause on `main` and cut the next version, which supersedes it. Say in that cut's narrative that the earlier version was not published.
-- **A crate is refused or does not build, and others are published.** Fix the cause on `main` and cut the next patch version, which publishes all eight again. When the version itself must be completed, [publish the rest by hand](#publish-by-hand). crates.io never deletes a version, and a yanked version is still taken.
+- **A check fails, and no crate is published.** The version cannot be published by the workflow. Fix the cause on `main`, with a fix fragment in `rust/.changes/` even when the fix would not otherwise need one, because a cut with no fragment fails, and cut the next version, which supersedes it. Say in that cut's narrative that the earlier version was not published.
+- **crates.io refuses a crate, and others are published.** Fix the cause on `main`, with a fragment as above, and cut the next patch version, which publishes all eight again. When the version itself must be completed, [publish the rest by hand](#publish-by-hand). crates.io never deletes a version, and a yanked version is still taken.
 - **A checksum differs.** A crate at this version was published from another source. Settle how before anything else is published. After a release that was partly published by hand from a later commit, finish it by hand too.
 
 Until the version is complete or superseded, each push to `main` starts a run that stops in the same place.
 
 ## Publish by hand
 
-Publish by hand when the workflow cannot finish, such as while GitHub Actions or trusted publishing is unavailable. These are the workflow's own steps, run from a clean checkout of the release commit:
+Publish by hand when the workflow cannot finish, such as while GitHub Actions or trusted publishing is unavailable. These are the workflow's own steps, for the version `main` carries. In a clean checkout, run the setup in [Prerequisites](#prerequisites) first. Then find the release commit from `main`, and keep `main`'s copy of the scripts, so a fix made after the cut is used:
 
 ```sh
+git fetch origin && git switch --detach origin/main
+mkdir -p "$repository/.scratch/release" && cp -R scripts "$repository/.scratch/release/"
+release="$repository/.scratch/release/scripts/release.mjs"
+release_commit=$(node "$release" commit)
+git switch --detach "$release_commit"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-release_commit=$(node scripts/release.mjs commit)
-git fetch origin && git switch --detach "$release_commit"
 ```
 
 ### Check the release commit
@@ -158,7 +163,7 @@ git fetch origin && git switch --detach "$release_commit"
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -j 4 -- -D warnings
 cargo test --workspace --all-features -j 4
-node scripts/release.mjs package --sums "$repository/.scratch/SHA256SUMS"
+node "$release" package --sums "$repository/.scratch/SHA256SUMS"
 ```
 
 `package` runs `cargo package` over the eight together. It builds each crate from its packaged form, with the other seven taken from a temporary registry of the packages it just made, so it proves every crate builds as crates.io will hold it before any of them exists there. `cargo package --list -p <crate>` shows what one crate holds. Stop here when any check fails. Nothing has been published.
@@ -166,14 +171,27 @@ node scripts/release.mjs package --sums "$repository/.scratch/SHA256SUMS"
 ### Publish and record
 
 ```sh
-node scripts/release.mjs publish --sums "$repository/.scratch/SHA256SUMS"
+node "$release" publish --sums "$repository/.scratch/SHA256SUMS"
 (cd crates/loomcli-core && loom changelog notes $version) > "$repository/.scratch/notes.md"
-node scripts/release.mjs record --notes "$repository/.scratch/notes.md"
+node "$release" record --notes "$repository/.scratch/notes.md"
 ```
 
 `publish` uses the token `cargo login` saved. It skips a crate the index lists with the same checksum, and waits for the index to list each crate it uploads, so the next one resolves it. `record` reads the tag and the Release through `gh`, and creates what is missing. Run either again after a failure.
 
-To complete a partly published version from a later commit that holds a fix, check out that commit in place of the release commit, and read `git log --oneline "$release_commit"..HEAD` first, because every change it lists ships in the version. Run the checks there, and pass `--accept-published` to `publish` and `record`. It skips each crate that is already published without comparing its checksum, which always differs between commits, and `record` tags the commit that is checked out. When the fix changes a crate that is already published, cut the next patch instead, rather than publish a crate whose source differs from the tag. The workflow never passes this option.
+To complete a partly published version from a later commit that holds a fix, use cargo directly, because the script stops when a published crate's checksum differs. Check out that commit, and read `git log --oneline "$release_commit"..HEAD` first, because every change it lists ships in the version. When the fix changes a crate that is already published, cut the next patch instead, rather than publish a crate whose source differs from the tag. Run the three cargo checks there, then publish each missing crate in the order above. `cargo publish` builds each one against crates.io before it uploads:
+
+```sh
+cargo publish -p <crate> --locked -j 4
+```
+
+When all eight are published, record the release on that commit:
+
+```sh
+git tag -a "rust/v$version" -m "Loom CLI for Rust $version" HEAD
+git push origin "refs/tags/rust/v$version"
+(cd crates/loomcli-core && loom changelog notes $version) > "$repository/.scratch/notes.md"
+gh release create "rust/v$version" --verify-tag --latest=false --title "rust/v$version" --notes-file "$repository/.scratch/notes.md"
+```
 
 A GitHub Release created without the script can be marked as the latest by mistake. Correct it with `gh release edit "rust/v$version" --latest=false`, and mark TypeScript's newest release as the latest again.
 
@@ -190,7 +208,7 @@ The same script runs against a registry on the loopback address, with no crates.
 
    Run `cargo fetch --locked` in the clone's `rust/` before the cut, so `cargo metadata --offline` resolves after it.
 2. **The cut.** Cut in the clone as [the cut](#cut-the-version) does, with `cargo metadata --offline --format-version 1` in place of the online refresh. Cargo resolves a dependency that names no registry on crates.io, even when it publishes to another registry, so also add `registry = "loom-local"` to the six entries of the root's `[workspace.dependencies]` that name a published crate, and commit both together. That commit is the release commit. The tracked manifests never name the registry.
-3. **The checks and the publish.** Run [the checks](#check-the-release-commit), then `publish`, each with `--registry loom-local --index "file://<registry root>"`. The local registry checks no token, and cargo still asks for one, so set `CARGO_REGISTRIES_LOOM_LOCAL_TOKEN` to any placeholder.
+3. **The checks and the publish.** Set `release=scripts/release.mjs` in the clone's `rust/`. Run [the checks](#check-the-release-commit), with `--registry loom-local` on `package` alone, then `publish` with `--registry loom-local --index "file://<registry root>"`. The local registry checks no token, and cargo still asks for one, so set `CARGO_REGISTRIES_LOOM_LOCAL_TOKEN` to any placeholder.
 4. **A release that stops partway.** Add `--limit 3` to `publish` in a fresh registry, which stops it after three crates, then run it again without the option: it skips the three and publishes five. A third run publishes nothing, and the registry's index gains no commit.
-5. **The tag and the notes.** Run `loom changelog notes`, and `record` with `--dry-run`, which compares the checksums and prints the tag and the Release it would create. A rehearsal writes nothing to GitHub.
+5. **The tag and the notes.** Write the notes with `loom changelog notes`, and run `record` with `--notes`, `--dry-run`, and the same `--registry` and `--index` as `publish`. It compares the checksums and prints the tag and the Release it would create. A rehearsal writes nothing to GitHub.
 6. **An author's application.** With `CARGO_REGISTRY_DEFAULT=loom-local`, `cargo add` takes crates from the local registry, so run `loom init --language rust` in an empty directory outside the clone, then `cargo test`, and check with `cargo metadata` that every `loomcli-*` package's `source` is the local registry. `cargo add` writes `registry = "loom-local"` beside each version, where an author's manifest names the version alone. An application that adds `loomcli-plugins` with the `help` and `skills` features and installs both plugins proves `loom docs` and `loom skills export`, which build a reader crate against the same crates.

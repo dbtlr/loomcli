@@ -43,5 +43,5 @@ The [maintaining router](maintaining/README.md) lists the pages for maintainers 
 - [PR guards](maintaining/pr-guards.md): the checks a PR passes before it merges.
 - [Marked-string wire contract](maintaining/style-wire.md): the internal wire form of marked strings shared by implementations.
 - [Glyph reference](maintaining/glyphs.md): the generated glyph catalog.
-- [Releasing the Rust crates](../rust/docs/maintaining/release.md): how a maintainer publishes the Rust crates, tags `rust/v<version>`, and records the GitHub Release.
+- [Releasing the Rust crates](../rust/docs/maintaining/release.md): how a maintainer cuts a Rust release, how the workflow publishes the crates, tags `rust/v<version>`, and creates the GitHub Release when the cut merges, and how to finish a release by hand.
 - TypeScript workspace maintenance lives under [TypeScript documentation](../typescript/docs/README.md): [Core source modules](../typescript/docs/maintaining/core-modules.md) and [Changelog compiler](../typescript/docs/maintaining/changelog-compiler.md).
