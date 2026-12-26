@@ -72,13 +72,30 @@ function give(
   }
 }
 
-/** The folders missing on the way to `folder`, itself included, the outermost first. */
+/** Whether something is at `path`, through any link. */
+function isThere(path: string): boolean {
+  try {
+    statSync(path);
+    return true;
+  } catch (error) {
+    if (isMissing(error)) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+/**
+ * The folders missing on the way to `folder`, itself included, the outermost first. One that ends in
+ * `.` is the folder before it, so it is left out.
+ */
 function missingFolders(folder: string): readonly string[] {
   const parent = dirname(folder);
-  if (parent === folder || statSync(folder, { throwIfNoEntry: false }) !== undefined) {
+  if (parent === folder || isThere(folder)) {
     return [];
   }
-  return [...missingFolders(parent), folder];
+  const above = missingFolders(parent);
+  return basename(folder) === '.' ? above : [...above, folder];
 }
 
 /** Whether a folder another process made is at `path` now, after creating it there threw `error`. */
@@ -179,12 +196,12 @@ function stagingBeside(folder: string): string {
   return `${dirname(folder)}/${basename(stagingPath(folder))}`;
 }
 
-/** Whether a path ends in `.` or `..`, which name a folder that is there once the one before it is. */
+/** Whether a path ends in `..`, which names a folder that is there once the one before it is. */
 function endsInDots(path: string): boolean {
-  return ['.', '..'].includes(basename(path));
+  return basename(path) === '..';
 }
 
-/** What a run creates at once: folders, the outermost first, and the log file. */
+/** What a run as root creates at once: folders, the outermost first, and the log file. */
 interface Placing {
   readonly folders: readonly string[];
   readonly outermost: string;
@@ -192,7 +209,7 @@ interface Placing {
   readonly file: string | undefined;
 }
 
-/** The missing folders up to a `.` or `..`, and the log file when none is missing after them. */
+/** The missing folders up to a `..`, and the log file when none is missing after them. */
 function placingOf(missing: readonly string[], outermost: string, path: string): Placing {
   const dots = missing.findIndex(endsInDots);
   return dots === none
@@ -212,17 +229,18 @@ function stage(staging: string, { file, folders, outermost }: Placing, ownership
 }
 
 /**
- * Creates the folders and the log file beside the outermost folder's place, and renames them there
- * at once when each has its owner. So no other run finds a folder that is still root's and leaves
- * what it creates inside to root, and none finds an empty one, which another run's rename would
- * replace while a file is created inside. A folder another process made first stays.
+ * Creates the folders and the log file as root, beside the outermost folder's place, and renames
+ * them there at once when each has its owner. So no other run finds a folder that is still root's
+ * and leaves what it creates inside to root. A folder another process made first stays: a rename
+ * would replace an empty one, and a file that process is creating inside would fail as missing. The
+ * check leaves only the moment between it and the rename for that.
  */
 function placeFolders(placing: Placing, ownership: Ownership): void {
   const { outermost } = placing;
   const staging = stagingBeside(outermost);
   try {
     stage(staging, placing, ownership);
-    if (statSync(outermost, { throwIfNoEntry: false }) === undefined) {
+    if (!isThere(outermost)) {
       renameSync(staging, outermost);
     }
   } catch (error) {
@@ -234,7 +252,7 @@ function placeFolders(placing: Placing, ownership: Ownership): void {
   }
 }
 
-/** Creates the missing folders and the log file, until no folder is missing. */
+/** Creates the missing folders and the log file as root, until no folder is missing. */
 function createMissing(path: string, ownership: Ownership): void {
   const missing = missingFolders(dirname(path));
   const [outermost] = missing;
@@ -249,18 +267,23 @@ function createMissing(path: string, ownership: Ownership): void {
 }
 
 /**
- * Creates each folder missing on the way to the log at `path`, and the log file with them. It
- * answers the failure, which names the log's folder when a folder could not be created, and
+ * Creates each folder missing on the way to the log at `path`, and as root the log file with them.
+ * It answers the failure, which names the log's folder when a folder could not be created, and
  * otherwise the folder or file that could not be given away.
  */
 function createFolders(path: string, ownership: Ownership): LoggingError | undefined {
+  const directory = dirname(path);
   try {
-    createMissing(path, ownership);
+    if (ownership.asRoot) {
+      createMissing(path, ownership);
+    } else {
+      mkdirSync(directory, { recursive: true });
+    }
     return undefined;
   } catch (error) {
     return error instanceof LoggingError
       ? error
-      : new LoggingError('create-directory', { cause: error, path: dirname(path) });
+      : new LoggingError('create-directory', { cause: error, path: directory });
   }
 }
 

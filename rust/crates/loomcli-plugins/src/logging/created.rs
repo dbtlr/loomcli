@@ -174,11 +174,12 @@ fn stage(
         .map_err(|cause| LoggingError::failed(LoggingErrorKind::Append, path.to_path_buf(), cause))
 }
 
-/// Creates the missing folders, up to a `..`, and the log file when none is left, beside the
-/// outermost folder's place, and renames them there at once when each has its owner. So no other
-/// run finds a folder that is still root's and leaves what it creates inside to root, and none finds
-/// an empty one, which another run's rename would replace while a file is created inside. A folder
-/// another process made first stays.
+/// Creates the missing folders, up to a `..`, and the log file when none is left, as root, beside
+/// the outermost folder's place, and renames them there at once when each has its owner. So no other
+/// run finds a folder that is still root's and leaves what it creates inside to root. A folder
+/// another process made first stays: a rename would replace an empty one, and a file that process is
+/// creating inside would fail as missing. The check leaves only the moment between it and the
+/// rename for that.
 fn place_folders(
     missing: &[PathBuf],
     path: &Path,
@@ -209,13 +210,16 @@ fn place_folders(
     placed
 }
 
-/// Creates each folder missing on the way to the log at `path`, and the log file with them. The
-/// failure names the log's folder when a folder could not be created, and otherwise the folder or
-/// file that could not be given away.
+/// Creates each folder missing on the way to the log at `path`, and as root the log file with them.
+/// The failure names the log's folder when a folder could not be created, and otherwise the folder
+/// or file that could not be given away.
 pub(super) fn create_folders(path: &Path, ownership: Ownership) -> Result<(), LoggingError> {
     let directory = holder_of(path);
+    if !ownership.as_root {
+        return fs::create_dir_all(directory).map_err(|cause| uncreated(directory, cause));
+    }
     loop {
-        // Another process may have made only the first of them, so they are read again.
+        // Another process may have made only the first of them, and more may follow a `..`.
         let missing = missing_folders(directory).map_err(|cause| uncreated(directory, cause))?;
         if missing.is_empty() {
             return Ok(());

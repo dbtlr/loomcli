@@ -112,19 +112,28 @@ fn append_once(sink: &FileSink<'_>, record: &str) -> io::Result<()> {
     open_log(sink.path, sink.ownership)?.write_all(record.as_bytes())
 }
 
-/// Appends the record, creating a missing directory once. It answers the failure of the step that
-/// failed, or `None` when the record was written.
+/// The failure to append to the sink's file.
+fn unappended(sink: &FileSink<'_>, cause: io::Error) -> LoggingError {
+    LoggingError::failed(LoggingErrorKind::Append, sink.path.to_path_buf(), cause)
+}
+
+/// Creates the missing folders, then appends.
+fn create_and_append(sink: &FileSink<'_>, record: &str) -> Result<(), LoggingError> {
+    create_folders(sink.path, sink.ownership)?;
+    append_once(sink, record).map_err(|cause| unappended(sink, cause))
+}
+
+/// Appends the record, creating what is missing. It answers the failure of the step that failed, or
+/// `None` when the record was written. Creating is tried twice, because a run as root that starts at
+/// the same time can replace a folder this run just made.
 fn append(sink: &FileSink<'_>, record: &str) -> Option<LoggingError> {
-    let failed =
-        |cause| LoggingError::failed(LoggingErrorKind::Append, sink.path.to_path_buf(), cause);
     let failure = append_once(sink, record).err()?;
     if failure.kind() != ErrorKind::NotFound {
-        return Some(failed(failure));
+        return Some(unappended(sink, failure));
     }
-    if let Err(failure) = create_folders(sink.path, sink.ownership) {
-        return Some(failure);
-    }
-    append_once(sink, record).err().map(failed)
+    create_and_append(sink, record)
+        .or_else(|_| create_and_append(sink, record))
+        .err()
 }
 
 /// What happened when writing one record.
