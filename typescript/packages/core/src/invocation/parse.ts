@@ -543,6 +543,15 @@ function takes(command: BuiltCommand, spelling: string): boolean {
 }
 
 /**
+ * The visible Commands below one Command that take the option a spelling names, in authoring order.
+ * A failure names these. A group that declares the option only to carry it to a child runs nothing,
+ * so advice to supply the option after its name would end in a second failure.
+ */
+function takersBelow(placed: PlacedCommand, spelling: string): PlacedCommand[] {
+  return declarers(placed, spelling).filter(({ command }) => takes(command, spelling));
+}
+
+/**
  * The paths of the Commands that take an option the routed Command does not, when a group routing
  * passed through declares its spelling: the group itself, then the Commands below it. A group often
  * declares an option only to carry it to a child, so a Command with no action and one that hides the
@@ -555,15 +564,13 @@ function takersAbove(state: ReadState, spelling: string): (readonly string[])[] 
   if (group === undefined) {
     return [];
   }
-  const own = isListed(group.command) ? [group] : [];
-  return [...own, ...declarers(group, spelling)]
-    .filter(({ command }) => takes(command, spelling))
-    .map(({ path }) => path);
+  const own = isListed(group.command) && takes(group.command, spelling) ? [group] : [];
+  return [...own, ...takersBelow(group, spelling)].map(({ path }) => path);
 }
 
 /** The fault a spelling the routed Command's table does not hold reports. */
 function unplaced(state: ReadState, spelling: string): LoomError {
-  const below = declarers(state, spelling);
+  const below = takersBelow(state, spelling);
   if (below.length > 0) {
     return new MisplacedOptionError(
       spelling,

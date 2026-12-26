@@ -137,6 +137,23 @@ test('only a real local parse calls hooks and the first claim ends the calls', a
   expect(seen).toEqual([]);
 });
 
+test('no hook hears an option only a group below declares, though the error names no Command', async () => {
+  const hook = plugin('compat', { onUnknownOption: () => ({ takesValue: true }) });
+  const app = new Application('app', { plugins: [hook] })
+    .command(
+      new Command('vault')
+        .option('store', { type: 'string' })
+        .command(new Command('list').action(() => {})),
+    )
+    .action(({ out }) => out.print('ran'));
+  await expect(run(app, ['--store', 'x'])).resolves.toEqual({
+    code: 2,
+    stderr:
+      'app: Unknown option "--store". Supply a declared option; prefix a hyphenated path with "./".\n',
+    stdout: '',
+  });
+});
+
 test('a hook hears an option only a group above declares when it follows the Command', async () => {
   const hook = plugin('compat', {
     onUnknownOption: ({ path }) =>

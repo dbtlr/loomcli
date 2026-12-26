@@ -1,0 +1,2 @@
+agents: Option "--format" belongs to commands show, list. Supply it after the command name.
+Run "agents --help" to see the usage.

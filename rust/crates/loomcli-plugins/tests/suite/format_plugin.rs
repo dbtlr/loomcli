@@ -947,3 +947,25 @@ async fn an_alias_under_a_result_parent_can_read_the_media_type_and_take_over() 
         ran(3, "", "")
     );
 }
+
+#[tokio::test]
+async fn a_format_before_the_command_names_the_commands_with_a_result_not_the_groups() {
+    let group = |name: &str| Command::new(name).command(counting(only_table()));
+    let application = Application::new("app")
+        .plugins([format()])
+        .command(group("user"))
+        .command(group("team"))
+        .command(
+            Command::new("cache")
+                .command(Command::new("clear").action(|_: Context| async { Ok(()) })),
+        )
+        .action(|_: Context| async { Ok(()) });
+    assert_eq!(
+        run(&application, &["--format", "json"]).await,
+        ran(
+            2,
+            "",
+            "app: Option \"--format\" belongs to commands user count, team count. Supply it after the command name.\n"
+        )
+    );
+}

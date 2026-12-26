@@ -62,6 +62,8 @@ interface PlanContext {
   /** The file `--config` names, the file the lookup found, or `undefined` when the run read none. */
   readonly configFile: string | undefined;
   readonly directory: string;
+  /** Whether the run makes a new application, which ignores the configuration. */
+  readonly fresh: boolean;
   readonly host: Pick<Host, 'ceiling' | 'cwd' | 'home'>;
   readonly interactive: boolean;
   /** Whether `--no-config` keeps the run from reading any key. */
@@ -173,12 +175,14 @@ function foundRoot(directory: string, host: PlanContext['host']): FoundRoot {
  */
 function refuseHome(context: PlanContext, root: string, keyed?: string) {
   const home = realOrResolved(context.host.home);
-  if (!isInside(home, realOrResolved(root))) {
+  const real = realOrResolved(root);
+  if (!isInside(home, real)) {
     return;
   }
   const shown = packageRelative(context.directory, root);
   if (keyed === undefined) {
-    throw new Error(skillRootIsHome(shown));
+    const existing = real === home ? 'home' : 'above';
+    throw new Error(skillRootIsHome(shown, context.fresh ? 'new' : existing));
   }
   const file = packageRelative(
     context.directory,

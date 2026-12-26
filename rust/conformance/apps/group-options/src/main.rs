@@ -67,12 +67,21 @@ fn main() -> std::process::ExitCode {
     let show = Command::new("show")
         .description("Show a note.")
         .action(|ctx: Context| async move { ctx.out.print("show").await });
+    // `prune` hides `--trace`, so no sentence names it.
+    let prune = Command::new("prune")
+        .description("Remove old notes.")
+        .option(
+            "trace",
+            Opt::boolean().description("Print each step.").hidden(),
+        )
+        .action(|ctx: Context| async move { ctx.out.print("prune").await });
     // `note` runs with its own `--tag` and has children.
     let note = Command::new("note")
         .description("Work with notes.")
         .option("tag", tag())
         .command(add)
         .command(show)
+        .command(prune)
         .action(|ctx: Context| async move { ctx.out.print("note").await });
 
     Application::new("group-options")
