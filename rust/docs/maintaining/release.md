@@ -9,7 +9,7 @@ A Rust release publishes eight crates to crates.io at one version, then records 
 
 A minor version names the feature set shared across languages. Release that minor when Rust provides the whole set. The implementations can publish on different dates and ship patch fixes independently. Rust keeps its own [change fragments](../../.changes/README.md) and [changelog](../../CHANGELOG.md). [`loom changelog write`](../../../docs/toolchain/changelog.md) updates the version and the matching internal requirements together.
 
-The workflow, the pull request guard, and a maintainer who [publishes by hand](#publish-by-hand) all run `rust/scripts/release.mjs`, which needs Node.js, Git, and cargo, and `gh` to record a release, and installs nothing. It acts on the Git checkout that holds the working directory, wherever the script itself is, and runs from any directory in that checkout.
+The workflow, the pull request guard, and a maintainer who [publishes by hand](#publish-by-hand) all run `rust/scripts/release.mjs`, which needs Node.js, Git, and cargo, and `gh` to plan or record a release, and installs nothing. It acts on the Git checkout that holds the working directory, wherever the script itself is, and runs from any directory in that checkout.
 
 ## What a release publishes
 
@@ -99,7 +99,7 @@ Merging the pull request publishes the release. Squash-merge it once the checks 
 
 `release-rust.yml` runs on every push to `main`, and on `workflow_dispatch` with no inputs. It is a separate file from the [TypeScript workflow](../../../docs/maintaining/release-workflow.md), because crates.io and npm each trust one workflow by its file name, so neither workflow can publish the other language. All runs share the concurrency group `release-rust`, and a running release is never cancelled.
 
-The signal is the version in the root's `[workspace.package]`, not the title of a commit. The **release commit** is the first-parent commit on `main` that set that version. Every run publishes, checks, and tags that commit, whatever landed on `main` after it, so the eight crates and the tag come from one source. A run reads its scripts from the commit that started it, so a fix to the workflow reaches a release that has already been cut. Each job checks out the starting commit with full history and finds the version and the release commit itself, and `release.mjs commit` fails in a shallow clone. A job takes only three things from another: whether to run, the checksums, which it compares with its own packages, and the notes, which are text.
+The signal is the version in the root's `[workspace.package]`, not the title of a commit. The **release commit** is the first-parent commit on `main` that set that version. Every run publishes, checks, and tags that commit, whatever landed on `main` after it, so the eight crates and the tag come from one source. A run reads its scripts from the commit that started it, so a fix to the workflow reaches a release that has already been cut. Each job checks out the starting commit with full history and finds the version and the release commit itself, and `release.mjs commit` fails in a shallow clone. A job takes only three things from another: whether to run, the checksums, which it compares with its own packages, and the notes, which are text and which `record` downloads by the artifact ID `plan` hands on, so another job cannot replace them.
 
 | Job | Runs when | Permission | Environment |
 | --- | --- | --- | --- |
@@ -115,7 +115,7 @@ The signal is the version in the root's `[workspace.package]`, not the title of 
 
 `publish` and `record` restore no cache, because a cache can carry in code from a job that ran a dependency's code.
 
-A package's bytes depend only on the commit and the toolchain, because cargo writes the commit into each package and nothing else varies. The checksum comparison therefore proves that a crate on crates.io was built from the release commit.
+Cargo writes the commit into each package, so equal checksums prove that a crate on crates.io was built from the release commit. The bytes also depend on the toolchain, and on the registry: cargo records a compatible version of each sibling crate in the package's `Cargo.lock`. After a newer compatible version is published, such as the next patch, packaging an older version can give other checksums from the same commit.
 
 Every third-party action is pinned to a full commit SHA with its version in a comment. GitHub's own `actions/*` stay on their major tags.
 
@@ -140,8 +140,8 @@ Every third-party action is pinned to a full commit SHA with its version in a co
 - **A defect in the workflow or in `release.mjs`.** Fix it on `main` through an ordinary pull request. The merge starts a new run, which publishes the same release commit.
 - **A check fails, and no crate is published.** The version cannot be published by the workflow. Fix the cause on `main`, with a fix fragment in `rust/.changes/` even when the fix would not otherwise need one, because a cut with no fragment fails, and cut the next version, which supersedes it. Say in that cut's narrative that the earlier version was not published.
 - **crates.io refuses a crate, and others are published.** Fix the cause on `main`, with a fragment as above, and cut the next patch version, which publishes all eight again. When the version itself must be completed, [publish the rest by hand](#publish-by-hand). crates.io never deletes a version, and a yanked version is still taken.
-- **GitHub refuses the tag with a 403.** GitHub can refuse a workflow's token a tag on a commit when a workflow file on `main` has changed since, as after a fix to this workflow. The crates are published. Run the setup under [Publish by hand](#publish-by-hand), then its last two commands, which write the notes and record the release. The `gh` login needs the `workflow` scope for the same reason, which `gh auth refresh --scopes workflow` adds.
-- **A checksum differs.** A crate at this version was published from another source. Settle how before anything else is published. After a release that was partly published by hand from a later commit, finish it by hand too.
+- **GitHub refuses the tag with a 403.** GitHub can refuse a workflow's token a tag on a commit when a workflow file on `main` has changed since, as after a fix to this workflow. The crates are published. Run the setup under [Publish by hand](#publish-by-hand), then the `loom changelog notes` and `node "$release" record` commands in the first block of [Publish and record](#publish-and-record). `record` creates the tag and the Release. The `gh` login needs the `workflow` scope for the same reason, which `gh auth refresh --scopes workflow` adds.
+- **A checksum differs.** A crate at this version was published from another source, or a newer compatible version has reached crates.io since. Settle how before anything else is published. After a release that was partly published by hand from a later commit, finish it by hand too.
 
 Until the version is complete or superseded, each push to `main` starts a run that stops in the same place.
 

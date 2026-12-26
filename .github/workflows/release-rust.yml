@@ -31,6 +31,7 @@ jobs:
       publish: ${{ steps.plan.outputs.publish }}
       record: ${{ steps.plan.outputs.record }}
       notes: ${{ steps.plan.outputs.notes }}
+      notes-artifact: ${{ steps.notes.outputs.artifact-id }}
     steps:
       - name: Require main
         env:
@@ -81,7 +82,10 @@ jobs:
           cd rust/crates/loomcli-core
           "$RUNNER_TEMP/release-tool/node_modules/.bin/loom" changelog notes "$VERSION" > "$RUNNER_TEMP/notes.md"
 
+      # record downloads this artifact by its ID, because a later job that runs a dependency's code could replace
+      # an artifact by its name.
       - name: Upload the notes
+        id: notes
         if: steps.plan.outputs.notes == 'true'
         uses: actions/upload-artifact@v7
         with:
@@ -249,7 +253,7 @@ jobs:
         if: needs.plan.outputs.notes == 'true'
         uses: actions/download-artifact@v8
         with:
-          name: rust-release-notes
+          artifact-ids: ${{ needs.plan.outputs.notes-artifact }}
           path: ${{ runner.temp }}/notes
 
       - name: Record the tag and the GitHub Release

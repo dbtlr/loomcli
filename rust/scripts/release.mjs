@@ -228,13 +228,10 @@ async function readIndex(index, version) {
 
 /**
  * Reads one GitHub API path, or posts a body to it. A read that finds nothing gives undefined, and
- * every other refusal fails with the advice.
+ * every other refusal fails. `forbiddenAdvice` says what to do about a 403 that signing in cannot
+ * mend.
  */
-function github(
-  path,
-  body,
-  advice = `Check that gh is signed in with access to ${githubRepository}, then run this again.`,
-) {
+function github(path, body, forbiddenAdvice) {
   const url = `repos/${githubRepository}/${path}`;
   const { stderr, stdout } = runProgram(
     'gh',
@@ -247,6 +244,9 @@ function github(
     return undefined;
   }
   if (!status?.startsWith('2')) {
+    const advice =
+      (status === '403' ? forbiddenAdvice : undefined) ??
+      `Check that gh is signed in with access to ${githubRepository}, then run this again.`;
     throw new Failure(
       `GitHub refused ${path} (${status ?? 'no answer'}): ${stderr.trim()}\n${advice}`,
     );
@@ -317,10 +317,18 @@ function requireReleaseCheckout(repository) {
       `HEAD is ${head}, and ${release.version} is released from ${release.commit}. Keep this script outside the checkout, run git switch --detach ${release.commit}, then run this again.`,
     );
   }
-  const changes = git(repository, ['status', '--porcelain', '--untracked-files=all', '--', 'rust']);
+  // Each crate's LICENSE links to the root file, and cargo writes that file's text into the package.
+  const packaged = ['rust', 'LICENSE'];
+  const changes = git(repository, [
+    'status',
+    '--porcelain',
+    '--untracked-files=all',
+    '--',
+    ...packaged,
+  ]);
   if (changes !== '') {
     throw new Failure(
-      `rust/ differs from the release commit:\n${changes.trimEnd()}\nRemove or stash the changes, then run this again.`,
+      `The checkout differs from the release commit:\n${changes.trimEnd()}\nRemove or stash the changes, then run this again.`,
     );
   }
   return release;

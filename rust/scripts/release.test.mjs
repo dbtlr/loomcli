@@ -83,7 +83,7 @@ function answer(status, value) {
   }
 }
 if (body !== undefined && path === process.env.STAND_IN_REFUSE_WRITE) {
-  answer('403 Forbidden', { message: 'Resource not accessible by integration' });
+  answer(process.env.STAND_IN_REFUSAL ?? '403 Forbidden', { message: 'Resource not accessible by integration' });
   return;
 }
 if (args[0] !== 'api' || !args.includes('--include')) {
@@ -183,6 +183,7 @@ class Fixture {
     this.write('rust/.gitignore', '/target/\n');
     this.write('rust/.changes/README.md', '# Change fragments\n');
     this.write('rust/CHANGELOG.md', '# Changelog\n');
+    this.write('LICENSE', 'MIT License\n');
     this.cut('0.22.0');
     this.first = this.commit('chore(rust): Release rust/v0.22.0 - commands');
   }
@@ -561,6 +562,18 @@ describe('package', () => {
     assert.ok(!existsSync(fixture.sums));
   });
 
+  test('refuses a changed root LICENSE, which every crate links to and packages', async () => {
+    const fixture = new Fixture();
+    fixture.write('LICENSE', 'Another license\n');
+
+    const result = await fixture.run(['package', `--sums=${fixture.sums}`]);
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /LICENSE/u);
+    assert.ok(!existsSync(fixture.sums));
+    assert.deepEqual(fixture.recorded('cargo'), []);
+  });
+
   test('writes no checksums when cargo fails', async () => {
     const fixture = new Fixture();
 
@@ -886,6 +899,29 @@ describe('record', () => {
     assert.match(result.stderr, /git\/refs \(403\): .*Resource not accessible by integration/u);
     assert.match(result.stderr, /changed a workflow file/u);
     assert.match(result.stderr, /"When the workflow stops"/u);
+    assert.deepEqual(writes(fixture), tagWrites(fixture));
+  });
+
+  test('says to run again when GitHub fails while it creates the tag', async () => {
+    const fixture = publishedFixture();
+
+    const result = await fixture.run(
+      [
+        'record',
+        `--notes=${fixture.notes}`,
+        '--registry=local',
+        `--index=${pathToFileURL(fixture.index).href}`,
+      ],
+      {
+        env: { STAND_IN_REFUSAL: '502 Bad Gateway', STAND_IN_REFUSE_WRITE: 'git/refs' },
+        node: noWaiting,
+      },
+    );
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /git\/refs \(502\)/u);
+    assert.match(result.stderr, /run this again/u);
+    assert.doesNotMatch(result.stderr, /workflow file/u);
     assert.deepEqual(writes(fixture), tagWrites(fixture));
   });
 
