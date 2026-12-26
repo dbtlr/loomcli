@@ -11,6 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
 const usage = `Usage: release.mjs <command>
@@ -23,6 +24,8 @@ const usage = `Usage: release.mjs <command>
       Package the crates at the release commit, and write the SHA-256 of each one to the file.
   publish --sums <file> [--check-only] [--limit <n>] [--registry <name> --index <url>]
       Compare the packages with the file and the index, then publish the crates the index misses.
+  record --notes <file> [--dry-run] [--registry <name> --index <url>]
+      Create the tag and the GitHub Release, once the index lists every crate as packaged here.
   guard --base <commit> [--head <commit>] --title <text>
       Check the version a pull request carries, and everything a release pull request pins to it.
 `;
@@ -53,6 +56,10 @@ const requirements = [
 
 const cratesIoIndex = 'https://index.crates.io';
 const indexTimeout = 30_000;
+
+/** How often, and how far apart in milliseconds, record reads what a write may take time to show. */
+const readAttempts = 12;
+const readInterval = 10_000;
 
 /** A failed check or operation, whose message says what is wrong and what to do. */
 class Failure extends Error {}
@@ -106,9 +113,7 @@ function resolveCommit(repository, revision) {
 /** A file's text at a commit, or undefined when the commit has no such file. */
 function readAt(repository, commit, path) {
   const entry = git(repository, ['ls-tree', '-z', commit, '--', path]);
-  return entry === ''
-    ? undefined
-    : git(repository, ['cat-file', 'blob', entry.split(/[ \t]/u)[2]]);
+  return entry === '' ? undefined : git(repository, ['cat-file', 'blob', entry.split(/[ \t]/u)[2]]);
 }
 
 /** The lines of one table of a TOML file. */
@@ -221,16 +226,20 @@ async function readIndex(index, version) {
   return new Map(crates.map((crate, position) => [crate, checksums[position]]));
 }
 
-/** Reads one GitHub API path. A 404 gives undefined, and every other refusal fails. */
-function github(path) {
-  const { stderr, stdout } = runProgram('gh', [
-    'api',
-    '--include',
-    `repos/${githubRepository}/${path}`,
-  ]);
-  const [, status, body] =
+/**
+ * Reads one GitHub API path, or posts a body to it. A read that finds nothing gives undefined, and
+ * every other refusal fails.
+ */
+function github(path, body) {
+  const url = `repos/${githubRepository}/${path}`;
+  const { stderr, stdout } = runProgram(
+    'gh',
+    ['api', '--include', ...(body === undefined ? [] : ['--method', 'POST', '--input', '-']), url],
+    { input: body === undefined ? '' : JSON.stringify(body) },
+  );
+  const [, status, answer] =
     /^HTTP\/[\d.]+ (\d{3})[^\n]*\n(?:[^\r\n]+\r?\n)*\r?\n([\s\S]*)$/u.exec(stdout) ?? [];
-  if (status === '404') {
+  if (status === '404' && body === undefined) {
     return undefined;
   }
   if (!status?.startsWith('2')) {
@@ -238,7 +247,7 @@ function github(path) {
       `GitHub refused ${path} (${status ?? 'no answer'}): ${stderr.trim()}\nCheck that gh is signed in with access to ${githubRepository}, then run this again.`,
     );
   }
-  return JSON.parse(body);
+  return JSON.parse(answer);
 }
 
 const tagOf = (version) => `rust/v${version}`;
@@ -287,14 +296,15 @@ function checkPins(repository, commit, version) {
   const [, frontmatter = ''] =
     /^---\n([\s\S]*?\n)---\n/u.exec(readAt(repository, commit, path) ?? '') ?? [];
   const [, skill = 'no version'] =
-    /^metadata:\n(?:[ \t]+.*\n)*?[ \t]+version:[ \t]*"?([^"\s]+)"?[ \t]*\n/mu.exec(frontmatter) ?? [];
+    /^metadata:\n(?:[ \t]+.*\n)*?[ \t]+version:[ \t]*"?([^"\s]+)"?[ \t]*\n/mu.exec(frontmatter) ??
+    [];
   if (skill !== version) {
     failures.push(`${path} names ${skill} as its metadata.version. Set it to ${version}.`);
   }
   return failures;
 }
 
-/** The release of a checkout that holds exactly its release commit under rust/, and fails on any other. */
+/** The release of a checkout that is exactly at its release commit. Fails on any other checkout. */
 function requireReleaseCheckout(repository) {
   const release = findRelease(repository);
   const head = resolveCommit(repository, 'HEAD');
@@ -369,9 +379,19 @@ function writePackages({ 'no-verify': unverified = false, registry, sums }) {
   process.stdout.write(lines.join(''));
 }
 
+function readInput(path, name) {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch (error) {
+    throw new Failure(
+      `The ${name} could not be read (${error.message}). Write the file as rust/docs/maintaining/release.md shows, then run this again.`,
+    );
+  }
+}
+
 /** Stops unless this checkout's packages are the ones whose checksums the file holds. */
 function requireSums(sums, packages, version) {
-  const lines = readFileSync(sums, 'utf8').split('\n');
+  const lines = readInput(sums, 'checksums').split('\n');
   const differing = [...packages].filter(
     ([crate, checksum]) => !lines.includes(`${checksum}  ${packageName(crate, version)}`),
   );
@@ -389,7 +409,8 @@ function requireSameSource(packages, listed, version) {
   );
   if (differing.length > 0) {
     const lines = differing.map(
-      ([crate, checksum]) => `  ${crate}: the index lists ${listed.get(crate)}, packaged ${checksum}`,
+      ([crate, checksum]) =>
+        `  ${crate}: the index lists ${listed.get(crate)}, packaged ${checksum}`,
     );
     throw new Failure(
       `${version} was published from another source:\n${lines.join('\n')}\nPublish nothing more until that is settled. rust/docs/maintaining/release.md says how, under "When the workflow stops".`,
@@ -419,7 +440,14 @@ async function publish({ 'check-only': checkOnly = false, index, limit, registry
   }
   for (const crate of missing.slice(0, limit)) {
     // cargo waits for the index to list the crate, so the next one resolves it.
-    const args = ['publish', '--no-verify', '--locked', ...registryArguments(registry), '-p', crate];
+    const args = [
+      'publish',
+      '--no-verify',
+      '--locked',
+      ...registryArguments(registry),
+      '-p',
+      crate,
+    ];
     if (!cargo(repository, args)) {
       throw new Failure(
         `cargo publish failed for ${crate}, and its reason is above. The crates before it are published. Correct the cause, then run this again, which publishes the rest.`,
@@ -427,6 +455,87 @@ async function publish({ 'check-only': checkOnly = false, index, limit, registry
     }
     process.stdout.write(`Published ${crate} ${version}.\n`);
   }
+}
+
+/** Reads until `complete` accepts the result, for a bounded time, and returns the last result. */
+async function readUntil(read, complete) {
+  for (let attempt = 1; ; attempt += 1) {
+    const result = await read();
+    if (complete(result) || attempt === readAttempts) {
+      return result;
+    }
+    await sleep(readInterval);
+  }
+}
+
+async function createTag(tag, version, commit) {
+  const object = github('git/tags', {
+    message: `Loom CLI for Rust ${version}`,
+    object: commit,
+    tag,
+    type: 'commit',
+  });
+  github('git/refs', { ref: `refs/tags/${tag}`, sha: object.sha });
+  // A Release for a tag GitHub does not show yet would create that tag on the head of main.
+  const created = await readUntil(
+    () => readTagCommit(tag),
+    (found) => found !== undefined,
+  );
+  if (created !== commit) {
+    throw new Failure(
+      `The tag ${tag} was created, and GitHub shows ${created ?? 'no commit'} for it. Run this again to create the Release.`,
+    );
+  }
+}
+
+/** Creates the tag and the Release that are missing, once the index holds what was packaged here. */
+async function record({ 'dry-run': dryRun = false, index, notes, registry }) {
+  const repository = findRepository();
+  const { commit, version } = requireReleaseCheckout(repository);
+  const tag = tagOf(version);
+  const packages = packageCrates(repository, version, { registry, verify: false });
+  const listed = await readUntil(
+    () => readIndex(index, version),
+    (found) => ![...found.values()].includes(undefined),
+  );
+  requireSameSource(packages, listed, version);
+  const missing = crates.filter((crate) => listed.get(crate) === undefined);
+  if (missing.length > 0) {
+    throw new Failure(
+      `The index does not list ${missing.join(', ')} at ${version}, so nothing was recorded. Publish what is missing, or run this again once the index lists it.`,
+    );
+  }
+
+  const tagged = readTagCommit(tag);
+  if (tagged !== undefined && tagged !== commit) {
+    throw new Failure(wrongTag(tag, tagged, commit));
+  }
+  const released = hasRelease(tag);
+  const text = released ? '' : readInput(notes, 'notes');
+  if (!released && text.trim() === '') {
+    throw new Failure(
+      `The notes in ${notes} are empty. Write them with loom changelog notes ${version}, then run this again.`,
+    );
+  }
+
+  const report = (made, line) =>
+    process.stdout.write(`${made ? 'Kept' : dryRun ? 'Would create' : 'Created'} ${line}\n`);
+  if (tagged === undefined && !dryRun) {
+    await createTag(tag, version, commit);
+  }
+  report(tagged !== undefined, `the tag ${tag} on ${commit}.`);
+  if (!released && !dryRun) {
+    // loom's installer reads the latest Release, which belongs to the TypeScript releases.
+    github('releases', {
+      body: text,
+      draft: false,
+      make_latest: 'false',
+      name: tag,
+      prerelease: false,
+      tag_name: tag,
+    });
+  }
+  report(released, `the GitHub Release ${tag}.`);
 }
 
 function printCommit() {
@@ -441,39 +550,40 @@ async function plan({ index }) {
   const listed = await readIndex(index, version);
   const tagged = readTagCommit(tag);
   const released = hasRelease(tag);
-  const publish = [...listed.values()].includes(undefined);
-  const record = tagged === undefined || !released;
+  const missesCrate = [...listed.values()].includes(undefined);
+  const missesRecord = tagged === undefined || !released;
   const lines = [
     `${tag}, set by ${commit}`,
-    ...crates.map((crate) => `  ${crate} ${listed.get(crate) === undefined ? 'is missing' : 'is published'}`),
+    ...crates.map(
+      (crate) => `  ${crate} ${listed.get(crate) === undefined ? 'is missing' : 'is published'}`,
+    ),
     `  The tag ${tagged === undefined ? 'is missing' : `names ${tagged}`}`,
     `  The GitHub Release ${released ? 'exists' : 'is missing'}`,
   ];
-  if (!publish && !record) {
+  if (!missesCrate && !missesRecord) {
     lines.push('Nothing is missing.');
   }
   process.stdout.write(`${lines.join('\n')}\n`);
-  if (publish || record) {
+  if (missesCrate || missesRecord) {
     const failures = checkPins(repository, commit, version);
     if (tagged !== undefined && tagged !== commit) {
       failures.push(wrongTag(tag, tagged, commit));
     }
     if (failures.length > 0) {
-      throw new Failure(
-        `The release commit ${commit} cannot be released:\n${failures.join('\n')}`,
-      );
+      throw new Failure(`The release commit ${commit} cannot be released:\n${failures.join('\n')}`);
     }
   }
   if (process.env.GITHUB_OUTPUT) {
     appendFileSync(
       process.env.GITHUB_OUTPUT,
-      `version=${version}\npublish=${publish}\nrecord=${record}\nnotes=${!released}\n`,
+      `version=${version}\npublish=${missesCrate}\nrecord=${missesRecord}\nnotes=${!released}\n`,
     );
   }
 }
 
 const releasePrefix = 'chore(rust): Release';
-const releaseForm = /^chore\(rust\): Release rust\/v((?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}) - \S.*$/u;
+const releaseForm =
+  /^chore\(rust\): Release rust\/v((?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}) - \S.*$/u;
 
 /** Whether a stable version comes after another one, which may be a prerelease. */
 function isAbove(version, earlier) {
@@ -489,7 +599,10 @@ function checkOrdinary(repository, base, head) {
     ['The version in [workspace.package]', workspaceVersion(repository, base)],
     ...requirementVersions(repository, base),
   ]);
-  const now = [workspaceVersion(repository, head), ...requirementVersions(repository, head).values()];
+  const now = [
+    workspaceVersion(repository, head),
+    ...requirementVersions(repository, head).values(),
+  ];
   return [...before].flatMap(([name, version], index) =>
     version === now[index]
       ? []
@@ -599,6 +712,15 @@ const commands = {
     required: ['sums'],
     run: publish,
   },
+  record: {
+    options: {
+      ...registryOptions,
+      'dry-run': { type: 'boolean' },
+      notes: { type: 'string' },
+    },
+    required: ['notes'],
+    run: record,
+  },
 };
 
 async function main([name, ...args]) {
@@ -626,7 +748,9 @@ async function main([name, ...args]) {
   // One without the other would compare with one registry and publish to another.
   if (command.options.index === registryOptions.index) {
     if ((values.index === undefined) !== (values.registry === undefined)) {
-      throw new InvalidArguments('--registry and --index name one registry, so give both or neither.');
+      throw new InvalidArguments(
+        '--registry and --index name one registry, so give both or neither.',
+      );
     }
     values.index ??= cratesIoIndex;
   }

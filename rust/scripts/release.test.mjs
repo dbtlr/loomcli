@@ -266,7 +266,8 @@ metadata:
     const name = `rust/v${version}`;
     const state = {
       failure,
-      refs: tag === undefined ? {} : { [`refs/tags/${name}`]: { sha: 'e'.repeat(40), type: 'tag' } },
+      refs:
+        tag === undefined ? {} : { [`refs/tags/${name}`]: { sha: 'e'.repeat(40), type: 'tag' } },
       releases: release ? [name] : [],
       tags: { ['e'.repeat(40)]: { sha: tag, type: 'commit' } },
     };
@@ -290,7 +291,9 @@ metadata:
   async plan(index = pathToFileURL(this.index).href) {
     const outputs = join(this.home, 'outputs');
     writeFileSync(outputs, '');
-    const result = await this.run(['plan', `--index=${index}`], { env: { GITHUB_OUTPUT: outputs } });
+    const result = await this.run(['plan', `--index=${index}`], {
+      env: { GITHUB_OUTPUT: outputs },
+    });
     return { ...result, outputs: readFileSync(outputs, 'utf8') };
   }
 
@@ -357,7 +360,11 @@ describe('commit', () => {
 
   test('fails when the workspace version cannot be read', async () => {
     const fixture = new Fixture();
-    fixture.edit('rust/Cargo.toml', '[workspace.package]\nversion = "0.22.0"', '[workspace.package]');
+    fixture.edit(
+      'rust/Cargo.toml',
+      '[workspace.package]\nversion = "0.22.0"',
+      '[workspace.package]',
+    );
     fixture.commit('build(rust): drop the version');
 
     const result = await fixture.run(['commit']);
@@ -578,7 +585,9 @@ describe('package', () => {
       maxBuffer: 64 * 1024 * 1024,
     });
     assert.equal(metadata.status, 0, metadata.stderr);
-    const publishable = JSON.parse(metadata.stdout).packages.filter(({ publish }) => publish === null);
+    const publishable = JSON.parse(metadata.stdout).packages.filter(
+      ({ publish }) => publish === null,
+    );
 
     assert.deepEqual([...order].sort(), publishable.map(({ name }) => name).sort());
     const required = new Set();
@@ -757,6 +766,170 @@ describe('publish', () => {
   }
 });
 
+describe('record', () => {
+  /** Ends each wait of the script at once. The timers of its HTTP client stay as they are. */
+  const noWaiting = [
+    '--import',
+    `data:text/javascript,${encodeURIComponent(`
+      import { syncBuiltinESMExports } from 'node:module';
+      import timers from 'node:timers/promises';
+      timers.setTimeout = async () => {};
+      syncBuiltinESMExports();
+    `)}`,
+  ];
+
+  /** A repository whose release commit is published, with notes to record. */
+  function publishedFixture() {
+    const fixture = new Fixture();
+    fixture.notes = join(fixture.home, 'notes.md');
+    writeFileSync(fixture.notes, '- Add a "quoted" $(command).\n');
+    crates.forEach((crate) =>
+      fixture.list(crate, '0.22.0', packaged(crate, '0.22.0', fixture.first)),
+    );
+    return fixture;
+  }
+
+  const record = (fixture, args = [], index = pathToFileURL(fixture.index).href) =>
+    fixture.run(
+      ['record', `--notes=${fixture.notes}`, '--registry=local', `--index=${index}`, ...args],
+      { node: noWaiting },
+    );
+
+  const writes = (fixture) => fixture.recorded('gh').filter(({ body }) => body !== undefined);
+
+  const tagWrites = (fixture) => [
+    {
+      body: {
+        message: 'Loom CLI for Rust 0.22.0',
+        object: fixture.first,
+        tag: 'rust/v0.22.0',
+        type: 'commit',
+      },
+      path: 'git/tags',
+      program: 'gh',
+    },
+    {
+      body: { ref: 'refs/tags/rust/v0.22.0', sha: 'f'.repeat(40) },
+      path: 'git/refs',
+      program: 'gh',
+    },
+  ];
+  const releaseWrite = {
+    body: {
+      body: '- Add a "quoted" $(command).\n',
+      draft: false,
+      make_latest: 'false',
+      name: 'rust/v0.22.0',
+      prerelease: false,
+      tag_name: 'rust/v0.22.0',
+    },
+    path: 'releases',
+    program: 'gh',
+  };
+
+  test('creates the annotated tag, then the Release, and a second run writes nothing', async () => {
+    const fixture = publishedFixture();
+
+    const first = await record(fixture);
+    const second = await record(fixture);
+
+    assert.equal(first.code, 0, first.stderr);
+    assert.equal(second.code, 0, second.stderr);
+    assert.deepEqual(writes(fixture), [...tagWrites(fixture), releaseWrite]);
+    assert.ok(fixture.recorded('cargo').every(({ args }) => args.includes('--no-verify')));
+  });
+
+  test('keeps a tag on the release commit, and creates the missing Release', async () => {
+    const fixture = publishedFixture();
+    fixture.setGithub({ tag: fixture.first });
+
+    assert.equal((await record(fixture)).code, 0);
+    assert.deepEqual(writes(fixture), [releaseWrite]);
+  });
+
+  test('keeps an existing Release, and creates the missing tag without notes', async () => {
+    const fixture = publishedFixture();
+    fixture.setGithub({ release: true });
+    rmSync(fixture.notes);
+
+    assert.equal((await record(fixture)).code, 0);
+    assert.deepEqual(writes(fixture), tagWrites(fixture));
+  });
+
+  test('fails for a tag on another commit', async () => {
+    const fixture = publishedFixture();
+    fixture.setGithub({ tag: 'a'.repeat(40) });
+
+    const result = await record(fixture);
+
+    assert.equal(result.code, 1);
+    assert.ok(result.stderr.includes('a'.repeat(40)) && result.stderr.includes(fixture.first));
+    assert.deepEqual(writes(fixture), []);
+  });
+
+  test('writes nothing when the notes are missing or blank', async () => {
+    const fixture = publishedFixture();
+    writeFileSync(fixture.notes, '\n');
+    assert.equal((await record(fixture)).code, 1);
+    rmSync(fixture.notes);
+
+    const result = await record(fixture);
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /notes/u);
+    assert.deepEqual(writes(fixture), []);
+  });
+
+  test('prints what it would create with --dry-run, and writes nothing', async () => {
+    const fixture = publishedFixture();
+
+    const result = await record(fixture, ['--dry-run']);
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /Would create the tag rust\/v0\.22\.0/u);
+    assert.match(result.stdout, /Would create the GitHub Release rust\/v0\.22\.0/u);
+    assert.deepEqual(writes(fixture), []);
+  });
+
+  test('waits for an index that lags', async (context) => {
+    const fixture = publishedFixture();
+    let reads = 0;
+    const index = await serveIndex(context, (crate) => {
+      const lagging = crate === 'loomcli-testing' && (reads += 1) <= 2;
+      return lagging
+        ? { status: 404 }
+        : { body: readFileSync(join(fixture.index, 'lo/om', crate), 'utf8') };
+    });
+
+    assert.equal((await record(fixture, [], index)).code, 0);
+    assert.equal(reads, 3);
+    assert.equal(writes(fixture).length, 3);
+  });
+
+  test('records nothing when a crate never appears', async () => {
+    const fixture = publishedFixture();
+    rmSync(join(fixture.index, 'lo/om/loomcli-testing'));
+
+    const result = await record(fixture);
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /loomcli-testing/u);
+    assert.deepEqual(fixture.recorded('gh'), []);
+  });
+
+  test('records nothing when a published crate has other bytes', async () => {
+    const fixture = publishedFixture();
+    rmSync(join(fixture.index, 'lo/om/loomcli-core'));
+    fixture.list('loomcli-core', '0.22.0', digest('another source'));
+
+    const result = await record(fixture);
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /another source.*\n.*loomcli-core/u);
+    assert.deepEqual(fixture.recorded('gh'), []);
+  });
+});
+
 describe('guard', () => {
   const releaseTitle = 'chore(rust): Release rust/v0.23.0 - system services';
   const passed = { code: 0, stderr: '', stdout: 'Rust release checks passed.\n' };
@@ -839,11 +1012,41 @@ describe('guard', () => {
   }
 
   const rules = [
-    ['a workspace version', 'rust/Cargo.toml', '\nversion = "0.23.0"', '\nversion = "0.23.1"', /\[workspace\.package\].*0\.23\.1/u],
-    ['a requirement', 'rust/Cargo.toml', 'style", version = "0.23.0"', 'style", version = "0.22.0"', /loomcli-style.*0\.22\.0/u],
-    ['a requirement with no version', 'rust/Cargo.toml', 'style", version = "0.23.0"', 'style"', /loomcli-style.*no version/u],
-    ['a changelog section', 'rust/CHANGELOG.md', '## v0.23.0 ', '## v0.23.01 ', /CHANGELOG\.md.*0\.23\.0/u],
-    ['a README link', 'rust/crates/loomcli-core/README.md', 'blob/rust/v0.23.0/', 'blob/main/', /loomcli-core\/README\.md.*blob\/main/u],
+    [
+      'a workspace version',
+      'rust/Cargo.toml',
+      '\nversion = "0.23.0"',
+      '\nversion = "0.23.1"',
+      /\[workspace\.package\].*0\.23\.1/u,
+    ],
+    [
+      'a requirement',
+      'rust/Cargo.toml',
+      'style", version = "0.23.0"',
+      'style", version = "0.22.0"',
+      /loomcli-style.*0\.22\.0/u,
+    ],
+    [
+      'a requirement with no version',
+      'rust/Cargo.toml',
+      'style", version = "0.23.0"',
+      'style"',
+      /loomcli-style.*no version/u,
+    ],
+    [
+      'a changelog section',
+      'rust/CHANGELOG.md',
+      '## v0.23.0 ',
+      '## v0.23.01 ',
+      /CHANGELOG\.md.*0\.23\.0/u,
+    ],
+    [
+      'a README link',
+      'rust/crates/loomcli-core/README.md',
+      'blob/rust/v0.23.0/',
+      'blob/main/',
+      /loomcli-core\/README\.md.*blob\/main/u,
+    ],
     ['the skill', 'rust/skills/loom-rust/SKILL.md', '"0.23.0"', '"0.22.0"', /SKILL\.md.*0\.22\.0/u],
   ];
   for (const [name, path, from, to, expected] of rules) {
