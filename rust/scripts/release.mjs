@@ -228,9 +228,13 @@ async function readIndex(index, version) {
 
 /**
  * Reads one GitHub API path, or posts a body to it. A read that finds nothing gives undefined, and
- * every other refusal fails.
+ * every other refusal fails with the advice.
  */
-function github(path, body) {
+function github(
+  path,
+  body,
+  advice = `Check that gh is signed in with access to ${githubRepository}, then run this again.`,
+) {
   const url = `repos/${githubRepository}/${path}`;
   const { stderr, stdout } = runProgram(
     'gh',
@@ -244,7 +248,7 @@ function github(path, body) {
   }
   if (!status?.startsWith('2')) {
     throw new Failure(
-      `GitHub refused ${path} (${status ?? 'no answer'}): ${stderr.trim()}\nCheck that gh is signed in with access to ${githubRepository}, then run this again.`,
+      `GitHub refused ${path} (${status ?? 'no answer'}): ${stderr.trim()}\n${advice}`,
     );
   }
   return JSON.parse(answer);
@@ -473,7 +477,11 @@ async function createTag(tag, version, commit) {
     tag,
     type: 'commit',
   });
-  github('git/refs', { ref: `refs/tags/${tag}`, sha: object.sha });
+  github(
+    'git/refs',
+    { ref: `refs/tags/${tag}`, sha: object.sha },
+    'GitHub can refuse a tag on a commit when main has changed a workflow file since. The crates are published. rust/docs/maintaining/release.md says how to finish, under "When the workflow stops".',
+  );
   // A Release for a tag GitHub does not show yet would create that tag on the head of main.
   const created = await readUntil(
     () => readTagCommit(tag),

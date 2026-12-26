@@ -82,6 +82,10 @@ function answer(status, value) {
     process.exitCode = 1;
   }
 }
+if (body !== undefined && path === process.env.STAND_IN_REFUSE_WRITE) {
+  answer('403 Forbidden', { message: 'Resource not accessible by integration' });
+  return;
+}
 if (args[0] !== 'api' || !args.includes('--include')) {
   throw new Error('The stand-in answers gh api --include alone.');
 } else if (state.failure) {
@@ -863,6 +867,26 @@ describe('record', () => {
     assert.equal(result.code, 1);
     assert.ok(result.stderr.includes('a'.repeat(40)) && result.stderr.includes(fixture.first));
     assert.deepEqual(writes(fixture), []);
+  });
+
+  test('says how to finish when GitHub refuses the tag, and creates no Release', async () => {
+    const fixture = publishedFixture();
+
+    const result = await fixture.run(
+      [
+        'record',
+        `--notes=${fixture.notes}`,
+        '--registry=local',
+        `--index=${pathToFileURL(fixture.index).href}`,
+      ],
+      { env: { STAND_IN_REFUSE_WRITE: 'git/refs' }, node: noWaiting },
+    );
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /git\/refs \(403\): .*Resource not accessible by integration/u);
+    assert.match(result.stderr, /changed a workflow file/u);
+    assert.match(result.stderr, /"When the workflow stops"/u);
+    assert.deepEqual(writes(fixture), tagWrites(fixture));
   });
 
   test('writes nothing when the notes are missing or blank', async () => {
