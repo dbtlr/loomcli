@@ -1,0 +1,203 @@
+//! Who owns the log file and the folders the logging plugin creates, and its permission bits, ported
+//! from the reference's `logging.test.ts`. A group the test's user belongs to stands for the change
+//! only root can make in full.
+
+use std::fs;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, chown, symlink};
+use std::path::Path;
+
+use crate::logging_support::{Facts, OnError, Sandbox, lines, names, run, unprivileged};
+use loomcli_plugins::logging::{FileDestination, logging};
+
+const ROOT: u32 = 0;
+const MODE: u32 = 0o666;
+const ONE: [&str; 4] = ["burst", "1", "0", "m"];
+const TWO: [&str; 4] = ["burst", "2", "0", "m"];
+const THREE: [&str; 4] = ["burst", "3", "0", "m"];
+
+fn as_root() -> Facts {
+    Facts::default().uid(ROOT).on_error(OnError::Print)
+}
+
+/// A user ID that is not the test's own, so the system refuses to give it a file.
+fn another() -> u32 {
+    rustix::process::getuid().as_raw() + 1
+}
+
+/// A group the test's user may give a file to that a new file in the sandbox does not get.
+fn spare_group(sandbox: &Sandbox) -> Option<u32> {
+    let held = fs::metadata(&sandbox.root).unwrap().gid();
+    let own = rustix::process::getgid().as_raw();
+    rustix::process::getgroups()
+        .unwrap()
+        .into_iter()
+        .map(rustix::process::Gid::as_raw)
+        .find(|group| *group != held && *group != own)
+}
+
+fn reported(cause: &str, kind: &str, path: &Path) -> String {
+    format!(
+        "onError:{}",
+        serde_json::json!({ "cause": cause, "kind": kind, "path": path, "variable": null })
+    )
+}
+
+fn mode_of(path: &Path) -> u32 {
+    fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+/// Makes the default log path a link to a file in the sandbox that does not exist, and answers it.
+fn link_to_missing(sandbox: &Sandbox) -> std::path::PathBuf {
+    let target = sandbox.root.join("target.jsonl");
+    fs::create_dir(sandbox.directory()).unwrap();
+    symlink(&target, &sandbox.file).unwrap();
+    target
+}
+
+#[tokio::test]
+async fn a_run_as_root_in_folders_its_user_owns_creates_the_folders_and_the_file() {
+    let sandbox = Sandbox::new();
+    let file = sandbox.root.join("one").join("two").join("notes.jsonl");
+    let settings = logging().file(file.display().to_string());
+    let result = run(&sandbox, &TWO, as_root(), settings).await;
+    assert_eq!(result.reports, Vec::<String>::new());
+    assert_eq!(lines(&file).len(), 2);
+}
+
+#[tokio::test]
+async fn a_run_as_root_gives_each_new_folder_and_file_the_configured_group_after_a_rotation_too() {
+    let sandbox = Sandbox::new();
+    let Some(group) = spare_group(&sandbox).filter(|_| unprivileged()) else {
+        return;
+    };
+    let outer = sandbox.root.join("one");
+    let file = outer.join("two").join("notes.jsonl");
+    let settings = logging()
+        .file(file.display().to_string())
+        .group(group)
+        .keep(1)
+        .max_bytes(200);
+    let result = run(&sandbox, &THREE, as_root(), settings).await;
+    assert_eq!(result.reports, Vec::<String>::new());
+    let copy = outer.join("two").join("notes.1.jsonl");
+    for path in [&outer, &outer.join("two"), &file, &copy] {
+        assert_eq!(fs::metadata(path).unwrap().gid(), group, "{path:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_run_as_root_gives_a_new_folder_and_file_the_folders_group_by_default() {
+    let sandbox = Sandbox::new();
+    let Some(group) = spare_group(&sandbox).filter(|_| unprivileged()) else {
+        return;
+    };
+    chown(&sandbox.state, None, Some(group)).unwrap();
+    run(&sandbox, &ONE, as_root(), logging()).await;
+    for path in [&sandbox.directory(), &sandbox.file] {
+        assert_eq!(fs::metadata(path).unwrap().gid(), group, "{path:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_given_its_user_is_removed_and_reported_for_each_record() {
+    if !unprivileged() {
+        return;
+    }
+    let sandbox = Sandbox::new();
+    fs::create_dir(sandbox.directory()).unwrap();
+    let result = run(&sandbox, &TWO, as_root(), logging().user(another())).await;
+    let failure = reported("EPERM", "append", &sandbox.file);
+    assert_eq!(result.reports, [failure.clone(), failure]);
+    assert_eq!(names(&sandbox.directory()), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_folder_that_cannot_be_given_its_user_is_removed_and_reported_with_its_own_path() {
+    if !unprivileged() {
+        return;
+    }
+    let sandbox = Sandbox::new();
+    let outer = sandbox.root.join("one");
+    let file = outer.join("two").join("notes.jsonl");
+    let settings = logging().file(file.display().to_string()).user(another());
+    let result = run(&sandbox, &ONE, as_root(), settings).await;
+    assert_eq!(
+        result.reports,
+        [reported("EPERM", "create-directory", &outer)]
+    );
+    assert!(!outer.exists());
+}
+
+#[tokio::test]
+async fn a_run_as_any_other_user_ignores_user_and_group() {
+    let sandbox = Sandbox::new();
+    let settings = logging().user(another()).group(another());
+    let facts = Facts::default().on_error(OnError::Print);
+    let result = run(&sandbox, &ONE, facts, settings).await;
+    assert_eq!(result.reports, Vec::<String>::new());
+    assert_eq!(lines(&sandbox.file).len(), 1);
+}
+
+#[tokio::test]
+async fn mode_sets_the_bits_of_each_file_the_plugin_creates() {
+    for facts in [Facts::default(), as_root()] {
+        let sandbox = Sandbox::new();
+        let settings = logging().keep(1).max_bytes(200).mode(MODE);
+        run(&sandbox, &THREE, facts, settings).await;
+        assert_eq!(
+            names(&sandbox.directory()),
+            ["heimdall.1.jsonl", "heimdall.jsonl"]
+        );
+        for name in names(&sandbox.directory()) {
+            assert_eq!(mode_of(&sandbox.directory().join(&name)), MODE, "{name}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_file_already_there_keeps_its_mode() {
+    let sandbox = Sandbox::new();
+    fs::create_dir(sandbox.directory()).unwrap();
+    fs::write(&sandbox.file, "").unwrap();
+    fs::set_permissions(&sandbox.file, fs::Permissions::from_mode(0o600)).unwrap();
+    run(&sandbox, &ONE, as_root(), logging().mode(MODE)).await;
+    assert_eq!(mode_of(&sandbox.file), 0o600);
+    assert_eq!(lines(&sandbox.file).len(), 1);
+}
+
+#[tokio::test]
+async fn as_root_a_link_to_a_missing_file_creates_nothing_and_reports_append() {
+    let sandbox = Sandbox::new();
+    let target = link_to_missing(&sandbox);
+    let result = run(&sandbox, &ONE, as_root(), logging()).await;
+    assert_eq!(
+        result.reports,
+        [reported("ENOENT", "append", &sandbox.file)]
+    );
+    assert!(!target.exists());
+}
+
+#[tokio::test]
+async fn any_other_run_creates_the_file_a_link_names_with_the_mode() {
+    let sandbox = Sandbox::new();
+    let target = link_to_missing(&sandbox);
+    let facts = Facts::default().on_error(OnError::Print);
+    let result = run(&sandbox, &TWO, facts, logging().mode(MODE)).await;
+    assert_eq!(result.reports, Vec::<String>::new());
+    assert_eq!(lines(&target).len(), 2);
+    assert_eq!(mode_of(&target), MODE);
+}
+
+#[tokio::test]
+async fn as_root_a_link_to_a_file_that_exists_is_appended_to() {
+    let sandbox = Sandbox::new();
+    let target = link_to_missing(&sandbox);
+    fs::write(&target, "").unwrap();
+    run(&sandbox, &ONE, as_root(), logging()).await;
+    assert_eq!(lines(&target).len(), 1);
+}
+
+#[test]
+fn a_file_destination_takes_the_same_settings() {
+    let _ = FileDestination::new().user(498).group(20).mode(0o640);
+}

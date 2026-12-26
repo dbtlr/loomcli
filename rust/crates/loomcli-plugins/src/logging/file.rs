@@ -2,12 +2,12 @@
 //! size, and a failed step reported to the author.
 
 use std::ffi::OsString;
-use std::fs::OpenOptions;
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use loomcli_core::Outcome;
 
+use super::created::{Ownership, create_folders, open_log};
 use super::error::{LoggingError, LoggingErrorKind};
 
 /// Where a failed step goes: the author's `on_error`, or nowhere. Its `Err` ends the write.
@@ -31,6 +31,8 @@ pub(super) struct FileSink<'a> {
     pub(super) max_bytes: u64,
     /// How many rotated copies stay.
     pub(super) keep: usize,
+    /// Who a file or folder this write creates belongs to.
+    pub(super) ownership: Ownership,
     pub(super) report: Report<'a>,
     pub(super) rename: Rename<'a>,
     pub(super) stat: Stat<'a>,
@@ -106,37 +108,25 @@ fn rotate_when_full(sink: &FileSink<'_>, bytes: u64) -> Result<bool, loomcli_cor
 }
 
 /// Appends the record with one write, creating the file when it is not there.
-fn append_once(path: &Path, record: &str) -> io::Result<()> {
-    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
-    file.write_all(record.as_bytes())
+fn append_once(sink: &FileSink<'_>, record: &str) -> io::Result<()> {
+    open_log(sink.path, sink.ownership)?.write_all(record.as_bytes())
 }
 
 /// Appends the record, creating a missing directory once. It answers the failure of the step that
 /// failed, or `None` when the record was written.
-fn append(path: &Path, record: &str) -> Option<LoggingError> {
-    let failure = match append_once(path, record) {
-        Ok(()) => return None,
-        Err(failure) => failure,
-    };
+fn append(sink: &FileSink<'_>, record: &str) -> Option<LoggingError> {
+    let failed =
+        |cause| LoggingError::failed(LoggingErrorKind::Append, sink.path.to_path_buf(), cause);
+    let failure = append_once(sink, record).err()?;
     if failure.kind() != ErrorKind::NotFound {
-        return Some(LoggingError::failed(
-            LoggingErrorKind::Append,
-            path.to_path_buf(),
-            failure,
-        ));
+        return Some(failed(failure));
     }
-    if let Some(directory) = path.parent()
-        && let Err(cause) = std::fs::create_dir_all(directory)
+    if let Some(directory) = sink.path.parent()
+        && let Err(failure) = create_folders(directory, sink.ownership)
     {
-        return Some(LoggingError::failed(
-            LoggingErrorKind::CreateDirectory,
-            directory.to_path_buf(),
-            cause,
-        ));
+        return Some(failure);
     }
-    append_once(path, record)
-        .err()
-        .map(|cause| LoggingError::failed(LoggingErrorKind::Append, path.to_path_buf(), cause))
+    append_once(sink, record).err().map(failed)
 }
 
 /// What happened when writing one record.
@@ -151,7 +141,7 @@ pub(super) fn write_record(
     record: &str,
 ) -> Result<Written, loomcli_core::Error> {
     let rotated = rotate_when_full(sink, u64::try_from(record.len()).unwrap_or(u64::MAX))?;
-    let failure = append(sink.path, record);
+    let failure = append(sink, record);
     let appended = failure.is_none();
     if let Some(failure) = failure {
         (sink.report)(failure)?;
@@ -204,6 +194,7 @@ mod tests {
             path: &path,
             max_bytes: 200,
             keep: 1,
+            ownership: Ownership::default(),
             report: &report,
             rename: &rename,
             stat: &stat,
@@ -261,6 +252,7 @@ mod tests {
             path: &path,
             max_bytes: 1,
             keep: 1,
+            ownership: Ownership::default(),
             report: &|error| Err(error.into()),
             rename: &|_, _| Err(io::Error::other("Rotation attempted.")),
             stat: &|_| {

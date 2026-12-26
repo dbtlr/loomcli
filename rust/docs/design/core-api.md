@@ -1206,6 +1206,7 @@ Both the line and the hook's destination follow the outermost run, including und
 `loomcli_plugins::logging::logging()` defaults to one file at `LogLevel::Info`, with a rotation
 threshold of 10,000,000 bytes and five retained copies. The single-destination builder keeps
 `.level()`, `.target(LogTarget::File | LogTarget::Stderr)`, `.file()`, `.max_bytes()`, `.keep()`,
+`.user()`, `.group()`, `.mode()`,
 and `.on_error()`. `.destinations(list)` replaces the shorthand with an ordered list of
 destinations and carries the variable and failure-hint settings forward. The returned builder
 has no shorthand destination setters. The list takes `IntoList<LoggingDestination>`. The opaque
@@ -1231,7 +1232,7 @@ JSON Lines bytes for the same event. A file failure calls that file's `on_error`
 that succeeds, or an absent callback, lets the later destinations write. A callback or emitter
 that returns `Err` stops this installation's delivery for that event and takes the ordinary
 `on_log` hook failure path. Core still delivers the event to later hooks. The shared logging
-reference specifies paths, rotation, and console delivery. See [Logging plugin](../../../docs/plugins/logging.md).
+reference specifies paths, who owns the files, rotation, and console delivery. See [Logging plugin](../../../docs/plugins/logging.md).
 
 **Operator variables.** The plugin uppercases the application name, replaces each character
 outside `A`–`Z` and `0`–`9` with `_`, and appends `_LOG_LEVEL` or `_LOG_FILE`. For `my-tool`, the
@@ -2074,7 +2075,7 @@ the corresponding member. A stated destination stream is shared through its `Arc
 | Builder | Returns | Defaults |
 | --- | --- | --- |
 | `log_event(LogEventValues::new())` | `LogEvent` | Time `2026-01-01T00:00:00.000Z`, level `LogLevel::Info`, empty message and fields, application `app` at version `0.0.0`, run id of 32 zeroes, empty path, and no plugin, failure, or defect. |
-| `log_destination(LogDestinationValues::new())` | `LogDestination` | Empty environment, home `/loom-test/home`, platform `linux`, no stderr, a log that discards events, and a warning lane that discards warnings. |
+| `log_destination(LogDestinationValues::new())` | `LogDestination` | Empty environment, home `/loom-test/home`, platform `linux`, user ID 1000, no stderr, a log that discards events, and a warning lane that discards warnings. |
 | `log_line(LogLineValues::new())` | `LogLine` | Level `LogLineLevel::Info`, empty marked text and trailing fields, and the default log event. |
 | `progress_event(ProgressEventValues::new())` | `ProgressEvent` | Id `1`, empty label, state `ProgressState::Updated`, and no completed or total count. |
 

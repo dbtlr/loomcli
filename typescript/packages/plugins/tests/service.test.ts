@@ -64,6 +64,10 @@
  *   runs out fail install. `start` and `restart` fail with the plain sentence, `stop` and
  *   `uninstall` succeed on 112 and 125, and status reads 112 and 125 as not loaded, waiting for the
  *   next login, with `--check` naming the missing session.
+ * - Under sudo on macOS. As user ID 0 in a home another user owns, reached through a link or not,
+ *   each child but `install` calls launchctl on the domain of the home's owner, and `install` exits 1
+ *   with its sentence, writes nothing, and calls nothing, after the build check. On `linux` the calls
+ *   keep the run's own user ID.
  * - The install result. With a session, install reads the domain first and then makes the calls and
  *   the start window it always has, sending the started result with its pid; on `linux` it reads
  *   `State` and `Linger` after the window. A failed window sends no result. The `installed`
@@ -87,6 +91,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -212,6 +217,8 @@ interface Scenario {
   readonly terminal?: ProcessTerminal;
   readonly german?: boolean;
   readonly signal?: AbortSignal;
+  /** The run's user ID, the test's own when unnamed. */
+  readonly uid?: number;
 }
 
 function showCall(label: string): string {
@@ -238,7 +245,7 @@ async function run(box: Box, argv: string[], scenario: Scenario = {}) {
   const facts = {
     abortMarker: box.marker,
     cwd: box.root,
-    uid,
+    uid: scenario.uid ?? uid,
     answers,
     calls: box.calls,
     description: scenario.description,
@@ -2425,6 +2432,81 @@ function noSession(code: number): Answers {
 }
 
 const noSessionNote = 'There is no login session, so com.acme.notes starts when you log in.';
+
+/** The facts of a run under `sudo` on macOS. */
+const underSudo = { platform: 'darwin', uid: 0 } as const;
+const running: Answers = {
+  [launchdPrint]: { stdout: `${agent} = {\n\tstate = running\n\tpid = 4120\n}\n` },
+};
+const stopping: Answers = { [launchdPrint]: { exit: 113 } };
+
+/** A sandbox whose user has installed the agent on darwin, with its calls cleared. */
+async function installedAgent(): Promise<Box> {
+  const box = sandbox();
+  const made = await run(box, ['install'], { answers: noSession(125), platform: 'darwin' });
+  expect(made.status).toBe(0);
+  clearCalls(box);
+  return box;
+}
+
+describe.skipIf(uid === 0)("as root in another user's home", () => {
+  it.each([
+    ['stop', stopping, [`launchctl bootout ${agent}`, launchdPrint]],
+    ['uninstall', stopping, [`launchctl bootout ${agent}`, launchdPrint]],
+  ] as const)("%s acts on the domain of the home's owner", async (child, answers, expected) => {
+    const box = await installedAgent();
+    const result = await run(box, [child], { ...underSudo, answers });
+    expect(result.status).toBe(0);
+    expect(calls(box)).toEqual(expected);
+  });
+
+  it.each(['start', 'restart', 'status'])(
+    "%s reads and starts the agent in the domain of the home's owner alone",
+    async (child) => {
+      const box = await installedAgent();
+      const result = await run(box, [child], { ...underSudo, answers: running });
+      expect(result.status).toBe(0);
+      expect(calls(box).length).toBeGreaterThan(1);
+      expect(calls(box).filter((call) => !call.includes(domain))).toEqual([]);
+    },
+  );
+
+  it('a home that is a link gives the owner of the folder it leads to', async () => {
+    const box = await installedAgent();
+    const link = join(box.root, 'link');
+    symlinkSync(box.home, link);
+    const env = { HOME: link };
+    const result = await run(box, ['stop'], { ...underSudo, answers: stopping, env });
+    expect(result.status).toBe(0);
+    expect(calls(box)).toEqual([`launchctl bootout ${agent}`, launchdPrint]);
+  });
+
+  it.each(['darwin', 'linux'])(
+    'install on %s exits 1, writes nothing, and calls nothing',
+    async (platform) => {
+      const box = sandbox();
+      const result = await run(box, ['install'], { platform, uid: 0 });
+      expect(result).toEqual({
+        status: 1,
+        stderr: `notes cannot install a user service as root in ${box.home}. Run the command again without sudo.\n`,
+        stdout: '',
+      });
+      expect(calls(box)).toEqual([]);
+      expect(existsSync(launchdPath(box))).toBe(false);
+      expect(readdirSync(box.state)).toEqual([]);
+      expect(readdirSync(box.config)).toEqual([]);
+    },
+  );
+
+  it('install of a source build names the build first', async () => {
+    const result = await run(sandbox(), ['install'], {
+      ...underSudo,
+      release: { build: 'source' },
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('is a source build');
+  });
+});
 
 describe('no login session', () => {
   it.each([112, 113, 125])(

@@ -1,5 +1,7 @@
 //! Ordered logging destinations and the logging file fact.
 
+#[cfg(feature = "logging")]
+mod created;
 mod directory;
 mod error;
 pub mod extension;

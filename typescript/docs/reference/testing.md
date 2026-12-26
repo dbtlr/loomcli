@@ -733,6 +733,7 @@ An `onLog` hook takes a log event and a log destination, and a progress observer
   | `logDestination` | `env` | `{}` |
   | | `home` | `'/loom-test/home'` |
   | | `platform` | `'linux'` |
+  | | `uid` | `1000` |
   | | `stderr` | `null`, as under an invocation by name |
   | | `log` | a `log` whose every level does nothing, stated level by level as a builder's `log` is |
   | | `out` | an `out` whose `warn` does nothing |

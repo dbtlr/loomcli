@@ -9,7 +9,7 @@ use loomcli_core::{
     ProgressState,
 };
 
-use crate::mock::{DEFAULT_HOME, DEFAULT_PLATFORM};
+use crate::mock::{DEFAULT_HOME, DEFAULT_PLATFORM, DEFAULT_UID};
 
 /// The log event members a test can set.
 #[derive(Clone, Debug)]
@@ -113,12 +113,13 @@ impl Default for LogDestinationValues {
         Self(unit::log_destination(
             DEFAULT_HOME.into(),
             DEFAULT_PLATFORM.to_owned(),
+            DEFAULT_UID,
         ))
     }
 }
 
 impl LogDestinationValues {
-    /// Uses an empty environment, home `/loom-test/home`, platform `linux`, and no stderr,
+    /// Uses an empty environment, home `/loom-test/home`, platform `linux`, user ID 1000, no stderr,
     /// a log that discards events, and a warning lane that discards warnings.
     pub fn new() -> Self {
         Self::default()
@@ -139,6 +140,12 @@ impl LogDestinationValues {
     /// Sets the platform.
     pub fn platform(mut self, platform: impl Into<String>) -> Self {
         self.0.platform = platform.into();
+        self
+    }
+
+    /// Sets the user ID, or none.
+    pub fn uid(mut self, uid: Option<u32>) -> Self {
+        self.0.uid = uid;
         self
     }
 

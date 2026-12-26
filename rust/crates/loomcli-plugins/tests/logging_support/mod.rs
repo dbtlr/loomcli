@@ -114,6 +114,8 @@ pub struct Facts {
     pub env: Option<Vec<(String, String)>>,
     /// Pinned so a test reads the same row on every machine.
     pub platform: Option<&'static str>,
+    /// The run's user ID, the mock's own when `None`.
+    pub uid: Option<u32>,
     pub on_error: Option<OnError>,
 }
 
@@ -131,6 +133,11 @@ impl Facts {
 
     pub fn platform(mut self, platform: &'static str) -> Self {
         self.platform = Some(platform);
+        self
+    }
+
+    pub fn uid(mut self, uid: u32) -> Self {
+        self.uid = Some(uid);
         self
     }
 
@@ -175,6 +182,8 @@ impl std::error::Error for ActionFailed {}
 /// One line naming a failure's cause code, kind, path, and variable, as the fixture prints it.
 fn failure_line(error: &LoggingError) -> String {
     let cause = error.cause.as_ref().map(|cause| match cause.kind() {
+        // The system refuses a new owner with EPERM, and a path it may not write with EACCES.
+        _ if cause.raw_os_error() == Some(1) => "EPERM",
         std::io::ErrorKind::PermissionDenied => "EACCES",
         std::io::ErrorKind::NotFound => "ENOENT",
         _ => "OTHER",
@@ -327,6 +336,9 @@ fn mock(sandbox: &Sandbox, argv: &[&str], facts: &Facts) -> Arc<loomcli_testing:
         .cwd(sandbox.work.clone())
         .home(home)
         .platform(facts.platform.unwrap_or("linux"));
+    if let Some(uid) = facts.uid {
+        fields = fields.uid(Some(uid));
+    }
     for (name, value) in &env {
         fields = fields.env(name, value);
     }

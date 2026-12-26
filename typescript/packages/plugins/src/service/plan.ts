@@ -2,7 +2,7 @@
  * What one install will run and write: the user's plan from the settings and the home, and the
  * system's from the account and the author's decision.
  */
-import { mkdirSync, statSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
 import { FatalError } from '@loomcli/core';
@@ -18,6 +18,7 @@ import { creatingOutputFolder } from './output-folder.js';
 import { servicePhrase } from './phrases.js';
 import { root } from './places.js';
 import type { SystemPlaces } from './places.js';
+import { homeOwner } from './prepare.js';
 import type { Prepared } from './prepare.js';
 import type { ServiceSettings } from './types.js';
 
@@ -38,15 +39,15 @@ function userOutput(home: string, output: string | undefined): string | undefine
 }
 
 /** Refuses root's install of a user service in another user's home, as under `sudo` on macOS. */
-function requireOwnHome({ run, service }: Prepared, home: string): void {
-  if (run.system === undefined || service.uid !== root) {
+function requireOwnHome({ run }: Prepared, home: string): void {
+  if (run.host.uid !== root || homeOwner(home) === root) {
     return;
   }
-  const owner = statSync(home, { throwIfNoEntry: false })?.uid;
-  if (owner !== undefined && owner !== root) {
-    const command = commandOf({ name: run.name, scope: { kind: 'system' } }, 'install');
-    throw new FatalError(servicePhrase('rootInAnotherHome', run.name, home, command));
+  if (run.system === undefined) {
+    throw new FatalError(servicePhrase('rootInAnotherHome', run.name, home));
   }
+  const command = commandOf({ name: run.name, scope: { kind: 'system' } }, 'install');
+  throw new FatalError(servicePhrase('rootInAnotherHomeOrSystem', run.name, home, command));
 }
 
 function planUser(prepared: Prepared, home: string, settings: ServiceSettings): InstallPlan {

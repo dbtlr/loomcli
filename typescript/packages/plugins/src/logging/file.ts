@@ -1,6 +1,8 @@
-import { appendFileSync, mkdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
+import { appendFileSync, closeSync, renameSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, join, parse } from 'node:path';
 
+import { createFolders, isMissing, openLog } from './created.js';
+import type { Ownership } from './created.js';
 import { LoggingError } from './error.js';
 
 /** Where a failure goes: the author's `onError`, or nowhere. */
@@ -13,16 +15,13 @@ interface FileSink {
   readonly maxBytes: number;
   /** How many rotated copies stay. */
   readonly keep: number;
+  /** Who a file or folder this write creates belongs to. */
+  readonly ownership: Ownership;
   readonly report: Report;
 }
 
 const EMPTY = 0;
 const FIRST = 1;
-
-/** Whether a runtime error says the path, or a directory on it, does not exist. */
-function isMissing(error: unknown): boolean {
-  return error instanceof Error && Reflect.get(error, 'code') === 'ENOENT';
-}
 
 /**
  * The name of the `number`th rotated copy: the number goes before the file's last extension,
@@ -95,22 +94,17 @@ function rotateWhenFull({ keep, maxBytes, path, report }: FileSink, bytes: numbe
 }
 
 /** What one append threw, or `undefined` when it wrote the record. */
-function appendFailure(path: string, record: string): unknown {
+function appendFailure({ ownership, path }: FileSink, record: string): unknown {
   try {
-    appendFileSync(path, record);
+    const descriptor = openLog(path, ownership);
+    try {
+      appendFileSync(descriptor, record);
+    } finally {
+      closeSync(descriptor);
+    }
     return undefined;
   } catch (error) {
     return error;
-  }
-}
-
-/** The failure to create a directory and its parents, or `undefined` when it exists after the call. */
-function createDirectory(directory: string): LoggingError | undefined {
-  try {
-    mkdirSync(directory, { recursive: true });
-    return undefined;
-  } catch (error) {
-    return new LoggingError('create-directory', { cause: error, path: directory });
   }
 }
 
@@ -118,20 +112,18 @@ function createDirectory(directory: string): LoggingError | undefined {
  * Appends the record with one synchronous write, creating a missing directory once. It answers the
  * failure of the step that failed, or `undefined` when the record was written.
  */
-function append(path: string, record: string): LoggingError | undefined {
-  const failure = appendFailure(path, record);
-  if (failure === undefined) {
-    return undefined;
+function append(sink: FileSink, record: string): LoggingError | undefined {
+  let failure = appendFailure(sink, record);
+  if (isMissing(failure)) {
+    const uncreated = createFolders(dirname(sink.path), sink.ownership);
+    if (uncreated !== undefined) {
+      return uncreated;
+    }
+    failure = appendFailure(sink, record);
   }
-  if (!isMissing(failure)) {
-    return new LoggingError('append', { cause: failure, path });
-  }
-  const created = createDirectory(dirname(path));
-  if (created !== undefined) {
-    return created;
-  }
-  const retried = appendFailure(path, record);
-  return retried === undefined ? undefined : new LoggingError('append', { cause: retried, path });
+  return failure === undefined
+    ? undefined
+    : new LoggingError('append', { cause: failure, path: sink.path });
 }
 
 /**
@@ -141,7 +133,7 @@ function append(path: string, record: string): LoggingError | undefined {
  */
 function writeRecord(sink: FileSink, record: string): Written {
   const rotated = rotateWhenFull(sink, Buffer.byteLength(record));
-  const failure = append(sink.path, record);
+  const failure = append(sink, record);
   if (failure !== undefined) {
     sink.report(failure);
   }

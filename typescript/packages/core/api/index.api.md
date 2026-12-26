@@ -1162,6 +1162,7 @@ export interface LogDestination {
     readonly out: Pick<Out, 'warn'>;
     readonly platform: string;
     readonly stderr: Writable | null;
+    readonly uid: number | undefined;
 }
 
 // @public @sealed

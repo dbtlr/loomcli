@@ -374,7 +374,16 @@ mod sentences {
 
     /// An install of a user service by root in a home that is another user's, as under sudo on
     /// macOS.
-    pub(super) fn root_in_another_home(name: &str, home: &Path, command: &str) -> String {
+    pub(super) fn root_in_another_home(name: &str, home: &Path) -> String {
+        format!(
+            "{} cannot install a user service as root in {}. Run the command again without sudo.",
+            shown(name),
+            shown_path(home)
+        )
+    }
+
+    /// The same install when the author allows a system service, which the operator may have meant.
+    pub(super) fn root_in_another_home_or_system(name: &str, home: &Path, command: &str) -> String {
         format!(
             "{} cannot install a user service as root in {}. Run the command again without sudo, or run {} for a system service.",
             shown(name),

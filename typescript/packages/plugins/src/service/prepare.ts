@@ -2,6 +2,7 @@
  * What every child does first: the checks that come before it reads or writes anything else, and
  * the service, the manager, and the record they lead to, the user's own or the system's.
  */
+import { statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { applicationDirectory, FatalError } from '@loomcli/core';
@@ -124,10 +125,28 @@ function serviceOf(
   return { label, manager, name, scope, uid, unit };
 }
 
+/** The user ID that owns the folder `home` leads to through any link, or root when none can be read. */
+function homeOwner(home: string): number {
+  try {
+    return statSync(home).uid;
+  } catch {
+    return root;
+  }
+}
+
+/**
+ * Whose agent a child acts on: the run's own user, or, for root on macOS, the owner of the home,
+ * which `sudo` keeps there. launchd loads that home's agents in its owner's domain, not in root's.
+ */
+function serviceUser(run: ChildRun, home: string): number {
+  const uid = userId(run.name, run.host);
+  return uid === root && run.host.platform === 'darwin' ? homeOwner(home) : uid;
+}
+
 function prepareUser(run: ChildRun, backend: Backend): Prepared {
-  const { host, label, name } = run;
+  const { host, label } = run;
   const home = unitHome(run);
-  const uid = userId(name, host);
+  const uid = serviceUser(run, home);
   const unit = join(backend.userUnits(home, host.env), backend.unitFile(label));
   return {
     backend,
@@ -194,4 +213,4 @@ function isSystemInstead(prepared: Prepared): boolean {
 }
 
 export type { ChildRun, Place, Prepared };
-export { isInstalled, isSystemInstead, prepare };
+export { homeOwner, isInstalled, isSystemInstead, prepare };

@@ -1736,11 +1736,12 @@ fn observer(seen: &Lines) -> Plugin {
             push(
                 &seen,
                 format!(
-                    "{:?}:{}:{}:{}:{}",
+                    "{:?}:{}:{}:{}:{:?}:{}",
                     event.level,
                     event.message,
                     event.run,
                     destination.platform,
+                    destination.uid,
                     if destination.stderr.is_some() {
                         "stream"
                     } else {
@@ -1783,14 +1784,19 @@ async fn an_actions_invoke_delivers_to_its_runs_destination_and_app_invoke_passe
             ctx.log.info("outer again", ());
             Ok(())
         }));
-    let mock = mock_process(MockFields::new().platform("probe-os").argv(["outer"]));
+    let mock = mock_process(
+        MockFields::new()
+            .platform("probe-os")
+            .uid(Some(501))
+            .argv(["outer"]),
+    );
     assert_eq!(
         app.run(RunOptions::new().process(Arc::clone(&mock) as _))
             .await
             .get(),
         0
     );
-    let named = mock_process(MockFields::new().platform("named-os"));
+    let named = mock_process(MockFields::new().platform("named-os").uid(None));
     let outcome = app
         .invoke(
             &["inner"],
@@ -1804,10 +1810,10 @@ async fn an_actions_invoke_delivers_to_its_runs_destination_and_app_invoke_passe
     assert_eq!(
         events,
         [
-            "Info:outer:probe-os:stream",
-            "Info:inner:probe-os:stream",
-            "Info:outer again:probe-os:stream",
-            "Info:inner:named-os:null",
+            "Info:outer:probe-os:Some(501):stream",
+            "Info:inner:probe-os:Some(501):stream",
+            "Info:outer again:probe-os:Some(501):stream",
+            "Info:inner:named-os:None:null",
         ]
     );
     // One run id per run: the outer run's twice, and its call's and the app.invoke's own.
@@ -1839,8 +1845,8 @@ async fn a_failed_action_invoke_logs_its_failure_event_under_the_nested_run() {
     assert_eq!(
         events,
         [
-            "Error:The inner failed.:linux:stream",
-            "Info:after inner:linux:stream"
+            "Error:The inner failed.:linux:Some(1000):stream",
+            "Info:after inner:linux:Some(1000):stream"
         ]
     );
     assert_ne!(runs[0], runs[1]);

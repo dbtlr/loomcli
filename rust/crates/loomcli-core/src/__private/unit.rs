@@ -178,12 +178,17 @@ pub fn set_log_defect(
 
 /// The fixed starting value for the testing crate's destination builder, with the mock's defaults.
 #[must_use]
-pub fn log_destination(home: std::path::PathBuf, platform: String) -> crate::LogDestination {
+pub fn log_destination(
+    home: std::path::PathBuf,
+    platform: String,
+    uid: u32,
+) -> crate::LogDestination {
     crate::LogDestination {
         env: crate::Env::new(),
         native_env: crate::NativeEnv::new(),
         home,
         platform,
+        uid: Some(uid),
         stderr: None,
         log: Log::inert(),
         scope: Arc::default(),

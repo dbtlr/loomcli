@@ -323,6 +323,8 @@ pub struct Scenario {
     pub output_folder_watch: Option<OutputFolderWatch>,
     pub log_events: Option<Arc<Mutex<Vec<LogEvent>>>>,
     pub platform: String,
+    /// The run's user id.
+    pub uid: u32,
     pub program: Vec<std::ffi::OsString>,
     pub build: Build,
     pub label: String,
@@ -364,6 +366,7 @@ impl Default for Scenario {
             output_folder_watch: None,
             log_events: None,
             platform: "linux".to_owned(),
+            uid: UID,
             program: vec!["/opt/notes/bin/notes".into()],
             build: Build::Distributed,
             label: "com.acme.notes".to_owned(),
@@ -439,6 +442,11 @@ impl Scenario {
             platform: platform.to_owned(),
             ..self
         }
+    }
+
+    /// Runs as another user id.
+    pub fn uid(self, uid: u32) -> Self {
+        Self { uid, ..self }
     }
 
     pub fn darwin() -> Self {
@@ -940,7 +948,7 @@ fn fields_of(
         .argv(argv.iter().copied())
         .cwd(sandbox.cwd.clone())
         .platform(scenario.platform.clone())
-        .uid(Some(UID))
+        .uid(Some(scenario.uid))
         .program_os(scenario.program.clone())
         .release(ReleaseFacts::new(scenario.build))
         .waits(if scenario.real_waits {

@@ -21,6 +21,9 @@ export type LoggingDestinationSettings = {
     readonly level?: WrittenLevel;
     readonly maxBytes?: number;
     readonly keep?: number;
+    readonly user?: number;
+    readonly group?: number;
+    readonly mode?: number;
     readonly onError?: (error: LoggingError) => undefined;
 } | {
     readonly to: 'console';
@@ -50,6 +53,9 @@ export type LoggingSettings = ((Exclude<LoggingDestinationSettings, {
     readonly level?: never;
     readonly maxBytes?: never;
     readonly keep?: never;
+    readonly user?: never;
+    readonly group?: never;
+    readonly mode?: never;
     readonly onError?: never;
 }) & {
     readonly levelEnv?: string | false;

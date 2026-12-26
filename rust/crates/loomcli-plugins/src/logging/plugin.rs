@@ -13,6 +13,7 @@ use loomcli_core::{
 
 use crate::PACKAGE_NAME;
 
+use super::created::Ownership;
 use super::error::LoggingError;
 use super::extension::{DeclaredLogFile, LOGGING_FILES, LogVariable, LoggingFilesFacts};
 use super::file::{FileSink, stat, write_record};
@@ -20,6 +21,9 @@ use super::messages;
 use super::otel::OpenTelemetryDestination;
 use super::record::{is_written, record_of};
 use super::resolution::{RejectedLogVariables, ResolvedLogFile, resolve_logging_files};
+
+/// The user ID of root, which alone gives away the files it creates.
+const ROOT: u32 = 0;
 
 /// The destination of the single-destination shorthand.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -65,6 +69,9 @@ pub struct FileDestination {
     declared: DeclaredLogFile,
     max_bytes: u64,
     keep: usize,
+    user: Option<u32>,
+    group: Option<u32>,
+    mode: Option<u32>,
     on_error: Option<ErrorHook>,
 }
 
@@ -74,6 +81,9 @@ impl Default for FileDestination {
             declared: DeclaredLogFile::new(LogLevel::Info),
             max_bytes: 10_000_000,
             keep: 5,
+            user: None,
+            group: None,
+            mode: None,
             on_error: None,
         }
     }
@@ -109,6 +119,27 @@ impl FileDestination {
         self
     }
 
+    /// Sets the user ID that owns each file and folder root creates. The owner of the folder it is
+    /// created in is the default. A run as any other user ignores it.
+    pub fn user(mut self, user: u32) -> Self {
+        self.user = Some(user);
+        self
+    }
+
+    /// Sets the group ID of each file and folder root creates. The group of the folder it is
+    /// created in is the default. A run as any other user ignores it.
+    pub fn group(mut self, group: u32) -> Self {
+        self.group = Some(group);
+        self
+    }
+
+    /// Sets the permission bits of each log file the plugin creates, such as `0o640`, whatever the
+    /// umask. The umask decides by default.
+    pub fn mode(mut self, mode: u32) -> Self {
+        self.mode = Some(mode);
+        self
+    }
+
     /// Handles failures to resolve, create, append to, or rotate this file. An `Err` takes the
     /// ordinary log-hook failure path. Without a callback, delivery continues after a file failure.
     pub fn on_error<T: IntoOutcome>(
@@ -138,6 +169,12 @@ impl FileDestination {
             path: &path,
             max_bytes: self.max_bytes,
             keep: self.keep,
+            ownership: Ownership {
+                as_root: destination.uid == Some(ROOT),
+                user: self.user,
+                group: self.group,
+                mode: self.mode,
+            },
             report: &report,
             rename: &|from, to| std::fs::rename(from, to),
             stat: &stat,
@@ -314,6 +351,27 @@ impl Logging {
     /// Sets how many rotated copies are kept. At zero, rotation deletes the old file.
     pub fn keep(mut self, keep: usize) -> Self {
         self.destinations.file = self.destinations.file.keep(keep);
+        self
+    }
+
+    /// Sets the user ID that owns each file and folder root creates. The owner of the folder it is
+    /// created in is the default. A run as any other user ignores it.
+    pub fn user(mut self, user: u32) -> Self {
+        self.destinations.file = self.destinations.file.user(user);
+        self
+    }
+
+    /// Sets the group ID of each file and folder root creates. The group of the folder it is
+    /// created in is the default. A run as any other user ignores it.
+    pub fn group(mut self, group: u32) -> Self {
+        self.destinations.file = self.destinations.file.group(group);
+        self
+    }
+
+    /// Sets the permission bits of each log file the plugin creates, such as `0o640`, whatever the
+    /// umask. The umask decides by default.
+    pub fn mode(mut self, mode: u32) -> Self {
+        self.destinations.file = self.destinations.file.mode(mode);
         self
     }
 

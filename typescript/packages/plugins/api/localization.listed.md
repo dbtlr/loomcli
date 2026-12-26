@@ -791,7 +791,9 @@ declare function restartedService(label: string): string;
 
 declare function restartedServiceWithPid(label: string, pid: number): string;
 
-declare function rootInAnotherHome(name: string, home: string, command: string): string;
+declare function rootInAnotherHome(name: string, home: string): string;
+
+declare function rootInAnotherHomeOrSystem(name: string, home: string, command: string): string;
 
 declare function rootProgramNote({ command, label, name, path }: RootProgram): string;
 

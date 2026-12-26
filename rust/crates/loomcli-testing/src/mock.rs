@@ -34,7 +34,7 @@ const DEFAULT_TMPDIR: &str = "/loom-test/tmp";
 /// The default `program` words: a runtime and a script that do not exist.
 const DEFAULT_PROGRAM: [&str; 2] = ["/loom-test/runtime", "/loom-test/app.js"];
 /// The default user id, an ordinary account's.
-const DEFAULT_UID: u32 = 1000;
+pub(crate) const DEFAULT_UID: u32 = 1000;
 
 /// The opening of core's background query, OSC 11 asking for the background color.
 const BACKGROUND_QUERY: &str = "\u{1b}]11;?";

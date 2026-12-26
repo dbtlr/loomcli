@@ -405,7 +405,7 @@ Feature `agent-hooks`; `agent_hooks(hooks)`, with a list of `AgentHook` values.
 
 ### Logging
 
-Feature `logging`; `logging()`, with `.level(level)`, `.target(LogTarget::Stderr)`, `.file(name)`, `.max_bytes(n)`, `.keep(n)`, and `.on_error(hook)`.
+Feature `logging`; `logging()`, with `.level(level)`, `.target(LogTarget::Stderr)`, `.file(name)`, `.max_bytes(n)`, `.keep(n)`, `.user(id)`, `.group(id)`, `.mode(bits)`, and `.on_error(hook)`.
 
 - **Operator:** each log event of the run, `info` and above by default, is appended as one JSON line to `<app>.jsonl` in the platform's log directory, rotated past 10,000,000 bytes with 5 copies kept, or written to stderr. The line holds the time, level, message, fields, application, run id, routed path, plugin, failure, and defect.
   By default, `<APP>_LOG_LEVEL` sets the minimum level for every file and `<APP>_LOG_FILE` changes the first file's path. For `my-tool`, the names are `MY_TOOL_LOG_LEVEL` and `MY_TOOL_LOG_FILE`. When the plugin records a runtime failure and adds a hint, the report includes `Read the log of this run in <path> (run <id>).`

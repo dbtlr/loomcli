@@ -116,6 +116,8 @@ interface LogDestination {
   readonly home: string;
   /** The outermost run's platform name. */
   readonly platform: string;
+  /** The outermost run's `host.uid`, the process's user ID, or `undefined` on a runtime with none. */
+  readonly uid: number | undefined;
   /** The outermost run's stderr stream, or `null` under an invocation by name. */
   readonly stderr: Writable | null;
   /**
