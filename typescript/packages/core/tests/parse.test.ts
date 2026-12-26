@@ -316,6 +316,64 @@ test('the nearest group that declares the option decides, at any depth', async (
   );
 });
 
+test.each([
+  [
+    'a group carries to one Command',
+    '--hooks',
+    [['vault', 'status']],
+    'command "vault status". Supply it after "vault status".',
+  ],
+  [
+    'a group carries to several',
+    '--root',
+    [
+      ['vault', 'status'],
+      ['vault', 'check'],
+    ],
+    'commands vault status, vault check. Supply it after the command name.',
+  ],
+  [
+    'a nested group carries too',
+    '--format',
+    [
+      ['vault', 'status'],
+      ['vault', 'index', 'build'],
+    ],
+    'commands vault status, vault index build. Supply it after the command name.',
+  ],
+  [
+    'a Command with children takes',
+    '--tag',
+    [['note'], ['note', 'add']],
+    'commands note, note add. Supply it after the command name.',
+  ],
+  [
+    'a Command with children hides',
+    '--draft',
+    [['note', 'add']],
+    'command "note add". Supply it after "note add".',
+  ],
+] satisfies [string, string, string[][], string][])(
+  'an option %s names each Command below that takes it',
+  async (_form, spelling, commands, belongs) => {
+    await expect(held([spelling], 'grouped')).resolves.toEqual({
+      commands,
+      message: `Option "${spelling}" belongs to ${belongs}`,
+      name: 'MisplacedOptionError',
+      path: [],
+      spelling,
+    });
+  },
+);
+
+test('an option only a group, or a Command that hides it, declares below is unknown', async () => {
+  await expect(held(['--shards', 'x'], 'grouped')).resolves.toEqual(unknown([], '--shards'));
+  await expect(held(['vault', '--shards', 'x'], 'grouped')).resolves.toEqual(
+    unknown(['vault'], '--shards'),
+  );
+  await expect(held(['--trail'], 'grouped')).resolves.toEqual(unknown([], '--trail'));
+});
+
 test('a hidden group is never named, and the Commands the operator reached through it are', async () => {
   await expect(held(['attic', '--dust', 'shut'], 'grouped')).resolves.toEqual(
     notTaken(['attic', 'shut'], '--dust', [['attic', 'open']]),

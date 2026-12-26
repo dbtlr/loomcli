@@ -153,6 +153,7 @@ async function runFixture(words, fixtureOptions = {}) {
      * Groups that declare options some of their children take. `vault` hides `--vault` and `--root`,
      * as a group that only carries them to a child does, and `note` has an action. The root has one
      * too, and declares `--trace`, which no child takes, and `--secret`, which `vault` declares too.
+     * Only the group `vault index` declares `--shards`, and only `vault audit`, which hides it, `--trail`.
      */
     function grouped() {
       const text = { type: 'string' };
@@ -182,11 +183,17 @@ async function runFixture(words, fixtureOptions = {}) {
         .command(leaf('check', { root: text }))
         .command(leaf('repair', { root: text, secret: text, vault: text }, { hidden: true }))
         .command(leaf('fix', { secret: text, vault: text }, { deprecated: 'Use check instead.' }))
-        .command(leaf('audit', { secret: { hidden: true, type: 'string' } }))
+        .command(
+          leaf('audit', {
+            secret: { hidden: true, type: 'string' },
+            trail: { hidden: true, type: 'boolean' },
+          }),
+        )
         .command(
           new Command('index')
             .option('format', { hidden: true, type: 'string' })
             .option('vault', { hidden: true, type: 'string' })
+            .option('shards', text)
             .command(leaf('build', { format: text }))
             .command(leaf('drop')),
         );

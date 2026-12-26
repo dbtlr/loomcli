@@ -191,6 +191,20 @@ async fn only_local_parsing_calls_hooks_and_the_first_claim_wins() {
 }
 
 #[tokio::test]
+async fn no_hook_hears_an_option_only_a_group_below_declares_though_the_error_names_no_command() {
+    let hook = Plugin::new("compat").on_unknown_option(|_| Ok(Some(OptionClaim::string())));
+    let app = Application::new("app")
+        .plugins([hook])
+        .command(
+            Command::new("vault")
+                .option("store", Opt::string())
+                .command(Command::new("list").action(report)),
+        )
+        .action(report);
+    assert_eq!(run(&app, &["--store", "x"]).await, unknown("--store"));
+}
+
+#[tokio::test]
 async fn a_hook_hears_an_option_only_a_group_above_declares_when_it_follows_the_command() {
     let hook = Plugin::new("compat").on_unknown_option(|option| {
         Ok((option.path == ["vault", "find"]).then(|| OptionClaim::string().remap(["--limit=5"])))

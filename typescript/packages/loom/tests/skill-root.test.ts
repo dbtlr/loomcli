@@ -28,7 +28,9 @@
  * 15. A new application asks and writes its own `loom.config.json`.
  * 16. `--only changes` asks nothing.
  * 18, 19. The earlier `loom` folder, unedited, edited, headerless, linked, and under `--force`.
- * 20. A skill root at the home directory fails before anything is written.
+ * 20. A skill root at the home directory fails before anything is written, and what the failure
+ *     says to do works: `--config` for a package there, the key for a package above it, and a
+ *     directory below it for a new application.
  * 21. A linked `.claude` or `.claude/skills` gets no link and one warning.
  * 22. `"<repository>"` names the root found on each run: a saved answer follows a package moved to
  *     another depth, a workspace file finds the root, with no root the package directory is it, in a
@@ -876,15 +878,31 @@ test('20. a key that resolves to the home directory fails with exit 1, names pat
   expect(changes.status).toBe(0);
 });
 
-test('20. a package in the home directory with no key fails the same way', async () => {
-  const root = sandbox({ 'home/package.json': typescriptManifest }, []);
+/** The start of the failure of a run that read no key, before the sentence that says what to do. */
+const wouldGoAtHome =
+  'The agent skills would go in ., the package directory, which is your home directory or a folder above it, where .agents/skills and .claude/skills are the global skill folders of every agent on this machine.';
+
+test('20. a package in the home directory is told to pass the file, which the lookup never reads there', async () => {
+  const root = sandbox(
+    {
+      'home/loom.config.json': '{ "paths": { "skillRoot": "work" } }\n',
+      'home/package.json': typescriptManifest,
+    },
+    [],
+  );
   const home = join(root, 'home');
   const before = snapshot(root);
   const result = await run(root, 'home', ['init', '--only', 'skill'], { home });
-  expect(result.status).toBe(1);
-  expect(result.stderr).toContain('paths.skillRoot');
-  expect(result.stderr).toContain('your home directory');
+  expect(result).toEqual({
+    status: 1,
+    stderr: `${wouldGoAtHome} Run loom init in a package below your home directory, or set paths.skillRoot to a folder below it in a loom.config.json and pass that file with --config, because loom reads none in the home directory itself.\n`,
+    stdout: '',
+  });
   expect(snapshot(root)).toEqual(before);
+  const passed = ['init', '--only', 'skill', '--config', 'loom.config.json'];
+  const followed = await run(root, 'home', passed, { home });
+  expect(followed.status).toBe(0);
+  expectSkillsAt(root, 'home/work');
   const changes = await run(root, 'home', ['init', '--only', 'changes'], { home });
   expect(changes.status).toBe(0);
 });
@@ -982,6 +1000,42 @@ test('22. "<repository>" inside a longer path is a folder name', async () => {
   expect(result.status).toBe(0);
   expectSkillsAt(root, 'apps/notes/<repository>/shared');
 });
+
+test('20. a package above the home directory is told to set the key, which the lookup reads there', async () => {
+  const root = sandbox({ 'package.json': typescriptManifest }, []);
+  const home = join(root, 'home');
+  mkdirSync(home);
+  const result = await run(root, '.', ['init', '--only', 'skill'], { home });
+  expect(result).toEqual({
+    status: 1,
+    stderr: `${wouldGoAtHome} Run loom init in a package below your home directory, or set paths.skillRoot in loom.config.json to a folder below it.\n`,
+    stdout: '',
+  });
+  put(root, 'loom.config.json', '{ "paths": { "skillRoot": "home/work" } }\n');
+  const followed = await run(root, '.', ['init', '--only', 'skill'], { home });
+  expect(followed.status).toBe(0);
+  expectSkillsAt(root, 'home/work');
+});
+
+test.each(['typescript', 'rust'])(
+  '20. a new %s application in the home directory, which ignores every configuration file, is told only to move',
+  async (language) => {
+    const root = sandbox({ 'skills.json': '{ "paths": { "skillRoot": "work" } }\n' }, []);
+    const home = join(root, 'home');
+    mkdirSync(home);
+    const argv = ['init', '--only', 'skill', '--language', language];
+    const refused = {
+      status: 1,
+      stderr: `${wouldGoAtHome} Run loom init in a directory below your home directory.\n`,
+      stdout: '',
+    };
+    const before = snapshot(root);
+    await expect(run(root, 'home', argv, { home })).resolves.toEqual(refused);
+    const configured = [...argv, '--config', '../skills.json'];
+    await expect(run(root, 'home', configured, { home })).resolves.toEqual(refused);
+    expect(snapshot(root)).toEqual(before);
+  },
+);
 
 test('22. "<repository>" that falls back to a package above the home directory fails and names the value', async () => {
   const root = sandbox({ 'loom.config.json': rootKey, 'package.json': typescriptManifest }, []);

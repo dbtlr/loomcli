@@ -204,8 +204,23 @@ function skillRootRepositoryIsHome(file: string): string {
   return `paths.skillRoot in ${escaped(file)} names <repository>, which here is the package directory, your home directory or a folder above it, where .agents/skills and .claude/skills are the global skill folders of every agent on this machine. Run loom init in a package below your home directory, or set paths.skillRoot to a folder below it.`;
 }
 
-function skillRootIsHome(value: string): string {
-  return `The agent skills would go in ${escaped(value)}, the package directory, which is your home directory or a folder above it, where .agents/skills and .claude/skills are the global skill folders of every agent on this machine. Run loom init in a package below your home directory, or set paths.skillRoot in loom.config.json to a folder below it.`;
+/**
+ * What a run that read no key can do when its package directory is no place for the skills. A new
+ * application ignores the configuration, and the lookup never reads a file in the home directory
+ * itself, so each place is told only what works there.
+ */
+function skillRootIsHome(value: string, place: 'above' | 'home' | 'new'): string {
+  switch (place) {
+    case 'above': {
+      return `The agent skills would go in ${escaped(value)}, the package directory, which is your home directory or a folder above it, where .agents/skills and .claude/skills are the global skill folders of every agent on this machine. Run loom init in a package below your home directory, or set paths.skillRoot in loom.config.json to a folder below it.`;
+    }
+    case 'home': {
+      return `The agent skills would go in ${escaped(value)}, the package directory, which is your home directory or a folder above it, where .agents/skills and .claude/skills are the global skill folders of every agent on this machine. Run loom init in a package below your home directory, or set paths.skillRoot to a folder below it in a loom.config.json and pass that file with --config, because loom reads none in the home directory itself.`;
+    }
+    default: {
+      return `The agent skills would go in ${escaped(value)}, the package directory, which is your home directory or a folder above it, where .agents/skills and .claude/skills are the global skill folders of every agent on this machine. Run loom init in a directory below your home directory.`;
+    }
+  }
 }
 
 function linkedSkill(link: string, target: string): string {

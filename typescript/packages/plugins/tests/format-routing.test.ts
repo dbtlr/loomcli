@@ -89,3 +89,19 @@ test('an invalid format leaves an alias failure in text', async () => {
     stdout: '',
   });
 });
+
+test('a --format before the Command names the Commands with a result, not the groups that carry it', async () => {
+  const views = { text: { render: () => 'listed' } };
+  const list = () => new Command('list').result({ views }).action(({ out }) => out.results('x'));
+  const application = new Application('app', { plugins: [format()] })
+    .command(new Command('user').command(list()))
+    .command(new Command('team').command(list()))
+    .command(new Command('cache').command(new Command('clear').action(() => undefined)))
+    .action(() => undefined);
+  await expect(runOnMock(application, { argv: ['--format', 'json'] })).resolves.toEqual({
+    status: 2,
+    stderr:
+      'app: Option "--format" belongs to commands user list, team list. Supply it after the command name.\n',
+    stdout: '',
+  });
+});

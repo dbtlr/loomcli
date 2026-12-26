@@ -564,7 +564,7 @@ fn joined_paths(paths: &[Vec<String>]) -> Vec<String> {
 }
 
 impl MisplacedOptionError {
-    /// The spelling and the paths of the Commands that declare it.
+    /// The spelling and the paths of the Commands the option belongs to.
     pub fn new(spelling: impl Into<String>, commands: Vec<Vec<String>>) -> Self {
         let spelling = spelling.into();
         Self {

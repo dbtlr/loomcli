@@ -622,6 +622,7 @@ function skillRootContext(context: InitContext, place: Where, config: LoomConfig
       noConfig,
     }),
     directory: place.directory,
+    fresh: place.fresh,
     host: context.host,
     interactive: context.interactive,
     noConfig,

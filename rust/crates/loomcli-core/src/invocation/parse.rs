@@ -978,10 +978,9 @@ impl<'g> ReadState<'g> {
             .rev()
             .find(|group| lookup(&group.table, spelling).is_some())
             .map(|group| {
-                let own = is_listed(group).then_some(*group);
+                let own = (is_listed(group) && takes(group, spelling)).then_some(*group);
                 own.into_iter()
-                    .chain(declarers(group, spelling))
-                    .filter(|command| takes(command, spelling))
+                    .chain(takers_below(group, spelling))
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default()
@@ -989,7 +988,7 @@ impl<'g> ReadState<'g> {
 
     /// The failure a spelling the routed Command's table does not hold reports.
     fn unplaced(&self, spelling: &str) -> Error {
-        let below = declarers(self.command, spelling);
+        let below = takers_below(self.command, spelling);
         if !below.is_empty() {
             return MisplacedOptionError::new(spelling, paths_of(&below)).into();
         }
@@ -1366,6 +1365,15 @@ fn takes(command: &GrammarCommand, spelling: &str) -> bool {
                 .iter()
                 .any(|option| option.name() == entry.name && !option.hidden())
         })
+}
+
+/// The visible Commands below one Command that take the option a spelling names, in authoring
+/// order. A failure names these. A group that declares the option only to carry it to a child runs
+/// nothing, so advice to supply the option after its name would end in a second failure.
+fn takers_below<'g>(command: &'g GrammarCommand, spelling: &str) -> Vec<&'g GrammarCommand> {
+    let mut found = declarers(command, spelling);
+    found.retain(|command| takes(command, spelling));
+    found
 }
 
 /// The path of each Command from the root.

@@ -48,11 +48,17 @@ const show = new Command('show', { description: 'Show a note.' }).action(({ out 
   out.print('show'),
 );
 
+// `prune` hides `--trace`, so no sentence names it.
+const prune = new Command('prune', { description: 'Remove old notes.' })
+  .option('trace', { description: 'Print each step.', hidden: true, type: 'boolean' })
+  .action(({ out }) => out.print('prune'));
+
 // `note` runs with its own `--tag` and has children.
 const note = new Command('note', { description: 'Work with notes.' })
   .option('tag', tag)
   .command(add)
   .command(show)
+  .command(prune)
   .action(({ out }) => out.print('note'));
 
 await new Application('group-options', {

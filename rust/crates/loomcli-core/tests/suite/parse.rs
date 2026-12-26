@@ -100,12 +100,14 @@ fn rooted() -> App {
 
 /// Groups that declare options some of their children take. `vault` hides its options, as a group
 /// that only carries them to a child does, and `note` has an action. The root has one too, and
-/// declares `--trace`, which no child takes, and `--secret`, which `vault` declares too.
+/// declares `--trace`, which no child takes, and `--secret`, which `vault` declares too. Only the
+/// group `vault index` declares `--shards`, and only `vault audit`, which hides it, `--trail`.
 fn grouped() -> App {
     let vault_option = || Opt::string().short('v').aliases(["store"]);
     let index = Command::new("index")
         .option("format", Opt::string().hidden())
         .option("vault", Opt::string().hidden())
+        .option("shards", Opt::string())
         .command(
             Command::new("build")
                 .option("format", Opt::string())
@@ -150,6 +152,7 @@ fn grouped() -> App {
         .command(
             Command::new("audit")
                 .option("secret", Opt::string().hidden())
+                .option("trail", Opt::boolean().hidden())
                 .action(report),
         )
         .command(index);
@@ -422,6 +425,40 @@ async fn the_nearest_group_that_declares_the_option_decides_at_any_depth() {
         run(&app, &["vault", "index", "drop", "--trace"]).await,
         not_taken("vault index drop", "--trace", "the root Command")
     );
+}
+
+#[tokio::test]
+async fn an_option_declared_below_names_each_command_that_takes_it() {
+    let app = grouped();
+    let several =
+        |commands: &str| format!("commands {commands}. Supply it after the command name.");
+    let one = |command: &str| format!("command \"{command}\". Supply it after \"{command}\".");
+    for (spelling, belongs) in [
+        ("--hooks", one("vault status")),
+        ("--root", several("vault status, vault check")),
+        ("--format", several("vault status, vault index build")),
+        ("--tag", several("note, note add")),
+        ("--draft", one("note add")),
+    ] {
+        assert_eq!(
+            run(&app, &[spelling]).await,
+            usage(&format!(
+                "grouped: Option \"{spelling}\" belongs to {belongs}"
+            ))
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_option_only_a_group_or_a_command_that_hides_it_declares_below_is_unknown() {
+    let app = grouped();
+    for (argv, spelling) in [
+        (&["--shards", "x"][..], "--shards"),
+        (&["vault", "--shards", "x"], "--shards"),
+        (&["--trail"], "--trail"),
+    ] {
+        assert_eq!(run(&app, argv).await, unknown("grouped", spelling));
+    }
 }
 
 #[tokio::test]

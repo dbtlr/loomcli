@@ -1,0 +1,1 @@
+group-options: Option "--root" belongs to commands vault status, vault check. Supply it after the command name.
