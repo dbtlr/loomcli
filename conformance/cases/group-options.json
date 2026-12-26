@@ -18,6 +18,7 @@
     {"id":"group-options-above-callable-group","app":"group-options","argv":["--tag","x"],"note":"The group has an action and shows the option, so it is named first."},
     {"id":"group-options-above-group-alone","app":"group-options","argv":["--key","x"],"note":"Only the group and a hidden Command declare the option, so nothing is named."},
     {"id":"group-options-above-hidden-option","app":"group-options","argv":["--trace"],"note":"The one Command that declares the option hides it, so nothing is named."},
+    {"id":"agents-format-above-several","app":"agents","argv":["--format","json"],"note":"The formatter hides --format on the groups team and team role, so only the Commands with a result are named."},
     {"id":"group-options-near-miss","app":"group-options","argv":["vault","status","--valut","x"],"note":"The suggestions plugin offers the near spelling."},
     {"id":"group-options-taken","app":"group-options","argv":["vault","--vault","x","status"],"note":"The routed Command takes the option the group carried to it."}
   ]

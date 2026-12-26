@@ -82,14 +82,14 @@ The script uses the workspace's built applications and never rebuilds them. Repe
 
 ## Cases
 
-The shared set has 578 cases.
+The shared set has 579 cases.
 
 | Group file               | Cases | Covers |
 | ------------------------ | ----: | ------ |
 | `agent-hooks`            |    13 | The `hooks` group with neither coding agent installed: help for the group and each child, a bad `--agent`, `install` with no agent found and with a named one missing, `status` with no agent found, and `uninstall` with nothing recorded, in text and in JSON |
 | `agents-manifest`        |    16 | `--manifest` at the root, at a value, rows, deprecated, hidden, nested, group and plugin Command, through an alias, under forced color, `--format`, held faults, and an unknown command |
 | `agents-mcp`             |    72 | Scripted sessions on all three protocol revisions: the handshake, the tool listing, calls and their inputs, failures and `structuredContent`, protocol errors, request ids, a subscription, and the `mcp` Command's own usage failures |
-| `group-options`          |    19 | An option a group declares, before and after a Command that does not take it, and before the group's own name: one and several Commands that do, a hidden Command, a hidden option, a group with an action, an option nobody on the path declares, and a near miss |
+| `group-options`          |    20 | An option a group declares, before and after a Command that does not take it, and before the group's own name: one and several Commands that do, a hidden Command, a hidden option, a group with an action, an option nobody on the path declares, a near miss, and the formatter's `--format` before the `agents` application's Commands |
 | `interrupted`            |     6 | A source yields one row and fails under piped output, list with and without forced color, table, JSON and JSON Lines |
 | `outcomes-usage`         |    95 | Every usage failure class, validation issues, option value forms, `--`, plain words such as `-5`, the layout set's range and exclusivity |
 | `outcomes-actions`       |    34 | Results over fixtures and stdin, `--compact` and `--indent`, exit 1 and exit 65 failures, the translator, `-v`, `-vv`, `-q` |
