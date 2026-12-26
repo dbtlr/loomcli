@@ -385,6 +385,10 @@ jobs:
         working-directory: .
         run: node typescript/scripts/check-links.mjs
 
+      - name: Test the release script
+        working-directory: .
+        run: node --test rust/scripts/release.test.mjs
+
       # The loom toolchain cuts the Rust release from rust/.changes, so its check runs here, where
       # every Rust change runs, rather than first at the cut. Building loom needs Bun.
       - name: Set up Bun

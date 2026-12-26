@@ -71,3 +71,12 @@ jobs:
           if (result.error) throw result.error;
           process.exit(result.status ?? 1);
           JS
+
+      # Merging a change of the Rust version publishes the crates, so this runs on every pull request.
+      - name: Check the version of the Rust crates
+        working-directory: .
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: node rust/scripts/release.mjs guard --base="$PR_BASE" --head="$PR_HEAD" --title="$PR_TITLE"
