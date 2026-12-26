@@ -8,12 +8,33 @@
  * Every write reads first, so a repeated run finishes what is missing and changes nothing else.
  */
 import { spawnSync } from 'node:child_process';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 
 const usage = `Usage: release.mjs <command>
 
-  commit    Print the release commit, which set the version HEAD carries.
+  commit
+      Print the release commit, which set the version HEAD carries.
+  plan [--index <url>]
+      Read what the release still misses, and check the release commit when anything is.
 `;
+
+const githubRepository = 'dbtlr/loomcli';
+
+/** The published crates, each after the ones it depends on. The tests hold it to the manifests. */
+const crates = [
+  'loomcli-style',
+  'loomcli-derive',
+  'loomcli-core',
+  'loomcli-validators',
+  'loomcli-mcp',
+  'loomcli-plugins',
+  'loomcli-prompts',
+  'loomcli-testing',
+];
+
+const cratesIoIndex = 'https://index.crates.io';
+const indexTimeout = 30_000;
 
 /** A failed check or operation, whose message says what is wrong and what to do. */
 class Failure extends Error {}
@@ -104,12 +125,179 @@ function findRelease(repository) {
   return { commit, version };
 }
 
+/** The text of a crate's index file, or undefined when the index has no such crate. */
+async function readIndexFile(index, crate) {
+  const url = new URL(`${index.replace(/\/+$/u, '')}/lo/om/${crate}`);
+  if (url.protocol === 'file:') {
+    try {
+      return readFileSync(url, 'utf8');
+    } catch (error) {
+      if (error.code === 'ENOENT') {
+        return undefined;
+      }
+      throw error;
+    }
+  }
+  const response = await fetch(url, {
+    headers: { 'cache-control': 'no-cache' },
+    signal: AbortSignal.timeout(indexTimeout),
+  });
+  if (response.status === 404) {
+    return undefined;
+  }
+  if (!response.ok) {
+    throw new Error(`the index answered ${response.status}`);
+  }
+  return response.text();
+}
+
+/** The checksum the index lists for a crate at a version, or undefined when it lists none. */
+async function readChecksum(index, crate, version) {
+  try {
+    const text = (await readIndexFile(index, crate)) ?? '';
+    const entry = text
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => JSON.parse(line))
+      .find((each) => each.vers === version);
+    if (entry !== undefined && !/^[0-9a-f]{64}$/u.test(entry.cksum)) {
+      throw new Error(`the entry for ${version} has no checksum`);
+    }
+    return entry?.cksum;
+  } catch (error) {
+    throw new Failure(
+      `${crate} could not be read from the index at ${index} (${error.cause?.message ?? error.message}), so whether ${version} is published is unknown. Run this again once the index answers.`,
+    );
+  }
+}
+
+/** Each crate with the checksum the index lists for it, in publishing order. */
+async function readIndex(index, version) {
+  const checksums = await Promise.all(crates.map((crate) => readChecksum(index, crate, version)));
+  return new Map(crates.map((crate, position) => [crate, checksums[position]]));
+}
+
+/** Reads one GitHub API path. A 404 gives undefined, and every other refusal fails. */
+function github(path) {
+  const { stderr, stdout } = runProgram('gh', [
+    'api',
+    '--include',
+    `repos/${githubRepository}/${path}`,
+  ]);
+  const [, status, body] =
+    /^HTTP\/[\d.]+ (\d{3})[^\n]*\n(?:[^\r\n]+\r?\n)*\r?\n([\s\S]*)$/u.exec(stdout) ?? [];
+  if (status === '404') {
+    return undefined;
+  }
+  if (!status?.startsWith('2')) {
+    throw new Failure(
+      `GitHub refused ${path} (${status ?? 'no answer'}): ${stderr.trim()}\nCheck that gh is signed in with access to ${githubRepository}, then run this again.`,
+    );
+  }
+  return JSON.parse(body);
+}
+
+const tagOf = (version) => `rust/v${version}`;
+
+/** The commit a tag names on GitHub, through its tag object, or undefined when there is no tag. */
+function readTagCommit(tag) {
+  let target = github(`git/ref/tags/${tag}`)?.object;
+  while (target?.type === 'tag') {
+    const object = github(`git/tags/${target.sha}`);
+    if (object === undefined) {
+      throw new Failure(`GitHub has the tag ${tag} and not its tag object. Run this again.`);
+    }
+    target = object.object;
+  }
+  return target?.sha;
+}
+
+const hasRelease = (tag) => github(`releases/tags/${tag}`) !== undefined;
+
+const wrongTag = (tag, found, commit) =>
+  `The tag ${tag} names ${found}, and the release commit is ${commit}. Settle which source the version was published from before you publish or record anything.`;
+
+/**
+ * Checks what a cut pins to its version, and returns a sentence for each file that names another:
+ * the repository links of the crates' READMEs, and the authoring skill's version.
+ */
+function checkPins(repository, commit, version) {
+  const tag = tagOf(version);
+  const failures = [];
+  for (const crate of crates) {
+    const path = `rust/crates/${crate}/README.md`;
+    const readme = readAt(repository, commit, path);
+    if (readme === undefined) {
+      failures.push(`${path} is missing. Restore it, because crates.io shows it.`);
+    }
+    const links = (readme ?? '').matchAll(
+      /github\.com\/dbtlr\/loomcli\/((?:blob|tree)\/([^\s()<>[\]"'#?]*))/giu,
+    );
+    for (const [, link, target] of links) {
+      if (target !== tag && !target.startsWith(`${tag}/`)) {
+        failures.push(`${path} links to ${link}. Link to ${tag} instead, as the cut does.`);
+      }
+    }
+  }
+  const path = 'rust/skills/loom-rust/SKILL.md';
+  const [, frontmatter = ''] =
+    /^---\n([\s\S]*?\n)---\n/u.exec(readAt(repository, commit, path) ?? '') ?? [];
+  const [, skill = 'no version'] =
+    /^metadata:\n(?:[ \t]+.*\n)*?[ \t]+version:[ \t]*"?([^"\s]+)"?[ \t]*\n/mu.exec(frontmatter) ?? [];
+  if (skill !== version) {
+    failures.push(`${path} names ${skill} as its metadata.version. Set it to ${version}.`);
+  }
+  return failures;
+}
+
 function printCommit() {
   process.stdout.write(`${findRelease(findRepository()).commit}\n`);
 }
 
+/** Decides what the workflow's other jobs do, and stops a release whose commit is not ready. */
+async function plan({ index }) {
+  const repository = findRepository();
+  const { commit, version } = findRelease(repository);
+  const tag = tagOf(version);
+  const listed = await readIndex(index, version);
+  const tagged = readTagCommit(tag);
+  const released = hasRelease(tag);
+  const publish = [...listed.values()].includes(undefined);
+  const record = tagged === undefined || !released;
+  const lines = [
+    `${tag}, set by ${commit}`,
+    ...crates.map((crate) => `  ${crate} ${listed.get(crate) === undefined ? 'is missing' : 'is published'}`),
+    `  The tag ${tagged === undefined ? 'is missing' : `names ${tagged}`}`,
+    `  The GitHub Release ${released ? 'exists' : 'is missing'}`,
+  ];
+  if (!publish && !record) {
+    lines.push('Nothing is missing.');
+  }
+  process.stdout.write(`${lines.join('\n')}\n`);
+  if (publish || record) {
+    const failures = checkPins(repository, commit, version);
+    if (tagged !== undefined && tagged !== commit) {
+      failures.push(wrongTag(tag, tagged, commit));
+    }
+    if (failures.length > 0) {
+      throw new Failure(
+        `The release commit ${commit} cannot be released:\n${failures.join('\n')}`,
+      );
+    }
+  }
+  if (process.env.GITHUB_OUTPUT) {
+    appendFileSync(
+      process.env.GITHUB_OUTPUT,
+      `version=${version}\npublish=${publish}\nrecord=${record}\nnotes=${!released}\n`,
+    );
+  }
+}
+
+const indexOption = { default: cratesIoIndex, type: 'string' };
+
 const commands = {
   commit: { options: {}, run: printCommit },
+  plan: { options: { index: indexOption }, run: plan },
 };
 
 async function main([name, ...args]) {
@@ -126,6 +314,9 @@ async function main([name, ...args]) {
     ({ values } = parseArgs({ args, options: command.options }));
   } catch (error) {
     throw new InvalidArguments(error.message);
+  }
+  if (values.index !== undefined && !/^(?:https?|file):\/\//u.test(values.index)) {
+    throw new InvalidArguments('--index takes an http://, https://, or file:// URL.');
   }
   await command.run(values);
 }

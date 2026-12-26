@@ -60,6 +60,55 @@ function run(command, args, options) {
   });
 }
 
+const digest = (text) => createHash('sha256').update(text).digest('hex');
+
+/**
+ * Stands in for `gh api --include`, printing what gh prints: the status line, the headers, and the
+ * body on stdout, and exit 1 with the reason on stderr for a refusal. Its state is a file of refs,
+ * tag objects, and Releases.
+ */
+const standInGh = `#!/usr/bin/env node
+const { appendFileSync, readFileSync, writeFileSync } = require('node:fs');
+const args = process.argv.slice(2);
+const state = JSON.parse(readFileSync(process.env.STAND_IN_GITHUB, 'utf8'));
+const post = args[args.indexOf('--method') + 1] === 'POST';
+const body = post ? JSON.parse(readFileSync(0, 'utf8')) : undefined;
+const path = args.find((arg) => arg.startsWith('repos/')).replace('repos/dbtlr/loomcli/', '');
+appendFileSync(process.env.STAND_IN_CALLS, JSON.stringify({ program: 'gh', path, body }) + '\\n');
+function answer(status, value) {
+  process.stdout.write('HTTP/2.0 ' + status + '\\nContent-Type: application/json\\r\\n\\r\\n' + JSON.stringify(value));
+  if (!status.startsWith('2')) {
+    process.stderr.write('gh: ' + value.message + '\\n');
+    process.exitCode = 1;
+  }
+}
+if (args[0] !== 'api' || !args.includes('--include')) {
+  throw new Error('The stand-in answers gh api --include alone.');
+} else if (state.failure) {
+  answer(state.failure, { message: 'Refused' });
+} else if (post) {
+  if (path === 'git/tags') {
+    state.tags['f'.repeat(40)] = { sha: body.object, type: body.type };
+    answer('201 Created', { sha: 'f'.repeat(40) });
+  } else if (path === 'git/refs') {
+    state.refs[body.ref] = { sha: body.sha, type: 'tag' };
+    answer('201 Created', {});
+  } else {
+    state.releases.push(body.tag_name);
+    answer('201 Created', {});
+  }
+  writeFileSync(process.env.STAND_IN_GITHUB, JSON.stringify(state));
+} else {
+  const [, kind, key] = /^(git\\/ref|git\\/tags|releases\\/tags)\\/(.*)$/.exec(path);
+  const found = {
+    'git/ref': state.refs['refs/' + key] && { object: state.refs['refs/' + key] },
+    'git/tags': state.tags[key] && { object: state.tags[key] },
+    'releases/tags': state.releases.includes(key) && { tag_name: key },
+  }[kind];
+  found ? answer('200 OK', found) : answer('404 Not Found', { message: 'Not Found' });
+}
+`;
+
 /** A disposable repository that holds the files a release reads, with one commit at 0.22.0. */
 class Fixture {
   constructor() {
@@ -75,8 +124,19 @@ class Fixture {
       GIT_CONFIG_GLOBAL: '/dev/null',
       GIT_CONFIG_SYSTEM: '/dev/null',
       HOME: this.home,
-      PATH: process.env.PATH,
     };
+    this.index = join(this.home, 'index');
+    this.calls = join(this.home, 'calls');
+    this.github = join(this.home, 'github.json');
+    this.setGithub({});
+    const programs = join(this.home, 'bin');
+    mkdirSync(programs);
+    writeFileSync(join(programs, 'gh'), standInGh, { mode: 0o755 });
+    Object.assign(this.env, {
+      PATH: `${programs}${delimiter}${process.env.PATH}`,
+      STAND_IN_CALLS: this.calls,
+      STAND_IN_GITHUB: this.github,
+    });
     this.git('init', '--quiet', '--initial-branch=main');
     this.write('rust/.gitignore', '/target/\n');
     this.write('rust/.changes/README.md', '# Change fragments\n');
@@ -163,6 +223,39 @@ metadata:
     );
   }
 
+  /** What GitHub holds: `tag` is the commit an annotated tag of `version` names. */
+  setGithub({ failure, release = false, tag, version = '0.22.0' }) {
+    const name = `rust/v${version}`;
+    const state = {
+      failure,
+      refs: tag === undefined ? {} : { [`refs/tags/${name}`]: { sha: 'e'.repeat(40), type: 'tag' } },
+      releases: release ? [name] : [],
+      tags: { ['e'.repeat(40)]: { sha: tag, type: 'commit' } },
+    };
+    writeFileSync(this.github, JSON.stringify(state));
+  }
+
+  /** Lists a crate in the index with a checksum, as crates.io appends a published version. */
+  list(crate, version, cksum = digest(`${crate} ${version}`)) {
+    mkdirSync(join(this.index, 'lo/om'), { recursive: true });
+    const line = { cksum, name: crate, vers: version, yanked: false };
+    appendFileSync(join(this.index, 'lo/om', crate), `${JSON.stringify(line)}\n`);
+  }
+
+  /** The calls the stand-ins recorded, in order. */
+  recorded(program) {
+    const lines = existsSync(this.calls) ? readFileSync(this.calls, 'utf8').trim().split('\n') : [];
+    return lines.map((line) => JSON.parse(line)).filter((call) => call.program === program);
+  }
+
+  /** Runs `plan` and reads the outputs it appended for the workflow. */
+  async plan(index = pathToFileURL(this.index).href) {
+    const outputs = join(this.home, 'outputs');
+    writeFileSync(outputs, '');
+    const result = await this.run(['plan', `--index=${index}`], { env: { GITHUB_OUTPUT: outputs } });
+    return { ...result, outputs: readFileSync(outputs, 'utf8') };
+  }
+
   /** Runs release.mjs in `rust/`. */
   run(args, { cwd = join(this.root, 'rust'), env = {}, node = [] } = {}) {
     return run(process.execPath, [...node, script, ...args], {
@@ -233,6 +326,129 @@ describe('commit', () => {
 
     assert.equal(result.code, 1);
     assert.match(result.stderr, /rust\/Cargo\.toml .*\[workspace\.package\]/u);
+  });
+});
+
+/** Serves an index on the loopback address: `answer` gives the status and body of each read. */
+async function serveIndex(context, answer) {
+  const server = createServer((request, response) => {
+    const { body = '', status = 200 } = answer(request.url.replace('/lo/om/', ''));
+    response.writeHead(status).end(body);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  context.after(() => server.close());
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+describe('plan', () => {
+  test('finds nothing to do for a complete release, whatever its files hold', async () => {
+    const fixture = new Fixture();
+    fixture.edit('rust/skills/loom-rust/SKILL.md', '"0.22.0"', '"0.21.0"');
+    fixture.git('add', '--all');
+    fixture.git('commit', '--quiet', '--amend', '--no-edit');
+    crates.forEach((crate) => fixture.list(crate, '0.22.0'));
+    fixture.setGithub({ release: true, tag: 'a'.repeat(40) });
+
+    const result = await fixture.plan();
+
+    assert.equal(result.stderr, '');
+    assert.equal(result.code, 0);
+    assert.equal(result.outputs, 'version=0.22.0\npublish=false\nrecord=false\nnotes=false\n');
+    assert.match(result.stdout, /Nothing is missing/u);
+  });
+
+  test('publishes and records a version nothing holds yet', async () => {
+    const fixture = new Fixture();
+    crates.forEach((crate) => fixture.list(crate, '0.22.0'));
+    fixture.setGithub({ release: true, tag: fixture.first });
+    fixture.cut('0.23.0');
+    const release = fixture.commit('chore(rust): Release rust/v0.23.0 - services');
+
+    const result = await fixture.plan();
+
+    assert.equal(result.stderr, '');
+    assert.equal(result.outputs, 'version=0.23.0\npublish=true\nrecord=true\nnotes=true\n');
+    assert.ok(result.stdout.includes(release));
+  });
+
+  test('publishes when one crate is missing', async () => {
+    const fixture = new Fixture();
+    crates.slice(0, 7).forEach((crate) => fixture.list(crate, '0.22.0'));
+
+    const result = await fixture.plan();
+
+    assert.equal(result.outputs, 'version=0.22.0\npublish=true\nrecord=true\nnotes=true\n');
+    assert.match(result.stdout, /loomcli-prompts .*published/u);
+    assert.match(result.stdout, /loomcli-testing .*missing/u);
+  });
+
+  test('records without notes when the Release exists and the tag does not', async () => {
+    const fixture = new Fixture();
+    crates.forEach((crate) => fixture.list(crate, '0.22.0'));
+    fixture.setGithub({ release: true });
+
+    const result = await fixture.plan();
+
+    assert.equal(result.outputs, 'version=0.22.0\npublish=false\nrecord=true\nnotes=false\n');
+  });
+
+  test('names every wrong link, the skill, and the tag at the release commit', async () => {
+    const fixture = new Fixture();
+    fixture.cut('0.23.0');
+    fixture.edit('rust/crates/loomcli-mcp/README.md', 'blob/rust/v0.23.0/', 'blob/main/');
+    fixture.edit('rust/crates/loomcli-style/README.md', 'tree/rust/v0.23.0)', 'tree/rust/v0.22.0)');
+    fixture.edit('rust/skills/loom-rust/SKILL.md', '"0.23.0"', '"0.22.0"');
+    const release = fixture.commit('chore(rust): Release rust/v0.23.0 - services');
+    fixture.setGithub({ tag: fixture.first, version: '0.23.0' });
+    // The same files corrected on main do not reach the release commit.
+    fixture.cut('0.23.0');
+    fixture.commit('docs(rust): correct the links');
+
+    const result = await fixture.plan();
+
+    assert.equal(result.code, 1);
+    assert.equal(result.outputs, '');
+    assert.match(result.stderr, /loomcli-mcp\/README\.md .*blob\/main/u);
+    assert.match(result.stderr, /loomcli-style\/README\.md .*tree\/rust\/v0\.22\.0/u);
+    assert.match(result.stderr, /SKILL\.md .*0\.22\.0/u);
+    assert.ok(result.stderr.includes(fixture.first) && result.stderr.includes(release));
+  });
+
+  test('ignores the same mistakes on the tip of main', async () => {
+    const fixture = new Fixture();
+    fixture.edit('rust/crates/loomcli-mcp/README.md', 'blob/rust/v0.22.0/', 'blob/main/');
+    fixture.edit('rust/skills/loom-rust/SKILL.md', '"0.22.0"', '"0.21.0"');
+    fixture.commit('docs(rust): change the links');
+
+    const result = await fixture.plan();
+
+    assert.equal(result.stderr, '');
+    assert.equal(result.code, 0);
+  });
+
+  test('fails when the index answers 500, and takes 404 as a missing crate', async (context) => {
+    const fixture = new Fixture();
+    let status = 404;
+    const index = await serveIndex(context, () => ({ status }));
+
+    assert.match((await fixture.plan(index)).outputs, /publish=true/u);
+    status = 500;
+    const failed = await fixture.plan(index);
+
+    assert.equal(failed.code, 1);
+    assert.equal(failed.outputs, '');
+    assert.match(failed.stderr, /500/u);
+  });
+
+  test('fails when GitHub refuses a read, rather than taking the tag as absent', async () => {
+    const fixture = new Fixture();
+    fixture.setGithub({ failure: '403 Forbidden' });
+
+    const result = await fixture.plan();
+
+    assert.equal(result.code, 1);
+    assert.equal(result.outputs, '');
+    assert.match(result.stderr, /403/u);
   });
 });
 
