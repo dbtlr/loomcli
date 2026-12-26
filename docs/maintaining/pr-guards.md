@@ -1,5 +1,5 @@
 ---
-description: Local and CI checks for PR fragments, library versions, and normal or initial release cuts.
+description: Local and CI checks for PR fragments, library versions, normal or initial release cuts, and the version of the Rust crates.
 binds: mixed
 ---
 
@@ -61,6 +61,32 @@ The lockfile comparison uses the pinned pnpm in a temporary directory, with offl
 The material-change baseline is the first-parent commit at the base that set the current version. No tag enters this computation, so a version that was abandoned without a tag gives the same baseline as a published one. The guard needs the full first-parent history of the base, and still rejects an existing local tag for the new version.
 
 The title, manifests, changelog, and regenerated lockfile must all carry the selected target. The guard needs no separate target metadata. This guard checks only the contents of the pull request. A passing check does not publish; merging the release PR authorizes the [release workflow](release-workflow.md), which publishes only a version absent from the registry.
+
+## Rust releases
+
+Merging a change of the Rust version [publishes the crates](../../rust/docs/maintaining/release.md#the-workflow), so the same required check also runs `rust/scripts/release.mjs guard` on every pull request. It compares the head with the merge base, and reads Git objects alone.
+
+```sh
+node rust/scripts/release.mjs guard --base origin/main --title "chore(rust): Release rust/v0.23.0 - system services"
+```
+
+`--base` and `--title` are required. `--head` defaults to `HEAD`.
+
+An ordinary pull request leaves the version in `rust/Cargo.toml` as it is, both in `[workspace.package]` and in the six requirements on published crates. A Rust release pull request has this exact title form:
+
+```text
+chore(rust): Release rust/v0.23.0 - system services
+```
+
+A title that begins with `chore(rust): Release` must match that form, and its pull request must satisfy every check:
+
+- The version in `[workspace.package]` and in each of the six requirements is the title version. It is a stable version above the one at the merge base.
+- No tag `rust/v<version>` exists.
+- `rust/CHANGELOG.md` has a section for the version, and `rust/.changes/` holds no pending fragment.
+- Each published crate's README links to the repository at `rust/v<version>` alone.
+- The authoring skill, `rust/skills/loom-rust/SKILL.md`, names the version as its `metadata.version`.
+
+Success prints `Rust release checks passed.` and exits with status 0. A pull request that fails a check exits with status 1 and names each one. Invalid arguments exit with status 2.
 
 ## GitHub Actions
 

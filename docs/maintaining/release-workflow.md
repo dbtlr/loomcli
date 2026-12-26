@@ -7,6 +7,8 @@ binds: mixed
 
 `.github/workflows/release.yml` reconciles three records with the version in the participating manifests: the npm registry, the annotated tag `typescript/v<version>`, and the GitHub Release. Merging the guarded release PR is the only authorization. The workflow holds no registry secret, and every step reads before it writes, so a repeated run changes nothing.
 
+This workflow releases TypeScript alone. A second one, `.github/workflows/release-rust.yml`, publishes the Rust crates when a Rust release PR merges, as [Releasing the Rust crates](../../rust/docs/maintaining/release.md#the-workflow) describes. The two share the `release` environment and the [release tool](#release-tool).
+
 This reference documents this repository's own release, and the [toolchain reference](../toolchain/README.md) documents the public commands that act on one package directory.
 
 The Loom CLI, `@loomcli/loom` in `typescript/packages/loom`, carries the logic. It participates in the release set like the libraries, and its release commands are hidden, so no listing advertises them. `typescript/packages/loom/src/commands/release/` holds `plan`, `record`, and the synchronized `cut`. It also holds `formula`, an author command in the same hidden `release` group that `loom release --help` lists. `typescript/packages/loom/src/helpers/` holds the registry, GitHub, plan, and record helpers they share. The workflow runs a published, pinned copy of the CLI, the [release tool](#release-tool), not the one in the checkout.
@@ -55,7 +57,7 @@ The packed consumer runs in CI under Node and Bun, each selected by `LOOM_TEST_R
 
 ## Release tool
 
-The `plan` and `record` jobs run the published `@loomcli/loom` that `.github/release-tool` pins.
+The `plan` and `record` jobs run the published `@loomcli/loom` that `.github/release-tool` pins. The Rust workflow's `plan` job runs it too, for `loom changelog notes`.
 
 An explicit `release cut --target VERSION` is recorded in the synchronized manifests and changelog before merge. The PR guard builds the checkout's tool to validate that target. The pinned `plan` and `record` commands read the committed version, so target selection requires no new workflow option or release-tool bootstrap.
 
