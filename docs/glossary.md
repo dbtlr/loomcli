@@ -774,7 +774,7 @@ The line core shows on stderr for one log event the verbosity asks for: at `-v` 
 _Avoid_: Debug line, trace line, debug lane, verbose output
 
 **Log destination**:
-The outermost run's `env`, `home`, `platform`, and `stderr`, its `out.warn`, and a `log` bound to the hook's plugin, that core passes an `onLog` hook beside each event: the parent run's under an action's `invoke`, and a `null` stderr under `app.invoke`. An event logged through its `log` shows as a log line at the outermost run's verbosity and reaches every other hook, never the hook itself. A log record never enters an invocation's captured output.
+The outermost run's `env`, `home`, `platform`, `uid`, and `stderr`, its `out.warn`, and a `log` bound to the hook's plugin, that core passes an `onLog` hook beside each event: the parent run's under an action's `invoke`, and a `null` stderr under `app.invoke`. An event logged through its `log` shows as a log line at the outermost run's verbosity and reaches every other hook, never the hook itself. A log record never enters an invocation's captured output.
 _Avoid_: Sink, transport, target
 
 **Change event**:

@@ -1195,7 +1195,7 @@ The default view uses `Glyph::PointerSmall` with `dim` for `Debug`, `info` for `
 
 **When a line shows.** Core shows log lines at `-v` from `Debug` through `Error`, and at `-vv` adds `Trace`. It shows no lines at default or quiet verbosity. Core renders an eligible line on stderr before handing the event to hooks in installation order. Core sends failure events only to hooks. After graph build each failure core reports produces an `Error` event, or a `Fatal` event with defect details for a declaration fault or defect. The failure form supplies the message.
 
-Each `LogEvent` keeps `time`, `level`, `message`, `fields`, `application`, `run`, `path`, `plugin`, `failure`, and `defect`. An action under a Command listed by a plugin logs under that plugin's identity, including actions of its descendants. An action on an application Command has no plugin identity. The run id is one 32-character hexadecimal string per run, and the path is the route the emitting run has published. Each hook receives a `LogDestination { env, home, platform, stderr, log }`. The environment includes preparation's additions for later events. The destination also offers `warn()` through the outermost run's warning lane. `LogDestination::run_scope() -> Weak<()>` gives hooks a shared identity for the outermost run. Compare handles with `Weak::ptr_eq` and release associated state after the handle expires. The destination's log belongs to that hook's plugin and records under the outermost run. Its events reach the view and every other installed hook, skipping the receiving hook. The hook's first `Err` reports once after the run's outcome as `foreign-throw` and forces exit 1. `output::RunLog` delivers events. `Plugin::on_log` installs each plugin's hook and the hidden `__private::install_log_hook(app, hook)` installs a test hook after them.
+Each `LogEvent` keeps `time`, `level`, `message`, `fields`, `application`, `run`, `path`, `plugin`, `failure`, and `defect`. An action under a Command listed by a plugin logs under that plugin's identity, including actions of its descendants. An action on an application Command has no plugin identity. The run id is one 32-character hexadecimal string per run, and the path is the route the emitting run has published. Each hook receives a `LogDestination { env, home, platform, uid, stderr, log }`. The environment includes preparation's additions for later events. The destination also offers `warn()` through the outermost run's warning lane. `LogDestination::run_scope() -> Weak<()>` gives hooks a shared identity for the outermost run. Compare handles with `Weak::ptr_eq` and release associated state after the handle expires. The destination's log belongs to that hook's plugin and records under the outermost run. Its events reach the view and every other installed hook, skipping the receiving hook. The hook's first `Err` reports once after the run's outcome as `foreign-throw` and forces exit 1. `output::RunLog` delivers events. `Plugin::on_log` installs each plugin's hook and the hidden `__private::install_log_hook(app, hook)` installs a test hook after them.
 
 Both the line and the hook's destination follow the outermost run, including under `Context::invoke`. A nested invocation captures its own messages without log lines. Under `Application::invoke` the lines follow the invocation's own verbosity and enter its captured `messages`. The destination's `stderr` is `None` for such a run. Its `warn()` writes to that invocation's captured `messages`. Console records join stderr's order on a terminal and on a pipe. A line or record reaches the stream in its call when its `OutputStream::write` completes on the first poll and no earlier write or sequence holds its turn, including stdout when both streams share the terminal. A write that returns `Pending` retains its place. On a terminal the queue writes above live regions. After the process-end drain, a log write first sends any writes queued since the drain, then goes below the last frame without redrawing the regions. An abort before the queue drains preserves only writes already handed to the stream.
 
@@ -1206,6 +1206,7 @@ Both the line and the hook's destination follow the outermost run, including und
 `loomcli_plugins::logging::logging()` defaults to one file at `LogLevel::Info`, with a rotation
 threshold of 10,000,000 bytes and five retained copies. The single-destination builder keeps
 `.level()`, `.target(LogTarget::File | LogTarget::Stderr)`, `.file()`, `.max_bytes()`, `.keep()`,
+`.user()`, `.group()`, `.mode()`,
 and `.on_error()`. `.destinations(list)` replaces the shorthand with an ordered list of
 destinations and carries the variable and failure-hint settings forward. The returned builder
 has no shorthand destination setters. The list takes `IntoList<LoggingDestination>`. The opaque
@@ -1231,7 +1232,7 @@ JSON Lines bytes for the same event. A file failure calls that file's `on_error`
 that succeeds, or an absent callback, lets the later destinations write. A callback or emitter
 that returns `Err` stops this installation's delivery for that event and takes the ordinary
 `on_log` hook failure path. Core still delivers the event to later hooks. The shared logging
-reference specifies paths, rotation, and console delivery. See [Logging plugin](../../../docs/plugins/logging.md).
+reference specifies paths, who owns the files, rotation, and console delivery. See [Logging plugin](../../../docs/plugins/logging.md).
 
 **Operator variables.** The plugin uppercases the application name, replaces each character
 outside `A`–`Z` and `0`–`9` with `_`, and appends `_LOG_LEVEL` or `_LOG_FILE`. For `my-tool`, the
@@ -2074,7 +2075,7 @@ the corresponding member. A stated destination stream is shared through its `Arc
 | Builder | Returns | Defaults |
 | --- | --- | --- |
 | `log_event(LogEventValues::new())` | `LogEvent` | Time `2026-01-01T00:00:00.000Z`, level `LogLevel::Info`, empty message and fields, application `app` at version `0.0.0`, run id of 32 zeroes, empty path, and no plugin, failure, or defect. |
-| `log_destination(LogDestinationValues::new())` | `LogDestination` | Empty environment, home `/loom-test/home`, platform `linux`, no stderr, a log that discards events, and a warning lane that discards warnings. |
+| `log_destination(LogDestinationValues::new())` | `LogDestination` | Empty environment, home `/loom-test/home`, platform `linux`, user ID 1000, no stderr, a log that discards events, and a warning lane that discards warnings. |
 | `log_line(LogLineValues::new())` | `LogLine` | Level `LogLineLevel::Info`, empty marked text and trailing fields, and the default log event. |
 | `progress_event(ProgressEventValues::new())` | `ProgressEvent` | Id `1`, empty label, state `ProgressState::Updated`, and no completed or total count. |
 
@@ -2177,6 +2178,7 @@ Command with an action. The builder has these optional unit settings.
 | --- | --- |
 | `.environment(callback)` | Install calls `Fn(&Host, &EnvironmentContext<'_>) -> Result<Env, Error>` with the install run's host, its `options`, and the `account` of a system service, `None` for a user service. The unit stores the returned names and values in name order. A user service's unit file has mode `600`, so only the account that installs the service, and root, can read them. Every account can read those of a system service. A callback error takes the ordinary failure path. |
 | `.output(path)` | The manager appends stdout and stderr to the same file. A relative path resolves against the host's home. Install creates the parent folder before calling the manager. A system service keeps a relative path's file name in the platform's log folder, and install creates the file for the account. Uninstall keeps the output file and folder. |
+| `.allow_root_install()` | Lets `install` as root write a user service into another user's home. Loom refuses it by default. |
 | `.stop_timeout(milliseconds)` | A positive `u64` in milliseconds. Set it above the Application's shutdown timeout. Loom writes systemd's `TimeoutStopSec` in milliseconds and launchd's `ExitTimeOut` in whole seconds rounded up. On macOS 26.4 and later, launchd caps the effective timeout at 60 seconds. |
 | `.system()` | Allows a system service with Loom's choices. |
 | `.system_with(callback)` | Allows a system service. `install --system` calls `Fn(SystemContext<'_>) -> BoxFuture<'_, Result<SystemChoices, Error>>` once, after it reads the account and before it writes anything. The later of the two calls stands. |

@@ -19,7 +19,7 @@ interface Service {
   readonly name: string;
   readonly label: string;
   readonly scope: Scope;
-  /** The process's user id, the one fact the plugin reads from the process. */
+  /** The user id the service belongs to: the process's, or the home's owner for root on macOS. */
   readonly uid: number;
   /** The unit file's path. */
   readonly unit: string;

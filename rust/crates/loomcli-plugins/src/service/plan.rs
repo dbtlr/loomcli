@@ -1,11 +1,9 @@
 //! What one install will run and write: the user's plan from the settings and the home, and the
 //! system's from the account and the author's decision.
 
-use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-use loomcli_core::{Error, FatalError, Log, Phrase};
+use loomcli_core::{Error, FatalError, Host, Log, Phrase};
 
 use super::account::{Account, look_up_account};
 use super::backend::Scope;
@@ -13,7 +11,7 @@ use super::command_phrases::system_command;
 use super::decision::{Deciding, Decision};
 use super::output_file::{create_output, create_output_folder};
 use super::places::{ROOT, SystemPlaces};
-use super::prepare::{Place, Prepared};
+use super::prepare::{Place, Prepared, home_owner};
 use super::{Child, InstallContext, Service, messages};
 use crate::installation::{required_program, required_text};
 
@@ -28,20 +26,24 @@ pub(super) struct InstallPlan<'a> {
     pub(super) note: Option<Phrase>,
 }
 
-/// Refuses root's install of a user service in another user's home, as under `sudo` on macOS.
-fn require_own_home(prepared: &Prepared<'_>, home: &Path) -> Result<(), FatalError> {
-    let is_root = prepared.unit.uid == ROOT;
-    if prepared.system.is_none() || !is_root {
+/// Refuses root's install of a user service in another user's home, as under `sudo` on macOS, unless
+/// the author allows it.
+fn require_own_home(
+    prepared: &Prepared<'_>,
+    settings: &Service,
+    host: &Host,
+    home: &Path,
+) -> Result<(), FatalError> {
+    if settings.allow_root_install || host.uid != Some(ROOT) || home_owner(home) == ROOT {
         return Ok(());
     }
-    if fs::metadata(home).is_ok_and(|metadata| metadata.uid() != ROOT) {
-        let name = prepared.unit.name;
+    let name = prepared.unit.name;
+    Err(FatalError::new(if prepared.system.is_some() {
         let command = system_command(name, Child::Install);
-        return Err(FatalError::new(messages::root_in_another_home(
-            name, home, command,
-        )));
-    }
-    Ok(())
+        messages::root_in_another_home_or_system(name, home, command)
+    } else {
+        messages::root_in_another_home(name, home)
+    }))
 }
 
 fn plan_user<'a>(
@@ -50,7 +52,7 @@ fn plan_user<'a>(
     settings: &Service,
     context: &InstallContext,
 ) -> Result<InstallPlan<'a>, Error> {
-    require_own_home(&prepared, home)?;
+    require_own_home(&prepared, settings, &context.host, home)?;
     let name = prepared.unit.name;
     let program = required_program(name, &context.host)?.to_vec();
     let working_directory = required_text(name, home)?.to_owned();

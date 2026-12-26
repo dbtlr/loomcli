@@ -1,6 +1,8 @@
 //! What every child does first: the checks that come before it reads or writes anything else, and
 //! the service, the manager, and the record they lead to, the user's own or the system's.
 
+use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use loomcli_core::{Env, Error, FatalError, Host, Log, RunSignal};
@@ -80,12 +82,28 @@ fn system_env(host: &Host) -> Env {
     env
 }
 
+/// The user ID that owns the folder `home` leads to through any link, or root when none can be read.
+pub(super) fn home_owner(home: &Path) -> u32 {
+    fs::metadata(home).map_or(ROOT, |metadata| metadata.uid())
+}
+
 impl<'a> ChildRun<'a> {
     /// The run's user id, or the platform refusal where the process has none.
     fn user_id(&self) -> Result<u32, FatalError> {
         self.host
             .uid
             .ok_or_else(|| FatalError::new(messages::platform(self.name, &self.host.platform)))
+    }
+
+    /// Whose agent a child acts on: the run's own user, or, for root on macOS, the owner of the
+    /// home, which `sudo` keeps there. launchd loads that home's agents in its owner's domain, not
+    /// in root's.
+    fn service_user(&self, home: &Path) -> Result<u32, FatalError> {
+        let uid = self.user_id()?;
+        if uid == ROOT && self.host.platform == "darwin" {
+            return Ok(home_owner(home));
+        }
+        Ok(uid)
     }
 
     /// The unit with its manager, which runs each call in `env`.
@@ -110,7 +128,7 @@ impl<'a> ChildRun<'a> {
     fn prepare_user(&'a self, backend: Backend) -> Result<Prepared<'a>, FatalError> {
         let (host, name) = (self.host, self.name);
         let home = home_of(&host.home).ok_or_else(|| FatalError::new(messages::home(name)))?;
-        let uid = self.user_id()?;
+        let uid = self.service_user(home)?;
         let record =
             record_directory(name, host).map_err(|_| FatalError::new(messages::home(name)))?;
         let path = backend.user_unit(self.label, home, host);

@@ -27,6 +27,12 @@ type LoggingDestinationSettings =
       readonly maxBytes?: number;
       /** How many rotated copies are kept, 5 by default. With 0, a rotation deletes the file. */
       readonly keep?: number;
+      /** The user ID that owns each file and folder root creates, the folder's owner by default. */
+      readonly user?: number;
+      /** The group ID of each file and folder root creates, the folder's group by default. */
+      readonly group?: number;
+      /** The permission bits of each log file the plugin creates, such as 0o640. The umask decides by default. */
+      readonly mode?: number;
       /** Called for each failure to resolve, create, append to, or rotate the file. Absent, a failure is ignored. */
       readonly onError?: (error: LoggingError) => undefined;
     }
@@ -51,6 +57,9 @@ type LoggingSettings = (
       readonly level?: never;
       readonly maxBytes?: never;
       readonly keep?: never;
+      readonly user?: never;
+      readonly group?: never;
+      readonly mode?: never;
       readonly onError?: never;
     }
 ) & {
@@ -72,6 +81,9 @@ type LoggingPlan =
       readonly file: string | undefined;
       readonly maxBytes: number;
       readonly keep: number;
+      readonly user: number | undefined;
+      readonly group: number | undefined;
+      readonly mode: number | undefined;
       readonly onError: ((error: LoggingError) => undefined) | undefined;
     };
 
@@ -85,11 +97,14 @@ function planOf(settings: LoggingDestinationSettings | undefined): LoggingPlan {
   }
   return {
     file: settings?.file,
+    group: settings?.group,
     keep: settings?.keep ?? defaultKeep,
     level: settings?.level ?? 'info',
     maxBytes: settings?.maxBytes ?? defaultMaxBytes,
+    mode: settings?.mode,
     onError: settings?.onError,
     to: 'file',
+    user: settings?.user,
   };
 }
 

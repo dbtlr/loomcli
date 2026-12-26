@@ -25,22 +25,30 @@
  *   `unresolved-directory` and `variable` `HOME`; with no `onError`, each run exits with its own
  *   code and writes nothing to stderr; a later record lands once the directory is writable; and an
  *   `onError` that throws is reported as a hook's throw with exit 1.
+ * - The owner. A run whose `uid` is 0 gives a new file, a new file after a rotation, and each new
+ *   folder its folder's user and group or the configured ones; one that cannot is removed and
+ *   reported with its own path. Any other run ignores `user` and `group`. `mode` holds whatever the
+ *   umask, and what is already there keeps its own. As root a link to a missing file creates
+ *   nothing. A group the test's user belongs to stands for the change only root can make in full.
  * - Packaging. `pnpm check:packed` resolves `@loomcli/plugins/logging` from the packed tarball
  *   under Node and Bun.
  */
 
 import {
   chmodSync,
+  chownSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { Application, Command, FatalError, plugin, readExtension } from '@loomcli/core';
 import { configuration } from '@loomcli/plugins/config';
@@ -118,6 +126,8 @@ interface Facts {
   readonly env?: Record<string, string>;
   /** Pinned so a test reads the same row on every machine; the darwin case names its own. */
   readonly platform?: string;
+  /** The run's user ID, the mock's own when unnamed. */
+  readonly uid?: number;
   readonly onError?: 'print' | 'throw';
 }
 
@@ -136,6 +146,7 @@ function prepare(box: Sandbox, argv: string[], facts: Facts, settings?: LoggingS
     env,
     home: env.HOME ?? '',
     platform: facts.platform ?? 'linux',
+    ...(facts.uid === undefined ? {} : { uid: facts.uid }),
   });
   // `print` writes each failure to the run's own stdout.
   const onError: OnError | undefined =
@@ -623,6 +634,232 @@ test.skipIf(!unprivileged)(
     );
   },
 );
+
+// Who owns the file
+
+const permissionBits = 0o777;
+const rootId = 0;
+
+/** A user ID that is not the test's own, so the system refuses to give it a file. */
+const another = (process.getuid?.() ?? rootId) + 1;
+
+/** A group the test's user may give a file to that a new file in a sandbox does not get. */
+const spareGroup = process
+  .getgroups?.()
+  .find((group) => group !== statSync(tmpdir()).gid && group !== process.getgid?.());
+
+const bursts = (count: number) => ['burst', String(count), '0', 'm'];
+
+/** The line `print` writes for one failure. */
+function failureOf(cause: string, kind: string, path: string): string {
+  return `onError:${JSON.stringify({ cause, kind, path })}\n`;
+}
+
+/** Runs `body` under a umask, which the process holds for every file it creates. */
+async function underUmask<Result>(mask: number, body: () => Promise<Result>): Promise<Result> {
+  const before = process.umask(mask);
+  try {
+    return await body();
+  } finally {
+    process.umask(before);
+  }
+}
+
+test('a run as root in folders its user owns creates the folders and the file, and reports nothing', async () => {
+  const box = sandbox();
+  const file = join(box.root, 'one', 'two', 'notes.jsonl');
+  const result = await run(box, bursts(2), { onError: 'print', uid: rootId }, { file });
+  expect(result).toEqual({ status: 0, stderr: '', stdout: '' });
+  expect(lines(file)).toHaveLength(2);
+  expect(readdirSync(join(box.root, 'one'))).toEqual(['two']);
+  expect(readdirSync(box.root).toSorted(compare)).toEqual(['home', 'one', 'state', 'work']);
+});
+
+test.skipIf(!unprivileged || spareGroup === undefined)(
+  'a run as root gives each new folder, the file, and the file after a rotation the configured group',
+  async () => {
+    const box = sandbox();
+    const folder = join(box.root, 'one');
+    const file = join(folder, 'two', 'notes.jsonl');
+    const settings = { file, group: spareGroup ?? rootId, keep: 1, maxBytes: 200 };
+    const result = await run(box, bursts(3), { onError: 'print', uid: rootId }, settings);
+    expect(result.stdout).toBe('');
+    const copy = join(folder, 'two', 'notes.1.jsonl');
+    for (const path of [folder, join(folder, 'two'), file, copy]) {
+      expect({ group: statSync(path).gid, path }).toEqual({ group: spareGroup, path });
+    }
+  },
+);
+
+test.skipIf(!unprivileged || spareGroup === undefined)(
+  "a run as root gives a new folder and file the folder's group by default",
+  async () => {
+    const box = sandbox();
+    chownSync(box.state, process.getuid?.() ?? rootId, spareGroup ?? rootId);
+    await run(box, bursts(1), { uid: rootId });
+    expect(statSync(dirname(box.file)).gid).toBe(spareGroup);
+    expect(statSync(box.file).gid).toBe(spareGroup);
+  },
+);
+
+test.skipIf(!unprivileged)(
+  'a file that cannot be given its user is removed and reported as append for each record',
+  async () => {
+    const box = sandbox();
+    mkdirSync(dirname(box.file));
+    const facts = { onError: 'print', uid: rootId } as const;
+    const result = await run(box, bursts(2), facts, { user: another });
+    expect(result.stdout).toBe(failureOf('EPERM', 'append', box.file).repeat(2));
+    expect(readdirSync(dirname(box.file))).toEqual([]);
+  },
+);
+
+test.skipIf(!unprivileged)(
+  'a folder that cannot be given its user is removed and reported with its own path',
+  async () => {
+    const box = sandbox();
+    const outer = join(box.root, 'one');
+    const facts = { onError: 'print', uid: rootId } as const;
+    const settings = { file: join(outer, 'two', 'notes.jsonl'), user: another };
+    const result = await run(box, bursts(1), facts, settings);
+    expect(result.stdout).toBe(failureOf('EPERM', 'create-directory', outer));
+    expect(readdirSync(box.root).toSorted(compare)).toEqual(['home', 'state', 'work']);
+  },
+);
+
+test('a run as any other user ignores user and group', async () => {
+  const box = sandbox();
+  const result = await run(box, bursts(1), { onError: 'print' }, { group: another, user: another });
+  expect(result.stdout).toBe('');
+  expect(lines(box.file)).toHaveLength(1);
+});
+
+test.each([undefined, rootId])(
+  'mode sets the bits of each file the plugin creates whatever the umask, with uid %s',
+  async (uid) => {
+    const box = sandbox();
+    const facts = uid === undefined ? {} : { uid };
+    const settings = { keep: 1, maxBytes: 200, mode: 0o664 };
+    await underUmask(0o077, async () => await run(box, bursts(3), facts, settings));
+    const names = readdirSync(dirname(box.file)).toSorted(compare);
+    expect(names).toEqual(['heimdall.1.jsonl', 'heimdall.jsonl']);
+    for (const name of names) {
+      const { mode } = statSync(join(dirname(box.file), name));
+      expect({ mode: mode & permissionBits, name }).toEqual({ mode: 0o664, name });
+    }
+    expect(statSync(dirname(box.file)).mode & permissionBits).toBe(0o700);
+  },
+);
+
+test('a file already there keeps its mode, and with no mode the umask decides', async () => {
+  const box = sandbox();
+  mkdirSync(dirname(box.file));
+  writeFileSync(box.file, '');
+  chmodSync(box.file, 0o600);
+  await run(box, bursts(1), { uid: rootId }, { mode: 0o664 });
+  expect(statSync(box.file).mode & permissionBits).toBe(0o600);
+  const other = join(box.state, 'other.jsonl');
+  await underUmask(0o027, async () => await run(box, bursts(1), {}, { file: other }));
+  expect(statSync(other).mode & permissionBits).toBe(0o640);
+});
+
+test.each([
+  ['..', ['a', '..', 'b', 'n.jsonl'], ['a', 'b']],
+  ['.. twice', ['a', 'c', '..', '..', 'b', 'n.jsonl'], ['a', 'b']],
+  ['.', ['a', '.', 'b', '.', 'n.jsonl'], ['a']],
+  ['a doubled slash', ['a', '', 'b', '', 'n.jsonl'], ['a']],
+])('as root a missing folder before %s in the path is created', async (_case, words, made) => {
+  const box = sandbox();
+  const file = [box.work, ...words].join('/');
+  const result = await run(box, bursts(2), { onError: 'print', uid: rootId }, { file });
+  expect(result.stdout).toBe('');
+  expect(lines(file)).toHaveLength(2);
+  expect(readdirSync(box.work).toSorted(compare)).toEqual(made);
+});
+
+test.skipIf(!unprivileged || spareGroup === undefined)(
+  'as root a new folder after a link and .. takes the group of the folder the system resolves',
+  async () => {
+    const box = sandbox();
+    const real = join(box.root, 'real');
+    mkdirSync(join(real, 'v5'), { recursive: true });
+    chownSync(real, process.getuid?.() ?? rootId, spareGroup ?? rootId);
+    symlinkSync(join(real, 'v5'), join(box.work, 'current'));
+    const file = `${box.work}/current/../logs/n.jsonl`;
+    await run(box, bursts(1), { uid: rootId }, { file });
+    expect(readdirSync(box.work)).toEqual(['current']);
+    expect(statSync(join(real, 'logs')).gid).toBe(spareGroup);
+    expect(statSync(join(real, 'logs', 'n.jsonl')).gid).toBe(spareGroup);
+  },
+);
+
+test('a rotated copy after a link and .. stays beside the file', async () => {
+  const box = sandbox();
+  mkdirSync(join(box.root, 'real', 'v5'), { recursive: true });
+  symlinkSync(join(box.root, 'real', 'v5'), join(box.work, 'current'));
+  const file = `${box.work}/current/../n.jsonl`;
+  const result = await run(box, bursts(2), { onError: 'print' }, { file, keep: 1, maxBytes: 200 });
+  expect(result.stdout).toBe('');
+  expect(readdirSync(join(box.root, 'real')).toSorted(compare)).toEqual([
+    'n.1.jsonl',
+    'n.jsonl',
+    'v5',
+  ]);
+  expect(readdirSync(box.work)).toEqual(['current']);
+});
+
+test('as root a link to a missing folder reports create-directory', async () => {
+  const box = sandbox();
+  symlinkSync(join(box.root, 'gone'), dirname(box.file));
+  const result = await run(box, bursts(1), { onError: 'print', uid: rootId });
+  expect(result.stdout).toContain('"kind":"create-directory"');
+  expect(readdirSync(box.state)).toEqual(['heimdall']);
+});
+
+test('as root a link to a missing file creates nothing and reports append', async () => {
+  const box = sandbox();
+  const target = join(box.root, 'target.jsonl');
+  mkdirSync(dirname(box.file));
+  symlinkSync(target, box.file);
+  const result = await run(box, bursts(1), { onError: 'print', uid: rootId });
+  expect(result.stdout).toBe(failureOf('ENOENT', 'append', box.file));
+  expect(existsSync(target)).toBe(false);
+});
+
+test('any other run creates the file a link names, with the mode', async () => {
+  const box = sandbox();
+  const target = join(box.root, 'target.jsonl');
+  mkdirSync(dirname(box.file));
+  symlinkSync(target, box.file);
+  const settings = { mode: 0o664 };
+  const result = await underUmask(
+    0o077,
+    async () => await run(box, bursts(2), { onError: 'print' }, settings),
+  );
+  expect(result.stdout).toBe('');
+  expect(lines(target)).toHaveLength(2);
+  expect(statSync(target).mode & permissionBits).toBe(0o664);
+});
+
+test('a chain of links to a missing file is followed, a relative one from its own folder', async () => {
+  const box = sandbox();
+  mkdirSync(dirname(box.file));
+  mkdirSync(join(box.root, 'elsewhere'));
+  symlinkSync('../../elsewhere/second.jsonl', box.file);
+  symlinkSync('../target.jsonl', join(box.root, 'elsewhere', 'second.jsonl'));
+  await run(box, bursts(2));
+  expect(lines(join(box.root, 'target.jsonl'))).toHaveLength(2);
+});
+
+test('as root a link to a file that exists is appended to', async () => {
+  const box = sandbox();
+  const target = join(box.root, 'target.jsonl');
+  writeFileSync(target, '');
+  mkdirSync(dirname(box.file));
+  symlinkSync(target, box.file);
+  await run(box, bursts(1), { uid: rootId });
+  expect(lines(target)).toHaveLength(1);
+});
 
 test('the application log level variable overrides the author before records are filtered', async () => {
   const box = sandbox();

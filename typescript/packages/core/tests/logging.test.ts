@@ -38,6 +38,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { Application, plugin } from '@loomcli/core';
+import { mockProcess } from '@loomcli/testing';
 import { afterAll, expect, test } from 'vite-plus/test';
 
 import { invoke as invokeFixture } from './run-fixture.ts';
@@ -389,6 +391,23 @@ test('a build fault logs no event', async () => {
   const result = await run('build-fault');
   expect(result.status).toBe(1);
   expect(result.events).toEqual([]);
+});
+
+test("a hook's destination carries the user ID of the run's host, by name too, and none where it has none", async () => {
+  const seen: (number | undefined)[] = [];
+  const observer = plugin('fixture/observer', {
+    onLog: (_event, destination) => {
+      seen.push(destination.uid);
+      return undefined;
+    },
+  });
+  const app = new Application('probe', { plugins: [observer] }).action(({ log }) => {
+    log.info('one');
+  });
+  await app.run({ process: mockProcess({ uid: 0 }) });
+  await app.invoke([], {}, { process: mockProcess({ uid: 501 }) });
+  await app.run({ process: mockProcess({ uid: undefined }) });
+  expect(seen).toEqual([0, 501, undefined]);
 });
 
 test('with no plugin that declares onLog, a call returns undefined and a getter is never read', async () => {

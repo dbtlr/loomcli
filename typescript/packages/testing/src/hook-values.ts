@@ -48,7 +48,7 @@ const eventDefaults = {
 } satisfies LogEvent;
 
 /**
- * The members of a log destination a test does not state: `mockProcess`'s home and platform, the
+ * The members of a log destination a test does not state: `mockProcess`'s home, platform, and user ID, the
  * `null` stderr of an invocation by name, and a `log` whose every level does nothing. A stated
  * `log` replaces the levels it names. Each call
  * answers its own `env`, because the destination freezes only its top level.
@@ -61,6 +61,7 @@ function destinationDefaults(): LogDestination {
     out: { warn: async () => undefined },
     platform: 'linux',
     stderr: null,
+    uid: 1000,
   };
 }
 

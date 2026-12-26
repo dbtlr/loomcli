@@ -226,6 +226,7 @@ pub struct Service {
     output: Option<String>,
     stop_timeout: Option<NonZeroU64>,
     system: Option<System>,
+    allow_root_install: bool,
     installed: Option<InstalledCallback>,
     status: Option<StatusCallback>,
 }
@@ -248,6 +249,7 @@ pub fn service(label: &str, run: impl IntoIterator<Item = impl Into<String>>) ->
         output: None,
         stop_timeout: None,
         system: None,
+        allow_root_install: false,
         installed: None,
         status: None,
     }
@@ -331,6 +333,14 @@ impl Service {
             + 'static,
     {
         self.system = Some(System::Decided(Box::new(system)));
+        self
+    }
+
+    /// Lets `service install` as root write a user service into another user's home, as under `sudo`
+    /// on macOS. Loom refuses it by default, because the unit then belongs to root, and its user
+    /// needs root to change or remove it.
+    pub fn allow_root_install(mut self) -> Self {
+        self.allow_root_install = true;
         self
     }
 

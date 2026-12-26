@@ -30,7 +30,7 @@ pub(super) struct Unit<'a> {
     pub(super) name: &'a str,
     pub(super) label: &'a str,
     pub(super) scope: Scope,
-    /// The process's user id, the one fact the plugin reads from the process.
+    /// The user id the service belongs to: the process's, or the home's owner for root on macOS.
     pub(super) uid: u32,
     /// The unit file's path.
     pub(super) path: PathBuf,

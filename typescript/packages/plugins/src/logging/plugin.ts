@@ -25,6 +25,9 @@ import type { LoggingPlan, LoggingSettings } from './settings.js';
 
 const identity = `${packageName}/logging`;
 
+/** The user ID of root, which alone gives away the files it creates. */
+const root = 0;
+
 /** Where a failure goes: the author's `onError`, or nowhere when there is none. */
 function reportTo(onError: ((error: LoggingError) => undefined) | undefined): Report {
   return (error) => {
@@ -104,7 +107,7 @@ function otelWriterOf(logger: OpenTelemetryLogger, level: WrittenLevel): Write {
  * which writes to the path the resolution gave it at the level the resolution gave it.
  */
 function fileWriterOf(plan: LoggingPlan & { to: 'file' }, index: number): Write {
-  const { keep, maxBytes } = plan;
+  const { group, keep, maxBytes, mode, user } = plan;
   const report = reportTo(plan.onError);
   const announced = new WeakSet<LogDestination>();
   return ({ destination, event, record, resolved }) => {
@@ -116,7 +119,8 @@ function fileWriterOf(plan: LoggingPlan & { to: 'file' }, index: number): Write 
       report(file.error);
       return undefined;
     }
-    const written = writeRecord({ keep, maxBytes, path: file.path, report }, record());
+    const ownership = { asRoot: destination.uid === root, group, mode, user };
+    const written = writeRecord({ keep, maxBytes, ownership, path: file.path, report }, record());
     sayWritten(file.path, written, { announced, destination });
     return written.appended ? file.path : undefined;
   };

@@ -244,6 +244,8 @@ pub struct LogDestination {
     pub home: PathBuf,
     /// The outermost run's platform.
     pub platform: String,
+    /// The outermost run's user ID, or `None` on a platform with none.
+    pub uid: Option<u32>,
     /// The outermost run's stderr; `None` when the outermost run was invoked by name.
     pub stderr: Option<Arc<dyn OutputStream>>,
     /// The hook's log. Its events reach the other hooks under this hook's plugin identity.
@@ -563,6 +565,7 @@ impl RunLog {
                         native_env: host.native_env.clone(),
                         home: host.home.clone(),
                         platform: host.platform.clone(),
+                        uid: host.uid,
                         stderr: stderr.clone(),
                         log: Log {
                             run: Some(LogRun::Destination(run.clone(), index)),

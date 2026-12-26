@@ -109,6 +109,8 @@ mod localization;
 #[cfg(feature = "logging")]
 mod logging_controls;
 #[cfg(feature = "logging")]
+mod logging_owner;
+#[cfg(feature = "logging")]
 mod logging_records;
 #[cfg(feature = "manifest")]
 mod manifest_document;

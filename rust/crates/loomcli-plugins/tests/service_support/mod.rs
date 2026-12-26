@@ -320,9 +320,12 @@ pub struct Scenario {
     pub environment: Option<Env>,
     pub output: Option<String>,
     pub stop_timeout: Option<u64>,
+    pub allow_root_install: bool,
     pub output_folder_watch: Option<OutputFolderWatch>,
     pub log_events: Option<Arc<Mutex<Vec<LogEvent>>>>,
     pub platform: String,
+    /// The run's user id.
+    pub uid: u32,
     pub program: Vec<std::ffi::OsString>,
     pub build: Build,
     pub label: String,
@@ -361,9 +364,11 @@ impl Default for Scenario {
             environment: None,
             output: None,
             stop_timeout: None,
+            allow_root_install: false,
             output_folder_watch: None,
             log_events: None,
             platform: "linux".to_owned(),
+            uid: UID,
             program: vec!["/opt/notes/bin/notes".into()],
             build: Build::Distributed,
             label: "com.acme.notes".to_owned(),
@@ -439,6 +444,19 @@ impl Scenario {
             platform: platform.to_owned(),
             ..self
         }
+    }
+
+    /// Lets root install into another user's home.
+    pub fn allow_root_install(self) -> Self {
+        Self {
+            allow_root_install: true,
+            ..self
+        }
+    }
+
+    /// Runs as another user id.
+    pub fn uid(self, uid: u32) -> Self {
+        Self { uid, ..self }
     }
 
     pub fn darwin() -> Self {
@@ -670,6 +688,9 @@ pub fn application(sandbox: &Sandbox, scenario: &Scenario) -> App {
     }
     if let Some(output) = &scenario.output {
         settings = settings.output(output);
+    }
+    if scenario.allow_root_install {
+        settings = settings.allow_root_install();
     }
     if let Some(timeout) = scenario.stop_timeout {
         settings = settings.stop_timeout(timeout);
@@ -940,7 +961,7 @@ fn fields_of(
         .argv(argv.iter().copied())
         .cwd(sandbox.cwd.clone())
         .platform(scenario.platform.clone())
-        .uid(Some(UID))
+        .uid(Some(scenario.uid))
         .program_os(scenario.program.clone())
         .release(ReleaseFacts::new(scenario.build))
         .waits(if scenario.real_waits {

@@ -151,8 +151,8 @@ export function argvDoor(application: string, options: RunOptions | undefined): 
     bound: undefined,
     bracket: (controller, entry) =>
       bracketRun(controller, { caller: options?.signal, entry: { ...entry, listens: true }, lane }),
-    destination: ({ env, home, platform, stderr }) =>
-      Object.freeze({ env, home, platform, stderr }),
+    destination: ({ env, home, platform, stderr, uid }) =>
+      Object.freeze({ env, home, platform, stderr, uid }),
     encodes: true,
     enter: () => {
       const { publishEnv } = handle;
@@ -235,7 +235,8 @@ export function nameDoor<Mapped>(
         parent: action?.parent,
       }),
     // An invocation by name writes to no process stream, so a call of the application has no stderr.
-    destination: ({ env, home, platform }) => Object.freeze({ env, home, platform, stderr: null }),
+    destination: ({ env, home, platform, uid }) =>
+      Object.freeze({ env, home, platform, stderr: null, uid }),
     encodes: false,
     enter: () => ({
       // An invocation by name settles no background and writes no query.

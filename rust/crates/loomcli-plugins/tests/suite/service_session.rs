@@ -52,6 +52,135 @@ fn shown(stdout: &str) -> crate::service_support::Answers {
     )
 }
 
+// as root in another user's home
+
+/// The user id that owns the sandbox's home, which is not root's.
+fn home_owner(box_: &Sandbox) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    let owner = fs::metadata(&box_.home).unwrap().uid();
+    (owner != 0).then_some(owner)
+}
+
+/// A sandbox whose user has installed the agent on darwin, with its calls cleared.
+async fn installed_agent() -> Sandbox {
+    let box_ = sandbox();
+    let scenario = Scenario::darwin().answers(no_session(125));
+    let made = run(&box_, &["service", "install"], &scenario).await;
+    assert_eq!(made.status, 0, "{}", made.stderr);
+    box_.clear_calls();
+    box_
+}
+
+#[tokio::test(start_paused = true)]
+async fn as_root_stop_and_uninstall_act_on_the_domain_of_the_homes_owner() {
+    for child in ["stop", "uninstall"] {
+        let box_ = installed_agent().await;
+        let Some(owner) = home_owner(&box_) else {
+            return;
+        };
+        let target = format!("gui/{owner}/com.acme.notes");
+        let print = format!("launchctl print {target}");
+        let scenario = Scenario::darwin()
+            .uid(0)
+            .answers(one(&print, Answer::exit(113)));
+        let result = run(&box_, &["service", child], &scenario).await;
+        assert_eq!(result.status, 0, "{child}: {}", result.stderr);
+        assert_eq!(
+            box_.calls(),
+            [format!("launchctl bootout {target}"), print],
+            "{child}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn as_root_start_restart_and_status_act_on_the_domain_of_the_homes_owner_alone() {
+    for child in ["start", "restart", "status"] {
+        let box_ = installed_agent().await;
+        let Some(owner) = home_owner(&box_) else {
+            return;
+        };
+        let domain = format!("gui/{owner}");
+        let target = format!("{domain}/com.acme.notes");
+        let running = format!("{target} = {{\n\tstate = running\n\tpid = 4120\n}}\n");
+        let scenario = Scenario::darwin().uid(0).answers(one(
+            format!("launchctl print {target}"),
+            Answer::stdout(&running),
+        ));
+        let result = run(&box_, &["service", child], &scenario).await;
+        assert_eq!(result.status, 0, "{child}: {}", result.stderr);
+        assert!(box_.calls().len() > 1, "{child}");
+        for call in box_.calls() {
+            assert!(call.contains(&domain), "{child}: {call}");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn as_root_a_home_that_is_a_link_gives_the_owner_of_the_folder_it_leads_to() {
+    let box_ = installed_agent().await;
+    let Some(owner) = home_owner(&box_) else {
+        return;
+    };
+    let link = box_.home.with_file_name("link");
+    std::os::unix::fs::symlink(&box_.home, &link).unwrap();
+    let target = format!("gui/{owner}/com.acme.notes");
+    let print = format!("launchctl print {target}");
+    let scenario = Scenario::darwin()
+        .uid(0)
+        .home(&link.display().to_string())
+        .answers(one(&print, Answer::exit(113)));
+    let result = run(&box_, &["service", "stop"], &scenario).await;
+    assert_eq!(result.status, 0, "{}", result.stderr);
+    assert_eq!(box_.calls(), [format!("launchctl bootout {target}"), print]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn as_root_install_is_refused_with_nothing_written_and_nothing_called() {
+    for platform in ["darwin", "linux"] {
+        let box_ = sandbox();
+        if home_owner(&box_).is_none() {
+            return;
+        }
+        let scenario = Scenario::default().platform(platform).uid(0);
+        let result = run(&box_, &["service", "install"], &scenario).await;
+        assert_eq!((result.status, result.stdout.as_str()), (1, ""));
+        assert_eq!(
+            result.stderr,
+            format!(
+                "notes cannot install a user service as root in {}. Run the command again without sudo.\n",
+                box_.home.display()
+            )
+        );
+        assert_eq!(box_.calls(), Vec::<String>::new());
+        assert!(!box_.unit_path(platform).exists());
+        assert!(!box_.record_path(platform).exists());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn as_root_install_goes_ahead_when_the_author_allows_it() {
+    for platform in ["darwin", "linux"] {
+        let box_ = sandbox();
+        let Some(owner) = home_owner(&box_) else {
+            return;
+        };
+        let answers = if platform == "darwin" {
+            one(format!("launchctl print gui/{owner}"), Answer::exit(125))
+        } else {
+            one(SHOW, Answer::stdout("ActiveState=active\nMainPID=4120\n"))
+        };
+        let scenario = Scenario::default()
+            .platform(platform)
+            .uid(0)
+            .allow_root_install()
+            .answers(answers);
+        let result = run(&box_, &["service", "install"], &scenario).await;
+        assert_eq!(result.status, 0, "{platform}: {}", result.stderr);
+        assert!(box_.unit_path(platform).exists(), "{platform}");
+    }
+}
+
 // no login session
 
 #[tokio::test(start_paused = true)]
