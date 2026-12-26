@@ -362,7 +362,7 @@ _Avoid_: Dispatch (for selection), resolution, matching, pre-scan
 A synchronous plugin hook that can claim one otherwise unknown long spelling on the routed Command and supply replacement option words during local parsing.
 
 **Misplaced option**:
-An option word that belongs to other Commands than the routed one: a visible Command below it declares the option, or the routed Command does not take an option that a Command above it declares and core can name a Command that does. With no Command to name, it is an unknown option. A parent's own option that the routed Command declares with another value class is misplaced too. It is held as `MisplacedOptionError`, whose sentence names the Commands that [take the option](core/commands.md#an-option-the-routed-command-does-not-take).
+An option word that belongs to other Commands than the routed one: a visible Command below it takes the option, or the routed Command does not take an option that a Command above it declares and core can name a Command that does. With no Command to name, it is an unknown option. A parent's own option that the routed Command declares with another value class is misplaced too. It is held as `MisplacedOptionError`, whose sentence names the Commands that [take the option](core/commands.md#an-option-the-routed-command-does-not-take).
 _Avoid_: Early option, out-of-scope option
 
 **Word position**:

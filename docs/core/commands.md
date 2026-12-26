@@ -229,7 +229,7 @@ Core reads an invocation in three layers. An option word and a plain word are de
    - Routing also ends where the words run out or reach the first bare `--`, so a word after it never names a child.
 
    On a root that declares a `files` argument and holds a `completion` child, `textstat completion install bash` routes to `install`, `textstat a.txt completion` counts two files, and `textstat -- completion` fills `files` with `completion`. A plain word that names no child fills the arguments even when it is close to a child's name, and core reports no diagnostic about the near miss.
-2. **The routed Command's words**, up to the first bare `--`, are read against that Command's table, and the words after it are read under [Passthrough](options.md#passthrough): plain words that fill the routed Command's arguments, or, on a Command that declares the passthrough mode, its `passthrough`. Graph build gives each Command one table, after the [`onCommandAttach` hooks](lifecycle-hooks.md) have contributed their options: its local options, hook-declared ones included, and every global option, each entry referencing its one declaration. A group's table holds the global options and its own local options, the author's and those a lifecycle hook declared on it. A later plain word is the Command's argument, even when it matches a child's name. An option word the table does not hold is the misplaced-option error when a visible Command below the routed one declares it. Otherwise an [unknown-option hook](lifecycle-hooks.md#handling-an-unknown-long-option) can claim the long spelling. When none does, it is the [misplaced-option error](#an-option-the-routed-command-does-not-take) if a Command above the routed one declares it and there is a Command to name, and the unknown-option error if not.
+2. **The routed Command's words**, up to the first bare `--`, are read against that Command's table, and the words after it are read under [Passthrough](options.md#passthrough): plain words that fill the routed Command's arguments, or, on a Command that declares the passthrough mode, its `passthrough`. Graph build gives each Command one table, after the [`onCommandAttach` hooks](lifecycle-hooks.md) have contributed their options: its local options, hook-declared ones included, and every global option, each entry referencing its one declaration. A group's table holds the global options and its own local options, the author's and those a lifecycle hook declared on it. A later plain word is the Command's argument, even when it matches a child's name. An [unknown-option hook](lifecycle-hooks.md#handling-an-unknown-long-option) can claim a long spelling the table does not hold, unless a visible Command below the routed one declares it. An option word that no hook claims is the [misplaced-option error](#an-option-the-routed-command-does-not-take) when that error has a Command to name, and the unknown-option error when it has none.
 3. **Each owner reads its values.** Global values reach every action and every middleware's `options`. Local values reach the routed Command's action and the [request](middleware.md).
 
 A global option that is neither multiple, counted, nor last-wins, supplied more than once, fails as a repeated option at any placement, whichever layer read each occurrence. A global counted option counts every occurrence at any placement, so `jsonkit -v get a.b -v` reads `verbose` as `2`, and a global option that declares [`lastWins: true`](options.md#last-occurrence-wins) takes its last occurrence at any placement. No word at or after the first bare `--` is read as an option, so a `--file` after it is a plain word: on a Command without the passthrough mode it fills an argument or is the unexpected-argument error, and on one with the mode it stays in `passthrough`.
@@ -268,11 +268,11 @@ A missing required input is a validation-phase problem, so it loses to every str
 
 ### An option the routed Command does not take
 
-The misplaced-option error is `MisplacedOptionError` under [Failure classes](failures.md#failure-classes). It names Commands by their path from the root, in authoring order. The first of these cases that applies decides which:
+The misplaced-option error is `MisplacedOptionError` under [Failure classes](failures.md#failure-classes). It names Commands by their path from the root, in authoring order. A Command takes an option when it has an action, declares the spelling, and does not hide the option. The first of these cases that applies decides which Commands the error names:
 
 1. **The routed Command declares a parent's own option with another value class.** The error names the routed Command, which the operator typed.
-2. **A visible Command below the routed one declares the spelling.** The error names each such Command.
-3. **A Command routing passed through declares the spelling as its own option.** The error says that the routed Command does not take the option, and names the Commands that do. It reads the same whether the option comes before or after the routed Command's name. Core looks at that parent and the Commands below it, and names each one that has an action, declares the spelling, and does not hide the option. The root reads `the root Command`. When several Commands on the path declare the spelling, the nearest one decides, even when it has no Command to name. A Command outside that parent is never named.
+2. **A visible Command below the routed one takes the option.** The error names each such Command.
+3. **A Command routing passed through declares the spelling as its own option.** The error says that the routed Command does not take the option, and names the Commands that do. It reads the same whether the option comes before or after the routed Command's name. Core looks at that parent and the Commands below it, and names each one that takes the option. The root reads `the root Command`. When several Commands on the path declare the spelling, the nearest one decides, even when it has no Command to name. A Command outside that parent is never named.
 
 With `--vault` declared on the group `vault` and on `vault status`, but not on `vault list`, both `norn vault --vault x list` and `norn vault list --vault x` report:
 
@@ -280,7 +280,11 @@ With `--vault` declared on the group `vault` and on `vault status`, but not on `
 norn: Command "vault list" does not take "--vault". Commands that take it: vault status.
 ```
 
-A group often declares an option only to carry it to a child, and hides it. The error still applies, and it names the children that show the option.
+A group often declares an option only to carry it to a child. Supplying the option after the group's name alone runs nothing, so no case names the group. With the same declarations, `norn --vault x` reports:
+
+```text
+norn: Option "--vault" belongs to command "vault status". Supply it after "vault status".
+```
 
 A hidden or deprecated Command is left out, as every routing error's candidates leave it out, and so is every Command below it, unless the operator typed the hidden or deprecated name on the way. When no case has a Command to name, the error is the unknown-option error.
 
