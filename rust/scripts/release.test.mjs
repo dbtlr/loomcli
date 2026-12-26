@@ -109,6 +109,40 @@ if (args[0] !== 'api' || !args.includes('--include')) {
 }
 `;
 
+/**
+ * Stands in for cargo. `package` writes a crate file whose bytes depend on the crate and the commit,
+ * and `publish` lists the same bytes in the folder index, as a registry does. It fails for the crate
+ * STAND_IN_REFUSE names.
+ */
+const standInCargo = `#!/usr/bin/env node
+const { spawnSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
+const { appendFileSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');
+const args = process.argv.slice(2);
+const call = { program: 'cargo', args, cwd: process.cwd() };
+appendFileSync(process.env.STAND_IN_CALLS, JSON.stringify(call) + '\\n');
+const after = (flag) => args.flatMap((arg, index) => (arg === flag ? [args[index + 1]] : []));
+const version = /^version = "(.*)"/m.exec(readFileSync('Cargo.toml', 'utf8'))[1];
+const commit = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+const bytes = (crate) => crate + ' ' + version + ' ' + commit;
+for (const crate of after('-p')) {
+  if (crate === process.env.STAND_IN_REFUSE) {
+    process.stderr.write('error: ' + crate + ' is refused\\n');
+    process.exit(101);
+  }
+  if (args[0] === 'package') {
+    const folder = after('--target-dir')[0] + '/package';
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(folder + '/' + crate + '-' + version + '.crate', bytes(crate));
+  } else {
+    const cksum = createHash('sha256').update(bytes(crate)).digest('hex');
+    mkdirSync(process.env.STAND_IN_INDEX + '/lo/om', { recursive: true });
+    const line = JSON.stringify({ name: crate, vers: version, cksum, yanked: false });
+    appendFileSync(process.env.STAND_IN_INDEX + '/lo/om/' + crate, line + '\\n');
+  }
+}
+`;
+
 /** A disposable repository that holds the files a release reads, with one commit at 0.22.0. */
 class Fixture {
   constructor() {
@@ -127,15 +161,18 @@ class Fixture {
     };
     this.index = join(this.home, 'index');
     this.calls = join(this.home, 'calls');
+    this.sums = join(this.home, 'SHA256SUMS');
     this.github = join(this.home, 'github.json');
     this.setGithub({});
     const programs = join(this.home, 'bin');
     mkdirSync(programs);
     writeFileSync(join(programs, 'gh'), standInGh, { mode: 0o755 });
+    writeFileSync(join(programs, 'cargo'), standInCargo, { mode: 0o755 });
     Object.assign(this.env, {
       PATH: `${programs}${delimiter}${process.env.PATH}`,
       STAND_IN_CALLS: this.calls,
       STAND_IN_GITHUB: this.github,
+      STAND_IN_INDEX: this.index,
     });
     this.git('init', '--quiet', '--initial-branch=main');
     this.write('rust/.gitignore', '/target/\n');
@@ -449,6 +486,114 @@ describe('plan', () => {
     assert.equal(result.code, 1);
     assert.equal(result.outputs, '');
     assert.match(result.stderr, /403/u);
+  });
+});
+
+/** The checksum of the package the stand-in cargo makes of a crate at a commit. */
+const packaged = (crate, version, commit) => digest(`${crate} ${version} ${commit}`);
+
+const sumsOf = (version, commit) =>
+  crates
+    .map((crate) => `${packaged(crate, version, commit)}  ${crate}-${version}.crate\n`)
+    .join('');
+
+describe('package', () => {
+  test('packages the eight crates together and writes their checksums', async () => {
+    const fixture = new Fixture();
+
+    const result = await fixture.run(['package', `--sums=${fixture.sums}`]);
+
+    assert.equal(result.stderr, '');
+    assert.equal(result.code, 0);
+    assert.equal(readFileSync(fixture.sums, 'utf8'), sumsOf('0.22.0', fixture.first));
+    const [call, ...others] = fixture.recorded('cargo');
+    assert.deepEqual(others, []);
+    assert.equal(call.cwd, join(fixture.root, 'rust'));
+    assert.deepEqual(call.args.slice(0, 2), ['package', '--locked']);
+    assert.ok(!call.args.includes('--no-verify') && !call.args.includes('--registry'));
+  });
+
+  test('passes --no-verify and --registry on to cargo', async () => {
+    const fixture = new Fixture();
+
+    await fixture.run(['package', '--sums', fixture.sums, '--no-verify', '--registry=local']);
+
+    const [{ args }] = fixture.recorded('cargo');
+    assert.ok(args.includes('--no-verify'));
+    assert.equal(args[args.indexOf('--registry') + 1], 'local');
+  });
+
+  test('refuses a commit after the release commit', async () => {
+    const fixture = new Fixture();
+    fixture.write('docs/page.md', 'A page.\n');
+    fixture.commit('docs: add a page');
+
+    const result = await fixture.run(['package', `--sums=${fixture.sums}`]);
+
+    assert.equal(result.code, 1);
+    assert.ok(result.stderr.includes(`git switch --detach ${fixture.first}`));
+    assert.deepEqual(fixture.recorded('cargo'), []);
+  });
+
+  test('refuses a changed or an untracked file under rust/, and no other', async () => {
+    const fixture = new Fixture();
+    fixture.write('notes.md', 'Notes.\n');
+    assert.equal((await fixture.run(['package', `--sums=${fixture.sums}`])).code, 0);
+    rmSync(fixture.sums);
+    fixture.write('rust/crates/loomcli-core/src/extra.rs', '');
+
+    const result = await fixture.run(['package', `--sums=${fixture.sums}`]);
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /loomcli-core\/src\/extra\.rs/u);
+    assert.ok(!existsSync(fixture.sums));
+  });
+
+  test('writes no checksums when cargo fails, even beside an earlier package', async () => {
+    const fixture = new Fixture();
+    await fixture.run(['package', `--sums=${fixture.sums}`]);
+    rmSync(fixture.sums);
+
+    const result = await fixture.run(['package', `--sums=${fixture.sums}`], {
+      env: { STAND_IN_REFUSE: 'loomcli-mcp' },
+    });
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /cargo package failed/u);
+    assert.ok(!existsSync(fixture.sums));
+  });
+
+  test('orders exactly the publishable crates of this workspace after their dependencies', async () => {
+    const fixture = new Fixture();
+    await fixture.run(['package', `--sums=${fixture.sums}`]);
+    const order = readFileSync(fixture.sums, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => line.split('  ')[1].replace('-0.22.0.crate', ''));
+
+    const metadata = spawnSync('cargo', ['metadata', '--no-deps', '--format-version=1'], {
+      cwd: dirname(dirname(script)),
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    assert.equal(metadata.status, 0, metadata.stderr);
+    const publishable = JSON.parse(metadata.stdout).packages.filter(({ publish }) => publish === null);
+
+    assert.deepEqual([...order].sort(), publishable.map(({ name }) => name).sort());
+    const required = new Set();
+    for (const { dependencies, name } of publishable) {
+      for (const dependency of dependencies) {
+        if (dependency.kind !== 'dev' && order.includes(dependency.name)) {
+          required.add(dependency.name);
+          assert.ok(
+            order.indexOf(dependency.name) < order.indexOf(name),
+            `${dependency.name} is published before ${name}`,
+          );
+        }
+      }
+    }
+    // The guard's tests hold it to this list of requirements.
+    assert.deepEqual([...required].sort(), requirements);
   });
 });
 

@@ -8,7 +8,9 @@
  * Every write reads first, so a repeated run finishes what is missing and changes nothing else.
  */
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 const usage = `Usage: release.mjs <command>
@@ -17,6 +19,8 @@ const usage = `Usage: release.mjs <command>
       Print the release commit, which set the version HEAD carries.
   plan [--index <url>]
       Read what the release still misses, and check the release commit when anything is.
+  package --sums <file> [--no-verify] [--registry <name>]
+      Package the crates at the release commit, and write the SHA-256 of each one to the file.
   guard --base <commit> [--head <commit>] --title <text>
       Check the version a pull request carries, and everything a release pull request pins to it.
 `;
@@ -288,6 +292,81 @@ function checkPins(repository, commit, version) {
   return failures;
 }
 
+/** The release of a checkout that holds exactly its release commit under rust/, and fails on any other. */
+function requireReleaseCheckout(repository) {
+  const release = findRelease(repository);
+  const head = resolveCommit(repository, 'HEAD');
+  if (head !== release.commit) {
+    throw new Failure(
+      `HEAD is ${head}, and ${release.version} is released from ${release.commit}. Keep this script outside the checkout, run git switch --detach ${release.commit}, then run this again.`,
+    );
+  }
+  const changes = git(repository, ['status', '--porcelain', '--untracked-files=all', '--', 'rust']);
+  if (changes !== '') {
+    throw new Failure(
+      `rust/ differs from the release commit:\n${changes.trimEnd()}\nRemove or stash the changes, then run this again.`,
+    );
+  }
+  return release;
+}
+
+const registryArguments = (registry) => (registry === undefined ? [] : ['--registry', registry]);
+
+/** Runs cargo in rust/, with its progress on this process's stderr. */
+function cargo(repository, args) {
+  const { status } = runProgram('cargo', args, {
+    cwd: join(repository, 'rust'),
+    stdio: ['ignore', 2, 2],
+  });
+  return status === 0;
+}
+
+const packageName = (crate, version) => `${crate}-${version}.crate`;
+
+/**
+ * Packages the crates in one cargo run and returns the SHA-256 of each. `verify` also builds each
+ * crate from its package, which runs the build scripts of its dependencies.
+ */
+function packageCrates(repository, version, { registry, verify }) {
+  const target = join(repository, 'rust', 'target');
+  const files = new Map(
+    crates.map((crate) => [crate, join(target, 'package', packageName(crate, version))]),
+  );
+  // A package an earlier run left behind must not stand in for one this run did not write.
+  files.forEach((file) => rmSync(file, { force: true }));
+  const packaged = cargo(repository, [
+    'package',
+    '--locked',
+    ...(verify ? ['-j', '4'] : ['--no-verify']),
+    ...registryArguments(registry),
+    '--target-dir',
+    target,
+    ...crates.flatMap((crate) => ['-p', crate]),
+  ]);
+  if (!packaged) {
+    throw new Failure(
+      'cargo package failed, and its reason is above. Nothing was uploaded. Correct the cause, then run this again.',
+    );
+  }
+  return new Map(
+    [...files].map(([crate, file]) => [
+      crate,
+      createHash('sha256').update(readFileSync(file)).digest('hex'),
+    ]),
+  );
+}
+
+function writePackages({ 'no-verify': unverified = false, registry, sums }) {
+  const repository = findRepository();
+  const { version } = requireReleaseCheckout(repository);
+  const packages = packageCrates(repository, version, { registry, verify: !unverified });
+  const lines = [...packages].map(
+    ([crate, checksum]) => `${checksum}  ${packageName(crate, version)}\n`,
+  );
+  writeFileSync(sums, lines.join(''));
+  process.stdout.write(lines.join(''));
+}
+
 function printCommit() {
   process.stdout.write(`${findRelease(findRepository()).commit}\n`);
 }
@@ -434,6 +513,15 @@ const commands = {
     },
     required: ['base', 'title'],
     run: guard,
+  },
+  package: {
+    options: {
+      'no-verify': { type: 'boolean' },
+      registry: { type: 'string' },
+      sums: { type: 'string' },
+    },
+    required: ['sums'],
+    run: writePackages,
   },
   plan: { options: { index: indexOption }, run: plan },
 };
