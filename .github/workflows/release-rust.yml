@@ -70,7 +70,7 @@ jobs:
           cd release-tool
           npm ci --ignore-scripts --no-audit --no-fund
 
-      # The notes are read before anything is published, so a section that cannot be read stops the run here.
+      # The notes are read before anything is published, so a section that is missing or empty stops the run here.
       - name: Write the notes of the release commit
         if: steps.plan.outputs.notes == 'true'
         env:
@@ -81,6 +81,10 @@ jobs:
           git switch --detach "$commit"
           cd rust/crates/loomcli-core
           "$RUNNER_TEMP/release-tool/node_modules/.bin/loom" changelog notes "$VERSION" > "$RUNNER_TEMP/notes.md"
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
+            echo "::error::The section for $VERSION in rust/CHANGELOG.md is empty at $commit, so the release has no notes. rust/docs/maintaining/release.md says how to go on, under \"When the workflow stops\"."
+            exit 1
+          fi
 
       # record downloads this artifact by its ID, because a later job that runs a dependency's code could replace
       # an artifact by its name.

@@ -334,7 +334,8 @@ function requireReleaseCheckout(repository) {
   return release;
 }
 
-const registryArguments = (registry) => (registry === undefined ? [] : ['--registry', registry]);
+/** Always names the registry, because cargo's configuration can set another default. */
+const registryArguments = (registry = 'crates-io') => ['--registry', registry];
 
 /** Runs cargo in rust/, with its progress on this process's stderr. */
 function cargo(repository, args) {

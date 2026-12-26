@@ -523,7 +523,8 @@ describe('package', () => {
     assert.deepEqual(others, []);
     assert.equal(call.cwd, join(fixture.root, 'rust'));
     assert.deepEqual(call.args.slice(0, 2), ['package', '--locked']);
-    assert.ok(!call.args.includes('--no-verify') && !call.args.includes('--registry'));
+    assert.ok(!call.args.includes('--no-verify'));
+    assert.equal(call.args[call.args.indexOf('--registry') + 1], 'crates-io');
   });
 
   test('passes --no-verify and --registry on to cargo', async () => {
@@ -660,6 +661,24 @@ describe('publish', () => {
       assert.equal(cwd, join(fixture.root, 'rust'));
       assert.ok(args.includes('--no-verify') && args.includes('--locked'));
       assert.equal(args[args.indexOf('--registry') + 1], 'local');
+    }
+  });
+
+  test('names crates.io to cargo, whose configuration can set another default', async () => {
+    const fixture = checkedFixture();
+    // crates.io's index answers that it has no such crate, and nothing reaches the network.
+    const emptyIndex = `data:text/javascript,${encodeURIComponent(
+      'globalThis.fetch = async () => new Response("", { status: 404 });',
+    )}`;
+
+    const result = await fixture.run(['publish', `--sums=${fixture.sums}`], {
+      node: ['--import', emptyIndex],
+    });
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(uploads(fixture), crates);
+    for (const { args } of fixture.recorded('cargo')) {
+      assert.equal(args[args.indexOf('--registry') + 1], 'crates-io');
     }
   });
 
