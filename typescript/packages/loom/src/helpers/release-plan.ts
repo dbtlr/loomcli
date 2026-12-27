@@ -49,6 +49,7 @@ import {
   currentVersion,
   gitLine,
   gitPaths,
+  readParticipants,
   readPlacement,
   readRegularFile,
   readUnit,
@@ -175,10 +176,16 @@ async function publishedCommit(
   return commit;
 }
 
-// Every package must attest one commit, and npm never takes a version back, so a version some packages
-// Carry finishes from the commit they attest and from no other.
+/**
+ * Refuses to finish a partly published version from another commit. Every package must attest one
+ * commit, and npm never takes a version back, so the rest comes from the commit the published
+ * packages attest. A package the unit did not hold there joined later, and the version is not
+ * partly published for want of it.
+ */
 async function requireOnePublication(
+  checkout: Checkout,
   registry: RegistryTarget,
+  unit: ReleaseUnit,
   libraries: ReleasePlan['libraries'],
   version: string,
   head: string,
@@ -191,7 +198,12 @@ async function requireOnePublication(
   if (commit === undefined) {
     throw new Error(partlyPublishedUnattested(version));
   }
-  if (commit !== head) {
+  if (commit === head) {
+    return;
+  }
+  const started = await readParticipants(checkout, unit, commit);
+  const absent = libraries.filter((library) => !library.published);
+  if (absent.some(({ name }) => started.some(({ manifest }) => manifest.name === name))) {
     throw new Error(partlyPublishedElsewhere(version, commit, head));
   }
 }
@@ -216,7 +228,7 @@ function requireTagAtPublication(
 
 // The paths whose bytes can reach a published library build, relative to the workspace directory.
 // Publication attests the head commit, so a change to any of them after the cut commit would attest bytes the cut did not produce.
-// Documentation and root Markdown are absent from this set and never refuse a publication.
+// Documentation and root Markdown are absent from this set, so a change to them alone does not refuse a publication that has not started.
 // The build also imports `scripts/conformance-apps.mjs`, which only selects private conformance targets, so it is absent too.
 // All of `packages` is here, because the libraries bundle code from the private packages beside them.
 const sharedBuildInputs = [
@@ -333,7 +345,7 @@ export async function planRelease(request: PlanRequest): Promise<ReleasePlan> {
     if (unit.carries !== undefined) {
       await requireCarriedPublished(checkout, registry, unit.carries, head);
     }
-    await requireOnePublication(registry, libraries, version, head);
+    await requireOnePublication(checkout, registry, unit, libraries, version, head);
     const placement = await readPlacement(checkout);
     const changed = await gitPaths(checkout, placement, [
       'diff',

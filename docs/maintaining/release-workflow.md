@@ -45,7 +45,7 @@ A library tag uses the language directory as a prefix, such as `typescript/v0.21
 
 The workflow runs on every push to `main`, and on `workflow_dispatch` with no inputs. All runs share one concurrency group named `release`, and a running release is never cancelled.
 
-The manifest version is the signal, not the commit subject. Only a release cut changes that version on `main`, and the [PR guard](pr-guards.md) validates the cut before the merge. A squash title edited in the merge dialog therefore cannot make a release vanish, and a release that no run recorded is picked up by the next push. The plan job fails a run whose ref is not `refs/heads/main`.
+The manifest version is the signal, not the commit subject. Only a release cut changes that version on `main`, and the [PR guard](pr-guards.md) validates the cut before the merge. A squash title edited in the merge dialog therefore cannot make a release vanish, and a release that no run recorded is picked up by the next push. A version that a run published in part is the exception, and [Recovery](#recovery) covers it. The plan job fails a run whose ref is not `refs/heads/main`.
 
 ## Jobs
 
@@ -73,7 +73,7 @@ npm shows the README a version was published with, so each packed README links t
 
 `publish` runs Node.js 24 for npm 11.5.1 or newer, which trusted publishing requires. It has no checkout, because the repository's `devEngines` setting makes npm refuse to run inside one. For each tarball it reads the registry first with `npm view <name>@<version> version`. A version the registry already carries is skipped. Every other version is published with `npm publish --access public --provenance --ignore-scripts`, and a failed publication fails the job.
 
-`record` checks out `main` with full history, installs the release tool, downloads the `release-binaries` artifact, and then, for each unit whose plan asks to record, the libraries first, runs `loom release plan` again and `loom release record` with that plan, both from `typescript/`. The tool's record takes `--binaries` naming the artifact's folder. The job builds nothing from the checkout. It runs after a successful publication, and also when `build` and `publish` were both skipped, and only when `binaries` succeeded or was skipped. `binaries` is skipped when the tool's plan does not ask to record.
+`record` checks out `main` with full history, installs the release tool, downloads the `release-binaries` artifact, and then, for each unit whose plan asks to record, the libraries first, runs `loom release plan` again and `loom release record` with that plan, both from `typescript/`. The registry can show a publication or its provenance some time after it, so a refused plan is made again up to five times, over 75 seconds, before the job fails. The tool's record takes `--binaries` naming the artifact's folder. The job builds nothing from the checkout. It runs after a successful publication, and also when `build` and `publish` were both skipped, and only when `binaries` succeeded or was skipped. `binaries` is skipped when the tool's plan does not ask to record.
 
 Every third-party action is pinned to a full commit SHA with its version tag in a comment. GitHub-owned `actions/*` stay on their major tags.
 
@@ -169,7 +169,7 @@ Before it plans a publication of the tool, the command reads each library from t
 
 Before it plans a publication, the command also confirms that the bytes at the head are the bytes of the cut. It refuses when anything under `packages/`, which holds the libraries and the private packages they bundle, `pnpm-lock.yaml`, `package.json`, `pnpm-workspace.yaml`, `tsconfig.json`, `scripts/build.mjs`, `scripts/build-loom.mjs`, `scripts/bundle-libraries.mjs`, `scripts/bundle-notices.mjs`, `scripts/clean.mjs`, `scripts/readme-links.mjs`, or the Rust authoring skill in `rust/skills/loom-rust/` changed between the cut commit and the head, because npm provenance names the head commit. The set is the same for both units, because the tool's bundle carries library code. Changes under `docs/` and to root Markdown files are not in that set, so they do not refuse a publication that has not started.
 
-A version that some of its unit's packages already carry must finish from the commit those packages attest, because every package must attest one commit and npm never takes a version back. When the head is any other commit, even one that changes only `docs/`, the command refuses and names the commit whose release run to re-run. While the registry reports no provenance for the published packages, it refuses until the registry does.
+A version that a release run published in part must finish from the commit its published packages attest, because every package must attest one commit and npm never takes a version back. When the head is any other commit, even one that changes only `docs/`, the command refuses and names the commit whose release run to re-run. A package that joined the unit after that commit does not make the version partly published. While the registry reports no provenance for the published packages, the command refuses until the registry does.
 
 A refusal over changed inputs names the version, the commits, and the changed paths, and states that the version must be abandoned as unpublished and superseded by the next cut.
 
@@ -198,12 +198,14 @@ The command prints every read, reuse, and write it made.
 Recovery has three modes. Take them in order.
 
 1. **Re-run the failed job.** A network failure, a registry timeout, or a cancelled runner needs nothing else. The run reads the current state and continues from it. When the `outcome` job failed, re-run every job with `gh run rerun <run-id>`, or dispatch the workflow from `main`. That job repeats what the `plan` job reported, and a re-run of the failed job alone does not plan again.
-2. **Fix the workflow on `main`, then dispatch it.** A defect in the workflow is fixed through an ordinary PR. Dispatch the workflow from `main` afterwards. It publishes only while every build input that `loom release plan` compares is unchanged since the cut commit.
+2. **Fix the workflow on `main`, then dispatch it.** A defect in the workflow is fixed through an ordinary PR. Dispatch the workflow from `main` afterwards. It publishes only while no package of the version is on the registry and every build input that `loom release plan` compares is unchanged since the cut commit. A version published in part finishes from a re-run of its own release run, which runs the workflow file of that commit.
 
    Once the workflow runs a pinned copy, a defect in the release commands lives in the published CLI, so a fix in `typescript/packages/loom` reaches the workflow only after a release publishes it. When an earlier published version works, a PR moves the pin back to it. When the defect blocks the release that would publish its fix, a PR switches the `plan` and `record` jobs to install the workspace and run `node packages/loom/dist/main.js` after `pnpm build` for that release, and a later PR restores the release tool and moves its pin to the fixed version.
 3. **Fix forward with a new cut.** Nothing is ever repaired in place. What the next cut says depends on whether bytes reached the registry.
 
 A version that never published is abandoned as unpublished. This happens when the plan refuses publication, for example after a tag landed at the wrong commit or a participating file changed after the cut. The version never reaches the registry, the material-change baseline stays the commit that set it, and the next cut supersedes it. Say so in the narrative of the next cut.
+
+A version published in part that its own release run cannot finish is superseded by the next cut. Its published packages stay on the registry without a tag or a Release. Say in the narrative of the next cut that the version was published in part, and which packages carry it.
 
 A version whose published bytes are defective stays on the registry with its tag and its Release. npm forbids a republication of the same version, so the next cut supersedes it in the ordinary way.
 

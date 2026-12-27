@@ -66,6 +66,27 @@ test('a partly published version finishes from the commit it started at and from
   });
 });
 
+test('a library that joins at a released version waits for the next cut, not for an old run', async () => {
+  const { root, workspace } = unitsRepository({ libraries: '0.23.0' });
+  const released = git(root, ['rev-parse', 'HEAD']);
+  const endpoints = await startServices({
+    packages: {
+      [extraLibrary]: { provenanceCommit: released, published: true },
+      [library]: { provenanceCommit: released, published: true },
+    },
+    repository: owner,
+    tag: { annotated: true, commit: released },
+    version: '0.23.0',
+  });
+  put(workspace, 'packages/joined/package.json', manifest('0.23.0', '@sample/joined'));
+  commit(root);
+  const result = await plan(workspace, endpoints);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('packages/joined/package.json changed between the cut commit');
+  expect(result.stderr).toContain('superseded by the next cut');
+  expect(result.stderr).not.toContain('partly published');
+});
+
 test('a partly published version whose provenance is not reported yet waits for it', async () => {
   const { workspace } = unitsRepository({ libraries: '0.23.0' });
   const endpoints = await startServices({

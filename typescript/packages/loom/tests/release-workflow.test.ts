@@ -39,8 +39,11 @@ function script(job: string, step: string) {
   return found;
 }
 
-/** What the stand-in answers for one unit: the plan it writes, or the refusal it prints. */
-type Answer = { plan: Record<string, unknown> } | { refusal: string };
+/**
+ * What the stand-in answers for one unit: the plan it writes, after `refusals` refusals when given, or
+ * the refusal it prints.
+ */
+type Answer = { plan: Record<string, unknown>; refusals?: number } | { refusal: string };
 
 /** Runs one step as the runner does, with a stand-in tool that answers each unit's plan. */
 function runStep(job: string, step: string, env: Record<string, string>, answers: Answer[] = []) {
@@ -50,6 +53,7 @@ function runStep(job: string, step: string, env: Record<string, string>, answers
     if (answer !== undefined) {
       put(temp, `answers/${unit}`, 'plan' in answer ? JSON.stringify(answer.plan) : answer.refusal);
       put(temp, `answers/${unit}.status`, 'plan' in answer ? '0' : '1');
+      put(temp, `answers/${unit}.refusals`, String('plan' in answer ? (answer.refusals ?? 0) : 0));
     }
   }
   const loom = 'release-tool/node_modules/.bin/loom';
@@ -63,18 +67,24 @@ while [ $# -gt 0 ]; do
   case "$1" in --unit) unit="$2" ;; --output) output="$2" ;; esac
   shift
 done
+refusals="$(cat "$RUNNER_TEMP/answers/$unit.refusals")"
+if [ "$refusals" -gt 0 ]; then echo $((refusals - 1)) > "$RUNNER_TEMP/answers/$unit.refusals"; echo "Not yet." >&2; exit 1; fi
 status="$(cat "$RUNNER_TEMP/answers/$unit.status")"
 if [ "$status" = 0 ]; then cp "$RUNNER_TEMP/answers/$unit" "$output"; else cat "$RUNNER_TEMP/answers/$unit" >&2; fi
 exit "$status"
 `,
   );
   chmodSync(join(temp, loom), 0o755);
+  // A step that waits writes down how long and goes on at once.
+  put(temp, 'bin/sleep', '#!/bin/bash\necho "$1" >> "$RUNNER_TEMP/waits"\n');
+  chmodSync(join(temp, 'bin/sleep'), 0o755);
   put(temp, 'output', '');
   const result = spawnSync('bash', ['-e', '-c', script(job, step)], {
     cwd: temp,
     encoding: 'utf8',
     env: childEnvironment({
       GITHUB_OUTPUT: join(temp, 'output'),
+      PATH: `${join(temp, 'bin')}:${process.env.PATH ?? ''}`,
       REPOSITORY: 'dbtlr/loomcli',
       RUNNER_TEMP: temp,
       ...env,
@@ -88,6 +98,7 @@ exit "$status"
     output: outputs(read('output')),
     status: result.status,
     stdout: result.stdout,
+    waits: read('waits').split('\n').filter(Boolean),
   };
 }
 
@@ -200,7 +211,7 @@ test('the outcome step prints the reason of the tool in one annotation and fails
       .replaceAll(
         '\n',
         '%0A',
-      )}%0ATo plan the tool again, re-run every job of this run, not the failed one alone, or dispatch the workflow.\n`,
+      )}%0AUnless the reason says to abandon the version, re-run every job of this run, not the failed one alone, or dispatch the workflow.\n`,
   );
   expect(result.injected).toBe(false);
 });
@@ -227,3 +238,29 @@ test.each([
     );
   },
 );
+
+test('the record step plans again while the registry has not shown a publication yet', () => {
+  const env = { RECORD_LIBRARIES: 'true', RECORD_TOOL: 'false' };
+  const step = ['record', 'Record each tag and GitHub Release', env] as const;
+  const late = runStep(...step, [{ ...planOf(libraries, false, true, 'abc'), refusals: 2 }]);
+  expect(late.status).toBe(0);
+  expect(late.waits).toHaveLength(2);
+  expect(late.calls.at(-1)).toContain('release record');
+
+  const refused = runStep(...step, [{ refusal: 'Never.' }]);
+  expect(refused.status).toBe(1);
+  expect(refused.calls.filter((call) => call.startsWith('release plan'))).toHaveLength(6);
+  expect(refused.calls.join(',')).not.toContain('release record');
+});
+
+test('each artifact is uploaded over the one an earlier attempt of the run left', () => {
+  const source = readFileSync(
+    new URL('../../../../.github/workflows/release.yml', import.meta.url),
+    'utf8',
+  );
+  const uploads = source.split('actions/upload-artifact@').slice(1);
+  expect(uploads).toHaveLength(3);
+  for (const upload of uploads) {
+    expect(upload.split('- name:')[0]).toContain('overwrite: true');
+  }
+});

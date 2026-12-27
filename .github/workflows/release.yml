@@ -223,6 +223,7 @@ jobs:
           name: release-tarballs
           path: ${{ runner.temp }}/tarballs/*.tgz
           if-no-files-found: error
+          overwrite: true
           retention-days: 7
 
   publish:
@@ -407,7 +408,15 @@ jobs:
           record() {
             unit="$1"
             shift
-            "$loom" release plan --unit "$unit" --repository "$REPOSITORY" --output "$RUNNER_TEMP/$unit.json"
+            # The registry can show a publication, or its provenance, some time after it, so a refused plan is made again.
+            for wait in 5 10 15 20 25 0; do
+              if "$loom" release plan --unit "$unit" --repository "$REPOSITORY" --output "$RUNNER_TEMP/$unit.json"; then
+                break
+              elif [ "$wait" = 0 ]; then
+                exit 1
+              fi
+              sleep "$wait"
+            done
             "$loom" release record --repository "$REPOSITORY" --plan "$RUNNER_TEMP/$unit.json" "$@"
           }
           if [ "$RECORD_LIBRARIES" = true ]; then
@@ -433,5 +442,5 @@ jobs:
           reason="${REASON//'%'/%25}"
           reason="${reason//$'\r'/%0D}"
           reason="${reason//$'\n'/%0A}"
-          echo "::error::The run published and recorded nothing for the loom tool, because its plan failed: $reason%0ATo plan the tool again, re-run every job of this run, not the failed one alone, or dispatch the workflow."
+          echo "::error::The run published and recorded nothing for the loom tool, because its plan failed: $reason%0AUnless the reason says to abandon the version, re-run every job of this run, not the failed one alone, or dispatch the workflow."
           exit 1

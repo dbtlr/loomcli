@@ -25,12 +25,13 @@ Read the repository's [fragment guide](../../../typescript/.changes/README.md), 
 
 ### Previous-release prerequisite
 
-Confirm that the previous version, the one the manifests carry at the cut base, is in one of two states:
+Confirm that the previous version, the one the manifests carry at the cut base, is in one of three states:
 
 - **Published.** It is tagged `typescript/v<version>`, or `v<version>` for 0.20.0 and every release before it, at the commit its registry provenance names, which is an ancestor of the cut base, and every participating package is published on npm at that version with `latest` pointing at it.
 - **Abandoned unpublished.** It never reached the registry, has no tag and no GitHub Release, and the maintainer confirms that it was abandoned, for example because its release run refused publication. Record the abandonment in the cut's narrative so the changelog says the version was never published.
+- **Superseded in part.** Some packages are on the registry, the version has no tag and no GitHub Release, and the maintainer confirms that its own release run cannot finish it. Say in the cut's narrative which packages carry it.
 
-Any other state, such as a published version without its tag or Release, stops the cut for maintainer reconciliation: dispatch the release workflow on `main` first. The initial cut has no previous release; it starts from synchronized `0.0.0` manifests and uses `--initial`, defaulting to `0.1.0`.
+Any other state, such as a published version without its tag or Release, stops the cut for maintainer reconciliation. When only some packages carry the version, re-run the release run of the commit they attest. Otherwise, dispatch the release workflow on `main`. The initial cut has no previous release; it starts from synchronized `0.0.0` manifests and uses `--initial`, defaulting to `0.1.0`.
 
 Each package's trusted publisher on npmjs.com names the workflow file `release.yml` and the `release` environment. A package joining the release for the first time needs that publisher before its cut merges, and only the maintainer can see or set it. npm attaches a publisher only to a name that already exists on the registry, so the maintainer first publishes a placeholder `0.0.0` from outside the repository and configures the publisher on that record; the [release workflow reference](../../../docs/maintaining/release-workflow.md) describes the step. The package's manifest also joins the participating set in an ordinary pull request at the current synchronized version before the cut, because the release guard rejects a cut that changes the participating set or any manifest field other than `version`.
 
