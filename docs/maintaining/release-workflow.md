@@ -59,10 +59,11 @@ Each job holds one permission, and the two writing jobs run under the `release` 
 | `publish` | Either unit misses a publication | `id-token: write` | `release`   |
 | `binaries` | The tool's plan asks to record | `contents: read`  | None        |
 | `record`  | Either plan asks to record | `contents: write` | `release`   |
+| `outcome` | The tool's plan failed | None | None |
 
 `tool` builds the [release tool](#release-tool) from the checkout and uploads its packed tarball as the `release-tool` artifact.
 
-`plan` checks out `main` with full history, installs the release tool, and runs `loom release plan` from `typescript/` once for each unit, the libraries first. A libraries' plan that fails stops the run before anything is published. The libraries do not depend on the tool, so when only the tool's plan fails, the run still publishes and records the libraries, publishes and records nothing for the tool, and then fails with the tool's reason. The job reports `publish` and `libraries` for both units together, `record` for each unit, and the tool's `version`, `publish` and `provenanceCommit`. `libraries` is a compact JSON array of the directories of the units that miss a publication. No job uploads the plans, because the `record` job derives them again from the same checkout.
+`plan` checks out `main` with full history, installs the release tool, and runs `loom release plan` from `typescript/` once for each unit, the libraries first. A libraries' plan that fails stops the run before anything is published. The libraries do not depend on the tool, so when only the tool's plan fails, the run still publishes and records the libraries, publishes and records nothing for the tool, and then fails: the `outcome` job runs last, prints the tool's reason, and exits with status 1. The job reports `publish` and `libraries` for both units together, `record` for each unit, and the tool's `version`, `publish` and `provenanceCommit`. `libraries` is a compact JSON array of the directories of the units that miss a publication. No job uploads the plans, because the `record` job derives them again from the same checkout.
 
 `build` checks out the commit the run attests, installs with a frozen lockfile, builds, and runs `pnpm check:packed`. It then packs each directory in `libraries` with `pnpm --dir <directory> pack`, so a private or non-participating package is never packed. It uploads the tarballs as the `release-tarballs` artifact.
 
