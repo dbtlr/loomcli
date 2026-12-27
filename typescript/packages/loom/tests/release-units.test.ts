@@ -404,15 +404,22 @@ test('a later tool cut with a narrative passes, and an edit to its section or hi
   const tag = 'loom/v0.24.0';
   await expect(releaseGuard(units.workspace, base, tag)).resolves.toEqual(passed);
   const written = readFileSync(join(units.loom, 'CHANGELOG.md'), 'utf8');
-  for (const edited of [
-    written.replace('- Fix alpha.', '- Fix something else.'),
-    written.replace('- Earlier.', '- Rewritten.'),
-  ]) {
+  for (const [edited, sentence] of [
+    [
+      written.replace('- Fix alpha.', '- Fix something else.'),
+      'must contain the compiler output for the consumed fragments.',
+    ],
+    [
+      written.replace('- Earlier.', '- Rewritten.'),
+      'must preserve its introduction and earlier releases.',
+    ],
+  ] as const) {
     put(units.loom, 'CHANGELOG.md', edited);
     commit(units.root);
-    await expect(releaseGuard(units.workspace, base, tag)).resolves.toMatchObject({
+    await expect(releaseGuard(units.workspace, base, tag)).resolves.toEqual({
       status: 1,
-      stderr: expect.stringContaining('packages/loom/CHANGELOG.md must'),
+      stderr: `packages/loom/CHANGELOG.md ${sentence}\n`,
+      stdout: '',
     });
   }
 });
