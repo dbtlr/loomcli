@@ -59,6 +59,9 @@
  *   and `refreshSkills` resolves. Installed as `selfUpdate({ afterReplace: refreshSkills })` under
  *   the self-update fixture, an update refreshes a recorded skill to the replaced binary's version.
  * - Settings. Each settings fault throws its pinned diagnostic at the call.
+ * - Versions. A carried folder or a copy's index in a format above the known one says to update
+ *   `@loomcli/plugins`, and a lower or unreadable one says to update `@loomcli/loom`, as does a
+ *   built run that carried no folder and whose folder is missing.
  * - Packaging. `pnpm check:packed` resolves `@loomcli/plugins/skills` from the packed tarball under
  *   Node and Bun.
  */
@@ -78,10 +81,12 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 
 import { invoke } from '../../../scripts/test-process.js';
+import { folderSkills } from '../src/skills/source.js';
 import { run as fixtureRun } from './fixtures/skills-run-app.js';
 
 const fixture = new URL('fixtures/skills-run.mjs', import.meta.url);
@@ -1278,5 +1283,46 @@ describe('the Commands', () => {
     );
     const fixtureResult5 = await run(box, ['skills', 'update', '--agent', 'claude']);
     expect(fixtureResult5.status).toBe(2);
+  });
+});
+
+/** Reads what a build carried, with a copy's index written beside the base when one is given. */
+function carriedRead(carried: unknown, index?: string) {
+  const box = sandbox();
+  if (index !== undefined) {
+    mkdirSync(join(box.root, 'loom-skills'));
+    writeFileSync(join(box.root, 'loom-skills', 'index.json'), index);
+  }
+  return () =>
+    folderSkills({
+      base: pathToFileURL(join(box.root, 'main.js')).href,
+      build: 'distributed',
+      carried,
+      names: { listed: [], selecting: [] },
+      setting: join(box.root, 'missing'),
+    });
+}
+
+describe('a skills folder the installed loom did not carry for this plugin', () => {
+  const updatePlugins = 'Update @loomcli/plugins, and build again.';
+  const updateLoom = 'Update @loomcli/loom, and build again.';
+  const unreadable =
+    'This @loomcli/plugins cannot read the skills folder the installed @loomcli/loom carried.';
+
+  it.each([
+    ['a carried value of a higher format', { format: 2, kind: 'none' }, undefined, updatePlugins],
+    ['a carried value of a lower format', { format: 0, kind: 'none' }, undefined, updateLoom],
+    ['a carried value with no format', { kind: 'none' }, undefined, updateLoom],
+    ['an index of a higher format', { format: 1, kind: 'carried' }, '{"format":2}', updatePlugins],
+    ['an index of a lower format', { format: 1, kind: 'carried' }, '{"format":0}', updateLoom],
+    ['an index that is not JSON', { format: 1, kind: 'carried' }, '{', updateLoom],
+  ])('%s names the package to update', (_name, carried, index, correction) => {
+    expect(carriedRead(carried, index)).toThrow(
+      expect.objectContaining({ correction, sentence: unreadable }),
+    );
+  });
+
+  it('says to update loom when the build carried no folder and the folder is missing', () => {
+    expect(carriedRead(undefined)).toThrow(expect.objectContaining({ correction: updateLoom }));
   });
 });

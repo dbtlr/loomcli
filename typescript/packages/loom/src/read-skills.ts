@@ -21,14 +21,25 @@ import type { SkillsRead } from './helpers/skills-declaration.js';
 /** The global symbol the skills plugin records its calls under. */
 const registryKey = Symbol.for('@loomcli/plugins/skills/registry');
 
-/** The format of a registry entry this `loom` reads, which the plugin at its version records. */
+/** The format of a registry entry this `loom` reads. */
 const registryFormat = 2;
 
 /** The count of an empty registry. */
 const none = 0;
 
-/** The fact of a registry whose format this `loom` does not know, which the `loom` process words. */
-const versions: SkillsRead = { problem: 'registry-format' };
+/**
+ * The fact of a registry this `loom` cannot read, which the `loom` process words. A format above
+ * the one it knows makes `loom` the older package, and anything else the plugin.
+ */
+function unreadable(older: 'loom' | 'plugins' = 'plugins'): SkillsRead {
+  return { older, problem: 'registry-format' };
+}
+
+/** Whether an entry records a format above the one this `loom` reads. */
+function isNewer(entry: unknown): boolean {
+  const format = member(entry, 'format');
+  return typeof format === 'number' && format > registryFormat;
+}
 
 /**
  * Whether a value is the package's own `DeclarationError`, read from the `@loomcli/core` the
@@ -72,7 +83,7 @@ function registryEntries(): readonly unknown[] {
 async function judgedFolder(entry: unknown, folder: string): Promise<SkillsRead> {
   const read = member(entry, 'read');
   if (typeof read !== 'function') {
-    return versions;
+    return unreadable();
   }
   try {
     const answer: unknown = await Reflect.apply(read, undefined, [folder]);
@@ -96,11 +107,11 @@ async function readDeclaration(directory: string, path: string): Promise<SkillsR
     return { kind: 'uncalled' };
   }
   if (entries.some((entry) => member(entry, 'format') !== registryFormat)) {
-    return versions;
+    return unreadable(entries.some(isNewer) ? 'loom' : 'plugins');
   }
   const folders = entries.map((entry) => ({ entry, folder: folderOf(entry, path) }));
   if (folders.some(({ folder }) => folder === false)) {
-    return versions;
+    return unreadable();
   }
   const naming = folders.flatMap(({ entry, folder }) =>
     typeof folder === 'string' ? [{ entry, folder }] : [],

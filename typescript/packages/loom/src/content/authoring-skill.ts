@@ -112,13 +112,6 @@ function renderedTarget(folder: string, path: string, tag: string, target: strin
   return `${repositoryUrl}/blob/${tag}/${fromRepositoryRoot}${hash === -1 ? '' : clean.slice(hash)}`;
 }
 
-/** The text of a TypeScript skill file with its repository links rendered at a version's tag. */
-function renderSkillLinks(text: string, path: string, version: string): string {
-  return rewriteLinkTargets(text, (target) =>
-    renderedTarget(typescriptFolder, path, `typescript/v${version}`, target),
-  );
-}
-
 /**
  * A skill file as `loom init` manages it, without its header. A file with frontmatter gets exactly
  * two blank lines after it, and a file without gets a blank first line, so the header lands between
@@ -133,48 +126,47 @@ function managedContent(text: string): string {
 }
 
 /**
- * The TypeScript authoring skill `loom init` manages at `.agents/skills/loom-typescript/` under the
- * skill root, as each file's path below that folder and its content without the header, with its
- * repository links rendered at the tag of the given version. The skill is Markdown written by hand,
- * read from the package's `skills` folder unless the caller passes the files the running copy ships.
+ * One language's authoring skill, as each file's path below its folder and its content without the
+ * header. Its repository links are rendered at the tag `<language>/v<version>`, where the version is
+ * the one in its own `SKILL.md`, the release the skill was last reviewed against, and never the
+ * running `loom`'s. `folder` is the skill's own, from the repository root.
  */
-function authoringSkill(
-  version: string,
-  files: readonly SkillSource[] = skillFolderFiles(),
+function reviewedSkill(
+  folder: string,
+  language: 'rust' | 'typescript',
+  files: readonly SkillSource[],
 ): { content: string; path: string }[] {
+  const found = skillVersion(files.find(({ path }) => path === 'SKILL.md')?.text ?? '');
+  if ('reason' in found) {
+    throw new Error(skillSourceVersionUnusable(`${folder}/SKILL.md`, found.reason));
+  }
+  const tag = `${language}/v${found.version}`;
   return files.map(({ path, text }) => ({
-    content: managedContent(renderSkillLinks(text, path, version)),
+    content: managedContent(
+      rewriteLinkTargets(text, (target) => renderedTarget(folder, path, tag, target)),
+    ),
     path,
   }));
 }
 
 /**
- * The Rust authoring skill `loom init` manages at `.agents/skills/loom-rust/`, as `authoringSkill`
- * gives the TypeScript one. Its links name the Rust release in its own `SKILL.md`, never the running
- * `loom`'s version, so every `loom` that carries one text renders the same bytes below the header.
+ * The TypeScript authoring skill `loom init` manages at `.agents/skills/loom-typescript/` under the
+ * skill root. The skill is Markdown written by hand, read from the package's `skills` folder unless
+ * the caller passes the files the running copy ships.
  */
-function rustAuthoringSkill(
-  files: readonly SkillSource[] = rustSkillFolderFiles(),
-): { content: string; path: string }[] {
-  const skillPath = `${rustSkillSource}/SKILL.md`;
-  const found = skillVersion(files.find(({ path }) => path === 'SKILL.md')?.text ?? '');
-  if ('reason' in found) {
-    throw new Error(skillSourceVersionUnusable(skillPath, found.reason));
-  }
-  const tag = `rust/v${found.version}`;
-  return files.map(({ path, text }) => ({
-    content: managedContent(
-      rewriteLinkTargets(text, (target) => renderedTarget(rustSkillSource, path, tag, target)),
-    ),
-    path,
-  }));
+function authoringSkill(files: readonly SkillSource[] = skillFolderFiles()) {
+  return reviewedSkill(typescriptFolder, 'typescript', files);
+}
+
+/** The Rust authoring skill `loom init` manages at `.agents/skills/loom-rust/`. */
+function rustAuthoringSkill(files: readonly SkillSource[] = rustSkillFolderFiles()) {
+  return reviewedSkill(rustSkillSource, 'rust', files);
 }
 
 export {
   authoringSkill,
   authoringSkillSource,
   managedContent,
-  renderSkillLinks,
   repositoryUrl,
   rustAuthoringSkill,
   rustSkillFolderFiles,

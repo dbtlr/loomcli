@@ -96,7 +96,7 @@ async function rustSkills(): Promise<SkillSet> {
 
 /** The skills of the TypeScript adapter: the changelog skill and `loom-typescript`. */
 async function typescriptSkills(): Promise<SkillSet> {
-  const files = authoringSkill(loomVersion, await shippedSkillFiles());
+  const files = authoringSkill(await shippedSkillFiles());
   return { earlierFolder: true, skills: [changelog, { files, name: 'loom-typescript' }] };
 }
 

@@ -28,7 +28,7 @@ import {
 import { cargoManifestFile } from '../../helpers/cargo-manifest.js';
 import { packagePaths } from '../../helpers/loom-config.js';
 import type { LoomConfig, PackageLanguage, PostInstall } from '../../helpers/loom-config.js';
-import { loomVersion, typescriptRange } from '../../helpers/loom-version.js';
+import { libraryVersion, loomVersion, typescriptRange } from '../../helpers/loom-version.js';
 import { parseManifest } from '../../helpers/manifest.js';
 import { nearestPackageDirectory, packageLanguage } from '../../helpers/package-directory.js';
 import { report } from '../../helpers/report.js';
@@ -334,13 +334,16 @@ function warnPlainTypescript(run: Run, target: Where) {
   run.warn(plainTypescript(range, toolRanges['@typescript/typescript6'], eslintPluginGuide));
 }
 
+/** The versions every scaffold this loom writes pins. */
+const versions = { libraries: libraryVersion, loom: loomVersion, typescript: typescriptRange };
+
 /** Adds the scaffold's `package.json` keys the package lacks, one line for each key added. */
 function writeKeys(run: Run) {
   const source = readFileSync(join(run.directory, 'package.json'), 'utf8');
   const name = scaffoldName(readManifest(run.directory));
   const { added, text } = addMissingKeys(
     source,
-    scaffoldKeys(name, { loom: loomVersion, typescript: typescriptRange }, run.tooling, run.layout),
+    scaffoldKeys(name, versions, run.tooling, run.layout),
   );
   if (added.length > 0) {
     writeFile(run, 'package.json', text);
@@ -518,7 +521,6 @@ function existingTooling(target: Where): Partial<Tooling> {
 function keysDiffer(target: Target, first: Tooling, second: Tooling) {
   const source = manifestSource(target);
   const name = scaffoldName(manifestOf(source, join(target.directory, 'package.json')));
-  const versions = { loom: loomVersion, typescript: typescriptRange };
   const textFor = (tooling: Tooling) =>
     addMissingKeys(source, scaffoldKeys(name, versions, tooling, target.layout)).text;
   return textFor(first) !== textFor(second);

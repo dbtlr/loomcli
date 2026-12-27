@@ -67,6 +67,8 @@ import { fragmentGuide } from '../src/content/fragment-guide.js';
 import { installerScript } from '../src/content/installer-script.js';
 import { eslintConfig, oxlintConfig, typescriptConfig } from '../src/content/scaffold.js';
 import { renderManaged } from '../src/helpers/managed.js';
+import { scaffoldKeys } from '../src/helpers/scaffold.js';
+import { skillVersion } from '../src/helpers/skill-version.js';
 import { toolRanges } from '../src/helpers/tooling.js';
 import { put, removeRoots, temporaryRoot } from './fixture.js';
 import { execute, fixturePackage, inPackage, linkInstalled, loom, snapshot } from './package.js';
@@ -96,6 +98,16 @@ const { peerDependencies: ranges, version } = z
   .parse(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')));
 const { typescript } = ranges;
 
+/** The version of the TypeScript libraries this loom is built with, which a scaffold pins them to. */
+const { version: libraries } = z
+  .object({ version: z.string() })
+  .parse(JSON.parse(readFileSync(new URL('../../core/package.json', import.meta.url), 'utf8')));
+
+/** The version the authoring skill was last reviewed against, which its links name. */
+const reviewed = skillVersion(
+  readFileSync(new URL('../skills/loom-typescript/SKILL.md', import.meta.url), 'utf8'),
+);
+
 const guidePath = '.changes/README.md';
 const testPath = 'src/application.test.ts';
 const skillPath = '.agents/skills/loom-changelog/SKILL.md';
@@ -106,7 +118,7 @@ const skill = changelogSkill;
 
 /** The folder of the authoring skill, and each file the running loom renders there. */
 const authoringFolder = '.agents/skills/loom-typescript';
-const authoringFiles = authoringSkill(version).map(({ content, path }) => ({
+const authoringFiles = authoringSkill().map(({ content, path }) => ({
   content,
   path: `${authoringFolder}/${path}`,
 }));
@@ -219,16 +231,16 @@ test('in an empty directory init writes package.json, the scaffold files, the te
   expect(existsSync(join(directory, 'install.sh'))).toBe(false);
 });
 
-test("a new package.json is named for the directory, pins Loom at the running loom's version, and pins the ranges loom declares", async () => {
+test('a new package.json is named for the directory, pins loom at its own version and the libraries at theirs, and pins the ranges loom declares', async () => {
   const directory = emptyNotes();
   await loom(directory, ['init']);
   expect(JSON.parse(read(directory, 'package.json'))).toEqual({
     bin: { notes: 'dist/main.js' },
-    dependencies: { '@loomcli/core': version },
+    dependencies: { '@loomcli/core': libraries },
     devDependencies: {
-      '@loomcli/eslint-plugin': version,
+      '@loomcli/eslint-plugin': libraries,
       '@loomcli/loom': version,
-      '@loomcli/testing': version,
+      '@loomcli/testing': libraries,
       '@types/bun': toolRanges['@types/bun'],
       oxlint: toolRanges.oxlint,
       typescript,
@@ -1043,13 +1055,33 @@ test('a test for an application that cannot be loaded draws the warning and no f
   expect(existsSync(join(root, testPath))).toBe(false);
 });
 
+test('the scaffold pins loom at the tool version and the libraries at theirs', () => {
+  const keys = scaffoldKeys(
+    'notes',
+    { libraries: '2.0.0', loom: '1.0.0', typescript },
+    { linter: 'oxlint', runner: 'bun' },
+    { bin: 'dist/main.js', source: 'src' },
+  );
+  const pinned = Object.fromEntries(
+    keys
+      .filter(({ path }) => path[1]?.startsWith('@loomcli/'))
+      .map(({ path, value }) => [path[1], value]),
+  );
+  expect(pinned).toEqual({
+    '@loomcli/core': '2.0.0',
+    '@loomcli/eslint-plugin': '2.0.0',
+    '@loomcli/loom': '1.0.0',
+    '@loomcli/testing': '2.0.0',
+  });
+});
+
 test('an ESLint scaffold aliases typescript to the TypeScript 6 package and adds the compiler as @typescript/native', async () => {
   const directory = emptyNotes();
   await loom(directory, ['init', '--linter', 'eslint', '--test-runner', 'vitest']);
   expect(JSON.parse(read(directory, 'package.json')).devDependencies).toEqual({
-    '@loomcli/eslint-plugin': version,
+    '@loomcli/eslint-plugin': libraries,
     '@loomcli/loom': version,
-    '@loomcli/testing': version,
+    '@loomcli/testing': libraries,
     '@typescript/native': `npm:typescript@${typescript}`,
     eslint: toolRanges.eslint,
     typescript: `npm:@typescript/typescript6@${toolRanges['@typescript/typescript6']}`,
@@ -1130,7 +1162,9 @@ test('a new application gets SKILL.md and all six references, each with its head
   }
   expect(read(directory, `${authoringFolder}/SKILL.md`)).toMatch(/^---\nname: loom-typescript\n/u);
   const text = authoringPaths.map((path) => read(directory, path)).join('\n');
-  expect(text).toContain(`https://github.com/dbtlr/loomcli/blob/typescript/v${version}/docs/`);
+  expect(text).toContain(
+    `https://github.com/dbtlr/loomcli/blob/typescript/v${'version' in reviewed ? reviewed.version : ''}/`,
+  );
   expect(text).not.toMatch(/\]\((?:\.\.\/)+docs\//u);
 });
 

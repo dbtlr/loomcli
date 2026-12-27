@@ -81,7 +81,7 @@ const rustFolder = '.agents/skills/loom-rust';
 const earlierFolder = '.agents/skills/loom';
 
 /** The authoring skill's files, by their path below its folder. */
-const authoringFiles = authoringSkill(version);
+const authoringFiles = authoringSkill();
 const rustFiles = rustAuthoringSkill();
 
 /** The version a newer `loom` would carry: the running release's next patch. */
