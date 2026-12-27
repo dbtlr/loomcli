@@ -16,6 +16,13 @@ interface NotRunning extends StartReport {
     readonly state: string;
 }
 
+interface OtherGroup {
+    readonly folder: string;
+    readonly group: number;
+    readonly inherits: boolean;
+    readonly path: string;
+}
+
 interface Position {
     readonly line: number;
     readonly column: number;
@@ -50,6 +57,13 @@ interface Unread {
 interface Unusable {
     readonly clause: Clause;
     readonly at?: Position | undefined;
+}
+
+interface UnwritableLog {
+    readonly account: string;
+    readonly folder: string;
+    readonly label: string;
+    readonly path: string;
 }
 
 declare function agentFileInvalid(name: string, file: {
@@ -737,7 +751,15 @@ declare function installedUnitRow(path: string, written: boolean): string;
 
 declare function lingerNote(label: string): string;
 
+declare function logBesideOutputNote(label: string, path: string, output: string): string;
+
 declare function logFileRow(path: string, exists: boolean): string;
+
+declare function logFileUnwritableNote(account: string, label: string, path: string): string;
+
+declare function logFolderUnwritableNote({ account, folder, label, path }: UnwritableLog): string;
+
+declare function logGroupNote({ folder, group, inherits, path }: OtherGroup): string;
 
 declare const logLabel = "log";
 

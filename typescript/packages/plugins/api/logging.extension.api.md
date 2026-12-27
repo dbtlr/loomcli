@@ -12,11 +12,17 @@ import type { StandardSchemaV1 } from '@loomcli/core';
 // @public
 export interface DeclaredLogFile {
     readonly file?: string | undefined;
+    readonly group?: number | undefined;
     readonly level: WrittenLevel;
+    readonly mode?: number | undefined;
+    readonly place?: number | undefined;
+    readonly user?: number | undefined;
 }
 
 // @public
-export type LogFilesHost = Pick<Host, 'env' | 'home' | 'platform'>;
+export type LogFilesHost = Pick<Host, 'env' | 'home' | 'platform'> & {
+    readonly uid?: number | undefined;
+};
 
 // @public @sealed
 export class LoggingError extends Error {
@@ -40,16 +46,23 @@ export interface LoggingFilesFacts {
 }
 
 // @public
+export interface LogProtection {
+    readonly group?: number | undefined;
+    readonly mode?: number | undefined;
+    readonly user?: number | undefined;
+}
+
+// @public
 export interface RejectedLogVariable {
     readonly value: string;
     readonly variable: string;
 }
 
 // @public
-export type ResolvedLogFile = {
+export type ResolvedLogFile = ({
     readonly level: WrittenLevel;
     readonly path: string;
-} | {
+} & LogProtection) | {
     readonly level: WrittenLevel;
     readonly error: LoggingError;
 };

@@ -4,6 +4,7 @@
 
 ```ts
 
+import type { Host } from '@loomcli/core';
 import type { LogLevel } from '@loomcli/core';
 import type { Plugin as Plugin_2 } from '@loomcli/core';
 
@@ -24,6 +25,7 @@ export type LoggingDestinationSettings = {
     readonly user?: number;
     readonly group?: number;
     readonly mode?: number;
+    readonly place?: (context: LogPlaceContext) => LogPlaceChoices | void;
     readonly onError?: (error: LoggingError) => undefined;
 } | {
     readonly to: 'console';
@@ -56,12 +58,31 @@ export type LoggingSettings = ((Exclude<LoggingDestinationSettings, {
     readonly user?: never;
     readonly group?: never;
     readonly mode?: never;
+    readonly place?: never;
     readonly onError?: never;
 }) & {
     readonly levelEnv?: string | false;
     readonly fileEnv?: string | false;
     readonly failureHint?: 'runtime' | 'always' | 'defects' | false;
 };
+
+// @public
+export interface LogPlaceChoices {
+    readonly file?: string;
+    readonly group?: number;
+    readonly mode?: number;
+    readonly user?: number;
+}
+
+// @public
+export interface LogPlaceContext {
+    readonly env: Host['env'];
+    readonly home: string;
+    readonly path: string | undefined;
+    readonly platform: string;
+    readonly system: boolean;
+    readonly uid: number | undefined;
+}
 
 // @public
 export interface OpenTelemetryLogger {

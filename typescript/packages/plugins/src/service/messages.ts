@@ -389,9 +389,13 @@ function rootProgramNote({ command, label, name, path }: RootProgram): string {
 
 /** What the account cannot write its log in. */
 interface UnwritableLog {
+  /** The account the service runs as. */
   readonly account: string;
+  /** The log file's folder. */
   readonly folder: string;
+  /** The service's label. */
   readonly label: string;
+  /** The log file. */
   readonly path: string;
 }
 
@@ -409,10 +413,13 @@ function logBesideOutputNote(label: string, path: string, output: string): strin
 
 /** The folder that gives new files another group than the author's. */
 interface OtherGroup {
+  /** The log file's folder. */
   readonly folder: string;
+  /** The group ID the author set. */
   readonly group: number;
   /** Whether new files take the folder's group without the set-group-ID bit, as on macOS. */
   readonly inherits: boolean;
+  /** The log file. */
   readonly path: string;
 }
 
