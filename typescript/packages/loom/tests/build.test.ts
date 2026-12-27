@@ -34,7 +34,8 @@
  * - A compiled binary. `--facts` for a compile target prints `"compiled":true` with and without
  *   `--release`, and for `node` and `bun` prints no `compiled` member. A compiled fixture binary
  *   reads `host.program` as its own path alone, and a Node bundle reads `process.execPath` and the
- *   bundle's path.
+ *   bundle's path, with the options that keep Bun out of the working directory's configuration
+ *   between them when Bun runs it. `build-start-folder.test.ts` holds what those options do.
  * - Composing. `--facts` prints the facts JSON and `--define` the pair, and neither writes a file.
  *   A `bun build --define` with the printed pair, and a `Bun.build` call with the printed facts,
  *   each write an artifact that reads the same facts `loom build` bakes.
@@ -128,8 +129,11 @@ test('--target node writes a bundle of the entry and the application module that
   const runtime = process.env.LOOM_TEST_RUNTIME ?? 'node';
   expect(factsOf(join(root, 'dist/main.js'), runtime)).toEqual({ build: 'distributed' });
   expect(execute(join(root, 'dist/main.js'), ['throw'], { runtime })).toEqual(generic);
+  // Bun would read the working directory's configuration, so its program holds two options.
+  const options = runtime === 'bun' ? ['--no-env-file', '--config=/dev/null'] : [];
   expect(programOf(join(root, 'dist/main.js'), runtime)).toEqual([
     executableOf(runtime),
+    ...options,
     join(root, 'dist/main.js'),
   ]);
 });
