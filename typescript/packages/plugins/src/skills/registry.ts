@@ -14,8 +14,8 @@
  * `undefined` for a call that names no folder, so the rule that reads the setting lives here alone.
  * `read` takes that folder and reads and judges it as `install` does, rejecting with the plugin's
  * own `DeclarationError` at the first fault. The registry is a channel between `@loomcli/plugins`
- * and `@loomcli/loom`, which publish at one version, so no export names it, and a change to an
- * entry's shape raises its format.
+ * and `@loomcli/loom`, which release apart, so no export names it, and a change to an entry's shape
+ * raises its format.
  */
 import { folderPath } from './folder-path.js';
 import type { Declared } from './settings.js';
@@ -23,7 +23,7 @@ import type { Declared } from './settings.js';
 /** The global symbol the registry lives under. */
 const registryKey = Symbol.for('@loomcli/plugins/skills/registry');
 
-/** The format of a registry entry, which `loom build` at the same version reads. */
+/** The format of a registry entry, which `loom build` reads. */
 const registryFormat = 2;
 
 /** What a read of the folder tells the build: each skill's name and its files' paths and modes. */
