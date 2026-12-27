@@ -127,6 +127,12 @@ export async function readReleaseById(target: GitHubWriter, id: number) {
   return readReleaseAt(target, `releases/${String(id)}`);
 }
 
+/** The tag of the repository's latest Release, or `undefined` when it has none. */
+export async function readLatestTag(target: GitHubTarget) {
+  const latest = await readReleaseAt(target, 'releases/latest');
+  return latest?.tag;
+}
+
 /**
  * The draft Release of a tag, which only the list of Releases holds, and only for a token that can
  * write to the repository. Every page is read until one names it, because GitHub documents no order.

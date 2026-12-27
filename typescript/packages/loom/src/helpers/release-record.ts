@@ -9,6 +9,7 @@ import {
   createdTag,
   deletedAsset,
   keptAsset,
+  keptLatest,
   onRegistry,
   provenanceNotOurs,
   provenanceOf,
@@ -38,6 +39,7 @@ import {
   readAssetBytes,
   readAssets,
   readDraftRelease,
+  readLatestTag,
   readRelease,
   readReleaseById,
   readTagCommit,
@@ -51,7 +53,7 @@ import { readProvenance, readPublished, tarballName, verifyIntegrity } from './r
 import { readBinaryFolder, sumsAsset } from './release-binaries.js';
 import type { BinaryFile, BinaryFolder } from './release-binaries.js';
 import type { ReleasePlan } from './release-plan.js';
-import { releaseTag, releaseUnits } from './release-units.js';
+import { releaseTag, releaseUnits, tagsLaterVersion } from './release-units.js';
 import { git, gitLine } from './repository.js';
 import type { Checkout } from './repository.js';
 
@@ -265,9 +267,16 @@ export async function recordRelease(request: RecordRequest): Promise<string> {
     await reconcileAsset(target, retry, release, upload, lines);
   }
   if (release.draft) {
-    await publishRelease(target, release.id, unit.makeLatest);
+    // A re-run can finish an old version after a later one was released, and the later one stays the latest.
+    const latest = unit.makeLatest === 'true' ? await readLatestTag(target) : undefined;
+    const later =
+      latest !== undefined && tagsLaterVersion(unit, latest, version) ? latest : undefined;
+    await publishRelease(target, release.id, later === undefined ? unit.makeLatest : 'false');
     await until(retry, theRelease(tag), async () => readRelease(target, tag));
     lines.push(publishedDraft(tag));
+    if (later !== undefined) {
+      lines.push(keptLatest(later));
+    }
   }
   lines.push(recorded(tag));
   return `${lines.join('\n')}\n`;

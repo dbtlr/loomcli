@@ -11,7 +11,7 @@ let tarballRequests = 0;
 // The packument requests the registry received and held without answering.
 let heldPackumentRequests = 0;
 // The tag of the Release GitHub serves as the latest, by default an earlier release's.
-let latestTag = 'earlier';
+let latestTag = state.latestTag ?? 'earlier';
 
 function assetName(name, version) {
   return `${name.replace(/^@/u, '').replace('/', '-')}-${version}.tgz`;
@@ -268,6 +268,16 @@ function github(request, response, url, host, body) {
     send(response, 201, releaseBody(host));
     return;
   }
+  if (request.method === 'GET' && path === `${repository}/releases/latest`) {
+    send(response, 200, {
+      assets: [],
+      draft: false,
+      id: 2000,
+      tag_name: latestTag,
+      upload_url: `http://${host}/github/uploads/latest`,
+    });
+    return;
+  }
   // GitHub can take some time to serve a Release it just created, and answers 404 until then.
   if (request.method === 'GET' && state.releaseMisses > 0 && state.release?.draft) {
     state.releaseMisses -= 1;
@@ -284,7 +294,8 @@ function github(request, response, url, host, body) {
     const start = (Number(url.searchParams.get('page') ?? 1) - 1) * size;
     const others = Array.from({ length: state.otherReleases ?? 0 }, (_unused, index) => ({
       assets: [],
-      draft: false,
+      // The first is a draft of another tag, which no command may take for its own.
+      draft: index === 0,
       id: 1000 + index,
       tag_name: `other/v0.0.${index}`,
       upload_url: `http://${host}/github/uploads/other`,

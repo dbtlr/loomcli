@@ -287,6 +287,10 @@ function publishedDraft(tag: string): string {
   return `Published the ${escaped(tag)} Release.`;
 }
 
+function keptLatest(tag: string): string {
+  return `Kept the newer ${escaped(tag)} Release as the latest.`;
+}
+
 function reusedRelease(tag: string): string {
   return `Reused the ${escaped(tag)} Release.`;
 }
@@ -423,6 +427,7 @@ export {
   invalidFormulaPath,
   invalidJsonAnswer,
   keptAsset,
+  keptLatest,
   librariesUnpublished,
   libraryState,
   lockExists,

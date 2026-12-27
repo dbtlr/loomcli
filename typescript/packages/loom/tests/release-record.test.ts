@@ -459,6 +459,50 @@ test.each(Array.from({ length: toolWrites }, (_unused, index) => index + 1))(
   },
 );
 
+test.each([
+  ['its draft kept', { assets: [], draft: true, id: 900 }],
+  ['its draft deleted', undefined],
+])(
+  'a tool version finished after a newer one was released, with %s, is published and leaves the newer one the latest',
+  async (_label, release) => {
+    const { packages, published, root } = binaryFixture();
+    const endpoints = await startServices({
+      latestTag: 'loom/v0.24.0',
+      packages,
+      release,
+      repository: owner,
+      tag: { annotated: true, commit: published },
+      tagName: binaryTag,
+      version: binaryVersion,
+    });
+    const result = await record(root, endpoints, undefined, '--binaries', 'binaries');
+    expect(result).toMatchObject({ status: 0, stderr: '' });
+    expect(result.stdout).toContain(
+      'Published the loom/v0.23.0 Release.\nKept the newer loom/v0.24.0 Release as the latest.\n',
+    );
+    await expect(endpoints.published()).resolves.toMatchObject({
+      latestTag: 'loom/v0.24.0',
+      release: { draft: false },
+    });
+  },
+);
+
+test.each(['loom/v0.22.9', 'typescript/v0.24.0', 'rust/v0.24.0'])(
+  'a tool version becomes the latest when the latest is %s, an older tool or no tool at all',
+  async (latestTag) => {
+    const { packages, root } = binaryFixture();
+    const endpoints = await startServices({
+      latestTag,
+      packages,
+      repository: owner,
+      tagName: binaryTag,
+      version: binaryVersion,
+    });
+    await record(root, endpoints, undefined, '--binaries', 'binaries');
+    await expect(endpoints.published()).resolves.toMatchObject({ latestTag: binaryTag });
+  },
+);
+
 test('a draft past the first page of the list is found and published, and no second one is created', async () => {
   const { packages, published, root } = recordFixture();
   const endpoints = await startServices({

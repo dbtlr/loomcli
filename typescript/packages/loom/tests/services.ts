@@ -90,7 +90,9 @@ export interface PackageState {
 export interface ServicesState {
   // A package absent from this map is absent from the registry.
   packages: Record<string, PackageState>;
-  // The number of other published Releases the list holds before this one, by default none.
+  // The tag of the Release GitHub serves as the latest before the command runs, by default an earlier one's.
+  latestTag?: string;
+  // The number of other Releases the list holds before this one, by default none. The first is a draft.
   otherReleases?: number;
   // The number of 404 answers GitHub gives for a draft before it serves it.
   releaseMisses?: number;
