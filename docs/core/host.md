@@ -121,7 +121,7 @@ A process handle holds every process fact a run reads and receives every process
 | Field              | Value                                                         |
 | ------------------ | ------------------------------------------------------------- |
 | `argv`             | Application tokens without the runtime and script prefix      |
-| `program`          | The runtime and script prefix `argv` omits: the words that start this application again; frozen |
+| `program`          | The words that start this application again, before `argv`: a compiled binary, or the runtime and the script, with [two options](#how-bun-starts-a-bundle) between them when Bun runs a bundle; frozen |
 | `undecoded`        | What the runtime could not decode of `program` and `env`, or `undefined`, under [Text outside UTF-8](#text-outside-utf-8) |
 | `platform`         | The process's platform string, such as `linux` or `darwin`    |
 | `arch`             | The process's CPU architecture, such as `x64` or `arm64`      |
@@ -154,13 +154,27 @@ Installed [environment preparation](plugin-contract.md#environment-preparation) 
 
 The environment snapshot is a plain, case-sensitive map on every operating system. Keys retain their original spelling; `Path` and `PATH` are distinct lookups.
 
-The real process's handle reads `program` from the process and the build: a compiled binary reads `[process.execPath]`, because the binary is the whole program, and any other run reads `process.execPath` followed by the absolute path of `process.argv[1]`, the script the runtime ran, or `[process.execPath]` alone when there is none. A run is a compiled binary when the build baked `compiled: true`, which `loom build` bakes for a compile target alone; the release facts do not repeat it. So `[...host.program, ...host.argv]` starts the same application again, without runtime options such as `process.execArgv`, and a [service unit](../plugins/service.md) runs `host.program`. A supplied `program` replaces the whole list, and an `invoke` keeps the outer run's.
+The real process's handle reads `program` from the process and the build: a compiled binary reads `[process.execPath]`, because the binary is the whole program, and any other run reads `process.execPath` followed by the absolute path of `process.argv[1]`, the script the runtime ran, with [two options](#how-bun-starts-a-bundle) between them when Bun runs a bundle, or `[process.execPath]` alone when there is none. A run is a compiled binary when the build baked `compiled: true`, which `loom build` bakes for a compile target alone; the release facts do not repeat it. So `[...host.program, ...host.argv]` starts the same application again, without the options the runtime was started with, `process.execArgv`, and a [service unit](../plugins/service.md) runs `host.program`. A supplied `program` replaces the whole list, and an `invoke` keeps the outer run's.
 
 The real process's handle captures the baked [release facts](release-facts.md) and the [installation](installation-record.md#reading-the-installation) core reads or derives for the running application. A supplied `release` replaces the facts whole. An action reads the build, release, and installation from `host.release`.
 
 Core copies argv, environment values, and each stream's `isTTY` value, and it reads terminal width and height live. It settles `host.terminal.background` once per run rather than copying it, under [Background](background.md), and a handle's `terminal` may state a background or omit it. It retains the handle's stream connections. Parsing does not modify `host.argv`. Application code owns when content is read. Core probes declared [content inputs](validation.md#content-inputs) and supplies their lazy read methods. Apart from those declared sources, core reads only these: a source file for a defect's findings in a development build, through `readSource`, under the guards [Developer Diagnostics](declaration-faults.md#developer-diagnostics) states; the installation record's `install.json`, under the rules of [Reading the installation](installation-record.md#reading-the-installation); and, for the [background](background.md) query's foreground check only, `/proc/self/stat`, or the output of `ps` for its own process where `/proc` is missing, only when it is about to query a real terminal; that `ps` is the real handle's own child, run inside its module and outside `host.spawn`. Core writes none. The real process's handle supplies `readSource(path, cwd)` as a synchronous read of a UTF-8 file that resolves both paths through symbolic links and answers `undefined` for a file outside `cwd`, for a path that is not a regular file, such as a FIFO or a device, for a file larger than 1 MiB, and for any failure. A supplied `readSource` replaces it like any other field, so a test supplies its own reader, and a reader that always answers `undefined` leaves the findings at the stack location.
 
 The public declarations include Node stream types. The package supplies their type dependency and an explicit declaration reference. Core exports the `Host` and `Out` types, so a helper extracted out of an action, such as a reader that opens a file or `host.stdin`, states its own parameters without reading them back off the action context.
+
+### How Bun starts a bundle
+
+Before any code of a program runs, Bun reads the `bunfig.toml` and the `.env` files of the working directory. An application is started in folders that belong to other projects, so a project's `preload` would run inside it, a `preload` Bun cannot find or a `bunfig.toml` it cannot parse would end it with exit 1, and the project's `.env` values would reach it as its own environment. A [compiled binary](../toolchain/build.md#loom-build) reads neither file. A bundle has no say in how it is started, so `host.program` holds two options that turn both off:
+
+```text
+/opt/bun --no-env-file --config=/dev/null /srv/notes/main.js
+```
+
+- **When.** The real process's handle adds them when Bun runs a script that baked [release facts](release-facts.md), whichever target bundled it, on any platform but Windows, which has no `/dev/null`. A run from source holds none, because its own package's `bunfig.toml` can say how to load it. Neither does a run on Node, which reads neither file.
+- **What they reach.** Every program that starts the application from `host.program`: an [agent hook](../plugins/agent-hooks.md), an [MCP registration](../plugins/mcp.md), a [service unit](../plugins/service.md), the [update refresh](../plugins/self-update.md#update-notices), and an author's own `host.spawn`. A command an earlier version wrote without them keeps running without them until its `install` runs again.
+- **What they do not reach.** A bundle an operator starts as `bun main.js` still reads both files, because Bun has read them before Loom runs.
+- **Finding the script.** The script is the last word of a list the real process's handle builds, and never at a fixed place from the front.
+- **Reading `.env` on purpose.** An application that reads the working directory's `.env` files installs the [dotenv plugin](../plugins/dotenv.md), which reads them itself.
 
 ## Text outside UTF-8
 
