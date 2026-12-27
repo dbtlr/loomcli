@@ -1286,6 +1286,10 @@ _Avoid_: Loom skill, author guide
 The skill `loom init` writes as a managed file at `.agents/skills/loom-changelog/` under the skill root, which teaches a coding agent to record change fragments and cut a version. Its text names no package's paths, so one copy serves every package that shares the skill root: it tells the agent to work in the package being changed and read that package's paths from its toolchain configuration file.
 _Avoid_: Changelog guide, release skill
 
+**Cargo launcher**:
+The Rust program in the `loomcli` crate that runs the [standalone Loom toolchain](toolchain/install.md#install-loom-with-cargo) as `loom` or `cargo loom`. It selects the version pinned in the Cargo manifest or its own fixed default.
+_Avoid_: Launcher package, language adapter
+
 **Launcher package**:
 The npm package, named for the application's own package, that `loom build --target npm` writes when `loom.config.json` sets `npm.launcher`. It holds a Loom-rendered Node.js launcher as its bin and lists each platform package as an optional dependency at the exact version. When the launcher runs, it finds the platform package that matches the host, at its own version, and replaces itself with that package's binary, passing its arguments, or, on a Node without `process.execve`, runs the binary as a child and ends as the child ended. It has no dependencies and no install script.
 _Avoid_: Wrapper package, shim, meta package, root package

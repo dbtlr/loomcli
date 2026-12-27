@@ -1,11 +1,11 @@
 ---
-description: "The installer script, the Homebrew formula, and the release shape both read."
+description: "Install loom with Cargo, select its version, or distribute an application through install.sh and Homebrew."
 binds: mixed
 ---
 
 # The installer script
 
-This page documents `install.sh`, the release shape it reads, and how to generate a Homebrew formula for that release.
+This page covers [installing and pinning loom with Cargo](#install-loom-with-cargo), `install.sh`, the release shape it reads, and how to generate a Homebrew formula for that release.
 
 ```text
 install.sh [--dir <directory>] [--unmanaged] [<version>]
@@ -161,7 +161,7 @@ cargo loom --version
 
 Check `command -v loom` first. If another program owns that name, keep it and install just the Cargo command with `cargo install loomcli --bin cargo-loom` (or add `--bin cargo-loom` to the local install). Cargo refuses to overwrite an unrelated executable in its bin directory. A command earlier on `PATH` can also hide the installed one. Use `cargo loom` in either case and remove any Cargo alias named `loom` that would intercept it.
 
-Both commands launch the same standalone tool by its absolute path. Only `cargo-loom` removes the first `loom` argument Cargo inserts. The tool inherits the remaining arguments, working directory and standard streams, and its exit status reaches the caller. The launcher needs neither Node nor Bun. It adds no dependency, workspace member, build script or alias to the application. Building and testing the application with Cargo never invokes the launcher on its own.
+Both commands use the [Cargo launcher](../glossary.md#toolchain), which replaces itself with the standalone tool by its absolute path. Signals reach the tool directly, and the caller sees a death by signal when one ends the tool. Only `cargo-loom` removes the first `loom` argument Cargo inserts. The tool inherits the remaining arguments, working directory and standard streams, and its exit status reaches the caller. The launcher needs neither Node nor Bun. It adds no dependency, workspace member, build script or alias to the application. Building and testing the application with Cargo never invokes the launcher on its own.
 
 ### Select the CLI version
 
@@ -172,7 +172,7 @@ Commit the [pin that full Rust init writes](init.md#a-rust-package). For a stand
 cli-version = "0.22.0"
 ```
 
-For a workspace put the key in `[workspace.metadata.loom]` in the root manifest instead. The launcher starts at the nearest `Cargo.toml` in or above the working directory and follows the [workspace root rule](build.md#loom-build-in-a-rust-package). The root and all members use only the workspace setting, even if the root is also a package. The command itself still acts on one package. Change the pin explicitly to upgrade or downgrade the tool, independently of `loomcli-core`.
+For a workspace put the key in `[workspace.metadata.loom]` in the root manifest instead. The launcher starts at the nearest `Cargo.toml` in or above the working directory and follows the [workspace root rule](build.md#loom-build-in-a-rust-package). The root and all members use only the workspace setting, even if the root is also a package. A workspace pin takes precedence over any package pin. If the workspace has no pin and the nearest manifest or root holds a package pin, the Cargo launcher and full Rust init stop and tell you to move that key to `[workspace.metadata.loom]` at the root. This keeps a package that joins a workspace from silently changing versions. The command itself still acts on one package. Change the pin explicitly to upgrade or downgrade the tool, independently of `loomcli-core`.
 
 With no applicable pin, even outside a project, the launcher uses the exact CLI version built into the launcher (its crate version). It never consults the latest release. Supply a string with an exact Loom release version, such as `0.22.0` or `0.23.0-rc.1`, without a leading `v`, build metadata or a version range. An unreadable or malformed manifest, invalid setting or unavailable release stops the launch with a correction. There is no fallback to another version.
 
@@ -180,7 +180,7 @@ With no applicable pin, even outside a project, the launcher uses the exact CLI 
 
 The first invocation for a version and platform uses `curl` over HTTPS to fetch the [official binary](#the-loom-binary) and its release's `SHA256SUMS` from GitHub. It uses the [installer's platform names and checksum format](#the-release-shape). Unsupported platforms, missing or conflicting checksums, incomplete downloads and digest mismatches fail before execution. Only a verified binary enters the cache. The launcher writes no installation record.
 
-The cache lives under `$XDG_CACHE_HOME/loomcli` when that directory variable is absolute, otherwise under `$HOME/.cache/loomcli`. A repeat run checks the binary against the saved digest and needs no network for a valid hit. A damaged or incomplete entry needs a fresh verified download. Run `cargo loom --version` in the checkout before going offline to fill the cache for that project. The command you run may have its own network requirements.
+The cache lives under `$XDG_CACHE_HOME/loomcli` when that directory variable is absolute, otherwise under `$HOME/.cache/loomcli`. If neither variable gives an absolute path, the Cargo launcher stops before downloading and asks you to set `HOME`. A repeat run checks the binary against the saved digest and needs no network for a valid hit. A damaged or incomplete entry needs a fresh verified download. Run `cargo loom --version` in the checkout before going offline to fill the cache for that project. The command you run may have its own network requirements.
 
 ## Publish a Homebrew formula
 
