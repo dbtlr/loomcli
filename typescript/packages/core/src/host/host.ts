@@ -116,6 +116,11 @@ function assembled<Facts extends object, Cwd, Release>(parts: {
   };
 }
 
+/** The script a program's words run: the last of more than one, since options may stand before it. */
+function scriptOf([, ...rest]: readonly string[]): string | undefined {
+  return rest.at(-1);
+}
+
 /**
  * Whether the run is under CI, read as ci-info reads `CI`: set and nonempty, where `CI=false` is an
  * operator saying the run is not CI. A CI run is not interactive and draws no live region.
@@ -235,7 +240,7 @@ export function handleFacts(application: string, handle: ProcessHandle): HandleF
     locale: handleLocale(handle.locale, env),
     platform,
     program,
-    release: handleRelease(handle, { application, env, home, platform }, program[1]),
+    release: handleRelease(handle, { application, env, home, platform }, scriptOf(program)),
     runtime: frozenRuntime(handle.runtime),
     spawn: handle.spawn.bind(handle),
     timeZone: once(() => handle.timeZone),

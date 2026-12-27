@@ -125,6 +125,12 @@ function carriesCopy(plan: BuildPlan): boolean {
 }
 
 /**
+ * The options that keep a compiled binary from reading the `bunfig.toml` and the `.env` files of the
+ * folder it is started in, which Bun otherwise reads before the application's code runs.
+ */
+const ignoresStartFolder = ['--no-compile-autoload-bunfig', '--no-compile-autoload-dotenv'];
+
+/**
  * The `bun build` arguments that write the plan's artifact to `out`, every path among them
  * absolute, since Bun runs outside the package, then `extra`. A bundle splits, so each plugin's
  * lazily loaded middleware stays in a chunk of its own, and its chunks are named as `Bun.build`
@@ -145,6 +151,7 @@ function bunArguments(plan: BuildPlan, out: string, extra: readonly string[] = [
       ...config,
       plan.entry,
       '--compile',
+      ...ignoresStartFolder,
       '--target',
       plan.target.name,
       '--outfile',

@@ -205,7 +205,13 @@ function applicationFile(box: Box, relative: string): string {
   return path;
 }
 
-function capturedInstallation(box: Box, path: string, kind = 'binary', platform?: string): unknown {
+/** The installation one process reads for a path, run as a kind of artifact, by default on Node. */
+function capturedInstallation(
+  box: Box,
+  path: string,
+  kind = 'binary',
+  { platform, runtime = 'node' }: { readonly platform?: string; readonly runtime?: string } = {},
+): unknown {
   const result = invoke(
     installationFacts,
     [path, kind, ...(platform === undefined ? [] : [platform])],
@@ -216,7 +222,7 @@ function capturedInstallation(box: Box, path: string, kind = 'binary', platform?
         HOME: box.root,
         XDG_STATE_HOME: box.root,
       },
-      runtime: 'node',
+      runtime,
     },
   );
   expect(result).toMatchObject({ status: 0, stderr: '' });
@@ -266,6 +272,15 @@ test.each([
   });
 });
 
+test('a bundle Bun runs gives its installation, past the options host.program holds', () => {
+  const box = sandbox();
+  const path = applicationFile(box, 'prefix/lib/node_modules/@acme/notes/index.js');
+  expect(capturedInstallation(box, path, 'bundle', { runtime: 'bun' })).toEqual({
+    method: 'npm',
+    path: realpathSync(path),
+  });
+});
+
 test.each([
   'app/node_modules/@acme/notes/bin/notes',
   '.npm/_npx/hash/node_modules/@acme/notes/bin/notes',
@@ -286,7 +301,7 @@ test.each([
 test('a Windows host derives no installation', () => {
   const box = sandbox();
   const path = applicationFile(box, 'prefix/lib/node_modules/@acme/notes/bin/notes');
-  expect(capturedInstallation(box, path, 'binary', 'win32')).toBeNull();
+  expect(capturedInstallation(box, path, 'binary', { platform: 'win32' })).toBeNull();
 });
 
 test('an application path that cannot be resolved gives no installation', () => {

@@ -354,7 +354,10 @@ export interface UndecodedText {
 export interface ProcessHandle {
   /** The command-line words after the program, as the operator typed them. */
   readonly argv: readonly string[];
-  /** The words that start the application again: the runtime and script prefix `argv` omits. */
+  /**
+   * The words that start the application again, before `argv`: a compiled binary, or the runtime and
+   * the script, with two options between them when Bun runs a bundle.
+   */
   readonly program: readonly string[];
   /** The process's environment variables. */
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -492,10 +495,12 @@ export interface Host {
   /** The command-line words after the program, as the operator typed them. */
   argv: string[];
   /**
-   * The runtime and script prefix `argv` omits: the words that start this application again, so
-   * `[...program, ...argv]` reruns it. A compiled binary reads its own path alone, and any other
-   * run reads the runtime's path and the absolute path of the script it ran. Frozen; a supplied
-   * `program` replaces the whole list, and an action's `invoke` keeps its run's.
+   * The words that start this application again, so `[...program, ...argv]` reruns it. A compiled
+   * binary reads its own path alone, and any other run reads the runtime's path and the absolute
+   * path of the script it ran. When Bun runs a bundle, two options stand between them, which keep
+   * Bun from reading the `bunfig.toml` and the `.env` files of the folder the application is started
+   * in. So the script is the last word of a list of more than one. Frozen; a supplied `program`
+   * replaces the whole list, and an action's `invoke` keeps its run's.
    */
   program: readonly string[];
   /**
