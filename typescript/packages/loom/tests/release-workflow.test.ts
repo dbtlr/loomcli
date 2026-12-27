@@ -1,0 +1,226 @@
+/*
+ * Acceptance plan for the shell steps of `.github/workflows/release.yml` that read a plan. Each case
+ * runs the step's own script with a stand-in for the installed release tool, so a refused plan of
+ * the tool leaves the libraries free to publish, and no plan's text reaches a shell as code.
+ */
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { afterEach, expect, test } from 'vite-plus/test';
+import { parse } from 'yaml';
+import { z } from 'zod';
+
+import { childEnvironment } from '../../../scripts/test-process.js';
+import { put, removeRoots, temporaryRoot } from './fixture.js';
+
+afterEach(removeRoots);
+
+const workflow = z
+  .object({
+    jobs: z.record(
+      z.string(),
+      z.object({
+        steps: z.array(z.object({ name: z.string(), run: z.string().optional() })),
+      }),
+    ),
+  })
+  .parse(
+    parse(
+      readFileSync(new URL('../../../../.github/workflows/release.yml', import.meta.url), 'utf8'),
+    ),
+  );
+
+function script(job: string, step: string) {
+  const found = workflow.jobs[job]?.steps.find(({ name }) => name === step)?.run;
+  if (found === undefined) {
+    throw new Error(`release.yml has no step ${step} in ${job}.`);
+  }
+  return found;
+}
+
+/** What the stand-in answers for one unit: the plan it writes, or the refusal it prints. */
+type Answer = { plan: Record<string, unknown> } | { refusal: string };
+
+/** Runs one step as the runner does, with a stand-in tool that answers each unit's plan. */
+function runStep(job: string, step: string, env: Record<string, string>, answers: Answer[] = []) {
+  const temp = temporaryRoot('loom-workflow-');
+  for (const [index, unit] of ['libraries', 'loom'].entries()) {
+    const answer = answers[index];
+    if (answer !== undefined) {
+      put(temp, `answers/${unit}`, 'plan' in answer ? JSON.stringify(answer.plan) : answer.refusal);
+      put(temp, `answers/${unit}.status`, 'plan' in answer ? '0' : '1');
+    }
+  }
+  const loom = 'release-tool/node_modules/.bin/loom';
+  put(
+    temp,
+    loom,
+    `#!/bin/bash
+echo "$*" >> "$RUNNER_TEMP/calls"
+[ "$2" = record ] && exit 0
+while [ $# -gt 0 ]; do
+  case "$1" in --unit) unit="$2" ;; --output) output="$2" ;; esac
+  shift
+done
+status="$(cat "$RUNNER_TEMP/answers/$unit.status")"
+if [ "$status" = 0 ]; then cp "$RUNNER_TEMP/answers/$unit" "$output"; else cat "$RUNNER_TEMP/answers/$unit" >&2; fi
+exit "$status"
+`,
+  );
+  chmodSync(join(temp, loom), 0o755);
+  put(temp, 'output', '');
+  const result = spawnSync('bash', ['-e', '-c', script(job, step)], {
+    cwd: temp,
+    encoding: 'utf8',
+    env: childEnvironment({
+      GITHUB_OUTPUT: join(temp, 'output'),
+      REPOSITORY: 'dbtlr/loomcli',
+      RUNNER_TEMP: temp,
+      ...env,
+    }),
+  });
+  const read = (path: string) =>
+    existsSync(join(temp, path)) ? readFileSync(join(temp, path), 'utf8') : '';
+  return {
+    calls: read('calls').replaceAll(`${temp}/`, '').split('\n').filter(Boolean),
+    injected: existsSync(join(temp, 'injected')),
+    output: outputs(read('output')),
+    status: result.status,
+    stdout: result.stdout,
+  };
+}
+
+/** The outputs a step wrote, in the runner's `name=value` and `name<<delimiter` forms. */
+function outputs(text: string) {
+  const found: Record<string, string> = {};
+  const lines = text.split('\n');
+  while (lines.length > 0) {
+    const line = lines.shift() ?? '';
+    const block = /^(?<name>\w+)<<(?<delimiter>.+)$/u.exec(line)?.groups;
+    if (block?.name !== undefined && block.delimiter !== undefined) {
+      const end = lines.indexOf(block.delimiter);
+      found[block.name] = lines
+        .splice(0, end + 1)
+        .slice(0, -1)
+        .join('\n');
+    } else if (line !== '') {
+      const at = line.indexOf('=');
+      found[line.slice(0, at)] = line.slice(at + 1);
+    }
+  }
+  return found;
+}
+
+function planOf(directories: string[], publish: boolean, record: boolean, commit: string | null) {
+  return {
+    plan: {
+      libraries: directories.map((directory) => ({ directory, name: directory, published: false })),
+      notes: '$(touch injected)',
+      provenanceCommit: commit,
+      publish,
+      record,
+      version: '0.23.0',
+    },
+  };
+}
+
+const planStep = ['plan', 'Plan the reconciliation'] as const;
+const libraries = ['packages/core', 'packages/plugins'];
+
+test('the plan step reports what both units publish together and what each records', () => {
+  const published = runStep(...planStep, {}, [
+    planOf(libraries, false, false, 'abc'),
+    planOf(['packages/loom'], true, true, null),
+  ]);
+  expect(published.status).toBe(0);
+  expect(published.output).toEqual({
+    libraries: '["packages/loom"]',
+    publish: 'true',
+    recordLibraries: 'false',
+    recordTool: 'true',
+    toolPlan: 'made',
+    toolProvenanceCommit: '',
+    toolPublish: 'true',
+    toolReason: '',
+    toolVersion: '0.23.0',
+  });
+  expect(published.calls.map((call) => call.split(' ').slice(0, 4).join(' '))).toEqual([
+    'release plan --unit libraries',
+    'release plan --unit loom',
+  ]);
+  const idle = runStep(...planStep, {}, [
+    planOf(libraries, false, false, 'abc'),
+    planOf(['packages/loom'], false, true, 'def'),
+  ]);
+  expect(idle.output).toMatchObject({
+    libraries: '[]',
+    publish: 'false',
+    recordTool: 'true',
+    toolProvenanceCommit: 'def',
+    toolPublish: 'false',
+  });
+});
+
+const refusal = 'The registry lacks `touch injected`.\ntoolPlan=made\nEOF\n$(touch injected) 100%';
+
+test('a refused plan of the tool leaves the libraries to publish and record, and carries its reason as data', () => {
+  const result = runStep(...planStep, {}, [planOf(libraries, true, true, null), { refusal }]);
+  expect(result.status).toBe(0);
+  expect(result.output).toEqual({
+    libraries: JSON.stringify(libraries),
+    publish: 'true',
+    recordLibraries: 'true',
+    recordTool: 'false',
+    toolPlan: 'refused',
+    toolProvenanceCommit: '',
+    toolPublish: 'false',
+    toolReason: refusal,
+    toolVersion: '',
+  });
+  expect(result.injected).toBe(false);
+});
+
+test("a refused plan of the libraries stops the step before the tool's", () => {
+  const result = runStep(...planStep, {}, [
+    { refusal },
+    planOf(['packages/loom'], true, true, null),
+  ]);
+  expect(result.status).not.toBe(0);
+  expect(result.output).toEqual({});
+  expect(result.calls).toHaveLength(1);
+});
+
+test('the outcome step prints the reason of the tool in one annotation and fails', () => {
+  const result = runStep('outcome', "Report the tool's refused plan", { REASON: refusal });
+  expect(result.status).toBe(1);
+  expect(result.stdout).toBe(
+    `::error::The run published and recorded nothing for the loom tool, because its plan failed: ${refusal
+      .replace('%', '%25')
+      .replaceAll('\n', '%0A')}\n`,
+  );
+  expect(result.injected).toBe(false);
+});
+
+test.each([
+  ['true', 'false', ['libraries']],
+  ['false', 'true', ['loom']],
+  ['true', 'true', ['libraries', 'loom']],
+])(
+  'the record step, with the libraries %s and the tool %s, plans and records each unit asked for',
+  (recordLibraries, recordTool, units) => {
+    const result = runStep(
+      'record',
+      'Record each tag and GitHub Release',
+      { RECORD_LIBRARIES: recordLibraries, RECORD_TOOL: recordTool },
+      [planOf(libraries, false, true, 'abc'), planOf(['packages/loom'], false, true, 'abc')],
+    );
+    expect(result.status).toBe(0);
+    expect(result.calls).toEqual(
+      units.flatMap((unit) => [
+        `release plan --unit ${unit} --repository dbtlr/loomcli --output ${unit}.json`,
+        `release record --repository dbtlr/loomcli --plan ${unit}.json${unit === 'loom' ? ' --binaries binaries' : ''}`,
+      ]),
+    );
+  },
+);
