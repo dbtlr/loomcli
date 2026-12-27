@@ -5,9 +5,9 @@ binds: typescript
 
 # Changelog compiler
 
-The changelog compiler prepares this repository's synchronized release cut in the Loom CLI, `@loomcli/loom`, in `typescript/packages/loom`. Loom declares its commands and options, supplies the invocation context, and handles output and exit codes. The application owns its compiler modules, dependencies, and process tests. `@loomcli/loom` is published with the libraries, and its version moves with theirs. The fragment check is the public `loom changelog check`. The cut, `loom release cut`, is hidden, so no listing advertises it.
+The changelog compiler prepares this repository's synchronized release cut in the Loom CLI, `@loomcli/loom`, in `typescript/packages/loom`. Loom declares its commands and options, supplies the invocation context, and handles output and exit codes. The application owns its compiler modules, dependencies, and process tests. `@loomcli/loom` is a [release unit](../../../docs/maintaining/release-workflow.md#release-units) of its own, which the public `loom changelog write` cuts, so this compiler never changes its version. The fragment check is the public `loom changelog check`. The cut, `loom release cut`, is hidden, so no listing advertises it.
 
-This reference documents this repository's own release, and the [toolchain reference](../../../docs/toolchain/README.md) documents the public commands that act on one package directory. The TypeScript workspace releases its public packages together at one synchronized version. Its [fragment guide](../../.changes/README.md) admits the three fragment kinds the public check reads. The synchronized cut, `loom pr check`, `loom release plan` and `loom release record` implement this repository’s publication policy and stay hidden. Application repositories own their release workflows.
+This reference documents this repository's own release, and the [toolchain reference](../../../docs/toolchain/README.md) documents the public commands that act on one package directory. The TypeScript workspace releases its libraries together at one synchronized version. Its [fragment guide](../../.changes/README.md) admits the three fragment kinds the public check reads. The synchronized cut, `loom pr check`, `loom release plan` and `loom release record` implement this repository’s publication policy and stay hidden. Application repositories own their release workflows.
 
 `pnpm build` compiles the library, examples, and local Loom CLI. Running `release cut` prepares release files.
 
@@ -43,7 +43,7 @@ Without `--initial`, an empty fragment set fails preparation. Success exits with
 
 ## Version calculation
 
-Every non-private library directly under `packages/` participates. The root package and private packages, including examples, do not participate.
+Every non-private package directly under `packages/` participates except `@loomcli/loom`. The root package and private packages, including examples, do not participate.
 
 Participating `package.json` versions must be identical stable `0.x` versions. Package names come from those manifests.
 
@@ -67,7 +67,7 @@ The optional narrative appears first. Each breaking fragment retains its migrati
 
 A library changes materially when its directory changes or one of its library dependencies changes. Dependencies include regular, optional, development, and peer dependencies. Propagation is transitive, including workspace aliases and relative workspace references.
 
-Shared build inputs conservatively mark all libraries changed. Root Markdown, `docs/`, and fragment metadata do not affect the current library build. Other paths outside participating library directories count as shared inputs. These exclusions must narrow if packaging starts consuming those files.
+Shared build inputs conservatively mark all libraries changed. Root Markdown, `docs/`, fragment metadata, `packages/loom/`, and `rust/skills/` do not affect the current library build. Other paths outside participating library directories count as shared inputs. These exclusions must narrow if packaging starts consuming those files.
 
 The material report includes local changes and untracked files during a dry run. Full Git history and the comparison reference must be available locally. Shallow repositories fail preparation. The compiler does not query GitHub or npm for release state.
 

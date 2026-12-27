@@ -5,21 +5,41 @@ binds: mixed
 
 # Release workflow
 
-`.github/workflows/release.yml` reconciles three records with the version in the participating manifests: the npm registry, the annotated tag `typescript/v<version>`, and the GitHub Release. Merging the guarded release PR is the only authorization. The workflow holds no registry secret, and every step reads before it writes, so a repeated run changes nothing.
+`.github/workflows/release.yml` releases two [units](#release-units) from the TypeScript workspace: the libraries and the Loom tool. For each unit it reconciles three records with the version in the unit's manifests: the npm registry, the annotated tag, and the GitHub Release. Merging a unit's guarded release PR is the only authorization to publish that unit. The workflow holds no registry secret, and every step reads before it writes, so a repeated run changes nothing.
 
-This workflow releases TypeScript alone. A second one, `.github/workflows/release-rust.yml`, publishes the Rust crates when a Rust release PR merges, as [Releasing the Rust crates](../../rust/docs/maintaining/release.md#the-workflow) describes. The two share the `release` environment and the [release tool](#release-tool).
+This workflow releases the TypeScript workspace alone. A second one, `.github/workflows/release-rust.yml`, publishes the Rust crates when a Rust release PR merges, as [Releasing the Rust crates](../../rust/docs/maintaining/release.md#the-workflow) describes. The two share the `release` environment and the [release tool](#release-tool).
 
 This reference documents this repository's own release, and the [toolchain reference](../toolchain/README.md) documents the public commands that act on one package directory.
 
-The Loom CLI, `@loomcli/loom` in `typescript/packages/loom`, carries the logic. It participates in the release set like the libraries, and its release commands are hidden, so no listing advertises them. `typescript/packages/loom/src/commands/release/` holds `plan`, `record`, and the synchronized `cut`. It also holds `formula`, an author command in the same hidden `release` group that `loom release --help` lists. `typescript/packages/loom/src/helpers/` holds the registry, GitHub, plan, and record helpers they share. The workflow runs a published, pinned copy of the CLI, the [release tool](#release-tool), not the one in the checkout.
+The Loom CLI, `@loomcli/loom` in `typescript/packages/loom`, carries the logic. Its release commands are hidden, so no listing advertises them. `typescript/packages/loom/src/commands/release/` holds `plan`, `record`, and `cut`, the libraries' synchronized cut. It also holds `formula`, an author command in the same hidden `release` group that `loom release --help` lists. `typescript/packages/loom/src/helpers/` holds the registry, GitHub, plan, and record helpers they share. The workflow runs a published, pinned copy of the CLI, the [release tool](#release-tool), not the one in the checkout.
+
+## Release units
+
+A release unit is a set of packages that share one version, changelog, set of change fragments and tag. The TypeScript workspace has two. Releasing one leaves the version, changelog, fragments and tags of the other as they were.
+
+| | Libraries | Loom tool |
+| --- | --- | --- |
+| Unit name | `libraries` | `loom` |
+| Packages | Every public package under `typescript/packages/` except `@loomcli/loom` | `@loomcli/loom` |
+| Fragments | `typescript/.changes/` | `typescript/packages/loom/.changes/` |
+| Changelog | `typescript/CHANGELOG.md` | `typescript/packages/loom/CHANGELOG.md` |
+| Cut | `loom release cut`, in `typescript/` | [`loom changelog write`](../toolchain/changelog.md), in `typescript/packages/loom/` |
+| Tag and Release | `typescript/v<version>` | `loom/v<version>` |
+| Release assets | One tarball for each package | The tarball, the six `loom-<platform>` binaries, and `SHA256SUMS` |
+| GitHub's latest release | Never | Always |
+
+- **The shared versions.** Through 0.22.0 the tool shared the libraries' version, tag, changelog and Release. A tool version at or below 0.22.0 therefore has no release of its own. Its plan publishes and records nothing, and reads neither the registry nor GitHub.
+- **The library version the tool carries.** The tool's build reads the libraries' version from their manifests. [`loom init`](../toolchain/init.md) pins that version in a new TypeScript package. A library release reaches new packages with the next tool release.
+- **The order.** The libraries' version must be published before a tool that carries it. The [PR guard](pr-guards.md#release-prs) requires the tag of that library version, and `loom release plan` requires each library on the registry at that version.
+- **The authoring skill.** The tool ships `loom-typescript`, and a library release reviews it. Its `metadata.version` names that library release, and its links name `typescript/v<metadata.version>`. The Rust skill follows a [Rust release](../../rust/docs/maintaining/release.md#review-the-authoring-skill) in the same way. Before a tool cut, check that neither skill teaches behavior its last published release lacks. If one does, release that language's libraries first.
 
 ## Versions across languages
 
-Each implementation owns its change fragments, changelog, synchronized package version and release tags. A minor version identifies a shared feature set. An implementation publishes that minor when it provides the whole set. The releases need not happen together. Patch versions advance independently, so a fix in one language need not republish the others.
+Each implementation owns its change fragments, changelog, synchronized package version and release tags. The Loom tool serves every language and has its own, as [Release units](#release-units) describes. A minor version identifies a shared feature set. An implementation publishes that minor when it provides the whole set. The releases need not happen together. Patch versions advance independently, so a fix in one language need not republish the others.
 
 An addition to one authoring API normally waits for a minor. A maintainer can include a small convenience in a patch when it adds no capability and changes no operator behavior. Breaking changes wait for a minor below 1.0 and a major thereafter. Follow the [fragment rules](../../typescript/.changes/README.md) for TypeScript and the [Rust release procedure](../../rust/docs/maintaining/release.md) for the crates.
 
-Tags use the language directory as a prefix, such as `typescript/v0.21.0` or `rust/v0.21.0`. TypeScript releases through `v0.20.0` retain their original bare tags. These conventions govern this repository. An application's [release settings](../toolchain/build.md) determine its own tags.
+A library tag uses the language directory as a prefix, such as `typescript/v0.21.0` or `rust/v0.21.0`. The tool's tag uses `loom/`, such as `loom/v0.23.0`. TypeScript releases through `v0.20.0` retain their original bare tags. These conventions govern this repository. An application's [release settings](../toolchain/build.md) determine its own tags.
 
 ## Trigger
 
@@ -33,23 +53,26 @@ Each job holds one permission, and the two writing jobs run under the `release` 
 
 | Job       | Runs when                | Permission        | Environment |
 | --------- | ------------------------ | ----------------- | ----------- |
+| `tool`    | Every run                | `contents: read`  | None        |
 | `plan`    | Every run                | `contents: read`  | None        |
-| `build`   | Publication is missing   | `contents: read`  | None        |
-| `publish` | Publication is missing   | `id-token: write` | `release`   |
-| `binaries` | The plan asks to record a version above 0.20.0 | `contents: read`  | None        |
-| `record`  | The plan asks to record  | `contents: write` | `release`   |
+| `build`   | Either unit misses a publication | `contents: read`  | None        |
+| `publish` | Either unit misses a publication | `id-token: write` | `release`   |
+| `binaries` | The tool's plan asks to record | `contents: read`  | None        |
+| `record`  | Either plan asks to record | `contents: write` | `release`   |
 
-`plan` checks out `main` with full history, installs the release tool, and runs `loom release plan` from `typescript/`. It reports `version`, `publish`, `record`, `provenanceCommit`, `binaries`, and `libraries` as job outputs. `binaries` is whether the plan asks to record a version above 0.20.0, the condition the `binaries` job runs on. `libraries` is a compact JSON array of the participating directories. No job uploads the plan, because the `record` job derives it again from the same checkout.
+`tool` builds the [release tool](#release-tool) from the checkout and uploads its packed tarball as the `release-tool` artifact.
+
+`plan` checks out `main` with full history, installs the release tool, and runs `loom release plan` from `typescript/` once for each unit, the libraries first. A plan that fails stops the run before anything is published. The job reports `publish` and `libraries` for both units together, `record` for each unit, and the tool's `version`, `publish` and `provenanceCommit`. `libraries` is a compact JSON array of the directories of the units that miss a publication. No job uploads the plans, because the `record` job derives them again from the same checkout.
 
 `build` checks out the commit the run attests, installs with a frozen lockfile, builds, and runs `pnpm check:packed`. It then packs each directory in `libraries` with `pnpm --dir <directory> pack`, so a private or non-participating package is never packed. It uploads the tarballs as the `release-tarballs` artifact.
 
-npm shows the README a version was published with, so each packed README links to the docs at its own version's tag. Each published package's `prepack` script runs `typescript/scripts/readme-links.mjs pin`, which rewrites every `blob/main/` link in its README to `blob/typescript/v<version>/`, taking the version from the package's `package.json`, and its `postpack` script runs `unpin`, which restores the source README. The source READMEs keep `blob/main/`, so they read correctly on GitHub between releases. A link is live once the release creates its tag. `pnpm check:packed` fails when a packed README links anywhere else in the repository or when packing leaves a source README changed, and `typescript/packages/core/tests/readme-links.test.ts` fails when a source README links into the repository other than through an absolute `blob/main/` URL, which also catches a README a failed pack left rewritten. A relative link counts as one of those, a Markdown link or an HTML `src` or `href` alike, because npm resolves it against the default branch, so a package README links to the repository's files only by absolute URL.
+npm shows the README a version was published with, so each packed README links to the docs at its own version's tag. Each published package's `prepack` script runs `typescript/scripts/readme-links.mjs pin`, which rewrites every `blob/main/` link in its README to the tag of its own unit, `blob/typescript/v<version>/` for a library and `blob/loom/v<version>/` for the tool, taking the version from the package's `package.json`, and its `postpack` script runs `unpin`, which restores the source README. The source READMEs keep `blob/main/`, so they read correctly on GitHub between releases. A link is live once the release creates its tag. `pnpm check:packed` fails when a packed README links anywhere else in the repository or when packing leaves a source README changed, and `typescript/packages/core/tests/readme-links.test.ts` fails when a source README links into the repository other than through an absolute `blob/main/` URL, which also catches a README a failed pack left rewritten. A relative link counts as one of those, a Markdown link or an HTML `src` or `href` alike, because npm resolves it against the default branch, so a package README links to the repository's files only by absolute URL.
 
-`binaries` checks out the commit the Release records, `provenanceCommit` from the plan, or the head while the version is unpublished, because the run publishes the head. It installs with a frozen lockfile, builds, and compiles the `loom` binary for each platform from `typescript/packages/loom` with `loom build --release --target bun-<platform>`, for `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `linux-x64-musl`, and `linux-arm64-musl`, each named `loom-<platform>`, and writes their `SHA256SUMS`. Bun compiles every platform on the Linux runner. It uploads them as the `release-binaries` artifact. For a published version whose plan has no `provenanceCommit` yet, the job fails, and a later run builds the attested commit. It runs whenever the plan asks to record a version above 0.20.0, so a Release whose binaries went missing gets them from a later run, and a run that only records still compiles them from the commit the Release names.
+`binaries` checks out the commit the Release records, `provenanceCommit` from the plan, or the head while the version is unpublished, because the run publishes the head. It installs with a frozen lockfile, builds, and compiles the `loom` binary for each platform from `typescript/packages/loom` with `loom build --release --target bun-<platform>`, for `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `linux-x64-musl`, and `linux-arm64-musl`, each named `loom-<platform>`, and writes their `SHA256SUMS`. Bun compiles every platform on the Linux runner. It uploads them as the `release-binaries` artifact. For a published version whose plan has no `provenanceCommit` yet, the job fails, and a later run builds the attested commit. It runs whenever the tool's plan asks to record, so a Release whose binaries went missing gets them from a later run, and a run that only records still compiles them from the commit the Release names.
 
 `publish` runs Node.js 24 for npm 11.5.1 or newer, which trusted publishing requires. It has no checkout, because the repository's `devEngines` setting makes npm refuse to run inside one. For each tarball it reads the registry first with `npm view <name>@<version> version`. A version the registry already carries is skipped. Every other version is published with `npm publish --access public --provenance --ignore-scripts`, and a failed publication fails the job.
 
-`record` checks out `main` with full history, installs the release tool, downloads the `release-binaries` artifact, runs `loom release plan` again, and then runs `loom release record` with that plan, and with `--binaries` naming the artifact's folder when `binaries` ran, both from `typescript/`. It installs and builds nothing from the checkout. It runs after a successful publication, and also when `build` and `publish` were both skipped, and only when `binaries` succeeded or was skipped, which is the case for a version that is already on the registry.
+`record` checks out `main` with full history, installs the release tool, downloads the `release-binaries` artifact, and then, for each unit whose plan asks to record, the libraries first, runs `loom release plan` again and `loom release record` with that plan, both from `typescript/`. The tool's record takes `--binaries` naming the artifact's folder. The job builds nothing from the checkout. It runs after a successful publication, and also when `build` and `publish` were both skipped, and only when `binaries` succeeded or was skipped, which is the case for a version that is already on the registry.
 
 Every third-party action is pinned to a full commit SHA with its version tag in a comment. GitHub-owned `actions/*` stay on their major tags.
 
@@ -57,13 +80,17 @@ The packed consumer runs in CI under Node and Bun, each selected by `LOOM_TEST_R
 
 ## Release tool
 
-The `plan` and `record` jobs run the published `@loomcli/loom` that `.github/release-tool` pins. The Rust workflow's `plan` job runs it too, for `loom changelog notes`.
+The `plan` and `record` jobs run one copy of `@loomcli/loom`, installed outside the checkout so that the install leaves the working tree the plan reads untouched.
 
-An explicit `release cut --target VERSION` is recorded in the synchronized manifests and changelog before merge. The PR guard builds the checkout's tool to validate that target. The pinned `plan` and `record` commands read the committed version, so target selection requires no new workflow option or release-tool bootstrap.
+That copy is built from the checkout until the tool's first own release. No published version can plan two units: 0.22.0 stops with `Publishable library versions must match.` as soon as the versions differ. The `tool` job, which has read access alone, builds and packs `@loomcli/loom`. `plan` and `record` install that tarball with `npm install --ignore-scripts`. The package has no runtime dependencies, so the install downloads nothing. After `loom/v0.23.0` or a later first release, an ordinary PR moves the pin in `.github/release-tool` to it, removes the `tool` job, and returns both jobs to the pinned copy.
+
+`.github/release-tool` pins the published `@loomcli/loom` that the Rust workflow's `plan` job runs, for `loom changelog notes`.
+
+An explicit `release cut --target VERSION` or `changelog write --target VERSION` is recorded in the unit's manifests and changelog before merge. The PR guard builds the checkout's tool to validate that target. The `plan` and `record` commands read the committed version, so target selection requires no new workflow option or release-tool bootstrap.
 
 `.github/release-tool/package.json` names `@loomcli/loom` at one exact version, and `.github/release-tool/package-lock.json` pins it and every package it depends on by integrity. Each job copies both files into `$RUNNER_TEMP/release-tool`, outside the checkout so the install leaves the working tree the plan reads untouched, and runs `npm ci --ignore-scripts` there. The jobs then run `$RUNNER_TEMP/release-tool/node_modules/.bin/loom` from the checkout.
 
-A change to `release plan` or `release record` therefore reaches the workflow one release later: a release publishes it, and then the pin moves to that version. The pinned version must carry every command and option the workflow calls. The `build` job still installs and builds the workspace, because it packs the release from the commit the run attests.
+Once the workflow runs a pinned copy, a change to `release plan` or `release record` reaches it one tool release later: a release publishes it, and then the pin moves to that version. The pinned version must carry every command and option the workflow calls. The `build` job still installs and builds the workspace, because it packs the release from the commit the run attests.
 
 Dependabot proposes each new version of the release tool as a pull request. To move the pin by hand, set the exact version in `.github/release-tool/package.json`, then regenerate the lockfile from that directory, which npm treats as its own project:
 
@@ -104,15 +131,16 @@ Both also accept `--request-timeout-ms` (default 30000). Every request carries t
 ### `loom release plan`
 
 ```sh
-pnpm loom release plan --repository owner/name --output plan.json
+pnpm loom release plan --unit libraries --repository owner/name --output plan.json
 ```
 
-`--repository` and `--output` are required. `--head` defaults to `HEAD`.
+`--unit`, `--repository` and `--output` are required. `--unit` takes `libraries` or `loom`. `--head` defaults to `HEAD`.
 
-The command reads the participating libraries at the head, takes their synchronized version, and resolves the cut commit: the first-parent commit that set that version. It extracts the notes for the release from the `v<version>` section of `CHANGELOG.md`, and fails when the heading is absent or the section carries no notes. Each relative link in the notes resolves from the repository root, as the Release resolves it, so `../docs/core/host.md` in `typescript/CHANGELOG.md` becomes `docs/core/host.md`, as [`loom changelog notes`](../toolchain/changelog.md) states. It then reads each library from the registry, the tag, and the Release, and writes this plan to `--output`:
+The command reads the unit's packages at the head, takes their version, and resolves the cut commit: the first-parent commit that set that version. It extracts the notes for the release from the `v<version>` section of the unit's changelog, and fails when the heading is absent or the section carries no notes. Each relative link in the notes resolves from the repository root, as the Release resolves it, so `../docs/core/host.md` in `typescript/CHANGELOG.md` becomes `docs/core/host.md`, as [`loom changelog notes`](../toolchain/changelog.md) states. It then reads each library from the registry, the tag, and the Release, and writes this plan to `--output`:
 
 ```json
 {
+  "unit": "libraries",
   "version": "0.2.0",
   "head": "<sha>",
   "cutCommit": "<sha>",
@@ -130,13 +158,15 @@ Each `directory` is relative to the [workspace directory](#workspace-directory).
 
 The manifests carry `0.0.0` until the initial cut. That version is never published, tagged, or released, so the command reports it as the unreleased version with nothing to reconcile and writes a plan with `publish: false`, `record: false`, and empty notes. It reads no registry and needs no changelog section. Every other version carries the notes of its section.
 
-A Release is incomplete when an expected asset is missing or unfinished. The expected assets are the npm pack names of the participating libraries and, for a version above 0.20.0, the six `loom-<platform>` binaries and `SHA256SUMS`, and an asset counts as finished only when GitHub reports its state as `uploaded` and its size above 0. One Release is complete despite carrying no expected asset: a Release that carries other assets and none of the expected ones was recorded by another process, and the workflow leaves it alone.
+A Release is incomplete when an expected asset is missing or unfinished. The expected assets are the npm pack names of the unit's packages and, for the tool, the six `loom-<platform>` binaries and `SHA256SUMS`, and an asset counts as finished only when GitHub reports its state as `uploaded` and its size above 0. One Release is complete despite carrying no expected asset: a Release that carries other assets and none of the expected ones was recorded by another process, and the workflow leaves it alone.
 
 `provenanceCommit` is the commit the registry attests for the published libraries, and it is null while the version is unpublished or the registry reports no attestation yet. Every published library must attest the same commit.
 
 The tag is checked on every run. A published version fails the run when the tag names any commit other than `provenanceCommit`. An unpublished version fails the run when the tag names any commit other than the head.
 
-Before it plans a publication, the command also confirms that the bytes at the head are the bytes of the cut. It refuses when anything under `packages/`, which holds the libraries and the private packages they bundle, `pnpm-lock.yaml`, `package.json`, `pnpm-workspace.yaml`, `tsconfig.json`, `scripts/build.mjs`, `scripts/build-loom.mjs`, `scripts/bundle-libraries.mjs`, `scripts/bundle-notices.mjs`, `scripts/clean.mjs`, `scripts/readme-links.mjs`, or the Rust authoring skill in `rust/skills/loom-rust/` changed between the cut commit and the head, because npm provenance names the head commit. Changes under `docs/` and to root Markdown files are not in that set and never refuse a publication.
+Before it plans a publication of the tool, the command reads each library from the registry at the version the tool carries. If one is absent, it fails, names the libraries and the version, and says to publish them first.
+
+Before it plans a publication, the command also confirms that the bytes at the head are the bytes of the cut. It refuses when anything under `packages/`, which holds the libraries and the private packages they bundle, `pnpm-lock.yaml`, `package.json`, `pnpm-workspace.yaml`, `tsconfig.json`, `scripts/build.mjs`, `scripts/build-loom.mjs`, `scripts/bundle-libraries.mjs`, `scripts/bundle-notices.mjs`, `scripts/clean.mjs`, `scripts/readme-links.mjs`, or the Rust authoring skill in `rust/skills/loom-rust/` changed between the cut commit and the head, because npm provenance names the head commit. For the libraries, changes under `packages/loom/` and to the Rust authoring skill are not in that set, because no library carries them. For the tool, the whole set applies, because its bundle carries library code. Changes under `docs/` and to root Markdown files are not in that set and never refuse a publication.
 
 Each refusal names the version, the commits, and the changed paths, and states that the version must be abandoned as unpublished and superseded by the next cut.
 
@@ -148,15 +178,15 @@ Success prints a summary of the version, the two commits, each library, the tag,
 pnpm loom release record --repository owner/name --plan plan.json
 ```
 
-`--repository` and `--plan` are required. `--retry-attempts` defaults to 8, and `--retry-delay-ms` defaults to 5000. The delay doubles for each attempt and stops at 60000, because the registry and the GitHub API both propagate a write with a delay.
+`--repository` and `--plan` are required. The plan names the unit. `--binaries` is required for the tool's plan and refused for the libraries'. `--retry-attempts` defaults to 8, and `--retry-delay-ms` defaults to 5000. The delay doubles for each attempt and stops at 60000, because the registry and the GitHub API both propagate a write with a delay.
 
 The command reconciles in this order, and reads before each write:
 
 1. For each library it reads the published version, its `dist.tarball`, and its `dist.integrity`. It reads the npm provenance attestation and takes the commit the build resolved. The attestation must pass three checks: its subject must carry the package URL of the released version, `pkg:npm/<name with @ percent-encoded as %40>@<version>`; its first resolved dependency must name exactly `git+https://github.com/<repository>@refs/heads/main`; and the commit it resolved must be the head of the checkout or an ancestor of it. Every library must name the same commit, and the downloaded tarball must match its integrity digest.
-2. It creates the annotated tag `typescript/v<version>` at the attested commit when the tag is absent, reuses a tag that already names that commit, and fails on a tag that names any other commit.
-3. It creates the Release on that tag with the plan's notes when the Release is absent. It reuses an existing Release and never edits its notes. GitHub makes a new Release the repository's latest, which the root `install.sh` reads to install `loom` when no version is named, so the repository's TypeScript Releases own the latest release, and every other language's release workflow creates its Release with `--latest=false`.
+2. It creates the unit's annotated tag at the attested commit when the tag is absent, reuses a tag that already names that commit, and fails on a tag that names any other commit.
+3. It creates the Release on that tag with the plan's notes when the Release is absent. It reuses an existing Release and never edits its notes. The root `install.sh` installs `loom` from the repository's latest release when no version is named, so the tool's Release is created as the latest. The libraries' Release is created with `make_latest` set to `false`, and every other language's workflow creates its Release with `--latest=false`.
 4. For each library the expected asset carries the npm pack name: the package name without its leading `@` and with `/` replaced by `-`, then the version and `.tgz`. `@loomcli/core` at 0.2.0 gives `loomcli-core-0.2.0.tgz`. It uploads the asset when no asset carries that name. An asset that GitHub does not report as `uploaded` with a size above 0 is an interrupted upload: the command deletes it and uploads again. A finished asset is kept and never replaced. Before it sends the token, the command checks that the Release's `upload_url` names the origin of `--github-api` or `https://uploads.github.com`.
-5. With `--binaries <folder>`, it reads `SHA256SUMS` in the folder and checks that it lists each of the six `loom-<platform>` binaries, and that each binary's digest matches its line, before the first write. Each `loom-<platform>` binary and `SHA256SUMS` the Release already carries as finished must match the folder too: `SHA256SUMS` byte for byte, and a binary by its digest in the folder's `SHA256SUMS`. A mismatch fails the command before it writes. It then uploads each binary and `SHA256SUMS` as in step 4: a missing or unfinished asset is uploaded, and a finished one is kept, so a later run never replaces a binary a Release already carries. A folder that lacks a binary, or whose `SHA256SUMS` disagrees with one, fails the command before it writes. Without `--binaries`, it uploads no binary.
+5. For the tool, it reads `SHA256SUMS` in the folder and checks that it lists each of the six `loom-<platform>` binaries, and that each binary's digest matches its line, before the first write. Each `loom-<platform>` binary and `SHA256SUMS` the Release already carries as finished must match the folder too: `SHA256SUMS` byte for byte, and a binary by its digest in the folder's `SHA256SUMS`. A mismatch fails the command before it writes. It then uploads each binary and `SHA256SUMS` as in step 4: a missing or unfinished asset is uploaded, and a finished one is kept, so a later run never replaces a binary a Release already carries. A folder that lacks a binary, or whose `SHA256SUMS` disagrees with one, fails the command before it writes.
 
 The command prints every read, reuse, and write it made.
 
@@ -167,7 +197,7 @@ Recovery has three modes. Take them in order.
 1. **Re-run the failed job.** A network failure, a registry timeout, or a cancelled runner needs nothing else. The run reads the current state and continues from it.
 2. **Fix the workflow on `main`, then dispatch it.** A defect in the workflow is fixed through an ordinary PR. Dispatch the workflow from `main` afterwards. It publishes only while every build input that `loom release plan` compares is unchanged since the cut commit.
 
-   A defect in the release commands lives in the pinned, published CLI, so a fix in `typescript/packages/loom` reaches the workflow only after a release publishes it. When an earlier published version works, a PR moves the pin back to it. When the defect blocks the release that would publish its fix, a PR switches the `plan` and `record` jobs to install the workspace and run `node packages/loom/dist/main.js` after `pnpm build` for that release, and a later PR restores the release tool and moves its pin to the fixed version.
+   Once the workflow runs a pinned copy, a defect in the release commands lives in the published CLI, so a fix in `typescript/packages/loom` reaches the workflow only after a release publishes it. When an earlier published version works, a PR moves the pin back to it. When the defect blocks the release that would publish its fix, a PR switches the `plan` and `record` jobs to install the workspace and run `node packages/loom/dist/main.js` after `pnpm build` for that release, and a later PR restores the release tool and moves its pin to the fixed version.
 3. **Fix forward with a new cut.** Nothing is ever repaired in place. What the next cut says depends on whether bytes reached the registry.
 
 A version that never published is abandoned as unpublished. This happens when the plan refuses publication, for example after a tag landed at the wrong commit or a participating file changed after the cut. The version never reaches the registry, the material-change baseline stays the commit that set it, and the next cut supersedes it. Say so in the narrative of the next cut.

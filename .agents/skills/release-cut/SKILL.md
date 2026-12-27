@@ -1,6 +1,6 @@
 ---
 name: release-cut
-description: Prepare a Loom CLI library release pull request from pending change fragments, or resume an existing release cut for review.
+description: Prepare a release pull request for Loom's TypeScript libraries or for the loom tool from pending change fragments, or resume an existing release cut for review.
 ---
 
 # Prepare a release cut
@@ -8,6 +8,10 @@ description: Prepare a Loom CLI library release pull request from pending change
 Produce one reviewable release commit and a ready-for-review PR. Use the existing compiler and version writer for every generated file.
 
 This procedure prepares a cut. Merging the release PR is the only authorization to publish; the [release workflow](../../../docs/maintaining/release-workflow.md) then reconciles the registry, the version tag, and the GitHub Release with the merged manifest version. A successful local guard does not prove release readiness.
+
+## Choose the release unit
+
+A cut releases one [release unit](../../../docs/maintaining/release-workflow.md#release-units): the TypeScript libraries or the `loom` tool. The sections below describe a library cut. For a tool cut, read [Cut the loom tool](#cut-the-loom-tool) first, which names what differs. When both units have pending changes to release, publish the libraries first.
 
 ## Establish the release inputs
 
@@ -54,8 +58,8 @@ The release guard fails a cut whose authoring skill, `typescript/packages/loom/s
 1. Learn the target version. In the `typescript/` workspace directory of a checkout of the cut base, install with the frozen lockfile and run `pnpm run build`, because `pnpm loom` runs the built `dist`. Then run `pnpm loom release cut --dry-run --date YYYY-MM-DD`, with the same `--target VERSION` when one is specified, and read the version it prints.
 2. Read every pending feature and breaking fragment, and the cycle diff where a fragment is unclear, against what `SKILL.md` and each file in `references/` teach. Update each passage a change makes wrong or incomplete.
 3. Set `metadata.version` in `SKILL.md` to the target version, even when nothing else changes.
-4. Open the preparatory PR. A version-only change takes the `skip-changelog` label, with the reason that it records the skill's release review. A change to what the skill teaches takes a fragment that describes the change.
-5. When that fragment raises the minimum version past the target, repeat from step 1 at the new target. Once the PR merges, refresh the cut base.
+4. Open the preparatory PR. A version-only change takes the `skip-changelog` label, with the reason that it records the skill's release review. A change to what the skill teaches takes a tool fragment, in `typescript/packages/loom/.changes/`, because the tool ships the skill.
+5. Once the PR merges, refresh the cut base.
 
 ## Prepare in isolation
 
@@ -109,8 +113,27 @@ The squash merge is the only publication step. Watch the `Release` workflow run 
 
 - Every participating package is on npm at the new version with `latest` pointing at it, and its provenance names the commit the run published from. That is the merge commit, unless a dispatch recovered the release after later commits landed on `main`.
 - The annotated tag `typescript/v<version>` exists at the commit the run published from.
-- The GitHub Release `typescript/v<version>` exists on that tag with the changelog section as its notes, and as its assets one registry tarball per package, the six `loom-<platform>` binaries, and `SHA256SUMS`. It is the repository's latest release.
+- The GitHub Release `typescript/v<version>` exists on that tag with the changelog section as its notes, and as its assets one registry tarball per package. It is not the repository's latest release, which stays the tool's.
 
-Each release runs the published Loom CLI that `.github/release-tool` pins, not the CLI in the cut: when the cycle changed `loom release plan` or `loom release record`, that release still ran the pinned version. Once the release is confirmed, move the pin to the new version through an ordinary PR, as the [release workflow reference](../../../docs/maintaining/release-workflow.md#release-tool) describes; Dependabot also proposes it.
+The [release workflow reference](../../../docs/maintaining/release-workflow.md#release-tool) states which copy of the Loom CLI the workflow runs, and when to move its pin.
 
 If the run failed, follow the recovery order in the [release workflow reference](../../../docs/maintaining/release-workflow.md): re-run the failed job, dispatch the workflow on `main` after fixing the workflow, or abandon the version unpublished and cut the next one. Never publish, tag, or create a Release by hand.
+
+## Cut the loom tool
+
+Follow the sections above with these differences:
+
+1. **Inputs.** The unit is `@loomcli/loom` alone. Its fragments are in `typescript/packages/loom/.changes/`, its changelog is `typescript/packages/loom/CHANGELOG.md`, and its tag is `loom/v<version>`. Version 0.22.0 and earlier are tagged `typescript/v<version>`.
+2. **Libraries first.** Check that the version in `typescript/packages/core/package.json` is published and tagged `typescript/v<version>`. The PR guard refuses the cut without that tag.
+3. **The skills.** Compare what `loom-typescript` and `loom-rust` teach with the published libraries of each language, and read the pending library fragments for behavior a skill already describes. If a skill teaches behavior that no published library has, release that language's libraries first.
+4. **Prepare.** In `typescript/packages/loom/` of the isolated checkout, after the build, run the public commands in place of `release cut`:
+
+   ```sh
+   node dist/main.js changelog check
+   node dist/main.js changelog write --dry-run --date YYYY-MM-DD
+   node dist/main.js changelog write --date YYYY-MM-DD
+   ```
+
+   Pass the same `--target` and `--narrative` to both `write` commands when the cut has them. The diff holds the version in `package.json`, the new changelog section, and the consumed fragments. The lockfile does not change.
+5. **Title.** Use `chore(release): Release loom/v<version> - <description>`.
+6. **Confirm.** `@loomcli/loom` is on npm with `latest` pointing at the version, the tag `loom/v<version>` exists at the published commit, and the GitHub Release holds the tarball, the six `loom-<platform>` binaries, and `SHA256SUMS`. It is the repository's latest release, and `install.sh` with no version installs it.

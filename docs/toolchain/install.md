@@ -140,12 +140,20 @@ The installer script, self-update, and the Homebrew formula use the same release
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/dbtlr/loomcli/main/install.sh | sh
-curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/dbtlr/loomcli/main/install.sh | sh -s -- 0.21.0
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/dbtlr/loomcli/main/install.sh | sh -s -- 0.23.0
 ```
 
-Each release of `@loomcli/loom` also publishes `loom` as a compiled binary: one asset per platform, named `loom-<os>-<arch>` with `-musl` for a musl Linux build as [The assets](#the-release-shape) names them, and a `SHA256SUMS` beside them, on the repository's `typescript/v<version>` GitHub Release. A binary installed from it needs no Node or Bun to run.
+Each release of `@loomcli/loom` also publishes `loom` as a compiled binary: one asset per platform, named `loom-<os>-<arch>` with `-musl` for a musl Linux build as [The assets](#the-release-shape) names them, and a `SHA256SUMS` beside them, on the repository's `loom/v<version>` GitHub Release. A binary installed from it needs no Node or Bun to run.
 
-- **The route.** The repository's root `install.sh` is the installer script `loom init` renders for `@loomcli/loom`, whose configuration file sets `tagPrefix` to `typescript/`. A version installs the binary from `typescript/v<version>`, and no version installs it from the repository's latest release. The repository marks only its TypeScript releases as latest, and every other language's GitHub Release is created with `--latest=false`, so from the first release after 0.20.0 the latest release carries the `loom` binaries once its recording finishes.
+- **The route.** The repository's root `install.sh` is the installer script `loom init` renders for `@loomcli/loom`, whose configuration file sets `tagPrefix` to `loom/`. A version installs the binary from `loom/v<version>`, and no version installs it from the repository's latest release. The repository marks only the tool's releases as latest.
+- **Updating.** `loom` has no self-update command. Run the script again to replace an installed binary with the latest release.
+- **0.21.0 and 0.22.0.** These versions shipped on the TypeScript libraries' releases, under `typescript/v<version>`. Install one with the script at its own tag:
+
+  ```sh
+  curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/dbtlr/loomcli/typescript/v0.22.0/install.sh | sh -s -- 0.22.0
+  ```
+
+  A saved copy of one of those scripts still installs the latest release when it names no version. It cannot install a later version by number, so download the current script for that.
 - **What it carries.** The binary holds the files `loom` otherwise reads beside its bundle, the reader scripts the TypeScript adapter runs under Bun and the two authoring skills `loom init` writes, `loom-typescript` and `loom-rust`. It writes the reader script a run hands to Bun to the run's temporary folder, removed when the run ends, and `loom init` writes an authoring skill from what the binary carries. Apart from the hidden release commands, which resolve pnpm beside the npm package, it reads nothing beside itself, so the binary alone is the installation.
 - **What still needs a runtime.** A TypeScript application still installs `@loomcli/loom` as a development dependency, and the TypeScript adapter still needs Bun on the `PATH` for the jobs that load the application or build it, under [One package directory](build.md#one-package-directory). A Rust package needs cargo for the same jobs. The jobs that read only files, such as `loom changelog check` and `loom changelog write`, need neither.
 
@@ -178,7 +186,7 @@ With no applicable pin, even outside a project, the launcher uses the exact CLI 
 
 ### Downloads and offline use
 
-The first invocation for a version and platform uses `curl` over HTTPS to fetch the [official binary](#the-loom-binary) and its release's `SHA256SUMS` from GitHub. It uses the [installer's platform names and checksum format](#the-release-shape). Unsupported platforms, missing or conflicting checksums, incomplete downloads and digest mismatches fail before execution. Only a verified binary enters the cache. The launcher writes no installation record.
+The first invocation for a version and platform uses `curl` over HTTPS to fetch the [official binary](#the-loom-binary) and its release's `SHA256SUMS` from GitHub. Versions through 0.22.0 come from the `typescript/v<version>` release, and later ones from `loom/v<version>`. It uses the [installer's platform names and checksum format](#the-release-shape). Unsupported platforms, missing or conflicting checksums, incomplete downloads and digest mismatches fail before execution. Only a verified binary enters the cache. The launcher writes no installation record.
 
 The cache lives under `$XDG_CACHE_HOME/loomcli` when that directory variable is absolute, otherwise under `$HOME/.cache/loomcli`. If neither variable gives an absolute path, the Cargo launcher stops before downloading and asks you to set `HOME`. A repeat run checks the binary against the saved digest and needs no network for a valid hit. A damaged or incomplete entry needs a fresh verified download. Run `cargo loom --version` in the checkout before going offline to fill the cache for that project. The command you run may have its own network requirements.
 

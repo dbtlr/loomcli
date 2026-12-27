@@ -4,11 +4,11 @@ description: Pull request rules and examples for fix, feature, and breaking libr
 
 # Change fragments
 
-This directory holds the pending entries for the root [changelog](../CHANGELOG.md). Run `pnpm loom changelog check` to validate the pending fragments. The [compiler reference](../docs/maintaining/changelog-compiler.md) describes the synchronized release cut and its dry run. The [PR guard reference](../../docs/maintaining/pr-guards.md) describes automated fragment admission and version checks.
+This directory holds the pending entries for the libraries' [changelog](../CHANGELOG.md). A change to the `loom` tool goes in [its own fragment folder](../packages/loom/.changes/README.md), because the two [release separately](../../docs/maintaining/release-workflow.md#release-units). A pull request that changes both for a consumer adds a fragment to each. Run `pnpm loom changelog check` to validate the pending fragments. The [compiler reference](../docs/maintaining/changelog-compiler.md) describes the synchronized release cut and its dry run. The [PR guard reference](../../docs/maintaining/pr-guards.md) describes automated fragment admission and version checks.
 
 ## Choose a fragment or a skip label
 
-For a change observable by a published library's consumer, add one fragment per PR. Examples include public exports, inferred types, accepted inputs, output, errors, and supported runtime requirements.
+For a change observable by a published library's consumer, add one library fragment per PR. Examples include public exports, inferred types, accepted inputs, output, errors, and supported runtime requirements.
 
 For a change without a consumer-visible effect, apply the PR label `skip-changelog` and explain why in the PR description. Examples include internal refactors that preserve behavior, tests, repository chores, and documentation without behavior changes.
 
@@ -123,7 +123,7 @@ When a later PR changes or removes a result described by an earlier fragment, am
 
 ## Keep release versions separate from feature PRs
 
-All publishable first-party libraries share one exact version. The compiler increments from that current `package.json` version, and rejects mismatched library versions. During `0.x`, a breaking or feature fragment advances the minor and resets the patch, and a fix fragment advances the patch. These automatic bumps also set the minimum for an explicit `loom release cut --target VERSION`. A larger target does not change fragment kinds or migration requirements. The release section lists entries under `### Breaking Changes`, `### Features`, and `### Fixes`. The first release defaults to `0.1.0`; manifests remain at `0.0.0` until that cut.
+All publishable first-party libraries except the `@loomcli/loom` tool share one exact version. The compiler increments from that current `package.json` version, and rejects mismatched library versions. During `0.x`, a breaking or feature fragment advances the minor and resets the patch, and a fix fragment advances the patch. These automatic bumps also set the minimum for an explicit `loom release cut --target VERSION`. A larger target does not change fragment kinds or migration requirements. The release section lists entries under `### Breaking Changes`, `### Features`, and `### Fixes`. The first release defaults to `0.1.0`; manifests remain at `0.0.0` until that cut.
 
 Keep library manifest versions unchanged in ordinary PRs. Leave fragments pending for the release cut instead of editing release history or adding an Unreleased section. Only release preparation uses `pnpm loom release cut`.
 
