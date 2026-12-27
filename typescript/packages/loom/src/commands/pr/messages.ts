@@ -12,19 +12,22 @@ const escaped = escapeControlCharacters;
 const prShallow = 'PR checks require full Git history.';
 
 const expectedReleaseTitle =
-  'Expected release title: chore(release): Release typescript/v<version> - <description>';
+  'Expected release title: chore(release): Release typescript/v<version> - <description> or chore(release): Release loom/v<version> - <description>';
 
 const releaseBranchBehind =
   'Release branch must include the current base commit. Update the release cut.';
 
-const fragmentsAfterCut = 'No fragments may remain after a release cut.';
+function fragmentsAfterCut(changes: string): string {
+  return `No fragments may remain in ${escaped(changes)}/ after a release cut.`;
+}
 
 function versionMustStay(path: string, current: string): string {
   return `${escaped(path)}: ordinary PR version must stay ${escaped(current)}.`;
 }
 
-const fragmentRequired =
-  'Build-affecting PRs require an added or modified fragment or skip-changelog.';
+function fragmentRequired(path: string, unit: string, changes: string): string {
+  return `${escaped(path)} affects the ${escaped(unit)} unit, so the PR requires an added or modified fragment or skip-changelog. Add the fragment to ${escaped(changes)}/ or the label to the PR.`;
+}
 
 function skillMissing(path: string, output: string): string {
   return `${escaped(path)} must exist at the head of a release PR as a regular file, so add it in an ordinary PR before the cut: ${output}`;
@@ -45,15 +48,23 @@ function skillVersionUnset(path: string, output: string, version: string): strin
 }
 
 function skillVersionMismatch(path: string, found: string, version: string): string {
-  return `${escaped(path)} carries metadata.version ${escaped(found)}, not title version ${escaped(version)}. Review the skill against the release and set its metadata.version to "${escaped(version)}" in an ordinary PR before the cut.`;
+  return `${escaped(path)} carries metadata.version ${escaped(found)}, not ${escaped(version)}, the version of the libraries. Review the skill against that release and set its metadata.version to "${escaped(version)}" in an ordinary PR before the cut.`;
 }
 
-const changelogRewritten = 'CHANGELOG.md must preserve its introduction and earlier releases.';
+function changelogRewritten(file: string): string {
+  return `${escaped(file)} must preserve its introduction and earlier releases.`;
+}
 
-const noCompiledHeading = 'CHANGELOG.md requires a compiled release heading and date.';
+function noCompiledHeading(file: string): string {
+  return `${escaped(file)} requires a compiled release heading and date.`;
+}
 
-function librariesOffTitle(version: string): string {
-  return `Every participating library must carry title version ${escaped(version)}.`;
+function versionOffTitle(unit: string, version: string): string {
+  return `Every package of the ${escaped(unit)} unit must carry title version ${escaped(version)}.`;
+}
+
+function carriedTagMissing(tag: string): string {
+  return `Tag ${escaped(tag)} does not exist, and the loom tool carries the libraries at that version, so release the libraries first.`;
 }
 
 const librariesChanged = 'Release cuts cannot change participating libraries.';
@@ -73,23 +84,26 @@ function fileModeChanged(path: string): string {
 const lockfileMismatch =
   'pnpm-lock.yaml must match the version writer; unrelated lockfile changes need an ordinary PR.';
 
-const sectionNotCompiled =
-  'CHANGELOG.md must contain the compiler output for the consumed fragments.';
+function sectionNotCompiled(file: string): string {
+  return `${escaped(file)} must contain the compiler output for the consumed fragments.`;
+}
 
-const oneCompiledSection = 'CHANGELOG.md must contain exactly one compiled release section.';
+function oneCompiledSection(file: string): string {
+  return `${escaped(file)} must contain exactly one compiled release section.`;
+}
 
 // Commands: pull requests.
 
 const prChecksPassed = 'PR checks passed.';
 
 export {
+  carriedTagMissing,
   changelogRewritten,
   expectedReleaseTitle,
   fileModeChanged,
   fragmentRequired,
   fragmentsAfterCut,
   librariesChanged,
-  librariesOffTitle,
   lockfileMismatch,
   noCompiledHeading,
   oneCompiledSection,
@@ -107,4 +121,5 @@ export {
   skillWithoutFrontmatter,
   skillWithoutVersion,
   versionMustStay,
+  versionOffTitle,
 };

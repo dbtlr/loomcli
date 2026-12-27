@@ -37,6 +37,7 @@ function missing(response) {
 
 // A package that exists carries an earlier version, and the released version only once it is published.
 function packument(entry, name, host) {
+  const version = entry.version ?? state.version;
   const earlier = {
     dist: { integrity: 'sha512-earlier', tarball: `http://${host}/registry/tarballs/earlier.tgz` },
     name,
@@ -45,16 +46,14 @@ function packument(entry, name, host) {
   const released = {
     dist: {
       integrity: integrity(entry),
-      tarball: `http://${host}/registry/tarballs/${assetName(name, state.version)}`,
+      tarball: `http://${host}/registry/tarballs/${assetName(name, version)}`,
     },
     name,
-    version: state.version,
+    version,
   };
   return {
     name,
-    versions: entry.published
-      ? { '0.0.1': earlier, [state.version]: released }
-      : { '0.0.1': earlier },
+    versions: entry.published ? { '0.0.1': earlier, [version]: released } : { '0.0.1': earlier },
   };
 }
 
@@ -230,6 +229,11 @@ function github(request, response, url, host, body) {
     return;
   }
   if (request.method === 'POST' && path === `${repository}/releases`) {
+    // GitHub types make_latest as a string, and the default of a request without one is the latest.
+    if (!['false', 'legacy', 'true'].includes(body.make_latest)) {
+      send(response, 422, { message: 'make_latest is not one of "true", "false", "legacy".' });
+      return;
+    }
     writes.push({ body, method: 'POST', path });
     state.release = { assets: [], id: 900 };
     send(response, 201, releaseBody(host));

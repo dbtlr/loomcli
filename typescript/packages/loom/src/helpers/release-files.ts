@@ -98,7 +98,7 @@ async function updateLockfile(run: RunHost, root: string) {
  */
 export async function prepareLockfile(
   checkout: Checkout,
-  release: Pick<Release, 'libraries' | 'version'>,
+  release: Pick<Release, 'packages' | 'version'>,
   ref?: string,
 ) {
   const stage = mkdtempSync(join(checkout.host.tmpdir, 'loom-release-'));
@@ -128,7 +128,7 @@ export async function prepareLockfile(
         await readRegularFileBytes(checkout, `${location}${path}`, ref),
       );
     }
-    for (const library of release.libraries) {
+    for (const library of release.packages) {
       writeFileSync(join(stage, library.path), withVersion(library.source, release.version));
     }
     return await updateLockfile(checkout, stage);

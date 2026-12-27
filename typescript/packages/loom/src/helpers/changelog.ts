@@ -166,15 +166,20 @@ export async function landedFragments(
 }
 
 /**
- * The workspace's own fragments in landing order, as `landedFragments` reads them. Below the top of
- * the work tree, a fragment the move carried keeps the position it landed at before the move, at
- * the same path at the top, where the workspace sat. Every other fragment takes its position from
- * where the workspace sits now, so a fragment that reuses the name of one a cut consumed before the
- * move lands where it was added, and an uncommitted one has no position.
+ * The fragments of one of the workspace's release units, in `folder`, in landing order, as
+ * `landedFragments` reads them. Below the top of the work tree, a fragment the move carried keeps
+ * the position it landed at before the move, at the same path at the top, where the workspace sat.
+ * Every other fragment takes its position from where the workspace sits now, so a fragment that
+ * reuses the name of one a cut consumed before the move lands where it was added, and an
+ * uncommitted one has no position.
  */
-export async function landedWorkspaceFragments(checkout: Checkout, ref?: string) {
+export async function landedWorkspaceFragments(
+  checkout: Checkout,
+  ref?: string,
+  folder = conventionalFragments,
+) {
   const { up } = await readPlacement(checkout);
-  return await landedAt(checkout, ref, conventionalFragments, up);
+  return await landedAt(checkout, ref, folder, up);
 }
 
 /** The highest kind present, which decides the bump, or undefined for an empty set. */

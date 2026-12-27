@@ -5,21 +5,21 @@
  */
 import { escapeControlCharacters } from '@loomcli/core';
 
-import { releaseTag } from '../../helpers/release-tag.js';
-
 const escaped = escapeControlCharacters;
 
 // Repository reads.
 
-function noVersionCommit(version: string): string {
-  return `No first-parent commit sets version ${escaped(version)}, so set the version in a commit on the branch's first-parent history, or name the revision a cut covers with loom release cut --since <revision>.`;
+function noVersionCommit(version: string, packages: string): string {
+  return `No first-parent commit sets version ${escaped(version)} in ${escaped(packages)}, so set the version in a commit on the branch's first-parent history, or name the revision a cut covers with loom release cut --since <revision>.`;
 }
 
 // Synchronized releases.
 
 const initialNeedsZero = '--initial requires library version 0.0.0.';
 
-const noFragments = 'No fragments to release, so add a fragment to .changes/ first.';
+function noFragments(changes: string): string {
+  return `No fragments to release, so add a fragment to ${escaped(changes)}/ first.`;
+}
 
 const stableTargetOnly = 'Release target must be a stable 0.x version.';
 
@@ -31,8 +31,8 @@ function releaseWithoutEntries(version: string): string {
   return `Release v${escaped(version)} carries no entries, so it requires a narrative for its notes.`;
 }
 
-function tagExists(version: string): string {
-  return `Tag ${escaped(releaseTag(version))} already exists, so cut a version no tag names with loom release cut --target <version>.`;
+function tagExists(tag: string, cutCommand: string): string {
+  return `Tag ${escaped(tag)} already exists, so cut a version no tag names with ${escaped(cutCommand)} --target <version>.`;
 }
 
 // Lockfiles.
@@ -112,12 +112,12 @@ function integrityMismatch(subject: string, actual: string, integrity: string): 
 
 // Release plans.
 
-function noChangelogSection(version: string): string {
-  return `CHANGELOG.md has no v${escaped(version)} section, so restore the section the release cut wrote, then run the command again.`;
+function noChangelogSection(file: string, version: string): string {
+  return `${escaped(file)} has no v${escaped(version)} section, so restore the section the release cut wrote, then run the command again.`;
 }
 
-function sectionWithoutNotes(version: string): string {
-  return `CHANGELOG.md: the v${escaped(version)} section has no notes, so add its notes below the heading, then run the command again.`;
+function sectionWithoutNotes(file: string, version: string): string {
+  return `${escaped(file)}: the v${escaped(version)} section has no notes, so add its notes below the heading, then run the command again.`;
 }
 
 function abandonedVersion(version: string, reason: string): string {
@@ -174,6 +174,14 @@ const planWithoutNotes =
 
 function unreleasedPlan(version: string, head: string): string {
   return `${escaped(version)} is the unreleased version at head ${escaped(head)}, so there is nothing to reconcile.\nPublish: no. Record: no.`;
+}
+
+function carriedPlan(through: string, version: string, head: string): string {
+  return `The libraries' releases carried the loom tool through ${escaped(through)}, so ${escaped(version)} at head ${escaped(head)} has no release of its own and there is nothing to reconcile.\nPublish: no. Record: no.`;
+}
+
+function librariesUnpublished(names: readonly string[], version: string): string {
+  return `The registry lacks ${escaped(names.join(', '))} at ${escaped(version)}, the version this loom tool carries, so publish the libraries at ${escaped(version)} first, then run the command again.`;
 }
 
 function planHeading(tag: string, head: string, cutCommit: string): string {
@@ -279,6 +287,14 @@ function theAssetBytes(name: string): string {
   return `the bytes of the ${escaped(name)} asset`;
 }
 
+function binariesRequired(unit: string): string {
+  return `The Release of the ${escaped(unit)} unit carries the loom binaries, so name the folder that holds them and their SHA256SUMS with --binaries.`;
+}
+
+function binariesRefused(unit: string): string {
+  return `The Release of the ${escaped(unit)} unit carries no loom binaries, so run the command again without --binaries.`;
+}
+
 function binaryMissing(folder: string, name: string): string {
   return `${escaped(folder)} holds no ${escaped(name)}, so compile the six loom binaries into it and write their SHA256SUMS beside them, then run the command again.`;
 }
@@ -362,11 +378,14 @@ function wroteFormula(path: string): string {
 export {
   abandonedVersion,
   answerBrokeOff,
+  binariesRefused,
+  binariesRequired,
   binaryDigestMismatch,
   binaryListedTwice,
   binaryMissing,
   binaryUnlisted,
   carriedAssetDisagrees,
+  carriedPlan,
   changedDuringPreparation,
   changedSinceCut,
   checkoutChanged,
@@ -384,6 +403,7 @@ export {
   invalidFormulaPath,
   invalidJsonAnswer,
   keptAsset,
+  librariesUnpublished,
   libraryState,
   lockExists,
   lockfileInvalidYaml,

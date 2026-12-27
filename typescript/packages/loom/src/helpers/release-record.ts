@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 
 import {
+  binariesRefused,
+  binariesRequired,
   carriedAssetDisagrees,
   commitOutsideCheckout,
   createdRelease,
@@ -43,7 +45,7 @@ import { readProvenance, readPublished, tarballName, verifyIntegrity } from './r
 import { readBinaryFolder, sumsAsset } from './release-binaries.js';
 import type { BinaryFile, BinaryFolder } from './release-binaries.js';
 import type { ReleasePlan } from './release-plan.js';
-import { releaseTag } from './release-tag.js';
+import { releaseTag, releaseUnits } from './release-units.js';
 import { git, gitLine } from './repository.js';
 import type { Checkout } from './repository.js';
 
@@ -175,7 +177,7 @@ async function reconcileAsset(
 }
 
 export interface RecordRequest {
-  /** The folder of compiled `loom` binaries and their `SHA256SUMS`, which `--binaries` names. */
+  /** The folder of compiled `loom` binaries and their `SHA256SUMS`, which `--binaries` names, for the tool alone. */
   binaries: BinaryFolder | undefined;
   checkout: Checkout;
   githubApi: string;
@@ -188,11 +190,15 @@ export interface RecordRequest {
 
 // Reconciles the tag, the Release, and its assets with the versions the registry already carries.
 // Every step reads before it writes, and the bytes are verified before the first write.
-// The binaries, when the run names them, are checked against their SHA256SUMS and the Release before the first write too.
+// The tool's binaries are checked against their SHA256SUMS and the Release before the first write too.
 export async function recordRelease(request: RecordRequest): Promise<string> {
   const { plan, retry } = request;
   const version = plan.version;
-  const tag = releaseTag(version);
+  const unit = releaseUnits[plan.unit];
+  if (unit.binaries !== (request.binaries !== undefined)) {
+    throw new Error(unit.binaries ? binariesRequired(unit.name) : binariesRefused(unit.name));
+  }
+  const tag = releaseTag(unit, version);
   const target = {
     api: request.githubApi,
     policy: retry,
@@ -237,7 +243,7 @@ export async function recordRelease(request: RecordRequest): Promise<string> {
     lines.push(reusedTag(tag, commit));
   }
   if (found === undefined) {
-    await createRelease(target, tag, plan.notes);
+    await createRelease(target, tag, plan.notes, unit.makeLatest);
   }
   const release =
     found ?? (await until(retry, theRelease(tag), async () => readRelease(target, tag)));

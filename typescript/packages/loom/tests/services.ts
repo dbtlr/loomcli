@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 
 import { childEnvironment } from '../../../scripts/test-process.js';
-import { releaseTag } from '../src/helpers/release-tag.js';
 import { temporaryRoot } from './fixture.js';
 
 const writeSchema = z.object({
@@ -51,6 +50,12 @@ function announcedPort(child: ChildProcess) {
   });
 }
 
+/** The libraries' tag of a version: bare through 0.20.0, the last bare tag. */
+function librariesTag(version: string) {
+  const [, minor] = version.split('.').map(Number);
+  return minor !== undefined && minor <= 20 ? `v${version}` : `typescript/v${version}`;
+}
+
 export interface PackageState {
   // Overrides the digest the registry reports, which is otherwise the digest of the served tarball.
   integrity?: string;
@@ -71,6 +76,8 @@ export interface PackageState {
   tarballMisses?: number;
   // The number of tarball requests the endpoint holds without answering, so the client's deadline ends them.
   tarballStalls?: number;
+  // The version the registry carries of this package, when it is not the released one.
+  version?: string;
 }
 
 export interface ServicesState {
@@ -102,6 +109,8 @@ export interface ServicesState {
         missingObject?: boolean;
       }
     | undefined;
+  // The tag the API serves, by default the libraries' tag of the version.
+  tagName?: string;
   version: string;
 }
 
@@ -115,7 +124,7 @@ export function stopServices() {
 // The server stays responsive while a toolchain run synchronously starts real git or pnpm.
 export async function startServices(state: ServicesState) {
   const configPath = join(temporaryRoot('loom-services-'), 'services.json');
-  writeFileSync(configPath, JSON.stringify({ ...state, tagName: releaseTag(state.version) }));
+  writeFileSync(configPath, JSON.stringify({ tagName: librariesTag(state.version), ...state }));
   const child = spawn(
     process.execPath,
     [fileURLToPath(new URL('fake-services.mjs', import.meta.url)), configPath],

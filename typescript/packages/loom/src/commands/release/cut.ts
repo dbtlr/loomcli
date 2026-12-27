@@ -6,7 +6,7 @@ import type { ActionHandler } from '@loomcli/core';
 import { insertSection, readNarrative, releaseDate } from '../../helpers/changelog.js';
 import { withVersion } from '../../helpers/manifest.js';
 import { prepareLockfile } from '../../helpers/release-files.js';
-import { releaseTag } from '../../helpers/release-tag.js';
+import { releaseTag, releaseUnits } from '../../helpers/release-units.js';
 import { prepareRelease, requireReleaseNotes } from '../../helpers/release.js';
 import type { Release } from '../../helpers/release.js';
 import { report } from '../../helpers/report.js';
@@ -45,8 +45,9 @@ async function installRelease(checkout: Checkout, release: Release) {
   if (await gitLine(checkout, ['status', '--porcelain', '--untracked-files=all'])) {
     throw new Error(cleanCheckoutRequired);
   }
-  if (await gitLine(checkout, ['tag', '--list', releaseTag(release.version)])) {
-    throw new Error(tagExists(release.version));
+  const tag = releaseTag(releaseUnits.libraries, release.version);
+  if (await gitLine(checkout, ['tag', '--list', tag])) {
+    throw new Error(tagExists(tag, releaseUnits.libraries.cutCommand));
   }
   const original = new Map<string, string | undefined>();
   const updates = new Map<string, string | undefined>();
@@ -55,7 +56,7 @@ async function installRelease(checkout: Checkout, release: Release) {
     'CHANGELOG.md',
     insertSection(readWorkingFile(root, 'CHANGELOG.md'), release.section, release.version),
   );
-  for (const library of release.libraries) {
+  for (const library of release.packages) {
     original.set(library.path, library.source);
     updates.set(library.path, withVersion(library.source, release.version));
   }
@@ -148,7 +149,7 @@ async function prepare(
     target: string | undefined;
   },
 ) {
-  const release = await prepareRelease(checkout, {
+  const release = await prepareRelease(checkout, releaseUnits.libraries, {
     date: releaseDate(options.date),
     initial: options.initial,
     narrative: readNarrative(checkout.root, options.narrative),
@@ -160,7 +161,7 @@ async function prepare(
 }
 
 /**
- * This repository's synchronized cut, which also writes every participating
+ * The synchronized cut of this repository's libraries, which also writes every participating
  * library's version and the lockfile and reports material changes. `--dry-run` writes nothing.
  */
 export const cutRelease: ActionHandler<typeof releaseCut> = async ({

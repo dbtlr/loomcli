@@ -11,7 +11,6 @@ import {
 import { releaseAssetName } from './build-facts.js';
 import { npmPlatforms } from './loom-config.js';
 import { cannotUseFile } from './messages.js';
-import { followsBareTags } from './release-tag.js';
 import { listedDigests } from './sha256sums.js';
 import { systemErrorFacts } from './system-error.js';
 
@@ -19,20 +18,15 @@ import { systemErrorFacts } from './system-error.js';
 const sumsAsset = 'SHA256SUMS';
 
 /**
- * The compiled `loom` binary of each release asset platform, `loom-<platform>`, which every
- * TypeScript release after 0.20.0 carries.
+ * The compiled `loom` binary of each release asset platform, `loom-<platform>`, which each
+ * release of the tool carries.
  */
 const loomBinaries: readonly string[] = npmPlatforms.map((platform) =>
   releaseAssetName('loom', platform),
 );
 
-/**
- * The assets a version's Release carries beside its libraries' tarballs: the six `loom` binaries
- * and their `SHA256SUMS` for a version after 0.20.0, and none for an earlier one.
- */
-function binaryAssets(version: string): readonly string[] {
-  return followsBareTags(version) ? [...loomBinaries, sumsAsset] : [];
-}
+/** The assets the tool's Release carries beside its tarball: the six binaries and their `SHA256SUMS`. */
+const binaryAssets: readonly string[] = [...loomBinaries, sumsAsset];
 
 /** One file of the folder `--binaries` names: its asset name, its bytes, and their SHA-256 digest. */
 interface BinaryFile {

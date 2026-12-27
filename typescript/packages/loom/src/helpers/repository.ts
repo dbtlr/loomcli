@@ -13,13 +13,14 @@ import {
   gitMissing,
   libraryNamesRepeat,
   libraryVersionsDiffer,
-  noLibraries,
+  noPublicPackage,
   outsideWorkspace,
   releaseShallow,
   symlinkedPackage,
-  unstableLibraryVersions,
+  unstableVersion,
 } from './messages.js';
 import { parseOrThrow } from './parse-or-throw.js';
+import type { ReleaseUnit } from './release-units.js';
 import type { RunHost } from './run-host.js';
 import { systemErrorCode } from './system-error.js';
 import { parseVersion } from './version.js';
@@ -287,11 +288,12 @@ export interface Participant {
 }
 
 /**
- * The non-private manifests under the workspace's packages/, empty when the ref carries no packages
- * tree. A ref is read where its own workspace sat, and each participant's paths are named from the
- * workspace directory whichever revision it comes from.
+ * The non-private manifests of a release unit under the workspace's packages/, empty when the ref
+ * carries none. A ref is read where its own workspace sat, and each participant's paths are named
+ * from the workspace directory whichever revision it comes from. The other unit's manifests stay
+ * unread.
  */
-export async function readParticipants(checkout: Checkout, ref?: string) {
+export async function readParticipants(checkout: Checkout, unit: ReleaseUnit, ref?: string) {
   const location = await workspaceAt(checkout, ref);
   if (ref !== undefined) {
     const packages = await git(checkout, ['ls-tree', '-z', ref, '--', `${location}packages`]);
@@ -304,8 +306,8 @@ export async function readParticipants(checkout: Checkout, ref?: string) {
     if (entry.isSymbolicLink()) {
       throw new Error(symlinkedPackage(entry.name));
     }
-    if (entry.isDirectory()) {
-      const directory = `packages/${entry.name}`;
+    const directory = `packages/${entry.name}`;
+    if (entry.isDirectory() && unit.holds(directory)) {
       const path = `${directory}/package.json`;
       const source = await readRegularFile(checkout, `${location}${path}`, ref);
       const input = parseManifest(source, path);
@@ -322,34 +324,39 @@ export async function readParticipants(checkout: Checkout, ref?: string) {
   return participants;
 }
 
-// Participating libraries share one name space and one version, because only a release cut moves them.
-export function requireCoherentLibraries(libraries: Libraries) {
-  if (new Set(libraries.map((library) => library.manifest.name)).size !== libraries.length) {
+// A unit's packages share one name space and one version, because only a release cut moves them.
+export function requireCoherentPackages(packages: UnitPackages) {
+  if (new Set(packages.map((each) => each.manifest.name)).size !== packages.length) {
     throw new Error(libraryNamesRepeat);
   }
-  const versions = new Set(libraries.map((library) => library.manifest.version));
+  const versions = new Set(packages.map((each) => each.manifest.version));
   if (versions.size !== 1) {
     throw new Error(libraryVersionsDiffer);
   }
-  return libraries;
+  return packages;
 }
 
-/** The participating libraries, at least one, sharing one name space and one version. */
-export type Libraries = [Participant, ...Participant[]];
+/** The packages of one release unit, at least one, sharing one name space and one version. */
+export type UnitPackages = [Participant, ...Participant[]];
 
-export async function readLibraries(checkout: Checkout, ref?: string): Promise<Libraries> {
-  const [first, ...rest] = await readParticipants(checkout, ref);
+export async function readUnit(
+  checkout: Checkout,
+  unit: ReleaseUnit,
+  ref?: string,
+): Promise<UnitPackages> {
+  const [first, ...rest] = await readParticipants(checkout, unit, ref);
   if (first === undefined) {
-    throw new Error(noLibraries);
+    throw new Error(noPublicPackage(unit.packages));
   }
-  return requireCoherentLibraries([first, ...rest]);
+  return requireCoherentPackages([first, ...rest]);
 }
 
-// The synchronized version every participating library carries, a stable 0.x version.
-export function currentVersion(libraries: Libraries) {
-  const version = parseVersion(libraries[0]?.manifest.version ?? '');
+// The version every package of a unit carries, a stable 0.x version.
+export function currentVersion(packages: UnitPackages) {
+  const [{ manifest, path }] = packages;
+  const version = parseVersion(manifest.version);
   if (version?.major !== 0) {
-    throw new Error(unstableLibraryVersions);
+    throw new Error(unstableVersion(path, manifest.version));
   }
   return version;
 }
