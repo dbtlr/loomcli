@@ -33,7 +33,7 @@ pub struct LogPlaceContext {
 ///
 /// let records = logging().place(|place| {
 ///     if place.system {
-///         LogPlaceChoices::new().file("/srv/notes/notes.jsonl").group(4).mode(0o640)
+///         LogPlaceChoices::new().file("/srv/notes/log/notes.jsonl").group(4).mode(0o640)
 ///     } else {
 ///         LogPlaceChoices::default()
 ///     }
