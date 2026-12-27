@@ -679,18 +679,29 @@ mod sentences {
         )
     }
 
+    /// The note about a log whose folder holds the folder of another log.
+    pub(super) fn log_above_log(label: &str, path: &Path, folder: &Path, below: &Path) -> String {
+        format!(
+            "{} keeps no log at {}, because only root can change {}, which holds the folder of another log, {}. Give each log a folder that does not hold another's.",
+            escape_control_characters(label),
+            escape_control_characters(&display_word(path.as_os_str())),
+            escape_control_characters(&display_word(folder.as_os_str())),
+            escape_control_characters(&display_word(below.as_os_str()))
+        )
+    }
+
     /// The note about a folder that gives new files another group than the author's. `inherits` is
     /// whether new files take the folder's group without the set-group-ID bit, as on macOS.
     pub(super) fn log_group(group: u32, path: &Path, folder: &Path, inherits: bool) -> String {
         let folder = escape_control_characters(&display_word(folder.as_os_str()));
+        let path = escape_control_characters(&display_word(path.as_os_str()));
         let step = if inherits {
             String::new()
         } else {
             format!(", then sudo chmod g+s {folder}")
         };
         format!(
-            "The group {group} cannot read the log at {}, because new files in {folder} do not take that group. Run sudo chgrp {group} {folder}{step}.",
-            escape_control_characters(&display_word(path.as_os_str()))
+            "The group {group} cannot read the log at {path}, because new files in {folder} do not take that group. Run sudo chgrp {group} {folder}{step}, then move away any file at {path}."
         )
     }
 

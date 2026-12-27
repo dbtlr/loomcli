@@ -105,6 +105,7 @@ const PLAIN: &[Plain<'_>] = &[
         "service/messages.rs",
         &[
             "linger",
+            "log_above_log",
             "log_beside_output",
             "log_group",
             "log_unwritable",

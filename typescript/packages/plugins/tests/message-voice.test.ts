@@ -289,6 +289,7 @@ const plain: PlainText = {
     installedStarted: viewRow,
     installedUnitRow: viewRow,
     lingerNote: note,
+    logAboveLogNote: note,
     logBesideOutputNote: note,
     logFileRow: viewRow,
     logGroupNote: note,

@@ -12,6 +12,7 @@ import {
   lchownSync,
   lstatSync,
   openSync,
+  realpathSync,
   rmdirSync,
   rmSync,
   statSync,
@@ -90,8 +91,24 @@ const readBits = 0o044;
 const groupBits = 0o070;
 const setGroupId = 0o2000;
 
+/** Whether `path` is `folder` or below it, read from the text of both. */
 function isBelow(path: string, folder: string): boolean {
   return path === folder || path.startsWith(`${folder}/`);
+}
+
+/** Whether a folder is the account's home or below it, by its text or where its links lead. */
+function isInHome(path: string, { home }: Account): boolean {
+  const written = home.replace(/\/+$/u, '');
+  if (written === '') {
+    // Many a system account's home is `/`, which is no home of its own.
+    return false;
+  }
+  if (isBelow(path, written)) {
+    return true;
+  }
+  const real = existsSync(written) ? realpathSync(written) : '/';
+  const last = -1;
+  return real !== '/' && isBelow(walk(path).at(last)?.path ?? '/', real);
 }
 
 /**
@@ -147,6 +164,16 @@ function holdsOutput(path: string, { account, output }: Preparing): boolean {
   return account.uid !== root && output !== undefined && isBelow(dirname(output), path);
 }
 
+/**
+ * Another log whose folder is below this one, or none. The account could put a link in place of a
+ * folder below one it has, and a run as root would create its log where the link leads.
+ */
+function logBelow(path: string, { account, logs }: Preparing): SystemLog | undefined {
+  return account.uid === root
+    ? undefined
+    : logs.find((file) => dirname(file.path) !== path && isBelow(dirname(file.path), path));
+}
+
 /** The folders `install` may work in, and those it gives to the account, the deepest first. */
 interface Judged {
   readonly open: readonly LogFolder[];
@@ -161,12 +188,14 @@ function depthOf({ path }: LogFolder): number {
 /** Judges every folder as it is before `install` changes any. */
 function judgeFolders(preparing: Preparing, own: string): Judged {
   const { account, logs, places } = preparing;
-  const open = foldersOf(logs, own).filter(
-    (folder) =>
-      (folder.path === own || !isBelow(folder.path, account.home)) &&
-      !holdsOutput(folder.path, preparing) &&
-      attempted(() => isRootsWay(folder, places)),
-  );
+  const open = foldersOf(logs, own).filter((folder) => {
+    const { path } = folder;
+    return (
+      !holdsOutput(path, preparing) &&
+      (path === own || logBelow(path, preparing) === undefined) &&
+      attempted(() => (path === own || !isInHome(path, account)) && isRootsWay(folder, places))
+    );
+  });
   const given = open.filter(({ path }) =>
     attempted(() => {
       const stats = lstatSync(path, { throwIfNoEntry: false });
@@ -246,9 +275,11 @@ async function canWrite(
 ): Promise<boolean> {
   const present = existsSync(path);
   const asked = present ? path : nearest(dirname(path));
+  const can = (flag: '-w' | '-x'): Promise<boolean> =>
+    canUse(manager, platform, { account: account.name, flag, path: asked });
+  // Creating a file in a folder takes the right to open the folder too.
   return (
-    statSync(asked).isDirectory() !== present &&
-    (await canUse(manager, platform, { account: account.name, flag: '-w', path: asked }))
+    statSync(asked).isDirectory() !== present && (await can('-w')) && (present || (await can('-x')))
   );
 }
 
@@ -263,25 +294,35 @@ function missesGroup(file: SystemLog, preparing: Preparing): boolean {
   );
 }
 
+/** The note about a file the account cannot write, which names what stands in its way. */
+function unwritableNote({ path }: SystemLog, preparing: Preparing): Phrase {
+  const { account, label, output } = preparing;
+  const folder = dirname(path);
+  if (output !== undefined && holdsOutput(folder, preparing)) {
+    return servicePhrase('logBesideOutputNote', { folder, label, output, path });
+  }
+  const below = logBelow(folder, preparing)?.path;
+  return below === undefined
+    ? servicePhrase('logUnwritableNote', { account: account.name, folder, label, path })
+    : servicePhrase('logAboveLogNote', { below, folder, label, path });
+}
+
 /** The note about one file, or none for one the account keeps as the author set it. */
 async function noteOf(
   file: SystemLog,
   prepared: boolean,
   preparing: Preparing,
 ): Promise<Phrase | undefined> {
-  const { account, label, output, platform } = preparing;
   const { group, path } = file;
   const folder = dirname(path);
   // `install` makes a missing folder of the output after this, so the folders above it say nothing.
-  const besideOutput = output !== undefined && holdsOutput(folder, preparing);
-  const writable = !(besideOutput && !existsSync(folder)) && (await canWrite(file, preparing));
-  if (!writable) {
-    return besideOutput
-      ? servicePhrase('logBesideOutputNote', { folder, label, output, path })
-      : servicePhrase('logUnwritableNote', { account: account.name, folder, label, path });
+  const comesLater = holdsOutput(folder, preparing) && !existsSync(folder);
+  if (comesLater || !(await canWrite(file, preparing))) {
+    return unwritableNote(file, preparing);
   }
+  const inherits = preparing.platform === 'launchd';
   return group !== undefined && !prepared && missesGroup(file, preparing)
-    ? servicePhrase('logGroupNote', { folder, group, inherits: platform === 'launchd', path })
+    ? servicePhrase('logGroupNote', { folder, group, inherits, path })
     : undefined;
 }
 

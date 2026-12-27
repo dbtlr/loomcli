@@ -12,6 +12,13 @@ interface EntryName {
     readonly matcher?: string | undefined;
 }
 
+interface LogAboveLog {
+    readonly below: string;
+    readonly folder: string;
+    readonly label: string;
+    readonly path: string;
+}
+
 interface LogBesideOutput {
     readonly folder: string;
     readonly label: string;
@@ -757,6 +764,8 @@ declare function installedStarted(label: string, pid: number | undefined): strin
 declare function installedUnitRow(path: string, written: boolean): string;
 
 declare function lingerNote(label: string): string;
+
+declare function logAboveLogNote({ below, folder, label, path }: LogAboveLog): string;
 
 declare function logBesideOutputNote({ folder, label, output, path }: LogBesideOutput): string;
 

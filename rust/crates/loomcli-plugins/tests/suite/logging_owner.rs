@@ -9,6 +9,7 @@ use std::path::Path;
 
 use crate::logging_support::{Facts, OnError, Sandbox, lines, names, read_only, run, unprivileged};
 use loomcli_plugins::logging::{FileDestination, logging};
+use serde_json::json;
 
 const ROOT: u32 = 0;
 const MODE: u32 = 0o666;
@@ -303,17 +304,27 @@ async fn with_keep_0_a_rotation_through_a_link_deletes_the_file_and_keeps_the_li
 
 #[tokio::test]
 async fn as_root_the_file_after_a_rotation_through_a_link_takes_the_group_of_the_one_it_replaces() {
-    let sandbox = Sandbox::new();
-    let Some(group) = spare_group(&sandbox).filter(|_| unprivileged()) else {
-        return;
-    };
-    let target = sandbox.root.join("moved.jsonl");
-    link_to(&sandbox, &target);
-    chown(&target, None, Some(group)).unwrap();
-    let settings = logging().keep(1).max_bytes(200);
-    run(&sandbox, &TWO, as_root(), settings).await;
-    assert!(sandbox.root.join("moved.1.jsonl").exists());
-    assert_eq!(fs::metadata(&target).unwrap().gid(), group);
+    let service = json!({
+        "account": "root", "home": "/", "uid": rustix::process::getuid().as_raw()
+    });
+    let service = service.to_string();
+    // A run of root's, and a system service that runs as root.
+    let marked = [("HEIMDALL_SYSTEM_SERVICE", service.as_str())];
+    for env in [&marked[..0], &marked[..]] {
+        let sandbox = Sandbox::new();
+        let Some(group) = spare_group(&sandbox).filter(|_| unprivileged()) else {
+            return;
+        };
+        let target = sandbox.root.join("moved.jsonl");
+        link_to(&sandbox, &target);
+        chown(&target, None, Some(group)).unwrap();
+        let file = sandbox.file.to_str().unwrap();
+        let settings = logging().file(file).keep(1).max_bytes(200);
+        let facts = Facts::env(env).uid(ROOT).on_error(OnError::Print);
+        run(&sandbox, &TWO, facts, settings).await;
+        assert!(sandbox.root.join("moved.1.jsonl").exists());
+        assert_eq!(fs::metadata(&target).unwrap().gid(), group);
+    }
 }
 
 #[tokio::test]

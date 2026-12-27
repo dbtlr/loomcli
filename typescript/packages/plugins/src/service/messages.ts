@@ -419,6 +419,22 @@ function logBesideOutputNote({ folder, label, output, path }: LogBesideOutput): 
   return `${escapeControlCharacters(label)} keeps no log at ${escapeControlCharacters(path)}, because only root can change ${escapeControlCharacters(folder)}, which holds its output, ${escapeControlCharacters(output)}. Give the log a folder that does not hold the output.`;
 }
 
+/** The log whose folder holds another log's folder. */
+interface LogAboveLog {
+  /** The other log file, below the folder. */
+  readonly below: string;
+  /** The log file's folder. */
+  readonly folder: string;
+  /** The service's label. */
+  readonly label: string;
+  /** The log file. */
+  readonly path: string;
+}
+
+function logAboveLogNote({ below, folder, label, path }: LogAboveLog): string {
+  return `${escapeControlCharacters(label)} keeps no log at ${escapeControlCharacters(path)}, because only root can change ${escapeControlCharacters(folder)}, which holds the folder of another log, ${escapeControlCharacters(below)}. Give each log a folder that does not hold another's.`;
+}
+
 /** The folder that gives new files another group than the author's. */
 interface OtherGroup {
   /** The log file's folder. */
@@ -432,7 +448,7 @@ interface OtherGroup {
 }
 
 function logGroupNote({ folder, group, inherits, path }: OtherGroup): string {
-  return `The group ${String(group)} cannot read the log at ${escapeControlCharacters(path)}, because new files in ${escapeControlCharacters(folder)} do not take that group. Run sudo chgrp ${String(group)} ${escapeControlCharacters(folder)}${inherits ? '' : `, then sudo chmod g+s ${escapeControlCharacters(folder)}`}.`;
+  return `The group ${String(group)} cannot read the log at ${escapeControlCharacters(path)}, because new files in ${escapeControlCharacters(folder)} do not take that group. Run sudo chgrp ${String(group)} ${escapeControlCharacters(folder)}${inherits ? '' : `, then sudo chmod g+s ${escapeControlCharacters(folder)}`}, then move away any file at ${escapeControlCharacters(path)}.`;
 }
 
 function timedOutNote({ manager, report, target }: UnreadableCall, seconds: number): string {
@@ -500,6 +516,7 @@ export {
   rootInAnotherHome,
   rootInAnotherHomeOrSystem,
   rootProgramNote,
+  logAboveLogNote,
   logBesideOutputNote,
   logGroupNote,
   logUnwritableNote,

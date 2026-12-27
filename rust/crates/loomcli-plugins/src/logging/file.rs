@@ -29,11 +29,11 @@ struct Target {
 }
 
 /// The ownership of a file created in place of the one a link leads to: that file's owner, because
-/// the folder can be someone else's.
+/// the folder can be someone else's. A service whose account is not root cannot give a file away.
 #[cfg(unix)]
 fn replacing(replaced: &std::fs::Metadata, ownership: Ownership) -> Ownership {
     use std::os::unix::fs::MetadataExt;
-    if ownership.service {
+    if ownership.service && !ownership.as_root {
         return ownership;
     }
     Ownership {

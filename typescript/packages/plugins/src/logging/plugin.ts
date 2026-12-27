@@ -246,7 +246,7 @@ function hintOf(
   };
 }
 
-/** The fact the plugin publishes: each file destination's declared file and level, and the variables. */
+/** The fact the plugin publishes: each file's declared path, level, protection, and `place`, and the variables. */
 function factsOf(plans: readonly LoggingPlan[], settings: LoggingSettings | undefined) {
   const facts: LoggingFilesFacts = {
     fileEnv: settings?.fileEnv,

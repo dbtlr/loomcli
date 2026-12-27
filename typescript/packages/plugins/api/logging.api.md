@@ -74,7 +74,7 @@ export interface LogPlaceChoices {
     readonly user?: number;
 }
 
-// @public
+// @public @sealed
 export interface LogPlaceContext {
     readonly env: Host['env'];
     readonly home: string;

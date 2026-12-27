@@ -1855,21 +1855,63 @@ async fn a_missing_file_in_a_folder_that_is_there_is_created_for_the_account_alo
 }
 
 #[tokio::test]
-async fn one_folder_inside_another_is_prepared_in_either_order() {
+async fn a_folder_that_holds_another_logs_folder_stays_roots_in_either_order() {
+    if uid() == 0 {
+        return;
+    }
     for words in [
         ["srv/n/notes.jsonl", "srv/n/audit/audit.jsonl"],
         ["srv/n/audit/audit.jsonl", "srv/n/notes.jsonl"],
     ] {
         let system = SystemBox::linux();
-        let paths = words.map(|word| system.root.join(word));
-        let destinations = paths.each_ref().map(|path| file(path));
-        let ran = installed(&system, logs_to(destinations).output("notes.log")).await;
-        assert!(!ran.stdout.contains("  note "), "{}", ran.stdout);
-        for path in paths {
-            assert_eq!(folder_bits(path.parent().unwrap()), 0o711, "{words:?}");
-            assert_eq!(mode_of(&path), 0o600, "{words:?}");
-        }
+        let outer = system.root.join("srv/n");
+        let inner = outer.join("audit/audit.jsonl");
+        let [first, second] = words.map(|word| in_service(system.root.join(word)));
+        let scenario = logs_to((first, second)).answer(system.asks("-w", &outer), Answer::code(1));
+        let ran = installed(&system, scenario).await;
+        let note = format!(
+            "  note     com.acme.notes keeps no log at {outer}/notes.jsonl, because only root can change {outer}, which holds the folder of another log, {}. Give each log a folder that does not hold another's.\n",
+            inner.display(),
+            outer = outer.display()
+        );
+        assert!(ran.stdout.contains(&note), "{}", ran.stdout);
+        // The sandbox's one user stands in for both, so the mode tells whose folder each is.
+        assert_eq!(folder_bits(&outer), 0o755);
+        assert_eq!(fs::read_dir(&outer).unwrap().count(), 1);
+        assert_eq!(folder_bits(inner.parent().unwrap()), 0o711);
+        assert_eq!(mode_of(&inner), 0o600);
     }
+}
+
+#[tokio::test]
+async fn nothing_is_created_in_the_accounts_home_under_another_spelling() {
+    let system = SystemBox::linux();
+    let alias = system.root.join("alias");
+    symlink(&system.account_home, &alias).unwrap();
+    let home = format!("{}/", system.account_home.display());
+    let scenario = logs_to((
+        in_service("~/logs/notes.jsonl"),
+        in_service(alias.join("notes.jsonl")),
+        in_service(alias.join("below/notes.jsonl")),
+    ))
+    .answer(system.lookup("svc"), passwd("svc", uid(), Path::new(&home)));
+    installed(&system, scenario).await;
+    assert_eq!(fs::read_dir(&system.account_home).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn a_folder_the_account_can_write_to_and_not_open_is_a_note() {
+    let system = SystemBox::linux();
+    let srv = folder(system.root.join("srv"));
+    let path = srv.join("notes.jsonl");
+    let scenario = logs_to((in_service(&path),)).answer(system.asks("-x", &srv), Answer::code(1));
+    let ran = installed(&system, scenario).await;
+    assert!(
+        ran.stdout.contains(&unwritable_note(&path, &srv)),
+        "{}",
+        ran.stdout
+    );
+    assert_eq!(fs::read_dir(&srv).unwrap().count(), 0);
 }
 
 #[tokio::test]
@@ -1956,11 +1998,14 @@ async fn a_file_or_a_link_in_the_place_of_the_folder_is_a_note_and_nothing_else_
 #[tokio::test]
 async fn a_file_in_the_place_of_a_folder_the_author_chose_is_a_note() {
     let system = SystemBox::linux();
-    let blocked = folder(system.root.join("srv")).join("notes");
-    fs::write(&blocked, "mine").unwrap();
+    let srv = folder(system.root.join("srv"));
+    let blocked = [srv.join("notes"), srv.join("audit")];
+    for path in &blocked {
+        fs::write(path, "mine").unwrap();
+    }
     let paths = [
-        blocked.join("notes.jsonl"),
-        blocked.join("below/notes.jsonl"),
+        srv.join("notes/notes.jsonl"),
+        srv.join("audit/below/audit.jsonl"),
     ];
     let scenario = logs_to((in_service(&paths[0]), in_service(&paths[1])));
     let ran = installed(&system, scenario).await;
@@ -1968,7 +2013,9 @@ async fn a_file_in_the_place_of_a_folder_the_author_chose_is_a_note() {
         let note = unwritable_note(&path, path.parent().unwrap());
         assert!(ran.stdout.contains(&note), "{}", ran.stdout);
     }
-    assert_eq!(fs::read_to_string(&blocked).unwrap(), "mine");
+    for path in blocked {
+        assert_eq!(fs::read_to_string(path).unwrap(), "mine");
+    }
 }
 
 #[tokio::test]
@@ -2011,7 +2058,7 @@ async fn a_folder_that_gives_new_files_another_group_is_a_note() {
             String::new()
         };
         let note = format!(
-            "  note     The group {group} cannot read the log at {path}, because new files in {srv} do not take that group. Run sudo chgrp {group} {srv}{step}.\n"
+            "  note     The group {group} cannot read the log at {path}, because new files in {srv} do not take that group. Run sudo chgrp {group} {srv}{step}, then move away any file at {path}.\n"
         );
         assert!(ran.stdout.contains(&note), "{}", ran.stdout);
     }

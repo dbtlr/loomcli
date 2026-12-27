@@ -1298,15 +1298,18 @@ describe("the system service's log", () => {
 
   it('a file in the place of a folder the author chose is a note', async () => {
     const box = sandbox();
-    const blocked = join(folder(join(box.root, 'srv')), 'notes');
-    writeFileSync(blocked, 'mine');
+    const srv = folder(join(box.root, 'srv'));
+    const blocked = [join(srv, 'notes'), join(srv, 'audit')];
+    for (const path of blocked) {
+      writeFileSync(path, 'mine');
+    }
     const destinations = [
-      inService(join(blocked, 'notes.jsonl')),
-      inService(join(blocked, 'below/notes.jsonl')),
+      inService(join(srv, 'notes/notes.jsonl')),
+      inService(join(srv, 'audit/below/audit.jsonl')),
     ];
     const { stdout } = await installed(box, { logging: { destinations } });
     expect(stdout.match(/ {2}note {5}svc cannot write to /gu)).toHaveLength(2);
-    expect(readFileSync(blocked, 'utf8')).toBe('mine');
+    expect(blocked.map((path) => readFileSync(path, 'utf8'))).toEqual(['mine', 'mine']);
   });
 
   it.skipIf(uid === 0)('leaves nothing it could not give to the account', async () => {
@@ -1343,21 +1346,66 @@ describe("the system service's log", () => {
     }
   });
 
-  it.each([
+  it.skipIf(uid === 0).each([
     ['the outer folder first', ['srv/n/notes.jsonl', 'srv/n/audit/audit.jsonl']],
     ['the inner folder first', ['srv/n/audit/audit.jsonl', 'srv/n/notes.jsonl']],
-  ])('prepares one folder inside another, declared with %s', async (_case, words) => {
+  ])(
+    "leaves a folder that holds another log's folder to root, declared with %s",
+    async (_case, words) => {
+      const box = sandbox();
+      const outer = join(box.root, 'srv/n');
+      const files = words.map((word) => join(box.root, word));
+      const { stdout } = await installed(box, {
+        answers: { [asks(box, '-w', outer)]: { code: 1 } },
+        logging: { destinations: files.map(inService) },
+      });
+      const inner = join(outer, 'audit/audit.jsonl');
+      expect(stdout).toContain(
+        `  note     com.acme.notes keeps no log at ${outer}/notes.jsonl, because only root can change ${outer}, which holds the folder of another log, ${inner}. Give each log a folder that does not hold another's.\n`,
+      );
+      // The sandbox's one user stands in for both, so the mode tells whose folder each is.
+      expect(folderBits(outer)).toBe(0o755);
+      expect(readdirSync(outer)).toEqual(['audit']);
+      expect(folderBits(dirname(inner))).toBe(0o711);
+      expect(modeOf(inner)).toBe(0o600);
+    },
+  );
+
+  it("creates nothing in the account's home under another spelling", async () => {
     const box = sandbox();
-    const destinations = words.map((word) => ({ file: join(box.root, word) }));
-    const { stdout } = await installed(box, {
+    const alias = join(box.root, 'alias');
+    symlinkSync(box.accountHome, alias);
+    const destinations = [
+      inService('~/logs/notes.jsonl'),
+      inService(join(alias, 'notes.jsonl')),
+      inService(join(alias, 'below/notes.jsonl')),
+    ];
+    await installed(box, {
+      answers: accountAnswer('linux', 'svc', `${box.accountHome}/`),
       logging: { destinations },
-      settings: { output: 'notes.log' },
     });
-    expect(stdout).not.toContain('  note ');
-    for (const { file } of destinations) {
-      expect(folderBits(dirname(file))).toBe(0o711);
-      expect(modeOf(file)).toBe(0o600);
-    }
+    expect(readdirSync(box.accountHome)).toEqual([]);
+  });
+
+  it('prepares a folder for an account whose home is the root folder', async () => {
+    const box = sandbox();
+    const file = join(box.root, 'srv/new/notes.jsonl');
+    await installed(box, {
+      answers: accountAnswer('linux', 'svc', '/'),
+      logging: inService(file),
+    });
+    expect(folderBits(dirname(file))).toBe(0o711);
+  });
+
+  it('a folder the account can write to and not open is a note', async () => {
+    const box = sandbox();
+    const srv = folder(join(box.root, 'srv'));
+    const { stdout } = await installed(box, {
+      answers: { [asks(box, '-x', srv)]: { code: 1 } },
+      logging: inService(join(srv, 'notes.jsonl')),
+    });
+    expect(stdout).toContain(`  note     svc cannot write to ${srv}/notes.jsonl, so`);
+    expect(readdirSync(srv)).toEqual([]);
   });
 
   it('creates a folder the author chose, and leaves one that exists as it is', async () => {
@@ -1435,7 +1483,8 @@ describe("the system service's log", () => {
         logging: { ...inService(file), group: gid + 1 },
       });
       const change = `Run sudo chgrp ${gid + 1} ${srv}`;
-      const steps = platform === 'linux' ? `${change}, then sudo chmod g+s ${srv}.` : `${change}.`;
+      const bit = platform === 'linux' ? `, then sudo chmod g+s ${srv}` : '';
+      const steps = `${change}${bit}, then move away any file at ${file}.`;
       expect(stdout).toContain(
         `  note     The group ${gid + 1} cannot read the log at ${file}, because new files in ${srv} do not take that group. ${steps}\n`,
       );

@@ -87,6 +87,29 @@ fn is_below(path: &Path, folder: &Path) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(b"/"))
 }
 
+/// Whether a folder is the account's home or below it, by its text or where its links lead.
+fn is_in_home(path: &Path, home: &Path) -> io::Result<bool> {
+    let root = Path::new("/");
+    // The components leave out a trailing slash. Many a system account's home is `/`, which is no
+    // home of its own.
+    let written: PathBuf = home.components().collect();
+    if written == root {
+        return Ok(false);
+    }
+    if is_below(path, &written) {
+        return Ok(true);
+    }
+    if !written.exists() {
+        return Ok(false);
+    }
+    let real = fs::canonicalize(&written)?;
+    let reached = walk(path)?;
+    Ok(real != root
+        && reached
+            .last()
+            .is_some_and(|last| is_below(&last.path, &real)))
+}
+
 /// The folders the files go in, each once, in declaration order. The account creates what is below
 /// Loom's own folder, which takes its group from there, so a file there counts for Loom's own.
 fn folders_of<'a>(logs: &'a [SystemLog], own: &Path) -> Vec<LogFolder<'a>> {
@@ -179,14 +202,27 @@ impl Preparing<'_> {
                 .is_some_and(|output| is_below(folder_of(output), folder))
     }
 
+    /// Another log whose folder is below this one, or none. The account could put a link in place of
+    /// a folder below one it has, and a run as root would create its log where the link leads.
+    fn log_below(&self, folder: &Path) -> Option<&Path> {
+        if self.account.uid == ROOT {
+            return None;
+        }
+        self.logs
+            .iter()
+            .map(|file| file.path.as_path())
+            .find(|path| folder_of(path) != folder && is_below(folder_of(path), folder))
+    }
+
     /// Judges every folder as it is before `install` changes any. A folder that cannot be read is
     /// one `install` leaves alone.
     fn judge_folders(&self, own: &Path) -> Judged<'_> {
         let home = &self.account.facts.home;
         let mut folders = folders_of(self.logs, own);
         folders.retain(|LogFolder { path, .. }| {
-            (path == own || !is_below(path, home))
-                && !self.holds_output(path)
+            !self.holds_output(path)
+                && (path == own
+                    || self.log_below(path).is_none() && is_in_home(path, home).is_ok_and(|is| !is))
                 && is_roots_way(path, self.places).unwrap_or(false)
         });
         let mut given: Vec<usize> = (0..folders.len())
@@ -256,14 +292,9 @@ impl Preparing<'_> {
             return Ok(false);
         }
         let account = &self.account.facts.name;
-        can_use(
-            &self.unit.manager,
-            self.backend,
-            account,
-            Access::Write,
-            text,
-        )
-        .await
+        let can = |access| can_use(&self.unit.manager, self.backend, account, access, text);
+        // Creating a file in a folder takes the right to open the folder too.
+        Ok(can(Access::Write).await? && (present || can(Access::Execute).await?))
     }
 
     /// The group the author named, when the folder of `file` gives a new file another one.
@@ -283,9 +314,10 @@ impl Preparing<'_> {
         let beside = self.output.filter(|_| self.holds_output(folder));
         let is_writable = !(beside.is_some() && !folder.exists()) && self.can_write(file).await?;
         if !is_writable {
-            return Ok(Some(match beside {
-                Some(output) => messages::log_beside_output(label, &file.path, folder, output),
-                None => {
+            return Ok(Some(match (beside, self.log_below(folder)) {
+                (Some(output), _) => messages::log_beside_output(label, &file.path, folder, output),
+                (None, Some(below)) => messages::log_above_log(label, &file.path, folder, below),
+                (None, None) => {
                     messages::log_unwritable(&self.account.facts.name, label, &file.path, folder)
                 }
             }));

@@ -55,6 +55,7 @@ interface LoggingFilesFacts {
  * umask decides. In a system service, `user` is the account and `mode` is always present.
  *
  * @public
+ * @sealed
  */
 interface LogProtection {
   /** The user ID that owns each file and folder root creates. */

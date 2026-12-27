@@ -122,14 +122,15 @@ impl FileDestination {
     }
 
     /// Sets the group ID of each file and folder root creates. The group of the folder it is
-    /// created in is the default. A run as any other user ignores it.
+    /// created in is the default. A run as any other user ignores it. A system service's files
+    /// take it from the log's folder, which `install` prepares.
     pub fn group(mut self, group: u32) -> Self {
         self.declared = self.declared.group(group);
         self
     }
 
     /// Sets the permission bits of each log file the plugin creates, such as `0o640`, whatever the
-    /// umask. The umask decides by default.
+    /// umask. The umask decides by default, and in a system service `0o600`, or `0o640` with a group.
     pub fn mode(mut self, mode: u32) -> Self {
         self.declared = self.declared.mode(mode);
         self
@@ -378,14 +379,15 @@ impl Logging {
     }
 
     /// Sets the group ID of each file and folder root creates. The group of the folder it is
-    /// created in is the default. A run as any other user ignores it.
+    /// created in is the default. A run as any other user ignores it. A system service's files
+    /// take it from the log's folder, which `install` prepares.
     pub fn group(mut self, group: u32) -> Self {
         self.destinations.file = self.destinations.file.group(group);
         self
     }
 
     /// Sets the permission bits of each log file the plugin creates, such as `0o640`, whatever the
-    /// umask. The umask decides by default.
+    /// umask. The umask decides by default, and in a system service `0o600`, or `0o640` with a group.
     pub fn mode(mut self, mode: u32) -> Self {
         self.destinations.file = self.destinations.file.mode(mode);
         self

@@ -49,7 +49,8 @@ interface Target {
 
 /**
  * The file the records go to: the one a link at the path leads to, so a rotation keeps the link. A
- * file created in its place belongs to its owner, because the folder can be someone else's. A link
+ * file created in its place belongs to its owner, because the folder can be someone else's, except in
+ * a service whose account is not root, which cannot give a file away. A link
  * to a missing file is left to `openLog`.
  */
 function targetOf({ ownership, path }: FileSink): Target {
@@ -58,7 +59,8 @@ function targetOf({ ownership, path }: FileSink): Target {
       const { gid, uid } = statSync(path);
       const { group = gid, user = uid } = ownership;
       return {
-        ownership: ownership.service ? ownership : { ...ownership, group, user },
+        ownership:
+          ownership.service && !ownership.asRoot ? ownership : { ...ownership, group, user },
         path: realpathSync(path),
       };
     }

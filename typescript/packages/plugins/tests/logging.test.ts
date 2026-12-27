@@ -906,16 +906,21 @@ test('with keep 0 a rotation through a link deletes the file and keeps the link'
   expect(lines(target)).toHaveLength(1);
 });
 
-test.skipIf(!unprivileged || spareGroup === undefined)(
-  'as root the file after a rotation through a link takes the group of the one it replaces',
-  async () => {
+test.skipIf(!unprivileged || spareGroup === undefined).each([
+  ['a run', undefined],
+  ['a service', { account: 'root', home: '/', uid: process.getuid?.() }],
+])(
+  'as root the file after a rotation through a link takes the group of the one it replaces, in %s',
+  async (_case, service) => {
     const box = sandbox();
     const target = join(box.root, 'moved.jsonl');
     writeFileSync(target, '');
     chownSync(target, process.getuid?.() ?? rootId, spareGroup ?? rootId);
     mkdirSync(dirname(box.file));
     symlinkSync(target, box.file);
-    await run(box, bursts(2), { uid: rootId }, { keep: 1, maxBytes: 200 });
+    const env = service === undefined ? {} : { env: serviceEnv(service) };
+    const settings = { file: box.file, keep: 1, maxBytes: 200 };
+    await run(box, bursts(2), { ...env, uid: rootId }, settings);
     expect(existsSync(join(box.root, 'moved.1.jsonl'))).toBe(true);
     expect(statSync(target).gid).toBe(spareGroup);
   },

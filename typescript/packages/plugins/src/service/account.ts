@@ -37,7 +37,10 @@ interface Accounts {
   readonly ask: (account: string, flag: Access, path: string) => Call;
 }
 
-/** What `test` asks of a path: to execute a file or open a folder, or to read a file. */
+/**
+ * What `test` asks of a path: to execute a file or open a folder, to read a file, or to write to a
+ * file or create one in a folder.
+ */
 type Access = '-r' | '-w' | '-x';
 
 const refused = 1;

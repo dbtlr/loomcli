@@ -32,9 +32,15 @@ type LoggingDestinationSettings =
       readonly keep?: number;
       /** The user ID that owns each file and folder root creates, the folder's owner by default. */
       readonly user?: number;
-      /** The group ID of each file and folder root creates, the folder's group by default. */
+      /**
+       * The group ID of each file and folder root creates, the folder's group by default. A system
+       * service's files take it from the log's folder, which `install` prepares.
+       */
       readonly group?: number;
-      /** The permission bits of each log file the plugin creates, such as 0o640. The umask decides by default. */
+      /**
+       * The permission bits of each log file the plugin creates, such as 0o640. The umask decides by
+       * default, and in a system service 0o600, or 0o640 with a `group`.
+       */
       readonly mode?: number;
       /** Decides the file and its protection for each place the application runs. */
       readonly place?: (context: LogPlaceContext) => LogPlaceChoices | void;

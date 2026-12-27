@@ -8,6 +8,7 @@ import type { Host } from '@loomcli/core';
  * The place an application runs in, as the author's `place` receives it.
  *
  * @public
+ * @sealed
  */
 interface LogPlaceContext {
   /** Whether the run is the application's system service. */

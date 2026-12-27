@@ -45,7 +45,7 @@ export interface LoggingFilesFacts {
     readonly levelEnv?: string | false | undefined;
 }
 
-// @public
+// @public @sealed
 export interface LogProtection {
     readonly group?: number | undefined;
     readonly mode?: number | undefined;
