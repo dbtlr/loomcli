@@ -356,7 +356,7 @@ export interface ProcessHandle {
   readonly argv: readonly string[];
   /**
    * The words that start the application again, before `argv`: a compiled binary, or the runtime and
-   * the script, with two options between them when Bun runs a bundle.
+   * the script, with two options between them when Bun runs a bundle on any platform but Windows.
    */
   readonly program: readonly string[];
   /** The process's environment variables. */
@@ -497,10 +497,10 @@ export interface Host {
   /**
    * The words that start this application again, so `[...program, ...argv]` reruns it. A compiled
    * binary reads its own path alone, and any other run reads the runtime's path and the absolute
-   * path of the script it ran. When Bun runs a bundle, two options stand between them, which keep
-   * Bun from reading the `bunfig.toml` and the `.env` files of the folder the application is started
-   * in. So the script is the last word of a list of more than one. Frozen; a supplied `program`
-   * replaces the whole list, and an action's `invoke` keeps its run's.
+   * path of the script it ran. When Bun runs a bundle on any platform but Windows, two options
+   * stand between them, which keep Bun from reading the `bunfig.toml` and the `.env` files of the
+   * folder the application is started in. So the script is the last word of a list of more than one.
+   * Frozen; a supplied `program` replaces the whole list, and an action's `invoke` keeps its run's.
    */
   program: readonly string[];
   /**
