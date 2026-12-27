@@ -57,6 +57,8 @@ function notEmptyWithoutCargoManifest(cwd: string): string {
   return `${escaped(cwd)} is not empty and no Cargo.toml is at or above it, so create one with cargo init and run loom init again.`;
 }
 
+const cargoManifestAppeared = 'Cargo.toml appeared during setup. Run loom init again to use it.';
+
 const createCargoManifestQuestion =
   'No Cargo.toml or package.json is here or above it. Create a Cargo.toml in this directory?';
 
@@ -76,8 +78,16 @@ function cargoPackageUnnamed(path: string): string {
   return `${escaped(path)} names no package, so add a [package] table with a name, or run loom init in a member package's directory.`;
 }
 
-function addedCargoKey(key: string): string {
-  return `Added ${escaped(key)} to Cargo.toml.`;
+function invalidCliPin(key: string, path: string): string {
+  return `Set ${escaped(key)} in ${escaped(path)} to an exact CLI version such as "0.22.0".`;
+}
+
+function misplacedCliPin(path: string): string {
+  return `Move package.metadata.loom.cli-version to [workspace.metadata.loom] in ${escaped(path)} so all members use the same CLI version.`;
+}
+
+function addedCargoKey(key: string, path = 'Cargo.toml'): string {
+  return `Added ${escaped(key)} to ${escaped(path)}.`;
 }
 
 const cargoMissing =
@@ -286,6 +296,7 @@ export {
   cannotWrite,
   cargoAddFailed,
   cargoInstallerWithoutRepository,
+  cargoManifestAppeared,
   cargoMissing,
   cargoPackageUnnamed,
   configWithoutObject,
@@ -298,6 +309,7 @@ export {
   fileInTheWay,
   foreignSkillLink,
   installerWithoutRepository,
+  invalidCliPin,
   invalidCrateName,
   invalidDirectoryName,
   languageDisagrees,
@@ -307,6 +319,7 @@ export {
   manyApplicationExports,
   movedSkillCopy,
   newerSkillFolder,
+  misplacedCliPin,
   noApplicationExport,
   notEmptyWithoutCargoManifest,
   notEmptyWithoutPackage,

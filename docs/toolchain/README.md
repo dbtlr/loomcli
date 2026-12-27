@@ -42,6 +42,6 @@ The assembly check in [TypeScript](../../typescript/docs/reference/testing.md) o
 - [loom docs](docs.md): open it when you publish a Markdown command reference for the whole application.
 - [loom init](init.md): open it when you scaffold a new application or refresh the files init manages.
 - [loom skills export](skills.md): open it when you keep a committed copy of application skills and generated references.
-- [Installing a release](install.md): open it to publish binaries for `install.sh`, render a Homebrew formula, or install the compiled `loom` binary.
+- [Installing a release](install.md): open it to publish binaries for `install.sh`, render a Homebrew formula, install the compiled `loom` binary, or install and pin `loom` with Cargo.
 
 This repository's own release commands `loom release cut`, `plan`, and `record` are hidden and not part of this contract. `loom release formula` is the one release command that is, and [Publish a Homebrew formula](install.md#publish-a-homebrew-formula) documents it. The [changelog compiler](../../typescript/docs/maintaining/changelog-compiler.md), [PR guards](../maintaining/pr-guards.md), and [release workflow](../maintaining/release-workflow.md) references document the hidden commands.

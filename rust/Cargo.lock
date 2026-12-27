@@ -898,6 +898,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "loomcli"
+version = "0.22.0"
+dependencies = [
+ "loomcli-style",
+ "loomcli-voice",
+ "semver",
+ "sha2",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "loomcli-core"
 version = "0.22.0"
 dependencies = [

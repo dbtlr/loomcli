@@ -22,7 +22,7 @@ Port the operator contract, the benefits for agents and the capabilities Loom su
 - [docs/design/core-api.md](docs/design/core-api.md): the authoring contract, concept by concept, and where each rule is enforced.
 - `../conformance/` holds the invocations both languages share with the stdout, stderr, exit code, and files the TypeScript reference produces. The Rust binaries reproduce them except where [conformance/accepted.json](conformance/accepted.json) or [conformance/behind.json](conformance/behind.json) lists a difference. Rust work only shrinks the second list.
 - [docs/maintaining/release.md](docs/maintaining/release.md): how a maintainer cuts a release of the eight library crates, how the workflow publishes them and tags `rust/v<version>` when the cut merges, and how to recover a release that stops partway. Every member that is not one of those crates sets `publish = false`, and an internal requirement between them is declared once, in the root's `[workspace.dependencies]`.
-- The toolchain is not in this tree: the reference's `loom`, under `../typescript/packages/loom`, serves a Rust package through its Rust language adapter, and [Shipping](docs/guide/shipping.md#the-loom-toolchain) shows what it does for one.
+- The [Cargo launcher](launcher/README.md) runs the shared toolchain. The reference's `loom`, under `../typescript/packages/loom`, serves a Rust package through its Rust language adapter, and [Shipping](docs/guide/shipping.md#the-loom-toolchain) shows what it does for one.
 
 ## Checks
 
@@ -91,4 +91,4 @@ For changes to Loom's operator surface or a conformance input, follow the [share
 
 ## Judging review findings here
 
-Under the repository's [two tests](../AGENTS.md#judging-review-findings), what this implementation ships is the library crates under `crates/` and the files they write. The examples and the conformance harness exercise it and ship nothing. The toolchain that builds a Rust package ships from the TypeScript root, so no layout case applies here.
+Under the repository's [two tests](../AGENTS.md#judging-review-findings), what this implementation ships includes the library crates under `crates/`, the Cargo launcher under `launcher/` and the files they write. The examples and the conformance harness exercise it and ship nothing. The toolchain that builds a Rust package ships from the TypeScript root, so no layout case applies here.

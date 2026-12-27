@@ -1,4 +1,5 @@
-import { basename, posix } from 'node:path';
+import { writeFileSync } from 'node:fs';
+import { basename, join, posix, relative } from 'node:path';
 
 import { fragmentGuide } from '../../content/fragment-guide.js';
 import { installerScript } from '../../content/installer-script.js';
@@ -15,25 +16,40 @@ import {
   cargoReleaseName,
   cargoRepository,
   declaresCrate,
+  parseCargoManifest,
   readCargoManifest,
   valueAt,
+  withCliPin,
+  workspaceRoot,
 } from '../../helpers/cargo-manifest.js';
 import type { CargoManifest } from '../../helpers/cargo-manifest.js';
 import type { PostInstall } from '../../helpers/loom-config.js';
+import { loomVersion } from '../../helpers/loom-version.js';
 import type { RunHost } from '../../helpers/run-host.js';
 import type { ScaffoldLayout } from '../../helpers/scaffold.js';
+import { systemErrorCode } from '../../helpers/system-error.js';
+import { parseSemVer } from '../../helpers/version.js';
 import { cargoAdd } from './cargo-add.js';
 import type { Piece } from './command.js';
 import {
   executableMode,
   isSelected,
   namedPieces,
-  write,
+  writeFailure,
+  writeFile,
   writeManaged,
   writeOnce,
 } from './files.js';
 import type { FileRun } from './files.js';
-import { addedCargoKey, cargoInstallerWithoutRepository, cargoPackageUnnamed } from './messages.js';
+import {
+  addedCargoKey,
+  cargoInstallerWithoutRepository,
+  cargoManifestAppeared,
+  cargoPackageUnnamed,
+  invalidCliPin,
+  misplacedCliPin,
+  wroteFile,
+} from './messages.js';
 import type { SkillRootPlan } from './skill-root.js';
 import { rustSkills, writeSkills } from './skills.js';
 
@@ -121,15 +137,32 @@ function rustLayout(manifest: CargoManifest): RustLayout {
   };
 }
 
-/**
- * Checks the package's `Cargo.toml` before init writes anything: it must be TOML, and it must
- * name the package when a piece the run writes reads the name.
- */
-function checkCargoManifest(directory: string, only: readonly Piece[]) {
-  const manifest = readCargoManifest(directory);
-  if (namedPieces.some((piece) => isSelected(only, piece))) {
-    packageName(manifest);
+/** Plan a full run before the skill-root question, even for a member with no manifest yet. */
+function cliPin(manifest: CargoManifest) {
+  const root = workspaceRoot(manifest);
+  const target = root ?? manifest;
+  const scope = root === undefined ? 'package' : 'workspace';
+  const keys = [scope, 'metadata', 'loom', 'cli-version'];
+  const key = keys.join('.');
+  const current = valueAt(target.table, keys);
+  if (current !== undefined) {
+    if (typeof current !== 'string' || parseSemVer(current) === undefined) {
+      throw new Error(invalidCliPin(key, target.path));
+    }
+    return undefined;
   }
+  const packageKeys = ['package', 'metadata', 'loom', 'cli-version'];
+  if (
+    root !== undefined &&
+    [manifest, root].some((file) => valueAt(file.table, packageKeys) !== undefined)
+  ) {
+    throw new Error(misplacedCliPin(root.path));
+  }
+  const source = withCliPin(target, keys, loomVersion);
+  if (source === undefined) {
+    throw new Error(invalidCliPin(key, target.path));
+  }
+  return { key, path: target.path, source };
 }
 
 /**
@@ -175,6 +208,19 @@ function writeInstaller(run: RustRun, target: RustTarget) {
   writeManaged(run, target.layout.installer, script, { mode: executableMode });
 }
 
+/** An editor may have created the manifest while init waited for an answer. */
+function createManifest(run: RustRun, source: string) {
+  const path = 'Cargo.toml';
+  try {
+    writeFileSync(join(run.directory, path), source, { flag: 'wx' });
+  } catch (error) {
+    const message =
+      systemErrorCode(error) === 'EEXIST' ? cargoManifestAppeared : writeFailure(run, path, error);
+    throw new Error(message, { cause: error });
+  }
+  run.line(wroteFile(path));
+}
+
 /**
  * One init run in a Rust package over the pieces it is limited to, all of them by default. A new
  * package starts with its `Cargo.toml`, named for the directory. The scaffold files come before
@@ -183,12 +229,30 @@ function writeInstaller(run: RustRun, target: RustTarget) {
  */
 export async function initRust(run: RustRun, target: RustTarget, only: readonly Piece[]) {
   const selected = (piece: Piece) => isSelected(only, piece);
-  if (!target.fresh) {
-    checkCargoManifest(run.directory, only);
+  const manifest = target.fresh
+    ? parseCargoManifest(cargoManifest(basename(run.directory)), join(run.directory, 'Cargo.toml'))
+    : readCargoManifest(run.directory);
+  if (namedPieces.some(selected)) {
+    packageName(manifest);
+  }
+  if (only.length === 0) {
+    cliPin(manifest);
   }
   const skills = await target.planSkills();
+  // A prompt may have been open while the author edited either manifest.
+  const pin =
+    only.length === 0
+      ? cliPin(target.fresh ? manifest : readCargoManifest(run.directory))
+      : undefined;
   if (target.fresh) {
-    write(run, 'Cargo.toml', cargoManifest(basename(run.directory)));
+    createManifest(run, pin?.path === manifest.path ? pin.source : manifest.source);
+  }
+  if (pin !== undefined) {
+    const path = relative(run.directory, pin.path);
+    if (!target.fresh || pin.path !== manifest.path) {
+      writeFile(run, path, pin.source);
+    }
+    run.line(addedCargoKey(pin.key, path));
   }
   const layout = () => rustLayout(readCargoManifest(run.directory));
   if (selected('application')) {
