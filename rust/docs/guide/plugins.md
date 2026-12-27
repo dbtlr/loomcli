@@ -405,11 +405,35 @@ Feature `agent-hooks`; `agent_hooks(hooks)`, with a list of `AgentHook` values.
 
 ### Logging
 
-Feature `logging`; `logging()`, with `.level(level)`, `.target(LogTarget::Stderr)`, `.file(name)`, `.max_bytes(n)`, `.keep(n)`, `.user(id)`, `.group(id)`, `.mode(bits)`, and `.on_error(hook)`.
+Feature `logging`; `logging()`, with `.level(level)`, `.target(LogTarget::Stderr)`, `.file(name)`, `.max_bytes(n)`, `.keep(n)`, `.user(id)`, `.group(id)`, `.mode(bits)`, `.place(callback)`, and `.on_error(hook)`.
 
 - **Operator:** each log event of the run, `info` and above by default, is appended as one JSON line to `<app>.jsonl` in the platform's log directory, rotated past 10,000,000 bytes with 5 copies kept, or written to stderr. The line holds the time, level, message, fields, application, run id, routed path, plugin, failure, and defect.
   By default, `<APP>_LOG_LEVEL` sets the minimum level for every file and `<APP>_LOG_FILE` changes the first file's path. For `my-tool`, the names are `MY_TOOL_LOG_LEVEL` and `MY_TOOL_LOG_FILE`. When the plugin records a runtime failure and adds a hint, the report includes `Read the log of this run in <path> (run <id>).`
 - **Author:** `.destinations(list)` replaces the shorthand with file, console, or OpenTelemetry destinations, each with its own level. `.level_env(binding)` names or disables the variable that overrides file levels. `.file_env(binding)` names or disables the variable that overrides the first file's path. `.failure_hint(mode)` selects which failures point the operator to their log records. See the [logging plugin contract](../design/core-api.md#logging-plugin).
+- **A system service:** the application's [system service](shipping.md#the-system-services-log) logs in a folder of its account's own in the platform's log folder, `/var/log/<app>/<account>/` on Linux, where that account and root alone can read the log.
+
+#### Choose a file for each place
+
+`.place(callback)` decides one file's location and protection where one setting does not suit every place the application runs. It receives a `LogPlaceContext` with `system`, `uid`, `home`, `env`, `platform`, and the `path` the other settings give, and returns a `LogPlaceChoices`. Its `.file(path)`, `.user(id)`, `.group(id)`, and `.mode(bits)` each replace the setting of that name, and its default keeps them all. The operator's `<APP>_LOG_FILE` still wins.
+
+```rust
+use loomcli_core::{Application, Context};
+use loomcli_plugins::logging::{LogPlaceChoices, logging};
+
+let notes = Application::new("notes")
+    .plugins((logging().place(|place| {
+        if place.system {
+            LogPlaceChoices::new().file("/srv/notes/notes.jsonl").group(4).mode(0o640)
+        } else {
+            LogPlaceChoices::default()
+        }
+    }),))
+    .description("Keep notes.")
+    .action(|context: Context| async move { context.out.print("notes").await });
+loomcli_testing::assert_assembles(&notes);
+```
+
+The plugin calls it at every log event, and the service plugin at `install` and `status`, so it gives the same answer for the same place. [One log for each place](../../../docs/plugins/logging.md#logging-plugin) states what each place gets.
 
 #### Forward records to OpenTelemetry
 

@@ -18,7 +18,7 @@ use loomcli_core::{
 use loomcli_testing::{MockFields, ProgramAnswer, ProgramCall, Waits, mock_process};
 
 use crate::format::format;
-use crate::logging::{FileDestination, LogTarget, LoggingDestination, logging};
+use crate::logging::{LogTarget, logging};
 use crate::service::places::{PlacesByManager, SystemPlaces};
 use crate::service::{Service, service};
 use crate::verbose::verbose;
@@ -98,6 +98,7 @@ pub(super) struct SystemBox {
     pub(super) account_home: PathBuf,
     pub(super) home: PathBuf,
     pub(super) log: PathBuf,
+    /// The platform's log folder.
     pub(super) logs: PathBuf,
     pub(super) program: PathBuf,
     pub(super) record: PathBuf,
@@ -273,9 +274,9 @@ pub(super) fn running(platform: &str) -> Answer {
     })
 }
 
-pub(super) enum Logs {
-    Console,
-    Files,
+/// The logging plugin that writes to the console alone.
+pub(super) fn console() -> Option<AnyPlugin> {
+    Some(logging().target(LogTarget::Stderr).into())
 }
 
 /// The author's settings of a scenario, over a service that allows a system service.
@@ -298,7 +299,8 @@ pub(super) struct Scenario {
     pub(super) build: Build,
     pub(super) program: Option<Vec<OsString>>,
     pub(super) home: Option<PathBuf>,
-    pub(super) logging: Option<Logs>,
+    /// The logging plugin, when the application installs it.
+    pub(super) logging: Option<AnyPlugin>,
     /// The owner the sandbox trusts, when a case needs another than the test's user.
     pub(super) owner: u32,
     pub(super) plugins: Vec<AnyPlugin>,
@@ -341,6 +343,11 @@ impl Scenario {
         settings: impl Fn(Service) -> Service + Send + Sync + 'static,
     ) -> Self {
         self.settings = Some(Box::new(settings));
+        self
+    }
+
+    pub(super) fn logging(mut self, logging: impl Into<AnyPlugin>) -> Self {
+        self.logging = Some(logging.into());
         self
     }
 
@@ -396,18 +403,7 @@ pub(super) fn application(system: &SystemBox, scenario: &mut Scenario) -> GroupA
         settings = adjust(settings);
     }
     let mut plugins: Vec<AnyPlugin> = vec![format().into(), verbose().into()];
-    match scenario.logging {
-        Some(Logs::Console) => plugins.push(logging().target(LogTarget::Stderr).into()),
-        Some(Logs::Files) => {
-            let file = FileDestination::new().file(system.root.join("app.log").to_string_lossy());
-            plugins.push(
-                logging()
-                    .destinations([LoggingDestination::from(file)])
-                    .into(),
-            );
-        }
-        None => {}
-    }
+    plugins.extend(scenario.logging.take());
     plugins.append(&mut scenario.plugins);
     plugins.push(
         settings

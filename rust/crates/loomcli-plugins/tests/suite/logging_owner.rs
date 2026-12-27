@@ -1,12 +1,13 @@
 //! Who owns the log file and the folders the logging plugin creates, and its permission bits, ported
 //! from the reference's `logging.test.ts`. A group the test's user belongs to stands for the change
-//! only root can make in full.
+//! only root can make in full. A rotation through a link keeps the link, and the new file keeps the
+//! group of the one it replaces.
 
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, chown, symlink};
 use std::path::Path;
 
-use crate::logging_support::{Facts, OnError, Sandbox, lines, names, run, unprivileged};
+use crate::logging_support::{Facts, OnError, Sandbox, lines, names, read_only, run, unprivileged};
 use loomcli_plugins::logging::{FileDestination, logging};
 
 const ROOT: u32 = 0;
@@ -15,7 +16,7 @@ const ONE: [&str; 4] = ["burst", "1", "0", "m"];
 const TWO: [&str; 4] = ["burst", "2", "0", "m"];
 const THREE: [&str; 4] = ["burst", "3", "0", "m"];
 
-fn as_root() -> Facts {
+pub(crate) fn as_root() -> Facts {
     Facts::default().uid(ROOT).on_error(OnError::Print)
 }
 
@@ -25,7 +26,7 @@ fn another() -> u32 {
 }
 
 /// A group the test's user may give a file to that a new file in the sandbox does not get.
-fn spare_group(sandbox: &Sandbox) -> Option<u32> {
+pub(crate) fn spare_group(sandbox: &Sandbox) -> Option<u32> {
     let held = fs::metadata(&sandbox.root).unwrap().gid();
     let own = rustix::process::getgid().as_raw();
     rustix::process::getgroups()
@@ -42,7 +43,7 @@ fn reported(cause: &str, kind: &str, path: &Path) -> String {
     )
 }
 
-fn mode_of(path: &Path) -> u32 {
+pub(crate) fn mode_of(path: &Path) -> u32 {
     fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
@@ -255,6 +256,84 @@ async fn as_root_a_link_to_a_file_that_exists_is_appended_to() {
     fs::write(&target, "").unwrap();
     run(&sandbox, &ONE, as_root(), logging()).await;
     assert_eq!(lines(&target).len(), 1);
+}
+
+/// Makes the default log path a link to `target`, an empty file.
+fn link_to(sandbox: &Sandbox, target: &Path) {
+    fs::write(target, "").unwrap();
+    fs::create_dir(sandbox.directory()).unwrap();
+    symlink(target, &sandbox.file).unwrap();
+}
+
+#[tokio::test]
+async fn a_rotation_through_a_link_keeps_the_link_and_its_copies_beside_the_file() {
+    for facts in [Facts::default().on_error(OnError::Print), as_root()] {
+        let sandbox = Sandbox::new();
+        let real = sandbox.root.join("disk");
+        fs::create_dir(&real).unwrap();
+        link_to(&sandbox, &real.join("moved.jsonl"));
+        let settings = logging().keep(2).max_bytes(200);
+        let result = run(&sandbox, &THREE, facts, settings).await;
+        assert_eq!(result.reports, Vec::<String>::new());
+        assert_eq!(
+            fs::read_link(&sandbox.file).unwrap(),
+            real.join("moved.jsonl")
+        );
+        assert_eq!(names(&sandbox.directory()), ["heimdall.jsonl"]);
+        assert_eq!(
+            names(&real),
+            ["moved.1.jsonl", "moved.2.jsonl", "moved.jsonl"]
+        );
+        for name in names(&real) {
+            assert_eq!(lines(&real.join(&name)).len(), 1, "{name}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn with_keep_0_a_rotation_through_a_link_deletes_the_file_and_keeps_the_link() {
+    let sandbox = Sandbox::new();
+    let target = sandbox.root.join("moved.jsonl");
+    link_to(&sandbox, &target);
+    let settings = logging().keep(0).max_bytes(200);
+    run(&sandbox, &THREE, as_root(), settings).await;
+    assert_eq!(fs::read_link(&sandbox.file).unwrap(), target);
+    assert_eq!(lines(&target).len(), 1);
+}
+
+#[tokio::test]
+async fn as_root_the_file_after_a_rotation_through_a_link_takes_the_group_of_the_one_it_replaces() {
+    let sandbox = Sandbox::new();
+    let Some(group) = spare_group(&sandbox).filter(|_| unprivileged()) else {
+        return;
+    };
+    let target = sandbox.root.join("moved.jsonl");
+    link_to(&sandbox, &target);
+    chown(&target, None, Some(group)).unwrap();
+    let settings = logging().keep(1).max_bytes(200);
+    run(&sandbox, &TWO, as_root(), settings).await;
+    assert!(sandbox.root.join("moved.1.jsonl").exists());
+    assert_eq!(fs::metadata(&target).unwrap().gid(), group);
+}
+
+#[tokio::test]
+async fn a_rotation_through_a_link_into_a_closed_folder_reports_rotate_and_loses_nothing() {
+    if !unprivileged() {
+        return;
+    }
+    let sandbox = Sandbox::new();
+    let real = sandbox.root.join("disk");
+    fs::create_dir(&real).unwrap();
+    link_to(&sandbox, &real.join("moved.jsonl"));
+    read_only(&real);
+    let facts = Facts::default().on_error(OnError::Print);
+    let settings = logging().keep(1).max_bytes(200);
+    let result = run(&sandbox, &TWO, facts, settings).await;
+    assert_eq!(
+        result.reports,
+        [reported("EACCES", "rotate", &sandbox.file)]
+    );
+    assert_eq!(lines(&real.join("moved.jsonl")).len(), 2);
 }
 
 #[test]

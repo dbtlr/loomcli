@@ -99,6 +99,7 @@ mod settings;
 mod stability;
 mod status;
 mod system;
+mod system_logs;
 #[cfg(all(test, feature = "format", feature = "logging", feature = "verbose"))]
 mod system_tests;
 mod systemd;

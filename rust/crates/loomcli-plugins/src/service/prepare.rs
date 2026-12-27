@@ -12,10 +12,12 @@ use super::command_phrases::system_command;
 use super::manager::{Manager, OnShutdown};
 use super::output_file::FOLDER_MODE;
 use super::places::{PlacesByManager, ROOT, SystemPlaces};
+use super::system_logs::{SystemLog, system_logs};
 use super::{Child, Service, messages};
 use crate::installation::{
     InstallationError, PluginRecord, RecordModes, exists, home_of, record_directory,
 };
+use crate::logging::extension::LoggingFilesFacts;
 
 /// The plugin's file in the installation record, `service.json`.
 const RECORD_NAME: &str = "service";
@@ -35,6 +37,8 @@ pub(super) struct ChildRun<'a> {
     pub(super) name: &'a str,
     pub(super) description: Option<&'a str>,
     pub(super) label: &'a str,
+    /// The logging plugin's file fact, when it is installed.
+    pub(super) log_files: Option<LoggingFilesFacts>,
     pub(super) scope: Scope,
     /// Where a system service lives, when the author allows one.
     pub(super) system: Option<&'a PlacesByManager>,
@@ -182,6 +186,19 @@ impl<'a> ChildRun<'a> {
 }
 
 impl Prepared<'_> {
+    /// The log files the variables of a system service's unit give it, and none for a user's.
+    pub(super) fn system_logs(
+        &self,
+        log_files: Option<&LoggingFilesFacts>,
+        environment: &Env,
+    ) -> Option<Vec<SystemLog>> {
+        let Place::System { places } = self.place else {
+            return None;
+        };
+        let platform = &self.unit.manager.host.platform;
+        system_logs(log_files, self.unit.name, environment, platform, places)
+    }
+
     /// The configured output's path for a user service, a relative one under the user's home,
     /// without looking at the file system. A system service's output is in its unit.
     pub(super) fn user_output(&self, settings: &Service) -> Option<PathBuf> {

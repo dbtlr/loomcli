@@ -1,5 +1,5 @@
-//! What the unit file on disk says of a system service: the account it runs as and the file its
-//! output goes to. Every account can read that file, and it holds whatever the settings say now.
+//! What the unit file on disk says of a system service: the account it runs as, the file its output
+//! goes to, and the variables it sets. Every account can read that file, and it holds whatever the settings say now.
 
 use std::fs;
 use std::path::Path;
@@ -23,7 +23,9 @@ pub(super) fn installed_names(prepared: &Prepared<'_>) -> Option<UnitNames> {
 
 /// Fails a start whose output file is gone, because the manager would create one others can read.
 pub(super) fn require_output(prepared: &Prepared<'_>) -> Result<(), Error> {
-    let UnitNames { account, output } = installed_names(prepared).unwrap_or_default();
+    let UnitNames {
+        account, output, ..
+    } = installed_names(prepared).unwrap_or_default();
     let Some(output) = output.filter(|output| !Path::new(output).exists()) else {
         return Ok(());
     };

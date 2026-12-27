@@ -38,6 +38,8 @@ pub(super) enum Access {
     /// To execute a file, or to open a folder.
     Execute,
     Read,
+    /// To write to a file, or to create one in a folder.
+    Write,
 }
 
 /// The code `test` exits with for no.
@@ -171,6 +173,7 @@ pub(super) async fn can_use(
     let flag = match access {
         Access::Execute => "-x",
         Access::Read => "-r",
+        Access::Write => "-w",
     };
     let ask = match backend {
         Backend::Systemd => call(

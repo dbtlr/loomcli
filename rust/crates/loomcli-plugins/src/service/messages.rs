@@ -651,6 +651,49 @@ mod sentences {
         )
     }
 
+    /// The note about a log file the account cannot write.
+    pub(super) fn log_unwritable(account: &str, label: &str, path: &Path, folder: &Path) -> String {
+        let account = escape_control_characters(account);
+        format!(
+            "{account} cannot write to {}, so {} keeps no log there. Create the folder {} if it is missing, give {account} write access to it, and move away any file already at that path.",
+            escape_control_characters(&display_word(path.as_os_str())),
+            escape_control_characters(label),
+            escape_control_characters(&display_word(folder.as_os_str()))
+        )
+    }
+
+    /// The note about a log whose folder holds the service's output, or will once `install` creates
+    /// it.
+    pub(super) fn log_beside_output(
+        label: &str,
+        path: &Path,
+        folder: &Path,
+        output: &Path,
+    ) -> String {
+        format!(
+            "{} keeps no log at {}, because only root can change {}, which holds its output, {}. Give the log a folder that does not hold the output.",
+            escape_control_characters(label),
+            escape_control_characters(&display_word(path.as_os_str())),
+            escape_control_characters(&display_word(folder.as_os_str())),
+            escape_control_characters(&display_word(output.as_os_str()))
+        )
+    }
+
+    /// The note about a folder that gives new files another group than the author's. `inherits` is
+    /// whether new files take the folder's group without the set-group-ID bit, as on macOS.
+    pub(super) fn log_group(group: u32, path: &Path, folder: &Path, inherits: bool) -> String {
+        let folder = escape_control_characters(&display_word(folder.as_os_str()));
+        let step = if inherits {
+            String::new()
+        } else {
+            format!(", then sudo chmod g+s {folder}")
+        };
+        format!(
+            "The group {group} cannot read the log at {}, because new files in {folder} do not take that group. Run sudo chgrp {group} {folder}{step}.",
+            escape_control_characters(&display_word(path.as_os_str()))
+        )
+    }
+
     /// The note of a state read that ran out.
     pub(super) fn timed_out(manager: &str, target: &str, report: &str, seconds: u64) -> String {
         format!(

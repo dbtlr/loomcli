@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use loomcli_core::{
     Command, Context, Error, FatalError, Fresh, Group, Inputs, NoInputs, NoResult, Opt,
-    Registration, ResultViews, ShutdownEvent, ValueResult,
+    Registration, ResultViews, ShutdownEvent, ValueResult, read_extension,
 };
 use serde_json::Map;
 
@@ -21,12 +21,14 @@ use super::places::PlacesByManager;
 use super::prepare::{ChildRun, Prepared};
 use super::stability::{check_failure, compare};
 use super::status::{ServiceFile, ServiceLogs, Subject, logs_of, output_of, system_logs_of};
+use super::system_logs::SystemLog;
 use super::unit::UnitNames;
 use super::{
     Child, InstallContext, InstalledContext, Service, ServiceInstall, ServiceInstallResult,
     ServiceStatus, ServiceStatusResult, StatusContext, messages, views,
 };
 use crate::format::json;
+use crate::logging::extension::LOGGING_FILES;
 
 /// What the children act with: the author's settings, and where a system service lives.
 struct Declared {
@@ -100,6 +102,7 @@ impl Declared {
             name: &context.graph.name,
             description: context.graph.description.as_deref(),
             label: &self.settings.label,
+            log_files: read_extension(&context.graph.root, &LOGGING_FILES)?,
             scope: self.scope(child, context)?,
             system: self.settings.system.as_ref().map(|_| &self.places),
             host: &context.host,
@@ -108,20 +111,21 @@ impl Declared {
         })
     }
 
-    /// Where the service's logs go: as the logging plugin says, or as a system unit names, when the
-    /// run read it.
+    /// Where the service's logs go: as the logging plugin says, or as a system unit's variables and
+    /// output say, when the run read it. `files` are the ones those variables give.
     fn logs<I, R>(
         &self,
         context: &Context<I, R>,
         prepared: &Prepared<'_>,
         output: Option<&ServiceFile>,
+        files: Option<&[SystemLog]>,
         is_unit_read: bool,
     ) -> Result<Option<ServiceLogs>, Error> {
         let (graph, host) = (&context.graph, &context.host);
         if prepared.unit.scope.is_user() {
             logs_of(graph, host, output.is_some())
         } else {
-            system_logs_of(graph, host, is_unit_read, output.is_some())
+            system_logs_of(graph, host, files, is_unit_read, output.is_some())
         }
     }
 }
@@ -160,7 +164,13 @@ async fn act_install(declared: &Declared, context: &InstallContext) -> Result<()
     let installed = install_child(&run, &context.out, settings, context).await?;
     let plan = &installed.plan;
     let output = plan.output.as_ref().map(|path| output_of(path.into()));
-    let logs = declared.logs(context, &plan.prepared, output.as_ref(), true)?;
+    let logs = declared.logs(
+        context,
+        &plan.prepared,
+        output.as_ref(),
+        installed.logs.as_deref(),
+        true,
+    )?;
     let unit = &plan.prepared.unit;
     let status_command = command_of(unit.name, &unit.scope, Child::Status);
     let result = ServiceInstall::of(&installed, output, logs, status_command);
@@ -217,11 +227,12 @@ async fn read_status(
     context: &Context<StatusInputs, ValueResult<ServiceStatusResult>>,
     prepared: &Prepared<'_>,
     output: Option<&Path>,
+    files: Option<&[SystemLog]>,
     is_unit_read: bool,
 ) -> Result<Read, Error> {
     // Snapshot the destinations before the manager calls can log to them.
     let output = output.map(|path| output_of(path.to_path_buf()));
-    let logs = declared.logs(context, prepared, output.as_ref(), is_unit_read)?;
+    let logs = declared.logs(context, prepared, output.as_ref(), files, is_unit_read)?;
     let installed = prepared.is_installed()?;
     let (backend, unit) = (prepared.backend, &prepared.unit);
     let first = backend.read(unit, installed).await?;
@@ -261,7 +272,12 @@ async fn act_status(
     let prepared = run.prepare()?;
     let names = installed_names(&prepared);
     let is_unit_read = names.is_some();
-    let UnitNames { account, output } = names.unwrap_or_default();
+    let files = names
+        .as_ref()
+        .and_then(|names| prepared.system_logs(run.log_files.as_ref(), &names.environment));
+    let UnitNames {
+        account, output, ..
+    } = names.unwrap_or_default();
     let output = prepared
         .user_output(settings)
         .or_else(|| output.map(Into::into));
@@ -274,6 +290,7 @@ async fn act_status(
         context,
         &prepared,
         output.as_deref(),
+        files.as_deref(),
         is_unit_read,
     )
     .await?;

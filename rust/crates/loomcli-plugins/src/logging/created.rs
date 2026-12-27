@@ -19,6 +19,8 @@ pub(super) struct Ownership {
     pub(super) group: Option<u32>,
     /// The configured permission bits of a new file, or what the umask leaves when `None`.
     pub(super) mode: Option<u32>,
+    /// Whether the run is the system service, whose folder decides a new file's group.
+    pub(super) service: bool,
 }
 
 /// The user and group root gives what it created in `folder`, or `None` when the run is not root's
@@ -58,13 +60,25 @@ fn give_file(file: &File, folder: &Path, ownership: Ownership) -> io::Result<()>
     }
 }
 
-/// Sets the configured permission bits, whatever the umask took from them.
+/// The permission bits of the group.
 #[cfg(unix)]
-fn set_mode(file: &File, mode: Option<u32>) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    mode.map_or(Ok(()), |mode| {
-        file.set_permissions(fs::Permissions::from_mode(mode))
-    })
+const GROUP_BITS: u32 = 0o070;
+
+/// Sets the configured permission bits, whatever the umask took from them. A service's account
+/// cannot choose a file's group, so a file whose folder gave it another than the author named is
+/// closed to that group.
+#[cfg(unix)]
+fn set_mode(file: &File, ownership: Ownership) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let Some(mode) = ownership.mode else {
+        return Ok(());
+    };
+    let misses = match ownership.group {
+        Some(group) if ownership.service => file.metadata()?.gid() != group,
+        _ => false,
+    };
+    let mode = if misses { mode & !GROUP_BITS } else { mode };
+    file.set_permissions(fs::Permissions::from_mode(mode))
 }
 
 /// The options that create a file with no more than the configured permission bits.
@@ -90,7 +104,7 @@ fn give_file(_: &File, _: &Path, _: Ownership) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
-fn set_mode(_: &File, _: Option<u32>) -> io::Result<()> {
+fn set_mode(_: &File, _: Ownership) -> io::Result<()> {
     Ok(())
 }
 
@@ -173,7 +187,7 @@ fn open_new(path: &Path, ownership: Ownership) -> io::Result<Option<File>> {
         Err(error) => return Err(error),
     };
     give_file(&file, holder_of(path), ownership)
-        .and_then(|()| set_mode(&file, ownership.mode))
+        .and_then(|()| set_mode(&file, ownership))
         .inspect_err(|_| {
             // The first failure is the one to report.
             let _ = fs::remove_file(path);

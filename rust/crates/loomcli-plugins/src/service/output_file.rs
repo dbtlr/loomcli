@@ -26,8 +26,8 @@ pub(super) const FOLDER_MODE: u32 = 0o755;
 /// The mode of the output file, which the account alone reads and writes.
 const FILE_MODE: u32 = 0o600;
 
-/// The folder an output file goes in.
-fn folder_of(output: &Path) -> &Path {
+/// The folder a file goes in.
+pub(super) fn folder_of(output: &Path) -> &Path {
     output.parent().unwrap_or(output)
 }
 
@@ -62,7 +62,7 @@ fn real_of(path: &Path) -> PathBuf {
 
 /// The first folder on the way to the output's own folder that an account other than root can
 /// change. The platform's log folder passes above that folder, because the system owns its mode.
-fn changeable_folder<'a>(
+pub(super) fn changeable_folder<'a>(
     folder: &Path,
     walked: &'a [Reached],
     places: &SystemPlaces,

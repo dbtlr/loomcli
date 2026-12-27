@@ -13,6 +13,7 @@ import {
   lstatSync,
   openSync,
   rmdirSync,
+  rmSync,
   statSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -166,10 +167,12 @@ function judgeFolders(preparing: Preparing, own: string): Judged {
       !holdsOutput(folder.path, preparing) &&
       attempted(() => isRootsWay(folder, places)),
   );
-  const given = open.filter(({ path }) => {
-    const stats = lstatSync(path, { throwIfNoEntry: false });
-    return stats === undefined || (path === own && stats.isDirectory());
-  });
+  const given = open.filter(({ path }) =>
+    attempted(() => {
+      const stats = lstatSync(path, { throwIfNoEntry: false });
+      return stats === undefined || (path === own && stats.isDirectory());
+    }),
+  );
   // The filter made a new array, and ES2022 has no toSorted.
   // oxlint-disable-next-line unicorn/no-array-sort
   return { given: given.sort((left, right) => depthOf(right) - depthOf(left)), open };
@@ -206,18 +209,28 @@ function groupIn(file: SystemLog, { account, platform }: Preparing): number {
 /** Creates a log that is not there, and never one through a link. */
 const newFile = constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW | constants.O_WRONLY;
 
+/** Gives a new file to the account, or removes it: it would keep the service from creating its own. */
+function settleFile(path: string, give: (descriptor: number) => void): void {
+  const descriptor = openSync(path, newFile, none);
+  try {
+    give(descriptor);
+  } catch (error) {
+    rmSync(path, { force: true });
+    throw error;
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
 /** Creates one log file with the owner, the group, and the bits the service would give it there. */
 function createFile(file: SystemLog, preparing: Preparing): boolean {
   const group = groupIn(file, preparing);
   const { mode = none } = file;
   const misses = file.group !== undefined && file.group !== group;
-  const descriptor = openSync(file.path, newFile, none);
-  try {
+  settleFile(file.path, (descriptor) => {
     fchownSync(descriptor, preparing.account.uid, group);
     fchmodSync(descriptor, misses ? mode & ~groupBits : mode);
-  } finally {
-    closeSync(descriptor);
-  }
+  });
   return true;
 }
 
@@ -276,7 +289,7 @@ async function noteOf(
 async function isCreatable(file: SystemLog, preparing: Preparing): Promise<boolean> {
   return (
     existsSync(dirname(file.path)) &&
-    lstatSync(file.path, { throwIfNoEntry: false }) === undefined &&
+    attempted(() => lstatSync(file.path, { throwIfNoEntry: false }) === undefined) &&
     (await canWrite(file, preparing))
   );
 }

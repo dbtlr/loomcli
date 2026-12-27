@@ -19,8 +19,9 @@ use super::extension::{DeclaredLogFile, LOGGING_FILES, LogVariable, LoggingFiles
 use super::file::{FileSink, stat, write_record};
 use super::messages;
 use super::otel::OpenTelemetryDestination;
+use super::place::{LogPlaceChoices, LogPlaceContext, register_place};
 use super::record::{is_written, record_of};
-use super::resolution::{RejectedLogVariables, ResolvedLogFile, resolve_logging_files};
+use super::resolution::{RejectedLogVariables, ResolvedLogFile, resolve_files};
 
 /// The user ID of root, which alone gives away the files it creates.
 const ROOT: u32 = 0;
@@ -69,9 +70,6 @@ pub struct FileDestination {
     declared: DeclaredLogFile,
     max_bytes: u64,
     keep: usize,
-    user: Option<u32>,
-    group: Option<u32>,
-    mode: Option<u32>,
     on_error: Option<ErrorHook>,
 }
 
@@ -81,9 +79,6 @@ impl Default for FileDestination {
             declared: DeclaredLogFile::new(LogLevel::Info),
             max_bytes: 10_000_000,
             keep: 5,
-            user: None,
-            group: None,
-            mode: None,
             on_error: None,
         }
     }
@@ -122,21 +117,33 @@ impl FileDestination {
     /// Sets the user ID that owns each file and folder root creates. The owner of the folder it is
     /// created in is the default. A run as any other user ignores it.
     pub fn user(mut self, user: u32) -> Self {
-        self.user = Some(user);
+        self.declared = self.declared.user(user);
         self
     }
 
     /// Sets the group ID of each file and folder root creates. The group of the folder it is
     /// created in is the default. A run as any other user ignores it.
     pub fn group(mut self, group: u32) -> Self {
-        self.group = Some(group);
+        self.declared = self.declared.group(group);
         self
     }
 
     /// Sets the permission bits of each log file the plugin creates, such as `0o640`, whatever the
     /// umask. The umask decides by default.
     pub fn mode(mut self, mode: u32) -> Self {
-        self.mode = Some(mode);
+        self.declared = self.declared.mode(mode);
+        self
+    }
+
+    /// Decides the file and its protection for each place the application runs. The plugin calls it
+    /// each time it resolves the file, at every log event included, and the service plugin calls it
+    /// at `install` and `status`, so it gives the same answer for the same place. The operator's
+    /// variable still replaces the file it chooses.
+    pub fn place(
+        mut self,
+        place: impl Fn(&LogPlaceContext) -> LogPlaceChoices + Send + Sync + 'static,
+    ) -> Self {
+        self.declared.place = Some(register_place(place));
         self
     }
 
@@ -154,6 +161,7 @@ impl FileDestination {
         &self,
         record: impl FnOnce() -> &'a str,
         file: ResolvedLogFile,
+        service: bool,
         announce: impl FnOnce() -> bool,
         destination: &LogDestination,
     ) -> Result<Option<PathBuf>, Error> {
@@ -171,9 +179,10 @@ impl FileDestination {
             keep: self.keep,
             ownership: Ownership {
                 as_root: destination.uid == Some(ROOT),
-                user: self.user,
-                group: self.group,
-                mode: self.mode,
+                user: file.protection.user,
+                group: file.protection.group,
+                mode: file.protection.mode,
+                service,
             },
             report: &report,
             rename: &|from, to| std::fs::rename(from, to),
@@ -312,6 +321,13 @@ impl Logging {
     /// use loomcli_plugins::logging::{LoggingDestination, logging};
     /// let _ = logging().destinations(Vec::<LoggingDestination>::new()).on_error(|_| ());
     /// ```
+    ///
+    /// ```compile_fail
+    /// use loomcli_plugins::logging::{LogPlaceChoices, LoggingDestination, logging};
+    /// let _ = logging()
+    ///     .destinations(Vec::<LoggingDestination>::new())
+    ///     .place(|_| LogPlaceChoices::new());
+    /// ```
     pub fn destinations(
         self,
         list: impl IntoList<LoggingDestination>,
@@ -372,6 +388,18 @@ impl Logging {
     /// umask. The umask decides by default.
     pub fn mode(mut self, mode: u32) -> Self {
         self.destinations.file = self.destinations.file.mode(mode);
+        self
+    }
+
+    /// Decides the file and its protection for each place the application runs. The plugin calls it
+    /// each time it resolves the file, at every log event included, and the service plugin calls it
+    /// at `install` and `status`, so it gives the same answer for the same place. The operator's
+    /// variable still replaces the file it chooses.
+    pub fn place(
+        mut self,
+        place: impl Fn(&LogPlaceContext) -> LogPlaceChoices + Send + Sync + 'static,
+    ) -> Self {
+        self.destinations.file = self.destinations.file.place(place);
         self
     }
 
@@ -556,13 +584,13 @@ fn write_event(
     event: &LogEvent,
     destination: &LogDestination,
 ) -> Outcome {
-    let mut files = if facts.files.is_empty() {
-        Vec::new().into_iter()
+    let (mut files, service) = if facts.files.is_empty() {
+        (Vec::new().into_iter(), false)
     } else {
         let host = DirectoryFacts::from(destination);
-        let resolved = resolve_logging_files(facts, &event.application.name, &host);
+        let (resolved, service) = resolve_files(facts, &event.application.name, &host, None);
         warn_rejected(records, destination, resolved.rejected);
-        resolved.files.into_iter()
+        (resolved.files.into_iter(), service)
     };
     let bytes = OnceCell::new();
     let record = || bytes.get_or_init(|| record_of(event)).as_str();
@@ -588,6 +616,7 @@ fn write_event(
                 let path = writer.write(
                     record,
                     file,
+                    service,
                     || records.for_run(destination, |run| run.announced.insert(index)),
                     destination,
                 )?;

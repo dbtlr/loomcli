@@ -22,6 +22,50 @@ pub(super) struct FileStatus {
     size: u64,
 }
 
+/// The file a sink's path leads to, and who a file created there belongs to.
+struct Target {
+    path: PathBuf,
+    ownership: Ownership,
+}
+
+/// The ownership of a file created in place of the one a link leads to: that file's owner, because
+/// the folder can be someone else's.
+#[cfg(unix)]
+fn replacing(replaced: &std::fs::Metadata, ownership: Ownership) -> Ownership {
+    use std::os::unix::fs::MetadataExt;
+    if ownership.service {
+        return ownership;
+    }
+    Ownership {
+        user: ownership.user.or(Some(replaced.uid())),
+        group: ownership.group.or(Some(replaced.gid())),
+        ..ownership
+    }
+}
+
+#[cfg(not(unix))]
+fn replacing(_: &std::fs::Metadata, ownership: Ownership) -> Ownership {
+    ownership
+}
+
+/// The file the records go to: the one a link at the path leads to, so a rotation keeps the link. A
+/// link to a missing file is left to `open_log`, and the append that follows reports a path that
+/// cannot be read.
+fn target_of(path: &Path, ownership: Ownership) -> Target {
+    let linked = || -> io::Result<Option<Target>> {
+        if !std::fs::symlink_metadata(path)?.is_symlink() {
+            return Ok(None);
+        }
+        let ownership = replacing(&std::fs::metadata(path)?, ownership);
+        let path = std::fs::canonicalize(path)?;
+        Ok(Some(Target { path, ownership }))
+    };
+    linked().ok().flatten().unwrap_or_else(|| Target {
+        path: path.to_path_buf(),
+        ownership,
+    })
+}
+
 type Stat<'a> = &'a dyn Fn(&Path) -> io::Result<FileStatus>;
 
 /// The log file, what it keeps, and where a failed step goes.
@@ -84,9 +128,14 @@ fn rotate(path: &Path, keep: usize, rename: Rename<'_>) -> io::Result<bool> {
     unless_missing(rename(path, &copy_name(path, 1)))
 }
 
-/// Rotates the file when the record would take it past `max_bytes`, reporting a failure.
-fn rotate_when_full(sink: &FileSink<'_>, bytes: u64) -> Result<bool, loomcli_core::Error> {
-    let size = (sink.stat)(sink.path)
+/// Rotates the file when the record would take it past `max_bytes`, reporting a failure, which names
+/// the configured path.
+fn rotate_when_full(
+    sink: &FileSink<'_>,
+    target: &Target,
+    bytes: u64,
+) -> Result<bool, loomcli_core::Error> {
+    let size = (sink.stat)(&target.path)
         .ok()
         .filter(|status| status.regular)
         .map_or(0, |status| status.size);
@@ -94,7 +143,7 @@ fn rotate_when_full(sink: &FileSink<'_>, bytes: u64) -> Result<bool, loomcli_cor
     if size == 0 || size.saturating_add(bytes) <= sink.max_bytes {
         return Ok(false);
     }
-    match rotate(sink.path, sink.keep, sink.rename) {
+    match rotate(&target.path, sink.keep, sink.rename) {
         Ok(rotated) => Ok(rotated),
         Err(cause) => {
             (sink.report)(LoggingError::failed(
@@ -108,25 +157,24 @@ fn rotate_when_full(sink: &FileSink<'_>, bytes: u64) -> Result<bool, loomcli_cor
 }
 
 /// Appends the record with one write, creating the file when it is not there.
-fn append_once(sink: &FileSink<'_>, record: &str) -> io::Result<()> {
-    open_log(sink.path, sink.ownership)?.write_all(record.as_bytes())
+fn append_once(target: &Target, record: &str) -> io::Result<()> {
+    open_log(&target.path, target.ownership)?.write_all(record.as_bytes())
 }
 
 /// Appends the record, creating a missing directory once. It answers the failure of the step that
 /// failed, or `None` when the record was written.
-fn append(sink: &FileSink<'_>, record: &str) -> Option<LoggingError> {
-    let failed =
-        |cause| LoggingError::failed(LoggingErrorKind::Append, sink.path.to_path_buf(), cause);
-    let failure = append_once(sink, record).err()?;
+fn append(path: &Path, target: &Target, record: &str) -> Option<LoggingError> {
+    let failed = |cause| LoggingError::failed(LoggingErrorKind::Append, path.to_path_buf(), cause);
+    let failure = append_once(target, record).err()?;
     if failure.kind() != ErrorKind::NotFound {
         return Some(failed(failure));
     }
-    if let Some(directory) = sink.path.parent()
-        && let Err(failure) = create_folders(directory, sink.ownership)
+    if let Some(directory) = target.path.parent()
+        && let Err(failure) = create_folders(directory, target.ownership)
     {
         return Some(failure);
     }
-    append_once(sink, record).err().map(failed)
+    append_once(target, record).err().map(failed)
 }
 
 /// What happened when writing one record.
@@ -140,8 +188,10 @@ pub(super) fn write_record(
     sink: &FileSink<'_>,
     record: &str,
 ) -> Result<Written, loomcli_core::Error> {
-    let rotated = rotate_when_full(sink, u64::try_from(record.len()).unwrap_or(u64::MAX))?;
-    let failure = append(sink, record);
+    let target = target_of(sink.path, sink.ownership);
+    let bytes = u64::try_from(record.len()).unwrap_or(u64::MAX);
+    let rotated = rotate_when_full(sink, &target, bytes)?;
+    let failure = append(sink.path, &target, record);
     let appended = failure.is_none();
     if let Some(failure) = failure {
         (sink.report)(failure)?;

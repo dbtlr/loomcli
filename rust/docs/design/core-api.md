@@ -1206,7 +1206,7 @@ Both the line and the hook's destination follow the outermost run, including und
 `loomcli_plugins::logging::logging()` defaults to one file at `LogLevel::Info`, with a rotation
 threshold of 10,000,000 bytes and five retained copies. The single-destination builder keeps
 `.level()`, `.target(LogTarget::File | LogTarget::Stderr)`, `.file()`, `.max_bytes()`, `.keep()`,
-`.user()`, `.group()`, `.mode()`,
+`.user()`, `.group()`, `.mode()`, `.place()`,
 and `.on_error()`. `.destinations(list)` replaces the shorthand with an ordered list of
 destinations and carries the variable and failure-hint settings forward. The returned builder
 has no shorthand destination setters. The list takes `IntoList<LoggingDestination>`. The opaque
@@ -1233,6 +1233,16 @@ that succeeds, or an absent callback, lets the later destinations write. A callb
 that returns `Err` stops this installation's delivery for that event and takes the ordinary
 `on_log` hook failure path. Core still delivers the event to later hooks. The shared logging
 reference specifies paths, who owns the files, rotation, and console delivery. See [Logging plugin](../../../docs/plugins/logging.md).
+
+**A place for each run.** `.place(f)` takes
+`Fn(&LogPlaceContext) -> LogPlaceChoices + Send + Sync + 'static`. `LogPlaceContext` is
+`#[non_exhaustive]` with the public fields `system: bool`, `uid: Option<u32>`, `home: PathBuf`,
+`env: Env`, `platform: String`, and `path: Option<PathBuf>`, `None` when the other settings give no
+path. `LogPlaceChoices` is a builder with `.file()`, `.user()`, `.group()`, and `.mode()`, and its
+default keeps every setting. The plugin calls the function each time it resolves the file, and
+holds no lock while it runs. The function has no error to return: a panic ends the run, as
+[a panic in author code](../deviations.md) does everywhere, and in `install` it comes before anything
+is written.
 
 **Operator variables.** The plugin uppercases the application name, replaces each character
 outside `A`–`Z` and `0`–`9` with `_`, and appends `_LOG_LEVEL` or `_LOG_FILE`. For `my-tool`, the
@@ -1269,24 +1279,30 @@ control-character escaping.
 **The file fact.** The module `loomcli_plugins::logging::extension` is available under
 `#[cfg(any(feature = "logging", feature = "logging-extension"))]`. It exports `LOGGING_FILES`,
 `resolve_logging_files`, `resolve_log_file`, `LoggingError`, `LoggingErrorKind`, `LogVariable`,
-`LoggingFilesFacts`, `DeclaredLogFile`, `ResolvedLogFiles`, `ResolvedLogFile`, `RejectedLogVariables`, and
+`LoggingFilesFacts`, `DeclaredLogFile`, `ResolvedLogFiles`, `ResolvedLogFile`, `LogProtection`, `RejectedLogVariables`, and
 `RejectedLogVariable`. The writers require `logging`. On every graph build, the
 plugin attaches `LOGGING_FILES` (`@loomcli/plugins/logging/files`) to the root Command. An author
 reads it with `read_extension(&graph.root, &LOGGING_FILES)`. `LoggingFilesFacts::new(files)`
-builds the fact from `DeclaredLogFile::new(level)` entries, with `.file()` for an explicit path
+builds the fact from `DeclaredLogFile::new(level)` entries, with `.file()` for an explicit path,
+`.user()`, `.group()`, and `.mode()` for its protection,
 and `.level_env()` and `.file_env()` on the fact for variable bindings. Authors read the
 `files`, `level_env`, and `file_env` public fields. The fact stores the files
-in declaration order with each declared level and the optional file string. The serialized
-fact omits `file` for the default path and omits `levelEnv` or `fileEnv` for a derived name.
+in declaration order with each declared level, the optional file string and protection, and
+`place`, a number that stands for the author's function in the process that built the graph. The
+serialized fact omits `file` for the default path, `user`, `group`, `mode`, and `place` when unset, and omits `levelEnv` or `fileEnv` for a derived name.
 An explicit variable binding serializes as its name or `false`. With no file destinations, the
 fact contains an empty `files` list. Inspection requires no host.
 
 `resolve_logging_files(&facts, application, &directory_facts)` uses core's `DirectoryFacts`
-for the environment, home, and platform. The plugin uses the same resolver as authors. It
+for the environment, home, platform, and user ID, which `with_uid(Option<u32>)` adds to facts
+`new` built and `uid()` and `platform()` read back. The plugin uses the same resolver as authors. It
+calls the author's `place` when the fact's number stands for one in this process. It
 returns `ResolvedLogFiles` with `files` and `rejected`. Each `ResolvedLogFile` has an effective
-`level` and a `path: Result<PathBuf, LoggingError>` for the absolute path or an unresolved
-directory. `rejected.level` and `rejected.file` each hold an optional `RejectedLogVariable`
-with its name and value for the caller, each byte of the value outside UTF-8 as `\xFF`. `ResolvedLogFiles`, `ResolvedLogFile`, `RejectedLogVariables`, and
+`level`, a `path: Result<PathBuf, LoggingError>` for the absolute path or an unresolved
+directory, and a `protection: LogProtection` with the optional `user`, `group`, and `mode` of a new
+file. Where `<APP>_SYSTEM_SERVICE` in the environment names an account, the files are that system
+service's. `rejected.level` and `rejected.file` each hold an optional `RejectedLogVariable`
+with its name and value for the caller, each byte of the value outside UTF-8 as `\xFF`. `ResolvedLogFiles`, `ResolvedLogFile`, `LogProtection`, `RejectedLogVariables`, and
 `RejectedLogVariable` are `#[non_exhaustive]` with public fields. The resolver creates no files
 or directories.
 
@@ -2201,7 +2217,8 @@ carriage returns. Other control characters cause install to fail before writing 
 `status` checks the console output and log destinations before calling the manager. A configured
 `output` is a `ServiceFile` with an absolute `path` and an `exists` flag for a regular file. An
 unreadable path yields `exists: false`. If the root Command has the `LOGGING_FILES` fact,
-`status` resolves the files with the status host's environment, home, and platform. It reports
+`status` resolves the files with the status host's environment, home, and platform, and a system
+service's with the variables its unit file sets. It reports
 `ServiceLogs::Files` in declaration order, including paths where the logging plugin has yet to
 write. If the fact declares no files and `output` is unset, `status` reports `ServiceLogs::Manager`
 with `ServiceConsoleCapture::Journald` or `ServiceConsoleCapture::None`. The `service` feature can

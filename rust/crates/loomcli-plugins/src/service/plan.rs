@@ -23,7 +23,8 @@ pub(super) struct InstallPlan<'a> {
     pub(super) working_directory: String,
     pub(super) output: Option<String>,
     pub(super) account: Option<Account>,
-    pub(super) note: Option<Phrase>,
+    /// The notes about a root service whose program others can change, and about the service's logs.
+    pub(super) notes: Vec<Phrase>,
 }
 
 /// Refuses root's install of a user service in another user's home, as under `sudo` on macOS, unless
@@ -66,7 +67,7 @@ fn plan_user<'a>(
         working_directory,
         output,
         account: None,
-        note: None,
+        notes: Vec::new(),
     })
 }
 
@@ -107,7 +108,7 @@ async fn plan_system<'a>(
         working_directory,
         output,
         account: Some(account),
-        note,
+        notes: note.into_iter().collect(),
     })
 }
 

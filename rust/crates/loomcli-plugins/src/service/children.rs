@@ -12,8 +12,9 @@ use super::backend::{Backend, InstallStart, Reading, Scope, SessionReading, Unit
 use super::installed_unit::require_output;
 use super::output_file::FOLDER_MODE;
 use super::plan::{InstallPlan, plan_install};
-use super::prepare::{ChildRun, Prepared};
+use super::prepare::{ChildRun, Place, Prepared};
 use super::stability::{StartVerb, confirm_start, start_line};
+use super::system_logs::{Preparing, SystemLog};
 use super::unit::UnitValues;
 use super::{
     Child, EnvironmentContext, InstallContext, InstallOptions, Service, ServiceAccount,
@@ -24,6 +25,8 @@ use crate::installation::{
     RecordedRead, Refusal, RefusalReason, UninstallOutcome, UninstallRequest, digest_of, observe,
     required_text, target_refusals, write_failure,
 };
+use crate::logging::extension::LoggingFilesFacts;
+use crate::logging::{system_service_value, system_service_variable};
 
 /// The unit file's mode whatever the umask. A user's file holds the unit's environment values, which
 /// a system's manager shows to every account, and launchd refuses a plist its group or others can
@@ -125,9 +128,28 @@ fn login_variables(plan: &InstallPlan<'_>) -> Result<Env, Error> {
     ]))
 }
 
+/// The variable that tells a system service where its log goes, for an application that keeps one.
+fn system_service_entry(
+    plan: &InstallPlan<'_>,
+    log_files: Option<&LoggingFilesFacts>,
+) -> Result<Option<(String, String)>, Error> {
+    let name = plan.prepared.unit.name;
+    let Some(account) = plan
+        .account
+        .as_ref()
+        .filter(|_| log_files.is_some_and(|facts| !facts.files.is_empty()))
+    else {
+        return Ok(None);
+    };
+    let home = required_text(name, &account.facts.home)?;
+    let value = system_service_value(&account.facts.name, home, account.uid);
+    Ok(Some((system_service_variable(name), value)))
+}
+
 /// The variables the unit sets, sorted by name, or the refusal of one the file cannot hold.
 fn environment_of(
     plan: &InstallPlan<'_>,
+    log_files: Option<&LoggingFilesFacts>,
     settings: &Service,
     context: &InstallContext,
 ) -> Result<Vec<(String, String)>, Error> {
@@ -142,6 +164,7 @@ fn environment_of(
             },
         )?);
     }
+    environment.extend(system_service_entry(plan, log_files)?);
     let mut environment: Vec<_> = environment.into_iter().collect();
     if environment.iter().any(|(name, value)| {
         name.chars()
@@ -161,13 +184,14 @@ fn environment_of(
     Ok(environment)
 }
 
-/// Renders the unit after checking that its paths, description, and environment can be stored.
+/// Renders the unit after checking that its paths, description, and environment can be stored, and
+/// answers it with the variables it sets.
 fn render_unit(
     plan: &InstallPlan<'_>,
     run: &ChildRun<'_>,
     settings: &Service,
     context: &InstallContext,
-) -> Result<String, Error> {
+) -> Result<(String, Vec<(String, String)>), Error> {
     let description = run
         .description
         .map_or_else(|| run.name.to_owned(), single_line);
@@ -181,9 +205,9 @@ fn render_unit(
     if holds {
         return Err(FatalError::new(command_phrases::control_character(unit)).into());
     }
-    let environment = environment_of(plan, settings, context)?;
+    let environment = environment_of(plan, run.log_files.as_ref(), settings, context)?;
     let words: Vec<String> = plan.program.iter().chain(&settings.run).cloned().collect();
-    Ok(backend.render(&UnitValues {
+    let text = backend.render(&UnitValues {
         label: run.label,
         words: &words,
         working_directory: &plan.working_directory,
@@ -195,7 +219,34 @@ fn render_unit(
         environment: &environment,
         output: plan.output.as_deref(),
         stop_timeout: settings.stop_timeout,
-    }))
+    });
+    Ok((text, environment))
+}
+
+/// Prepares the folders and the files of a system service's logs for the account, and answers the
+/// notes about them.
+async fn prepare_logs(
+    plan: &InstallPlan<'_>,
+    logs: Option<&[SystemLog]>,
+) -> Result<Vec<Phrase>, Error> {
+    let Prepared {
+        unit,
+        backend,
+        place,
+        ..
+    } = &plan.prepared;
+    let (Some(account), Some(logs), Place::System { places }) = (&plan.account, logs, place) else {
+        return Ok(Vec::new());
+    };
+    let preparing = Preparing {
+        unit,
+        backend: *backend,
+        places,
+        account,
+        logs,
+        output: plan.output.as_deref().map(Path::new),
+    };
+    preparing.prepare().await
 }
 
 /// A text with each line break, CRLF or one terminator, read as one space.
@@ -304,6 +355,8 @@ fn unit_mode_failure(
 /// What `install` did: its plan, whether it wrote the unit, and how it starts.
 pub(super) struct Installed<'a> {
     pub(super) plan: InstallPlan<'a>,
+    /// The log files a system service writes, `None` when it is told of none.
+    pub(super) logs: Option<Vec<SystemLog>>,
     pub(super) written: bool,
     /// The start window's final reading, which is running, or none for a unit left for the next
     /// login.
@@ -314,7 +367,7 @@ pub(super) struct Installed<'a> {
 /// `install`: the checks and refusals, then the unit written unless unchanged, given its mode,
 /// loaded, and started, or on launchd with no login session left for the next login.
 ///
-/// Checks writes before creating the output folder, or a system service's output file. A pending
+/// Checks writes before creating the output folder, or a system service's log folders and output file. A pending
 /// record takes the install path even when the unit matches, so the record is committed and the
 /// manager reloads. Setting the mode also tightens an unchanged unit an earlier release wrote with a
 /// wider mode. The session is the one the manager read before it started the unit, or, on systemd,
@@ -327,8 +380,12 @@ pub(super) async fn install_child<'a, R>(
 ) -> Result<Installed<'a>, Error> {
     let prepared = run.prepare()?;
     require_distributed(run.host, &prepared.unit)?;
-    let plan = plan_install(prepared, settings, context).await?;
-    let text = render_unit(&plan, run, settings, context)?;
+    let mut plan = plan_install(prepared, settings, context).await?;
+    let (text, environment) = render_unit(&plan, run, settings, context)?;
+    let environment = environment.into_iter().collect();
+    let logs = plan
+        .prepared
+        .system_logs(run.log_files.as_ref(), &environment);
     let prepared = &plan.prepared;
     let (unit, record) = (&prepared.unit, &prepared.record);
     let files = recorded_files(prepared, Child::Install)?;
@@ -342,6 +399,8 @@ pub(super) async fn install_child<'a, R>(
     if !unchanged {
         record.check_install(&request)?;
     }
+    // The folders come first, because the output's own log event can be written to one of them.
+    let notes = prepare_logs(&plan, logs.as_deref()).await?;
     plan.make_output(run.log)?;
     if unchanged {
         out.info(&messages::unchanged(&unit.path)).await?;
@@ -350,8 +409,10 @@ pub(super) async fn install_child<'a, R>(
     }
     give_unit_mode(unit)?;
     let (reading, session) = start_unit(prepared, !unchanged).await?;
+    plan.notes.extend(notes);
     Ok(Installed {
         plan,
+        logs,
         written: !unchanged,
         reading,
         session,

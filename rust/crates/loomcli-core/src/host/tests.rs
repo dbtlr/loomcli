@@ -521,12 +521,13 @@ fn the_host_streams_are_the_runs() {
 #[test]
 fn directory_facts_come_from_the_host() {
     let host = captured(&Arc::new(HandBuilt::new())).host;
+    let facts = DirectoryFacts::from(&host);
+    assert_eq!(facts.uid(), host.uid);
+    assert_eq!(facts.platform(), host.platform);
+    assert_eq!(DirectoryFacts::new(Env::new(), "", "linux").uid(), None);
+    assert_eq!(facts.clone().with_uid(Some(501)).uid(), Some(501));
     assert_eq!(
-        crate::application_directory(
-            crate::ApplicationDirectory::Cache,
-            "notes",
-            &DirectoryFacts::from(&host)
-        ),
+        crate::application_directory(crate::ApplicationDirectory::Cache, "notes", &facts),
         crate::DirectoryLookup::Path(PathBuf::from("/home/notes/.cache/notes"))
     );
 }

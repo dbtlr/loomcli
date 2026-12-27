@@ -1296,6 +1296,31 @@ describe("the system service's log", () => {
     }
   });
 
+  it('a file in the place of a folder the author chose is a note', async () => {
+    const box = sandbox();
+    const blocked = join(folder(join(box.root, 'srv')), 'notes');
+    writeFileSync(blocked, 'mine');
+    const destinations = [
+      inService(join(blocked, 'notes.jsonl')),
+      inService(join(blocked, 'below/notes.jsonl')),
+    ];
+    const { stdout } = await installed(box, { logging: { destinations } });
+    expect(stdout.match(/ {2}note {5}svc cannot write to /gu)).toHaveLength(2);
+    expect(readFileSync(blocked, 'utf8')).toBe('mine');
+  });
+
+  it.skipIf(uid === 0)('leaves nothing it could not give to the account', async () => {
+    const box = sandbox();
+    const present = folder(join(box.root, 'srv/present'));
+    const destinations = [
+      inService(join(present, 'notes.jsonl')),
+      inService(join(box.root, 'srv/missing/notes.jsonl')),
+    ];
+    await installed(box, { answers: entryOf(box, 'svc', uid + 1), logging: { destinations } });
+    expect(readdirSync(present)).toEqual([]);
+    expect(readdirSync(dirname(present))).toEqual(['present']);
+  });
+
   it('says a log above the output keeps none, before the folder is there', async () => {
     const box = sandbox();
     const file = join(box.places.logs, 'notes/notes.jsonl');
