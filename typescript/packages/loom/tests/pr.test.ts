@@ -81,7 +81,9 @@ test('a feature-only explicit target passes admission with synchronized manifest
   expect(readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8')).toContain('specifier: workspace:*');
   await expect(releaseCheck(root, base, '0.14.0')).resolves.toMatchObject({
     status: 1,
-    stderr: expect.stringContaining('Every participating library must carry title version'),
+    stderr: expect.stringContaining(
+      'Every package of the libraries unit must carry title version 0.14.0.',
+    ),
   });
 });
 
@@ -149,9 +151,10 @@ function layeredRepository() {
         name: '@sample/core',
         version: '0.4.7',
       }),
+      [inside('packages/loom/.changes/README.md')]: '# Guide\n',
       [inside('packages/loom/package.json')]: JSON.stringify({
         name: '@sample/loom',
-        private: true,
+        version: '0.23.0',
       }),
       [inside('packages/loom/skills/loom-typescript/SKILL.md')]: skillFile("'0.4.8'"),
       [inside('pnpm-workspace.yaml')]: 'packages:\n  - packages/*\n',
@@ -171,7 +174,7 @@ async function checkLayered(root: string, base: string, ...args: string[]) {
   });
 }
 
-test('a PR that changes a file under rust/skills/ requires a fragment or skip-changelog', async () => {
+test('a PR that changes a file under rust/skills/ requires a tool fragment or skip-changelog', async () => {
   const { base, root } = layeredRepository();
   put(root, 'rust/skills/loom-rust/references/shipping.md', '# Shipping, revised\n');
   commit(root);
@@ -184,7 +187,7 @@ test('a PR that changes a file under rust/skills/ requires a fragment or skip-ch
     stderr: '',
     stdout: 'PR checks passed.\n',
   });
-  put(root, 'typescript/.changes/skill.md', '- Revise the Rust authoring skill.\n');
+  put(root, 'typescript/packages/loom/.changes/skill.md', '- Revise the Rust authoring skill.\n');
   commit(root);
   await expect(checkLayered(root, base)).resolves.toEqual({
     status: 0,

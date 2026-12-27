@@ -1,3 +1,5 @@
+import { posix } from 'node:path';
+
 import {
   boolean,
   check,
@@ -5,6 +7,7 @@ import {
   minLength,
   nullable,
   object,
+  picklist,
   pipe,
   string,
   tupleWithRest,
@@ -13,9 +16,13 @@ import type { InferOutput } from 'valibot';
 
 import {
   abandonedVersion,
+  carriedPlan,
   changedSinceCut,
+  librariesUnpublished,
   libraryState,
   noChangelogSection,
+  partlyPublishedElsewhere,
+  partlyPublishedUnattested,
   planDecision,
   planHeading,
   planWithoutNotes,
@@ -31,23 +38,25 @@ import {
 import { isUploadedAsset, readRelease, readTagCommit } from './github.js';
 import type { HttpPolicy } from './http.js';
 import { locateRelease } from './markdown.js';
-import { materialBaseline } from './material.js';
+import { findCutCommit } from './material.js';
 import { rootRelativeNotes } from './notes-links.js';
 import { readProvenance, readPublished, tarballName } from './registry.js';
 import type { RegistryTarget } from './registry.js';
 import { binaryAssets } from './release-binaries.js';
-import { releaseTag } from './release-tag.js';
+import { hasOwnRelease, releaseTag, releaseUnits, unitNames } from './release-units.js';
+import type { ReleaseUnit, UnitName } from './release-units.js';
 import {
   currentVersion,
   gitLine,
   gitPaths,
-  readLibraries,
+  readParticipants,
   readPlacement,
   readRegularFile,
+  readUnit,
   requireFullHistory,
   workspaceAt,
 } from './repository.js';
-import type { Checkout, Libraries, Participant } from './repository.js';
+import type { Checkout, Participant, UnitPackages } from './repository.js';
 
 type ReleaseAssets = NonNullable<Awaited<ReturnType<typeof readRelease>>>['assets'];
 
@@ -64,18 +73,18 @@ const releaseFactsSchema = object({ present: boolean() });
 
 const tagFactsSchema = object({ commit: nullable(string()), present: boolean() });
 
-// The manifests carry this version until the initial cut, and it is never published, tagged, or released.
+// The manifests carry this version until the initial cut.
 const unreleasedVersion = '0.0.0';
 
 // A heading, a rule, and raw HTML carry no notes, so a section built only from them says nothing.
 const decorations = new Set(['heading', 'html', 'thematicBreak']);
 
 // The notes are the body under the version's heading, up to the next release heading.
-function changelogSection(changelog: string, version: string) {
+function changelogSection(file: string, changelog: string, version: string) {
   const { body, index, nodes, releases } = locateRelease(changelog, version);
   const start = releases[index]?.position?.end.offset;
   if (start === undefined) {
-    throw new Error(noChangelogSection(version));
+    throw new Error(noChangelogSection(file, version));
   }
   const end = releases[index + 1]?.position?.start.offset ?? body.length;
   const carries = nodes.some((node) => {
@@ -83,7 +92,7 @@ function changelogSection(changelog: string, version: string) {
     return offset !== undefined && offset >= start && offset < end && !decorations.has(node.type);
   });
   if (!carries) {
-    throw new Error(sectionWithoutNotes(version));
+    throw new Error(sectionWithoutNotes(file, version));
   }
   return body.slice(start, end).trim();
 }
@@ -104,8 +113,8 @@ function abandon(version: string, reason: string) {
   return new Error(abandonedVersion(version, reason));
 }
 
-// Every participating library, named without a registry read, because the unreleased version is never published.
-function unreleasedLibraries(participants: Libraries): ReleasePlan['libraries'] {
+// Every package of the unit, named without a registry read, because the version has no release of its own.
+function unreadLibraries(participants: UnitPackages): ReleasePlan['libraries'] {
   const [first, ...others] = participants;
   const libraries: ReleasePlan['libraries'] = [
     { directory: first.directory, name: first.manifest.name, published: false },
@@ -127,10 +136,30 @@ async function describeLibrary(
   return { directory: participant.directory, name, published: published !== undefined };
 }
 
+// The version the unit carries of the libraries is on the registry before the unit that pins it.
+async function requireCarriedPublished(
+  checkout: Checkout,
+  registry: RegistryTarget,
+  carried: ReleaseUnit,
+  head: string,
+) {
+  const packages = await readUnit(checkout, carried, head);
+  const version = currentVersion(packages).text;
+  const absent: string[] = [];
+  for (const { manifest } of packages) {
+    if ((await readPublished(registry, manifest.name, version)) === undefined) {
+      absent.push(manifest.name);
+    }
+  }
+  if (absent.length > 0) {
+    throw new Error(librariesUnpublished(absent, version));
+  }
+}
+
 // Every published library attests the same build commit, and that commit is where the tag belongs.
 async function publishedCommit(
   registry: RegistryTarget,
-  libraries: ReleasePlan['libraries'],
+  libraries: readonly ReleasePlan['libraries'][number][],
   version: string,
 ) {
   let commit: string | undefined = undefined;
@@ -145,6 +174,38 @@ async function publishedCommit(
     commit = provenance.commit;
   }
   return commit;
+}
+
+/**
+ * Refuses to finish a partly published version from another commit. Every package must attest one
+ * commit, and npm never takes a version back, so the rest comes from the commit the published
+ * packages attest. A package the unit did not hold there joined later, and the version is not
+ * partly published for want of it.
+ */
+async function requireOnePublication(
+  checkout: Checkout,
+  registry: RegistryTarget,
+  unit: ReleaseUnit,
+  libraries: ReleasePlan['libraries'],
+  version: string,
+  head: string,
+) {
+  const published = libraries.filter((library) => library.published);
+  if (published.length === 0) {
+    return;
+  }
+  const commit = await publishedCommit(registry, published, version);
+  if (commit === undefined) {
+    throw new Error(partlyPublishedUnattested(version));
+  }
+  if (commit === head) {
+    return;
+  }
+  const started = await readParticipants(checkout, unit, commit);
+  const absent = libraries.filter((library) => !library.published);
+  if (absent.some(({ name }) => started.some(({ manifest }) => manifest.name === name))) {
+    throw new Error(partlyPublishedElsewhere(version, commit, head));
+  }
 }
 
 // A tag anywhere other than the commit the version was published from fails the run, and recording never moves one.
@@ -167,7 +228,7 @@ function requireTagAtPublication(
 
 // The paths whose bytes can reach a published library build, relative to the workspace directory.
 // Publication attests the head commit, so a change to any of them after the cut commit would attest bytes the cut did not produce.
-// Documentation and root Markdown are absent from this set and never refuse a publication.
+// Documentation and root Markdown are absent from this set, so a change to them alone does not refuse a publication that has not started.
 // The build also imports `scripts/conformance-apps.mjs`, which only selects private conformance targets, so it is absent too.
 // All of `packages` is here, because the libraries bundle code from the private packages beside them.
 const sharedBuildInputs = [
@@ -199,11 +260,15 @@ export const planSchema = pipe(
     record: boolean(),
     release: releaseFactsSchema,
     tag: tagFactsSchema,
+    unit: picklist(unitNames),
     version: nonEmpty,
   }),
-  // The notes are the body of the Release, so only the unreleased version plans without them.
+  // The notes are the body of the Release, so only a version with no release of its own plans without them.
   forward(
-    check((plan) => plan.notes !== '' || plan.version === unreleasedVersion, planWithoutNotes),
+    check(
+      (plan) => plan.notes !== '' || !hasOwnRelease(releaseUnits[plan.unit], plan.version),
+      planWithoutNotes,
+    ),
     ['notes'],
   ),
 );
@@ -218,10 +283,12 @@ export interface PlanRequest {
   registry: string;
   repository: string;
   token: string | undefined;
+  unit: UnitName;
 }
 
 export async function planRelease(request: PlanRequest): Promise<ReleasePlan> {
   const { checkout } = request;
+  const unit = releaseUnits[request.unit];
   await requireFullHistory(checkout);
   const head = await gitLine(checkout, [
     'rev-parse',
@@ -229,28 +296,32 @@ export async function planRelease(request: PlanRequest): Promise<ReleasePlan> {
     '--end-of-options',
     `${request.head}^{commit}`,
   ]);
-  const participants = await readLibraries(checkout, head);
+  const participants = await readUnit(checkout, unit, head);
   const version = currentVersion(participants).text;
-  const cutCommit = await materialBaseline(checkout, participants, version, head);
-  // The unreleased version has no registry record, no changelog section, and nothing to reconcile.
-  if (version === unreleasedVersion) {
+  const cutCommit = await findCutCommit(checkout, unit, participants, version, head);
+  // Such a version has no registry record, no changelog section, and nothing to reconcile.
+  if (!hasOwnRelease(unit, version)) {
     return {
       cutCommit,
       head,
-      libraries: unreleasedLibraries(participants),
+      libraries: unreadLibraries(participants),
       notes: '',
       provenanceCommit: null,
       publish: false,
       record: false,
       release: { present: false },
       tag: { commit: null, present: false },
+      unit: unit.name,
       version,
     };
   }
   const workspace = await workspaceAt(checkout, head);
-  const changelog = await readRegularFile(checkout, `${workspace}CHANGELOG.md`, head);
+  const changelog = await readRegularFile(checkout, `${workspace}${unit.changelog}`, head);
   const { prefix } = await readPlacement(checkout);
-  const notes = rootRelativeNotes(changelogSection(changelog, version), `${prefix}${workspace}`);
+  const notes = rootRelativeNotes(
+    changelogSection(unit.changelog, changelog, version),
+    posix.join(prefix, workspace, posix.dirname(unit.changelog)),
+  );
   const [participant, ...others] = participants;
   const registry = { policy: request.policy, registry: request.registry };
   const libraries: ReleasePlan['libraries'] = [
@@ -259,7 +330,7 @@ export async function planRelease(request: PlanRequest): Promise<ReleasePlan> {
   for (const other of others) {
     libraries.push(await describeLibrary(registry, other, version));
   }
-  const tag = releaseTag(version);
+  const tag = releaseTag(unit, version);
   const target = {
     api: request.githubApi,
     policy: request.policy,
@@ -271,6 +342,10 @@ export async function planRelease(request: PlanRequest): Promise<ReleasePlan> {
   const publish = libraries.some((library) => !library.published);
   let provenanceCommit: string | null = null;
   if (publish) {
+    if (unit.carries !== undefined) {
+      await requireCarriedPublished(checkout, registry, unit.carries, head);
+    }
+    await requireOnePublication(checkout, registry, unit, libraries, version, head);
     const placement = await readPlacement(checkout);
     const changed = await gitPaths(checkout, placement, [
       'diff',
@@ -294,7 +369,7 @@ export async function planRelease(request: PlanRequest): Promise<ReleasePlan> {
   }
   const expected = [
     ...libraries.map((library) => tarballName(library.name, version)),
-    ...binaryAssets(version),
+    ...(unit.binaries ? binaryAssets : []),
   ];
   return {
     cutCommit,
@@ -309,15 +384,20 @@ export async function planRelease(request: PlanRequest): Promise<ReleasePlan> {
       !releaseComplete(release.assets, expected),
     release: { present: release !== undefined },
     tag: { commit: tagCommit ?? null, present: tagCommit !== undefined },
+    unit: unit.name,
     version,
   };
 }
 
 export function renderPlan(plan: ReleasePlan) {
-  const tag = releaseTag(plan.version);
+  const unit = releaseUnits[plan.unit];
   if (plan.version === unreleasedVersion) {
     return `${unreleasedPlan(plan.version, plan.head)}\n`;
   }
+  if (!hasOwnRelease(unit, plan.version)) {
+    return `${carriedPlan(unit.unreleasedThrough, plan.version, plan.head)}\n`;
+  }
+  const tag = releaseTag(unit, plan.version);
   const lines = [
     planHeading(tag, plan.head, plan.cutCommit),
     ...plan.libraries.map((library) => libraryState(library.name, library.published)),

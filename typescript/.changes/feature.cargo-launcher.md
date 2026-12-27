@@ -1,1 +1,0 @@
-- Pin the running Loom CLI version once on full Rust `loom init`. The [Cargo launcher](../docs/toolchain/install.md#install-loom-with-cargo) uses this version for both `loom` and `cargo loom` across a package or workspace. Existing pins and partial setup such as `--only skill` stay unchanged.

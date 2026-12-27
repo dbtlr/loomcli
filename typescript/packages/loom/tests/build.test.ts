@@ -1055,3 +1055,26 @@ test('--facts and --define exclude each other', async () => {
   expect(result.stderr).toContain('--facts');
   expect(result.stderr).toContain('--define');
 });
+
+test.each([
+  { format: 3, older: '@loomcli/loom' },
+  { format: 1, older: '@loomcli/plugins' },
+])(
+  'a skills registry of format $format fails the build and says to update $older',
+  async ({ format, older }) => {
+    const root = fixturePackage(
+      {
+        'package.json': '{"name":"probe","type":"module"}\n',
+        'src/application.ts': `Reflect.set(globalThis, Symbol.for('@loomcli/plugins/skills/registry'), [{ format: ${format} }]);\n`,
+        'src/main.ts': 'export {};\n',
+      },
+      ['core', 'plugins'],
+    );
+    const result = await loom(root, ['build', '--target', 'node']);
+    expect(result.stderr).toContain(
+      `This @loomcli/loom cannot read the skills() calls the installed @loomcli/plugins recorded, so update ${older}, and build again.`,
+    );
+    expect(result.status).toBe(1);
+    expect(existsSync(join(root, 'dist'))).toBe(false);
+  },
+);

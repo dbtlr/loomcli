@@ -20,6 +20,9 @@ const judgedFile = strictObject({ executable: boolean(), path: string() });
 /** One skill the plugin read from the folder and judged. */
 const judgedSkill = strictObject({ files: array(judgedFile), name: string() });
 
+/** Which side of a registry this `loom` cannot read is older, so the package to update. */
+const olderPackage = union([literal('loom'), literal('plugins')]);
+
 /**
  * What the reading process found: no `skills()` call while the module loaded; calls that name no
  * folder; the folder, absolute, with the skills the plugin judged there; the Developer Diagnostic
@@ -31,7 +34,7 @@ const readResult = union([
   strictObject({ kind: literal('none') }),
   strictObject({ folder: string(), kind: literal('read'), skills: array(judgedSkill) }),
   strictObject({ failure: string() }),
-  strictObject({ problem: literal('registry-format') }),
+  strictObject({ older: olderPackage, problem: literal('registry-format') }),
   strictObject({ first: string(), problem: literal('two-folders'), second: string() }),
   strictObject({ folder: string(), problem: literal('judged'), reason: string() }),
   threw,
@@ -47,7 +50,7 @@ type SkillsRead =
   | { readonly kind: 'none' }
   | { readonly kind: 'read'; readonly folder: string; readonly skills: unknown }
   | { readonly failure: string }
-  | { readonly problem: 'registry-format' }
+  | { readonly problem: 'registry-format'; readonly older: 'loom' | 'plugins' }
   | { readonly problem: 'two-folders'; readonly first: string; readonly second: string }
   | { readonly problem: 'judged'; readonly folder: string; readonly reason: string }
   | Threw;
@@ -103,7 +106,7 @@ function problemSentence(
   read: Extract<SkillsRead, { readonly problem: string }>,
 ): string {
   if (read.problem === 'registry-format') {
-    return unreadableSkillsRegistry;
+    return unreadableSkillsRegistry(read.older);
   }
   return read.problem === 'two-folders'
     ? twoSkillsFolders(module, read.first, read.second)

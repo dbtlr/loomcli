@@ -540,7 +540,7 @@ async function record({ 'dry-run': dryRun = false, index, notes, registry }) {
   }
   report(tagged !== undefined, `the tag ${tag} on ${commit}.`);
   if (!released && !dryRun) {
-    // loom's installer reads the latest Release, which belongs to the TypeScript releases.
+    // loom's installer reads the latest Release, which belongs to the loom tool's releases.
     github('releases', {
       body: text,
       draft: false,

@@ -122,10 +122,17 @@ export async function createTag(target: GitHubWriter, tag: string, commit: strin
   });
 }
 
-export async function createRelease(target: GitHubWriter, tag: string, body: string) {
+/** Creates a tag's Release. GitHub types `make_latest` as a string and refuses a boolean. */
+export async function createRelease(
+  target: GitHubWriter,
+  tag: string,
+  body: string,
+  makeLatest: 'false' | 'true',
+) {
   await writeJson(target.policy, repositoryUrl(target, 'releases'), target.token, {
     body,
     draft: false,
+    make_latest: makeLatest,
     name: tag,
     prerelease: false,
     tag_name: tag,

@@ -18,7 +18,8 @@ export function skillFile(version: string) {
 }
 
 /**
- * A repository at a version. Its authoring skill carries `skill` as `metadata.version`, by default
+ * A repository whose libraries are at a version, beside the loom tool at one of its own. The
+ * authoring skill carries `skill` as `metadata.version`, by default
  * the next patch, which most tests cut.
  */
 export function repository(version = '0.4.7', { skill = nextPatch(version), tag = true } = {}) {
@@ -29,8 +30,8 @@ export function repository(version = '0.4.7', { skill = nextPatch(version), tag 
       'package.json': '{"name":"fixture","private":true}',
       'packages/core/index.js': 'export const value = 1;\n',
       'packages/core/package.json': JSON.stringify({ name: '@sample/core', version }),
-      // The skill sits in a package of its own, as in the repository, and every packages/ entry needs a manifest.
-      'packages/loom/package.json': JSON.stringify({ name: '@sample/loom', private: true }),
+      'packages/loom/.changes/README.md': '# Guide\n',
+      'packages/loom/package.json': JSON.stringify({ name: '@sample/loom', version: '0.23.0' }),
       'packages/loom/skills/loom-typescript/SKILL.md': skillFile(`'${skill}'`),
       'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
     },

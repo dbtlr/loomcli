@@ -1,7 +1,8 @@
 import { posix } from 'node:path';
 
 import { noVersionCommit } from '../commands/release/messages.js';
-import type { Checkout, Libraries, Placement } from './repository.js';
+import { toolDirectory } from './release-units.js';
+import type { ReleaseUnit, UnitName } from './release-units.js';
 import {
   currentVersion,
   fromTop,
@@ -10,12 +11,13 @@ import {
   gitPaths,
   readParticipants,
   readPlacement,
-  requireCoherentLibraries,
+  requireCoherentPackages,
   requireFullHistory,
   workspaceAt,
 } from './repository.js';
+import type { Checkout, Placement, UnitPackages } from './repository.js';
 
-function dependencyName(directory: string, name: string, range: string, libraries: Libraries) {
+function dependencyName(directory: string, name: string, range: string, libraries: UnitPackages) {
   if (!range.startsWith('workspace:')) {
     return name;
   }
@@ -28,17 +30,17 @@ function dependencyName(directory: string, name: string, range: string, librarie
   return separator > 0 ? target.slice(0, separator) : name;
 }
 
-// Only a commit that carries no participating manifest has no synchronized version.
+// Only a commit that carries no manifest of the unit has no version of it.
 // Every other failure of the walk is a defect or a damaged repository, and it propagates.
-async function synchronizedVersion(checkout: Checkout, ref: string | undefined) {
+async function versionAt(checkout: Checkout, unit: ReleaseUnit, ref: string | undefined) {
   if (ref === undefined) {
     return undefined;
   }
-  const [first, ...rest] = await readParticipants(checkout, ref);
+  const [first, ...rest] = await readParticipants(checkout, unit, ref);
   if (first === undefined) {
     return undefined;
   }
-  return currentVersion(requireCoherentLibraries([first, ...rest])).text;
+  return currentVersion(requireCoherentPackages([first, ...rest])).text;
 }
 
 /** One path a diff changed, relative to the checkout's root, with its status and each side's mode and blob. */
@@ -111,6 +113,25 @@ function withoutMove(entries: DiffEntry[], location: string) {
     );
 }
 
+/** A path from the root it is judged from: the checkout's root, or for one outside it the top. */
+function fromOwnRoot(path: string, placement: Placement) {
+  // At the top, `up` is empty, so every path is judged as it reads.
+  const outside = placement.up !== '' && path.startsWith(placement.up);
+  return { judged: outside ? path.slice(placement.up.length) : path, outside };
+}
+
+/** The folders whose files enter the tool's package and no library's. */
+const toolSources = [`${toolDirectory}/`, 'rust/skills/'];
+
+/** Whether a changed path is a source of the tool, which enters no library's build. */
+function isToolSource(path: string, placement: Placement) {
+  const { judged } = fromOwnRoot(path, placement);
+  return toolSources.some((folder) => judged.startsWith(folder));
+}
+
+/** The files beside those folders that serve the tool alone: its installer and its build. */
+const toolFiles = new Set(['install.sh', 'scripts/build-loom.mjs']);
+
 /**
  * The paths that changed from `base` to `head`, or to the working tree without one, relative to the
  * checkout's root and without the moves of the workspace since, as `withoutMove` reads them.
@@ -128,14 +149,16 @@ export async function changedWithoutMove(
 }
 
 /**
- * An abandoned version never receives a tag, so the baseline is the commit that set the current
- * version. The walk visits the first-parent commits that touched a participating manifest, newest
- * first, where the workspace sits now or, below the top of the work tree, at the top, where it sat
- * before it moved, and reads each commit's version where that commit's workspace sat.
+ * The cut commit of a unit: the first-parent commit that set its current version. An abandoned
+ * version never receives a tag, so no tag enters. For the libraries it is also the baseline of the
+ * material report. The walk visits the commits that touched a manifest of the unit, newest first,
+ * where the workspace sits now or, below the top of the work tree, at the top, where it sat before
+ * it moved, and reads each commit's version where that commit's workspace sat.
  */
-export async function materialBaseline(
+export async function findCutCommit(
   checkout: Checkout,
-  libraries: Libraries,
+  unit: ReleaseUnit,
+  packages: UnitPackages,
   version: string,
   head: string,
 ) {
@@ -147,9 +170,7 @@ export async function materialBaseline(
     '--format=%H %P',
     head,
     '--',
-    ...libraries.flatMap((library) =>
-      up === '' ? [library.path] : [library.path, `${up}${library.path}`],
-    ),
+    ...packages.flatMap(({ path }) => (up === '' ? [path] : [path, `${up}${path}`])),
   ]);
   const candidates = log.split('\n').flatMap((line) => {
     const [commit, parent] = line.split(' ').filter(Boolean);
@@ -157,13 +178,19 @@ export async function materialBaseline(
   });
   for (const { commit, parent } of candidates) {
     if (
-      (await synchronizedVersion(checkout, commit)) === version &&
-      (await synchronizedVersion(checkout, parent)) !== version
+      (await versionAt(checkout, unit, commit)) === version &&
+      (await versionAt(checkout, unit, parent)) !== version
     ) {
       return commit;
     }
   }
-  throw new Error(noVersionCommit(version));
+  throw new Error(noVersionCommit(version, unit.packages));
+}
+
+/** The release unit a build-affecting path affects. */
+export function affectedUnit(path: string, placement: Placement): UnitName {
+  const { judged } = fromOwnRoot(path, placement);
+  return isToolSource(path, placement) || toolFiles.has(judged) ? 'loom' : 'libraries';
 }
 
 /**
@@ -178,9 +205,7 @@ export async function materialBaseline(
  * root is a path of the workspace there.
  */
 export function isBuildAffectingPath(path: string, placement: Placement, below: boolean) {
-  // At the top, `up` is empty, so every path is judged as it reads.
-  const outside = placement.up !== '' && path.startsWith(placement.up);
-  const judged = outside ? path.slice(placement.up.length) : path;
+  const { judged, outside } = fromOwnRoot(path, placement);
   const topLevel = !judged.includes('/');
   if (topLevel && /\.md$/iu.test(judged)) {
     return false;
@@ -199,7 +224,7 @@ export function isBuildAffectingPath(path: string, placement: Placement, below: 
 
 export async function unchangedLibraries(
   checkout: Checkout,
-  libraries: Libraries,
+  libraries: UnitPackages,
   since: string,
   head?: string,
 ) {
@@ -229,7 +254,9 @@ export async function unchangedLibraries(
   const changed = new Set<string>();
   for (const path of [...paths, ...untracked].filter(
     (candidate) =>
-      !candidate.startsWith('.changes/') && isBuildAffectingPath(candidate, placement, below),
+      !candidate.startsWith('.changes/') &&
+      !isToolSource(candidate, placement) &&
+      isBuildAffectingPath(candidate, placement, below),
   )) {
     const owner = libraries.find((library) => path.startsWith(`${library.directory}/`));
     if (!owner) {

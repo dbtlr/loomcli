@@ -5,14 +5,18 @@ import {
   asset,
   baseRepository,
   binaryAssets,
+  cutTool,
   elsewhere,
   library,
+  manifest,
   notes,
   owner,
   plan,
   planned,
   record,
   releaseRepository,
+  tool,
+  unitsRepository,
   uploaded,
 } from './release-helpers.js';
 import { run } from './run.js';
@@ -45,6 +49,7 @@ test('a version on the registry, the tag, and a complete Release leaves nothing 
     record: false,
     release: { present: true },
     tag: { commit: cut, present: true },
+    unit: 'libraries',
     version: '0.2.0',
   });
   expect(result.stdout).toContain('Publish: no. Record: no.');
@@ -68,7 +73,7 @@ test.each([
   expect(planned(root)).toMatchObject({ publish: false, record: true, release: { present: true } });
 });
 
-/** The plan of a published, tagged version whose Release carries the assets. */
+/** The plan of a published, tagged version of the libraries whose Release carries the assets. */
 async function planReleaseCarrying(
   version: string,
   assets: { id: number; name: string; size: number }[],
@@ -85,31 +90,45 @@ async function planReleaseCarrying(
   return planned(root);
 }
 
-test('a Release after 0.20.0 that carries the tarballs but not the loom binaries plans recording', async () => {
-  const tarballOnly = [uploaded('sample-core-0.21.0.tgz')];
-  await expect(planReleaseCarrying('0.21.0', tarballOnly)).resolves.toMatchObject({ record: true });
-});
-
-test.each(binaryAssets)('a Release after 0.20.0 that lacks %s plans recording', async (missing) => {
-  const assets = ['sample-core-0.21.0.tgz', ...binaryAssets]
-    .filter((name) => name !== missing)
-    .map((name, index) => uploaded(name, 20 + index));
-  await expect(planReleaseCarrying('0.21.0', assets)).resolves.toMatchObject({ record: true });
-});
-
-test('a Release after 0.20.0 that carries the tarballs, the six binaries, and SHA256SUMS is complete', async () => {
-  const assets = ['sample-core-0.21.0.tgz', ...binaryAssets].map((name, index) =>
-    uploaded(name, 20 + index),
-  );
-  await expect(planReleaseCarrying('0.21.0', assets)).resolves.toMatchObject({ record: false });
-});
-
-test('a Release at 0.20.0 expects no loom binaries, so its tarballs complete it', async () => {
-  const tarballOnly = [uploaded('sample-core-0.20.0.tgz')];
-  await expect(planReleaseCarrying('0.20.0', tarballOnly)).resolves.toMatchObject({
-    record: false,
+/** The plan of the published, tagged tool at 0.23.0 whose Release carries the named assets. */
+async function planToolReleaseCarrying(names: string[]) {
+  const units = unitsRepository();
+  const { cut } = await cutTool(units, '--target', '0.23.0');
+  const endpoints = await startServices({
+    packages: { [tool]: { provenanceCommit: cut, published: true } },
+    release: { assets: names.map((name, index) => uploaded(name, 20 + index)), id: 900 },
+    repository: owner,
+    tag: { annotated: true, commit: cut },
+    tagName: 'loom/v0.23.0',
+    version: '0.23.0',
   });
+  await expect(plan(units.workspace, endpoints, '--unit', 'loom')).resolves.toMatchObject({
+    status: 0,
+    stderr: '',
+  });
+  return planned(units.workspace);
+}
+
+const toolAssets = ['sample-loom-0.23.0.tgz', ...binaryAssets];
+
+test.each(toolAssets)("a tool's Release that lacks %s plans recording", async (missing) => {
+  const assets = toolAssets.filter((name) => name !== missing);
+  await expect(planToolReleaseCarrying(assets)).resolves.toMatchObject({ record: true });
 });
+
+test("a tool's Release that carries the tarball, the six binaries, and SHA256SUMS is complete", async () => {
+  await expect(planToolReleaseCarrying(toolAssets)).resolves.toMatchObject({ record: false });
+});
+
+test.each(['0.20.0', '0.21.0'])(
+  "the libraries' Release at %s expects no loom binaries, so its tarballs complete it",
+  async (version) => {
+    const tarballOnly = [uploaded(`sample-core-${version}.tgz`)];
+    await expect(planReleaseCarrying(version, tarballOnly)).resolves.toMatchObject({
+      record: false,
+    });
+  },
+);
 
 test('a Release carrying only foreign assets was recorded elsewhere and is complete', async () => {
   const { cut, root } = releaseRepository();
@@ -178,8 +197,9 @@ test('an explicit feature-only cut passes admission and plans and records its se
   const root = baseRepository('0.12.0');
   put(root, '.changes/README.md', '# Change fragments\n');
   put(root, '.changes/feature.input.md', '- Add typed input.\n');
-  // The release guard reads the authoring skill, which sits in a private package of its own.
-  put(root, 'packages/loom/package.json', '{"name":"@sample/loom","private":true}\n');
+  // The release guard reads the authoring skill, which sits in the loom tool's package.
+  put(root, 'packages/loom/.changes/README.md', '# Change fragments\n');
+  put(root, 'packages/loom/package.json', manifest('0.12.0', tool));
   put(
     root,
     'packages/loom/skills/loom-typescript/SKILL.md',

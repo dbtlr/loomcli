@@ -1,7 +1,7 @@
 /*
  * Acceptance plan for the authoring skills' sources and the way init renders their links.
  *
- * - Links. The Rust skill renders a link out of its folder as `blob/rust/v<metadata.version>/<path>`
+ * - Links. Each skill renders a link out of its folder as `blob/<language>/v<metadata.version>/<path>`
  *   with its `#fragment`, where the version is the one in its own `SKILL.md` and never the running
  *   `loom`'s. A link between its files and an absolute URL stay as written. A `SKILL.md` without a
  *   usable `metadata.version` throws an error that names the file.
@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 
 import { expect, test } from 'vite-plus/test';
 
-import { rustAuthoringSkill } from '../src/content/authoring-skill.js';
+import { authoringSkill, rustAuthoringSkill } from '../src/content/authoring-skill.js';
 import { loomVersion } from '../src/helpers/loom-version.js';
 import { extractLinks } from '../src/helpers/markdown-links.js';
 import { skillVersion } from '../src/helpers/skill-version.js';
@@ -60,6 +60,16 @@ test('a link out of the Rust skill folder names the Rust release in its SKILL.md
     expect(content).not.toContain(loomVersion);
     expect(content).not.toContain('typescript/v');
   }
+});
+
+test('a link out of the TypeScript skill folder names the release in its SKILL.md', () => {
+  const [skill] = authoringSkill([
+    { path: 'SKILL.md', text: skillMd('"9.8.7"', '[Guide](../../../../docs/core/host.md#home)\n') },
+  ]);
+  expect(skill?.content).toContain(
+    '(https://github.com/dbtlr/loomcli/blob/typescript/v9.8.7/typescript/docs/core/host.md#home)',
+  );
+  expect(skill?.content).not.toContain(loomVersion);
 });
 
 test.each([

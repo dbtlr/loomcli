@@ -305,18 +305,23 @@ const libraryNamesRepeat = 'Publishable library names must be unique.';
 
 const libraryVersionsDiffer = 'Publishable library versions must match.';
 
-const noLibraries =
-  'No publishable libraries in packages/*, so run the command in a workspace directory, the one that holds pnpm-workspace.yaml, whose packages/* holds a package that is not private.';
+function noPublicPackage(packages: string): string {
+  return `No publishable package in ${escaped(packages)}, so run the command in a workspace directory, the one that holds pnpm-workspace.yaml, whose ${escaped(packages)} holds a package that is not private.`;
+}
 
 function outsideWorkspace(command: string): string {
   return `Run ${escaped(command)} from the workspace directory, the one that holds pnpm-workspace.yaml.`;
 }
 
-const unstableLibraryVersions = 'Library versions must be stable 0.x versions.';
+function unstableVersion(path: string, version: string): string {
+  return `${escaped(path)}: the version must be a stable 0.x version, not ${escaped(version)}.`;
+}
 
 // Commands: option and argument issues.
 
 const useBuild = 'Use development or distributed.';
+
+const useUnit = 'Use libraries or loom.';
 
 const useOwnerName = 'Use owner/name, such as acme/notes.';
 
@@ -361,8 +366,8 @@ export {
   noBinName,
   noCargoVersion,
   noHostTarget,
-  noLibraries,
   noPackageManifest,
+  noPublicPackage,
   noRepositoryField,
   noVersionField,
   noWorkspaceRoot,
@@ -384,7 +389,7 @@ export {
   systemFailure,
   systemVerb,
   unreadableRepositoryField,
-  unstableLibraryVersions,
+  unstableVersion,
   useBuild,
   useHttpUrl,
   useLanguage,
@@ -392,6 +397,7 @@ export {
   useOwnerName,
   usePiece,
   useTestRunner,
+  useUnit,
   useVersion,
   useWholeNumber,
 };

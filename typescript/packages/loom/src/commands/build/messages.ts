@@ -13,8 +13,9 @@ function bunCouldNotRead(output: string, module: string): string {
   return `${output}\n\nBun could not read ${escaped(module)}, so fix what Bun reported and run the command again.`;
 }
 
-const unreadableSkillsRegistry =
-  'This @loomcli/loom cannot read the skills() calls the installed @loomcli/plugins recorded, so install @loomcli/plugins and @loomcli/loom at one version, and build again.';
+function unreadableSkillsRegistry(older: 'loom' | 'plugins'): string {
+  return `This @loomcli/loom cannot read the skills() calls the installed @loomcli/plugins recorded, so update @loomcli/${escaped(older)}, and build again.`;
+}
 
 function twoSkillsFolders(module: string, first: string, second: string): string {
   return `${escaped(module)} calls skills() with two folders, ${escaped(first)} and ${escaped(second)}, and a build carries one, so name one folder.`;

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Managed by loom init. sha256:e716caa4c1d757c2506466db838c21498d405c9d54069e31f9d41430b2a3e82a
+# Managed by loom init. sha256:53aa2fbb12052dc373f6e3ed6951e7db2d26d50e2a032e856be6eff0a27abeaf
 # Installs this application from its GitHub releases: it downloads the binary for this platform,
 # verifies it against the release's SHA256SUMS, moves it into place, and records the installation
 # in install.json, so self-update may later replace the binary. Run it with --help for its usage.
@@ -311,8 +311,8 @@ read_listed_digest() {
 
 install_binary() {
   if [ -n "$version" ]; then
-    base=https://github.com/$repository/releases/download/typescript/v$version
-    release_name="release typescript/v$version"
+    base=https://github.com/$repository/releases/download/loom/v$version
+    release_name="release loom/v$version"
   else
     base=https://github.com/$repository/releases/latest/download
     release_name='the latest release'

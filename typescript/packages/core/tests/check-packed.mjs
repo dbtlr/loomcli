@@ -13,7 +13,9 @@ const require = createRequire(import.meta.url);
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const typescript = require('typescript/package.json');
 const compiler = join(dirname(require.resolve('typescript/package.json')), typescript.bin.tsc);
+/** The version the libraries share, and the one the loom tool carries of its own. */
 const { version } = require('../package.json');
+const { version: loomVersion } = require('../../loom/package.json');
 const { devDependencies } = require('../../../package.json');
 const packageManager = process.env.npm_execpath;
 assert.ok(packageManager, 'Run this check through pnpm run check:packed.');
@@ -222,12 +224,24 @@ const scaffolds = [
 const references = await readdir(join(root, 'packages/loom/skills/loom-typescript/references'));
 const authoringSkillFiles = ['SKILL.md', ...references.map((name) => `references/${name}`)];
 
+/** The release a skill's `SKILL.md` names as its `metadata.version`, whose tag its links name. */
+async function skillReleaseIn(folder) {
+  const source = await readFile(join(folder, 'SKILL.md'), 'utf8');
+  const frontmatter = /^---\n(?<yaml>[\s\S]*?)\n---\n/u.exec(source)?.groups?.yaml ?? '';
+  return /^ {2}version:\s*["']?(?<version>[^"'\s]+)["']?\s*$/mu.exec(frontmatter)?.groups?.version;
+}
+
+/** The library release that last reviewed the TypeScript skill. */
+const skillReleaseVersion = await skillReleaseIn(
+  join(root, 'packages/loom/skills/loom-typescript'),
+);
+
 /** Where `loom init` writes the authoring skill, in a package that is its own skill root. */
 const authoringSkillFolder = '.agents/skills/loom-typescript';
 
 /** The header of a skill file the packed `loom` writes, which names the packed version. */
 const skillHeader = new RegExp(
-  `<!-- Managed by loom init ${version.replaceAll('.', String.raw`\.`)}\\. sha256:[\\da-f]{64} -->`,
+  `<!-- Managed by loom init ${loomVersion.replaceAll('.', String.raw`\.`)}\\. sha256:[\\da-f]{64} -->`,
   'u',
 );
 
@@ -249,7 +263,8 @@ async function checkAuthoringSkill(directory, label) {
       readFile(join(directory, authoringSkillFolder, file), 'utf8'),
     ),
   );
-  const links = `https://github.com/dbtlr/loomcli/blob/typescript/v${version}/`;
+  assert.ok(skillReleaseVersion, `${label}: the skill's SKILL.md carries no metadata.version`);
+  const links = `https://github.com/dbtlr/loomcli/blob/typescript/v${skillReleaseVersion}/`;
   assert.ok(
     written.some((text) => text.includes(`${links}docs/`)),
     `${label}: no documentation link names ${links}`,
@@ -271,12 +286,7 @@ const rustReferences = await readdir(join(rustSkillSource, 'references'));
 const rustSkillFiles = ['SKILL.md', ...rustReferences.map((name) => `references/${name}`)];
 
 /** The Rust release the source reviewed, which its links name. */
-const rustSkillFrontmatter =
-  /^---\n(?<yaml>[\s\S]*?)\n---\n/u.exec(await readFile(join(rustSkillSource, 'SKILL.md'), 'utf8'))
-    ?.groups?.yaml ?? '';
-const rustSkillVersion = /^ {2}version:\s*["']?(?<version>[^"'\s]+)["']?\s*$/mu.exec(
-  rustSkillFrontmatter,
-)?.groups?.version;
+const rustSkillVersion = await skillReleaseIn(rustSkillSource);
 
 /**
  * Requires the packed `loom init --only skill` to write the Rust authoring skill in a Rust package,
@@ -314,17 +324,17 @@ async function checkRustAuthoringSkill(temporary, command, label) {
     `${label}: a link still reaches into the repository by a relative path`,
   );
   /*
-   * A link at the TypeScript release's tag, typescript/v<version>, or at the bare v<version> that
-   * 0.20.0 and every release before it used, in a blob, tree, or raw URL. The Rust release at the
-   * same version, rust/v<version>, is the tag the skill names, so it does not match.
+   * A link at a tag that carries the running loom's version: loom/v<version>, the typescript/v<version>
+   * it shared through 0.22.0, or the bare v<version> through 0.20.0, in a blob, tree, or raw URL. The
+   * Rust release at the same version, rust/v<version>, is the tag the skill names, so it does not match.
    */
-  const typescriptRelease = new RegExp(
-    `${String.raw`(?:/blob/|/tree/|raw\.githubusercontent\.com/dbtlr/loomcli/)(?:typescript/)?v`}${version.replaceAll('.', String.raw`\.`)}/`,
+  const toolRelease = new RegExp(
+    `${String.raw`(?:/blob/|/tree/|raw\.githubusercontent\.com/dbtlr/loomcli/)(?:typescript/|loom/)?v`}${loomVersion.replaceAll('.', String.raw`\.`)}/`,
     'u',
   );
   assert.ok(
-    written.every((text) => !typescriptRelease.test(text)),
-    `${label}: a link names the running loom's release ${version}`,
+    written.every((text) => !toolRelease.test(text)),
+    `${label}: a link names the running loom's release ${loomVersion}`,
   );
   assert.equal(
     await readlink(join(directory, '.claude/skills/loom-rust')),
@@ -375,8 +385,11 @@ async function checkReleasedLoom(temporary) {
   assert.ok(ours.has('.agents/skills/loom-changelog/SKILL.md'), initialized.output);
   const latestOutput = await pnpmOutput(['view', '@loomcli/loom', 'version'], temporary);
   const latest = latestOutput.trim();
-  const [packed, released] = [parseSemVer(version), parseSemVer(latest)];
-  assert.ok(packed !== undefined && released !== undefined, `versions ${version} and ${latest}`);
+  const [packed, released] = [parseSemVer(loomVersion), parseSemVer(latest)];
+  assert.ok(
+    packed !== undefined && released !== undefined,
+    `versions ${loomVersion} and ${latest}`,
+  );
   if (compareSemVer(packed, released) <= 0) {
     return { compared: false, latest };
   }
@@ -386,7 +399,7 @@ async function checkReleasedLoom(temporary) {
     assert.equal(
       after.get(path),
       bytes,
-      `loom ${latest} changed ${path}, which loom ${version} wrote`,
+      `loom ${latest} changed ${path}, which loom ${loomVersion} wrote`,
     );
   }
   return { compared: true, latest };
@@ -415,9 +428,14 @@ async function checkScaffold(temporary, { args, label, linter }) {
   const repository = await run('git', ['init', '--quiet'], directory, { GIT_DIR: undefined });
   assert.equal(repository.status, 0, `${label}: ${repository.output}`);
   await checkAuthoringSkill(directory, label);
-  // The scaffold pins the synchronized version, so each first-party package installs from its tarball.
+  // The scaffold pins the tool's version and the libraries', and each package installs from its tarball.
   const manifestPath = join(directory, 'package.json');
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  const pins = { ...manifest.dependencies, ...manifest.devDependencies };
+  assert.equal(pins['@loomcli/loom'], loomVersion, `${label}: init pinned another loom`);
+  for (const name of ['core', 'testing', 'eslint-plugin']) {
+    assert.equal(pins[`@loomcli/${name}`], version, `${label}: init pinned another ${name}`);
+  }
   for (const group of ['dependencies', 'devDependencies']) {
     for (const name of Object.keys(manifest[group] ?? {})) {
       if (name.startsWith('@loomcli/')) {
@@ -561,11 +579,12 @@ try {
       const packed = await run('tar', ['-xzOf', `${name}.tgz`, 'package/README.md'], temporary);
       assert.equal(packed.status, 0, packed.output);
       const links = repositoryLinks(packed.stdout);
+      const tag = name === 'loom' ? `loom/v${loomVersion}` : `typescript/v${version}`;
       assert.ok(links.length > 0, `The packed ${name} README holds no link into the repository.`);
       for (const link of links) {
         assert.ok(
-          link.startsWith(`https://github.com/dbtlr/loomcli/blob/typescript/v${version}/`),
-          `The packed ${name} README links to ${link}, not to the typescript/v${version} tag.`,
+          link.startsWith(`https://github.com/dbtlr/loomcli/blob/${tag}/`),
+          `The packed ${name} README links to ${link}, not to the ${tag} tag.`,
         );
       }
       assert.equal(
@@ -1299,7 +1318,7 @@ try {
   }
   await mapPool(runtimeChecks, concurrency, (task) => task());
   process.stdout.write(
-    `Packed @loomcli/core, @loomcli/plugins, @loomcli/validators, @loomcli/prompts, @loomcli/testing, @loomcli/eslint-plugin, and @loomcli/loom ${version}: ${selected.join(' and ')} linted the seven tarballs with publint and the declarations of the six libraries with attw, ran the installed tarballs, and printed ${invocations.length} expected outputs, the action line, the overridden help page in both variants, the overridden version line, the collected manifest values, the manifest document, the validated and rejected options, a supplied linked prompt, declared option groups with structured failures, dotenv values in argv and named runs, the configured word from the named TOML file and the home YAML file, the three completion scripts, an MCP session from a pack that lists no protocol dependency, a suggestion, a run on a mock process, a color choice, a background choice, a verbosity, a console line the patch-console plugin routed, a log record appended under the state directory, a self-update refusal, a service refusal, a skills refusal, the generated man pages, the installation, log, and cache directories applicationDirectory resolves, the loom bin checking a package's fragments, ${scaffolds.length} scaffolds the loom bin wrote that passed their own check script and, with oxlint and with ESLint, failed on an undescribed option, the Rust authoring skill the packed loom init wrote in a Rust package, ${released.compared ? `skill files the released loom ${released.latest} left byte for byte` : `no released loom run over the skill files, because ${released.latest} is not older than this loom ${version}`}, Markdown Details imported as text and rendered from a packed loom bundle, a fixture the loom bin bundled that reads distributed while its source reads source, and a fixture Bun and Rolldown bundled with no define that measures text and reads source.\n`,
+    `Packed @loomcli/core, @loomcli/plugins, @loomcli/validators, @loomcli/prompts, @loomcli/testing, and @loomcli/eslint-plugin ${version}, and @loomcli/loom ${loomVersion}: ${selected.join(' and ')} linted the seven tarballs with publint and the declarations of the six libraries with attw, ran the installed tarballs, and printed ${invocations.length} expected outputs, the action line, the overridden help page in both variants, the overridden version line, the collected manifest values, the manifest document, the validated and rejected options, a supplied linked prompt, declared option groups with structured failures, dotenv values in argv and named runs, the configured word from the named TOML file and the home YAML file, the three completion scripts, an MCP session from a pack that lists no protocol dependency, a suggestion, a run on a mock process, a color choice, a background choice, a verbosity, a console line the patch-console plugin routed, a log record appended under the state directory, a self-update refusal, a service refusal, a skills refusal, the generated man pages, the installation, log, and cache directories applicationDirectory resolves, the loom bin checking a package's fragments, ${scaffolds.length} scaffolds the loom bin wrote that passed their own check script and, with oxlint and with ESLint, failed on an undescribed option, the Rust authoring skill the packed loom init wrote in a Rust package, ${released.compared ? `skill files the released loom ${released.latest} left byte for byte` : `no released loom run over the skill files, because ${released.latest} is not older than this loom ${loomVersion}`}, Markdown Details imported as text and rendered from a packed loom bundle, a fixture the loom bin bundled that reads distributed while its source reads source, and a fixture Bun and Rolldown bundled with no define that measures text and reads source.\n`,
   );
 } finally {
   await rm(temporary, { force: true, recursive: true });

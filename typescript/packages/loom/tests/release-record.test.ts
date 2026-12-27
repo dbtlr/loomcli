@@ -17,6 +17,7 @@ import {
   plan,
   record,
   releaseRepository,
+  tool,
   uploaded,
 } from './release-helpers.js';
 import { run } from './run.js';
@@ -41,7 +42,12 @@ function recordRepository() {
 
 const coreLibrary = { directory: 'packages/core', name: library, published: true };
 
-function writePlan(root: string, head: string, libraries = [coreLibrary], version = '0.2.0') {
+function writePlan(
+  root: string,
+  head: string,
+  libraries = [coreLibrary],
+  { unit = 'libraries', version = '0.2.0' } = {},
+) {
   writeFileSync(
     join(root, 'plan.json'),
     JSON.stringify({
@@ -54,6 +60,7 @@ function writePlan(root: string, head: string, libraries = [coreLibrary], versio
       record: true,
       release: { present: false },
       tag: { commit: null, present: false },
+      unit,
       version,
     }),
   );
@@ -89,6 +96,7 @@ test('an absent tag and Release are created at the provenance commit with the no
       body: {
         body: notes,
         draft: false,
+        make_latest: 'false',
         name: 'v0.2.0',
         prerelease: false,
         tag_name: 'v0.2.0',
@@ -202,9 +210,10 @@ test('an uploaded asset past the first page of the assets list is still kept', a
   await expect(endpoints.writes()).resolves.toEqual([]);
 });
 
-const binaryVersion = '0.21.0';
-const binaryTag = 'typescript/v0.21.0';
-const binaryTarball = 'sample-core-0.21.0.tgz';
+const binaryVersion = '0.23.0';
+const binaryTag = 'loom/v0.23.0';
+const binaryTarball = 'sample-loom-0.23.0.tgz';
+const toolPackage = { directory: 'packages/loom', name: tool, published: true };
 const loomBinaries = binaryAssets.slice(0, -1);
 
 function sha256(text: string) {
@@ -222,12 +231,12 @@ function binarySums(names = loomBinaries) {
 }
 
 /**
- * A record fixture at 0.21.0 whose checkout holds the `binaries` folder: each binary and the
+ * A record fixture of the tool at 0.23.0 whose checkout holds the `binaries` folder: each binary and the
  * `SHA256SUMS` that lists them, unless the fixture's own files replace them.
  */
 function binaryFixture(files: Record<string, string | undefined> = {}) {
   const { base, root } = recordRepository();
-  writePlan(root, base, [coreLibrary], binaryVersion);
+  writePlan(root, base, [toolPackage], { unit: 'loom', version: binaryVersion });
   const folder: Record<string, string | undefined> = {
     SHA256SUMS: binarySums(),
     ...Object.fromEntries(loomBinaries.map((name) => [name, binaryBytes(name)])),
@@ -240,7 +249,7 @@ function binaryFixture(files: Record<string, string | undefined> = {}) {
     }
   }
   return {
-    packages: { [library]: { provenanceCommit: base, published: true, tarball } },
+    packages: { [tool]: { provenanceCommit: base, published: true, tarball } },
     published: base,
     root,
   };
@@ -251,9 +260,14 @@ function carried(id: number, name: string, content: string) {
   return { content, digest: `sha256:${sha256(content)}`, id, name, size: content.length };
 }
 
-test('--binaries uploads the six loom binaries and then SHA256SUMS after the tarballs', async () => {
+test('--binaries uploads the six loom binaries and then SHA256SUMS after the tarball', async () => {
   const { packages, published, root } = binaryFixture();
-  const endpoints = await startServices({ packages, repository: owner, version: binaryVersion });
+  const endpoints = await startServices({
+    packages,
+    repository: owner,
+    tagName: binaryTag,
+    version: binaryVersion,
+  });
   const result = await record(root, endpoints, undefined, '--binaries', 'binaries');
   expect(result).toMatchObject({ status: 0, stderr: '' });
   const writes = await endpoints.writes();
@@ -281,18 +295,24 @@ test('--binaries uploads the six loom binaries and then SHA256SUMS after the tar
   expect(result.stdout).toContain('Uploaded the SHA256SUMS asset.');
 });
 
-test('without --binaries, a release after 0.20.0 uploads no binary', async () => {
-  const { packages, root } = binaryFixture();
-  const endpoints = await startServices({ packages, repository: owner, version: binaryVersion });
+test('a release of the libraries after 0.20.0 uploads their tarballs alone', async () => {
+  const { packages, published, root } = recordFixture();
+  writePlan(root, published, [coreLibrary], { version: '0.21.0' });
+  const endpoints = await startServices({ packages, repository: owner, version: '0.21.0' });
   await expect(record(root, endpoints)).resolves.toMatchObject({ status: 0, stderr: '' });
   const writes = await endpoints.writes();
   const uploads = writes.filter((write) => write.name !== undefined);
-  expect(uploads.map((write) => write.name)).toEqual([binaryTarball]);
+  expect(uploads.map((write) => write.name)).toEqual(['sample-core-0.21.0.tgz']);
 });
 
 test('a --binaries folder that lacks a binary fails before any write and names it', async () => {
   const { packages, root } = binaryFixture({ 'loom-linux-arm64': undefined });
-  const endpoints = await startServices({ packages, repository: owner, version: binaryVersion });
+  const endpoints = await startServices({
+    packages,
+    repository: owner,
+    tagName: binaryTag,
+    version: binaryVersion,
+  });
   const result = await record(root, endpoints, undefined, '--binaries', 'binaries');
   expect(result).toMatchObject({ status: 1, stdout: '' });
   expect(result.stderr).toContain('binaries holds no loom-linux-arm64');
@@ -301,7 +321,12 @@ test('a --binaries folder that lacks a binary fails before any write and names i
 
 test('a --binaries folder that holds no SHA256SUMS fails before any write and names it', async () => {
   const { packages, root } = binaryFixture({ SHA256SUMS: undefined });
-  const endpoints = await startServices({ packages, repository: owner, version: binaryVersion });
+  const endpoints = await startServices({
+    packages,
+    repository: owner,
+    tagName: binaryTag,
+    version: binaryVersion,
+  });
   const result = await record(root, endpoints, undefined, '--binaries', 'binaries');
   expect(result).toMatchObject({ status: 1, stdout: '' });
   expect(result.stderr).toContain('binaries holds no SHA256SUMS');
@@ -311,7 +336,12 @@ test('a --binaries folder that holds no SHA256SUMS fails before any write and na
 test('a SHA256SUMS that lists no line for a binary fails before any write', async () => {
   const listed = loomBinaries.filter((name) => name !== 'loom-darwin-x64');
   const { packages, root } = binaryFixture({ SHA256SUMS: binarySums(listed) });
-  const endpoints = await startServices({ packages, repository: owner, version: binaryVersion });
+  const endpoints = await startServices({
+    packages,
+    repository: owner,
+    tagName: binaryTag,
+    version: binaryVersion,
+  });
   const result = await record(root, endpoints, undefined, '--binaries', 'binaries');
   expect(result.status).toBe(1);
   expect(result.stderr).toContain('binaries/SHA256SUMS lists no loom-darwin-x64');
@@ -320,7 +350,12 @@ test('a SHA256SUMS that lists no line for a binary fails before any write', asyn
 
 test('a binary whose digest differs from its SHA256SUMS line fails before any write', async () => {
   const { packages, root } = binaryFixture({ 'loom-linux-x64': 'other bytes' });
-  const endpoints = await startServices({ packages, repository: owner, version: binaryVersion });
+  const endpoints = await startServices({
+    packages,
+    repository: owner,
+    tagName: binaryTag,
+    version: binaryVersion,
+  });
   const result = await record(root, endpoints, undefined, '--binaries', 'binaries');
   expect(result.status).toBe(1);
   expect(result.stderr).toContain(
@@ -342,6 +377,7 @@ test.each([
       release: { assets: [carried(11, name, 'earlier bytes')], id: 900 },
       repository: owner,
       tag: { annotated: true, commit: published },
+      tagName: binaryTag,
       version: binaryVersion,
     });
     const result = await record(root, endpoints, undefined, '--binaries', 'binaries');
@@ -370,6 +406,7 @@ test('a re-run keeps every finished asset that matches the folder and uploads th
     },
     repository: owner,
     tag: { annotated: true, commit: published },
+    tagName: binaryTag,
     version: binaryVersion,
   });
   const result = await record(root, endpoints, undefined, '--binaries', 'binaries');
@@ -396,6 +433,7 @@ test('a Release that carries every binary and SHA256SUMS as the folder holds the
     release: { assets, id: 900 },
     repository: owner,
     tag: { annotated: true, commit: published },
+    tagName: binaryTag,
     version: binaryVersion,
   });
   const result = await record(root, endpoints, undefined, '--binaries', 'binaries');
@@ -417,6 +455,7 @@ test.each([
       release: { assets: [undigested], id: 900 },
       repository: owner,
       tag: { annotated: true, commit: published },
+      tagName: binaryTag,
       version: binaryVersion,
     });
     const result = await record(root, endpoints, undefined, '--binaries', 'binaries');
@@ -800,6 +839,8 @@ test('an --output whose folder is missing names the path and the cause', async (
       [
         'release',
         'plan',
+        '--unit',
+        'libraries',
         '--repository',
         owner,
         '--output',
@@ -819,8 +860,8 @@ test('an --output whose folder is missing names the path and the cause', async (
 });
 
 test.each([
-  ['plan', '--registry', ['--output', 'plan.json']],
-  ['plan', '--github-api', ['--output', 'plan.json']],
+  ['plan', '--registry', ['--unit', 'libraries', '--output', 'plan.json']],
+  ['plan', '--github-api', ['--unit', 'libraries', '--output', 'plan.json']],
   ['record', '--registry', ['--plan', 'plan.json']],
   ['record', '--github-api', ['--plan', 'plan.json']],
 ])(

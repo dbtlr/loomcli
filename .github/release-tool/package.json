@@ -1,7 +1,7 @@
 {
   "name": "loomcli-release-tool",
   "private": true,
-  "description": "Pins the published Loom CLI that the release workflow's plan and record jobs run.",
+  "description": "Pins the published Loom CLI for the release workflows.",
   "dependencies": {
     "@loomcli/loom": "0.22.0"
   }

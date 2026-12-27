@@ -32,7 +32,7 @@ function writePlan(cwd: string, path: string, text: string): void {
   }
 }
 
-/** Reconciles the head with the registry and writes the release plan. */
+/** Reconciles one unit at the head with the registry and writes the release plan. */
 export const writeReleasePlan: ActionHandler<typeof releasePlan> = async ({
   host,
   onShutdown,
@@ -50,6 +50,7 @@ export const writeReleasePlan: ActionHandler<typeof releasePlan> = async ({
       registry: options.registry,
       repository: options.repository,
       token: host.env.GH_TOKEN,
+      unit: options.unit,
     });
     writePlan(host.cwd, options.output, `${JSON.stringify(plan, null, 2)}\n`);
     return renderPlan(plan);

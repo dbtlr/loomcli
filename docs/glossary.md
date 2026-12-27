@@ -1109,8 +1109,12 @@ _Avoid_: Framework (for the package), runtime, engine
 
 ## Releases
 
+**Release unit**:
+A set of packages that share one version, changelog, set of change fragments and tag. This repository’s TypeScript workspace has two, the libraries and the Loom tool, as the [release workflow](maintaining/release-workflow.md#release-units) describes.
+_Avoid_: Lane, release train, package group
+
 **Participating library**:
-A publishable first-party package under the workspace directory's `packages/`, a library or the `@loomcli/loom` toolchain, included in the synchronized release version and package set.
+A publishable first-party package under the workspace directory's `packages/` other than the `@loomcli/loom` tool, included in the libraries' synchronized version and package set.
 _Avoid_: Release target, public workspace
 
 **Workspace directory**:
@@ -1162,11 +1166,11 @@ A package's version carried by other `package.json` files, or other `Cargo.toml`
 _Avoid_: Synchronized version (this repository's release set), workspace version
 
 **Release cut**:
-The reviewed commit that consumes pending change fragments and sets the synchronized version and changelog for one release. The [PR guard](maintaining/pr-guards.md#release-prs) limits what can change in it.
+The reviewed commit that consumes a release unit's pending change fragments and sets its version and changelog for one release. The [PR guard](maintaining/pr-guards.md#release-prs) limits what can change in it.
 _Avoid_: Version bump, release build
 
 **Cut commit**:
-The first-parent commit on `main` that set the current synchronized version. It is the material-change baseline for the next cut, and the release workflow publishes only while the participating tree is unchanged since it.
+The first-parent commit on `main` that set a release unit's current version. For the libraries it is the material-change baseline for the next cut. The release workflow publishes a unit only while the files its build reads are unchanged since that commit.
 _Avoid_: Release tag, version tag, tagged commit
 
 **Material change**:

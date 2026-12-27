@@ -2,7 +2,8 @@ import { Command } from '@loomcli/core';
 import { createValidator } from '@loomcli/validators';
 
 import { loomConfig } from '../../helpers/loom-config.js';
-import { useHttpUrl, useWholeNumber } from '../../helpers/messages.js';
+import { useHttpUrl, useUnit, useWholeNumber } from '../../helpers/messages.js';
+import { unitNames } from '../../helpers/release-units.js';
 
 /*
  * Each action imports its work when it runs, so a run of any other command, help included, loads
@@ -36,10 +37,19 @@ const httpUrl = createValidator({
   parse: (raw) => (isHttpUrl(raw) ? { value: raw } : { issues: [{ message: useHttpUrl }] }),
 });
 
-/** This repository's synchronized cut. */
+/** One release unit, which `--unit` names. */
+const unitOption = createValidator({
+  inputSchema: { enum: [...unitNames], type: 'string' },
+  parse: (raw) => {
+    const match = unitNames.find((each) => each === raw);
+    return match === undefined ? { issues: [{ message: useUnit }] } : { value: match };
+  },
+});
+
+/** The synchronized cut of this repository's libraries. */
 export const releaseCut = new Command('cut', {
   description:
-    'Cut the next synchronized release: update the changelog, versions, and lockfile, and consume the fragments.',
+    'Cut the next synchronized release of the libraries: update the changelog, versions, and lockfile, and consume the fragments.',
 })
   .option('target', {
     description: 'Select a stable 0.x version at or above the fragment-derived minimum.',
@@ -71,8 +81,15 @@ export const releaseCut = new Command('cut', {
   });
 
 export const releasePlan = new Command('plan', {
-  description: 'Reconcile the head with the registry and write a release plan.',
+  description:
+    'Reconcile one release unit at the head with the registry and write its release plan.',
 })
+  .option('unit', {
+    description: 'Plan the libraries or the loom tool.',
+    required: true,
+    type: 'string',
+    validate: unitOption,
+  })
   .option('repository', {
     description: 'Name the GitHub repository as owner/name.',
     required: true,
@@ -155,7 +172,8 @@ export const releaseRecord = new Command('record', {
     validate: count,
   })
   .option('binaries', {
-    description: 'Upload the loom binaries and the SHA256SUMS in this folder to the Release.',
+    description:
+      "Upload the loom binaries and the SHA256SUMS in this folder to the tool's Release, which requires them.",
     type: 'string',
   })
   .action(async (context) => {

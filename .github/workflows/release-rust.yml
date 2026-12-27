@@ -59,7 +59,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node rust/scripts/release.mjs plan
 
-      # Installs the published Loom CLI pinned by .github/release-tool outside the checkout, as release.yml does.
+      # Installs the published Loom CLI pinned by .github/release-tool outside the checkout.
       - name: Install the release tool
         if: steps.plan.outputs.notes == 'true'
         working-directory: ${{ runner.temp }}

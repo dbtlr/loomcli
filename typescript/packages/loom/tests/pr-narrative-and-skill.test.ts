@@ -265,7 +265,9 @@ test('release cuts reject non-version manifest changes and mismatched title vers
   expect(runResult.status).toBe(0);
   const cut = commit(root);
   const runResult2 = await releaseCheck(root, base, '0.4.9');
-  expect(runResult2.stderr).toContain('Every participating library must carry title version');
+  expect(runResult2.stderr).toContain(
+    'Every package of the libraries unit must carry title version 0.4.9.',
+  );
   put(
     root,
     'packages/core/package.json',
@@ -363,7 +365,7 @@ test.each([
   {
     problem: 'another version',
     skill: skillFile("'0.4.7'"),
-    text: 'carries metadata.version 0.4.7, not title version 0.4.8',
+    text: 'carries metadata.version 0.4.7, not 0.4.8, the version of the libraries',
   },
 ])('a release PR fails for $problem in the authoring skill, naming the file', async (example) => {
   const result = await releaseWithSkill(example.skill);

@@ -16,7 +16,7 @@ import { readSkillsFolder } from './folder.js';
 import type { FolderSkill, ListedNames } from './folder.js';
 import type { SkillFile } from './types.js';
 
-/** The format of `__LOOM_SKILLS__` this plugin reads, which `loom build` at its version bakes. */
+/** The format of `__LOOM_SKILLS__` this plugin reads, which `loom build` bakes. */
 const carriedFormat = 1;
 
 /** The folder a carried copy sits in, beside the bundle's chunks or the binary's program. */
@@ -54,10 +54,11 @@ const faults = {
       'loom build could not read the skills folder, because it could not load the application module.',
       exportCorrection,
     ),
-  versions: () =>
+  // A format above the known one makes this plugin the older package, and anything else `loom`.
+  versions: (format?: unknown) =>
     folderFault(
       'This @loomcli/plugins cannot read the skills folder the installed @loomcli/loom carried.',
-      'Install @loomcli/plugins and @loomcli/loom at one version, and build again.',
+      `Update @loomcli/${typeof format === 'number' && format > carriedFormat ? 'plugins' : 'loom'}, and build again.`,
     ),
 };
 
@@ -106,7 +107,7 @@ function carriedIndexSkills(base: string): unknown[] {
     throw error;
   }
   if (!isRecord(index) || index.format !== carriedFormat || !Array.isArray(index.skills)) {
-    throw faults.versions();
+    throw faults.versions(isRecord(index) ? index.format : undefined);
   }
   return index.skills;
 }
@@ -134,7 +135,7 @@ function carriedCopy(base: string): readonly FolderSkill[] {
  */
 function carriedFolderSkills(request: FolderRequest, carried: unknown): readonly FolderSkill[] {
   if (!isRecord(carried) || carried.format !== carriedFormat) {
-    throw faults.versions();
+    throw faults.versions(isRecord(carried) ? carried.format : undefined);
   }
   if (carried.kind === 'source' && typeof carried.folder === 'string') {
     return readSkillsFolder(carried.folder, request.names);

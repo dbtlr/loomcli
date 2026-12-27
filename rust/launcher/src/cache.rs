@@ -68,9 +68,19 @@ fn staging(dir: &Path, name: &str) -> io::Result<NamedTempFile> {
         .tempfile_in(dir)
 }
 
+/// The tag of the release that carries a CLI version. Through 0.22.0 the TypeScript libraries' releases did.
+fn tag(version: &str) -> String {
+    let shared = semver::Version::parse(version)
+        .is_ok_and(|parsed| parsed <= semver::Version::new(0, 22, 0));
+    let unit = if shared { "typescript" } else { "loom" };
+    format!("{unit}/v{version}")
+}
+
 fn download(dir: &Path, version: &str, name: &str) -> Result<NamedTempFile, String> {
-    let url =
-        format!("https://github.com/dbtlr/loomcli/releases/download/typescript/v{version}/{name}");
+    let url = format!(
+        "https://github.com/dbtlr/loomcli/releases/download/{}/{name}",
+        tag(version)
+    );
     let file = staging(dir, ".download").map_err(|_| messages::cache(dir))?;
     let out = file.reopen().map_err(|_| messages::cache(dir))?;
     let status = Command::new("curl")

@@ -1,6 +1,7 @@
 name: Release
 
-# Reconciles npm, the annotated tag, and the GitHub Release with the participating manifest version.
+# Reconciles npm, the annotated tag, and the GitHub Release of each release unit, the libraries and the loom tool,
+# with the version in the unit's manifests.
 # Every push to main runs it; a dispatch re-runs it at main's head. Every job holds one permission.
 # See docs/maintaining/release-workflow.md.
 
@@ -21,18 +22,74 @@ env:
   BUN_VERSION: 1.4.4
 
 jobs:
-  plan:
-    name: Release / plan
+  # Builds the Loom CLI the plan and record jobs run, because no published version can plan two units. Once loom/v0.23.0
+  # is published, move the pin in .github/release-tool to it, remove this job, and install the pinned copy instead.
+  tool:
+    name: Release / tool
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    defaults:
+      run:
+        working-directory: typescript
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          cache: pnpm
+          cache-dependency-path: typescript/pnpm-lock.yaml
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: Pack the release tool
+        run: pnpm --dir packages/loom pack --pack-destination "$RUNNER_TEMP/release-tool"
+
+      - name: Upload the release tool
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-tool
+          path: ${{ runner.temp }}/release-tool/*.tgz
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  plan:
+    name: Release / plan
+    needs: tool
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # publish and libraries cover both units together, and the rest one unit each.
     outputs:
-      version: ${{ steps.plan.outputs.version }}
       publish: ${{ steps.plan.outputs.publish }}
-      record: ${{ steps.plan.outputs.record }}
-      provenanceCommit: ${{ steps.plan.outputs.provenanceCommit }}
-      binaries: ${{ steps.plan.outputs.binaries }}
       libraries: ${{ steps.plan.outputs.libraries }}
+      recordLibraries: ${{ steps.plan.outputs.recordLibraries }}
+      recordTool: ${{ steps.plan.outputs.recordTool }}
+      toolVersion: ${{ steps.plan.outputs.toolVersion }}
+      toolPublish: ${{ steps.plan.outputs.toolPublish }}
+      toolProvenanceCommit: ${{ steps.plan.outputs.toolProvenanceCommit }}
+      toolPlan: ${{ steps.plan.outputs.toolPlan }}
+      toolReason: ${{ steps.plan.outputs.toolReason }}
     steps:
       - name: Require main
         env:
@@ -54,16 +111,17 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      # Installs the published Loom CLI pinned by .github/release-tool outside the checkout, so the install leaves
-      # the working tree the plan reads untouched. Nothing from the checkout is installed or built.
+      # Installs the copy the tool job packed outside the checkout, so the install leaves the working tree the plan
+      # reads untouched. The package has no runtime dependencies, so the install downloads nothing.
+      - name: Download the release tool
+        uses: actions/download-artifact@v8
+        with:
+          name: release-tool
+          path: ${{ runner.temp }}/release-tool
+
       - name: Install the release tool
-        working-directory: ${{ runner.temp }}
-        run: |
-          set -eu
-          mkdir release-tool
-          cp "$GITHUB_WORKSPACE/.github/release-tool/package.json" "$GITHUB_WORKSPACE/.github/release-tool/package-lock.json" release-tool/
-          cd release-tool
-          npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: ${{ runner.temp }}/release-tool
+        run: npm install --prefix . --offline --ignore-scripts --no-audit --no-fund ./*.tgz
 
       - name: Plan the reconciliation
         id: plan
@@ -72,13 +130,39 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
         run: |
-          "$RUNNER_TEMP/release-tool/node_modules/.bin/loom" release plan --repository "$REPOSITORY" --output "$RUNNER_TEMP/plan.json"
-          # binaries is whether the plan records a Release after 0.20.0, which carries the loom binaries, the boundary
-          # typescript/packages/loom/src/helpers/release-tag.ts draws.
+          set -eu
+          plan() {
+            "$RUNNER_TEMP/release-tool/node_modules/.bin/loom" release plan --unit "$1" --repository "$REPOSITORY" --output "$RUNNER_TEMP/$1.json"
+          }
+          # A refused plan of the libraries ends the step, and so the run, before anything is published.
+          plan libraries
+          # The libraries do not depend on the tool, so a refused plan of the tool leaves nothing to do for it, and the
+          # outcome job fails the run with the reason once the libraries are done.
+          if plan loom 2> "$RUNNER_TEMP/reason"; then
+            made=made
+          else
+            made=refused
+            echo "::warning::The loom tool's plan failed. The outcome job reports why."
+            echo '{"libraries": [], "publish": false, "record": false}' > "$RUNNER_TEMP/loom.json"
+          fi
+          delimiter="$(node -p 'crypto.randomUUID()')"
           {
-            jq -r '"version=\(.version)", "publish=\(.publish)", "record=\(.record)", "provenanceCommit=\(.provenanceCommit // "")"' "$RUNNER_TEMP/plan.json"
-            jq -r '"binaries=\(.record and ((.version | split("-")[0] | split(".") | map(tonumber)) > [0, 20, 0]))"' "$RUNNER_TEMP/plan.json"
-            echo "libraries=$(jq -c '[.libraries[].directory]' "$RUNNER_TEMP/plan.json")"
+            jq -rs '
+              . as [$libraries, $tool]
+              | "publish=\(any(.publish))",
+                "libraries=\([.[] | select(.publish) | .libraries[].directory] | tojson)",
+                "recordLibraries=\($libraries.record)",
+                "recordTool=\($tool.record)",
+                "toolVersion=\($tool.version // "")",
+                "toolPublish=\($tool.publish)",
+                "toolProvenanceCommit=\($tool.provenanceCommit // "")"
+            ' "$RUNNER_TEMP/libraries.json" "$RUNNER_TEMP/loom.json"
+            echo "toolPlan=$made"
+            # The reason can hold any text, so it crosses to the outcome job behind a delimiter it cannot name.
+            echo "toolReason<<$delimiter"
+            cat "$RUNNER_TEMP/reason"
+            echo
+            echo "$delimiter"
           } >> "$GITHUB_OUTPUT"
 
   build:
@@ -124,7 +208,7 @@ jobs:
       - name: Run the packed runtime consumer under Node and Bun
         run: pnpm check:packed
 
-      - name: Pack every participating library
+      - name: Pack each package of the units that miss a publication
         env:
           LIBRARIES: ${{ needs.plan.outputs.libraries }}
         run: |
@@ -139,6 +223,7 @@ jobs:
           name: release-tarballs
           path: ${{ runner.temp }}/tarballs/*.tgz
           if-no-files-found: error
+          overwrite: true
           retention-days: 7
 
   publish:
@@ -192,21 +277,21 @@ jobs:
             echo "::endgroup::"
           done
 
-  # Compiles the loom binaries at the commit the Release records: the head while the version is unpublished, because
-  # this run publishes the head, or the commit the registry attests once it is published. It runs whenever the plan
-  # records a version above 0.20.0, so a Release whose binaries went missing gets them from a later run.
+  # Compiles the loom binaries at the commit the tool's Release records: the head while the version is unpublished,
+  # because this run publishes the head, or the commit the registry attests once it is published. It runs whenever the
+  # tool's plan asks to record, so a Release whose binaries went missing gets them from a later run.
   binaries:
     name: Release / binaries
     needs: plan
-    if: needs.plan.outputs.binaries == 'true'
+    if: needs.plan.outputs.recordTool == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - name: Require the commit the Release records
-        if: needs.plan.outputs.publish != 'true' && needs.plan.outputs.provenanceCommit == ''
+        if: needs.plan.outputs.toolPublish != 'true' && needs.plan.outputs.toolProvenanceCommit == ''
         env:
-          VERSION: ${{ needs.plan.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.toolVersion }}
         run: |
           echo "::error::$VERSION is published, but the registry reports no provenance commit yet, so the binaries cannot be compiled from the commit the Release records. A later run builds the attested commit."
           exit 1
@@ -214,7 +299,7 @@ jobs:
       - name: Check out the commit the Release records
         uses: actions/checkout@v7
         with:
-          ref: ${{ needs.plan.outputs.publish == 'true' && github.sha || needs.plan.outputs.provenanceCommit }}
+          ref: ${{ needs.plan.outputs.toolPublish == 'true' && github.sha || needs.plan.outputs.toolProvenanceCommit }}
           persist-credentials: false
 
       - name: Set up pnpm
@@ -270,10 +355,9 @@ jobs:
     if: >-
       ${{ !cancelled()
         && needs.plan.result == 'success'
-        && needs.plan.outputs.record == 'true'
+        && (needs.plan.outputs.recordLibraries == 'true' || needs.binaries.result == 'success')
         && (needs.build.result == 'success' || needs.build.result == 'skipped')
-        && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
-        && (needs.binaries.result == 'success' || needs.binaries.result == 'skipped') }}
+        && (needs.publish.result == 'success' || needs.publish.result == 'skipped') }}
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -290,16 +374,17 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      # Installs the published Loom CLI pinned by .github/release-tool outside the checkout, so the install leaves
-      # the working tree the plan reads untouched. Nothing from the checkout is installed or built.
+      # Installs the copy the tool job packed outside the checkout, so the install leaves the working tree the plan
+      # reads untouched. The package has no runtime dependencies, so the install downloads nothing.
+      - name: Download the release tool
+        uses: actions/download-artifact@v8
+        with:
+          name: release-tool
+          path: ${{ runner.temp }}/release-tool
+
       - name: Install the release tool
-        working-directory: ${{ runner.temp }}
-        run: |
-          set -eu
-          mkdir release-tool
-          cp "$GITHUB_WORKSPACE/.github/release-tool/package.json" "$GITHUB_WORKSPACE/.github/release-tool/package-lock.json" release-tool/
-          cd release-tool
-          npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: ${{ runner.temp }}/release-tool
+        run: npm install --prefix . --offline --ignore-scripts --no-audit --no-fund ./*.tgz
 
       - name: Download the binaries
         if: needs.binaries.result == 'success'
@@ -308,18 +393,54 @@ jobs:
           name: release-binaries
           path: ${{ runner.temp }}/binaries
 
-      # The plan is re-derived here rather than carried between jobs, so the record reads one source of truth.
-      # The binaries reach the Release only when the binaries job compiled them.
-      - name: Record the tag and the GitHub Release
+      # Each plan is re-derived here rather than carried between jobs, so the record reads one source of truth.
+      - name: Record each tag and GitHub Release
         working-directory: typescript
         env:
-          BINARIES: ${{ needs.binaries.result }}
           GH_TOKEN: ${{ github.token }}
+          RECORD_LIBRARIES: ${{ needs.plan.outputs.recordLibraries }}
+          # The binaries job runs only when the tool's plan asks to record, and the tool's Release needs its binaries.
+          RECORD_TOOL: ${{ needs.binaries.result == 'success' }}
           REPOSITORY: ${{ github.repository }}
         run: |
           set -eu
-          if [ "$BINARIES" = success ]; then
-            set -- --binaries "$RUNNER_TEMP/binaries"
+          loom="$RUNNER_TEMP/release-tool/node_modules/.bin/loom"
+          record() {
+            unit="$1"
+            shift
+            # The registry can show a publication, or its provenance, some time after it, so a refused plan is made again.
+            for wait in 5 10 15 20 25 0; do
+              if "$loom" release plan --unit "$unit" --repository "$REPOSITORY" --output "$RUNNER_TEMP/$unit.json"; then
+                break
+              elif [ "$wait" = 0 ]; then
+                exit 1
+              fi
+              sleep "$wait"
+            done
+            "$loom" release record --repository "$REPOSITORY" --plan "$RUNNER_TEMP/$unit.json" "$@"
+          }
+          if [ "$RECORD_LIBRARIES" = true ]; then
+            record libraries
           fi
-          "$RUNNER_TEMP/release-tool/node_modules/.bin/loom" release plan --repository "$REPOSITORY" --output "$RUNNER_TEMP/plan.json"
-          "$RUNNER_TEMP/release-tool/node_modules/.bin/loom" release record --repository "$REPOSITORY" --plan "$RUNNER_TEMP/plan.json" "$@"
+          if [ "$RECORD_TOOL" = true ]; then
+            record loom --binaries "$RUNNER_TEMP/binaries"
+          fi
+
+  # Fails a run whose plan of the tool was refused, once the libraries are published and recorded.
+  outcome:
+    name: Release / outcome
+    needs: [plan, build, publish, binaries, record]
+    if: ${{ !cancelled() && needs.plan.outputs.toolPlan == 'refused' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      # An annotation is one line, so the reason's percent signs and line ends are encoded as the runner decodes them.
+      - name: Report the tool's refused plan
+        env:
+          REASON: ${{ needs.plan.outputs.toolReason }}
+        run: |
+          reason="${REASON//'%'/%25}"
+          reason="${reason//$'\r'/%0D}"
+          reason="${reason//$'\n'/%0A}"
+          echo "::error::The run published and recorded nothing for the loom tool, because its plan failed: $reason%0AUnless the reason says to abandon the version, re-run every job of this run, not the failed one alone, or dispatch the workflow."
+          exit 1

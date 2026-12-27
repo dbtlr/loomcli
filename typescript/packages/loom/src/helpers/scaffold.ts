@@ -308,8 +308,12 @@ export interface ManifestKey {
   readonly value: unknown;
 }
 
-/** The versions a scaffold pins: the running loom's, and the TypeScript range loom declares. */
+/**
+ * The versions a scaffold pins: the TypeScript libraries', the running loom's, and the TypeScript
+ * range loom declares.
+ */
 export interface ScaffoldVersions {
+  readonly libraries: string;
   readonly loom: string;
   readonly typescript: string;
 }
@@ -320,7 +324,7 @@ export interface ScaffoldVersions {
  */
 export function scaffoldKeys(
   name: string,
-  { loom, typescript }: ScaffoldVersions,
+  { libraries, loom, typescript }: ScaffoldVersions,
   tooling: Tooling,
   { bin, source }: Pick<ScaffoldLayout, 'bin' | 'source'>,
 ): ManifestKey[] {
@@ -328,11 +332,11 @@ export function scaffoldKeys(
     { path: ['bin'], value: { [name]: bin } },
     { path: ['scripts', 'build'], value: 'loom build --target node' },
     { path: ['scripts', 'check'], value: checkScript(tooling, source) },
-    dependencyKey('dependencies', '@loomcli/core', loom),
+    dependencyKey('dependencies', '@loomcli/core', libraries),
     dependencyKey('devDependencies', '@loomcli/loom', loom),
     ...compilerKeys(tooling, typescript),
-    dependencyKey('devDependencies', '@loomcli/testing', loom),
-    dependencyKey('devDependencies', '@loomcli/eslint-plugin', loom),
+    dependencyKey('devDependencies', '@loomcli/testing', libraries),
+    dependencyKey('devDependencies', '@loomcli/eslint-plugin', libraries),
     ...toolDependencies(tooling).map((tool) =>
       dependencyKey('devDependencies', tool, toolRanges[tool]),
     ),

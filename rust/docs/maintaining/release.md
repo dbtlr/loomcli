@@ -60,7 +60,7 @@ If a compatible `loom` is already on your `PATH`, skip the function.
 
 The [Rust authoring skill](../../skills/loom-rust/SKILL.md) teaches the API of these crates. The shared toolchain distributes it through `loom init`, but only a Rust release establishes which crate versions its advice covers. Review it by hand before every Rust cut.
 
-Before the cut, read every pending feature and breaking fragment in [`.changes/`](../../.changes/README.md) against what `SKILL.md` and each file in `references/` teach, and read the cycle's diff where a fragment is unclear. Update each passage a change makes wrong or incomplete in an ordinary pull request, and merge it before [the cut](#cut-the-version). `loom` ships the skill, so that pull request takes a fragment under [`typescript/.changes/`](../../../typescript/.changes/README.md) that describes what the skill now teaches.
+Before the cut, read every pending feature and breaking fragment in [`.changes/`](../../.changes/README.md) against what `SKILL.md` and each file in `references/` teach, and read the cycle's diff where a fragment is unclear. Update each passage a change makes wrong or incomplete in an ordinary pull request, and merge it before [the cut](#cut-the-version). `loom` ships the skill, so that pull request takes a fragment under [`typescript/packages/loom/.changes/`](../../../typescript/packages/loom/.changes/README.md) that describes what the skill now teaches.
 
 The cut sets the skill's `metadata.version` to the release version, even when the review changed nothing. The skill's links name `rust/v<metadata.version>`, so they name this release's tag from then on.
 
@@ -113,7 +113,7 @@ The signal is the version in the root's `[workspace.package]`, not the title of 
 - **`plan`** reads the version, the release commit, each crate's entry in the crates.io index, the tag, and the GitHub Release. When nothing is missing, the run ends there. Otherwise it reads the crate READMEs, the authoring skill, and `rust/CHANGELOG.md` at the release commit, and stops the run when a `blob/` or `tree/` link into `dbtlr/loomcli` in a crate's README names any ref but `rust/v<version>`, when the authoring skill's `metadata.version` is not the version, or when the tag exists and names a commit other than the release commit. When the Release is missing, it also writes the notes, the version's section of `rust/CHANGELOG.md`, with the [release tool](../../../docs/maintaining/release-workflow.md#release-tool), so a section that is missing or empty stops the run before anything is published.
 - **`check`** runs the [checks](#check-the-release-commit) on the release commit and packages the eight crates, building each one from its packaged form. It hands on the SHA-256 of each package.
 - **`publish`** compiles nothing and runs no build script, so no dependency's code runs in the job that can ask for a token. It packages the crates again without building them, and stops unless all eight match the checksums from `check`. It then compares every crate the index already lists at the version with its package, and stops before the first upload when one differs. Only then does it exchange GitHub's OIDC token for a crates.io token, which lasts 30 minutes and is revoked when the job ends. It publishes the missing crates in the order above, and stops at the first failure.
-- **`record`** packages the crates once more without building them, and stops unless the index lists all eight with the same checksums. It then creates the annotated tag `rust/v<version>` on the release commit, and the GitHub Release with the notes. The Release is never marked as the latest: `loom`'s installer reads `releases/latest`, which belongs to TypeScript's releases. An existing tag on the release commit and an existing Release are kept as they are.
+- **`record`** packages the crates once more without building them, and stops unless the index lists all eight with the same checksums. It then creates the annotated tag `rust/v<version>` on the release commit, and the GitHub Release with the notes. The Release is never marked as the latest: `loom`'s installer reads `releases/latest`, which belongs to the `loom` tool's releases. An existing tag on the release commit and an existing Release are kept as they are.
 
 `publish` and `record` restore no cache, because a cache can carry in code from a job that ran a dependency's code.
 
@@ -196,7 +196,7 @@ git push origin "refs/tags/rust/v$version"
 gh release create "rust/v$version" --verify-tag --latest=false --title "rust/v$version" --notes-file "$repository/.scratch/notes.md"
 ```
 
-A GitHub Release created without the script can be marked as the latest by mistake. Correct it with `gh release edit "rust/v$version" --latest=false`, and mark TypeScript's newest release as the latest again.
+A GitHub Release created without the script can be marked as the latest by mistake. Correct it with `gh release edit "rust/v$version" --latest=false`, and mark the `loom` tool's newest release as the latest again: the newest `loom/v` release, or `typescript/v0.22.0` before the first one.
 
 ## Rehearsing a release
 

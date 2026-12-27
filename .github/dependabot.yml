@@ -28,7 +28,7 @@ updates:
         patterns:
           - '*'
 
-  # The published Loom CLI the release workflow's plan and record jobs run.
+  # The published Loom CLI pinned for the release workflows.
   - package-ecosystem: npm
     directory: /.github/release-tool
     schedule:
