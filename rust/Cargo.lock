@@ -180,7 +180,7 @@ dependencies = [
 
 [[package]]
 name = "conformance-harness"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -310,7 +310,7 @@ dependencies = [
 
 [[package]]
 name = "docs-check"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "loomcli-core",
  "loomcli-mcp",
@@ -911,7 +911,7 @@ dependencies = [
 
 [[package]]
 name = "loomcli-core"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "futures-core",
  "jiff",
@@ -930,7 +930,7 @@ dependencies = [
 
 [[package]]
 name = "loomcli-derive"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "loomcli-core",
  "loomcli-testing",
@@ -944,7 +944,7 @@ dependencies = [
 
 [[package]]
 name = "loomcli-mcp"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "hyper",
  "hyper-util",
@@ -958,7 +958,7 @@ dependencies = [
 
 [[package]]
 name = "loomcli-plugins"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "conformance-harness",
  "dns-lookup",
@@ -994,7 +994,7 @@ dependencies = [
 
 [[package]]
 name = "loomcli-prompts"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "loomcli-core",
  "loomcli-testing",
@@ -1009,14 +1009,14 @@ dependencies = [
 
 [[package]]
 name = "loomcli-style"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "loomcli-voice",
 ]
 
 [[package]]
 name = "loomcli-testing"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "loomcli-core",
  "loomcli-plugins",
@@ -1029,7 +1029,7 @@ dependencies = [
 
 [[package]]
 name = "loomcli-validators"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "jiff",
  "loomcli-core",
@@ -1045,7 +1045,7 @@ dependencies = [
 
 [[package]]
 name = "loomcli-voice"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "proc-macro2",
  "syn 3.0.10",
