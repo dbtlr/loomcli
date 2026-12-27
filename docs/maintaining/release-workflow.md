@@ -155,7 +155,7 @@ The command reads the unit's packages at the head, takes their version, and reso
 }
 ```
 
-Each `directory` is relative to the [workspace directory](#workspace-directory). `publish` is true when any library is absent from the registry. `record` is true when the tag is absent, the Release is absent, or the Release is incomplete.
+Each `directory` is relative to the [workspace directory](#workspace-directory). `publish` is true when any library is absent from the registry. `record` is true when the tag is absent, the Release is absent, or the Release is incomplete. A draft Release counts as absent, so a run that stopped before it published the Release leaves work to record.
 
 The manifests carry `0.0.0` until the initial cut. That version is never published, tagged, or released, so the command reports it as the unreleased version with nothing to reconcile and writes a plan with `publish: false`, `record: false`, and empty notes. It reads no registry and needs no changelog section. A tool version at or below 0.22.0 plans the same way, because the [libraries' releases](#release-units) carried it. Every other version carries the notes of its section.
 
@@ -187,9 +187,12 @@ The command reconciles in this order, and reads before each write:
 
 1. For each library it reads the published version, its `dist.tarball`, and its `dist.integrity`. It reads the npm provenance attestation and takes the commit the build resolved. The attestation must pass three checks: its subject must carry the package URL of the released version, `pkg:npm/<name with @ percent-encoded as %40>@<version>`; its first resolved dependency must name exactly `git+https://github.com/<repository>@refs/heads/main`; and the commit it resolved must be the head of the checkout or an ancestor of it. Every library must name the same commit, and the downloaded tarball must match its integrity digest.
 2. It creates the unit's annotated tag at the attested commit when the tag is absent, reuses a tag that already names that commit, and fails on a tag that names any other commit.
-3. It creates the Release on that tag with the plan's notes when the Release is absent. It reuses an existing Release and never edits its notes. The root `install.sh` installs `loom` from the repository's latest release when no version is named, so the tool's Release is created as the latest. The libraries' Release is created with `make_latest` set to `false`, and every other language's workflow creates its Release with `--latest=false`.
+3. It creates the Release on that tag, as a draft with the plan's notes, when the tag has neither a published Release nor a draft. It reuses either one and never edits its notes. Only an account that can write to the repository sees a draft, and GitHub never makes a draft the latest release.
 4. For each library the expected asset carries the npm pack name: the package name without its leading `@` and with `/` replaced by `-`, then the version and `.tgz`. `@loomcli/core` at 0.2.0 gives `loomcli-core-0.2.0.tgz`. It uploads the asset when no asset carries that name. An asset that GitHub does not report as `uploaded` with a size above 0 is an interrupted upload: the command deletes it and uploads again. A finished asset is kept and never replaced. Before it sends the token, the command checks that the Release's `upload_url` names the origin of `--github-api` or `https://uploads.github.com`.
 5. For the tool, it reads `SHA256SUMS` in the folder and checks that it lists each of the six `loom-<platform>` binaries, and that each binary's digest matches its line, before the first write. Each `loom-<platform>` binary and `SHA256SUMS` the Release already carries as finished must match the folder too: `SHA256SUMS` byte for byte, and a binary by its digest in the folder's `SHA256SUMS`. A mismatch fails the command before it writes. It then uploads each binary and `SHA256SUMS` as in step 4: a missing or unfinished asset is uploaded, and a finished one is kept, so a later run never replaces a binary a Release already carries. A folder that lacks a binary, or whose `SHA256SUMS` disagrees with one, fails the command before it writes.
+6. It publishes the draft as its last write, once GitHub reports every expected asset as finished, and then reads the Release by its tag until it appears. The same request sets `make_latest`: `true` for the tool and `false` for the libraries. The root `install.sh` installs `loom` from the repository's latest release when no version is named, so it keeps installing the previous version until the new Release carries every binary and `SHA256SUMS`. Every other language's workflow creates its Release with `--latest=false`.
+
+A run that stops before the last step leaves the draft, and the next run finds it and finishes it. A Release that is already published but lacks an asset gets the asset in place: the command neither returns it to a draft nor changes which release is the latest.
 
 The command prints every read, reuse, and write it made.
 
@@ -205,7 +208,7 @@ Recovery has three modes. Take them in order.
 
 A version that never published is abandoned as unpublished. This happens when the plan refuses publication, for example after a tag landed at the wrong commit or a participating file changed after the cut. The version never reaches the registry, the material-change baseline stays the commit that set it, and the next cut supersedes it. Say so in the narrative of the next cut.
 
-A version published in part that its own release run cannot finish is superseded by the next cut. Its published packages stay on the registry without a tag or a Release. Say in the narrative of the next cut that the version was published in part, and which packages carry it.
+A version published in part that its own release run cannot finish is superseded by the next cut. Its published packages stay on the registry without a tag or a published Release. If a run left a draft Release for the version, delete the draft. Say in the narrative of the next cut that the version was published in part, and which packages carry it.
 
 A version whose published bytes are defective stays on the registry with its tag and its Release. npm forbids a republication of the same version, so the next cut supersedes it in the ordinary way.
 
