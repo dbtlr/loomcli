@@ -57,6 +57,8 @@ function notEmptyWithoutCargoManifest(cwd: string): string {
   return `${escaped(cwd)} is not empty and no Cargo.toml is at or above it, so create one with cargo init and run loom init again.`;
 }
 
+const cargoManifestAppeared = 'Cargo.toml appeared during setup. Run loom init again to use it.';
+
 const createCargoManifestQuestion =
   'No Cargo.toml or package.json is here or above it. Create a Cargo.toml in this directory?';
 
@@ -294,6 +296,7 @@ export {
   cannotWrite,
   cargoAddFailed,
   cargoInstallerWithoutRepository,
+  cargoManifestAppeared,
   cargoMissing,
   cargoPackageUnnamed,
   configWithoutObject,

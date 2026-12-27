@@ -825,3 +825,33 @@ test.each([
   expect(result.stderr).toContain('Set package.metadata.loom.cli-version');
   expect(snapshot(dir)).toEqual(before);
 });
+
+test('fresh init stops before writing the workspace pin if a manifest appears during the skill prompt', async () => {
+  const workspace = '[workspace]\nmembers = ["notes"]\n';
+  const root = directoryWith({ 'Cargo.toml': workspace });
+  const cwd = join(root, 'notes');
+  mkdirSync(cwd);
+  const edited = cargoToml('metadata.loom.cli-version = "0.21.0" # keep\n');
+  const calls: string[][] = [];
+  const mock = mockProcess({
+    argv: ['init', '--language', 'rust'],
+    ceiling: root,
+    cwd,
+    programs: { cargo: fakeCargo(calls) },
+    terminal: { background: 'dark', columns: 100, keys: ['\r'], rows: 30 },
+  });
+  // Simulate the editor saving the file just before the terminal delivers Enter.
+  const push = mock.stdin.push.bind(mock.stdin);
+  vi.spyOn(mock.stdin, 'push').mockImplementationOnce((chunk) => {
+    put(cwd, 'Cargo.toml', edited);
+    return push(chunk);
+  });
+  const status = await loom.run({ process: mock });
+  expect(read(cwd, 'Cargo.toml')).toBe(edited);
+  expect(read(root, 'Cargo.toml')).toBe(workspace);
+  expect(calls).toEqual([]);
+  expect(status).toBe(1);
+  expect(mock.stderr.text).toContain(
+    'Cargo.toml appeared during setup. Run loom init again to use it.',
+  );
+});

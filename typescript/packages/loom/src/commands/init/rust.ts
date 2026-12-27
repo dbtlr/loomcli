@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs';
 import { basename, join, posix, relative } from 'node:path';
 
 import { fragmentGuide } from '../../content/fragment-guide.js';
@@ -26,6 +27,7 @@ import type { PostInstall } from '../../helpers/loom-config.js';
 import { loomVersion } from '../../helpers/loom-version.js';
 import type { RunHost } from '../../helpers/run-host.js';
 import type { ScaffoldLayout } from '../../helpers/scaffold.js';
+import { systemErrorCode } from '../../helpers/system-error.js';
 import { parseSemVer } from '../../helpers/version.js';
 import { cargoAdd } from './cargo-add.js';
 import type { Piece } from './command.js';
@@ -33,7 +35,7 @@ import {
   executableMode,
   isSelected,
   namedPieces,
-  write,
+  writeFailure,
   writeFile,
   writeManaged,
   writeOnce,
@@ -42,9 +44,11 @@ import type { FileRun } from './files.js';
 import {
   addedCargoKey,
   cargoInstallerWithoutRepository,
+  cargoManifestAppeared,
   cargoPackageUnnamed,
   invalidCliPin,
   misplacedCliPin,
+  wroteFile,
 } from './messages.js';
 import type { SkillRootPlan } from './skill-root.js';
 import { rustSkills, writeSkills } from './skills.js';
@@ -204,6 +208,19 @@ function writeInstaller(run: RustRun, target: RustTarget) {
   writeManaged(run, target.layout.installer, script, { mode: executableMode });
 }
 
+/** An editor may have created the manifest while init waited for an answer. */
+function createManifest(run: RustRun, source: string) {
+  const path = 'Cargo.toml';
+  try {
+    writeFileSync(join(run.directory, path), source, { flag: 'wx' });
+  } catch (error) {
+    const message =
+      systemErrorCode(error) === 'EEXIST' ? cargoManifestAppeared : writeFailure(run, path, error);
+    throw new Error(message, { cause: error });
+  }
+  run.line(wroteFile(path));
+}
+
 /**
  * One init run in a Rust package over the pieces it is limited to, all of them by default. A new
  * package starts with its `Cargo.toml`, named for the directory. The scaffold files come before
@@ -228,7 +245,7 @@ export async function initRust(run: RustRun, target: RustTarget, only: readonly 
       ? cliPin(target.fresh ? manifest : readCargoManifest(run.directory))
       : undefined;
   if (target.fresh) {
-    write(run, 'Cargo.toml', pin?.path === manifest.path ? pin.source : manifest.source);
+    createManifest(run, pin?.path === manifest.path ? pin.source : manifest.source);
   }
   if (pin !== undefined) {
     const path = relative(run.directory, pin.path);

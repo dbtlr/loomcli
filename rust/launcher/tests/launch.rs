@@ -455,3 +455,19 @@ fn retry_reclaims_the_files_of_an_interrupted_download() {
         );
     }
 }
+
+#[test]
+fn a_closed_stderr_reader_does_not_turn_a_bad_pin_into_a_panic() {
+    let dir = TempDir::new().unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname='notes'\nmetadata.loom.cli-version='latest'\n",
+    )
+    .unwrap();
+    for binary in [DIRECT, CARGO] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let status = launch(binary, dir.path()).stderr(writer).status().unwrap();
+        assert_eq!(status.code(), Some(1));
+    }
+}

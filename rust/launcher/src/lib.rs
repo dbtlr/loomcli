@@ -6,6 +6,7 @@ mod messages;
 mod project;
 
 use std::ffi::OsString;
+use std::io::{self, Write};
 use std::process::ExitCode;
 
 /// Replace the launcher with the selected CLI, passing the operator's native argument words.
@@ -24,6 +25,6 @@ pub fn launch(args: impl Iterator<Item = OsString>) -> ExitCode {
         drop(args);
         messages::PLATFORM
     };
-    eprintln!("loom: {error}");
+    let _ = writeln!(io::stderr(), "loom: {error}");
     ExitCode::FAILURE
 }
