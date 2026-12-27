@@ -307,9 +307,9 @@ test('one published and one unpublished library still plans publication', async 
   put(root, 'packages/extra/package.json', manifest('0.1.0', extraLibrary));
   commit(root);
   put(root, 'packages/extra/package.json', manifest('0.2.0', extraLibrary));
-  cutRelease(root, '0.2.0');
+  const cut = cutRelease(root, '0.2.0');
   const endpoints = await startServices({
-    packages: { [library]: { published: true } },
+    packages: { [library]: { provenanceCommit: cut, published: true } },
     repository: owner,
     version: '0.2.0',
   });

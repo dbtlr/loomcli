@@ -21,6 +21,8 @@ import {
   librariesUnpublished,
   libraryState,
   noChangelogSection,
+  partlyPublishedElsewhere,
+  partlyPublishedUnattested,
   planDecision,
   planHeading,
   planWithoutNotes,
@@ -156,7 +158,7 @@ async function requireCarriedPublished(
 // Every published library attests the same build commit, and that commit is where the tag belongs.
 async function publishedCommit(
   registry: RegistryTarget,
-  libraries: ReleasePlan['libraries'],
+  libraries: readonly ReleasePlan['libraries'][number][],
   version: string,
 ) {
   let commit: string | undefined = undefined;
@@ -171,6 +173,27 @@ async function publishedCommit(
     commit = provenance.commit;
   }
   return commit;
+}
+
+// Every package must attest one commit, and npm never takes a version back, so a version some packages
+// Carry finishes from the commit they attest and from no other.
+async function requireOnePublication(
+  registry: RegistryTarget,
+  libraries: ReleasePlan['libraries'],
+  version: string,
+  head: string,
+) {
+  const published = libraries.filter((library) => library.published);
+  if (published.length === 0) {
+    return;
+  }
+  const commit = await publishedCommit(registry, published, version);
+  if (commit === undefined) {
+    throw new Error(partlyPublishedUnattested(version));
+  }
+  if (commit !== head) {
+    throw new Error(partlyPublishedElsewhere(version, commit, head));
+  }
 }
 
 // A tag anywhere other than the commit the version was published from fails the run, and recording never moves one.
@@ -310,6 +333,7 @@ export async function planRelease(request: PlanRequest): Promise<ReleasePlan> {
     if (unit.carries !== undefined) {
       await requireCarriedPublished(checkout, registry, unit.carries, head);
     }
+    await requireOnePublication(registry, libraries, version, head);
     const placement = await readPlacement(checkout);
     const changed = await gitPaths(checkout, placement, [
       'diff',

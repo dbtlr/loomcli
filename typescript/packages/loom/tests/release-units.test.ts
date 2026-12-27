@@ -46,6 +46,40 @@ function publishedLibraries(provenanceCommit: string) {
   };
 }
 
+test('a partly published version finishes from the commit it started at and from no later one', async () => {
+  const { root, workspace } = unitsRepository({ libraries: '0.23.0' });
+  const started = git(root, ['rev-parse', 'HEAD']);
+  const endpoints = await startServices({
+    packages: { [library]: { provenanceCommit: started, published: true } },
+    repository: owner,
+    version: '0.23.0',
+  });
+  const first = await plan(workspace, endpoints);
+  expect(first.status).toBe(0);
+  expect(planned(workspace)).toMatchObject({ publish: true, version: '0.23.0' });
+
+  put(root, 'docs/guide.md', '# Guide\n');
+  const head = commit(root);
+  await expect(plan(workspace, endpoints)).resolves.toMatchObject({
+    status: 1,
+    stderr: `Version 0.23.0 is partly published from ${started}, and this run would publish the rest from ${head}, so npm would attest two commits for good. Re-run the failed job of the release run at ${started}.\n`,
+  });
+});
+
+test('a partly published version whose provenance is not reported yet waits for it', async () => {
+  const { workspace } = unitsRepository({ libraries: '0.23.0' });
+  const endpoints = await startServices({
+    packages: { [library]: { published: true } },
+    repository: owner,
+    version: '0.23.0',
+  });
+  await expect(plan(workspace, endpoints)).resolves.toMatchObject({
+    status: 1,
+    stderr:
+      'Version 0.23.0 is partly published, and the registry reports no provenance for it yet, so the commit the rest must come from is unknown. Run the command again once the registry reports its provenance.\n',
+  });
+});
+
 test('--unit is required and takes libraries or loom alone', async () => {
   const { workspace } = unitsRepository();
   const args = ['release', 'plan', '--repository', owner, '--output', 'plan.json'];
@@ -475,7 +509,7 @@ test('a tool release PR requires the tag of the libraries it carries, a skill at
   await expect(releaseGuard(untagged.workspace, first.base, toolTag)).resolves.toEqual({
     status: 1,
     stderr:
-      'Tag typescript/v0.22.0 does not exist, and the loom tool carries the libraries at that version, so release the libraries first.\n',
+      'This clone has no tag typescript/v0.22.0, the version of the libraries the loom tool carries. Run git fetch --tags, and if the tag is still absent, release the libraries first.\n',
     stdout: '',
   });
 

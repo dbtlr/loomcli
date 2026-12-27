@@ -75,7 +75,7 @@ A tool release PR must satisfy every check:
 - The head includes the supplied base commit.
 - `packages/loom/package.json` carries the title version, with every other field preserved. The version exceeds the current one, meets the minimum from the base's tool fragments, and is a stable `0.x` version.
 - The local Git tag `loom/v<version>` is absent, and no pending tool fragments remain. Pending library fragments stay.
-- The local Git tag `typescript/v<version>` exists for the version the libraries carry at the head, so the libraries that `loom init` pins are released.
+- The local Git tag `typescript/v<version>` exists for the version the libraries carry at the head, so the libraries that `loom init` pins are released. A clone that lacks the tag fetches it with `git fetch --tags`.
 - The authoring skill, `typescript/packages/loom/skills/loom-typescript/SKILL.md`, names the libraries' version as its `metadata.version`.
 - The changelog preserves its introduction and earlier releases, and the new section is what `loom changelog write` compiles from the base, with an optional narrative under the same rules as a library release. It has no material-change report. When the base has no tool changelog, the head creates it as `loom changelog write` does, with the `# Changelog` title and the new section.
 - The diff contains only the version field, the new changelog section, and consumed-fragment deletions. Retained files keep their modes.

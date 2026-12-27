@@ -64,7 +64,7 @@ function versionOffTitle(unit: string, version: string): string {
 }
 
 function carriedTagMissing(tag: string): string {
-  return `Tag ${escaped(tag)} does not exist, and the loom tool carries the libraries at that version, so release the libraries first.`;
+  return `This clone has no tag ${escaped(tag)}, the version of the libraries the loom tool carries. Run git fetch --tags, and if the tag is still absent, release the libraries first.`;
 }
 
 const librariesChanged = 'Release cuts cannot change participating libraries.';

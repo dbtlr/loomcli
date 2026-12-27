@@ -141,6 +141,14 @@ function provenanceConflict(
   return `${escaped(name)}@${escaped(version)} was published from ${escaped(commit)}, but an earlier library names ${escaped(earlier)}, so supersede ${escaped(version)} with the next cut.`;
 }
 
+function partlyPublishedElsewhere(version: string, commit: string, head: string): string {
+  return `Version ${escaped(version)} is partly published from ${escaped(commit)}, and this run would publish the rest from ${escaped(head)}, so npm would attest two commits for good. Re-run the failed job of the release run at ${escaped(commit)}.`;
+}
+
+function partlyPublishedUnattested(version: string): string {
+  return `Version ${escaped(version)} is partly published, and the registry reports no provenance for it yet, so the commit the rest must come from is unknown. Run the command again once the registry reports its provenance.`;
+}
+
 function tagWithoutProvenance(tag: string, tagCommit: string, version: string): string {
   return `Tag ${escaped(tag)} names ${escaped(tagCommit)}, but the registry reports no provenance for ${escaped(version)}, so the commit it was published from is unknown. Run the command again once the registry reports its provenance.`;
 }
@@ -415,6 +423,8 @@ export {
   noFragments,
   noVersionCommit,
   onRegistry,
+  partlyPublishedElsewhere,
+  partlyPublishedUnattested,
   planDecision,
   planHeading,
   outputFolderMissing,

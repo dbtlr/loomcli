@@ -23,7 +23,7 @@
  * - The authoring skill. A new application gets `.agents/skills/loom-typescript/SKILL.md` and the
  *   six references under `references/`, each a managed file whose header names the running version
  *   and sits where the changelog skill's does for `SKILL.md` and on the first line for a reference,
- *   and each link into the repository names the running version's tag. `--only skill` writes it
+ *   and each link into the repository names the tag of the skill's own `metadata.version`. `--only skill` writes it
  *   beside the changelog skill, each with its link under `.claude/skills/`. Re-running re-renders
  *   an unedited file and warns about an edited one, as for any managed file. `skill-root.test.ts`
  *   proves the skill root, the links, the version rule, and the earlier `loom` folder.

@@ -43,7 +43,7 @@ const faults = {
   carriedNone: (folder: string) =>
     folderFault(
       `The build carried no skills folder, and ${escapeControlCharacters(folder)} is not a folder.`,
-      'Update @loomcli/loom, and build again.',
+      'Build with loom build, and update @loomcli/loom if that build carried no folder.',
     ),
   empty: (folder: string) =>
     folderFault(

@@ -31,7 +31,7 @@ function pinLinks(text, manifest) {
 
 /**
  * The README text with every link to a file at the package's release tag pointed back at `main`. It
- * reverses `pinLinks` exactly while the source README names no tag, which the README test checks.
+ * reverses `pinLinks` exactly while the source README names no tag. `pnpm check:packed` checks that packing leaves it unchanged.
  */
 function unpinLinks(text, manifest) {
   return text.replaceAll(taggedRef(manifest), sourceRef);

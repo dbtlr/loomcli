@@ -197,7 +197,10 @@ test('the outcome step prints the reason of the tool in one annotation and fails
   expect(result.stdout).toBe(
     `::error::The run published and recorded nothing for the loom tool, because its plan failed: ${refusal
       .replace('%', '%25')
-      .replaceAll('\n', '%0A')}\n`,
+      .replaceAll(
+        '\n',
+        '%0A',
+      )}%0ATo plan the tool again, re-run every job of this run, not the failed one alone, or dispatch the workflow.\n`,
   );
   expect(result.injected).toBe(false);
 });

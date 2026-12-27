@@ -433,5 +433,5 @@ jobs:
           reason="${REASON//'%'/%25}"
           reason="${reason//$'\r'/%0D}"
           reason="${reason//$'\n'/%0A}"
-          echo "::error::The run published and recorded nothing for the loom tool, because its plan failed: $reason"
+          echo "::error::The run published and recorded nothing for the loom tool, because its plan failed: $reason%0ATo plan the tool again, re-run every job of this run, not the failed one alone, or dispatch the workflow."
           exit 1

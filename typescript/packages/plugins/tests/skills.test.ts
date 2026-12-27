@@ -1322,7 +1322,13 @@ describe('a skills folder the installed loom did not carry for this plugin', () 
     );
   });
 
-  it('says to update loom when the build carried no folder and the folder is missing', () => {
-    expect(carriedRead(undefined)).toThrow(expect.objectContaining({ correction: updateLoom }));
+  // A bundle built with Bun directly carries no folder, however new the loom that gave its facts.
+  it('names loom build first when the build carried no folder and the folder is missing', () => {
+    expect(carriedRead(undefined)).toThrow(
+      expect.objectContaining({
+        correction:
+          'Build with loom build, and update @loomcli/loom if that build carried no folder.',
+      }),
+    );
   });
 });

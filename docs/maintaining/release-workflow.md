@@ -167,9 +167,11 @@ The tag is checked on every run. A published version fails the run when the tag 
 
 Before it plans a publication of the tool, the command reads each library from the registry at the version the tool carries. If one is absent, it fails, names the libraries and the version, and says to publish them first.
 
-Before it plans a publication, the command also confirms that the bytes at the head are the bytes of the cut. It refuses when anything under `packages/`, which holds the libraries and the private packages they bundle, `pnpm-lock.yaml`, `package.json`, `pnpm-workspace.yaml`, `tsconfig.json`, `scripts/build.mjs`, `scripts/build-loom.mjs`, `scripts/bundle-libraries.mjs`, `scripts/bundle-notices.mjs`, `scripts/clean.mjs`, `scripts/readme-links.mjs`, or the Rust authoring skill in `rust/skills/loom-rust/` changed between the cut commit and the head, because npm provenance names the head commit. The set is the same for both units. The tool's bundle carries library code, and a library release that published some packages must finish from the commit it started at, because every package must attest one commit. Changes under `docs/` and to root Markdown files are not in that set and never refuse a publication.
+Before it plans a publication, the command also confirms that the bytes at the head are the bytes of the cut. It refuses when anything under `packages/`, which holds the libraries and the private packages they bundle, `pnpm-lock.yaml`, `package.json`, `pnpm-workspace.yaml`, `tsconfig.json`, `scripts/build.mjs`, `scripts/build-loom.mjs`, `scripts/bundle-libraries.mjs`, `scripts/bundle-notices.mjs`, `scripts/clean.mjs`, `scripts/readme-links.mjs`, or the Rust authoring skill in `rust/skills/loom-rust/` changed between the cut commit and the head, because npm provenance names the head commit. The set is the same for both units, because the tool's bundle carries library code. Changes under `docs/` and to root Markdown files are not in that set, so they do not refuse a publication that has not started.
 
-Each refusal names the version, the commits, and the changed paths, and states that the version must be abandoned as unpublished and superseded by the next cut.
+A version that some of its unit's packages already carry must finish from the commit those packages attest, because every package must attest one commit and npm never takes a version back. When the head is any other commit, even one that changes only `docs/`, the command refuses and names the commit whose release run to re-run. While the registry reports no provenance for the published packages, it refuses until the registry does.
+
+A refusal over changed inputs names the version, the commits, and the changed paths, and states that the version must be abandoned as unpublished and superseded by the next cut.
 
 Success prints a summary of the version, the two commits, each library, the tag, the Release, and the two decisions. A failure exits with status 1. Invalid command arguments exit with status 2.
 
@@ -195,7 +197,7 @@ The command prints every read, reuse, and write it made.
 
 Recovery has three modes. Take them in order.
 
-1. **Re-run the failed job.** A network failure, a registry timeout, or a cancelled runner needs nothing else. The run reads the current state and continues from it.
+1. **Re-run the failed job.** A network failure, a registry timeout, or a cancelled runner needs nothing else. The run reads the current state and continues from it. When the `outcome` job failed, re-run every job with `gh run rerun <run-id>`, or dispatch the workflow from `main`. That job repeats what the `plan` job reported, and a re-run of the failed job alone does not plan again.
 2. **Fix the workflow on `main`, then dispatch it.** A defect in the workflow is fixed through an ordinary PR. Dispatch the workflow from `main` afterwards. It publishes only while every build input that `loom release plan` compares is unchanged since the cut commit.
 
    Once the workflow runs a pinned copy, a defect in the release commands lives in the published CLI, so a fix in `typescript/packages/loom` reaches the workflow only after a release publishes it. When an earlier published version works, a PR moves the pin back to it. When the defect blocks the release that would publish its fix, a PR switches the `plan` and `record` jobs to install the workspace and run `node packages/loom/dist/main.js` after `pnpm build` for that release, and a later PR restores the release tool and moves its pin to the fixed version.
