@@ -8,7 +8,7 @@ Release history starts with the first release of the crates, 0.21.0. Pending cha
 
 ## v0.23.0 - 2026-12-27
 
-This release lets an application install a system service, one that starts at boot and runs as a named account, on Linux and macOS, and gives that service a log of its own. The changes below reach an application, its operators, or a script with no compile error, so check for them first:
+This release lets an application install a system service, one that starts at boot and runs as a named account, on Linux and macOS, and gives that service a log of its own when the logging plugin writes to a file. The changes below reach an application, its operators, or a script with no compile error, so check for them first:
 
 - `service install` as root in another user's home, as under `sudo` on macOS, exits 1. Remove `sudo` from scripts and instructions that install a user service.
 - An option that a Command does not take is often a `MisplacedOptionError` with the code `misplaced-option` now, where it was an `UnknownOptionError` with the code `unknown-option`, and in a few cases the reverse. A hook, a view, a test, or a script that matches one of them matches both. The exit code is still 2.
@@ -248,7 +248,7 @@ service("com.acme.notes", ["serve"]).allow_root_install()
 - Add `user`, `group`, and `mode` to the logging plugin's file settings, as `.user(id)`, `.group(id)`, and `.mode(bits)` on `logging()` and `FileDestination`. `user` and `group` are numeric IDs that replace the folder's for what root creates, and `mode` sets the permission bits of each new log file whatever the umask.
 - Add `uid` to the log destination an `on_log` hook receives, the user ID of the outermost run's host. `LogDestinationValues::uid` sets it in a test.
 
-- Add a log of its own for a system service. `sudo notes service install --system --account svc` prepares `/var/log/notes/svc/`, or `/Library/Logs/notes/svc/` on macOS, for the account, and the service keeps its log there, readable by that account and root alone. `service install` and `service status --system` name the file. An account with no home folder keeps its log too. See [The system service's log](docs/guide/shipping.md#the-system-services-log).
+- Add a log of its own for a system service of an application whose logging plugin writes to a file. `sudo notes service install --system --account svc` prepares `/var/log/notes/svc/`, or `/Library/Logs/notes/svc/` on macOS, for the account, and the service keeps its log there, readable by that account and root alone. `service install` and `service status --system` name the file. An account with no home folder keeps its log too. See [The system service's log](docs/guide/shipping.md#the-system-services-log).
 - Add `.place(callback)` to `logging()` and `FileDestination`, which decides the file, the owner, the group, and the permission bits for each place the application runs. It receives `system`, `uid`, `home`, `env`, `platform`, and the `path` the other settings give, as `LogPlaceContext`, and returns what it changes, as `LogPlaceChoices`. The operator's `<APP>_LOG_FILE` still wins.
 - Add `protection`, a `LogProtection` with each file's `user`, `group`, and `mode`, to the `ResolvedLogFile` that `resolve_logging_files` returns, and `user`, `group`, `mode`, and `place` to `DeclaredLogFile`.
 - Add `with_uid`, `uid`, and `platform` to `DirectoryFacts`. The facts built from a `Host` or a `LogDestination` hold its user ID.
