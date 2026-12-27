@@ -172,8 +172,8 @@ Before any code of a program runs, Bun reads the `bunfig.toml` and the `.env` fi
 
 - **When.** The real process's handle adds them when Bun runs a script that baked [release facts](release-facts.md), whichever target bundled it, on any platform but Windows, which has no `/dev/null`. A run from source holds none, because its own package's `bunfig.toml` can say how to load it. Neither does a run on Node, which reads neither file.
 - **What they reach.** Every program that starts the application from `host.program`: an [agent hook](../plugins/agent-hooks.md), an [MCP registration](../plugins/mcp.md), a [service unit](../plugins/service.md), the [update refresh](../plugins/self-update.md#update-notices), and an author's own `host.spawn`. A command an earlier version wrote without them keeps running without them until its `install` runs again.
-- **What they do not reach.** A bundle an operator starts as `bun main.js` still reads both files, because Bun has read them before Loom runs.
-- **Finding the script.** The script is the last word of a list the real process's handle builds, and never at a fixed place from the front.
+- **What they do not reach.** A bundle an operator starts as `bun main.js` still reads both files, because Bun has read them before Loom runs. So does one a [completion script](../plugins/completion.md) starts, because the script calls the application by the name the operator typed.
+- **Finding the script.** When `host.program` holds more than one word, the script is the last. It is at no fixed place from the front. A list of one word, a compiled binary or a runtime that ran no script, holds none.
 - **Reading `.env` on purpose.** An application that reads the working directory's `.env` files installs the [dotenv plugin](../plugins/dotenv.md), which reads them itself.
 
 ## Text outside UTF-8
