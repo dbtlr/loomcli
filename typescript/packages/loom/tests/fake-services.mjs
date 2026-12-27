@@ -250,8 +250,12 @@ function github(request, response, url, host, body) {
     return;
   }
   if (request.method === 'GET' && path === `${repository}/releases/tags/${state.tagName}`) {
-    // This endpoint serves published Releases alone, so a draft is missing here.
-    if (!state.release || state.release.draft) {
+    // This endpoint serves published Releases alone, so a draft is missing here, and it can lag behind the list.
+    const lags = state.tagMisses > 0;
+    if (lags) {
+      state.tagMisses -= 1;
+    }
+    if (!state.release || state.release.draft || lags) {
       missing(response);
       return;
     }

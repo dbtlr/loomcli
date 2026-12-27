@@ -126,6 +126,8 @@ export interface ServicesState {
         missingObject?: boolean;
       }
     | undefined;
+  // The number of 404 answers the read of a Release by its tag gives before it serves a published one.
+  tagMisses?: number;
   // The tag the API serves, by default the libraries' tag of the version.
   tagName?: string;
   version: string;

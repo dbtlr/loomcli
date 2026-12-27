@@ -38,7 +38,7 @@ import {
   publishRelease,
   readAssetBytes,
   readAssets,
-  readDraftRelease,
+  readListedRelease,
   readLatestTag,
   readRelease,
   readReleaseById,
@@ -235,7 +235,7 @@ export async function recordRelease(request: RecordRequest): Promise<string> {
   if (tagged !== undefined && tagged !== commit) {
     throw new Error(tagAwayFromPublication(tag, tagged, version, commit));
   }
-  const found = (await readRelease(target, tag)) ?? (await readDraftRelease(target, tag));
+  const found = (await readRelease(target, tag)) ?? (await readListedRelease(target, tag));
   if (found !== undefined && binaries.length > 0) {
     await requireCarriedBinariesAgree(
       target,

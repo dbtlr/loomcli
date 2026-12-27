@@ -550,6 +550,22 @@ test('a --github-api with a wrong path fails on the first write, naming the requ
   expect(result.stderr).toContain('/git/tags answered 404, so fix what it reported');
 });
 
+test('a published Release that the read by tag does not serve yet is found in the list and left alone', async () => {
+  const { packages, published, root } = recordFixture();
+  const endpoints = await startServices({
+    packages,
+    release: { assets: [uploaded()], id: 900 },
+    repository: owner,
+    tag: { annotated: true, commit: published },
+    tagMisses: 1,
+    version: '0.2.0',
+  });
+  const result = await record(root, endpoints);
+  expect(result).toMatchObject({ status: 0, stderr: '' });
+  expect(result.stdout).toContain('Reused the v0.2.0 Release.');
+  await expect(endpoints.writes()).resolves.toEqual([]);
+});
+
 test('a published Release that lacks an asset gets it in place, and stays as public as it was', async () => {
   const { packages, published, root } = recordFixture();
   const endpoints = await startServices({

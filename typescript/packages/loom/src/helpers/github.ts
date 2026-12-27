@@ -134,10 +134,11 @@ export async function readLatestTag(target: GitHubTarget) {
 }
 
 /**
- * The draft Release of a tag, which only the list of Releases holds, and only for a token that can
- * write to the repository. Every page is read until one names it, because GitHub documents no order.
+ * The Release of a tag from the list of Releases, which holds a draft too for a token that can write
+ * to the repository, and a published Release that the read by tag may not serve yet. Every page is
+ * read until one names the tag, because GitHub documents no order.
  */
-export async function readDraftRelease(target: GitHubWriter, tag: string) {
+export async function readListedRelease(target: GitHubWriter, tag: string) {
   for (let page = 1; ; page += 1) {
     const query = `releases?per_page=${String(pageSize)}&page=${String(page)}`;
     const { data } = await readJson(target.policy, repositoryUrl(target, query), target.token);
@@ -145,9 +146,9 @@ export async function readDraftRelease(target: GitHubWriter, tag: string) {
       return undefined;
     }
     const releases = parseOrThrow(releasesSchema, data);
-    const draft = releases.find((release) => release.draft && release.tag === tag);
-    if (draft !== undefined || releases.length < pageSize) {
-      return draft;
+    const listed = releases.find((release) => release.tag === tag);
+    if (listed !== undefined || releases.length < pageSize) {
+      return listed;
     }
   }
 }
