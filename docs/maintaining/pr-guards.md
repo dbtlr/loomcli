@@ -31,7 +31,7 @@ The guard judges each [release unit](release-workflow.md#release-units) by its o
 
 The comparison starts at the merge base of the supplied base and head. Changes made only on the base branch do not satisfy fragment admission.
 
-- A build-affecting diff requires an added or modified fragment of each unit it affects, or the exact label `skip-changelog`, which waives both. A path under `typescript/packages/loom/` or `rust/skills/` affects the tool. Every other build-affecting path affects the libraries. When a library change also changes what `loom` does, review asks for a tool fragment, which the guard cannot detect.
+- A build-affecting diff requires an added or modified fragment of each unit it affects, or the exact label `skip-changelog`, which waives both. A path under `typescript/packages/loom/` or `rust/skills/`, the root `install.sh`, and `typescript/scripts/build-loom.mjs` affect the tool. Every other build-affecting path affects the libraries. When a library change also changes what `loom` does, review asks for a tool fragment, which the guard cannot detect.
 - Root Markdown files and `docs/` are excluded from the build-path policy. A path inside the workspace is judged from the workspace directory, and a path outside it from the git root, so `docs/` and top-level Markdown at the git root stay excluded from a workspace below it. Outside a workspace the judged revision holds below the git root, only `.github/`, a top-level file that is not Markdown, and `rust/skills/` are build-affecting, so a sibling directory such as `rust/` is otherwise not. `rust/skills/` holds the Rust authoring skill, which the `@loomcli/loom` build copies into the package.
 - An unchanged fragment, a deleted fragment, or a `.changes/README.md` does not satisfy admission. A fragment of one unit does not satisfy admission for the other.
 - Every fragment of both units at the head must pass validation, even with `skip-changelog` or a documentation-only diff.
@@ -77,7 +77,7 @@ A tool release PR must satisfy every check:
 - The local Git tag `loom/v<version>` is absent, and no pending tool fragments remain. Pending library fragments stay.
 - The local Git tag `typescript/v<version>` exists for the version the libraries carry at the head, so the libraries that `loom init` pins are released.
 - The authoring skill, `typescript/packages/loom/skills/loom-typescript/SKILL.md`, names the libraries' version as its `metadata.version`.
-- The changelog preserves its introduction and earlier releases, and the new section is what `loom changelog write` compiles from the base, with an optional narrative under the same rules as a library release. It has no material-change report.
+- The changelog preserves its introduction and earlier releases, and the new section is what `loom changelog write` compiles from the base, with an optional narrative under the same rules as a library release. It has no material-change report. When the base has no tool changelog, the head creates it as `loom changelog write` does, with the `# Changelog` title and the new section.
 - The diff contains only the version field, the new changelog section, and consumed-fragment deletions. Retained files keep their modes.
 
 ### Both units

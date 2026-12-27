@@ -123,9 +123,9 @@ If the run failed, follow the recovery order in the [release workflow reference]
 
 Follow the sections above with these differences:
 
-1. **Inputs.** The unit is `@loomcli/loom` alone. Its fragments are in `typescript/packages/loom/.changes/`, its changelog is `typescript/packages/loom/CHANGELOG.md`, and its tag is `loom/v<version>`. Version 0.22.0 and earlier are tagged `typescript/v<version>`.
+1. **Inputs.** The unit is `@loomcli/loom` alone. Its fragments are in `typescript/packages/loom/.changes/`, its changelog is `typescript/packages/loom/CHANGELOG.md`, and its tag is `loom/v<version>`. Versions 0.21.0 and 0.22.0 are tagged `typescript/v<version>`, and 0.20.0 and earlier `v<version>`.
 2. **Libraries first.** Check that the version in `typescript/packages/core/package.json` is published and tagged `typescript/v<version>`. The PR guard refuses the cut without that tag.
-3. **The skills.** Compare what `loom-typescript` and `loom-rust` teach with the published libraries of each language, and read the pending library fragments for behavior a skill already describes. If a skill teaches behavior that no published library has, release that language's libraries first.
+3. **The skills.** Skip **Review the authoring skill** and its preparatory PR. That review belongs to a library cut, and `metadata.version` stays at the libraries' version. Compare what `loom-typescript` and `loom-rust` teach with the published libraries of each language, and read the pending library fragments for behavior a skill already describes. If a skill teaches behavior that no published library has, release that language's libraries first.
 4. **Prepare.** In `typescript/packages/loom/` of the isolated checkout, after the build, run the public commands in place of `release cut`:
 
    ```sh
