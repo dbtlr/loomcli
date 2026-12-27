@@ -149,6 +149,39 @@ Each release of `@loomcli/loom` also publishes `loom` as a compiled binary: one 
 - **What it carries.** The binary holds the files `loom` otherwise reads beside its bundle, the reader scripts the TypeScript adapter runs under Bun and the two authoring skills `loom init` writes, `loom-typescript` and `loom-rust`. It writes the reader script a run hands to Bun to the run's temporary folder, removed when the run ends, and `loom init` writes an authoring skill from what the binary carries. Apart from the hidden release commands, which resolve pnpm beside the npm package, it reads nothing beside itself, so the binary alone is the installation.
 - **What still needs a runtime.** A TypeScript application still installs `@loomcli/loom` as a development dependency, and the TypeScript adapter still needs Bun on the `PATH` for the jobs that load the application or build it, under [One package directory](build.md#one-package-directory). A Rust package needs cargo for the same jobs. The jobs that read only files, such as `loom changelog check` and `loom changelog write`, need neither.
 
+## Install loom with Cargo
+
+The `loomcli` name on crates.io is reserved. Until the launcher ships, use the [standalone binary](#the-loom-binary) or run `cargo install --path rust/launcher` from a Loom checkout containing the launcher. Once published, one installation provides both commands:
+
+```sh
+cargo install loomcli
+loom --version
+cargo loom --version
+```
+
+Check `command -v loom` first. If another program owns that name, keep it and install just the Cargo command with `cargo install loomcli --bin cargo-loom` (or add `--bin cargo-loom` to the local install). Cargo refuses to overwrite an unrelated executable in its bin directory. A command earlier on `PATH` can also hide the installed one. Use `cargo loom` in either case and remove any Cargo alias named `loom` that would intercept it.
+
+Both commands launch the same standalone tool by its absolute path. Only `cargo-loom` removes the first `loom` argument Cargo inserts. The tool inherits the remaining arguments, working directory and standard streams, and its exit status reaches the caller. The launcher needs neither Node nor Bun. It adds no dependency, workspace member, build script or alias to the application. Building and testing the application with Cargo never invokes the launcher on its own.
+
+### Select the CLI version
+
+Commit the [pin that full Rust init writes](init.md#a-rust-package). For a standalone package it looks like this in `Cargo.toml`:
+
+```toml
+[package.metadata.loom]
+cli-version = "0.22.0"
+```
+
+For a workspace put the key in `[workspace.metadata.loom]` in the root manifest instead. The launcher starts at the nearest `Cargo.toml` in or above the working directory and follows the [workspace root rule](build.md#loom-build-in-a-rust-package). The root and all members use only the workspace setting, even if the root is also a package. The command itself still acts on one package. Change the pin explicitly to upgrade or downgrade the tool, independently of `loomcli-core`.
+
+With no applicable pin, even outside a project, the launcher uses the exact CLI version built into the launcher (its crate version). It never consults the latest release. Supply a string with an exact Loom release version, such as `0.22.0` or `0.23.0-rc.1`, without a leading `v`, build metadata or a version range. An unreadable or malformed manifest, invalid setting or unavailable release stops the launch with a correction. There is no fallback to another version.
+
+### Downloads and offline use
+
+The first invocation for a version and platform uses `curl` over HTTPS to fetch the [official binary](#the-loom-binary) and its release's `SHA256SUMS` from GitHub. It uses the [installer's platform names and checksum format](#the-release-shape). Unsupported platforms, missing or conflicting checksums, incomplete downloads and digest mismatches fail before execution. Only a verified binary enters the cache. The launcher writes no installation record.
+
+The cache lives under `$XDG_CACHE_HOME/loomcli` when that directory variable is absolute, otherwise under `$HOME/.cache/loomcli`. A repeat run checks the binary against the saved digest and needs no network for a valid hit. A damaged or incomplete entry needs a fresh verified download. Run `cargo loom --version` in the checkout before going offline to fill the cache for that project. The command you run may have its own network requirements.
+
 ## Publish a Homebrew formula
 
 Build and publish all four assets for macOS and glibc Linux on arm64 and x64, with their `SHA256SUMS`. The formula uses these four assets and skips musl builds.
