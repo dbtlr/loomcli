@@ -200,7 +200,7 @@ pub fn brief_status() -> ViewOverride {
 ```
 
 - A clone keeps its translations, and so does a list you filter or reorder in it, because each string finds its phrase by its text. So to pass changed data on to Loom's own view, change a clone of what your view received. A view a hook attaches reads JSON, which holds none.
-- An `AnsweredLine` you build with `AnsweredLine::new` holds no translation, so `answered_line()` prints its `yes` or `no` as written. To draw such a line in the run's language, set its `answer` to `context.localize(&phrase)` in a view of your own, with a phrase of your own message module.
+- An `AnsweredLine` you build with `AnsweredLine::new` holds no translation, so `answered_line()` prints its `yes` or `no` as written. To draw such a line in the run's language, set its `answer` to `Some(context.localize(&phrase))` in a view of your own, with a phrase of your own message module.
 - The `issue` of a question's frame, `QuestionLine::Issue`, and the hint of `QuestionLine::Refine` are already in the run's language, so print them as they are.
 - Test it with a whole run: install `localization()` with a phrasebook and set the mock's `LANG`.
 - A plugin of your own keeps a `TextPhrases` in its data and implements `PhrasedData`, under [Localization](../../../docs/design/core-api.md#14-localization).
