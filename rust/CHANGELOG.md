@@ -15,6 +15,7 @@ This release lets an application install a system service, one that starts at bo
 - An `installed` or `status` callback of `service(…)` whose map holds a member named `account` loses it. Rename the member.
 - Under a phrasebook, `answered_line()` prints `yes` or `no` untranslated for an `AnsweredLine` that an application builds with `AnsweredLine::new`. In a replaced view, change a clone of the line the view received.
 - A run as root creates nothing when the log file is a link to a file that does not exist, and the record is lost. Create the file first, as the user who should own it.
+- A log file that is a link now rotates where the link leads. The copies sit beside the linked file and take its name, where they sat beside the link. Point a script that collects them at that folder, and give the account that runs the application write access to it. Without that access the file grows past its size limit, and only an application that sets `on_error` hears of it.
 - On macOS, a log file that an earlier release left to root after a run under `sudo` stays root's, and the user's own runs keep losing their records. Give it back once with `sudo chown -R "$(id -u):$(id -g)" ~/Library/Logs/<app>`. New files belong to the user.
 - `hooks install`, `mcp install`, `mcp config`, and `service install` exit 1 when the program's path is outside UTF-8, and a run with the dotenv plugin exits 1 when a value refers to a variable outside UTF-8. They used text that named another file.
 
