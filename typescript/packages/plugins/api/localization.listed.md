@@ -12,6 +12,13 @@ interface EntryName {
     readonly matcher?: string | undefined;
 }
 
+interface LogBesideOutput {
+    readonly folder: string;
+    readonly label: string;
+    readonly output: string;
+    readonly path: string;
+}
+
 interface NotRunning extends StartReport {
     readonly state: string;
 }
@@ -751,17 +758,15 @@ declare function installedUnitRow(path: string, written: boolean): string;
 
 declare function lingerNote(label: string): string;
 
-declare function logBesideOutputNote(label: string, path: string, output: string): string;
+declare function logBesideOutputNote({ folder, label, output, path }: LogBesideOutput): string;
 
 declare function logFileRow(path: string, exists: boolean): string;
-
-declare function logFileUnwritableNote(account: string, label: string, path: string): string;
-
-declare function logFolderUnwritableNote({ account, folder, label, path }: UnwritableLog): string;
 
 declare function logGroupNote({ folder, group, inherits, path }: OtherGroup): string;
 
 declare const logLabel = "log";
+
+declare function logUnwritableNote({ account, folder, label, path }: UnwritableLog): string;
 
 declare function managerExited(call: string, code: number, report: string): string;
 
