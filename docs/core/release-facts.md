@@ -27,7 +27,7 @@ interface ReleaseFacts {
 }
 interface Host {
   readonly release: ReleaseFacts;
-  readonly program: readonly string[]; // the runtime and script prefix argv omits
+  readonly program: readonly string[]; // the words that start the application again, before argv
   // ...the fields under Host...
 }
 ```

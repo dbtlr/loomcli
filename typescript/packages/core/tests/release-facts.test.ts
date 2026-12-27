@@ -450,13 +450,14 @@ function executableOf(runtime: string): string {
 }
 
 test.each(runtimes)(
-  'a bundle reads host.program as the runtime and the bundle, frozen, and one that bakes compiled true as the runtime alone, under %s',
+  'a bundle reads host.program as the runtime, the options Bun needs, and the bundle, frozen, and one that bakes compiled true as the runtime alone, under %s',
   (runtime) => {
     const executable = executableOf(runtime);
     const main = bundled(distributed);
+    const options = runtime === 'bun' ? ['--no-env-file', '--config=/dev/null'] : [];
     expect(printed(fromBundle(distributed, runtime, 'program'))).toEqual({
       frozen: true,
-      program: [executable, main],
+      program: [executable, ...options, main],
     });
     const compiled = JSON.stringify({ build: 'distributed', compiled: true });
     expect(printed(fromBundle(compiled, runtime, 'program'))).toEqual({

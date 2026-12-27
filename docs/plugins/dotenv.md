@@ -20,7 +20,7 @@ const app = new Application('app', {
 
 `dotenv()` takes no required setting. `dotenv({ only: ['API_TOKEN'] })` is an allow list that imports only the names it lists, and `dotenv({ except: ['PATH'] })` is a deny list that imports every name but the ones it lists. The settings type is a union, so one call that gives both lists is a compile error.
 Names are case-sensitive and match `[A-Za-z_][A-Za-z0-9_]*`. A listed name of another form throws a `DeclarationError` at the call, because no assignment could match it: [`@loomcli/plugins/dotenv/variable-name`](../core/diagnostics.md#loomclipluginsdotenvvariable-name). A name listed twice is listed once. A name the plugin does not import never appears in a warning.
-The lists govern imports by this plugin. A runtime or launcher that loads `.env` before application startup has already populated `process.env`.
+The lists govern imports by this plugin. A runtime or launcher that loads `.env` before application startup has already populated `process.env`, which the lists do not undo. Bun does so for a bundle started as `bun main.js` and for a run from source. A binary `loom build` compiles does not, so there this plugin alone reads the files. The same holds for a bundle started from [`host.program`](../core/host.md#how-bun-starts-a-bundle), except on Windows, where Bun still reads them.
 
 An existing defined variable wins, including an empty string.
 An env-bound option reads imported values through its ordinary environment tier, including an ordered list of names.
@@ -99,7 +99,7 @@ A reference reads every valid assignment the files define, including a name an a
 `\$` reads as one `$` in an unquoted and in a double-quoted value, and no other backslash in an unquoted value is an escape.
 A `$` followed by anything but a name character or `{`, an unclosed `${`, and a `${` whose inside is neither a name nor a name followed by `:-` stay literal text. A `${` that stays literal keeps everything through its closing brace, or through the end of the value when it never closes, so with `B=x` the value `${A$B}` reads `${A$B}`, as Bun reads it.
 `$(command)` stays literal text, and the plugin runs no command.
-Single quotes keep `$` literal, a named deviation from Bun, which expands inside single quotes too. Under Bun, Bun's expanded value is already in the process and wins.
+Single quotes keep `$` literal, a named deviation from Bun, which expands inside single quotes too. Where Bun [loaded `.env` itself](#dotenv-plugin) before startup, its expanded value is already in the process and wins. Elsewhere, as in a binary `loom build` compiles, the literal `$` stands.
 Bun expands a file after reading all of it, so it reads a reference to a name a later line of the same file assigns as that line's unexpanded text, where the plugin reads only what lies above the reference.
 In double quotes Bun decodes only `\n`, `\r`, and `\$`, and keeps `\t`, `\"`, and `\\` as written, where the plugin decodes them. A `\\` before a reference reads differently too: with `USER=drew`, `"C:\\Users\\$USER"` reads `C:\Users\drew` under the plugin and `C:\\Users\$USER` under Bun.
 The plugin keeps `${}` and `${:-default}` as literal text, where Bun reads them as empty and as `default`.

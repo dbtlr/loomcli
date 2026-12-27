@@ -16,7 +16,7 @@ import { isatty, ReadStream } from 'node:tty';
 import type { ExitCode } from '../application/types.js';
 import { absoluteVariable } from '../shipping/directory.js';
 import type { InstallationLookup } from '../shipping/installation.js';
-import { bakedFacts, captureRelease, isCompiled } from '../shipping/release.js';
+import { bakedFacts, captureRelease, isBuilt, isCompiled } from '../shipping/release.js';
 import type { CapturedRelease } from '../shipping/release.js';
 import { absentLane, isSharedLane, isSignalSource, SignalLane } from '../signals/signal-lane.js';
 import type { SharedLane } from '../signals/signal-lane.js';
@@ -89,14 +89,27 @@ function scriptPath(script: string): string {
 }
 
 /**
- * The words that start this application again: the compiled binary alone, else the runtime and the
- * absolute path of the script it ran, or the runtime alone when it ran none.
+ * The options that keep Bun from reading the `.env` files and the `bunfig.toml` of the working
+ * directory, which it otherwise does before a bundle's code runs. Bun fails on a configuration file
+ * that does not exist, so the option names an empty one, which Windows lacks. A run from source has
+ * none, because its own package's `bunfig.toml` can say how to load it.
+ */
+function bunOptions(): readonly string[] {
+  return process.versions.bun !== undefined && isBuilt() && process.platform !== 'win32'
+    ? ['--no-env-file', '--config=/dev/null']
+    : [];
+}
+
+/**
+ * The words that start this application again: the compiled binary alone, else the runtime, the
+ * options Bun needs for a bundle, and the absolute path of the script it ran, or the runtime alone
+ * when it ran none.
  */
 function processProgram(): readonly string[] {
   const [, script] = process.argv;
   return isCompiled() || script === undefined
     ? [process.execPath]
-    : [process.execPath, scriptPath(script)];
+    : [process.execPath, ...bunOptions(), scriptPath(script)];
 }
 
 /**

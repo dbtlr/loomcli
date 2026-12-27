@@ -172,6 +172,11 @@ function isCompiled(): boolean {
   return isPlainObject(baked) && baked.compiled === true;
 }
 
+/** Whether a build baked release facts into this artifact, readable or not. A run from source has none. */
+function isBuilt(): boolean {
+  return typeof __LOOM_RELEASE__ !== 'undefined';
+}
+
 /**
  * The release facts `inspect()` learns its build from, because it takes no host. A malformed baked
  * value throws the `invalid-release-facts` defect.
@@ -221,4 +226,4 @@ function isDevelopment(release: unknown): boolean {
 }
 
 export type { CapturedRelease };
-export { bakedFacts, captureRelease, isCompiled, isDevelopment };
+export { bakedFacts, captureRelease, isBuilt, isCompiled, isDevelopment };
