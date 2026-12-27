@@ -5,21 +5,25 @@ import {
   binariesRequired,
   carriedAssetDisagrees,
   commitOutsideCheckout,
-  createdRelease,
+  createdDraft,
   createdTag,
   deletedAsset,
   keptAsset,
+  keptLatest,
   onRegistry,
   provenanceNotOurs,
   provenanceOf,
+  publishedDraft,
   readFromRegistry,
   recorded,
+  reusedDraft,
   reusedRelease,
   reusedTag,
   tagAwayFromPublication,
   tarballOf,
   theAsset,
   theAssetBytes,
+  theDraft,
   theRelease,
   theTag,
   uploadedAsset,
@@ -28,12 +32,16 @@ import {
   verifiedTarball,
 } from '../commands/release/messages.js';
 import {
-  createRelease,
+  createDraftRelease,
   createTag,
   isUploadedAsset,
+  publishRelease,
   readAssetBytes,
   readAssets,
+  readListedRelease,
+  readLatestTag,
   readRelease,
+  readReleaseById,
   readTagCommit,
   removeAsset,
   uploadAsset,
@@ -45,7 +53,7 @@ import { readProvenance, readPublished, tarballName, verifyIntegrity } from './r
 import { readBinaryFolder, sumsAsset } from './release-binaries.js';
 import type { BinaryFile, BinaryFolder } from './release-binaries.js';
 import type { ReleasePlan } from './release-plan.js';
-import { releaseTag, releaseUnits } from './release-units.js';
+import { releaseTag, releaseUnits, tagsLaterVersion } from './release-units.js';
 import { git, gitLine } from './repository.js';
 import type { Checkout } from './repository.js';
 
@@ -191,6 +199,8 @@ export interface RecordRequest {
 // Reconciles the tag, the Release, and its assets with the versions the registry already carries.
 // Every step reads before it writes, and the bytes are verified before the first write.
 // The tool's binaries are checked against their SHA256SUMS and the Release before the first write too.
+// The installer reads the latest Release and fails on one that lacks a binary or SHA256SUMS.
+// So a new Release stays a draft until it carries every asset, and publishing it is the last write.
 export async function recordRelease(request: RecordRequest): Promise<string> {
   const { plan, retry } = request;
   const version = plan.version;
@@ -225,7 +235,7 @@ export async function recordRelease(request: RecordRequest): Promise<string> {
   if (tagged !== undefined && tagged !== commit) {
     throw new Error(tagAwayFromPublication(tag, tagged, version, commit));
   }
-  const found = await readRelease(target, tag);
+  const found = (await readRelease(target, tag)) ?? (await readListedRelease(target, tag));
   if (found !== undefined && binaries.length > 0) {
     await requireCarriedBinariesAgree(
       target,
@@ -242,18 +252,31 @@ export async function recordRelease(request: RecordRequest): Promise<string> {
   } else {
     lines.push(reusedTag(tag, commit));
   }
+  const release = found ?? (await createDraftRelease(target, tag, plan.notes));
   if (found === undefined) {
-    await createRelease(target, tag, plan.notes, unit.makeLatest);
+    await until(retry, theDraft(tag), async () => readReleaseById(target, release.id));
+    lines.push(createdDraft(tag));
+  } else {
+    lines.push(found.draft ? reusedDraft(tag) : reusedRelease(tag));
   }
-  const release =
-    found ?? (await until(retry, theRelease(tag), async () => readRelease(target, tag)));
-  lines.push(found === undefined ? createdRelease(tag) : reusedRelease(tag));
   const assets: Upload[] = [
     ...uploads.map(({ bytes, name }) => ({ bytes, contentType: 'application/gzip', name })),
     ...binaries.map(({ bytes, name }) => ({ bytes, contentType: binaryContentType(name), name })),
   ];
   for (const upload of assets) {
     await reconcileAsset(target, retry, release, upload, lines);
+  }
+  if (release.draft) {
+    // A re-run can finish an old version after a later one was released, and the later one stays the latest.
+    const latest = unit.makeLatest === 'true' ? await readLatestTag(target) : undefined;
+    const later =
+      latest !== undefined && tagsLaterVersion(unit, latest, version) ? latest : undefined;
+    await publishRelease(target, release.id, later === undefined ? unit.makeLatest : 'false');
+    await until(retry, theRelease(tag), async () => readRelease(target, tag));
+    lines.push(publishedDraft(tag));
+    if (later !== undefined) {
+      lines.push(keptLatest(later));
+    }
   }
   lines.push(recorded(tag));
   return `${lines.join('\n')}\n`;

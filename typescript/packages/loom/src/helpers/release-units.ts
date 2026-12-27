@@ -33,7 +33,7 @@ interface ReleaseUnit {
   readonly carries: ReleaseUnit | undefined;
   /** Whether the unit's Release carries the `loom` binaries and their `SHA256SUMS`. */
   readonly binaries: boolean;
-  /** GitHub's `make_latest`, which its API types as a string. */
+  /** GitHub's `make_latest`, which its API types as a string. A later version that is the latest stays so. */
   readonly makeLatest: 'false' | 'true';
 }
 
@@ -98,5 +98,11 @@ function releaseTag(unit: ReleaseUnit, version: string): string {
     : unit.earlierTags.tag(version);
 }
 
-export { hasOwnRelease, releaseTag, releaseUnits, toolDirectory, unitNames };
+/** Whether a tag names a version of the unit, under its own prefix, that follows the given one. */
+function tagsLaterVersion(unit: ReleaseUnit, tag: string, version: string) {
+  const tagged = tag.startsWith(unit.tagPrefix) ? tag.slice(unit.tagPrefix.length) : undefined;
+  return tagged !== undefined && parseSemVer(tagged) !== undefined && follows(tagged, version);
+}
+
+export { hasOwnRelease, releaseTag, releaseUnits, tagsLaterVersion, toolDirectory, unitNames };
 export type { ReleaseUnit, UnitName };

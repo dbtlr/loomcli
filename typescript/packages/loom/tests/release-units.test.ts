@@ -628,12 +628,37 @@ test("the tool's record needs --binaries and creates the latest Release at its o
   expect(writes.slice(0, 3)).toMatchObject([
     { body: { object: cut, tag: toolTag } },
     { body: { ref: `refs/tags/${toolTag}` } },
-    { body: { make_latest: 'true', name: toolTag, tag_name: toolTag } },
+    { body: { draft: true, name: toolTag, tag_name: toolTag } },
   ]);
-  expect(writes.slice(3).map(({ name }) => name)).toEqual([
+  expect(writes.slice(3, -1).map(({ name }) => name)).toEqual([
     'sample-loom-0.23.0.tgz',
     ...binaryAssets,
   ]);
+  expect(writes.at(-1)).toMatchObject({
+    body: { draft: false, make_latest: 'true' },
+    method: 'PATCH',
+  });
+});
+
+test('a plan reads a complete draft as an absent Release, and as recorded once it is published', async () => {
+  const units = unitsRepository();
+  const { cut } = await cutTool(units, '--target', '0.23.0');
+  const endpoints = await startServices({
+    packages: { [tool]: { provenanceCommit: cut, published: true } },
+    refuseWrite: 12,
+    repository: owner,
+    tagName: toolTag,
+    version: '0.23.0',
+  });
+  binaryFolder(join(units.workspace, 'binaries'));
+  await plan(units.workspace, endpoints, '--unit', 'loom');
+  await record(units.workspace, endpoints, undefined, '--binaries', 'binaries');
+  await expect(endpoints.published()).resolves.toMatchObject({ release: { draft: true } });
+  await plan(units.workspace, endpoints, '--unit', 'loom');
+  expect(planned(units.workspace)).toMatchObject({ record: true, release: { present: false } });
+  await record(units.workspace, endpoints, undefined, '--binaries', 'binaries');
+  await plan(units.workspace, endpoints, '--unit', 'loom');
+  expect(planned(units.workspace)).toMatchObject({ record: false, release: { present: true } });
 });
 
 test("the libraries' record refuses --binaries and never creates the latest Release", async () => {
@@ -654,8 +679,9 @@ test("the libraries' record refuses --binaries and never creates the latest Rele
   await expect(endpoints.writes()).resolves.toEqual([]);
   await expect(record(workspace, endpoints)).resolves.toMatchObject({ status: 0, stderr: '' });
   const writes = await endpoints.writes();
-  expect(writes[2]).toMatchObject({ body: { make_latest: 'false', name: 'typescript/v0.22.0' } });
-  expect(writes.slice(3).map(({ name }) => name)).toEqual([
+  expect(writes[2]).toMatchObject({ body: { draft: true, name: 'typescript/v0.22.0' } });
+  expect(writes.at(-1)).toMatchObject({ body: { draft: false, make_latest: 'false' } });
+  expect(writes.slice(3, -1).map(({ name }) => name)).toEqual([
     'sample-core-0.22.0.tgz',
     'sample-extra-0.22.0.tgz',
   ]);

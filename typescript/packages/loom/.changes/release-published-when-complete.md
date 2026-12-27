@@ -1,0 +1,1 @@
+- Keep `install.sh` with no version on the previous `loom` release until the new one carries every binary and `SHA256SUMS`. A new release used to become the latest before its files were uploaded, so an install failed until the upload ended.

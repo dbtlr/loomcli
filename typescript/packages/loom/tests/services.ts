@@ -20,6 +20,13 @@ const writeSchema = z.object({
 
 const reportSchema = z.object({
   heldPackumentRequests: z.number(),
+  latestTag: z.string(),
+  release: z
+    .object({
+      assets: z.array(z.object({ name: z.string(), state: z.string() })),
+      draft: z.boolean(),
+    })
+    .optional(),
   tarballRequests: z.number(),
   writes: z.array(writeSchema),
 });
@@ -83,6 +90,14 @@ export interface PackageState {
 export interface ServicesState {
   // A package absent from this map is absent from the registry.
   packages: Record<string, PackageState>;
+  // The tag of the Release GitHub serves as the latest before the command runs, by default an earlier one's.
+  latestTag?: string;
+  // The number of other Releases the list holds before this one, by default none. The first is a draft.
+  otherReleases?: number;
+  // The number of 404 answers GitHub gives for a draft before it serves it.
+  releaseMisses?: number;
+  // The number of the write GitHub answers with 503 once, counted from 1, which stops the command there.
+  refuseWrite?: number;
   release?:
     | {
         assets: {
@@ -95,6 +110,8 @@ export interface ServicesState {
           size: number;
           state?: string;
         }[];
+        // Whether the Release is a draft, which only the list serves.
+        draft?: boolean;
         id: number;
         // Overrides the host of the Release's upload_url, which the uploader checks before it sends the token.
         uploadHost?: string;
@@ -109,6 +126,8 @@ export interface ServicesState {
         missingObject?: boolean;
       }
     | undefined;
+  // The number of 404 answers the read of a Release by its tag gives before it serves a published one.
+  tagMisses?: number;
   // The tag the API serves, by default the libraries' tag of the version.
   tagName?: string;
   version: string;
@@ -138,6 +157,12 @@ export async function startServices(state: ServicesState) {
     heldPackumentRequests: async () => {
       const response = await fetch(`${base}/state`);
       return reportSchema.parse(await response.json()).heldPackumentRequests;
+    },
+    // The tag GitHub serves as the latest release, and the Release of the served tag, draft or published.
+    published: async () => {
+      const response = await fetch(`${base}/state`);
+      const { latestTag, release } = reportSchema.parse(await response.json());
+      return { latestTag, release };
     },
     registry: `${base}/registry`,
     tarballRequests: async () => {

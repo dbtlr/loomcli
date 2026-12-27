@@ -247,5 +247,6 @@ test('an explicit feature-only cut passes admission and plans and records its se
     { body: { ref: 'refs/tags/typescript/v0.21.0' }, method: 'POST' },
     { body: { name: 'typescript/v0.21.0', tag_name: 'typescript/v0.21.0' }, method: 'POST' },
     { name: 'sample-core-0.21.0.tgz', size: 17 },
+    { body: { draft: false, make_latest: 'false' }, method: 'PATCH' },
   ]);
 });

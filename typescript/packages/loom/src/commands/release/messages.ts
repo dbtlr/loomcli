@@ -234,6 +234,10 @@ function theRelease(tag: string): string {
   return `the ${escaped(tag)} Release`;
 }
 
+function theDraft(tag: string): string {
+  return `the draft of the ${escaped(tag)} Release`;
+}
+
 function theAsset(name: string): string {
   return `the ${escaped(name)} asset`;
 }
@@ -271,8 +275,20 @@ function reusedTag(tag: string, commit: string): string {
   return `Reused the tag ${escaped(tag)} at ${escaped(commit)}.`;
 }
 
-function createdRelease(tag: string): string {
-  return `Created the ${escaped(tag)} Release.`;
+function createdDraft(tag: string): string {
+  return `Created the ${escaped(tag)} Release as a draft.`;
+}
+
+function reusedDraft(tag: string): string {
+  return `Reused the draft of the ${escaped(tag)} Release.`;
+}
+
+function publishedDraft(tag: string): string {
+  return `Published the ${escaped(tag)} Release.`;
+}
+
+function keptLatest(tag: string): string {
+  return `Kept the newer ${escaped(tag)} Release as the latest.`;
 }
 
 function reusedRelease(tag: string): string {
@@ -400,7 +416,7 @@ export {
   cleanCheckoutRequired,
   commitOutsideCheckout,
   conflictingFormulaChecksums,
-  createdRelease,
+  createdDraft,
   createdTag,
   deletedAsset,
   formulaCargoRepositoryRequired,
@@ -411,6 +427,7 @@ export {
   invalidFormulaPath,
   invalidJsonAnswer,
   keptAsset,
+  keptLatest,
   librariesUnpublished,
   libraryState,
   lockExists,
@@ -438,6 +455,7 @@ export {
   provenanceNotOurs,
   provenanceOf,
   provenanceWithoutSource,
+  publishedDraft,
   readFromRegistry,
   recorded,
   refusedRequest,
@@ -445,6 +463,7 @@ export {
   releaseWithoutEntries,
   requestTimedOut,
   requestUnreached,
+  reusedDraft,
   reusedRelease,
   reusedTag,
   rollbackIncomplete,
@@ -460,6 +479,7 @@ export {
   targetBelowRelease,
   theAsset,
   theAssetBytes,
+  theDraft,
   theRelease,
   theTag,
   tokenRequired,
