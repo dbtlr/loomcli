@@ -4,6 +4,7 @@
  */
 import { escapeControlCharacters } from '@loomcli/core';
 
+import { shellWord } from '../shell-quoting.js';
 import { shown, shownPath } from '../wording.js';
 
 /** A call's words joined by single spaces, each escaped and kept whole. */
@@ -448,7 +449,7 @@ interface OtherGroup {
 }
 
 function logGroupNote({ folder, group, inherits, path }: OtherGroup): string {
-  return `The group ${String(group)} cannot read the log at ${escapeControlCharacters(path)}, because new files in ${escapeControlCharacters(folder)} do not take that group. Run sudo chgrp ${String(group)} ${escapeControlCharacters(folder)}${inherits ? '' : `, then sudo chmod g+s ${escapeControlCharacters(folder)}`}, then move away any file at ${escapeControlCharacters(path)}.`;
+  return `The group ${String(group)} cannot read the log at ${escapeControlCharacters(path)}, because new files in ${escapeControlCharacters(folder)} do not take that group. Run sudo chgrp ${String(group)} ${escapeControlCharacters(shellWord(folder))}${inherits ? '' : `, then sudo chmod g+s ${escapeControlCharacters(shellWord(folder))}`}, then move away any file at ${escapeControlCharacters(path)}.`;
 }
 
 function timedOutNote({ manager, report, target }: UnreadableCall, seconds: number): string {

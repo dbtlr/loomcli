@@ -1371,6 +1371,41 @@ describe("the system service's log", () => {
     },
   );
 
+  it.skipIf(uid === 0)('sees a folder through a link that spells it another way', async () => {
+    const box = sandbox();
+    const real = folder(join(box.root, 'srv/real'));
+    const alias = join(box.root, 'srv/alias');
+    symlinkSync(real, alias);
+    const refused = { answers: { [asks(box, '-w', join(real, 'n'))]: { code: 1 } } };
+    const outer = inService(join(real, 'n/notes.jsonl'));
+    const nested = await installed(box, {
+      ...refused,
+      logging: { destinations: [outer, inService(join(alias, 'n/audit/audit.jsonl'))] },
+    });
+    expect(nested.stdout).toContain(
+      `holds the folder of another log, ${alias}/n/audit/audit.jsonl.`,
+    );
+    expect(folderBits(join(real, 'n'))).toBe(0o755);
+    const beside = await installed(box, {
+      ...refused,
+      logging: outer,
+      settings: { output: join(alias, 'n/notes.log') },
+    });
+    expect(beside.stdout).toContain(`which holds its output, ${alias}/n/notes.log.`);
+    expect(folderBits(join(real, 'n'))).toBe(0o755);
+  });
+
+  it('keeps two logs in one folder spelled two ways', async () => {
+    const box = sandbox();
+    const real = folder(join(box.root, 'srv/real'));
+    const alias = join(box.root, 'srv/alias');
+    symlinkSync(real, alias);
+    const files = [join(real, 'n/notes.jsonl'), join(alias, 'n/audit.jsonl')];
+    const { stdout } = await installed(box, { logging: { destinations: files.map(inService) } });
+    expect(stdout).not.toContain('  note ');
+    expect(files.map(modeOf)).toEqual([0o600, 0o600]);
+  });
+
   it("creates nothing in the account's home under another spelling", async () => {
     const box = sandbox();
     const alias = join(box.root, 'alias');
@@ -1477,13 +1512,13 @@ describe("the system service's log", () => {
     'on %s, a folder that gives new files another group is a note',
     async (platform) => {
       const box = sandbox(platform);
-      const srv = folder(join(box.root, 'srv'));
+      const srv = folder(join(box.root, 'my notes'));
       const file = join(srv, 'notes.jsonl');
       const { stdout } = await installed(box, {
         logging: { ...inService(file), group: gid + 1 },
       });
-      const change = `Run sudo chgrp ${gid + 1} ${srv}`;
-      const bit = platform === 'linux' ? `, then sudo chmod g+s ${srv}` : '';
+      const change = `Run sudo chgrp ${gid + 1} '${srv}'`;
+      const bit = platform === 'linux' ? `, then sudo chmod g+s '${srv}'` : '';
       const steps = `${change}${bit}, then move away any file at ${file}.`;
       expect(stdout).toContain(
         `  note     The group ${gid + 1} cannot read the log at ${file}, because new files in ${srv} do not take that group. ${steps}\n`,

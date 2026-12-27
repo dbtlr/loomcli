@@ -72,8 +72,9 @@ pub struct ResolvedLogFiles {
 ///
 /// The level variable can override every file's level. The file variable can redirect the first
 /// file. A rejected value leaves the corresponding declared setting in effect. A `place` in the fact
-/// stands for the author's function in the process that built the graph, which this calls; in any
-/// other process the declared settings apply. Where `<APP>_SYSTEM_SERVICE` in the host's environment
+/// stands for the author's function in the process that built the graph, which this calls. The number
+/// means nothing in any other process, so clear `place` in a fact that came from one before you
+/// resolve it. Where `<APP>_SYSTEM_SERVICE` in the host's environment
 /// names an account, the files are that system service's.
 #[must_use]
 pub fn resolve_logging_files(

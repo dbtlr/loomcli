@@ -21,7 +21,7 @@ import { dirname, join } from 'node:path';
 
 import type { Host, Phrase } from '@loomcli/core';
 
-import { createDirectory, missingParents } from '../installation/disk.js';
+import { createDirectory, missingParents, realPath } from '../installation/disk.js';
 import type { LoggingFilesFacts, ResolvedLogFile } from '../logging/extension.js';
 import { resolveFiles } from '../logging/resolution.js';
 import { canUse } from './account.js';
@@ -159,9 +159,23 @@ function isRootsWay({ path }: LogFolder, places: SystemPlaces): boolean {
   return changeableFolder(path, above, places) === undefined;
 }
 
+/** Where a path leads through its links, a missing part as written, or the path when none can be read. */
+function realOf(path: string): string {
+  try {
+    return realPath(path);
+  } catch {
+    return path;
+  }
+}
+
+/** Whether `path` is `folder` or below it, as both are written or where their links lead. */
+function leadsBelow(path: string, folder: string): boolean {
+  return isBelow(path, folder) || isBelow(realOf(path), realOf(folder));
+}
+
 /** Whether the service's output is in the folder or below it, which only root may change. */
 function holdsOutput(path: string, { account, output }: Preparing): boolean {
-  return account.uid !== root && output !== undefined && isBelow(dirname(output), path);
+  return account.uid !== root && output !== undefined && leadsBelow(dirname(output), path);
 }
 
 /**
@@ -171,7 +185,9 @@ function holdsOutput(path: string, { account, output }: Preparing): boolean {
 function logBelow(path: string, { account, logs }: Preparing): SystemLog | undefined {
   return account.uid === root
     ? undefined
-    : logs.find((file) => dirname(file.path) !== path && isBelow(dirname(file.path), path));
+    : logs
+        .filter((file) => realOf(dirname(file.path)) !== realOf(path))
+        .find((file) => leadsBelow(dirname(file.path), path));
 }
 
 /** The folders `install` may work in, and those it gives to the account, the deepest first. */

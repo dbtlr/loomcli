@@ -18,7 +18,7 @@ use super::messages;
 use super::output_file::{FOLDER_MODE, changeable_folder, folder_of};
 use super::path_walk::walk;
 use super::places::{ROOT, SystemPlaces};
-use crate::installation::{create_directory, lstat, missing_parents};
+use crate::installation::{create_directory, lstat, missing_parents, real_path};
 use crate::logging::extension::{LogProtection, LoggingFilesFacts};
 use crate::logging::{resolve_files, system_directory};
 
@@ -85,6 +85,16 @@ fn is_below(path: &Path, folder: &Path) -> bool {
         .as_bytes()
         .strip_prefix(folder.as_os_str().as_bytes())
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(b"/"))
+}
+
+/// Where a path leads through its links, a missing part as written, or the path when none can be read.
+fn real_of(path: &Path) -> PathBuf {
+    real_path(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Whether `path` is `folder` or below it, as both are written or where their links lead.
+fn leads_below(path: &Path, folder: &Path) -> bool {
+    is_below(path, folder) || is_below(&real_of(path), &real_of(folder))
 }
 
 /// Whether a folder is the account's home or below it, by its text or where its links lead.
@@ -199,7 +209,7 @@ impl Preparing<'_> {
         self.account.uid != ROOT
             && self
                 .output
-                .is_some_and(|output| is_below(folder_of(output), folder))
+                .is_some_and(|output| leads_below(folder_of(output), folder))
     }
 
     /// Another log whose folder is below this one, or none. The account could put a link in place of
@@ -211,7 +221,8 @@ impl Preparing<'_> {
         self.logs
             .iter()
             .map(|file| file.path.as_path())
-            .find(|path| folder_of(path) != folder && is_below(folder_of(path), folder))
+            .filter(|path| real_of(folder_of(path)) != real_of(folder))
+            .find(|path| leads_below(folder_of(path), folder))
     }
 
     /// Judges every folder as it is before `install` changes any. A folder that cannot be read is

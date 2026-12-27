@@ -1,6 +1,7 @@
 //! The sentences of the service plugin.
 
 use super::status::ServiceConsoleCapture;
+use crate::shell_quoting::shell_word;
 use crate::wording::{shown, shown_path};
 use loomcli_core::escape_control_characters;
 use loomcli_core::inputs::display_word;
@@ -693,15 +694,17 @@ mod sentences {
     /// The note about a folder that gives new files another group than the author's. `inherits` is
     /// whether new files take the folder's group without the set-group-ID bit, as on macOS.
     pub(super) fn log_group(group: u32, path: &Path, folder: &Path, inherits: bool) -> String {
-        let folder = escape_control_characters(&display_word(folder.as_os_str()));
+        let folder = display_word(folder.as_os_str());
+        let word = escape_control_characters(&shell_word(&folder));
+        let folder = escape_control_characters(&folder);
         let path = escape_control_characters(&display_word(path.as_os_str()));
         let step = if inherits {
             String::new()
         } else {
-            format!(", then sudo chmod g+s {folder}")
+            format!(", then sudo chmod g+s {word}")
         };
         format!(
-            "The group {group} cannot read the log at {path}, because new files in {folder} do not take that group. Run sudo chgrp {group} {folder}{step}, then move away any file at {path}."
+            "The group {group} cannot read the log at {path}, because new files in {folder} do not take that group. Run sudo chgrp {group} {word}{step}, then move away any file at {path}."
         )
     }
 

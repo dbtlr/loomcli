@@ -1884,6 +1884,49 @@ async fn a_folder_that_holds_another_logs_folder_stays_roots_in_either_order() {
 }
 
 #[tokio::test]
+async fn a_folder_is_seen_through_a_link_that_spells_it_another_way() {
+    if uid() == 0 {
+        return;
+    }
+    let system = SystemBox::linux();
+    let real = folder(system.root.join("srv/real"));
+    let alias = system.root.join("srv/alias");
+    symlink(&real, &alias).unwrap();
+    let shared = real.join("n");
+    let outer = || in_service(shared.join("notes.jsonl"));
+    let inner = alias.join("n/audit/audit.jsonl");
+    let scenario =
+        logs_to((outer(), in_service(&inner))).answer(system.asks("-w", &shared), Answer::code(1));
+    let ran = installed(&system, scenario).await;
+    let note = format!("holds the folder of another log, {}.", inner.display());
+    assert!(ran.stdout.contains(&note), "{}", ran.stdout);
+    assert_eq!(folder_bits(&shared), 0o755);
+    let output = alias.join("n/notes.log");
+    let scenario = logs_to((outer(),))
+        .answer(system.asks("-w", &shared), Answer::code(1))
+        .output(output.to_str().unwrap());
+    let ran = installed(&system, scenario).await;
+    let note = format!("which holds its output, {}.", output.display());
+    assert!(ran.stdout.contains(&note), "{}", ran.stdout);
+    assert_eq!(folder_bits(&shared), 0o755);
+}
+
+#[tokio::test]
+async fn two_logs_in_one_folder_spelled_two_ways_are_kept() {
+    let system = SystemBox::linux();
+    let real = folder(system.root.join("srv/real"));
+    let alias = system.root.join("srv/alias");
+    symlink(&real, &alias).unwrap();
+    let paths = [real.join("n/notes.jsonl"), alias.join("n/audit.jsonl")];
+    let scenario = logs_to((in_service(&paths[0]), in_service(&paths[1])));
+    let ran = installed(&system, scenario).await;
+    assert!(!ran.stdout.contains("  note "), "{}", ran.stdout);
+    for path in paths {
+        assert_eq!(mode_of(&path), 0o600);
+    }
+}
+
+#[tokio::test]
 async fn nothing_is_created_in_the_accounts_home_under_another_spelling() {
     let system = SystemBox::linux();
     let alias = system.root.join("alias");
@@ -2047,18 +2090,18 @@ async fn a_folder_that_gives_new_files_another_group_is_a_note() {
     }
     for platform in PLATFORMS {
         let system = SystemBox::new(platform);
-        let srv = folder(system.root.join("srv"));
+        let srv = folder(system.root.join("my notes"));
         let path = srv.join("notes.jsonl");
         let group = gid() + 1;
         let ran = installed(&system, logs_to((in_service(&path).group(group),))).await;
         let (path, srv) = (path.display(), srv.display());
         let step = if platform == "linux" {
-            format!(", then sudo chmod g+s {srv}")
+            format!(", then sudo chmod g+s '{srv}'")
         } else {
             String::new()
         };
         let note = format!(
-            "  note     The group {group} cannot read the log at {path}, because new files in {srv} do not take that group. Run sudo chgrp {group} {srv}{step}, then move away any file at {path}.\n"
+            "  note     The group {group} cannot read the log at {path}, because new files in {srv} do not take that group. Run sudo chgrp {group} '{srv}'{step}, then move away any file at {path}.\n"
         );
         assert!(ran.stdout.contains(&note), "{}", ran.stdout);
     }

@@ -30,7 +30,7 @@ pub fn posix_quoted(name: &str) -> String {
 
 /// The text as one word a POSIX shell reads back as the text: as written when it is not empty and
 /// holds only ASCII letters, digits, `_`, `.`, `/`, `:`, and `-`, and otherwise single-quoted.
-#[cfg(any(feature = "agent-hooks", feature = "skills"))]
+#[cfg(any(feature = "agent-hooks", feature = "service", feature = "skills"))]
 #[must_use]
 pub fn shell_word(text: &str) -> String {
     let plain = !text.is_empty()

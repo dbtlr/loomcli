@@ -175,9 +175,9 @@ function namesOf(
 }
 
 /**
- * The directives of a systemd unit's `[Service]` sections in order, read as systemd reads them:
- * white space around a name and its value does not count, and one in another section, such as the
- * `[Install]` that ends the unit, is ignored.
+ * The directives of a systemd unit's `[Service]` sections in order, as `install` writes them, one to
+ * a line: white space around a name and its value does not count, and one in another section, such
+ * as the `[Install]` that ends the unit, is ignored. A line continued with a backslash is read alone.
  */
 function directivesOf(unit: string): readonly (readonly [name: string, value: string])[] {
   const directives: [string, string][] = [];

@@ -259,9 +259,10 @@ fn environment_in(directives: &[(&str, &str)]) -> Env {
     environment
 }
 
-/// What a systemd unit names, read as systemd reads a directive: white space
+/// What a systemd unit names, in the form `install` writes, one directive to a line: white space
 /// around its name and its value does not count, the last assignment wins, and one outside the
-/// `[Service]` sections, such as in the `[Install]` that ends the unit, is ignored.
+/// `[Service]` sections, such as in the `[Install]` that ends the unit, is ignored. A line continued
+/// with a backslash is read alone.
 pub(super) fn named_in_unit(unit: &str) -> UnitNames {
     let mut in_service = false;
     let mut directives = Vec::new();

@@ -205,7 +205,7 @@ The path is the file's absolute path as the plugin resolved it. Console entries 
 
 ## When author code fails
 
-The plugin calls the author's `place` to resolve a file, `onError` for a failed file write, and `logger.emit` for an OpenTelemetry record. A `place` or an `emit` that throws takes the same hook failure path and stops later destinations for that event. An `onError` that throws throws from the plugin's hook, which core reports as a hook's throw under [Observing log events](../core/lifecycle-hooks.md#observing-log-events), and it takes the [ordinary failure path](../core/failures.md#the-ordinary-failure-path). An author's catch is final. The plugin calls `onError` once for each failed write and ignores what it returns.
+The plugin calls the author's `place` to resolve a file, `onError` for a failed file write, and `logger.emit` for an OpenTelemetry record. A `place` that throws takes the same hook failure path and stops every destination for that event, one declared before the file included, because the plugin resolves every file before it writes. An `emit` that throws takes that path too and stops later destinations for that event. An `onError` that throws throws from the plugin's hook, which core reports as a hook's throw under [Observing log events](../core/lifecycle-hooks.md#observing-log-events), and it takes the [ordinary failure path](../core/failures.md#the-ordinary-failure-path). An author's catch is final. The plugin calls `onError` once for each failed write and ignores what it returns.
 
 ## OpenTelemetry destination
 
