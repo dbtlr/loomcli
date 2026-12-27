@@ -4,6 +4,8 @@
 
 use std::num::NonZeroU64;
 
+use loomcli_core::Env;
+
 const MILLISECONDS_PER_SECOND: u64 = 1_000;
 
 /// The resolved values for either manager's unit file.
@@ -19,11 +21,14 @@ pub(super) struct UnitValues<'a> {
     pub(super) stop_timeout: Option<NonZeroU64>,
 }
 
-/// What a unit says of the account it runs as and the file its output goes to.
+/// What a unit says of the account it runs as, the file its output goes to, and the variables it
+/// sets.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct UnitNames {
     pub(super) account: Option<String>,
     pub(super) output: Option<String>,
+    /// The variables the unit sets.
+    pub(super) environment: Env,
 }
 
 /// A value systemd expands no specifier in: every `%` doubled.
@@ -186,18 +191,86 @@ pub(super) fn launchd_plist(values: &UnitValues<'_>) -> String {
     lines.join("\n")
 }
 
-/// The account and the output a systemd unit names, read as systemd reads a directive: white space
+/// The characters around a systemd item, and around a directive's name and value.
+const BLANK: [char; 2] = [' ', '\t'];
+
+/// The first item of an `Environment` value that starts with one, quotes included, and the rest: a
+/// whole item in quotes, or the text up to the next white space.
+fn first_item(value: &str) -> (&str, &str) {
+    let quote = value
+        .chars()
+        .next()
+        .filter(|first| matches!(first, '"' | '\''));
+    let mut is_escaped = false;
+    let closing = quote.and_then(|quote| {
+        value.char_indices().skip(1).find(|&(_, character)| {
+            let closes = character == quote && !is_escaped;
+            is_escaped = character == '\\' && !is_escaped;
+            closes
+        })
+    });
+    let end = match closing {
+        Some((index, quote)) => index + quote.len_utf8(),
+        None => value.find(BLANK).unwrap_or(value.len()),
+    };
+    value.split_at(end)
+}
+
+/// The text of one item without its quotes, each escape [`environment_line`] writes read back.
+fn text_of_item(item: &str) -> String {
+    let inner = ['"', '\'']
+        .into_iter()
+        .find_map(|quote| item.strip_prefix(quote)?.strip_suffix(quote))
+        .unwrap_or(item);
+    let mut text = String::with_capacity(inner.len());
+    let mut characters = inner.chars();
+    while let Some(character) = characters.next() {
+        let escaped = (character == '\\').then(|| characters.next()).flatten();
+        text.push(match escaped {
+            None => character,
+            Some('n') => '\n',
+            Some('r') => '\r',
+            Some('t') => '\t',
+            Some(other) => other,
+        });
+    }
+    text.replace("%%", "%")
+}
+
+/// The variables of a unit's `Environment` directives: each holds assignments set apart by white
+/// space, quoted whole or not, and an empty one clears those before it.
+fn environment_in(directives: &[(&str, &str)]) -> Env {
+    let mut environment = Env::new();
+    for (_, value) in directives.iter().filter(|(name, _)| *name == "Environment") {
+        if value.is_empty() {
+            environment.clear();
+        }
+        let mut rest = *value;
+        while !rest.is_empty() {
+            let (item, after) = first_item(rest);
+            if let Some((name, assigned)) = text_of_item(item).split_once('=')
+                && !name.is_empty()
+            {
+                environment.insert(name.to_owned(), assigned.to_owned());
+            }
+            rest = after.trim_start_matches(BLANK);
+        }
+    }
+    environment
+}
+
+/// What a systemd unit names, in the form `install` writes, one directive to a line: white space
 /// around its name and its value does not count, the last assignment wins, and one outside the
-/// `[Service]` sections, such as in the `[Install]` that ends the unit, is ignored.
+/// `[Service]` sections, such as in the `[Install]` that ends the unit, is ignored. A line continued
+/// with a backslash is read alone.
 pub(super) fn named_in_unit(unit: &str) -> UnitNames {
-    let blank = [' ', '\t'];
     let mut in_service = false;
     let mut directives = Vec::new();
-    for line in unit.lines().map(|line| line.trim_matches(blank)) {
+    for line in unit.lines().map(|line| line.trim_matches(BLANK)) {
         if line.starts_with('[') && line.ends_with(']') {
             in_service = line == "[Service]";
         } else if in_service && let Some((name, value)) = line.split_once('=') {
-            directives.push((name.trim_matches(blank), value.trim_matches(blank)));
+            directives.push((name.trim_matches(BLANK), value.trim_matches(BLANK)));
         }
     }
     let value_of = |directive: &str, prefix: &str| {
@@ -208,17 +281,19 @@ pub(super) fn named_in_unit(unit: &str) -> UnitNames {
     UnitNames {
         account: value_of("User", ""),
         output: value_of("StandardOutput", "append:"),
+        environment: environment_in(&directives),
     }
 }
 
-/// The text an XML value holds, each entity [`xml_text`] writes read back, `&` last so no entity
-/// is read out of another's text.
+/// The text an XML value holds, each entity [`xml_text`] writes and a carriage return read back, `&`
+/// last so no entity is read out of another's text.
 fn text_of_xml(value: &str) -> String {
     value
         .replace("&quot;", "\"")
         .replace("&apos;", "'")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
+        .replace("&#13;", "\r")
         .replace("&amp;", "&")
 }
 
@@ -228,16 +303,33 @@ fn after_key<'a>(plist: &'a str, key: &str) -> Option<(&'a str, &'a str)> {
     Some((before, after.trim_start_matches([' ', '\t', '\r', '\n'])))
 }
 
-/// A plist without the dictionary of the service's variables, whose names are keys too.
-fn without_variables(plist: &str) -> Option<String> {
+/// The dictionary of the service's variables, and the plist without it, because their names are keys
+/// too.
+fn split_variables(plist: &str) -> Option<(&str, String)> {
     let (before, after) = after_key(plist, "EnvironmentVariables")?;
-    let (_, rest) = after.strip_prefix("<dict>")?.split_once("</dict>")?;
-    Some(format!("{before}{rest}"))
+    let (variables, rest) = after.strip_prefix("<dict>")?.split_once("</dict>")?;
+    Some((variables, format!("{before}{rest}")))
 }
 
-/// The account and the output a plist names, whatever white space sets its keys apart.
+/// The variables of a plist's dictionary, each a key and the text that follows it.
+fn variables_in(dictionary: &str) -> Env {
+    let mut environment = Env::new();
+    for pair in dictionary.split("<key>").skip(1) {
+        if let Some((name, after)) = pair.split_once("</key>")
+            && let Some(after) = after
+                .trim_start_matches([' ', '\t', '\r', '\n'])
+                .strip_prefix("<string>")
+            && let Some((value, _)) = after.split_once("</string>")
+        {
+            environment.insert(text_of_xml(name), text_of_xml(value));
+        }
+    }
+    environment
+}
+
+/// What a plist names, whatever white space sets its keys apart.
 pub(super) fn named_in_plist(plist: &str) -> UnitNames {
-    let keys = without_variables(plist).unwrap_or_else(|| plist.to_owned());
+    let (variables, keys) = split_variables(plist).unwrap_or_else(|| ("", plist.to_owned()));
     let value_of = |key: &str| {
         let (_, after) = after_key(&keys, key)?;
         let (value, _) = after.strip_prefix("<string>")?.split_once("</string>")?;
@@ -246,5 +338,6 @@ pub(super) fn named_in_plist(plist: &str) -> UnitNames {
     UnitNames {
         account: value_of("UserName"),
         output: value_of("StandardOutPath"),
+        environment: variables_in(variables),
     }
 }

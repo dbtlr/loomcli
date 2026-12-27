@@ -5,7 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use loomcli_core::{MessageText, nowrap};
+use loomcli_core::{Env, MessageText, nowrap};
 use loomcli_testing::{ViewValues, view_context};
 use serde_json::{Map, Value};
 
@@ -15,7 +15,7 @@ use super::status::{
     ServiceFile, ServiceLogs, ServiceStatus, ServiceStatusResult, Subject, status_text,
 };
 use super::systemd::read_shown;
-use super::unit::{UnitValues, launchd_plist, systemd_unit};
+use super::unit::{UnitValues, launchd_plist, named_in_unit, systemd_unit};
 
 /// The state, whether it runs, and its pid.
 type Expected = (&'static str, bool, Option<u64>);
@@ -479,4 +479,32 @@ fn the_reserved_member_names_are_every_member_of_the_status_result_in_its_order(
         .map(String::as_str)
         .collect();
     assert_eq!(keys, RESERVED_MEMBERS);
+}
+
+#[test]
+fn a_units_variables_are_read_in_each_form_systemd_takes() {
+    let read = |lines: &str| {
+        let unit = format!("[Service]\n{lines}\n[Install]\nEnvironment=OUT=1\n");
+        named_in_unit(&unit).environment
+    };
+    let expected = |pairs: &[(&str, &str)]| -> Env {
+        pairs
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect()
+    };
+    assert_eq!(
+        read(r#"Environment=A=1 "B=two words"	'C=a "b" 100%%' "D=\\n\n\"" E "=x" F="#),
+        expected(&[
+            ("A", "1"),
+            ("B", "two words"),
+            ("C", "a \"b\" 100%"),
+            ("D", "\\n\n\""),
+            ("F", ""),
+        ])
+    );
+    assert_eq!(
+        read("Environment=A=1\nEnvironment=\nEnvironment=B=1\nEnvironment=\"B=2\" \"open"),
+        expected(&[("B", "2")])
+    );
 }

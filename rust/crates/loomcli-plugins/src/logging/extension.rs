@@ -6,7 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub use super::directory::resolve_log_file;
 pub use super::error::{LoggingError, LoggingErrorKind};
 pub use super::resolution::{
-    RejectedLogVariable, RejectedLogVariables, ResolvedLogFile, ResolvedLogFiles,
+    LogProtection, RejectedLogVariable, RejectedLogVariables, ResolvedLogFile, ResolvedLogFiles,
     resolve_logging_files,
 };
 
@@ -67,17 +67,54 @@ pub struct DeclaredLogFile {
     pub file: Option<String>,
     /// The declared threshold before operator overrides.
     pub level: LogLevel,
+    /// The declared user ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<u32>,
+    /// The declared group ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<u32>,
+    /// The declared permission bits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<u32>,
+    /// A number that stands for the author's `place` function in the process that built the graph.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<u64>,
 }
 
 impl DeclaredLogFile {
     /// Declares the file at this level with the application's default file name.
     pub fn new(level: LogLevel) -> Self {
-        Self { file: None, level }
+        Self {
+            file: None,
+            level,
+            user: None,
+            group: None,
+            mode: None,
+            place: None,
+        }
     }
 
     /// Sets the file name or path as the author declared it.
     pub fn file(mut self, file: impl Into<String>) -> Self {
         self.file = Some(file.into());
+        self
+    }
+
+    /// Sets the user ID that owns each file and folder root creates.
+    pub fn user(mut self, user: u32) -> Self {
+        self.user = Some(user);
+        self
+    }
+
+    /// Sets the group ID of each file and folder root creates.
+    pub fn group(mut self, group: u32) -> Self {
+        self.group = Some(group);
+        self
+    }
+
+    /// Sets the permission bits of each new log file.
+    pub fn mode(mut self, mode: u32) -> Self {
+        self.mode = Some(mode);
         self
     }
 }

@@ -33,7 +33,8 @@ export interface ServiceStatus {
   /** The configured stdout and stderr file's absolute path and whether a regular file is at the path. */
   readonly output?: { readonly path: string; readonly exists: boolean };
   /**
-   * Logging destinations for the status host, absent without the logging plugin. Status reports
+   * Logging destinations for the status host, or for a system service from the variables its unit
+   * sets, absent without the logging plugin. Status reports
    * manager capture only when the logging plugin has no files and `output` is unset.
    */
   readonly logs?: ServiceLogs;
@@ -118,11 +119,17 @@ export interface ServiceInstall {
   readonly pid?: number;
   /** The user's login session, when the session read answered. */
   readonly session?: ServiceSession;
-  /** Sentences about the user's session, and a root service whose program others can change. */
+  /**
+   * Sentences about the user's session, a root service whose program others can change, and a log
+   * the service cannot keep as set.
+   */
   readonly notes: readonly string[];
   /** The configured stdout and stderr file's absolute path and whether a regular file is at the path. */
   readonly output?: { readonly path: string; readonly exists: boolean };
-  /** Logging destinations for the install host, absent without the logging plugin. */
+  /**
+   * Logging destinations for the install host, or for a system service from the variables its unit
+   * sets, absent without the logging plugin.
+   */
   readonly logs?: ServiceLogs;
   /** The command that reports on the service, such as `notes service status`. */
   readonly statusCommand: string;

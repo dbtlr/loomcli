@@ -30,7 +30,14 @@ async function mapPool(items, limit, worker) {
       results[index] = await worker(items[index], index);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, runWorker));
+  // Every worker ends before a failure is thrown, so the cleanup it leads to cannot meet one still writing.
+  const settled = await Promise.allSettled(
+    Array.from({ length: Math.min(limit, items.length) }, runWorker),
+  );
+  const failed = settled.find(({ status }) => status === 'rejected');
+  if (failed !== undefined) {
+    throw failed.reason;
+  }
   return results;
 }
 

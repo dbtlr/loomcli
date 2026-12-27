@@ -4,6 +4,7 @@
  */
 import { escapeControlCharacters } from '@loomcli/core';
 
+import { shellWord } from '../shell-quoting.js';
 import { shown, shownPath } from '../wording.js';
 
 /** A call's words joined by single spaces, each escaped and kept whole. */
@@ -387,6 +388,70 @@ function rootProgramNote({ command, label, name, path }: RootProgram): string {
   return `An account other than root can change ${escapeControlCharacters(path)}, so it can run a program of its own as root through ${escapeControlCharacters(label)}. Install ${escapeControlCharacters(name)} in a folder that root alone can change, such as /usr/local/bin, then run ${escapeControlCharacters(command)} again.`;
 }
 
+/** What the account cannot write its log in. */
+interface UnwritableLog {
+  /** The account the service runs as. */
+  readonly account: string;
+  /** The log file's folder. */
+  readonly folder: string;
+  /** The service's label. */
+  readonly label: string;
+  /** The log file. */
+  readonly path: string;
+}
+
+function logUnwritableNote({ account, folder, label, path }: UnwritableLog): string {
+  return `${escapeControlCharacters(account)} cannot write to ${escapeControlCharacters(path)}, so ${escapeControlCharacters(label)} keeps no log there. Create the folder ${escapeControlCharacters(folder)} if it is missing, give ${escapeControlCharacters(account)} write access to it, and move away any file already at that path.`;
+}
+
+/** The log whose folder holds the service's output. */
+interface LogBesideOutput {
+  /** The log file's folder. */
+  readonly folder: string;
+  /** The service's label. */
+  readonly label: string;
+  /** The output file, in the folder or below it. */
+  readonly output: string;
+  /** The log file. */
+  readonly path: string;
+}
+
+function logBesideOutputNote({ folder, label, output, path }: LogBesideOutput): string {
+  return `${escapeControlCharacters(label)} keeps no log at ${escapeControlCharacters(path)}, because only root can change ${escapeControlCharacters(folder)}, which holds its output, ${escapeControlCharacters(output)}. Give the log a folder that does not hold the output.`;
+}
+
+/** The log whose folder holds another log's folder. */
+interface LogAboveLog {
+  /** The other log file, below the folder. */
+  readonly below: string;
+  /** The log file's folder. */
+  readonly folder: string;
+  /** The service's label. */
+  readonly label: string;
+  /** The log file. */
+  readonly path: string;
+}
+
+function logAboveLogNote({ below, folder, label, path }: LogAboveLog): string {
+  return `${escapeControlCharacters(label)} keeps no log at ${escapeControlCharacters(path)}, because only root can change ${escapeControlCharacters(folder)}, which holds the folder of another log, ${escapeControlCharacters(below)}. Give each log a folder that does not hold another's.`;
+}
+
+/** The folder that gives new files another group than the author's. */
+interface OtherGroup {
+  /** The log file's folder. */
+  readonly folder: string;
+  /** The group ID the author set. */
+  readonly group: number;
+  /** Whether new files take the folder's group without the set-group-ID bit, as on macOS. */
+  readonly inherits: boolean;
+  /** The log file. */
+  readonly path: string;
+}
+
+function logGroupNote({ folder, group, inherits, path }: OtherGroup): string {
+  return `The group ${String(group)} cannot read the log at ${escapeControlCharacters(path)}, because new files in ${escapeControlCharacters(folder)} do not take that group. Run sudo chgrp ${String(group)} ${escapeControlCharacters(shellWord(folder))}${inherits ? '' : `, then sudo chmod g+s ${escapeControlCharacters(shellWord(folder))}`}, then move away any file at ${escapeControlCharacters(path)}.`;
+}
+
 function timedOutNote({ manager, report, target }: UnreadableCall, seconds: number): string {
   return `${escapeControlCharacters(manager)} did not report ${escapeControlCharacters(target)} within ${String(seconds)} seconds, so status ended the call. Run ${escapeControlCharacters(report)} to see why.`;
 }
@@ -452,6 +517,10 @@ export {
   rootInAnotherHome,
   rootInAnotherHomeOrSystem,
   rootProgramNote,
+  logAboveLogNote,
+  logBesideOutputNote,
+  logGroupNote,
+  logUnwritableNote,
   systemCheckServiceStopped,
   systemNeedsRoot,
   systemOutputFolderBlocked,

@@ -1,6 +1,7 @@
 //! The sentences of the service plugin.
 
 use super::status::ServiceConsoleCapture;
+use crate::shell_quoting::shell_word;
 use crate::wording::{shown, shown_path};
 use loomcli_core::escape_control_characters;
 use loomcli_core::inputs::display_word;
@@ -648,6 +649,62 @@ mod sentences {
             escape_control_characters(label),
             escape_control_characters(name),
             escape_control_characters(command)
+        )
+    }
+
+    /// The note about a log file the account cannot write.
+    pub(super) fn log_unwritable(account: &str, label: &str, path: &Path, folder: &Path) -> String {
+        let account = escape_control_characters(account);
+        format!(
+            "{account} cannot write to {}, so {} keeps no log there. Create the folder {} if it is missing, give {account} write access to it, and move away any file already at that path.",
+            escape_control_characters(&display_word(path.as_os_str())),
+            escape_control_characters(label),
+            escape_control_characters(&display_word(folder.as_os_str()))
+        )
+    }
+
+    /// The note about a log whose folder holds the service's output, or will once `install` creates
+    /// it.
+    pub(super) fn log_beside_output(
+        label: &str,
+        path: &Path,
+        folder: &Path,
+        output: &Path,
+    ) -> String {
+        format!(
+            "{} keeps no log at {}, because only root can change {}, which holds its output, {}. Give the log a folder that does not hold the output.",
+            escape_control_characters(label),
+            escape_control_characters(&display_word(path.as_os_str())),
+            escape_control_characters(&display_word(folder.as_os_str())),
+            escape_control_characters(&display_word(output.as_os_str()))
+        )
+    }
+
+    /// The note about a log whose folder holds the folder of another log.
+    pub(super) fn log_above_log(label: &str, path: &Path, folder: &Path, below: &Path) -> String {
+        format!(
+            "{} keeps no log at {}, because only root can change {}, which holds the folder of another log, {}. Give each log a folder that does not hold another's.",
+            escape_control_characters(label),
+            escape_control_characters(&display_word(path.as_os_str())),
+            escape_control_characters(&display_word(folder.as_os_str())),
+            escape_control_characters(&display_word(below.as_os_str()))
+        )
+    }
+
+    /// The note about a folder that gives new files another group than the author's. `inherits` is
+    /// whether new files take the folder's group without the set-group-ID bit, as on macOS.
+    pub(super) fn log_group(group: u32, path: &Path, folder: &Path, inherits: bool) -> String {
+        let folder = display_word(folder.as_os_str());
+        let word = escape_control_characters(&shell_word(&folder));
+        let folder = escape_control_characters(&folder);
+        let path = escape_control_characters(&display_word(path.as_os_str()));
+        let step = if inherits {
+            String::new()
+        } else {
+            format!(", then sudo chmod g+s {word}")
+        };
+        format!(
+            "The group {group} cannot read the log at {path}, because new files in {folder} do not take that group. Run sudo chgrp {group} {word}{step}, then move away any file at {path}."
         )
     }
 

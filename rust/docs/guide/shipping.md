@@ -274,3 +274,9 @@ loomcli_testing::assert_assembles(&notes);
 ```
 
 `sudo` drops most environment variables, so a value the service needs comes from an option of the install, which both callbacks read through `options`. Keep secrets out of the environment of a system service, because the managers show it to every account.
+
+#### The system service's log
+
+With the [logging plugin](plugins.md#logging) installed, a system service keeps a log of its own in `/var/log/<app>/<account>/` on Linux and `/Library/Logs/<app>/<account>/` on macOS. `install --system` prepares that folder for the account, and `install` and `status --system` name each file in a `log` row. A log never stops an install: `install` adds a note for one the account cannot write, and for one the `group` you named cannot read.
+
+`.file(path)` and [`.place(callback)`](plugins.md#choose-a-file-for-each-place) choose another file. Keep it out of the folder that holds the service's output, which only root may change. [The reference](../../../docs/plugins/service.md#the-system-services-log) states who owns each folder and file.

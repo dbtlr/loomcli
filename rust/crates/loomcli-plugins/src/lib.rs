@@ -140,9 +140,10 @@ pub mod service;
     feature = "agent-hooks",
     feature = "completion",
     feature = "manpage",
+    feature = "service",
     feature = "skills"
 ))]
-// The man page uses only `fish_quoted`, and the agent hooks and skills only `shell_word`; the other
+// The man page uses only `fish_quoted`, and the agent hooks, service and skills only `shell_word`; the other
 // quoting forms serve the completion scripts.
 #[cfg_attr(not(feature = "completion"), allow(dead_code))]
 mod shell_quoting;

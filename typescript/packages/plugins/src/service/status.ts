@@ -45,9 +45,11 @@ interface Destinations {
   readonly output: ServiceStatus['output'];
 }
 
-/** The output a system unit names, which is absent when it names none. */
+/** The output a system unit names, which is absent when it names none, and the logs it leads to. */
 interface UnitOutput {
   readonly output?: string | undefined;
+  /** The files the service logs to, absent when the unit names no system service. */
+  readonly logs?: readonly { readonly path: string }[] | undefined;
 }
 
 /** What status read of the service: the last reading, the session, and the notes. */
@@ -128,11 +130,12 @@ function destinationsOf(
   return { logs: logsOf(graph, host, output !== undefined), output };
 }
 
-/**
- * A system service's destinations, which its unit names, and none for a unit the run could not read.
- * The run that reads them is not the service's account, so the logging plugin's own files are left
- * out.
- */
+/** Each log file with whether it is there. */
+function presenceOf(files: readonly { readonly path: string }[]): ServiceLogs {
+  return { kind: 'files', files: files.map(({ path }) => ({ path, exists: existsSync(path) })) };
+}
+
+/** A system service's destinations, which its unit names, and none for a unit the run could not read. */
 function systemDestinationsOf(
   { graph, host }: { readonly graph: CommandGraph; readonly host: Host },
   unit: UnitOutput | undefined,
@@ -140,7 +143,10 @@ function systemDestinationsOf(
   if (unit === undefined) {
     return { logs: undefined, output: undefined };
   }
-  const { output } = unit;
+  const { logs: files, output } = unit;
+  if (files !== undefined && files.length > emptyFiles) {
+    return { logs: presenceOf(files), output: outputOf(output) };
+  }
   const facts = readExtension(graph.root, loggingFiles);
   const captured = output === undefined && facts?.files.length === emptyFiles;
   return { logs: captured ? managerCapture(host) : undefined, output: outputOf(output) };

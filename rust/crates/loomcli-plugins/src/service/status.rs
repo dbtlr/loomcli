@@ -2,7 +2,7 @@
 //! text view.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use loomcli_core::inputs::display_word;
 use loomcli_core::{
@@ -15,6 +15,7 @@ use serde_json::{Map, Value};
 use super::backend::{Reading, SessionReading};
 use super::members::{member_rows, unreserved};
 use super::messages;
+use super::system_logs::SystemLog;
 use crate::aligned_rows::aligned_rows;
 use crate::logging::extension::{LOGGING_FILES, resolve_logging_files};
 use crate::wording::shown;
@@ -62,7 +63,8 @@ pub enum ServiceConsoleCapture {
     None,
 }
 
-/// Log files resolved for the status host, or the manager's capture when it handles console output.
+/// Log files resolved for the status host, or for a system service from its unit, or the manager's
+/// capture when it handles console output.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
@@ -214,6 +216,14 @@ pub(super) fn output_of(path: PathBuf) -> ServiceFile {
     }
 }
 
+/// A log file, with whether it is there.
+fn presence_of(path: &Path) -> ServiceFile {
+    ServiceFile {
+        exists: path.exists(),
+        path: display_word(path.as_os_str()),
+    }
+}
+
 /// Where a unit that names no output sends its console output: the manager's capture.
 fn manager_capture(host: &Host) -> ServiceLogs {
     ServiceLogs::Manager {
@@ -225,15 +235,19 @@ fn manager_capture(host: &Host) -> ServiceLogs {
     }
 }
 
-/// Where a system service's logs go, which its unit names, and nowhere for a unit the run could not
-/// read. The run that reads them is not the service's account, so the logging plugin's own files are
-/// left out.
+/// Where a system service's logs go: the files its unit's variables give it, or the capture of a
+/// unit that names no output, and nowhere for a unit the run could not read.
 pub(super) fn system_logs_of(
     graph: &CommandGraph,
     host: &Host,
+    files: Option<&[SystemLog]>,
     is_unit_read: bool,
     has_output: bool,
 ) -> Result<Option<ServiceLogs>, Error> {
+    if let Some(files) = files.filter(|files| !files.is_empty()) {
+        let files = files.iter().map(|file| presence_of(&file.path)).collect();
+        return Ok(Some(ServiceLogs::Files { files }));
+    }
     let facts = read_extension(&graph.root, &LOGGING_FILES)?;
     let is_captured =
         is_unit_read && !has_output && facts.is_some_and(|facts| facts.files.is_empty());
@@ -258,11 +272,7 @@ pub(super) fn logs_of(
     for file in resolved.files {
         // A log file resolves whenever the home is absolute, and the service's own checks have
         // already refused a home that is not, so this error reaches no run.
-        let path = file.path?;
-        files.push(ServiceFile {
-            exists: path.exists(),
-            path: display_word(path.as_os_str()),
-        });
+        files.push(presence_of(&file.path?));
     }
     Ok(Some(ServiceLogs::Files { files }))
 }

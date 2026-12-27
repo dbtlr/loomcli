@@ -1,6 +1,6 @@
 /*
- * What the unit file on disk says of a system service: the account it runs as and the file its
- * output goes to. Every account can read that file, and it holds whatever the settings say now.
+ * What the unit file on disk says of a system service: the account it runs as, the file its output
+ * goes to, and the variables it sets. Every account can read that file, and it holds whatever the settings say now.
  */
 import { existsSync, readFileSync } from 'node:fs';
 

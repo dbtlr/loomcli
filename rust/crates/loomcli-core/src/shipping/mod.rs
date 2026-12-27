@@ -387,6 +387,7 @@ pub struct DirectoryFacts {
     pub(crate) native_env: NativeEnv,
     pub(crate) home: PathBuf,
     pub(crate) platform: String,
+    pub(crate) uid: Option<u32>,
 }
 
 impl DirectoryFacts {
@@ -397,7 +398,14 @@ impl DirectoryFacts {
             native_env: NativeEnv::new(),
             home: home.into(),
             platform: platform.into(),
+            uid: None,
         }
+    }
+
+    /// Adds the user ID of the run, `None` on a platform with none. A directory lookup does not read
+    /// it; the logging plugin gives it to an author's `place`. `new` holds none.
+    pub fn with_uid(self, uid: Option<u32>) -> Self {
+        Self { uid, ..self }
     }
 
     /// Adds the exact values of the variables in `env` whose values are outside UTF-8, as a
@@ -424,14 +432,27 @@ impl DirectoryFacts {
     pub fn home(&self) -> &Path {
         &self.home
     }
+
+    /// The platform, such as `linux` or `darwin`.
+    #[must_use]
+    pub fn platform(&self) -> &str {
+        &self.platform
+    }
+
+    /// The user ID of the run, or `None` when the facts hold none.
+    #[must_use]
+    pub fn uid(&self) -> Option<u32> {
+        self.uid
+    }
 }
 
 impl From<&Host> for DirectoryFacts {
-    /// A run's facts: its environment, `home`, and `platform`, as the reference passes the host
-    /// itself.
+    /// A run's facts: its environment, `home`, `platform`, and `uid`, as the reference passes the
+    /// host itself.
     fn from(host: &Host) -> Self {
         Self::new(host.env.clone(), host.home.clone(), host.platform.clone())
             .with_native_env(host.native_env.clone())
+            .with_uid(host.uid)
     }
 }
 
@@ -444,6 +465,7 @@ impl From<&LogDestination> for DirectoryFacts {
             destination.platform.clone(),
         )
         .with_native_env(destination.native_env.clone())
+        .with_uid(destination.uid)
     }
 }
 

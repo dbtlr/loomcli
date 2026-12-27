@@ -9,6 +9,7 @@ import type {
 } from '@loomcli/core';
 
 import { packageName } from '../constants.js';
+import type { Ownership } from './created.js';
 import type { LoggingError } from './error.js';
 import { loggingFiles } from './extension.js';
 import { writeRecord } from './file.js';
@@ -18,8 +19,13 @@ import type { OpenTelemetryLogger } from './otel.js';
 import { loggingPhrase } from './phrases.js';
 import { isWritten, recordOf } from './record.js';
 import type { WrittenLevel } from './record.js';
-import { resolveLoggingFiles } from './resolution.js';
-import type { LogFilesHost, LoggingFilesFacts, ResolvedLogFiles } from './resolution.js';
+import { resolveFiles, resolveLoggingFiles } from './resolution.js';
+import type {
+  LogFilesHost,
+  LoggingFilesFacts,
+  LogProtection,
+  ResolvedLogFiles,
+} from './resolution.js';
 import { plansOf } from './settings.js';
 import type { LoggingPlan, LoggingSettings } from './settings.js';
 
@@ -74,7 +80,7 @@ interface Failures {
 interface Writing {
   readonly event: LogEvent;
   readonly destination: LogDestination;
-  readonly resolved: ResolvedLogFiles;
+  readonly resolved: ReturnType<typeof resolveFiles>;
   /** The record's bytes, serialized on the first destination that writes them. */
   readonly record: () => string;
 }
@@ -102,12 +108,21 @@ function otelWriterOf(logger: OpenTelemetryLogger, level: WrittenLevel): Write {
   };
 }
 
+/** Who the files a record's write creates belong to, on the run's host. */
+function ownershipOf(
+  { group, mode, user }: LogProtection,
+  { uid }: LogDestination,
+  service: boolean,
+): Ownership {
+  return { asRoot: uid === root, group, mode, service, user };
+}
+
 /**
  * The writer and run-local announcement state of the file destination at `index` among the files,
  * which writes to the path the resolution gave it at the level the resolution gave it.
  */
 function fileWriterOf(plan: LoggingPlan & { to: 'file' }, index: number): Write {
-  const { group, keep, maxBytes, mode, user } = plan;
+  const { keep, maxBytes } = plan;
   const report = reportTo(plan.onError);
   const announced = new WeakSet<LogDestination>();
   return ({ destination, event, record, resolved }) => {
@@ -119,7 +134,7 @@ function fileWriterOf(plan: LoggingPlan & { to: 'file' }, index: number): Write 
       report(file.error);
       return undefined;
     }
-    const ownership = { asRoot: destination.uid === root, group, mode, user };
+    const ownership = ownershipOf(file, destination, resolved.system !== undefined);
     const written = writeRecord({ keep, maxBytes, ownership, path: file.path, report }, record());
     sayWritten(file.path, written, { announced, destination });
     return written.appended ? file.path : undefined;
@@ -172,7 +187,7 @@ function hookOf(
   const writers = writersOf(plans);
   const warned = new WeakSet<LogDestination>();
   return (event, destination) => {
-    const resolved = resolveLoggingFiles(shared.facts, {
+    const resolved = resolveFiles(shared.facts, {
       application: event.application.name,
       host: destination,
     });
@@ -231,13 +246,11 @@ function hintOf(
   };
 }
 
-/** The fact the plugin publishes: each file destination's declared file and level, and the variables. */
+/** The fact the plugin publishes: each file's declared path, level, protection, and `place`, and the variables. */
 function factsOf(plans: readonly LoggingPlan[], settings: LoggingSettings | undefined) {
   const facts: LoggingFilesFacts = {
     fileEnv: settings?.fileEnv,
-    files: plans.flatMap((plan) =>
-      plan.to === 'file' ? [{ file: plan.file, level: plan.level }] : [],
-    ),
+    files: plans.flatMap((plan) => (plan.to === 'file' ? [plan.declared] : [])),
     levelEnv: settings?.levelEnv,
   };
   return facts;
@@ -276,6 +289,7 @@ export function logging(settings?: LoggingSettings): Plugin {
 
 export { LoggingError } from './error.js';
 export type { LoggingErrorKind } from './error.js';
+export type { LogPlaceChoices, LogPlaceContext } from './place.js';
 export type { WrittenLevel } from './record.js';
 export type { LoggingDestinationSettings, LoggingSettings } from './settings.js';
 

@@ -32,6 +32,8 @@ interface Ownership {
   readonly group: number | undefined;
   /** The configured permission bits of a new file, or what the umask leaves when absent. */
   readonly mode: number | undefined;
+  /** Whether the run is the system service, whose folder decides a new file's group. */
+  readonly service: boolean;
 }
 
 const appending = constants.O_WRONLY | constants.O_APPEND;
@@ -133,6 +135,18 @@ function createFolders(directory: string, ownership: Ownership): LoggingError | 
   }
 }
 
+/** The permission bits of the group. */
+const groupBits = 0o070;
+
+/**
+ * The bits a new file gets. A service's account cannot choose a file's group, so a file whose folder
+ * gave it another than the author named is closed to that group.
+ */
+function modeOf(descriptor: number, { group, mode, service }: Ownership): number | undefined {
+  const misses = service && group !== undefined && fstatSync(descriptor).gid !== group;
+  return mode !== undefined && misses ? mode & ~groupBits : mode;
+}
+
 /** Gives a new file away and sets its bits, or removes it, closes it, and throws what refused. */
 function settleFile(descriptor: number, path: string, ownership: Ownership): void {
   try {
@@ -142,8 +156,9 @@ function settleFile(descriptor: number, path: string, ownership: Ownership): voi
         fchownSync(descriptor, user, group);
       },
     });
-    if (ownership.mode !== undefined) {
-      fchmodSync(descriptor, ownership.mode);
+    const mode = modeOf(descriptor, ownership);
+    if (mode !== undefined) {
+      fchmodSync(descriptor, mode);
     }
   } catch (error) {
     closeSync(descriptor);

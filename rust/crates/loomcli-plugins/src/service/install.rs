@@ -63,8 +63,8 @@ pub struct ServiceInstall {
     /// The user's login session, when the session read answered.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<ServiceSession>,
-    /// Sentences about the user's session, and a root service whose program others can change, in
-    /// English. A view prints each through [`localized_text`](loomcli_core::localized_text).
+    /// Sentences about the user's session, a root service whose program others can change, and a log
+    /// the account cannot keep as the application set it, in English. A view prints each through [`localized_text`](loomcli_core::localized_text).
     pub notes: Vec<String>,
     #[serde(skip)]
     pub(super) phrases: TextPhrases,
@@ -126,7 +126,7 @@ impl ServiceInstall {
     ) -> Self {
         let plan = &installed.plan;
         let mut notes = installed.session.notes.clone();
-        notes.extend(plan.note.clone().map(MessageText::from));
+        notes.extend(plan.notes.iter().cloned().map(MessageText::from));
         let (notes, phrases) = notes_of(&notes);
         let prepared = &plan.prepared;
         let reading = installed.reading.as_ref();

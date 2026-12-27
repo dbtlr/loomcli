@@ -786,7 +786,7 @@ One log event as the logging plugin writes it to a file or console logging desti
 _Avoid_: Log line (a log line is what `-v` shows), log entry
 
 **Logging destination**:
-One entry of the logging plugin's `destinations` list, described by `LoggingDestinationSettings`: a file, the console, or the author's OpenTelemetry logger, each with its own level, and for a file its own path, rotation, and error callback. It names where records are written, distinct from the Log destination core passes an `onLog` hook.
+One entry of the logging plugin's `destinations` list, described by `LoggingDestinationSettings`: a file, the console, or the author's OpenTelemetry logger, each with its own level, and for a file its own path, protection, rotation, and callbacks. It names where records are written, distinct from the Log destination core passes an `onLog` hook.
 _Avoid_: Log destination (the hook's context), sink, transport, target
 
 **Logging plugin**:
@@ -798,7 +798,7 @@ One of the two environment variables named after the application, such as `HEIMD
 _Avoid_: Log override, env override
 
 **Log file fact**:
-The logging plugin's extension value `loggingFiles` on the root Command: each file destination's declared `file` and level, and the operator variables' names. It holds no host fact; `resolveLoggingFiles` turns it and a host into the files a run writes.
+The logging plugin's extension value `loggingFiles` on the root Command: each file destination's declared `file`, level, owner, group, and permission bits, a number that stands for the author's `place` function, and the operator variables' names. It holds no host fact; `resolveLoggingFiles` turns it and a host into the files a run writes.
 _Avoid_: Log files node, graph.logging
 
 ## Product surface

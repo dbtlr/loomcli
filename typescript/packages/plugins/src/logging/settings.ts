@@ -1,6 +1,9 @@
 import type { LoggingError } from './error.js';
 import type { OpenTelemetryLogger } from './otel.js';
+import type { LogPlaceChoices, LogPlaceContext } from './place.js';
+import { registerPlace } from './place.js';
 import type { WrittenLevel } from './record.js';
+import type { DeclaredLogFile } from './resolution.js';
 
 /** The default size past which the file rotates, and the default number of rotated copies kept. */
 const defaultMaxBytes = 10_000_000;
@@ -29,10 +32,18 @@ type LoggingDestinationSettings =
       readonly keep?: number;
       /** The user ID that owns each file and folder root creates, the folder's owner by default. */
       readonly user?: number;
-      /** The group ID of each file and folder root creates, the folder's group by default. */
+      /**
+       * The group ID of each file and folder root creates, the folder's group by default. A system
+       * service's files take it from the log's folder, which `install` prepares.
+       */
       readonly group?: number;
-      /** The permission bits of each log file the plugin creates, such as 0o640. The umask decides by default. */
+      /**
+       * The permission bits of each log file the plugin creates, such as 0o640. The umask decides by
+       * default, and in a system service 0o600, or 0o640 with a `group`.
+       */
       readonly mode?: number;
+      /** Decides the file and its protection for each place the application runs. */
+      readonly place?: (context: LogPlaceContext) => LogPlaceChoices | void;
       /** Called for each failure to resolve, create, append to, or rotate the file. Absent, a failure is ignored. */
       readonly onError?: (error: LoggingError) => undefined;
     }
@@ -60,6 +71,7 @@ type LoggingSettings = (
       readonly user?: never;
       readonly group?: never;
       readonly mode?: never;
+      readonly place?: never;
       readonly onError?: never;
     }
 ) & {
@@ -77,13 +89,10 @@ type LoggingPlan =
   | { readonly to: 'console'; readonly level: WrittenLevel }
   | {
       readonly to: 'file';
-      readonly level: WrittenLevel;
-      readonly file: string | undefined;
+      /** The file as the fact on the root Command holds it. */
+      readonly declared: DeclaredLogFile;
       readonly maxBytes: number;
       readonly keep: number;
-      readonly user: number | undefined;
-      readonly group: number | undefined;
-      readonly mode: number | undefined;
       readonly onError: ((error: LoggingError) => undefined) | undefined;
     };
 
@@ -95,16 +104,20 @@ function planOf(settings: LoggingDestinationSettings | undefined): LoggingPlan {
   if (settings?.to === 'console') {
     return { level: settings.level ?? 'info', to: 'console' };
   }
+  const { file, group, keep, level, maxBytes, mode, onError, place, user } = settings ?? {};
   return {
-    file: settings?.file,
-    group: settings?.group,
-    keep: settings?.keep ?? defaultKeep,
-    level: settings?.level ?? 'info',
-    maxBytes: settings?.maxBytes ?? defaultMaxBytes,
-    mode: settings?.mode,
-    onError: settings?.onError,
+    declared: {
+      file,
+      group,
+      level: level ?? 'info',
+      mode,
+      place: place === undefined ? undefined : registerPlace(place),
+      user,
+    },
+    keep: keep ?? defaultKeep,
+    maxBytes: maxBytes ?? defaultMaxBytes,
+    onError,
     to: 'file',
-    user: settings?.user,
   };
 }
 

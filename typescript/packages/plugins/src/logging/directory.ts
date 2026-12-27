@@ -6,16 +6,29 @@ import type { LogDestination } from '@loomcli/core';
 import { homeOf } from '../application-folders.js';
 import { LoggingError } from './error.js';
 
+/** The host facts a path resolves from, and a system service's own folder in place of the default one. */
+interface LogPlacement extends Pick<LogDestination, 'env' | 'home' | 'platform'> {
+  readonly directory?: string | undefined;
+}
+
+/** The folder of a system service's log, under the platform's log folder or the one given. */
+function systemDirectory(
+  application: string,
+  { account, logs, platform }: { account: string; logs?: string | undefined; platform: string },
+): string {
+  return join(logs ?? (platform === 'darwin' ? '/Library/Logs' : '/var/log'), application, account);
+}
+
 /** The failure of a path the variable `name` cannot give. */
 function unresolved(name: string): LoggingError {
   return new LoggingError('unresolved-directory', { path: null, variable: name });
 }
 
 /** The directory a platform keeps an application's logs in, as core's `logs` lookup resolves it. */
-function defaultDirectory(
-  application: string,
-  destination: Pick<LogDestination, 'env' | 'home' | 'platform'>,
-): string | LoggingError {
+function defaultDirectory(application: string, destination: LogPlacement): string | LoggingError {
+  if (destination.directory !== undefined) {
+    return destination.directory;
+  }
   const lookup = applicationDirectory('logs', application, destination);
   return 'path' in lookup ? lookup.path : unresolved(lookup.variable);
 }
@@ -41,7 +54,7 @@ const homePrefix = '~/';
 function resolveLogFile(
   file: string | undefined,
   application: string,
-  destination: Pick<LogDestination, 'env' | 'home' | 'platform'>,
+  destination: LogPlacement,
 ): string | LoggingError {
   if (file?.startsWith(homePrefix)) {
     const home = homeDirectory(destination);
@@ -56,4 +69,5 @@ function resolveLogFile(
     : join(directory, file ?? `${application}.jsonl`);
 }
 
-export { resolveLogFile };
+export type { LogPlacement };
+export { resolveLogFile, systemDirectory };

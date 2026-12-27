@@ -1,6 +1,6 @@
 import { extension } from '@loomcli/core';
 import type { Extension, StandardSchemaV1 } from '@loomcli/core';
-import { array, literal, object, optional, picklist, string, union } from 'valibot';
+import { array, literal, number, object, optional, picklist, string, union } from 'valibot';
 
 import { packageName } from '../constants.js';
 import { exactFacts } from '../exact-facts.js';
@@ -15,7 +15,14 @@ import type { LoggingFilesFacts } from './resolution.js';
 
 const variableSetting = optional(union([string(), literal(false)]));
 
-const declaredFile = object({ file: optional(string()), level: picklist(writtenLevels) });
+const declaredFile = object({
+  file: optional(string()),
+  group: optional(number()),
+  level: picklist(writtenLevels),
+  mode: optional(number()),
+  place: optional(number()),
+  user: optional(number()),
+});
 
 const filesFacts = exactFacts<LoggingFilesFacts>()(
   object({ fileEnv: variableSetting, files: array(declaredFile), levelEnv: variableSetting }),
@@ -56,6 +63,7 @@ export type { WrittenLevel } from './record.js';
 export type {
   DeclaredLogFile,
   LogFilesHost,
+  LogProtection,
   LoggingFilesFacts,
   RejectedLogVariable,
   ResolvedLogFile,

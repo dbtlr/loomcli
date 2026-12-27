@@ -20,6 +20,7 @@ import { root } from './places.js';
 import type { SystemPlaces } from './places.js';
 import { homeOwner } from './prepare.js';
 import type { Prepared } from './prepare.js';
+import type { SystemLog } from './system-logs.js';
 import type { ServiceSettings } from './types.js';
 
 /** What an install writes into the unit, and what its result repeats. */
@@ -31,6 +32,12 @@ interface InstallPlan {
   readonly output: string | undefined;
   readonly account: Account | undefined;
   readonly notes: readonly Phrase[];
+}
+
+/** A plan with what its unit sets, and the log files a system service writes with it. */
+interface UnitPlan extends InstallPlan {
+  readonly environment: Readonly<Record<string, string>>;
+  readonly logs: readonly SystemLog[] | undefined;
 }
 
 /** The configured output's path, a relative one under the user's home. */
@@ -113,5 +120,5 @@ function makeOutput({ account, output, prepared: { run, service } }: InstallPlan
   });
 }
 
-export type { InstallPlan };
+export type { InstallPlan, UnitPlan };
 export { makeOutput, planInstall, userOutput };

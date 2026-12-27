@@ -23,6 +23,8 @@ interface UnitValues {
 interface UnitNames {
   readonly account?: string;
   readonly output?: string;
+  /** The variables the unit sets. */
+  readonly environment: Readonly<Record<string, string>>;
 }
 
 /** A value systemd expands no specifier in: every `%` doubled. */
@@ -160,50 +162,96 @@ function launchdPlist(values: UnitValues): string {
 }
 
 /** The names found in a unit, without the ones it lacks. */
-function namesOf(account: string | undefined, output: string | undefined): UnitNames {
+function namesOf(
+  account: string | undefined,
+  output: string | undefined,
+  environment: UnitNames['environment'],
+): UnitNames {
   return {
+    environment,
     ...(account === undefined ? {} : { account }),
     ...(output === undefined ? {} : { output }),
   };
 }
 
 /**
- * The directives of a systemd unit's `[Service]` sections by name, read as systemd reads them: white
- * space around a name and its value does not count, the last assignment wins, and one in another
- * section, such as the `[Install]` that ends the unit, is ignored.
+ * The directives of a systemd unit's `[Service]` sections in order, as `install` writes them, one to
+ * a line: white space around a name and its value does not count, and one in another section, such
+ * as the `[Install]` that ends the unit, is ignored. A line continued with a backslash is read alone.
  */
-function directivesOf(unit: string): ReadonlyMap<string, string> {
-  const directives = new Map<string, string>();
+function directivesOf(unit: string): readonly (readonly [name: string, value: string])[] {
+  const directives: [string, string][] = [];
   const form = /^[ \t]*(?<name>[^\s=]+)[ \t]*=(?<value>.*)$/u;
   let section = '';
   for (const line of unit.split(/\r?\n/u)) {
     section = /^[ \t]*\[(?<section>.*)\][ \t]*$/u.exec(line)?.groups?.section ?? section;
     const { name, value } = form.exec(line)?.groups ?? {};
     if (section === 'Service' && name !== undefined && value !== undefined) {
-      directives.set(name, value.replaceAll(/^[ \t]+|[ \t]+$/gu, ''));
+      directives.push([name, value.replaceAll(/^[ \t]+|[ \t]+$/gu, '')]);
     }
   }
   return directives;
 }
 
+/** The characters systemd's escapes stand for in the assignments `environmentLine` writes. */
+const unescaped = new Map([
+  ['n', '\n'],
+  ['r', '\r'],
+  ['t', '\t'],
+]);
+
+/**
+ * The variables of a unit's `Environment` directives: each holds assignments set apart by white
+ * space, quoted whole or not, and an empty one clears those before it.
+ */
+function environmentIn(directives: ReturnType<typeof directivesOf>): UnitNames['environment'] {
+  const variables = new Map<string, string>();
+  for (const [name, value] of directives) {
+    if (name === 'Environment' && value === '') {
+      variables.clear();
+    } else if (name === 'Environment') {
+      for (const [item] of value.matchAll(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S+/gu)) {
+        const text = item
+          .replaceAll(/^(?<quote>["'])(?<text>.*)\k<quote>$/gu, '$<text>')
+          .replaceAll(
+            /\\(?<character>.)/gu,
+            (_all, character: string) => unescaped.get(character) ?? character,
+          )
+          .replaceAll('%%', '%');
+        const { key, assigned } = /^(?<key>[^=]+)=(?<assigned>.*)$/su.exec(text)?.groups ?? {};
+        if (key !== undefined && assigned !== undefined) {
+          variables.set(key, assigned);
+        }
+      }
+    }
+  }
+  return Object.fromEntries(variables);
+}
+
 /** The account and the output a systemd unit names, neither from an assignment that is empty. */
 function namedInUnit(unit: string): UnitNames {
-  const directives = directivesOf(unit);
+  const all = directivesOf(unit);
+  // The last assignment of a directive wins.
+  const directives = new Map(all);
   const valueOf = (directive: string, form: RegExp): string | undefined =>
     form.exec(directives.get(directive) ?? '')?.groups?.value?.replaceAll('%%', '%');
   return namesOf(
     valueOf('User', /^(?<value>.+)$/u),
     valueOf('StandardOutput', /^append:(?<value>.+)$/u),
+    environmentIn(all),
   );
 }
 
-/** The text an XML value holds, each entity `xmlText` writes read back. */
+/** The text an XML value holds, each entity `xmlText` writes, and a carriage return, read back. */
 function textOfXml(value: string): string {
   const characters = new Map(
-    Object.entries(entities).map(([character, entity]) => [entity, character]),
+    [...Object.entries(entities), ['\r', '&#13;']].map(([character, entity]) => [
+      entity,
+      character,
+    ]),
   );
   return value.replaceAll(
-    /&(?:quot|amp|apos|lt|gt);/gu,
+    /&(?:quot|amp|apos|lt|gt|#13);/gu,
     (entity) => characters.get(entity) ?? entity,
   );
 }
@@ -213,13 +261,22 @@ function textOfXml(value: string): string {
  * the service's variables are keys too, so their dictionary is left out.
  */
 function namedInPlist(plist: string): UnitNames {
-  const keys = plist.replace(/<key>EnvironmentVariables<\/key>[ \t\r\n]*<dict>.*?<\/dict>/su, '');
+  const form = /<key>EnvironmentVariables<\/key>[ \t\r\n]*<dict>(?<variables>.*?)<\/dict>/su;
+  const pair = /<key>(?<key>.*?)<\/key>[ \t\r\n]*<string>(?<value>.*?)<\/string>/gsu;
+  const variables = form.exec(plist)?.groups?.variables ?? '';
+  const environment = Object.fromEntries(
+    [...variables.matchAll(pair)].map(({ groups }) => [
+      textOfXml(groups?.key ?? ''),
+      textOfXml(groups?.value ?? ''),
+    ]),
+  );
+  const keys = plist.replace(form, '');
   const valueOf = (key: string): string | undefined => {
     const found = new RegExp(`<key>${key}</key>[ \\t\\r\\n]*<string>(?<value>.*?)</string>`, 'su');
     const value = found.exec(keys)?.groups?.value;
     return value === undefined ? undefined : textOfXml(value);
   };
-  return namesOf(valueOf('UserName'), valueOf('StandardOutPath'));
+  return namesOf(valueOf('UserName'), valueOf('StandardOutPath'), environment);
 }
 
 export type { UnitNames, UnitValues };

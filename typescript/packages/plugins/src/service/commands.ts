@@ -3,12 +3,13 @@
  * child declares an option about a system service. The places a system service lives in are an
  * argument, which `service()` fills with the real ones and a test with folders of its own.
  */
-import { Command, FatalError, plugin } from '@loomcli/core';
+import { Command, FatalError, plugin, readExtension } from '@loomcli/core';
 import type { ActionContext, Phrase, Plugin } from '@loomcli/core';
 
 import { json } from '../json-views.js';
+import { loggingFiles } from '../logging/extension.js';
 import { accountName } from './account.js';
-import { control, installChild, uninstallChild } from './children.js';
+import { control, installChild, logsOf, uninstallChild } from './children.js';
 import { commandOf } from './command-phrases.js';
 import { installMembers, installOf } from './install.js';
 import { installedNames } from './installed-unit.js';
@@ -82,6 +83,7 @@ function childRun(
     info: (message) => out.info(message),
     label: settings.label,
     log,
+    logFiles: readExtension(graph.root, loggingFiles),
     name: graph.name,
     onShutdown,
     options: { ...options },
@@ -127,10 +129,10 @@ async function actInstall(
 ): Promise<void> {
   const { settings } = declared;
   const installed = await installChild(childRun(declared, 'install', context), settings);
-  const { output, prepared } = installed.plan;
+  const { logs, output, prepared } = installed.plan;
   const result = installOf(
     installed,
-    destinations(context, prepared, { settings, unit: { output } }),
+    destinations(context, prepared, { settings, unit: { logs, output } }),
     commandOf(prepared.service, 'status'),
   );
   const { host, invoke, log, signal } = context;
@@ -185,7 +187,9 @@ function systemNoteOf(prepared: Prepared): Phrase | undefined {
  */
 async function readStatus(prepared: Prepared, settings: ServiceSettings, context: ChildContext) {
   const names = installedNames(prepared);
-  const found = destinations(context, prepared, { settings, unit: names });
+  const unit =
+    names === undefined ? undefined : { ...names, logs: logsOf(prepared, names.environment) };
+  const found = destinations(context, prepared, { settings, unit });
   const installed = isInstalled(prepared);
   const systemNote = systemNoteOf(prepared);
   const read = await readForStatus(prepared, installed, context.options.check === true);

@@ -16,6 +16,8 @@
 //! - The files: the unit's text and mode, the record's place and modes, the output file's owner and
 //!   mode, and the folders, each under a strict umask.
 //! - The children: the managers' calls, the missing output file, and both results.
+//! - The log: the folder `install` prepares, its group and its bits, what it leaves alone, the note
+//!   about each log the account cannot keep as set, and the files both results name from the unit.
 //! - The sentences: every one that names a `service` Command in the form that works.
 //! - Without `--system`: the hint for a system service, and root in another user's home.
 
@@ -36,12 +38,13 @@ use loomcli_core::{Build, Env, FatalError, Opt, Plugin};
 use serde_json::{Value, json};
 
 use self::fixture::{
-    Answer, LABEL, Logs, Ran, Scenario, SystemBox, application, executable, failure, folder, gid,
-    lines, mode_of, run_system, running, set_mode, show, uid,
+    Answer, LABEL, Ran, Scenario, SystemBox, application, console, executable, failure, folder,
+    gid, lines, mode_of, run_system, running, set_mode, show, uid,
 };
 use super::account::{Account, account_in_directory, account_in_passwd};
 use super::places::system_places;
 use super::{ServiceAccount, SystemChoices};
+use crate::logging::{FileDestination, LogPlaceChoices, LogPlaceContext, logging};
 
 const INSTALL: [&str; 4] = ["install", "--system", "--account", "svc"];
 const AGAIN: &str = "sudo notes service install --system --account svc";
@@ -1463,7 +1466,7 @@ async fn status_and_start_read_a_unit_an_editor_formatted() {
         installed(&system, scenario).await;
         reformat(&system);
         let console = Scenario {
-            logging: Some(Logs::Console),
+            logging: console(),
             ..Scenario::default()
         };
         let status = run_system(&system, &["status", "--system"], console).await;
@@ -1546,7 +1549,7 @@ async fn status_says_nothing_of_a_unit_it_cannot_read() {
     installed(&system, Scenario::default()).await;
     set_mode(&system.unit, 0o000);
     let console = Scenario {
-        logging: Some(Logs::Console),
+        logging: console(),
         ..Scenario::default()
     };
     let status = run_system(&system, &["status", "--system"], console).await;
@@ -1579,19 +1582,13 @@ async fn status_leaves_out_what_a_unit_does_not_name() {
 }
 
 #[tokio::test]
-async fn no_logging_files_are_reported_and_console_capture_only_for_a_unit_that_names_no_output() {
+async fn console_capture_is_reported_only_for_a_unit_that_names_no_output() {
     let system = SystemBox::linux();
     let capture = "Service console output goes to journald.";
     let console = || Scenario {
-        logging: Some(Logs::Console),
+        logging: console(),
         ..Scenario::default()
     };
-    let files = Scenario {
-        logging: Some(Logs::Files),
-        ..Scenario::default()
-    };
-    let ran = installed(&system, files).await;
-    assert!(!ran.stdout.contains("  log "), "{}", ran.stdout);
     let ran = installed(&system, console()).await;
     assert!(ran.stdout.contains(capture), "{}", ran.stdout);
     let status = async |scenario| {
@@ -1609,6 +1606,523 @@ async fn no_logging_files_are_reported_and_console_capture_only_for_a_unit_that_
     assert!(!status(console()).await.contains(capture));
     run_system(&system, &["uninstall", "--system"], Scenario::default()).await;
     assert!(!status(console()).await.contains(capture));
+}
+
+/// The variable the unit sets for the sandbox's account.
+fn service_variable(system: &SystemBox) -> String {
+    format!(
+        r#"{{"account":"svc","home":"{}","uid":{}}}"#,
+        system.account_home.display(),
+        uid()
+    )
+}
+
+/// The permission bits of a folder, the set-group-ID bit included.
+fn folder_bits(path: &Path) -> u32 {
+    fs::symlink_metadata(path).unwrap().mode() & 0o7777
+}
+
+/// The names in a folder.
+fn names_in(path: &Path) -> Vec<OsString> {
+    fs::read_dir(path)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect()
+}
+
+fn file(path: &Path) -> FileDestination {
+    FileDestination::new().file(path.to_str().unwrap())
+}
+
+/// A file destination that names `path` in the system service alone, so the install logs elsewhere.
+fn in_service(path: impl AsRef<Path>) -> FileDestination {
+    let path = path.as_ref().to_str().unwrap().to_owned();
+    FileDestination::new().place(move |place| {
+        if place.system {
+            LogPlaceChoices::new().file(&path)
+        } else {
+            LogPlaceChoices::new()
+        }
+    })
+}
+
+fn logs_to(
+    destinations: impl loomcli_core::IntoList<crate::logging::LoggingDestination>,
+) -> Scenario {
+    Scenario::default().logging(logging().destinations(destinations))
+}
+
+/// A group of the test's user that is not its own.
+fn spare_group() -> Option<u32> {
+    rustix::process::getgroups()
+        .unwrap()
+        .into_iter()
+        .map(rustix::process::Gid::as_raw)
+        .find(|group| *group != gid())
+}
+
+fn unwritable_note(path: &Path, folder: &Path) -> String {
+    format!(
+        "  note     svc cannot write to {}, so com.acme.notes keeps no log there. Create the folder {} if it is missing, give svc write access to it, and move away any file already at that path.\n",
+        path.display(),
+        folder.display()
+    )
+}
+
+#[tokio::test]
+async fn install_prepares_the_account_folder_and_install_and_status_name_the_file() {
+    for platform in PLATFORMS {
+        let system = SystemBox::new(platform);
+        let own = system.logs.join("notes/svc");
+        let path = own.join("notes.jsonl");
+        let ran = installed(
+            &system,
+            Scenario::default().logging(logging()).output("notes.log"),
+        )
+        .await;
+        let rows = format!(
+            "\n  output   {}\n  log      {} (no records yet)\n  next ",
+            system.log.display(),
+            path.display()
+        );
+        assert!(ran.stdout.contains(&rows), "{}", ran.stdout);
+        assert_eq!(folder_bits(&own), 0o711);
+        assert_eq!(folder_bits(own.parent().unwrap()), 0o755);
+        assert_eq!(names_in(&own), Vec::<OsString>::new());
+        assert!(system.calls().contains(&system.asks("-w", &own)));
+        fs::write(&path, "").unwrap();
+        let words = ["status", "--system", "--format", "json"];
+        let scenario = Scenario {
+            uid: 501,
+            ..Scenario::default().logging(logging())
+        };
+        let ran = run_system(&system, &words, scenario).await;
+        let status: Value = serde_json::from_str(&ran.stdout).unwrap();
+        assert_eq!(
+            status["logs"],
+            json!({ "kind": "files", "files": [{ "path": path, "exists": true }] })
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_unit_names_the_account_and_status_reads_it_from_a_formatted_unit() {
+    const ODD: &str = "a \"b\" \\ %h $x \u{e9}\t\n&<>\r'";
+    for platform in PLATFORMS {
+        let system = SystemBox::new(platform);
+        let scenario = Scenario::default().logging(logging()).settings(|service| {
+            service.environment(|_, _| {
+                Ok(Env::from(
+                    [
+                        ("NOTES_LOG_FILE", "moved.jsonl"),
+                        ("NOTES_SYSTEM_SERVICE", "mine"),
+                        ("ODD", ODD),
+                    ]
+                    .map(|(name, value)| (name.to_owned(), value.to_owned())),
+                ))
+            })
+        });
+        installed(&system, scenario).await;
+        let variable = service_variable(&system);
+        let line = if platform == "linux" {
+            let value = variable.replace('"', "\\\"");
+            format!("Environment=\"NOTES_SYSTEM_SERVICE={value}\"\n")
+        } else {
+            format!("<string>{}</string>\n", variable.replace('"', "&quot;"))
+        };
+        let unit = fs::read_to_string(&system.unit).unwrap();
+        assert!(unit.contains(&line), "{unit}");
+        reformat(&system);
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&received);
+        let scenario = Scenario::default().logging(logging().place(move |place| {
+            seen.lock().unwrap().push(place.clone());
+            LogPlaceChoices::new()
+        }));
+        let status = run_system(&system, &["status", "--system"], scenario).await;
+        let own = system.logs.join("notes/svc");
+        let row = format!(
+            "  log      {} (no records yet)\n",
+            own.join("moved.jsonl").display()
+        );
+        assert!(status.stdout.contains(&row), "{}", status.stdout);
+        let places = received.lock().unwrap();
+        let place = places.iter().find(|place| place.system).unwrap();
+        assert_eq!(place.env["ODD"], ODD);
+        assert_eq!(place.home, system.account_home);
+        assert_eq!(place.path, Some(own.join("notes.jsonl")));
+        assert_eq!(place.uid, Some(uid()));
+    }
+}
+
+#[tokio::test]
+async fn no_file_destination_sets_no_variable_and_prepares_no_folder() {
+    let system = SystemBox::linux();
+    let scenario = Scenario {
+        logging: console(),
+        ..Scenario::default()
+    };
+    installed(&system, scenario).await;
+    let unit = fs::read_to_string(&system.unit).unwrap();
+    assert!(!unit.contains("Environment"), "{unit}");
+    assert_eq!(names_in(&system.logs), Vec::<OsString>::new());
+}
+
+#[tokio::test]
+async fn the_folder_takes_the_group_and_the_bits_of_its_files_and_a_new_releases_at_the_next_install()
+ {
+    let system = SystemBox::linux();
+    let own = system.logs.join("notes/svc");
+    installed(&system, Scenario::default().logging(logging().mode(0o644))).await;
+    assert_eq!(folder_bits(&own), 0o755);
+    let group = spare_group().unwrap_or(gid());
+    let audit = FileDestination::new().file("sub/audit.jsonl").group(group);
+    let ran = installed(&system, logs_to((FileDestination::new(), audit))).await;
+    assert!(ran.stderr.contains("is unchanged"), "{}", ran.stderr);
+    assert_eq!(folder_bits(&own), 0o2751);
+    assert_eq!(fs::metadata(&own).unwrap().gid(), group);
+    // The account creates what is below its own folder.
+    assert_eq!(names_in(&own), Vec::<OsString>::new());
+}
+
+#[tokio::test]
+async fn a_file_the_install_logs_to_as_well_is_the_accounts_with_the_bits_of_the_services_log() {
+    let system = SystemBox::linux();
+    let path = system.root.join("srv/notes/notes.jsonl");
+    let ran = installed(&system, logs_to((file(&path),)).output("notes.log")).await;
+    let row = format!("  log      {}\n", path.display());
+    assert!(ran.stdout.contains(&row), "{}", ran.stdout);
+    assert!(!ran.stdout.contains("  note "), "{}", ran.stdout);
+    let records = fs::read_to_string(&path).unwrap();
+    assert!(records.contains("File written."), "{records}");
+    assert_eq!(folder_bits(path.parent().unwrap()), 0o711);
+    assert_eq!(mode_of(&path), 0o600);
+}
+
+#[tokio::test]
+async fn the_folder_of_the_output_stays_roots_and_a_log_there_gets_a_note() {
+    if uid() == 0 {
+        return;
+    }
+    let system = SystemBox::linux();
+    let path = system.logs.join("notes/notes.jsonl");
+    let folder = path.parent().unwrap();
+    // The first install finds no folder, and the second finds the one the output is in.
+    for _ in 0..2 {
+        let scenario = logs_to((in_service(&path),))
+            .output("notes.log")
+            .answer(system.asks("-w", folder), Answer::code(1));
+        let ran = installed(&system, scenario).await;
+        let note = format!(
+            "  note     com.acme.notes keeps no log at {}, because only root can change {}, which holds its output, {}. Give the log a folder that does not hold the output.\n",
+            path.display(),
+            folder.display(),
+            system.log.display()
+        );
+        assert!(ran.stdout.contains(&note), "{}", ran.stdout);
+        assert_eq!(folder_bits(folder), 0o755);
+    }
+}
+
+#[tokio::test]
+async fn a_log_above_the_output_gets_the_note_before_the_folder_is_there() {
+    let system = SystemBox::linux();
+    let path = system.logs.join("notes/notes.jsonl");
+    let output = system.logs.join("notes/out/notes.log");
+    let output = output.to_str().unwrap();
+    let ran = installed(&system, logs_to((in_service(path),)).output(output)).await;
+    let note = format!("which holds its output, {output}. Give the log");
+    assert_eq!(ran.stdout.contains(&note), uid() != 0, "{}", ran.stdout);
+}
+
+#[tokio::test]
+async fn a_missing_file_in_a_folder_that_is_there_is_created_for_the_account_alone() {
+    let system = SystemBox::linux();
+    let path = system.root.join("srv/notes/notes.jsonl");
+    let audit = system.root.join("srv/notes/audit.jsonl");
+    installed(&system, logs_to((file(&path),))).await;
+    fs::remove_file(&path).unwrap();
+    // An output makes the unit another one, so the install logs a record to each file.
+    installed(
+        &system,
+        logs_to((file(&path), file(&audit))).output("notes.log"),
+    )
+    .await;
+    for path in [path, audit] {
+        assert!(!fs::read_to_string(&path).unwrap().is_empty());
+        assert_eq!(mode_of(&path), 0o600, "{}", path.display());
+    }
+}
+
+#[tokio::test]
+async fn a_folder_that_holds_another_logs_folder_stays_roots_in_either_order() {
+    if uid() == 0 {
+        return;
+    }
+    for words in [
+        ["srv/n/notes.jsonl", "srv/n/audit/audit.jsonl"],
+        ["srv/n/audit/audit.jsonl", "srv/n/notes.jsonl"],
+    ] {
+        let system = SystemBox::linux();
+        let outer = system.root.join("srv/n");
+        let inner = outer.join("audit/audit.jsonl");
+        let [first, second] = words.map(|word| in_service(system.root.join(word)));
+        let scenario = logs_to((first, second)).answer(system.asks("-w", &outer), Answer::code(1));
+        let ran = installed(&system, scenario).await;
+        let note = format!(
+            "  note     com.acme.notes keeps no log at {outer}/notes.jsonl, because only root can change {outer}, which holds the folder of another log, {}. Give each log a folder that does not hold another's.\n",
+            inner.display(),
+            outer = outer.display()
+        );
+        assert!(ran.stdout.contains(&note), "{}", ran.stdout);
+        // The sandbox's one user stands in for both, so the mode tells whose folder each is.
+        assert_eq!(folder_bits(&outer), 0o755);
+        assert_eq!(fs::read_dir(&outer).unwrap().count(), 1);
+        assert_eq!(folder_bits(inner.parent().unwrap()), 0o711);
+        assert_eq!(mode_of(&inner), 0o600);
+    }
+}
+
+#[tokio::test]
+async fn a_folder_is_seen_through_a_link_that_spells_it_another_way() {
+    if uid() == 0 {
+        return;
+    }
+    let system = SystemBox::linux();
+    let real = folder(system.root.join("srv/real"));
+    let alias = system.root.join("srv/alias");
+    symlink(&real, &alias).unwrap();
+    let shared = real.join("n");
+    let outer = || in_service(shared.join("notes.jsonl"));
+    let inner = alias.join("n/audit/audit.jsonl");
+    let scenario =
+        logs_to((outer(), in_service(&inner))).answer(system.asks("-w", &shared), Answer::code(1));
+    let ran = installed(&system, scenario).await;
+    let note = format!("holds the folder of another log, {}.", inner.display());
+    assert!(ran.stdout.contains(&note), "{}", ran.stdout);
+    assert_eq!(folder_bits(&shared), 0o755);
+    let output = alias.join("n/notes.log");
+    let scenario = logs_to((outer(),))
+        .answer(system.asks("-w", &shared), Answer::code(1))
+        .output(output.to_str().unwrap());
+    let ran = installed(&system, scenario).await;
+    let note = format!("which holds its output, {}.", output.display());
+    assert!(ran.stdout.contains(&note), "{}", ran.stdout);
+    assert_eq!(folder_bits(&shared), 0o755);
+}
+
+#[tokio::test]
+async fn two_logs_in_one_folder_spelled_two_ways_are_kept() {
+    let system = SystemBox::linux();
+    let real = folder(system.root.join("srv/real"));
+    let alias = system.root.join("srv/alias");
+    symlink(&real, &alias).unwrap();
+    let paths = [real.join("n/notes.jsonl"), alias.join("n/audit.jsonl")];
+    let scenario = logs_to((in_service(&paths[0]), in_service(&paths[1])));
+    let ran = installed(&system, scenario).await;
+    assert!(!ran.stdout.contains("  note "), "{}", ran.stdout);
+    for path in paths {
+        assert_eq!(mode_of(&path), 0o600);
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_created_in_the_accounts_home_under_another_spelling() {
+    let system = SystemBox::linux();
+    let alias = system.root.join("alias");
+    symlink(&system.account_home, &alias).unwrap();
+    let home = format!("{}/", system.account_home.display());
+    let scenario = logs_to((
+        in_service("~/logs/notes.jsonl"),
+        in_service(alias.join("notes.jsonl")),
+        in_service(alias.join("below/notes.jsonl")),
+    ))
+    .answer(system.lookup("svc"), passwd("svc", uid(), Path::new(&home)));
+    installed(&system, scenario).await;
+    assert_eq!(fs::read_dir(&system.account_home).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn a_folder_the_account_can_write_to_and_not_open_is_a_note() {
+    let system = SystemBox::linux();
+    let srv = folder(system.root.join("srv"));
+    let path = srv.join("notes.jsonl");
+    let scenario = logs_to((in_service(&path),)).answer(system.asks("-x", &srv), Answer::code(1));
+    let ran = installed(&system, scenario).await;
+    assert!(
+        ran.stdout.contains(&unwritable_note(&path, &srv)),
+        "{}",
+        ran.stdout
+    );
+    assert_eq!(fs::read_dir(&srv).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn a_folder_the_author_chose_is_created_and_one_that_exists_stays_as_it_is() {
+    let system = SystemBox::linux();
+    let created = system.root.join("srv/new/notes.jsonl");
+    let kept = folder(system.root.join("srv/kept"));
+    set_mode(&kept, 0o750);
+    let scenario = logs_to((
+        in_service(&created).group(gid()),
+        in_service(kept.join("notes.jsonl")),
+    ));
+    let ran = installed(&system, scenario).await;
+    assert_eq!(folder_bits(created.parent().unwrap()), 0o2751);
+    assert_eq!(mode_of(&created), 0o640);
+    assert_eq!(folder_bits(&kept), 0o750);
+    assert!(!ran.stdout.contains("  note "), "{}", ran.stdout);
+}
+
+#[tokio::test]
+async fn nothing_is_created_in_the_accounts_home_or_on_a_path_another_account_can_change() {
+    let system = SystemBox::linux();
+    let shared = folder(system.root.join("shared"));
+    set_mode(&shared, 0o777);
+    let scenario = logs_to((
+        in_service("~/logs/notes.jsonl"),
+        in_service(shared.join("app/notes.jsonl")),
+    ));
+    installed(&system, scenario).await;
+    assert_eq!(names_in(&system.account_home), Vec::<OsString>::new());
+    assert_eq!(names_in(&shared), Vec::<OsString>::new());
+    let calls = system.calls();
+    assert!(calls.contains(&system.asks("-w", &system.account_home)));
+    assert!(calls.contains(&system.asks("-w", &shared)));
+}
+
+#[tokio::test]
+async fn a_log_of_an_account_whose_home_is_the_root_folder_is_prepared() {
+    let system = SystemBox::linux();
+    let path = system.root.join("srv/new/notes.jsonl");
+    let scenario = logs_to((in_service(&path),))
+        .answer(system.lookup("svc"), passwd("svc", uid(), Path::new("/")));
+    installed(&system, scenario).await;
+    assert_eq!(folder_bits(path.parent().unwrap()), 0o711);
+    assert_eq!(mode_of(&path), 0o600);
+}
+
+#[tokio::test]
+async fn a_log_the_account_cannot_write_is_a_note_and_the_install_goes_ahead() {
+    let system = SystemBox::linux();
+    let missing = system.account_home.join("notes.jsonl");
+    let srv = folder(system.root.join("srv"));
+    let present = srv.join("notes.jsonl");
+    fs::write(&present, "").unwrap();
+    let scenario = logs_to((in_service(&missing), in_service(&present)))
+        .answer(system.asks("-w", &system.account_home), Answer::code(1))
+        .answer(system.asks("-w", &present), Answer::code(1));
+    let ran = installed(&system, scenario).await;
+    for note in [
+        unwritable_note(&missing, &system.account_home),
+        unwritable_note(&present, &srv),
+    ] {
+        assert!(ran.stdout.contains(&note), "{}", ran.stdout);
+    }
+}
+
+#[tokio::test]
+async fn a_file_or_a_link_in_the_place_of_the_folder_is_a_note_and_nothing_else_changes() {
+    let system = SystemBox::linux();
+    let own = folder(system.logs.join("notes")).join("svc");
+    fs::write(&own, "mine").unwrap();
+    let ran = installed(&system, Scenario::default().logging(logging())).await;
+    let note = unwritable_note(&own.join("notes.jsonl"), &own);
+    assert!(ran.stdout.contains(&note), "{}", ran.stdout);
+    assert_eq!(fs::read_to_string(&own).unwrap(), "mine");
+    fs::remove_file(&own).unwrap();
+    let elsewhere = folder(system.root.join("elsewhere"));
+    set_mode(&elsewhere, 0o700);
+    symlink(&elsewhere, &own).unwrap();
+    installed(&system, Scenario::default().logging(logging())).await;
+    assert_eq!(folder_bits(&elsewhere), 0o700);
+}
+
+#[tokio::test]
+async fn a_file_in_the_place_of_a_folder_the_author_chose_is_a_note() {
+    let system = SystemBox::linux();
+    let srv = folder(system.root.join("srv"));
+    let blocked = [srv.join("notes"), srv.join("audit")];
+    for path in &blocked {
+        fs::write(path, "mine").unwrap();
+    }
+    let paths = [
+        srv.join("notes/notes.jsonl"),
+        srv.join("audit/below/audit.jsonl"),
+    ];
+    let scenario = logs_to((in_service(&paths[0]), in_service(&paths[1])));
+    let ran = installed(&system, scenario).await;
+    for path in paths {
+        let note = unwritable_note(&path, path.parent().unwrap());
+        assert!(ran.stdout.contains(&note), "{}", ran.stdout);
+    }
+    for path in blocked {
+        assert_eq!(fs::read_to_string(path).unwrap(), "mine");
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_left_that_could_not_be_given_to_the_account() {
+    if uid() == 0 {
+        return;
+    }
+    let system = SystemBox::linux();
+    let present = folder(system.root.join("srv/present"));
+    let missing = system.root.join("srv/missing/notes.jsonl");
+    let scenario = logs_to((
+        in_service(present.join("notes.jsonl")),
+        in_service(&missing),
+    ))
+    .answer(
+        system.lookup("svc"),
+        passwd("svc", uid() + 1, &system.account_home),
+    );
+    installed(&system, scenario).await;
+    assert_eq!(fs::read_dir(&present).unwrap().count(), 0);
+    assert!(!missing.parent().unwrap().exists());
+}
+
+#[tokio::test]
+async fn a_folder_that_gives_new_files_another_group_is_a_note() {
+    // Root gives each file its group itself, so the case needs an account that is not root.
+    if uid() == 0 {
+        return;
+    }
+    for platform in PLATFORMS {
+        let system = SystemBox::new(platform);
+        let srv = folder(system.root.join("my notes"));
+        let path = srv.join("notes.jsonl");
+        let group = gid() + 1;
+        let ran = installed(&system, logs_to((in_service(&path).group(group),))).await;
+        let (path, srv) = (path.display(), srv.display());
+        let step = if platform == "linux" {
+            format!(", then sudo chmod g+s '{srv}'")
+        } else {
+            String::new()
+        };
+        let note = format!(
+            "  note     The group {group} cannot read the log at {path}, because new files in {srv} do not take that group. Run sudo chgrp {group} '{srv}'{step}, then move away any file at {path}.\n"
+        );
+        assert!(ran.stdout.contains(&note), "{}", ran.stdout);
+    }
+}
+
+// A panic is how an author's `place` fails, and core lets it end the run.
+#[tokio::test]
+async fn a_place_that_panics_stops_the_install_with_nothing_written() {
+    let system = Arc::new(SystemBox::linux());
+    let run = Arc::clone(&system);
+    let ended = tokio::spawn(async move {
+        let place = |place: &LogPlaceContext| {
+            assert!(!place.system, "notes keeps no log on this computer.");
+            LogPlaceChoices::new()
+        };
+        let scenario = Scenario::default().logging(logging().place(place));
+        run_system(&run, &INSTALL, scenario).await
+    })
+    .await;
+    assert!(ended.is_err_and(|error| error.is_panic()));
+    system.assert_nothing_written();
 }
 
 /// Installs, changes something, and answers the sentence the next run fails with.
