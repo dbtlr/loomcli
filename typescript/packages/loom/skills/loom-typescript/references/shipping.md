@@ -10,10 +10,10 @@ This reference covers how to build, release, install, and update a Loom applicat
 - **`node`** writes a JavaScript bundle: `main.js` from the entry, `application.js` from the application module, and their shared chunks. Pick it to publish to npm for operators who have Node, as the scaffold's `bin` and `build` script do. The package manager then owns updates, and self-update refuses such an install.
 - **`bun`** writes the same bundle for Bun. Pick it only when the application needs Bun when it runs. Bun reads the `bunfig.toml` and `.env` of the folder a bundle is started in, unless it is started from `host.program` on Linux or macOS, as the hooks, MCP, and service plugins start it, under [How Bun starts a bundle](../../../../../../docs/core/host.md#how-bun-starts-a-bundle). A compiled binary never reads them.
 - **A compile target**, `bun-<os>-<arch>` with `-musl` on Linux, compiles a single binary that needs no runtime on the operator's machine. It is the only kind of build that `install.sh` and self-update serve. One host can compile every target. A `-baseline` or `-modern` x64 build compiles, but neither `install.sh` nor self-update fetches it.
-- **Read `.env` through the plugin.** A compiled binary does not load `.env` by itself. When the application reads one, install [`dotenv()`](../../../../../../docs/plugins/dotenv.md).
+- **Read `.env` through the plugin.** A compiled binary does not load `.env` by itself. When the application reads one, install [`dotenv()`](../../../../../../docs/plugins/dotenv.md). It supplies the values during the run, so read them through an option's `env` or `host.env` in an action, not from `process.env` as a module loads. It reads `.env.<mode>` only when `NODE_ENV` names the mode.
 - **`npm`** writes a launcher package and one platform package per compiled binary into `dist/npm/`, so operators install the compiled binary with their package manager, which then owns updates, under [the npm launcher packages](../../../../../../docs/toolchain/build.md#the-npm-launcher-packages). It builds only in a package whose `loom.config.json` holds `"npm": { "launcher": true }`, compiles each binary as a release, and publishes nothing. Your workflow publishes every platform package before the launcher, which pins each one at its exact version, under [Publishing the packages](../../../../../../docs/toolchain/build.md#publishing-the-packages).
 - **Ship a distributed build.** `--build distributed` is the default. A [development build](../../../../../../docs/core/release-facts.md#development-builds), such as one `--watch` writes, shows each defect's Developer Diagnostic, and a distributed one prints `<name>: Something went wrong.` instead. `service install` refuses any build that is not distributed.
-- **Build through `loom build`.** A bundle built without the `__LOOM_RELEASE__` define reads as a source run, so it shows the author's detail to operators and carries no release facts. When you need another bundler, pass it the value `loom build --define` prints. Such a build carries no skills folder.
+- **Build through `loom build`.** A bundle built without the `__LOOM_RELEASE__` define reads as a source run, so it shows the author's detail to operators and carries no release facts. When you need another bundler, pass it the value `loom build --define` prints. Such a build carries no skills folder. A `bun build --compile` of your own also takes `--no-compile-autoload-bunfig` and `--no-compile-autoload-dotenv`, or the binary reads both files of the folder it is started in.
 - **Ship the whole output.** A bundle includes its dependencies, `@loomcli/core` among them. A distributed bundle whose application names a skills folder also writes `loom-skills/` beside its chunks, so publish the output directory whole.
 
 ## Bake the release facts
@@ -59,6 +59,7 @@ gh release create v1.4.0 dist/notes-* dist/SHA256SUMS --notes "$(npx loom change
 
 - **Name each file for its asset.** A binary's default output is `dist/<name>`, so each call would overwrite the last. The uploaded file's name must be the asset the binary baked, because self-update requests that name.
 - **List every asset in `SHA256SUMS`.** A release without the file, or without a line for an asset, installs nothing.
+- **Publish the release with every file in it.** `install.sh` with no version downloads from the latest release as soon as it is public. `gh release create` with the files, as above, uploads them to a draft and then publishes it. A workflow that uploads in a later step creates the release with `--draft` and publishes it last.
 - **Mark what is not the latest stable.** Publish a prerelease version as a GitHub prerelease, and an older line's release with `--latest=false`, so `releases/latest` stays the highest stable version.
 - **Publish the platforms you support.** An operator on a platform the release lacks, such as a musl Linux without a `-musl` asset, cannot install.
 
@@ -147,6 +148,13 @@ export const notes = new Application("notes", {
 ```
 
 - **Restart a service unit after a replace.** A [service unit](../../../../../../docs/plugins/service.md) runs `host.program` and keeps the replaced process running, so run `path` with `service restart` from `afterReplace`. The restart command confirms that the process stays running across two manager readings three seconds apart. The unit runs the copy that installed it, so install the service from the installed binary.
+- **A failing hook fails the run after the update line.** The new binary and its record stay.
+
+## Run as a service
+
+`service()` from `@loomcli/plugins/service` runs one of the application's Commands under systemd or launchd, under [the service plugin](../../../../../../docs/plugins/service.md).
+
+- **Install a user service without `sudo`.** `service install` as root in another user's home fails, as `sudo` on macOS would cause, because that user could not manage the service. Leave `sudo` out of your install scripts and instructions. Set `allowRootInstall: true` only when the application needs root's files in that home.
 - **Allow a system service when the application serves a computer rather than a user.** `system: true` adds `--system` to every `service` Command and `--account` to `service install`, so `sudo notes service install --system --account svc` installs one that starts at boot, runs as `svc`, and needs nobody logged in, under [A system service](../../../../../../docs/plugins/service.md#a-system-service). Install the binary in a folder every account can open, such as `/usr/local/bin`.
 - **Decide each system install with a function.** Set `system` to a function when Loom's defaults do not fit. It receives the account, the install's options, the program, and the paths Loom chose before anything is written. Return `output`, `workingDirectory`, or `program` to replace a path, return nothing to keep them, or throw a `FatalError` to refuse. `sudo` drops most environment variables, so read a value the service needs from `options` in `environment`, and keep secrets out of it, because every account can read a system unit's variables:
 
@@ -178,9 +186,9 @@ export const notes = new Application("notes", {
 }).command(serve);
 ```
 
+- **Give a system service's log its own folder.** With [`logging()`](../../../../../../docs/plugins/logging.md) and a file destination, the service logs in `/var/log/notes/svc/`, or `/Library/Logs/notes/svc/` on macOS, which `service install --system` prepares and only `svc` and root can read. An absolute `file` is the same file for the user's runs and the service, so move the service's alone with `place`, such as `place: ({ system }) => (system ? { file: '/srv/notes/log/notes.jsonl', group: 4, mode: 0o640 } : undefined)`. Keep it out of the folder that holds the service's `output`, which only root can change, under [The system service's log](../../../../../../docs/plugins/service.md#the-system-services-log).
 - **Restart a system service as root after an update.** Only root can restart one, so an operator runs `sudo notes service restart --system` after replacing the binary. An `afterReplace` hook can run `path` with `service restart --system` only when the update itself runs as root. When the output file is gone, `start` and `restart` fail and name the install to run again.
-- **Report your own facts from the service.** The `installed` and `status` settings of `service()` each return an object whose members `service install` and `service status` add to their results, such as `status: ({ result }) => ({ health: result.running ? 'ok' : 'down' })`, under [The author's members](../../../../../../docs/plugins/service.md#the-authors-members). Do not write a second status Command for them.
-- **A failing hook fails the run after the update line.** The new binary and its record stay.
+- **Report your own facts from the service.** The `installed` and `status` settings of `service()` each return an object whose members `service install` and `service status` add to their results, such as `status: ({ result }) => ({ health: result.running ? 'ok' : 'down' })`, under [The author's members](../../../../../../docs/plugins/service.md#the-authors-members). Loom drops a member that has the name of one of its own, such as `account`. Do not write a second status Command for them.
 
 ## What your repository keeps
 

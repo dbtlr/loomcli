@@ -135,5 +135,5 @@ The [configuration plugin](../../../docs/guide/plugins.md#configuration) fills o
 A package that keeps the conventions needs no `loom.config.json`. Add one beside `Cargo.toml` only to move a path `loom` owns, such as `paths.changes`, `paths.changelog`, `paths.out`, or `paths.installer`, under [the configuration file](../../../../docs/toolchain/build.md#the-configuration-file). `loom init` writes one itself only to hold a confirmed `paths.skillRoot`.
 
 - `paths.source`, `paths.application`, and `paths.entry` do not apply to a Rust package: `Cargo.toml` and Rust's module rules say where cargo finds the targets. Keep the library target exporting `application()` wherever it sits.
-- Every path resolves against the package directory, wherever the file sits.
+- Every path resolves against the package directory, wherever the file sits, except that `paths.skillRoot` also takes `"<repository>"`, the root `loom init` finds on each run.
 - `Cargo.toml`, `Cargo.lock`, and `clippy.toml` stay where cargo and clippy look for them. The agent skills go under [the skill root](../../../../docs/toolchain/init.md#the-skill-root), which `paths.skillRoot` names.

@@ -165,6 +165,7 @@ A panic is not a failure. Core does not catch it, so it prints Rust's panic repo
 `override_view(failure::<F>(), FailureView::new(|failure, context| ...))` in the Application's `.overrides([...])` replaces how a class renders, and the view receives the failure typed as `F`. These are the points an author gets wrong:
 
 - An override for a base class covers every subclass at once, and the Application's overrides win over every plugin's. So `failure::<UsageError>()` restyles every exit-2 failure core returns, and it also replaces the suggestions plugin's views for an unknown command and an unknown option, which then lose their `Did you mean` sentence.
+- An option that the routed Command does not take is a `MisplacedOptionError`, not an `UnknownOptionError`, when core can name a Command that takes it, under [the rule](../../../../docs/core/commands.md#an-option-the-routed-command-does-not-take). Its sentence names those Commands, so add no hint that does. A view or an `on_failure` hook that must cover every option a Command rejects handles both classes. `command()` tells the two forms of the sentence apart: it holds the routed Command's path when that Command does not take an option declared above it, and `None` otherwise.
 - The view owns its trailing line break, and it prints `context.hints` itself. An override that ignores them drops the lines plugins add, such as a pointer to `--help`.
 - Read `context.invoked_by` before pointing at a command line: under `invoke` and an MCP tool call there is none.
 - Print `context.message`, the failure's sentence in the run's language. In a view for any class but `FatalError` and its subclasses, pass it through `escape`, because only a `FatalError`'s message is marked text.
@@ -198,7 +199,8 @@ pub fn brief_status() -> ViewOverride {
 }
 ```
 
-- A clone keeps its translations, and so does a list you filter or reorder in it, because each string finds its phrase by its text. A view a hook attaches reads JSON, which holds none.
+- A clone keeps its translations, and so does a list you filter or reorder in it, because each string finds its phrase by its text. So to pass changed data on to Loom's own view, change a clone of what your view received. A view a hook attaches reads JSON, which holds none.
+- An `AnsweredLine` you build with `AnsweredLine::new` holds no translation, so `answered_line()` prints its `yes` or `no` as written. To draw such a line in the run's language, set its `answer` to `Some(context.localize(&phrase))` in a view of your own, with a phrase of your own message module.
 - The `issue` of a question's frame, `QuestionLine::Issue`, and the hint of `QuestionLine::Refine` are already in the run's language, so print them as they are.
 - Test it with a whole run: install `localization()` with a phrasebook and set the mock's `LANG`.
 - A plugin of your own keeps a `TextPhrases` in its data and implements `PhrasedData`, under [Localization](../../../docs/design/core-api.md#14-localization).

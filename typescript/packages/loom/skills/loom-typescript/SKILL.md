@@ -2,7 +2,7 @@
 name: loom-typescript
 description: Use when writing, changing, testing, building, or shipping a TypeScript command-line application built with Loom (@loomcli/core). Teaches how a Loom application fits together, which the code and its doc comments do not show, and links the reference for each rule.
 metadata:
-  version: "0.22.0"
+  version: "0.23.0"
 ---
 
 # Author a Loom application
@@ -32,7 +32,7 @@ Read the reference for the work at hand.
 - [Results and failures](references/results-and-failures.md): read it when you declare what a Command produces, throw or translate a failure, or write a failure message.
 - [Testing](references/testing.md): read it when you write or change a test.
 - [Toolchain](references/toolchain.md): read it when you run `loom init`, `loom build`, `loom changelog`, `loom docs`, or `loom skills export`, or change `loom.config.json`.
-- [Shipping](references/shipping.md): read it when you choose a build target, publish a release, ship through npm or Homebrew, or set up installation and self-update.
+- [Shipping](references/shipping.md): read it when you choose a build target, publish a release, ship through npm or Homebrew, set up installation and self-update, or run the application as a service.
 
 The `loom-changelog` skill beside this one teaches the change fragments and version cuts.
 

@@ -116,6 +116,7 @@ The same holds for the rest of your code. A validator that throws, instead of re
 `override(FailureClass, view)` under the Application's `views` replaces how a class renders, typed from its instances. The [failure views](../../../../../../docs/core/failure-views.md#failure-views) page states the resolution; these are the points an author gets wrong:
 
 - An override for a base class covers every subclass at once, and the Application's overrides win over every plugin's. So `override(UsageError, …)` restyles every exit-2 failure core raises, and it also replaces the [suggestions](../../../../../../docs/plugins/suggestions.md) plugin's views for an unknown command and an unknown option, which then lose their `Did you mean` sentence. It does not reach a class of your own that declares exit code 2 without extending `UsageError`.
+- An option that the routed Command does not take is a `MisplacedOptionError`, not an `UnknownOptionError`, when core can name a Command that takes it, under [An option the routed Command does not take](../../../../../../docs/core/commands.md#an-option-the-routed-command-does-not-take). Its sentence names those Commands, so add no list of your own. A view or an `onFailure` hook that must cover every option a Command rejects matches both classes.
 - The view owns its trailing newline, and it prints `context.hints` itself. An override that ignores them drops the lines plugins add, such as a pointer to `--help`.
 - Read `context.invokedBy` before pointing at a command line: under `invoke` and an MCP tool call there is none.
 - Print `context.message`, the failure's sentence in the run's language, rather than `failure.message`, which stays English. In a view for any class but `FatalError`, pass it through `style.escape`, as core's default text does; only a `FatalError`'s message is marked text. Under [`localization()`](../../../../../../docs/plugins/localization.md), core renders Loom's own sentences in the operator's language, while the failure form, codes, JSON, and the log record stay English. Your own sentences print as written unless you register a message module and say them through phrases, under [Localization](../../../../../../docs/core/localization.md#phrases).
@@ -141,7 +142,7 @@ export const briefStatus = override(serviceStatus, {
 
 - Pass the data the view received. A spread keeps the translations of its lists and loses those of its strings, and a list you filter or map loses its own. To hand a changed copy to Loom's view, put the translated text in the copy.
 - Test it with a whole run: install `localization()` with a phrasebook and set `mockProcess({ locale: 'de-DE' })`.
-- A plugin of your own makes such data with `phrasedData`, under [Translated text in a view's data](../../../../../../docs/core/localization.md#translated-text-in-a-views-data).
+- Data you make yourself, for a view of your own or to draw one of Loom's, carries a translation only when you make it with `phrasedData` from phrases of your own, under [Translated text in a view's data](../../../../../../docs/core/localization.md#translated-text-in-a-views-data).
 
 ## Write the message in the failure voice
 

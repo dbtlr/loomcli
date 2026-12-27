@@ -163,7 +163,7 @@ The logging plugin writes each [log event](../core/logging.md) as one JSON recor
   import { logging } from '@loomcli/plugins/logging';
 
   export const records = logging({
-    place: ({ system }) => (system ? { file: '/srv/notes/notes.jsonl', group: 4, mode: 0o640 } : undefined),
+    place: ({ system }) => (system ? { file: '/srv/notes/log/notes.jsonl', group: 4, mode: 0o640 } : undefined),
   });
   ```
 
