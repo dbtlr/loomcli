@@ -268,6 +268,16 @@ function github(request, response, url, host, body) {
     send(response, 201, releaseBody(host));
     return;
   }
+  // GitHub can take some time to serve a Release it just created, and answers 404 until then.
+  if (request.method === 'GET' && state.releaseMisses > 0 && state.release?.draft) {
+    state.releaseMisses -= 1;
+    missing(response);
+    return;
+  }
+  if (request.method === 'GET' && path === `${repository}/releases/${state.release?.id}`) {
+    send(response, 200, releaseBody(host));
+    return;
+  }
   // The list holds the drafts too, for a token that can write, after the published Releases the fixture puts first.
   if (request.method === 'GET' && path === `${repository}/releases`) {
     const size = Number(url.searchParams.get('per_page') ?? 30);

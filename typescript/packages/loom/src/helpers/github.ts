@@ -66,6 +66,12 @@ function repositoryUrl(target: { api: string; repository: string }, path: string
   return `${target.api.replace(/\/+$/u, '')}/repos/${target.repository}/${path}`;
 }
 
+/** The Release at a path of the repository's API, or `undefined` while GitHub serves none there. */
+async function readReleaseAt(target: GitHubTarget, path: string) {
+  const { data } = await readJson(target.policy, repositoryUrl(target, path), target.token);
+  return data === undefined ? undefined : parseOrThrow(releaseSchema, data);
+}
+
 export interface GitHubTarget {
   api: string;
   policy: HttpPolicy;
@@ -113,12 +119,12 @@ export async function readTagCommit(target: GitHubTarget, tag: string) {
 
 /** The published Release of a tag. GitHub answers this read as if a draft were absent. */
 export async function readRelease(target: GitHubTarget, tag: string) {
-  const { data } = await readJson(
-    target.policy,
-    repositoryUrl(target, `releases/tags/${tag}`),
-    target.token,
-  );
-  return data === undefined ? undefined : parseOrThrow(releaseSchema, data);
+  return readReleaseAt(target, `releases/tags/${tag}`);
+}
+
+/** The Release of an id, draft or published. */
+export async function readReleaseById(target: GitHubWriter, id: number) {
+  return readReleaseAt(target, `releases/${String(id)}`);
 }
 
 /**
@@ -129,6 +135,9 @@ export async function readDraftRelease(target: GitHubWriter, tag: string) {
   for (let page = 1; ; page += 1) {
     const query = `releases?per_page=${String(pageSize)}&page=${String(page)}`;
     const { data } = await readJson(target.policy, repositoryUrl(target, query), target.token);
+    if (data === undefined) {
+      return undefined;
+    }
     const releases = parseOrThrow(releasesSchema, data);
     const draft = releases.find((release) => release.draft && release.tag === tag);
     if (draft !== undefined || releases.length < pageSize) {

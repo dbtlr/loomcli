@@ -39,6 +39,7 @@ import {
   readAssets,
   readDraftRelease,
   readRelease,
+  readReleaseById,
   readTagCommit,
   removeAsset,
   uploadAsset,
@@ -251,7 +252,7 @@ export async function recordRelease(request: RecordRequest): Promise<string> {
   }
   const release = found ?? (await createDraftRelease(target, tag, plan.notes));
   if (found === undefined) {
-    await until(retry, theDraft(tag), async () => readAssets(target, release.id));
+    await until(retry, theDraft(tag), async () => readReleaseById(target, release.id));
     lines.push(createdDraft(tag));
   } else {
     lines.push(found.draft ? reusedDraft(tag) : reusedRelease(tag));

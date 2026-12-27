@@ -92,6 +92,8 @@ export interface ServicesState {
   packages: Record<string, PackageState>;
   // The number of other published Releases the list holds before this one, by default none.
   otherReleases?: number;
+  // The number of 404 answers GitHub gives for a draft before it serves it.
+  releaseMisses?: number;
   // The number of the write GitHub answers with 503 once, counted from 1, which stops the command there.
   refuseWrite?: number;
   release?:

@@ -478,6 +478,34 @@ test('a draft past the first page of the list is found and published, and no sec
   ]);
 });
 
+test('a new draft that GitHub serves late is waited for, and one that never appears is named', async () => {
+  const { packages, root } = recordFixture();
+  const late = await startServices({
+    packages,
+    releaseMisses: 1,
+    repository: owner,
+    version: '0.2.0',
+  });
+  await expect(record(root, late)).resolves.toMatchObject({ status: 0, stderr: '' });
+  const never = await startServices({
+    packages,
+    releaseMisses: 100,
+    repository: owner,
+    version: '0.2.0',
+  });
+  const result = await record(root, never);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('the draft of the v0.2.0 Release did not appear after');
+});
+
+test('a --github-api with a wrong path fails on the first write, naming the request', async () => {
+  const { packages, root } = recordFixture();
+  const endpoints = await startServices({ packages, repository: owner, version: '0.2.0' });
+  const result = await record(root, { ...endpoints, githubApi: `${endpoints.githubApi}/api` });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('/git/tags answered 404, so fix what it reported');
+});
+
 test('a published Release that lacks an asset gets it in place, and stays as public as it was', async () => {
   const { packages, published, root } = recordFixture();
   const endpoints = await startServices({
