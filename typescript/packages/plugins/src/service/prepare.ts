@@ -11,6 +11,7 @@ import type { Host, Log, OnShutdown, Phrase } from '@loomcli/core';
 import { homeOf } from '../application-folders.js';
 import { exists, observe } from '../installation/disk.js';
 import type { RecordPlace } from '../installation/files.js';
+import type { LoggingFilesFacts } from '../logging/extension.js';
 import type { Backend, Scope, Service } from './backend.js';
 import { launchd } from './launchd.js';
 import type { ServiceChild } from './messages.js';
@@ -26,6 +27,8 @@ interface ChildRun {
   readonly name: string;
   readonly description: string | undefined;
   readonly label: string;
+  /** The logging plugin's file fact, when it is installed. */
+  readonly logFiles: LoggingFilesFacts | undefined;
   readonly scope: Scope;
   /** Where a system service lives, when the author allows one. */
   readonly system: PlacesByManager | undefined;

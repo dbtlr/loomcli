@@ -127,4 +127,4 @@ function createOutput(
   fileWritten(log, { path });
 }
 
-export { checkOutput, createOutput, folderMode };
+export { changeableFolder, checkOutput, createOutput, folderMode };

@@ -106,6 +106,9 @@ const exceptions: VoiceExceptions = {
         sites: 2,
       },
     },
+    'service/messages.ts': {
+      '${String(group)}': { reason: 'A numeric group ID the author set.', sites: 2 },
+    },
     'skills/messages.ts': {
       '${install}': {
         reason:
@@ -286,7 +289,11 @@ const plain: PlainText = {
     installedStarted: viewRow,
     installedUnitRow: viewRow,
     lingerNote: note,
+    logBesideOutputNote: note,
     logFileRow: viewRow,
+    logFileUnwritableNote: note,
+    logFolderUnwritableNote: note,
+    logGroupNote: note,
     noSessionNote: note,
     outputFileRow: viewRow,
     rootProgramNote: note,

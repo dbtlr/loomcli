@@ -38,7 +38,7 @@ interface Accounts {
 }
 
 /** What `test` asks of a path: to execute a file or open a folder, or to read a file. */
-type Access = '-r' | '-x';
+type Access = '-r' | '-w' | '-x';
 
 const refused = 1;
 

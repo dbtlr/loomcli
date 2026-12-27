@@ -30,6 +30,14 @@
  *   reported with its own path. Any other run ignores `user` and `group`. `mode` holds whatever the
  *   umask, and what is already there keeps its own. As root a link to a missing file creates
  *   nothing. A group the test's user belongs to stands for the change only root can make in full.
+ * - A link. A rotation through a link to a file keeps the link, with the copies beside the file it
+ *   leads to, for any user, with `keep: 0` too; as root the new file keeps the group of the one it
+ *   replaces; and one that cannot rename reports `rotate` and loses no record.
+ * - The place. `place` receives the run's facts and the path the settings give, and what it returns
+ *   replaces the settings, below the operator's variable. In a system service it receives the
+ *   account's facts, the file goes to the account's folder in the platform's log folder, and the
+ *   bits are the account's alone, or its group's too, but never those of a group the author did not
+ *   name.
  * - Packaging. `pnpm check:packed` resolves `@loomcli/plugins/logging` from the packed tarball
  *   under Node and Bun.
  */
@@ -42,6 +50,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -55,9 +64,9 @@ import { configuration } from '@loomcli/plugins/config';
 import { configInput } from '@loomcli/plugins/config/extension';
 import { dotenv } from '@loomcli/plugins/dotenv';
 import { logging } from '@loomcli/plugins/logging';
-import type { LoggingSettings } from '@loomcli/plugins/logging';
+import type { LoggingSettings, LogPlaceContext } from '@loomcli/plugins/logging';
 import { loggingFiles, resolveLoggingFiles } from '@loomcli/plugins/logging/extension';
-import type { LoggingFilesFacts } from '@loomcli/plugins/logging/extension';
+import type { LogFilesHost, LoggingFilesFacts } from '@loomcli/plugins/logging/extension';
 import { verbose } from '@loomcli/plugins/verbose';
 import { mockProcess } from '@loomcli/testing';
 import { afterEach, expect, test } from 'vite-plus/test';
@@ -860,6 +869,219 @@ test('as root a link to a file that exists is appended to', async () => {
   await run(box, bursts(1), { uid: rootId });
   expect(lines(target)).toHaveLength(1);
 });
+
+test.each([undefined, rootId])(
+  'a rotation through a link keeps the link and its copies beside the file, with uid %s',
+  async (uid) => {
+    const box = sandbox();
+    const facts = { onError: 'print', ...(uid === undefined ? {} : { uid }) } as const;
+    const real = join(box.root, 'disk');
+    mkdirSync(real);
+    writeFileSync(join(real, 'moved.jsonl'), '');
+    mkdirSync(dirname(box.file));
+    symlinkSync(join(real, 'moved.jsonl'), box.file);
+    const result = await run(box, bursts(3), facts, { keep: 2, maxBytes: 200 });
+    expect(result.stdout).toBe('');
+    expect(readlinkSync(box.file)).toBe(join(real, 'moved.jsonl'));
+    expect(readdirSync(dirname(box.file))).toEqual(['heimdall.jsonl']);
+    expect(readdirSync(real).toSorted(compare)).toEqual([
+      'moved.1.jsonl',
+      'moved.2.jsonl',
+      'moved.jsonl',
+    ]);
+    for (const name of readdirSync(real)) {
+      expect(lines(join(real, name))).toHaveLength(1);
+    }
+  },
+);
+
+test('with keep 0 a rotation through a link deletes the file and keeps the link', async () => {
+  const box = sandbox();
+  const target = join(box.root, 'moved.jsonl');
+  writeFileSync(target, '');
+  mkdirSync(dirname(box.file));
+  symlinkSync(target, box.file);
+  await run(box, bursts(3), { uid: rootId }, { keep: 0, maxBytes: 200 });
+  expect(readlinkSync(box.file)).toBe(target);
+  expect(lines(target)).toHaveLength(1);
+});
+
+test.skipIf(!unprivileged || spareGroup === undefined)(
+  'as root the file after a rotation through a link takes the group of the one it replaces',
+  async () => {
+    const box = sandbox();
+    const target = join(box.root, 'moved.jsonl');
+    writeFileSync(target, '');
+    chownSync(target, process.getuid?.() ?? rootId, spareGroup ?? rootId);
+    mkdirSync(dirname(box.file));
+    symlinkSync(target, box.file);
+    await run(box, bursts(2), { uid: rootId }, { keep: 1, maxBytes: 200 });
+    expect(existsSync(join(box.root, 'moved.1.jsonl'))).toBe(true);
+    expect(statSync(target).gid).toBe(spareGroup);
+  },
+);
+
+test.skipIf(!unprivileged)(
+  'a rotation through a link into a folder closed to the run reports rotate and loses nothing',
+  async () => {
+    const box = sandbox();
+    const real = join(box.root, 'disk');
+    mkdirSync(real);
+    writeFileSync(join(real, 'moved.jsonl'), '');
+    chmodSync(real, 0o555);
+    mkdirSync(dirname(box.file));
+    symlinkSync(join(real, 'moved.jsonl'), box.file);
+    const result = await run(box, bursts(2), { onError: 'print' }, { keep: 1, maxBytes: 200 });
+    expect(result.stdout).toBe(failureOf('EACCES', 'rotate', box.file));
+    expect(lines(join(real, 'moved.jsonl'))).toHaveLength(2);
+  },
+);
+
+/** The variable a unit sets, for an account whose home does not exist. */
+function serviceEnv(value: unknown = { account: 'svc', home: '/nonexistent', uid: 999 }) {
+  return { HEIMDALL_SYSTEM_SERVICE: JSON.stringify(value), HOME: '/elsewhere' };
+}
+
+test('place receives the run and the path the settings give, and replaces them', async () => {
+  const box = sandbox();
+  const received: LogPlaceContext[] = [];
+  const chosen = join(box.root, 'chosen.jsonl');
+  const settings: LoggingSettings = {
+    file: 'own.jsonl',
+    mode: 0o600,
+    place: (context) => {
+      received.push(context);
+      return { file: chosen, mode: 0o640 };
+    },
+  };
+  await run(box, bursts(1), { uid: 501 }, settings);
+  expect(lines(chosen)).toHaveLength(1);
+  expect(statSync(chosen).mode & permissionBits).toBe(0o640);
+  expect(received[0]).toMatchObject({
+    home: box.home,
+    path: join(box.state, 'heimdall', 'own.jsonl'),
+    platform: 'linux',
+    system: false,
+    uid: 501,
+  });
+  expect(received[0]?.env.XDG_STATE_HOME).toBe(box.state);
+});
+
+test('a place that returns nothing keeps the settings', async () => {
+  const box = sandbox();
+  await run(box, bursts(1), {}, { place: () => undefined });
+  expect(lines(box.file)).toHaveLength(1);
+});
+
+test('a place gives a file to a run whose home is unset, and reads an undefined path', async () => {
+  const box = sandbox();
+  const chosen = join(box.root, 'chosen.jsonl');
+  const place = ({ path }: LogPlaceContext) => (path === undefined ? { file: chosen } : undefined);
+  const result = await run(box, bursts(1), { env: {}, onError: 'print' }, { place });
+  expect(result.stdout).toBe('');
+  expect(lines(chosen)).toHaveLength(1);
+});
+
+test("the operator's file beats place, and the author's mode still applies", async () => {
+  const box = sandbox();
+  const picked = join(box.root, 'picked.jsonl');
+  const env = { HEIMDALL_LOG_FILE: picked, HOME: box.home, XDG_STATE_HOME: box.state };
+  const place = () => ({ file: join(box.root, 'chosen.jsonl'), mode: 0o600 });
+  await run(box, bursts(1), { env }, { place });
+  expect(lines(picked)).toHaveLength(1);
+  expect(statSync(picked).mode & permissionBits).toBe(0o600);
+  expect(existsSync(join(box.root, 'chosen.jsonl'))).toBe(false);
+});
+
+/** What the published resolver answers for the settings' fact on a host. */
+function resolvedOn(settings: LoggingSettings, host: LogFilesHost) {
+  const facts = readExtension(loggingApplication(settings).inspect().root, loggingFiles);
+  if (facts === undefined) {
+    throw new Error('The logging plugin published no fact.');
+  }
+  return resolveLoggingFiles(facts, { application: 'heimdall', host });
+}
+
+test.each([
+  ['linux', '/var/log/heimdall/svc'],
+  ['darwin', '/Library/Logs/heimdall/svc'],
+])(
+  'on %s a system service logs in its account folder, for the account alone',
+  (platform, folder) => {
+    const host = { env: serviceEnv(), home: '/elsewhere', platform, uid: 501 };
+    const received: LogPlaceContext[] = [];
+    const settings: LoggingSettings = {
+      destinations: [
+        { place: (context) => void received.push(context), user: 7 },
+        { file: 'audit.jsonl', group: 4 },
+        { file: '~/own.jsonl', mode: 0o644 },
+      ],
+    };
+    const owner = { level: 'info', user: 999 };
+    expect(resolvedOn(settings, host).files).toEqual([
+      { ...owner, mode: 0o600, path: `${folder}/heimdall.jsonl` },
+      { ...owner, group: 4, mode: 0o640, path: `${folder}/audit.jsonl` },
+      { ...owner, mode: 0o644, path: '/nonexistent/own.jsonl' },
+    ]);
+    expect(received).toEqual([
+      {
+        env: host.env,
+        home: '/nonexistent',
+        path: `${folder}/heimdall.jsonl`,
+        platform,
+        system: true,
+        uid: 999,
+      },
+    ]);
+  },
+);
+
+test("a system service takes the operator's file as written, whoever resolves it", () => {
+  const env = { ...serviceEnv(), HEIMDALL_LOG_FILE: '/proc/none/picked.jsonl' };
+  const { files, rejected } = resolvedOn({ group: 4 }, { env, home: '/', platform: 'linux' });
+  expect(files).toEqual([
+    { group: 4, level: 'info', mode: 0o640, path: '/proc/none/picked.jsonl', user: 999 },
+  ]);
+  expect(rejected).toEqual({});
+});
+
+test.each(['svc', '{', '{"account":"svc"}', '{"account":"svc","uid":999,"home":"home"}'])(
+  'the system service variable %j counts as unset',
+  (value) => {
+    const env = { HEIMDALL_SYSTEM_SERVICE: value };
+    const { files } = resolvedOn({}, { env, home: '/home/me', platform: 'linux' });
+    expect(files).toEqual([
+      { level: 'info', path: '/home/me/.local/state/heimdall/heimdall.jsonl' },
+    ]);
+  },
+);
+
+test.skipIf(!unprivileged || spareGroup === undefined)(
+  'a new log of a system service is open to its group only where the folder gives that group',
+  async () => {
+    const box = sandbox();
+    const own = join(box.root, 'own');
+    const other = join(box.root, 'other');
+    for (const folder of [own, other]) {
+      mkdirSync(folder);
+    }
+    chownSync(own, process.getuid?.() ?? rootId, spareGroup ?? rootId);
+    // Linux needs the set-group-ID bit for new files to take the folder's group.
+    chmodSync(own, 0o2755);
+    const settings = (folder: string) => ({
+      file: join(folder, 'n.jsonl'),
+      group: spareGroup ?? 0,
+    });
+    const facts = { env: serviceEnv(), onError: 'print', uid: 999 } as const;
+    for (const folder of [own, other]) {
+      const result = await run(box, bursts(1), facts, settings(folder));
+      expect(result.stdout).toBe('');
+    }
+    expect(statSync(join(own, 'n.jsonl')).gid).toBe(spareGroup);
+    expect(statSync(join(own, 'n.jsonl')).mode & permissionBits).toBe(0o640);
+    expect(statSync(join(other, 'n.jsonl')).mode & permissionBits).toBe(0o600);
+  },
+);
 
 test('the application log level variable overrides the author before records are filtered', async () => {
   const box = sandbox();

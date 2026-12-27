@@ -387,6 +387,39 @@ function rootProgramNote({ command, label, name, path }: RootProgram): string {
   return `An account other than root can change ${escapeControlCharacters(path)}, so it can run a program of its own as root through ${escapeControlCharacters(label)}. Install ${escapeControlCharacters(name)} in a folder that root alone can change, such as /usr/local/bin, then run ${escapeControlCharacters(command)} again.`;
 }
 
+/** What the account cannot write its log in. */
+interface UnwritableLog {
+  readonly account: string;
+  readonly folder: string;
+  readonly label: string;
+  readonly path: string;
+}
+
+function logFolderUnwritableNote({ account, folder, label, path }: UnwritableLog): string {
+  return `${escapeControlCharacters(account)} cannot write to the folder ${escapeControlCharacters(folder)}, so ${escapeControlCharacters(label)} keeps no log at ${escapeControlCharacters(path)}. Create the folder if it is missing, and give ${escapeControlCharacters(account)} write access to it.`;
+}
+
+function logFileUnwritableNote(account: string, label: string, path: string): string {
+  return `${escapeControlCharacters(account)} cannot write to ${escapeControlCharacters(path)}, so ${escapeControlCharacters(label)} keeps no log there. Give ${escapeControlCharacters(account)} write access to that file, or move it away.`;
+}
+
+function logBesideOutputNote(label: string, path: string, output: string): string {
+  return `${escapeControlCharacters(label)} keeps no log at ${escapeControlCharacters(path)}, because only root can change the folder of its output, ${escapeControlCharacters(output)}. The two need different folders.`;
+}
+
+/** The folder that gives new files another group than the author's. */
+interface OtherGroup {
+  readonly folder: string;
+  readonly group: number;
+  /** Whether new files take the folder's group without the set-group-ID bit, as on macOS. */
+  readonly inherits: boolean;
+  readonly path: string;
+}
+
+function logGroupNote({ folder, group, inherits, path }: OtherGroup): string {
+  return `The group ${String(group)} cannot read the log at ${escapeControlCharacters(path)}, because new files in ${escapeControlCharacters(folder)} do not take that group. Run sudo chgrp ${String(group)} ${escapeControlCharacters(folder)}${inherits ? '' : `, then sudo chmod g+s ${escapeControlCharacters(folder)}`}.`;
+}
+
 function timedOutNote({ manager, report, target }: UnreadableCall, seconds: number): string {
   return `${escapeControlCharacters(manager)} did not report ${escapeControlCharacters(target)} within ${String(seconds)} seconds, so status ended the call. Run ${escapeControlCharacters(report)} to see why.`;
 }
@@ -452,6 +485,10 @@ export {
   rootInAnotherHome,
   rootInAnotherHomeOrSystem,
   rootProgramNote,
+  logBesideOutputNote,
+  logFileUnwritableNote,
+  logFolderUnwritableNote,
+  logGroupNote,
   systemCheckServiceStopped,
   systemNeedsRoot,
   systemOutputFolderBlocked,

@@ -18,6 +18,7 @@ import type { Refusal } from '../installation/files.js';
 import { writing } from '../installation/reach.js';
 import type { CommittedFile } from '../installation/record.js';
 import { singleLineOf } from '../lines.js';
+import { systemServiceValue, systemServiceVariable } from '../logging/system-service.js';
 import { readUserSession } from './backend.js';
 import type { Reading, Service, SessionReading } from './backend.js';
 import {
@@ -36,10 +37,11 @@ import { requireOutput } from './installed-unit.js';
 import type { Child } from './messages.js';
 import { servicePhrase } from './phrases.js';
 import { makeOutput, planInstall } from './plan.js';
-import type { InstallPlan } from './plan.js';
+import type { InstallPlan, UnitPlan } from './plan.js';
 import { isInstalled, isSystemInstead, prepare } from './prepare.js';
 import type { ChildRun, Prepared } from './prepare.js';
 import { confirmStart, startLine } from './stability.js';
+import { prepareLogs, systemLogs } from './system-logs.js';
 import type { EnvironmentContext, ServiceSettings } from './types.js';
 
 /**
@@ -151,6 +153,21 @@ function loginVariables({ account, prepared }: InstallPlan): Readonly<Record<str
     : { HOME: account.home, LOGNAME: account.name, USER: account.name };
 }
 
+/** The variable that tells a system service where its log goes, for an application that keeps one. */
+function systemServiceVariables({ account, prepared }: InstallPlan): Record<string, string> {
+  const { logFiles, name } = prepared.run;
+  const [file] = logFiles?.files ?? [];
+  return account === undefined || file === undefined
+    ? {}
+    : {
+        [systemServiceVariable(name)]: systemServiceValue({
+          account: account.name,
+          home: account.home,
+          uid: account.uid,
+        }),
+      };
+}
+
 /**
  * The variables the unit sets, sorted by name, or the refusal of one the file cannot hold: a control
  * character, or a value that repeats a variable of `host.env` outside UTF-8, whose text the runtime replaced.
@@ -163,6 +180,7 @@ function environmentOf(plan: InstallPlan, settings: ServiceSettings): readonly [
   const variables = {
     ...loginVariables(plan),
     ...settings.environment?.(host, environmentContext(plan)),
+    ...systemServiceVariables(plan),
   };
   // ES2022 has no toSorted, and Object.entries returns a new array.
   // oxlint-disable-next-line unicorn/no-array-sort
@@ -187,26 +205,69 @@ function environmentOf(plan: InstallPlan, settings: ServiceSettings): readonly [
 }
 
 /**
- * Renders the unit or refuses a value the file cannot hold. The description is read on one
- * line first, as help reads it.
+ * Renders the unit or refuses a value the file cannot hold, and answers the plan with what the unit
+ * sets. The description is read on one line first, as help reads it.
  */
-function renderUnit(plan: InstallPlan, settings: ServiceSettings): string {
+function renderUnit(
+  plan: InstallPlan,
+  settings: ServiceSettings,
+): { readonly plan: UnitPlan; readonly text: string } {
   const { account, output, prepared, program, workingDirectory } = plan;
   const { backend, run, service } = prepared;
   const description = singleLineOf(run.description) ?? run.name;
   if ([...program, description, workingDirectory, output ?? ''].some(holdsControlCharacter)) {
     throw new FatalError(unitHoldsControl(service));
   }
-  return backend.render({
+  const environment = environmentOf(plan, settings);
+  const text = backend.render({
     account: account?.name,
     description,
-    environment: environmentOf(plan, settings),
+    environment,
     label: run.label,
     output,
     stopTimeout: settings.stopTimeout,
     words: [...program, ...settings.run],
     workingDirectory,
   });
+  const variables = Object.fromEntries(environment);
+  return { plan: { ...plan, environment: variables, logs: logsOf(prepared, variables) }, text };
+}
+
+/** The log files the unit's variables give a system service, and none for a user's. */
+function logsOf(
+  { place, run }: Prepared,
+  environment: Readonly<Record<string, string>>,
+): UnitPlan['logs'] {
+  const { host, logFiles, name } = run;
+  return place.kind === 'user'
+    ? undefined
+    : systemLogs({
+        environment,
+        facts: logFiles,
+        name,
+        places: place.places,
+        platform: host.platform,
+      });
+}
+
+/** The plan with the notes about its logs, whose folders this prepares for a system service. */
+async function withLogs(plan: UnitPlan): Promise<UnitPlan> {
+  const { account, logs, output, prepared } = plan;
+  const { backend, place, run, service } = prepared;
+  if (account === undefined || logs === undefined || place.kind === 'user') {
+    return plan;
+  }
+  const notes = await prepareLogs({
+    account,
+    label: run.label,
+    logs,
+    manager: service.manager,
+    name: run.name,
+    output,
+    places: place.places,
+    platform: backend.name,
+  });
+  return { ...plan, notes: [...plan.notes, ...notes] };
 }
 
 /** Whether the unit at its path holds the rendered text and the record lists it alone with that digest. */
@@ -278,8 +339,7 @@ async function writeUnit(
 async function prepareInstall(run: ChildRun, settings: ServiceSettings) {
   const checked = prepare(run);
   requireDistributed(run);
-  const plan = await planInstall(checked, settings);
-  const text = renderUnit(plan, settings);
+  const { plan, text } = renderUnit(await planInstall(checked, settings), settings);
   const files = recordedFiles(plan.prepared, 'install');
   refuse(plan.prepared.service, targetRefusals([plan.prepared.service.unit], files));
   return { files, plan, text };
@@ -288,7 +348,7 @@ async function prepareInstall(run: ChildRun, settings: ServiceSettings) {
 /**
  * Everything `install` does before it changes the unit: the checks and refusals, whether the unit
  * is unchanged, and, unless it is, the module's reads and checks of the unit and its record, then
- * the output's folder, or a system service's output file, created. A pending plugin's file is never
+ * the output's folder, or a system service's output file and log folders, created. A pending plugin's file is never
  * unchanged: the module's install recovers and commits it, and the manager reloads the unit the run
  * that left it wrote. So a unit or record the module cannot write fails the run with no output
  * folder created.
@@ -303,8 +363,10 @@ async function readyInstall(run: ChildRun, settings: ServiceSettings) {
   if (!unchanged) {
     checkInstall(request);
   }
+  // The folders come first, because the output's own log event can be written to one of them.
+  const logged = await withLogs(plan);
   makeOutput(plan);
-  return { files, plan, request, unchanged };
+  return { files, plan: logged, request, unchanged };
 }
 
 /** Whether a user other than `uid` owns the file at `path`; a file that cannot be read has no known owner. */
@@ -351,7 +413,7 @@ function giveUnitMode(service: Service): void {
 
 /** What `install` did: its plan, whether it wrote the unit, and how it starts. */
 interface Installed {
-  readonly plan: InstallPlan;
+  readonly plan: UnitPlan;
   readonly written: boolean;
   readonly start: 'now' | 'at-login';
   /** The start window's final reading, which is running, for a unit install started. */
@@ -481,4 +543,4 @@ async function control(run: ChildRun, verb: 'restart' | 'start' | 'stop'): Promi
 }
 
 export type { Installed };
-export { control, installChild, uninstallChild };
+export { control, installChild, logsOf, uninstallChild };

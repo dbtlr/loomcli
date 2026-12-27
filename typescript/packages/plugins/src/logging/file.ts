@@ -1,4 +1,12 @@
-import { appendFileSync, closeSync, renameSync, statSync, unlinkSync } from 'node:fs';
+import {
+  appendFileSync,
+  closeSync,
+  lstatSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+} from 'node:fs';
 import { dirname, parse } from 'node:path';
 
 import { createFolders, isMissing, openLog } from './created.js';
@@ -31,6 +39,33 @@ function copyName(path: string, number: number): string {
   const { dir, ext, name } = parse(path);
   // Joining the two would drop a `..` the system resolves after a link.
   return `${dir}/${name}.${number}${ext}`;
+}
+
+/** The file a sink's path leads to, and who a file created there belongs to. */
+interface Target {
+  readonly path: string;
+  readonly ownership: Ownership;
+}
+
+/**
+ * The file the records go to: the one a link at the path leads to, so a rotation keeps the link. A
+ * file created in its place belongs to its owner, because the folder can be someone else's. A link
+ * to a missing file is left to `openLog`.
+ */
+function targetOf({ ownership, path }: FileSink): Target {
+  try {
+    if (lstatSync(path).isSymbolicLink()) {
+      const { gid, uid } = statSync(path);
+      const { group = gid, user = uid } = ownership;
+      return {
+        ownership: ownership.service ? ownership : { ...ownership, group, user },
+        path: realpathSync(path),
+      };
+    }
+  } catch {
+    // Nothing is there yet, or the append that follows reports why it cannot be read.
+  }
+  return { ownership, path };
 }
 
 /** The size of a regular file now, or 0 when it is absent or must not rotate. */
@@ -80,14 +115,18 @@ function rotate(path: string, keep: number): boolean {
  * Rotates the file when the record would take it past `maxBytes`, reporting a failure. It answers
  * whether a rotation renamed or deleted the file.
  */
-function rotateWhenFull({ keep, maxBytes, path, report }: FileSink, bytes: number): boolean {
-  const size = sizeOf(path);
+function rotateWhenFull(
+  { keep, maxBytes, path, report }: FileSink,
+  target: Target,
+  bytes: number,
+): boolean {
+  const size = sizeOf(target.path);
   // A file with nothing in it has nothing to rotate, so an oversize record lands whole in it.
   if (size === EMPTY || size + bytes <= maxBytes) {
     return false;
   }
   try {
-    return rotate(path, keep);
+    return rotate(target.path, keep);
   } catch (error) {
     report(new LoggingError('rotate', { cause: error, path }));
     return false;
@@ -95,7 +134,7 @@ function rotateWhenFull({ keep, maxBytes, path, report }: FileSink, bytes: numbe
 }
 
 /** What one append threw, or `undefined` when it wrote the record. */
-function appendFailure({ ownership, path }: FileSink, record: string): unknown {
+function appendFailure({ ownership, path }: Target, record: string): unknown {
   try {
     const descriptor = openLog(path, ownership);
     try {
@@ -113,15 +152,14 @@ function appendFailure({ ownership, path }: FileSink, record: string): unknown {
  * Appends the record with one synchronous write, creating a missing directory once. It answers the
  * failure of the step that failed, or `undefined` when the record was written.
  */
-function append(sink: FileSink, record: string): LoggingError | undefined {
-  const { ownership, path } = sink;
-  let failure = appendFailure(sink, record);
+function append(path: string, target: Target, record: string): LoggingError | undefined {
+  let failure = appendFailure(target, record);
   if (isMissing(failure)) {
-    const uncreated = createFolders(dirname(path), ownership);
+    const uncreated = createFolders(dirname(target.path), target.ownership);
     if (uncreated !== undefined) {
       return uncreated;
     }
-    failure = appendFailure(sink, record);
+    failure = appendFailure(target, record);
   }
   return failure === undefined ? undefined : new LoggingError('append', { cause: failure, path });
 }
@@ -132,8 +170,9 @@ function append(sink: FileSink, record: string): LoggingError | undefined {
  * again. A failed rotation still appends, so a record goes unwritten only when the append itself fails.
  */
 function writeRecord(sink: FileSink, record: string): Written {
-  const rotated = rotateWhenFull(sink, Buffer.byteLength(record));
-  const failure = append(sink, record);
+  const target = targetOf(sink);
+  const rotated = rotateWhenFull(sink, target, Buffer.byteLength(record));
+  const failure = append(sink.path, target, record);
   if (failure !== undefined) {
     sink.report(failure);
   }

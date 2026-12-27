@@ -20,6 +20,7 @@ import type { MockFields, Program } from '@loomcli/testing';
 
 import { format } from '../../src/format/plugin.js';
 import { logging } from '../../src/logging/plugin.js';
+import type { LoggingSettings } from '../../src/logging/plugin.js';
 import { servicePlugin } from '../../src/service/commands.js';
 import type { SystemPlaces } from '../../src/service/places.js';
 import type { ServiceSettings } from '../../src/service/types.js';
@@ -122,7 +123,7 @@ interface SystemScenario {
   readonly platform?: string;
   readonly release?: ReleaseFacts;
   readonly program?: readonly string[];
-  readonly logging?: 'console' | 'files';
+  readonly logging?: 'console' | LoggingSettings;
   /** The owner the sandbox trusts, when a case needs another than the test's user. */
   readonly owner?: number;
   readonly plugins?: readonly Plugin[];
@@ -198,14 +199,7 @@ function systemApplication(box: SystemBox, scenario: SystemScenario = {}) {
       verbose(),
       ...(scenario.logging === undefined
         ? []
-        : [
-            logging({
-              destinations:
-                scenario.logging === 'console'
-                  ? [{ to: 'console' }]
-                  : [{ file: join(box.root, 'app.log'), to: 'file' }],
-            }),
-          ]),
+        : [logging(scenario.logging === 'console' ? { to: 'console' } : scenario.logging)]),
       ...(scenario.plugins ?? []),
       servicePlugin(settings, placesIn(box.root, scenario.owner)),
     ],
