@@ -24,6 +24,19 @@ fn directory() -> Result<PathBuf, String> {
         .ok_or_else(|| messages::HOME.to_owned())
 }
 
+// A static musl launcher also runs on glibc. Follow install.sh and check the
+// host, including ldd implementations that print their version to stderr.
+fn musl_host() -> bool {
+    Command::new("ldd")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| {
+            [output.stdout, output.stderr]
+                .iter()
+                .any(|text| text.windows(4).any(|word| word == b"musl"))
+        })
+}
+
 fn asset(os: &str, arch: &str) -> Result<String, String> {
     let cpu = match arch {
         "aarch64" => "arm64",
@@ -33,21 +46,32 @@ fn asset(os: &str, arch: &str) -> Result<String, String> {
     match os {
         "macos" => Ok(format!("loom-darwin-{cpu}")),
         "linux" => {
-            let suffix = if cfg!(target_env = "musl") {
-                "-musl"
-            } else {
-                ""
-            };
+            let suffix = if musl_host() { "-musl" } else { "" };
             Ok(format!("loom-linux-{cpu}{suffix}"))
         }
         _ => Err(messages::PLATFORM.into()),
     }
 }
 
+// Only the lock holder creates staging files. A signal can skip their destructors.
+// Unlink the previous attempt before retrying so even a surviving curl can only
+// write to its old inode, and repeated interruptions cannot accumulate files.
+fn staging(dir: &Path, name: &str) -> io::Result<NamedTempFile> {
+    if let Err(error) = fs::remove_file(dir.join(name))
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        return Err(error);
+    }
+    tempfile::Builder::new()
+        .prefix(name)
+        .rand_bytes(0)
+        .tempfile_in(dir)
+}
+
 fn download(dir: &Path, version: &str, name: &str) -> Result<NamedTempFile, String> {
     let url =
         format!("https://github.com/dbtlr/loomcli/releases/download/typescript/v{version}/{name}");
-    let file = NamedTempFile::new_in(dir).map_err(|_| messages::cache(dir))?;
+    let file = staging(dir, ".download").map_err(|_| messages::cache(dir))?;
     let out = file.reopen().map_err(|_| messages::cache(dir))?;
     let status = Command::new("curl")
         .args([
@@ -67,6 +91,9 @@ fn download(dir: &Path, version: &str, name: &str) -> Result<NamedTempFile, Stri
         .stderr(Stdio::null())
         .status()
         .map_err(|_| messages::CURL)?;
+    if status.code() == Some(23) {
+        return Err(messages::cache(dir));
+    }
     if !status.success() {
         return Err(messages::download(&url));
     }
@@ -141,6 +168,7 @@ pub fn resolve(version: &str) -> Result<PathBuf, String> {
     let invalid = || messages::checksum(&asset, version);
     let sums = download(&dir, version, "SHA256SUMS")?;
     let listing = fs::read_to_string(sums.path()).map_err(|_| invalid())?;
+    drop(sums);
     let expected = checksum(&listing, &asset).ok_or_else(invalid)?;
     let file = download(&dir, version, &asset)?;
     if file.as_file().metadata().map_err(failure)?.len() == 0
@@ -151,8 +179,12 @@ pub fn resolve(version: &str) -> Result<PathBuf, String> {
     file.as_file()
         .set_permissions(fs::Permissions::from_mode(0o755))
         .map_err(failure)?;
-    let mut receipt = NamedTempFile::new_in(&dir).map_err(failure)?;
+    let mut receipt = staging(&dir, ".digest").map_err(failure)?;
     receipt.write_all(expected.as_bytes()).map_err(failure)?;
+    receipt
+        .as_file()
+        .set_permissions(fs::Permissions::from_mode(0o644))
+        .map_err(failure)?;
     receipt.persist(&saved).map_err(|_| messages::cache(&dir))?;
     file.persist(&tool).map_err(|_| messages::cache(&dir))?;
     Ok(tool)

@@ -248,6 +248,18 @@ fn corrupt_cache_requires_a_new_verified_download() {
         .unwrap()
         .unwrap()
         .path();
+    // A read-only user of a prefilled cache needs to read the digest as well as the tool.
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(
+        entry
+            .join("sha256")
+            .metadata()
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o444,
+        0o444
+    );
     fs::write(entry.join("loom"), "#!/bin/sh\nexit 42\n").unwrap();
     fs::remove_file(root.join("curl")).unwrap();
     let output = run();
@@ -347,4 +359,99 @@ fn simultaneous_first_runs_share_one_download_and_keep_stdin() {
             .count(),
         2
     );
+}
+
+#[test]
+fn a_manifest_error_keeps_literal_quotes_and_escapes_controls() {
+    let dir = TempDir::new().unwrap();
+    let cwd = dir.path().join("it's\nmine");
+    fs::create_dir(&cwd).unwrap();
+    fs::write(cwd.join("Cargo.toml"), "[package").unwrap();
+    let output = launch(DIRECT, dir.path())
+        .current_dir(cwd)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("it's\\u000amine/Cargo.toml")
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_uses_the_hosts_libc_for_the_asset() {
+    use std::os::unix::fs::PermissionsExt;
+    for (output, suffix) in [("musl libc", "-musl"), ("ldd (GNU libc)", "")] {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        release(root);
+        let ldd = root.join("ldd");
+        fs::write(&ldd, format!("#!/bin/sh\necho '{output}' >&2\n")).unwrap();
+        fs::set_permissions(&ldd, fs::Permissions::from_mode(0o755)).unwrap();
+        let result = launch(DIRECT, root).output().unwrap();
+        assert_eq!(result.status.code(), Some(23));
+        let requests = fs::read_to_string(root.join("requests")).unwrap();
+        let arch = if cfg!(target_arch = "aarch64") {
+            "arm64"
+        } else {
+            "x64"
+        };
+        assert!(
+            requests.ends_with(&format!("loom-linux-{arch}{suffix}\n")),
+            "{requests}"
+        );
+    }
+}
+
+#[test]
+fn a_download_write_error_points_to_cache_space_and_permissions() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    release(root);
+    fs::write(root.join("curl"), "#!/bin/sh\nexit 23\n").unwrap();
+    let output = launch(DIRECT, root).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("permissions and free space")
+    );
+}
+
+#[test]
+fn retry_reclaims_the_files_of_an_interrupted_download() {
+    use std::os::unix::process::ExitStatusExt;
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    release(root);
+    let script = fs::read_to_string(root.join("curl")).unwrap();
+    fs::write(
+        root.join("curl"),
+        script.replace(";;\n  *)", "; kill -TERM \"$PPID\" ;;\n  *)"),
+    )
+    .unwrap();
+    for binary in [DIRECT, CARGO] {
+        let output = launch(binary, root).output().unwrap();
+        assert_eq!(output.status.signal(), Some(15));
+    }
+    release(root);
+    assert_eq!(
+        launch(DIRECT, root).output().unwrap().status.code(),
+        Some(23)
+    );
+    let entry = fs::read_dir(root.join(".cache/loomcli").join(env!("CARGO_PKG_VERSION")))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    for item in fs::read_dir(entry).unwrap() {
+        let name = item.unwrap().file_name();
+        assert!(
+            matches!(name.to_str(), Some("loom" | "lock" | "sha256")),
+            "{name:?}"
+        );
+    }
 }
