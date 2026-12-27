@@ -1279,21 +1279,59 @@ describe("the system service's log", () => {
   it('leaves the folder of the output to root, and says the two need different ones', async () => {
     const box = sandbox();
     const file = join(box.places.logs, 'notes/notes.jsonl');
-    const asked = [box.places.logs, dirname(file)].map((path) => [
-      asks(box, '-w', path),
-      { code: 1 },
-    ]);
     const scenario = {
-      answers: Object.fromEntries(asked),
+      answers: {
+        ...accountAnswer('linux', 'svc', box.accountHome),
+        [asks(box, '-w', dirname(file))]: { code: 1 },
+      },
       logging: inService(file),
       settings: { output: 'notes.log' },
     };
     // The first install finds no folder, and the second finds the one the output is in.
     for (const { stdout } of [await installed(box, scenario), await installed(box, scenario)]) {
       expect(stdout).toContain(
-        `  note     com.acme.notes keeps no log at ${file}, because only root can change the folder of its output, ${box.log}. The two need different folders.\n`,
+        `  note     com.acme.notes keeps no log at ${file}, because only root can change ${dirname(file)}, which holds its output, ${box.log}. Give the log a folder that does not hold the output.\n`,
       );
       expect(folderBits(dirname(file))).toBe(0o755);
+    }
+  });
+
+  it('says a log above the output keeps none, before the folder is there', async () => {
+    const box = sandbox();
+    const file = join(box.places.logs, 'notes/notes.jsonl');
+    const output = join(box.places.logs, 'notes/out/notes.log');
+    const { stdout } = await installed(box, { logging: inService(file), settings: { output } });
+    expect(stdout.includes(`which holds its output, ${output}. Give the log`)).toBe(uid !== 0);
+  });
+
+  it('creates a file that is missing from a folder that is there, for the account alone', async () => {
+    const box = sandbox();
+    const file = join(box.root, 'srv/notes/notes.jsonl');
+    const audit = join(box.root, 'srv/notes/audit.jsonl');
+    const settings = { output: 'notes.log', run: ['serve'] };
+    await installed(box, { logging: { file } });
+    rmSync(file);
+    await installed(box, { logging: { destinations: [{ file }, { file: audit }] }, settings });
+    for (const path of [file, audit]) {
+      expect(readFileSync(path, 'utf8')).toContain('.');
+      expect({ mode: modeOf(path), path }).toEqual({ mode: 0o600, path });
+    }
+  });
+
+  it.each([
+    ['the outer folder first', ['srv/n/notes.jsonl', 'srv/n/audit/audit.jsonl']],
+    ['the inner folder first', ['srv/n/audit/audit.jsonl', 'srv/n/notes.jsonl']],
+  ])('prepares one folder inside another, declared with %s', async (_case, words) => {
+    const box = sandbox();
+    const destinations = words.map((word) => ({ file: join(box.root, word) }));
+    const { stdout } = await installed(box, {
+      logging: { destinations },
+      settings: { output: 'notes.log' },
+    });
+    expect(stdout).not.toContain('  note ');
+    for (const { file } of destinations) {
+      expect(folderBits(dirname(file))).toBe(0o711);
+      expect(modeOf(file)).toBe(0o600);
     }
   });
 
@@ -1340,10 +1378,10 @@ describe("the system service's log", () => {
       logging: { destinations: [inService(missing), inService(present)] },
     });
     expect(stdout).toContain(
-      `  note     svc cannot write to the folder ${box.accountHome}, so com.acme.notes keeps no log at ${missing}. Create the folder if it is missing, and give svc write access to it.\n`,
+      `  note     svc cannot write to ${missing}, so com.acme.notes keeps no log there. Create the folder ${box.accountHome} if it is missing, give svc write access to it, and move away any file already at that path.\n`,
     );
     expect(stdout).toContain(
-      `  note     svc cannot write to ${present}, so com.acme.notes keeps no log there. Give svc write access to that file, or move it away.\n`,
+      `  note     svc cannot write to ${present}, so com.acme.notes keeps no log there. Create the folder ${dirname(present)} if it is missing, give svc write access to it, and move away any file already at that path.\n`,
     );
   });
 
@@ -1352,7 +1390,7 @@ describe("the system service's log", () => {
     const own = join(folder(join(box.places.logs, 'notes')), 'svc');
     writeFileSync(own, 'mine');
     const { stdout } = await installed(box, { logging: {} });
-    expect(stdout).toContain(`  note     svc cannot write to the folder ${own}, so`);
+    expect(stdout).toContain(`  note     svc cannot write to ${join(own, 'notes.jsonl')}, so`);
     expect(readFileSync(own, 'utf8')).toBe('mine');
     rmSync(own);
     const elsewhere = folder(join(box.root, 'elsewhere'), 0o700);

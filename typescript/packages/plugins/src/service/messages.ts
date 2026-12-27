@@ -399,16 +399,24 @@ interface UnwritableLog {
   readonly path: string;
 }
 
-function logFolderUnwritableNote({ account, folder, label, path }: UnwritableLog): string {
-  return `${escapeControlCharacters(account)} cannot write to the folder ${escapeControlCharacters(folder)}, so ${escapeControlCharacters(label)} keeps no log at ${escapeControlCharacters(path)}. Create the folder if it is missing, and give ${escapeControlCharacters(account)} write access to it.`;
+function logUnwritableNote({ account, folder, label, path }: UnwritableLog): string {
+  return `${escapeControlCharacters(account)} cannot write to ${escapeControlCharacters(path)}, so ${escapeControlCharacters(label)} keeps no log there. Create the folder ${escapeControlCharacters(folder)} if it is missing, give ${escapeControlCharacters(account)} write access to it, and move away any file already at that path.`;
 }
 
-function logFileUnwritableNote(account: string, label: string, path: string): string {
-  return `${escapeControlCharacters(account)} cannot write to ${escapeControlCharacters(path)}, so ${escapeControlCharacters(label)} keeps no log there. Give ${escapeControlCharacters(account)} write access to that file, or move it away.`;
+/** The log whose folder holds the service's output. */
+interface LogBesideOutput {
+  /** The log file's folder. */
+  readonly folder: string;
+  /** The service's label. */
+  readonly label: string;
+  /** The output file, in the folder or below it. */
+  readonly output: string;
+  /** The log file. */
+  readonly path: string;
 }
 
-function logBesideOutputNote(label: string, path: string, output: string): string {
-  return `${escapeControlCharacters(label)} keeps no log at ${escapeControlCharacters(path)}, because only root can change the folder of its output, ${escapeControlCharacters(output)}. The two need different folders.`;
+function logBesideOutputNote({ folder, label, output, path }: LogBesideOutput): string {
+  return `${escapeControlCharacters(label)} keeps no log at ${escapeControlCharacters(path)}, because only root can change ${escapeControlCharacters(folder)}, which holds its output, ${escapeControlCharacters(output)}. Give the log a folder that does not hold the output.`;
 }
 
 /** The folder that gives new files another group than the author's. */
@@ -493,9 +501,8 @@ export {
   rootInAnotherHomeOrSystem,
   rootProgramNote,
   logBesideOutputNote,
-  logFileUnwritableNote,
-  logFolderUnwritableNote,
   logGroupNote,
+  logUnwritableNote,
   systemCheckServiceStopped,
   systemNeedsRoot,
   systemOutputFolderBlocked,

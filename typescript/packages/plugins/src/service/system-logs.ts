@@ -130,67 +130,95 @@ function createFolder(folder: LogFolder, account: Account): void {
   }
 }
 
-/** Whether only root can change every folder on the way to `path`, as an output's are judged. */
-function isRootsOwn(path: string, places: SystemPlaces): boolean {
-  return changeableFolder(path, walk(path), places) === undefined;
+/**
+ * Whether only root can change the way to a folder: every folder above one that exists, and every
+ * one there is for a missing one, with the platform's log folder passing as it does for an output.
+ */
+function isRootsWay({ path }: LogFolder, places: SystemPlaces): boolean {
+  const walked = walk(path);
+  const last = -1;
+  const above = existsSync(path) ? walked.slice(none, last) : walked;
+  return changeableFolder(path, above, places) === undefined;
+}
+
+/** Whether the service's output is in the folder or below it, which only root may change. */
+function holdsOutput(path: string, { account, output }: Preparing): boolean {
+  return account.uid !== root && output !== undefined && isBelow(dirname(output), path);
+}
+
+/** The folders `install` may work in, and those it gives to the account, the deepest first. */
+interface Judged {
+  readonly open: readonly LogFolder[];
+  /** Loom's own folder, and each one that is missing. */
+  readonly given: readonly LogFolder[];
+}
+
+function depthOf({ path }: LogFolder): number {
+  return path.split('/').length;
+}
+
+/** Judges every folder as it is before `install` changes any. */
+function judgeFolders(preparing: Preparing, own: string): Judged {
+  const { account, logs, places } = preparing;
+  const open = foldersOf(logs, own).filter(
+    (folder) =>
+      (folder.path === own || !isBelow(folder.path, account.home)) &&
+      !holdsOutput(folder.path, preparing) &&
+      attempted(() => isRootsWay(folder, places)),
+  );
+  const given = open.filter(({ path }) => {
+    const stats = lstatSync(path, { throwIfNoEntry: false });
+    return stats === undefined || (path === own && stats.isDirectory());
+  });
+  // The filter made a new array, and ES2022 has no toSorted.
+  // oxlint-disable-next-line unicorn/no-array-sort
+  return { given: given.sort((left, right) => depthOf(right) - depthOf(left)), open };
+}
+
+/** Whether a step on disk held. A log never stops an install: a note says what is wrong with it. */
+function attempted(step: () => boolean): boolean {
+  try {
+    return step();
+  } catch {
+    return false;
+  }
+}
+
+/** Gives a folder to the account, first creating it, and each one above it, when it is missing. */
+function prepareFolder(folder: LogFolder, account: Account): boolean {
+  if (lstatSync(folder.path, { throwIfNoEntry: false }) === undefined) {
+    createFolder(folder, account);
+  } else {
+    giveFolder(folder, account);
+  }
+  return true;
+}
+
+/** The group a new file of the service gets in its folder, which the folder or the account gives it. */
+function groupIn(file: SystemLog, { account, platform }: Preparing): number {
+  const folder = statSync(dirname(file.path));
+  if (account.uid === root) {
+    return file.group ?? folder.gid;
+  }
+  return platform === 'launchd' || (folder.mode & setGroupId) !== none ? folder.gid : account.gid;
 }
 
 /** Creates a log that is not there, and never one through a link. */
 const newFile = constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW | constants.O_WRONLY;
 
-/** Creates one log file for the account, with its bits. */
-function giveFile({ group, mode = none, path }: SystemLog, account: Account): void {
-  const descriptor = openSync(path, newFile, none);
+/** Creates one log file with the owner, the group, and the bits the service would give it there. */
+function createFile(file: SystemLog, preparing: Preparing): boolean {
+  const group = groupIn(file, preparing);
+  const { mode = none } = file;
+  const misses = file.group !== undefined && file.group !== group;
+  const descriptor = openSync(file.path, newFile, none);
   try {
-    fchownSync(descriptor, account.uid, group ?? account.gid);
-    fchmodSync(descriptor, mode);
+    fchownSync(descriptor, preparing.account.uid, group);
+    fchmodSync(descriptor, misses ? mode & ~groupBits : mode);
   } finally {
     closeSync(descriptor);
   }
-}
-
-/** Whether the service's output is in the folder or below it, which only root may change. */
-function holdsOutput(path: string, output: string | undefined): boolean {
-  return output !== undefined && isBelow(dirname(output), path);
-}
-
-/** Prepares Loom's own folder, which gets its owner, group, and bits again at each install. */
-function prepareOwn(folder: LogFolder, account: Account): boolean {
-  const stats = lstatSync(folder.path, { throwIfNoEntry: false });
-  if (stats === undefined) {
-    createFolder(folder, account);
-    return true;
-  }
-  if (stats.isDirectory()) {
-    giveFolder(folder, account);
-  }
-  return stats.isDirectory();
-}
-
-/**
- * Prepares a folder the author or the operator chose, with its files, because a run as root, such
- * as this install, logs to them as well and would create them for others to read. One at or below
- * the account's home is the account's, and one that exists keeps what it has.
- */
-function prepareChosen(folder: LogFolder, account: Account): boolean {
-  const { files, path } = folder;
-  if (isBelow(path, account.home) || lstatSync(path, { throwIfNoEntry: false }) !== undefined) {
-    return false;
-  }
-  createFolder(folder, account);
-  for (const file of files) {
-    giveFile(file, account);
-  }
   return true;
-}
-
-/** Prepares one folder where only root can change the way to it, and answers whether it did. */
-function prepareFolder(folder: LogFolder, own: string, preparing: Preparing): boolean {
-  const { account, output, places } = preparing;
-  if (holdsOutput(folder.path, output) || !isRootsOwn(dirname(folder.path), places)) {
-    return false;
-  }
-  return folder.path === own ? prepareOwn(folder, account) : prepareChosen(folder, account);
 }
 
 /** The nearest folder at or above `path` that exists, or the thing that is there in place of one. */
@@ -211,20 +239,15 @@ async function canWrite(
   );
 }
 
-/** Whether a new file in the folder of `file` gets a group other than the one the author named. */
-function missesGroup({ group, mode = none, path }: SystemLog, preparing: Preparing): boolean {
-  const folder = statSync(dirname(path), { throwIfNoEntry: false });
-  // Root gives each file its group itself.
-  if (
-    group === undefined ||
-    folder === undefined ||
-    preparing.account.uid === root ||
-    (mode & groupBits) === none
-  ) {
-    return false;
-  }
-  const inherits = preparing.platform === 'launchd' || (folder.mode & setGroupId) !== none;
-  return folder.gid !== group || !inherits;
+/** Whether the folder of `file` gives a new file another group than the one the author named. */
+function missesGroup(file: SystemLog, preparing: Preparing): boolean {
+  const { group, mode = none, path } = file;
+  return (
+    group !== undefined &&
+    (mode & groupBits) !== none &&
+    existsSync(dirname(path)) &&
+    groupIn(file, preparing) !== group
+  );
 }
 
 /** The note about one file, or none for one the account keeps as the author set it. */
@@ -236,40 +259,42 @@ async function noteOf(
   const { account, label, output, platform } = preparing;
   const { group, path } = file;
   const folder = dirname(path);
-  if (!(await canWrite(file, preparing))) {
-    if (output !== undefined && holdsOutput(folder, output)) {
-      return servicePhrase('logBesideOutputNote', label, path, output);
-    }
-    return existsSync(path)
-      ? servicePhrase('logFileUnwritableNote', account.name, label, path)
-      : servicePhrase('logFolderUnwritableNote', { account: account.name, folder, label, path });
+  // `install` makes a missing folder of the output after this, so the folders above it say nothing.
+  const besideOutput = output !== undefined && holdsOutput(folder, preparing);
+  const writable = !(besideOutput && !existsSync(folder)) && (await canWrite(file, preparing));
+  if (!writable) {
+    return besideOutput
+      ? servicePhrase('logBesideOutputNote', { folder, label, output, path })
+      : servicePhrase('logUnwritableNote', { account: account.name, folder, label, path });
   }
   return group !== undefined && !prepared && missesGroup(file, preparing)
     ? servicePhrase('logGroupNote', { folder, group, inherits: platform === 'launchd', path })
     : undefined;
 }
 
-/** Prepares each folder it can, and answers those it did. A log never stops an install. */
-function prepareFolders(preparing: Preparing): ReadonlySet<string> {
-  const { account, logs, name, places } = preparing;
-  const own = join(places.logs, name, account.name);
-  const prepared = foldersOf(logs, own).filter((folder) => {
-    try {
-      return prepareFolder(folder, own, preparing);
-    } catch {
-      // The note about each file in the folder says what the account cannot do there.
-      return false;
-    }
-  });
-  return new Set(prepared.map(({ path }) => path));
+/** Whether `install` creates the file: a missing one outside Loom's own folder, where it may write. */
+async function isCreatable(file: SystemLog, preparing: Preparing): Promise<boolean> {
+  return (
+    existsSync(dirname(file.path)) &&
+    lstatSync(file.path, { throwIfNoEntry: false }) === undefined &&
+    (await canWrite(file, preparing))
+  );
 }
 
-/**
- * Prepares the folder of each file for the account and answers a note for each file it cannot keep
- * as set.
- */
-async function prepareLogs(preparing: Preparing): Promise<readonly Phrase[]> {
-  const prepared = prepareFolders(preparing);
+/** Creates each missing file a run as root would log to as well, in the folders it may work in. */
+async function createFiles(folders: readonly LogFolder[], preparing: Preparing): Promise<void> {
+  for (const file of folders.flatMap(({ files }) => files)) {
+    if (await isCreatable(file, preparing)) {
+      attempted(() => createFile(file, preparing));
+    }
+  }
+}
+
+/** The notes about the files the account cannot keep as set, in declaration order. */
+async function notesOf(
+  prepared: ReadonlySet<string>,
+  preparing: Preparing,
+): Promise<readonly Phrase[]> {
   const notes: Phrase[] = [];
   for (const file of preparing.logs) {
     const note = await noteOf(file, prepared.has(dirname(file.path)), preparing);
@@ -278,6 +303,19 @@ async function prepareLogs(preparing: Preparing): Promise<readonly Phrase[]> {
     }
   }
   return notes;
+}
+
+/** Prepares the folders and the files of a system service's log, and answers the notes about them. */
+async function prepareLogs(preparing: Preparing): Promise<readonly Phrase[]> {
+  const { account, name, places } = preparing;
+  const own = join(places.logs, name, account.name);
+  const { given, open } = judgeFolders(preparing, own);
+  const prepared = given.filter((folder) => attempted(() => prepareFolder(folder, account)));
+  await createFiles(
+    open.filter(({ path }) => path !== own),
+    preparing,
+  );
+  return await notesOf(new Set(prepared.map(({ path }) => path)), preparing);
 }
 
 export type { SystemLog, UnitLogs };
