@@ -355,10 +355,9 @@ jobs:
     if: >-
       ${{ !cancelled()
         && needs.plan.result == 'success'
-        && (needs.plan.outputs.recordLibraries == 'true' || needs.plan.outputs.recordTool == 'true')
+        && (needs.plan.outputs.recordLibraries == 'true' || needs.binaries.result == 'success')
         && (needs.build.result == 'success' || needs.build.result == 'skipped')
-        && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
-        && (needs.binaries.result == 'success' || needs.binaries.result == 'skipped') }}
+        && (needs.publish.result == 'success' || needs.publish.result == 'skipped') }}
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -400,7 +399,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RECORD_LIBRARIES: ${{ needs.plan.outputs.recordLibraries }}
-          RECORD_TOOL: ${{ needs.plan.outputs.recordTool }}
+          # The binaries job runs only when the tool's plan asks to record, and the tool's Release needs its binaries.
+          RECORD_TOOL: ${{ needs.binaries.result == 'success' }}
           REPOSITORY: ${{ github.repository }}
         run: |
           set -eu

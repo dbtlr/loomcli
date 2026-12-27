@@ -21,7 +21,14 @@ const workflow = z
     jobs: z.record(
       z.string(),
       z.object({
-        steps: z.array(z.object({ name: z.string(), run: z.string().optional() })),
+        if: z.string().optional(),
+        steps: z.array(
+          z.object({
+            env: z.record(z.string(), z.string()).optional(),
+            name: z.string(),
+            run: z.string().optional(),
+          }),
+        ),
       }),
     ),
   })
@@ -264,3 +271,41 @@ test('each artifact is uploaded over the one an earlier attempt of the run left'
     expect(upload.split('- name:')[0]).toContain('overwrite: true');
   }
 });
+
+/** Evaluates a `${{ }}` expression of the workflow, whose operators mean the same in JavaScript here. */
+function evaluate(expression: string | undefined, needs: Record<string, unknown>) {
+  const inner = /^\$\{\{(?<inner>[\s\S]*)\}\}$/u.exec(expression?.trim() ?? '')?.groups?.inner;
+  if (inner === undefined) {
+    throw new Error('The workflow holds no such expression.');
+  }
+  const source = `const needs = ${JSON.stringify(needs)}; const cancelled = () => false; String(${inner})`;
+  return spawnSync(process.execPath, ['-p', source], { encoding: 'utf8' }).stdout.trim();
+}
+
+test.each([
+  ['failed binaries and libraries to record', 'true', 'true', 'failure', 'success', 'libraries'],
+  ['failed binaries and the tool alone', 'false', 'true', 'failure', 'success', 'nothing'],
+  ['compiled binaries and both units', 'true', 'true', 'success', 'success', 'both'],
+  ['compiled binaries and the tool alone', 'false', 'true', 'success', 'skipped', 'loom'],
+  ['no binaries asked for and libraries', 'true', 'false', 'skipped', 'success', 'libraries'],
+  ['a failed publication', 'true', 'true', 'success', 'failure', 'nothing'],
+])(
+  'with %s, the record job records what it can',
+  (_case, recordLibraries, recordTool, binaries, publish, recorded) => {
+    const needs = {
+      binaries: { result: binaries },
+      build: { result: publish === 'skipped' ? 'skipped' : 'success' },
+      plan: { outputs: { recordLibraries, recordTool }, result: 'success' },
+      publish: { result: publish },
+    };
+    const job = workflow.jobs.record;
+    const env = job?.steps.find(({ name }) => name === 'Record each tag and GitHub Release')?.env;
+    const runs = evaluate(job?.if, needs) === 'true';
+    const libraryRecord = runs && evaluate(env?.RECORD_LIBRARIES, needs) === 'true';
+    const toolRecord = runs && evaluate(env?.RECORD_TOOL, needs) === 'true';
+    expect({ libraryRecord, toolRecord }).toEqual({
+      libraryRecord: recorded === 'libraries' || recorded === 'both',
+      toolRecord: recorded === 'loom' || recorded === 'both',
+    });
+  },
+);
