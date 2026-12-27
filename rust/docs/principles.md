@@ -14,7 +14,7 @@ The [shared principles](../../docs/principles.md) and [architecture](../../docs/
 ## 1. Own what Loom ships; trust the author
 
 - **`std` and `tokio` are underneath.** An author who needs a timeout, concurrency primitive, or platform facility Loom does not offer uses `std` and `tokio` directly.
-- **What Loom ships here** is the library crates under `rust/crates/` and the files they write. Author code is trusted. `Result` is the ordinary failure path for actions, views, encoders, and hooks; a panic in author code is Rust's own report of a broken invariant and core does not catch unwinds around author futures.
+- **What Loom ships here** includes the library crates under `rust/crates/`, the Cargo launcher under `rust/launcher/` and the files they write. Author code is trusted. `Result` is the ordinary failure path for actions, views, encoders, and hooks; a panic in author code is Rust's own report of a broken invariant and core does not catch unwinds around author futures.
 
 ### System calls
 

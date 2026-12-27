@@ -213,7 +213,7 @@ The [agents guide](docs/guide/agents.md) covers each of these end to end.
 
 The [lessons](examples/README.md) each teach one technique, and match the reference's lessons question for question.
 
-The toolchain is not in this tree: the reference's `loom` serves a Rust package through its Rust language adapter, and [Shipping](docs/guide/shipping.md#the-loom-toolchain) shows what it does for one.
+The [Cargo launcher](launcher/README.md) runs the shared `loom` toolchain as `loom` or `cargo loom`. Its Rust language adapter serves one package at a time, and [Shipping](docs/guide/shipping.md#the-loom-toolchain) shows what it does for one.
 
 ## Checks
 

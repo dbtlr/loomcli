@@ -12,6 +12,8 @@
  *   `--language` that disagrees fails with code 2 and writes nothing.
  * - TypeScript's pieces. `--linter`, `--test-runner`, and `--only tsconfig` in a Rust package fail
  *   with code 2 and write nothing.
+ * - Full init pins the running CLI once in the standalone or workspace manifest, keeping
+ *   authored TOML and existing pins. Invalid pins fail before a write. Partial runs never pin.
  * - The piece `package`. Init runs `cargo add loomcli-core` and `cargo add --dev loomcli-testing` for only the crates the package does not declare in any dependency table, a
  *   `[target.<cfg>]` table or a renamed dependency included, and prints one line for each crate it
  *   adds. A run whose pieces leave out `package` runs no cargo. A missing cargo, or a `cargo add`
@@ -179,6 +181,7 @@ test('in an empty directory --language rust scaffolds a new Rust application and
     stderr: noRepository,
     stdout: [
       'Wrote Cargo.toml.',
+      'Added package.metadata.loom.cli-version to Cargo.toml.',
       'Wrote src/application.rs.',
       'Wrote src/lib.rs.',
       'Wrote src/main.rs.',
@@ -194,6 +197,9 @@ test('in an empty directory --language rust scaffolds a new Rust application and
     ].join('\n'),
   });
   expect(read(directory, 'Cargo.toml')).toContain(cargoManifest('notes'));
+  expect(read(directory, 'Cargo.toml')).toContain(
+    `[package.metadata.loom]\ncli-version = "${loomVersion}"\n`,
+  );
   expect(read(directory, 'src/application.rs')).toBe(rustApplicationModule('notes'));
   expect(read(directory, 'src/lib.rs')).toBe(rustLibraryRoot);
   expect(read(directory, 'src/main.rs')).toBe(rustEntry('notes'));
@@ -712,4 +718,110 @@ test('a Cargo.toml that is not TOML fails before anything is written', async () 
   expect(result.status).toBe(1);
   expect(result.stderr).toContain(`${join(directory, 'Cargo.toml')} is not valid TOML`);
   expect(snapshot(directory)).toEqual(before);
+});
+
+test('full init pins the workspace once from a member and leaves both manifests intact on a repeat', async () => {
+  const root = directoryWith({
+    'Cargo.toml': '[workspace]\nmembers = ["notes"]\n',
+    'notes/Cargo.toml': cargoToml(allCrates),
+  });
+  const member = join(root, 'notes');
+  const first = await runLoom(member, ['init']);
+  expect(first.status).toBe(0);
+  expect(first.stdout).toContain('Added workspace.metadata.loom.cli-version to ../Cargo.toml.\n');
+  const pinned = `[workspace]\nmembers = ["notes"]\n\n[workspace.metadata.loom]\ncli-version = "${loomVersion}"\n`;
+  expect(read(root, 'Cargo.toml')).toBe(pinned);
+  expect(read(member, 'Cargo.toml')).toBe(cargoToml(allCrates));
+  const second = await runLoom(member, ['init']);
+  expect(second).toMatchObject({ status: 0, stdout: '' });
+  expect(read(root, 'Cargo.toml')).toBe(pinned);
+  expect(read(member, 'Cargo.toml')).toBe(cargoToml(allCrates));
+});
+
+test('a partial init never adds a pin and full init preserves an existing pin even with --force', async () => {
+  const dir = rustPackage();
+  for (const piece of ['skill', 'package']) {
+    const again = await runLoom(dir, ['init', '--only', piece]);
+    expect(again.status).toBe(0);
+    expect(read(dir, 'Cargo.toml')).toBe(cargoToml(allCrates));
+  }
+  const custom = cargoToml(`[package.metadata.loom]\ncli-version = '0.21.0' # keep${allCrates}`);
+  put(dir, 'Cargo.toml', custom);
+  for (const args of [['--only', 'skill'], ['--force']]) {
+    const again = await runLoom(dir, ['init', ...args]);
+    expect(again.status).toBe(0);
+    expect(read(dir, 'Cargo.toml')).toBe(custom);
+  }
+});
+
+test.each(['notes', 'empty'])(
+  'an invalid workspace pin stops full init in %s before the first write',
+  async (name) => {
+    const root = directoryWith({
+      'Cargo.toml': '[workspace]\n[workspace.metadata.loom]\ncli-version = "^0.22"\n',
+      'notes/Cargo.toml': cargoToml(),
+    });
+    mkdirSync(join(root, 'empty'));
+    const before = snapshot(root);
+    const result = await runLoom(join(root, name), ['init', '--language', 'rust']);
+    expect(result).toEqual({
+      calls: [],
+      status: 1,
+      stderr: `Set workspace.metadata.loom.cli-version in ${join(root, 'Cargo.toml')} to an exact CLI version such as "0.22.0".\n`,
+      stdout: '',
+    });
+    expect(snapshot(root)).toEqual(before);
+  },
+);
+
+test('adding a workspace never silently replaces the old package pin with the running version', async () => {
+  const dir = rustPackage(
+    {},
+    `[package.metadata.loom]\ncli-version = "0.21.0"\n[workspace]\n${allCrates}`,
+  );
+  const before = snapshot(dir);
+  const result = await runLoom(dir, ['init']);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain(
+    'Move package.metadata.loom.cli-version to [workspace.metadata.loom]',
+  );
+  expect(snapshot(dir)).toEqual(before);
+});
+
+test.each([
+  [
+    '[package.metadata.loom] # keep\r\ncolor = true\r\n',
+    '[package.metadata.loom] # keep\r\ncli-version = "VERSION"\r\ncolor = true\r\n',
+  ],
+  [
+    'metadata = { loom = { color = true } } # keep\n',
+    'metadata = { loom = { cli-version = "VERSION", color = true } } # keep\n',
+  ],
+  ['metadata.loom.color = true\n', 'metadata.loom.color = true\n'],
+])(
+  'full init inserts a pin beside existing metadata without rewriting other keys in %s',
+  async (source, expected) => {
+    const dir = rustPackage({}, source + allCrates);
+    const result = await runLoom(dir, ['init']);
+    expect(result.status).toBe(0);
+    const edited = read(dir, 'Cargo.toml');
+    expect(edited).toContain(expected.replace('VERSION', loomVersion));
+    expect(edited).toContain(`cli-version = "${loomVersion}"`);
+    const again = await runLoom(dir, ['init']);
+    expect(again.status).toBe(0);
+    expect(read(dir, 'Cargo.toml')).toBe(edited);
+  },
+);
+
+test.each([
+  'metadata.loom = false',
+  'metadata.loom.cli-version = 42',
+  'metadata.loom.cli-version = "latest"',
+])('full init stops before editing invalid package metadata %s', async (setting) => {
+  const dir = rustPackage({}, `${setting}\n${allCrates}`);
+  const before = snapshot(dir);
+  const result = await runLoom(dir, ['init']);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('Set package.metadata.loom.cli-version');
+  expect(snapshot(dir)).toEqual(before);
 });

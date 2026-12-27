@@ -42,14 +42,14 @@ When the Application's name differs from the binary's, a binary that `install.sh
 
 ## Publish the release shape
 
-`install.sh`, self-update, and the Homebrew formula read one [release shape](../../../../docs/toolchain/install.md#the-release-shape), which your release workflow publishes. A workflow for version 1.4.0 of `notes`, run after the cut is committed, looks like this:
+`install.sh`, self-update, and the Homebrew formula read one [release shape](../../../../docs/toolchain/install.md#the-release-shape), which your release workflow publishes. Use the [same pinned CLI](toolchain.md#run-loom-beside-cargo) as the checkout. A workflow for version 1.4.0 of `notes`, run after the cut is committed, looks like this:
 
 ```sh
 for target in aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu \
   aarch64-unknown-linux-gnu x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
-  npx @loomcli/loom build --release --target "$target"
+  loom build --release --target "$target"
 done
-gh release create v1.4.0 dist/notes-* dist/SHA256SUMS --notes "$(npx @loomcli/loom changelog notes 1.4.0)"
+gh release create v1.4.0 dist/notes-* dist/SHA256SUMS --notes "$(loom changelog notes 1.4.0)"
 ```
 
 - **Upload each binary under its asset name.** Self-update requests the name the binary baked, which is the file name `loom build --release` wrote.

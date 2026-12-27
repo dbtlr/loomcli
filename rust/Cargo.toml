@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "examples/*", "conformance/apps/*", "conformance/harness", "docs/check", "tools/voice"]
+members = ["crates/*", "examples/*", "conformance/apps/*", "conformance/harness", "docs/check", "tools/voice", "launcher"]
 
 # The fields the published crates share. A cut sets `version` here and in each internal requirement
 # below; rust/docs/maintaining/release.md is the release procedure.
@@ -60,6 +60,8 @@ nix = { version = "0.32", default-features = false }
 dns-lookup = { version = "4", default-features = false }
 signal-hook = { version = "0.4", default-features = false }
 regex = { version = "1", default-features = false, features = ["std", "unicode"] }
+semver = "1"
+tempfile = "3"
 sha2 = { version = "0.11", default-features = false }
 subtle = { version = "2", default-features = false }
 unicode-normalization = { version = "0.1", default-features = false, features = ["std"] }

@@ -446,6 +446,37 @@ function withCargoString(source: string, keys: readonly string[], value: string)
   return undefined;
 }
 
+/**
+ * Add a missing CLI pin without serializing the author's TOML. Usually a new table suffices.
+ * For an existing table, try inserting the remaining dotted key after its header or opening
+ * brace. As with a version cut, reparse each edit to prove it changes only the intended key.
+ */
+function withCliPin(manifest: CargoManifest, keys: readonly string[], version: string) {
+  const { source, table } = manifest;
+  const newline = source.includes('\r\n') ? '\r\n' : '\n';
+  const entry = (start: number) => `${keys.slice(start).join('.')} = "${version}"`;
+  const header = `[${keys.slice(0, -1).join('.')}]`;
+  const appended = `${source}${newline}${header}${newline}${entry(3)}${newline}`;
+  if (changesOnly(appended, table, keys, version)) {
+    return appended;
+  }
+  for (const match of source.matchAll(/^[ \t]*\[[^\n]*\n?|\{[ \t]*/gmu)) {
+    const at = match.index + match[0].length;
+    const inline = match[0].startsWith('{');
+    for (const start of [3, 2, 1]) {
+      const insertion = inline
+        ? entry(start) + (source.slice(at).trimStart().startsWith('}') ? '' : ', ')
+        : `${match[0].endsWith('\n') ? '' : newline}${entry(start)}${newline}`;
+      const candidate = source.slice(0, at) + insertion + source.slice(at);
+      if (changesOnly(candidate, table, keys, version)) {
+        return candidate;
+      }
+    }
+  }
+  const dotted = `${entry(0)}${newline}${source}`;
+  return changesOnly(dotted, table, keys, version) ? dotted : undefined;
+}
+
 /** The manifest with the version at the keys set, a cut's edit of a version; see `withCargoString`. */
 function withCargoVersion(
   source: string,
@@ -490,6 +521,7 @@ export {
   valueAt,
   withCargoString,
   withCargoVersion,
+  withCliPin,
   workspaceRoot,
   workspaceVersionKeys,
 };
