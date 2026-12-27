@@ -234,6 +234,10 @@ function theRelease(tag: string): string {
   return `the ${escaped(tag)} Release`;
 }
 
+function theDraft(tag: string): string {
+  return `the draft of the ${escaped(tag)} Release`;
+}
+
 function theAsset(name: string): string {
   return `the ${escaped(name)} asset`;
 }
@@ -470,6 +474,7 @@ export {
   targetBelowRelease,
   theAsset,
   theAssetBytes,
+  theDraft,
   theRelease,
   theTag,
   tokenRequired,
