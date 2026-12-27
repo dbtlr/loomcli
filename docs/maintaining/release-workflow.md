@@ -212,7 +212,7 @@ A version published in part that its own release run cannot finish is superseded
 
 A version whose published bytes are defective stays on the registry with its tag and its Release. npm forbids a republication of the same version, so the next cut supersedes it in the ordinary way.
 
-A version whose packages are all published can still hold only a draft Release, when its `record` job stopped before it published the draft. The next cut can supersede that version all the same. A re-run of the old release run still finishes and publishes the old version, whether or not the draft is there, and [step 6](#loom-release-record) keeps a newer tool version as the latest. If the old version needs no Release, leave its run alone and delete the draft. Keep the tag.
+A version whose packages are all published can still hold only a draft Release, when its `record` job stopped before it published the draft. Finish it before the next cut, by the first two modes. If a newer version was released all the same, a re-run of the old release run still finishes and publishes the old version, whether or not the draft is there, and [step 6](#loom-release-record) keeps a newer tool version as the latest. If the old version then needs no Release, leave its run alone and delete the draft. Keep the tag.
 
 ## Repository settings
 
