@@ -60,11 +60,11 @@ fn release(root: &Path) {
 for url do :; done
 echo "$url" >> "$HOME/requests"
 case "$url" in
-  https://github.com/dbtlr/loomcli/releases/download/typescript/v*/SHA256SUMS)
+  https://github.com/dbtlr/loomcli/releases/download/*/v*/SHA256SUMS)
     for host in linux-x64 linux-arm64 linux-x64-musl linux-arm64-musl darwin-x64 darwin-arm64; do
       printf '{} *loom-%s\n' "$host"
     done ;;
-  https://github.com/dbtlr/loomcli/releases/download/typescript/v*/loom-*) printf '%s' '{tool}' ;;
+  https://github.com/dbtlr/loomcli/releases/download/*/v*/loom-*) printf '%s' '{tool}' ;;
   *) exit 2 ;;
 esac
 "#,
@@ -108,14 +108,13 @@ fn both_commands_replace_themselves_with_the_same_verified_tool_offline() {
     }
     let urls = fs::read_to_string(root.join("requests")).unwrap();
     assert_eq!(urls.lines().count(), 2);
-    assert!(urls.lines().all(|url| url.contains(concat!(
-        "/typescript/v",
-        env!("CARGO_PKG_VERSION"),
-        "/"
-    ))));
+    assert!(
+        urls.lines()
+            .all(|url| url.contains(concat!("/v", env!("CARGO_PKG_VERSION"), "/")))
+    );
 }
 
-fn selected(root: &Path, cwd: &Path, version: &str) {
+fn selected(root: &Path, cwd: &Path, tag: &str) {
     let requests = root.join("requests");
     fs::write(&requests, "").unwrap();
     for binary in [DIRECT, CARGO] {
@@ -126,7 +125,7 @@ fn selected(root: &Path, cwd: &Path, version: &str) {
     assert_eq!(urls.lines().count(), 2);
     assert!(
         urls.lines()
-            .all(|url| url.contains(&format!("/typescript/v{version}/"))),
+            .all(|url| url.contains(&format!("/releases/download/{tag}/"))),
         "{urls}"
     );
 }
@@ -146,12 +145,32 @@ fn nested_members_follow_the_workspace_while_excluded_packages_keep_their_pin() 
         )
         .unwrap();
     }
-    selected(root, &root.join("crates/app/src"), "0.21.0");
-    selected(root, &root.join("tools/other/src"), "0.23.0-rc.1");
+    selected(root, &root.join("crates/app/src"), "typescript/v0.21.0");
+    selected(root, &root.join("tools/other/src"), "loom/v0.23.0-rc.1");
     assert_eq!(
         launch(CARGO, root).output().unwrap().status.code(),
         Some(23)
     );
+}
+
+// Through 0.22.0 the tool shipped on the TypeScript libraries' releases.
+#[test]
+fn a_version_is_fetched_from_the_release_that_carries_it() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    release(root);
+    for (version, tag) in [
+        ("0.22.0", "typescript/v0.22.0"),
+        ("0.22.1", "loom/v0.22.1"),
+        ("0.23.0", "loom/v0.23.0"),
+    ] {
+        fs::write(
+            root.join("Cargo.toml"),
+            format!("[package]\nname='app'\nmetadata.loom.cli-version='{version}'\n"),
+        )
+        .unwrap();
+        selected(root, root, tag);
+    }
 }
 
 #[test]
@@ -185,7 +204,7 @@ fn an_explicit_workspace_can_live_outside_the_package_ancestors() {
         "[package]\nname='app'\nworkspace='../workspace'\n",
     )
     .unwrap();
-    selected(root, &root.join("app"), "1.0.0");
+    selected(root, &root.join("app"), "loom/v1.0.0");
 }
 
 #[test]

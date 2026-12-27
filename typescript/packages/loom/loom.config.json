@@ -1,4 +1,4 @@
 {
   "paths": { "installer": "../../../install.sh" },
-  "tagPrefix": "typescript/"
+  "tagPrefix": "loom/"
 }

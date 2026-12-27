@@ -153,9 +153,7 @@ test("the repository's root install.sh is the script loom init renders for @loom
   // The package's loom.config.json sets tagPrefix and puts paths.installer at the root.
   // After a change to the script, run loom init --only install in packages/loom.
   const root = new URL('../../../../install.sh', import.meta.url);
-  const rendered = renderManaged(
-    installerScript('loom', 'dbtlr/loomcli', { tagPrefix: 'typescript/' }),
-  );
+  const rendered = renderManaged(installerScript('loom', 'dbtlr/loomcli', { tagPrefix: 'loom/' }));
   expect(readFileSync(root, 'utf8')).toBe(rendered);
 });
 

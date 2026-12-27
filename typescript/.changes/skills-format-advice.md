@@ -1,0 +1,1 @@
+- Name the package to update, `@loomcli/plugins` or `@loomcli/loom`, when the skills plugin cannot read or find the skills folder a build carried. It asked for both packages at one version, and `loom` now has a [version of its own](../docs/maintaining/release-workflow.md#release-units).
