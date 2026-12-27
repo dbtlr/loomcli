@@ -95,7 +95,7 @@ test('an absent tag and Release are created at the provenance commit with the no
     {
       body: {
         body: notes,
-        draft: false,
+        draft: true,
         make_latest: 'false',
         name: 'v0.2.0',
         prerelease: false,
@@ -104,6 +104,7 @@ test('an absent tag and Release are created at the provenance commit with the no
       method: 'POST',
     },
     { contentType: 'application/gzip', name: asset, size: tarball.length },
+    { body: { draft: false, make_latest: 'false' }, method: 'PATCH' },
   ]);
   // A version through 0.20.0 keeps the bare tag of its historical release and never gains a typescript/v one.
   const writes = JSON.stringify(await endpoints.writes());
@@ -139,7 +140,7 @@ test('a tag already at the provenance commit is reused without a tag write', asy
   expect(runResult.status).toBe(0);
   const writes = await endpoints.writes();
   expect(writes.filter((write) => write.path.includes('/git/'))).toEqual([]);
-  expect(writes).toHaveLength(2);
+  expect(writes.map(({ method }) => method)).toEqual(['POST', 'POST', 'PATCH']);
 });
 
 test('a tag at another commit fails before any write', async () => {
@@ -276,7 +277,7 @@ test('--binaries uploads the six loom binaries and then SHA256SUMS after the tar
     { body: { ref: `refs/tags/${binaryTag}` }, method: 'POST' },
     { body: { tag_name: binaryTag }, method: 'POST' },
   ]);
-  expect(writes.slice(3)).toEqual([
+  expect(writes.slice(3, -1)).toEqual([
     expect.objectContaining({ contentType: 'application/gzip', name: binaryTarball }),
     ...loomBinaries.map((name) =>
       expect.objectContaining({
@@ -419,6 +420,75 @@ test('a re-run keeps every finished asset that matches the folder and uploads th
     ...missing.map((name) => expect.objectContaining({ name })),
     expect.objectContaining({ name: 'SHA256SUMS' }),
   ]);
+});
+
+// The tag object, its reference, the draft, the tarball, the six binaries, SHA256SUMS, and the publication.
+const toolWrites = 12;
+
+test.each(Array.from({ length: toolWrites }, (_unused, index) => index + 1))(
+  'a run stopped at write %i leaves nothing public, and the next run publishes one complete Release',
+  async (refuseWrite) => {
+    const { packages, root } = binaryFixture();
+    const endpoints = await startServices({
+      packages,
+      refuseWrite,
+      repository: owner,
+      tagName: binaryTag,
+      version: binaryVersion,
+    });
+    const stopped = await record(root, endpoints, undefined, '--binaries', 'binaries');
+    expect(stopped.status).toBe(1);
+    const left = await endpoints.published();
+    expect(left.latestTag).toBe('earlier');
+    expect(left.release?.draft ?? true).toBe(true);
+    const repeated = await record(root, endpoints, undefined, '--binaries', 'binaries');
+    expect(repeated).toMatchObject({ status: 0, stderr: '' });
+    const { latestTag, release } = await endpoints.published();
+    expect(latestTag).toBe(binaryTag);
+    expect(release?.draft).toBe(false);
+    expect(release?.assets.map(({ name }) => name).toSorted()).toEqual(
+      [binaryTarball, ...binaryAssets].toSorted(),
+    );
+    expect(release?.assets.every(({ state }) => state === 'uploaded')).toBe(true);
+    const writes = await endpoints.writes();
+    expect(writes.filter(({ path }) => path === `/repos/${owner}/releases`)).toHaveLength(1);
+    expect(writes.at(-1)).toMatchObject({
+      body: { draft: false, make_latest: 'true' },
+      method: 'PATCH',
+    });
+  },
+);
+
+test('a draft past the first page of the list is found and published, and no second one is created', async () => {
+  const { packages, published, root } = recordFixture();
+  const endpoints = await startServices({
+    otherReleases: 100,
+    packages,
+    release: { assets: [uploaded()], draft: true, id: 900 },
+    repository: owner,
+    tag: { annotated: true, commit: published },
+    version: '0.2.0',
+  });
+  const result = await record(root, endpoints);
+  expect(result).toMatchObject({ status: 0, stderr: '' });
+  expect(result.stdout).toContain('Reused the draft of the v0.2.0 Release.');
+  expect(result.stdout).toContain('Published the v0.2.0 Release.');
+  await expect(endpoints.writes()).resolves.toMatchObject([
+    { body: { draft: false, make_latest: 'false' }, method: 'PATCH' },
+  ]);
+});
+
+test('a published Release that lacks an asset gets it in place, and stays as public as it was', async () => {
+  const { packages, published, root } = recordFixture();
+  const endpoints = await startServices({
+    packages,
+    release: { assets: [], id: 900 },
+    repository: owner,
+    tag: { annotated: true, commit: published },
+    version: '0.2.0',
+  });
+  await expect(record(root, endpoints)).resolves.toMatchObject({ status: 0, stderr: '' });
+  await expect(endpoints.writes()).resolves.toMatchObject([{ name: asset }]);
 });
 
 test('a Release that carries every binary and SHA256SUMS as the folder holds them changes nothing', async () => {

@@ -145,17 +145,24 @@ export async function readBytes(
   });
 }
 
-export async function writeJson(policy: HttpPolicy, url: string, token: string, body: unknown) {
-  return within('POST', url, policy.requestTimeoutMs, async (signal) => {
-    const response = await send('POST', url, {
+/** Sends a JSON body: `POST` creates a resource, and `PATCH` changes the one at the URL. */
+export async function writeJson(
+  policy: HttpPolicy,
+  method: 'PATCH' | 'POST',
+  url: string,
+  token: string,
+  body: unknown,
+) {
+  return within(method, url, policy.requestTimeoutMs, async (signal) => {
+    const response = await send(method, url, {
       body: JSON.stringify(body),
       headers: { ...headers(token), 'content-type': 'application/json' },
       signal,
     });
     if (!response.ok) {
-      throw await refuse('POST', url, response);
+      throw await refuse(method, url, response);
     }
-    const text = await bodyOf('POST', url, async () => response.text());
+    const text = await bodyOf(method, url, async () => response.text());
     return parseJson(url, text);
   });
 }

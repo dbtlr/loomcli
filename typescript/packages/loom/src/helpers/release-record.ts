@@ -5,15 +5,17 @@ import {
   binariesRequired,
   carriedAssetDisagrees,
   commitOutsideCheckout,
-  createdRelease,
+  createdDraft,
   createdTag,
   deletedAsset,
   keptAsset,
   onRegistry,
   provenanceNotOurs,
   provenanceOf,
+  publishedDraft,
   readFromRegistry,
   recorded,
+  reusedDraft,
   reusedRelease,
   reusedTag,
   tagAwayFromPublication,
@@ -28,11 +30,13 @@ import {
   verifiedTarball,
 } from '../commands/release/messages.js';
 import {
-  createRelease,
+  createDraftRelease,
   createTag,
   isUploadedAsset,
+  publishRelease,
   readAssetBytes,
   readAssets,
+  readDraftRelease,
   readRelease,
   readTagCommit,
   removeAsset,
@@ -191,6 +195,8 @@ export interface RecordRequest {
 // Reconciles the tag, the Release, and its assets with the versions the registry already carries.
 // Every step reads before it writes, and the bytes are verified before the first write.
 // The tool's binaries are checked against their SHA256SUMS and the Release before the first write too.
+// The installer reads the latest Release and fails on one that lacks a binary or SHA256SUMS.
+// So a new Release stays a draft until it carries every asset, and publishing it is the last write.
 export async function recordRelease(request: RecordRequest): Promise<string> {
   const { plan, retry } = request;
   const version = plan.version;
@@ -225,7 +231,7 @@ export async function recordRelease(request: RecordRequest): Promise<string> {
   if (tagged !== undefined && tagged !== commit) {
     throw new Error(tagAwayFromPublication(tag, tagged, version, commit));
   }
-  const found = await readRelease(target, tag);
+  const found = (await readRelease(target, tag)) ?? (await readDraftRelease(target, tag));
   if (found !== undefined && binaries.length > 0) {
     await requireCarriedBinariesAgree(
       target,
@@ -242,18 +248,23 @@ export async function recordRelease(request: RecordRequest): Promise<string> {
   } else {
     lines.push(reusedTag(tag, commit));
   }
+  const release = found ?? (await createDraftRelease(target, tag, plan.notes));
   if (found === undefined) {
-    await createRelease(target, tag, plan.notes, unit.makeLatest);
+    lines.push(createdDraft(tag));
+  } else {
+    lines.push(found.draft ? reusedDraft(tag) : reusedRelease(tag));
   }
-  const release =
-    found ?? (await until(retry, theRelease(tag), async () => readRelease(target, tag)));
-  lines.push(found === undefined ? createdRelease(tag) : reusedRelease(tag));
   const assets: Upload[] = [
     ...uploads.map(({ bytes, name }) => ({ bytes, contentType: 'application/gzip', name })),
     ...binaries.map(({ bytes, name }) => ({ bytes, contentType: binaryContentType(name), name })),
   ];
   for (const upload of assets) {
     await reconcileAsset(target, retry, release, upload, lines);
+  }
+  if (release.draft) {
+    await publishRelease(target, release.id, unit.makeLatest);
+    await until(retry, theRelease(tag), async () => readRelease(target, tag));
+    lines.push(publishedDraft(tag));
   }
   lines.push(recorded(tag));
   return `${lines.join('\n')}\n`;

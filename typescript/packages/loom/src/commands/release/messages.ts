@@ -271,8 +271,16 @@ function reusedTag(tag: string, commit: string): string {
   return `Reused the tag ${escaped(tag)} at ${escaped(commit)}.`;
 }
 
-function createdRelease(tag: string): string {
-  return `Created the ${escaped(tag)} Release.`;
+function createdDraft(tag: string): string {
+  return `Created the ${escaped(tag)} Release as a draft.`;
+}
+
+function reusedDraft(tag: string): string {
+  return `Reused the draft of the ${escaped(tag)} Release.`;
+}
+
+function publishedDraft(tag: string): string {
+  return `Published the ${escaped(tag)} Release.`;
 }
 
 function reusedRelease(tag: string): string {
@@ -400,7 +408,7 @@ export {
   cleanCheckoutRequired,
   commitOutsideCheckout,
   conflictingFormulaChecksums,
-  createdRelease,
+  createdDraft,
   createdTag,
   deletedAsset,
   formulaCargoRepositoryRequired,
@@ -438,6 +446,7 @@ export {
   provenanceNotOurs,
   provenanceOf,
   provenanceWithoutSource,
+  publishedDraft,
   readFromRegistry,
   recorded,
   refusedRequest,
@@ -445,6 +454,7 @@ export {
   releaseWithoutEntries,
   requestTimedOut,
   requestUnreached,
+  reusedDraft,
   reusedRelease,
   reusedTag,
   rollbackIncomplete,

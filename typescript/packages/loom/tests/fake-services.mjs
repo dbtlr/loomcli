@@ -10,6 +10,8 @@ const writes = [];
 let tarballRequests = 0;
 // The packument requests the registry received and held without answering.
 let heldPackumentRequests = 0;
+// The tag of the Release GitHub serves as the latest, by default an earlier release's.
+let latestTag = 'earlier';
 
 function assetName(name, version) {
   return `${name.replace(/^@/u, '').replace('/', '-')}-${version}.tgz`;
@@ -174,10 +176,37 @@ function sha256Digest(bytes) {
 function releaseBody(host) {
   return {
     assets: releaseAssets(),
+    draft: state.release.draft === true,
     id: state.release.id,
     tag_name: `${state.tagName}`,
     upload_url: `http://${state.release.uploadHost ?? host}/github/uploads/repos/${state.repository}/releases/${state.release.id}/assets{?name,label}`,
   };
+}
+
+// A write the fixture refuses stops the command there, once, so a second run goes past it.
+function refusesWrite(response) {
+  if (state.refuseWrite !== writes.length + 1) {
+    return false;
+  }
+  state.refuseWrite = undefined;
+  send(response, 503, { message: 'Service Unavailable' });
+  return true;
+}
+
+// GitHub never makes a draft the latest release.
+function markLatest(makeLatest) {
+  if (state.release.draft !== true && makeLatest === 'true') {
+    latestTag = state.tagName;
+  }
+}
+
+function acceptsMakeLatest(response, body) {
+  // GitHub types make_latest as a string, and the default of a request without one is the latest.
+  const accepted = ['false', 'legacy', 'true'].includes(body.make_latest);
+  if (!accepted) {
+    send(response, 422, { message: 'make_latest is not one of "true", "false", "legacy".' });
+  }
+  return accepted;
 }
 
 function github(request, response, url, host, body) {
@@ -221,7 +250,8 @@ function github(request, response, url, host, body) {
     return;
   }
   if (request.method === 'GET' && path === `${repository}/releases/tags/${state.tagName}`) {
-    if (!state.release) {
+    // This endpoint serves published Releases alone, so a draft is missing here.
+    if (!state.release || state.release.draft) {
       missing(response);
       return;
     }
@@ -229,14 +259,40 @@ function github(request, response, url, host, body) {
     return;
   }
   if (request.method === 'POST' && path === `${repository}/releases`) {
-    // GitHub types make_latest as a string, and the default of a request without one is the latest.
-    if (!['false', 'legacy', 'true'].includes(body.make_latest)) {
-      send(response, 422, { message: 'make_latest is not one of "true", "false", "legacy".' });
+    if (!acceptsMakeLatest(response, body)) {
       return;
     }
     writes.push({ body, method: 'POST', path });
-    state.release = { assets: [], id: 900 };
+    state.release = { assets: [], draft: body.draft, id: 900 };
+    markLatest(body.make_latest);
     send(response, 201, releaseBody(host));
+    return;
+  }
+  // The list holds the drafts too, for a token that can write, after the published Releases the fixture puts first.
+  if (request.method === 'GET' && path === `${repository}/releases`) {
+    const size = Number(url.searchParams.get('per_page') ?? 30);
+    const start = (Number(url.searchParams.get('page') ?? 1) - 1) * size;
+    const others = Array.from({ length: state.otherReleases ?? 0 }, (_unused, index) => ({
+      assets: [],
+      draft: false,
+      id: 1000 + index,
+      tag_name: `other/v0.0.${index}`,
+      upload_url: `http://${host}/github/uploads/other`,
+    }));
+    const visible =
+      state.release && (!state.release.draft || request.headers.authorization !== undefined);
+    const all = visible ? [...others, releaseBody(host)] : others;
+    send(response, 200, all.slice(start, start + size));
+    return;
+  }
+  if (request.method === 'PATCH' && path === `${repository}/releases/${state.release?.id}`) {
+    if (!acceptsMakeLatest(response, body)) {
+      return;
+    }
+    writes.push({ body, method: 'PATCH', path });
+    state.release.draft = body.draft;
+    markLatest(body.make_latest);
+    send(response, 200, releaseBody(host));
     return;
   }
   if (request.method === 'GET' && path === `${repository}/releases/${state.release?.id}/assets`) {
@@ -274,6 +330,13 @@ function github(request, response, url, host, body) {
 
 function upload(request, response, url, body) {
   const name = url.searchParams.get('name');
+  if (state.refuseWrite === writes.length + 1) {
+    // GitHub keeps an unfinished asset of an upload that broke off.
+    state.release.assets = [...state.release.assets, { id: 400, name, size: 0, state: 'starter' }];
+  }
+  if (refusesWrite(response)) {
+    return;
+  }
   writes.push({
     contentType: request.headers['content-type'],
     method: 'POST',
@@ -309,13 +372,23 @@ const server = createServer(async (request, response) => {
   try {
     const raw = await collect(request);
     if (url.pathname === '/state') {
-      send(response, 200, { heldPackumentRequests, tarballRequests, writes });
+      const release = state.release && {
+        assets: releaseAssets().map(({ name, state: uploadState }) => ({
+          name,
+          state: uploadState,
+        })),
+        draft: state.release.draft === true,
+      };
+      send(response, 200, { heldPackumentRequests, latestTag, release, tarballRequests, writes });
     } else if (url.pathname.startsWith('/registry/')) {
       registry(request, response, url.pathname.slice('/registry'.length), host);
     } else if (url.pathname.startsWith('/github/uploads/')) {
       upload(request, response, url, raw);
     } else if (url.pathname.startsWith('/github/')) {
       const body = raw.length > 0 ? JSON.parse(raw.toString('utf8')) : undefined;
+      if (request.method !== 'GET' && refusesWrite(response)) {
+        return;
+      }
       github(request, response, url, host, body);
     } else {
       missing(response);

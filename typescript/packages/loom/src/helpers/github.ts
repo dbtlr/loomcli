@@ -1,4 +1,14 @@
-import { array, looseObject, minLength, nullish, number, pipe, string, transform } from 'valibot';
+import {
+  array,
+  boolean,
+  looseObject,
+  minLength,
+  nullish,
+  number,
+  pipe,
+  string,
+  transform,
+} from 'valibot';
 import type { InferOutput } from 'valibot';
 
 import { tagObjectMissing, uploadOriginRefused } from '../commands/release/messages.js';
@@ -34,13 +44,23 @@ const assetSchema = looseObject({
 const assetsSchema = array(assetSchema);
 
 const releaseSchema = pipe(
-  looseObject({ assets: assetsSchema, id: number(), upload_url: nonEmpty }),
+  looseObject({
+    assets: assetsSchema,
+    draft: boolean(),
+    id: number(),
+    tag_name: string(),
+    upload_url: nonEmpty,
+  }),
   transform((release) => ({
     assets: release.assets,
+    draft: release.draft,
     id: release.id,
+    tag: release.tag_name,
     uploadUrl: release.upload_url,
   })),
 );
+
+const releasesSchema = array(releaseSchema);
 
 function repositoryUrl(target: { api: string; repository: string }, path: string) {
   return `${target.api.replace(/\/+$/u, '')}/repos/${target.repository}/${path}`;
@@ -91,6 +111,7 @@ export async function readTagCommit(target: GitHubTarget, tag: string) {
   return parseOrThrow(tagObjectSchema, dereferenced.data).object.sha;
 }
 
+/** The published Release of a tag. GitHub answers this read as if a draft were absent. */
 export async function readRelease(target: GitHubTarget, tag: string) {
   const { data } = await readJson(
     target.policy,
@@ -98,6 +119,22 @@ export async function readRelease(target: GitHubTarget, tag: string) {
     target.token,
   );
   return data === undefined ? undefined : parseOrThrow(releaseSchema, data);
+}
+
+/**
+ * The draft Release of a tag, which only the list of Releases holds, and only for a token that can
+ * write to the repository. Every page is read until one names it, because GitHub documents no order.
+ */
+export async function readDraftRelease(target: GitHubWriter, tag: string) {
+  for (let page = 1; ; page += 1) {
+    const query = `releases?per_page=${String(pageSize)}&page=${String(page)}`;
+    const { data } = await readJson(target.policy, repositoryUrl(target, query), target.token);
+    const releases = parseOrThrow(releasesSchema, data);
+    const draft = releases.find((release) => release.draft && release.tag === tag);
+    if (draft !== undefined || releases.length < pageSize) {
+      return draft;
+    }
+  }
 }
 
 // The assets list is paged, and its default page holds 30 of the 1000 assets a Release can carry.
@@ -109,33 +146,48 @@ export async function readAssets(target: GitHubTarget, id: number) {
 }
 
 export async function createTag(target: GitHubWriter, tag: string, commit: string) {
-  const created = await writeJson(target.policy, repositoryUrl(target, 'git/tags'), target.token, {
+  const tagObjects = repositoryUrl(target, 'git/tags');
+  const created = await writeJson(target.policy, 'POST', tagObjects, target.token, {
     message: tag,
     object: commit,
     tag,
     type: 'commit',
   });
   const object = parseOrThrow(targetSchema, created);
-  await writeJson(target.policy, repositoryUrl(target, 'git/refs'), target.token, {
+  await writeJson(target.policy, 'POST', repositoryUrl(target, 'git/refs'), target.token, {
     ref: `refs/tags/${tag}`,
     sha: object.sha,
   });
 }
 
-/** Creates a tag's Release. GitHub types `make_latest` as a string and refuses a boolean. */
-export async function createRelease(
-  target: GitHubWriter,
-  tag: string,
-  body: string,
-  makeLatest: 'false' | 'true',
-) {
-  await writeJson(target.policy, repositoryUrl(target, 'releases'), target.token, {
+/** Creates a tag's Release as a draft, which nobody without write access sees, and answers it. */
+export async function createDraftRelease(target: GitHubWriter, tag: string, body: string) {
+  const url = repositoryUrl(target, 'releases');
+  const created = await writeJson(target.policy, 'POST', url, target.token, {
     body,
-    draft: false,
-    make_latest: makeLatest,
+    draft: true,
+    // A draft is never the latest, and publishing it decides whether the Release becomes so.
+    make_latest: 'false',
     name: tag,
     prerelease: false,
     tag_name: tag,
+  });
+  return parseOrThrow(releaseSchema, created);
+}
+
+/**
+ * Publishes a draft Release, and in the same request says whether it becomes the latest. GitHub
+ * types `make_latest` as a string and refuses a boolean.
+ */
+export async function publishRelease(
+  target: GitHubWriter,
+  id: number,
+  makeLatest: 'false' | 'true',
+) {
+  const url = repositoryUrl(target, `releases/${String(id)}`);
+  await writeJson(target.policy, 'PATCH', url, target.token, {
+    draft: false,
+    make_latest: makeLatest,
   });
 }
 
