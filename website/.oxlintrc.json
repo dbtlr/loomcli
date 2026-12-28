@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "categories": { "correctness": "error", "perf": "error", "suspicious": "error" },
-  "ignorePatterns": ["dist/**", ".astro/**"],
+  "ignorePatterns": ["dist/**", "packed/**", ".astro/**"],
   "rules": {
     // The tests visit one page after another in a single browser tab.
     "eslint/no-await-in-loop": "off"

@@ -1,7 +1,15 @@
 import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
 
+import wrangler from './wrangler.json' with { type: 'json' };
+
+// The production domain has one setting, the custom domain in wrangler.json. Without it Astro skips
+// the sitemap and warns, and the pages name no canonical address.
+const routes: { pattern: string }[] = wrangler.routes;
+const domain = routes[0]?.pattern;
+
 export default defineConfig({
+  ...(domain === undefined ? {} : { site: `https://${domain}` }),
   integrations: [
     starlight({
       customCss: ['./src/styles/docs.css'],

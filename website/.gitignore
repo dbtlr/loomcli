@@ -1,5 +1,7 @@
 node_modules/
 dist/
+packed/
+.wrangler/
 .astro/
 playwright-report/
 test-results/

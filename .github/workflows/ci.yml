@@ -27,8 +27,11 @@ jobs:
   #   only rust/ outside rust/skills/, is none and skips the Linux TypeScript test and docs jobs.
   # - conformance is true for TypeScript code or when a path is under conformance/.
   # - rust is true when a path is under rust/ or conformance/.
-  # - A path under .github/, and any other path outside the four directories above except a Markdown
-  #   file at the root, is TypeScript code and sets rust too, because it may change how either is checked.
+  # - website is true when a path is under website/. The site builds without typescript/ and rust/, so
+  #   such a path sets nothing else.
+  # - A path under .github/, and any other path outside the five directories above except a Markdown
+  #   file at the root, is TypeScript code and sets rust and website too, because it may change how any
+  #   of them is checked. brand/ is one, and the site builds from its artwork.
   # - A path under rust/skills/ is TypeScript code and sets rust too, because the @loomcli/loom build copies it.
   # Nothing under rust/ reads docs/ at build or test time, so docs/ runs only the TypeScript docs
   # tests. A push to main, or a pull request too large to list, runs everything.
@@ -42,6 +45,7 @@ jobs:
       conformance: ${{ steps.paths.outputs.conformance }}
       rust: ${{ steps.paths.outputs.rust }}
       typescript: ${{ steps.paths.outputs.typescript }}
+      website: ${{ steps.paths.outputs.website }}
     steps:
       - name: Sort the changed paths by implementation
         id: paths
@@ -56,7 +60,7 @@ jobs:
           set -euo pipefail
           # GitHub lists at most 3,000 files of a pull request, so a larger one runs everything.
           if [ "$EVENT" != pull_request ] || [ "$CHANGED_FILES" -gt 3000 ]; then
-            printf '%s\n' typescript=code conformance=true rust=true >> "$GITHUB_OUTPUT"
+            printf '%s\n' typescript=code conformance=true rust=true website=true >> "$GITHUB_OUTPUT"
             exit 0
           fi
           paths=$(gh api --paginate "repos/$REPOSITORY/pulls/$PULL_REQUEST/files" \
@@ -65,9 +69,11 @@ jobs:
           typescript_docs=false
           conformance=false
           rust=false
+          website=false
           if [ -z "$paths" ]; then
             typescript_code=true
             rust=true
+            website=true
           fi
           while IFS= read -r path; do
             case "$path" in
@@ -80,9 +86,10 @@ jobs:
               typescript/*/*) typescript_code=true ;;
               typescript/*.md) typescript_docs=true ;;
               typescript/*) typescript_code=true ;;
-              */*) typescript_code=true; rust=true ;;
+              website/*) website=true ;;
+              */*) typescript_code=true; rust=true; website=true ;;
               *.md) typescript_docs=true ;;
-              *) typescript_code=true; rust=true ;;
+              *) typescript_code=true; rust=true; website=true ;;
             esac
           done <<< "$paths"
           if [ "$typescript_code" = true ]; then
@@ -93,8 +100,8 @@ jobs:
           else
             typescript=none
           fi
-          printf '%s\n' "typescript=$typescript" "conformance=$conformance" "rust=$rust" >> "$GITHUB_OUTPUT"
-          echo "Changed paths: TypeScript $typescript, Rust $rust, TypeScript conformance $conformance"
+          printf '%s\n' "typescript=$typescript" "conformance=$conformance" "rust=$rust" "website=$website" >> "$GITHUB_OUTPUT"
+          echo "Changed paths: TypeScript $typescript, Rust $rust, TypeScript conformance $conformance, website $website"
 
   node_linux:
     needs: changes
@@ -497,7 +504,71 @@ jobs:
         run: ./scripts/build-conformance.sh
 
       - name: Run the conformance harness
-        run: "${CARGO_TARGET_DIR:-target}/debug/conformance-harness"
+        run: '"${CARGO_TARGET_DIR:-target}/debug/conformance-harness"'
+
+  # The website job checks the site and uploads the files a maintainer can publish. It runs a pull
+  # request's own code, so it holds no secret and never deploys. See website/README.md.
+  website:
+    needs: changes
+    if: needs.changes.outputs.website == 'true'
+    name: website / ubuntu-latest
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.21.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          cache: pnpm
+          cache-dependency-path: website/pnpm-lock.yaml
+          node-version: 24.24.0
+
+      # On a website-only pull request, this is the only job in this workflow that checks Markdown links.
+      - name: Check that every Markdown link resolves
+        working-directory: .
+        run: node typescript/scripts/check-links.mjs
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check types, lint and formatting
+        run: pnpm check
+
+      - name: Check how CI sorts changed paths
+        run: pnpm test:ci
+
+      - name: Install the test browser
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+
+      - name: Build the site and test it in a browser
+        run: pnpm test
+
+      - name: Pack the built site
+        run: pnpm pack:site
+
+      - name: Check the packed site on Cloudflare's local server
+        run: pnpm check:packed
+
+      # Builds of main stay as long as GitHub allows, so an earlier one can be published again.
+      - name: Upload the packed site
+        uses: actions/upload-artifact@v7
+        with:
+          name: loom-website
+          path: website/packed
+          if-no-files-found: error
+          overwrite: true
+          retention-days: ${{ github.event_name == 'push' && 90 || 14 }}
 
   # The Node, Bun and Rust verify checks cover the Linux jobs. Hugi runs the macOS jobs from
   # .github/hugi/ci.yml and posts `hugi / node_macos`, `hugi / bun_macos` and `hugi / rust_macos`,
@@ -505,7 +576,7 @@ jobs:
   node:
     name: Node LTS / verify
     if: always()
-    needs: [changes, node_linux, node_conformance, docs]
+    needs: [changes, node_linux, node_conformance, docs, website]
     runs-on: ubuntu-latest
     steps:
       - name: Require Linux or the docs tests as the change's TypeScript paths ask
@@ -540,6 +611,18 @@ jobs:
           RESULT: ${{ needs.node_conformance.result }}
         run: |
           printf 'conformance_required=%s node_conformance=%s\n' "$REQUIRED" "$RESULT"
+          case "$REQUIRED" in
+            true) test "$RESULT" = success ;;
+            false) test "$RESULT" = skipped ;;
+            *) exit 1 ;;
+          esac
+      # Branch protection requires this check, so a failing site cannot merge.
+      - name: Require the website job when the change touches the site
+        env:
+          REQUIRED: ${{ needs.changes.outputs.website }}
+          RESULT: ${{ needs.website.result }}
+        run: |
+          printf 'website_required=%s website=%s\n' "$REQUIRED" "$RESULT"
           case "$REQUIRED" in
             true) test "$RESULT" = success ;;
             false) test "$RESULT" = skipped ;;
