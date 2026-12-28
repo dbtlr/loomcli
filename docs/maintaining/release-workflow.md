@@ -1,5 +1,5 @@
 ---
-description: Trigger, jobs, commands, recovery modes, and repository settings for the workflow that publishes a release and records its tag and GitHub Release.
+description: Trigger, jobs, commands, recovery modes, and repository settings for the workflow that publishes a release, records its tag and GitHub Release, and publishes the Cargo launcher.
 binds: mixed
 ---
 
@@ -7,7 +7,7 @@ binds: mixed
 
 `.github/workflows/release.yml` releases two [units](#release-units) from the TypeScript workspace: the libraries and the Loom tool. For each unit it reconciles three records with the version in the unit's manifests: the npm registry, the annotated tag, and the GitHub Release. Merging a unit's guarded release PR is the only authorization to publish that unit. The workflow holds no registry secret, and every step reads before it writes, so a repeated run changes nothing.
 
-This workflow releases the TypeScript workspace alone. A second one, `.github/workflows/release-rust.yml`, publishes the Rust crates when a Rust release PR merges, as [Releasing the Rust crates](../../rust/docs/maintaining/release.md#the-workflow) describes. The two share the `release` environment. The [release tool](#release-tool) section says which copy of the CLI each one runs.
+After a tool release, the workflow also publishes the [Cargo launcher](#the-cargo-launcher), the `loomcli` crate, to crates.io. A second workflow, `.github/workflows/release-rust.yml`, publishes the eight Rust library crates when a Rust release PR merges, as [Releasing the Rust crates](../../rust/docs/maintaining/release.md#the-workflow) describes. The two share the `release` environment. The [release tool](#release-tool) section says which copy of the CLI each one runs.
 
 This reference documents this repository's own release, and the [toolchain reference](../toolchain/README.md) documents the public commands that act on one package directory.
 
@@ -27,6 +27,7 @@ A release unit is a set of packages that share one version, changelog, set of ch
 | Tag and Release | `typescript/v<version>` | `loom/v<version>` |
 | Release assets | One tarball for each package | The tarball, the six `loom-<platform>` binaries, and `SHA256SUMS` |
 | GitHub's latest release | Never | Always, unless a newer tool version already is |
+| Published with it | None | The [Cargo launcher](#the-cargo-launcher), at the same version |
 
 - **The shared versions.** Through 0.22.0 the tool shared the libraries' version, tag, changelog and Release. A tool version at or below 0.22.0 therefore has no release of its own. Its plan has `publish: false`, `record: false` and empty notes, and reads no changelog, registry or GitHub record.
 - **The library version the tool carries.** The tool's build reads the libraries' version from their manifests. [`loom init`](../toolchain/init.md) pins that version in a new TypeScript package. A library release reaches new packages with the next tool release.
@@ -49,7 +50,7 @@ The manifest version is the signal, not the commit subject. Only a release cut c
 
 ## Jobs
 
-Each job holds one permission, and the two writing jobs run under the `release` environment.
+Each job holds one permission, except `launcher_publish`, which also reads the repository. The three jobs that publish or record run under the `release` environment.
 
 | Job       | Runs when                | Permission        | Environment |
 | --------- | ------------------------ | ----------------- | ----------- |
@@ -59,6 +60,9 @@ Each job holds one permission, and the two writing jobs run under the `release` 
 | `binaries` | The tool's plan asks to record | `contents: read`  | None        |
 | `record`  | Either plan asks to record | `contents: write` | `release`   |
 | `outcome` | The tool's plan failed | None | None |
+| `launcher_plan` | The tool's plan succeeded, and no job before it failed | `contents: read` | None |
+| `launcher_check` | crates.io misses the launcher | `contents: read` | None |
+| `launcher_publish` | crates.io misses the launcher | `id-token: write`, `contents: read` | `release` |
 
 `plan` checks out `main` with full history, installs the release tool, and runs `loom release plan` from `typescript/` once for each unit, the libraries first. A libraries' plan that fails stops the run before anything is published. The libraries do not depend on the tool, so when only the tool's plan fails, the run still publishes and records the libraries, publishes and records nothing for the tool, and then fails: the `outcome` job runs last, prints the tool's reason, and exits with status 1. The job reports `publish` and `libraries` for both units together, `record` for each unit, and the tool's `version`, `publish` and `provenanceCommit`. `libraries` is a compact JSON array of the directories of the units that miss a publication. No job uploads the plans, because the `record` job derives them again from the same checkout.
 
@@ -71,6 +75,8 @@ npm shows the README a version was published with, so each packed README links t
 `publish` runs Node.js 24 for npm 11.5.1 or newer, which trusted publishing requires. It has no checkout, because the repository's `devEngines` setting makes npm refuse to run inside one. For each tarball it reads the registry first with `npm view <name>@<version> version`. A version the registry already carries is skipped. Every other version is published with `npm publish --access public --provenance --ignore-scripts`, and a failed publication fails the job.
 
 `record` checks out `main` with full history, installs the release tool, downloads the `release-binaries` artifact, and then, for each unit whose plan asks to record, the libraries first, runs `loom release plan` again and `loom release record` with that plan, both from `typescript/`. The registry can show a publication or its provenance some time after it, so a refused plan is made again up to five times, over 75 seconds, before the job fails. The tool's record takes `--binaries` naming the artifact's folder. The job builds nothing from the checkout. It runs after a successful publication, and also when `build` and `publish` were both skipped. It records the tool only when `binaries` succeeded. When `binaries` failed, it still records the libraries if their plan asks to, records nothing for the tool, and the run ends as failed. `binaries` is skipped when the tool's plan does not ask to record.
+
+The three `launcher_` jobs run after `record`, as [The Cargo launcher](#the-cargo-launcher) describes. They hold back nothing else, so a failure in one leaves both units published and recorded.
 
 Every third-party action is pinned to a full commit SHA with its version tag in a comment. GitHub-owned `actions/*` stay on their major tags.
 
@@ -191,7 +197,62 @@ A run that stops after it creates the draft and before it publishes it leaves th
 
 The command prints every read, reuse, and write it made.
 
+## The Cargo launcher
+
+The `loomcli` crate in `rust/launcher/` is the [Cargo launcher](../toolchain/install.md#install-loom-with-cargo). Without a pin it runs the CLI version it was built with, which is its own crate version, so it is published at the tool's version and only after the tool's Release holds the binaries it downloads.
+
+- **One version.** `rust/launcher/Cargo.toml` and the `loomcli` entry of `rust/Cargo.lock` carry the version of `typescript/packages/loom/package.json`. A tool cut sets all three, and the [PR guard](pr-guards.md#the-cargo-launcher) fails a pull request that leaves them apart. The version is independent of the Rust libraries'.
+- **No release of its own.** The launcher is not a release unit. It has no fragments, changelog, tag or GitHub Release. A change to it takes a fragment in `typescript/packages/loom/.changes/` and reaches crates.io with the next tool release, because crates.io never takes a version twice.
+- **The launcher's commit.** This is the first-parent commit on `main` that set the version in `rust/launcher/Cargo.toml`. Every run packages, checks and publishes that commit, whatever landed on `main` after it. For 0.23.0, the launcher's first version, it is later than the commit `loom/v0.23.0` names. After that it is the tool's cut commit.
+
+`rust/scripts/release.mjs` carries the logic, with `--unit launcher` on its `commit`, `plan`, `package` and `publish` commands. Without `--unit`, those commands act on the eight library crates and never on the launcher. Like the Rust workflow, each job runs the script of the commit that started the run on the sources of the launcher's commit.
+
+- **`launcher_plan`** reads the crates.io index. When the index lists the launcher's version, the job downloads that crate, checks it against the index's checksum, and reads the commit cargo recorded in it. The launcher's commit means that nothing is missing, and the run ends there. Any other commit, a crate that records none, or one packaged from a changed checkout fails the job. When the index lacks the version, the job checks [the tool's release](#the-release-behind-the-launcher).
+- **`launcher_check`** runs the launcher's tests at its commit and packages it. It then installs the crate from that package into an empty folder, with an empty cache and outside any project, and runs `loom --version` and `cargo-loom loom --version`. Each must print the launcher's version, so the published binary for the runner's platform is downloaded and verified as an operator's would be. The job hands on the package's SHA-256.
+- **`launcher_publish`** compiles nothing and restores no cache, so no dependency's code runs in the job that can ask for a token. It packages the launcher again without building it, and stops unless the SHA-256 matches. It repeats the checks of `launcher_plan`, exchanges GitHub's OIDC token for a crates.io token, and publishes. A version that reached the index in the meantime from the launcher's commit is left as it is.
+
+### The release behind the launcher
+
+A launcher is published only when all of these hold for its version:
+
+- The tag `loom/v<version>` exists, names a commit on `main`, and `typescript/packages/loom/package.json` at that commit carries the version.
+- The GitHub Release of that tag is published, not a draft.
+- The Release holds the six `loom-<platform>` binaries and `SHA256SUMS`, each one that GitHub reports as `uploaded` with a size above 0.
+- `SHA256SUMS` lists each of the six binaries with one digest, and it is the digest GitHub computed for that asset.
+
+A failure names each condition that does not hold. Nothing is uploaded to crates.io.
+
+### When the launcher stops
+
+The tool and the libraries are already released, so only the launcher waits. Until it is published or superseded, each push to `main` stops in the same place.
+
+- **A network failure or a lost runner.** Re-run the failed jobs with `gh run rerun <run-id> --failed`. An upload that reached crates.io before the failure is found in the index and kept.
+- **crates.io refuses the token exchange or the upload.** Compare the [trusted publisher](#the-launchers-trusted-publisher) with its table, then re-run the failed job.
+- **The tool's release fails a condition.** Correct that release with the [recovery](#recovery) of this page. A finished asset is never replaced, so a Release whose binaries and `SHA256SUMS` disagree is superseded by the next tool release.
+- **A defect in the workflow or in `release.mjs`.** Fix it on `main` through an ordinary PR. The merge starts a run that publishes the same launcher's commit.
+- **The launcher fails its tests or cannot be packaged.** Fix it on `main` with a tool fragment and cut the next tool version, which publishes the next launcher. The earlier version stays off crates.io, and its CLI release is unaffected.
+- **crates.io holds the version from another source.** Publish nothing more at that version, because crates.io never replaces one. Find out who published it from the crate's page. Yank it if its contents are wrong, and cut the next tool version.
+
+To publish by hand while GitHub Actions or trusted publishing is unavailable, use an account that owns `loomcli`, `cargo login`, and a signed-in `gh`. From the root of a clean checkout with full history:
+
+```sh
+git fetch origin && git switch --detach origin/main
+repository=$(pwd -P)
+mkdir -p .scratch/tmp .scratch/launcher && export TMPDIR="$repository/.scratch/tmp"
+cp rust/scripts/release.mjs .scratch/launcher/
+release="$repository/.scratch/launcher/release.mjs"
+node "$release" plan --unit launcher
+git switch --detach "$(node "$release" commit --unit launcher)"
+cd rust && cargo test --locked -p loomcli -j 4
+node "$release" package --unit launcher --sums "$repository/.scratch/launcher/SHA256SUMS"
+node "$release" publish --unit launcher --sums "$repository/.scratch/launcher/SHA256SUMS"
+```
+
+To rehearse, run the same commands in a scratch clone against [a local registry](../../rust/docs/maintaining/release.md#rehearsing-a-release), with `--registry loom-local` on `package` and with `--registry loom-local --index "file://<registry root>"` on `publish`, and `--index` alone on `plan`. The launcher's one Loom dependency, `loomcli-style`, still comes from crates.io. A rehearsal reads the tool's release from GitHub and writes nothing there.
+
 ## Recovery
+
+This section covers the two release units. [When the launcher stops](#when-the-launcher-stops) covers the Cargo launcher.
 
 Recovery has three modes. Take them in order.
 
@@ -241,12 +302,26 @@ The workflow depends on settings that live outside this repository's files.
 
   A new configuration must complete its first successful trusted publication within 48 hours. That publication validates the configuration; validated configurations do not expire under this rule. If the window lapses, delete the expired configuration and create a matching replacement before re-running the failed release job. See [trusted publisher configuration expiry](https://docs.npmjs.com/trusted-publishers/#trusted-publisher-configuration-expiry).
 
+### The launcher's trusted publisher
+
+The `loomcli` crate has a trusted publisher on crates.io, under **Settings**, then **Trusted Publishing**, on the crate's page. An owner of the crate adds it once, with exactly these values:
+
+| Field | Value |
+| --- | --- |
+| Publisher | GitHub |
+| Repository owner | `dbtlr` |
+| Repository name | `loomcli` |
+| Workflow filename | `release.yml` |
+| Environment | `release` |
+
+The eight library crates name `release-rust.yml` instead, so neither workflow can publish the other's crates. A missing publisher or a value that differs fails `launcher_publish`, except an empty Environment, which fails nothing and removes the crate's pin to `main`. Read the saved publisher back.
+
 ## Accepted risks
 
 The `record` job runs third-party code while it holds `contents: write`: the pinned `@loomcli/loom` and the packages it depends on. Every one of them is integrity-pinned by the release tool's lockfile and installed with scripts disabled, and the job installs and builds nothing from the checkout, so a new dependency version reaches the job only through a reviewed pull request.
 
 ## A run with nothing to do
 
-When each unit's version is on the registry with its tag and its Release, both plans report `publish=false` and `record=false`. The `build`, `publish`, `binaries`, and `record` jobs are all skipped, and the plan summaries are the run's result. No permission beyond `contents: read` is used, and no external record changes.
+When each unit's version is on the registry with its tag and its Release, both plans report `publish=false` and `record=false`. The `build`, `publish`, `binaries`, and `record` jobs are all skipped. When crates.io also lists the launcher from its commit, `launcher_plan` ends the run, and `launcher_check` and `launcher_publish` are skipped. The plan summaries are the run's result. No permission beyond `contents: read` is used, and no external record changes.
 
 A repository whose manifests still carry `0.0.0` ends the same way. Before the initial cut there is no version to publish and no section to read, so every push to `main` reports that `0.0.0` is the unreleased version and skips the same four jobs.

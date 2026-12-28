@@ -135,6 +135,13 @@ Follow the sections above with these differences:
    node dist/main.js changelog write --date YYYY-MM-DD
    ```
 
-   Pass the same `--target` and `--narrative` to both `write` commands when the cut has them. The diff holds the version in `package.json`, the new changelog section, and the consumed fragments. The lockfile does not change.
+   Pass the same `--target` and `--narrative` to both `write` commands when the cut has them. Then give the [Cargo launcher](../../../docs/maintaining/release-workflow.md#the-cargo-launcher) the same version. From `rust/`, with the version in `$version`:
+
+   ```sh
+   perl -pi -e "s{^version = \"[^\"]*\"\$}{version = \"$version\"}" launcher/Cargo.toml
+   cargo metadata --format-version 1 > /dev/null   # refreshes the launcher's entry in Cargo.lock
+   ```
+
+   The diff holds the version in `package.json`, `rust/launcher/Cargo.toml` and `rust/Cargo.lock`, the new changelog section, and the consumed fragments. The pnpm lockfile does not change. Run `node rust/scripts/release.mjs guard` with the PR's base and title beside `loom pr check`.
 5. **Title.** Use `chore(release): Release loom/v<version> - <description>`.
-6. **Confirm.** `@loomcli/loom` is on npm with `latest` pointing at the version, the tag `loom/v<version>` exists at the published commit, and the GitHub Release holds the tarball, the six `loom-<platform>` binaries, and `SHA256SUMS`. It is the repository's latest release, and `install.sh` with no version installs it.
+6. **Confirm.** `@loomcli/loom` is on npm with `latest` pointing at the version, the tag `loom/v<version>` exists at the published commit, and the GitHub Release holds the tarball, the six `loom-<platform>` binaries, and `SHA256SUMS`. It is the repository's latest release, and `install.sh` with no version installs it. crates.io lists `loomcli` at the version, and after `cargo install loomcli`, `loom --version` outside a project prints it.
