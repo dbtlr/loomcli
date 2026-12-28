@@ -26,18 +26,26 @@ function skillsApplication(scenario: Scenario) {
   );
 }
 
-async function run(argv: string[], scenario: Scenario) {
-  return await runOnMock(skillsApplication(scenario), {
-    argv,
-    cwd: scenario.cwd,
-    env: scenario.env,
-    home: scenario.env.HOME ?? '',
-    platform: scenario.platform ?? 'linux',
-    release: scenario.release ?? { build: 'distributed' },
-    ...(scenario.columns === undefined
-      ? {}
-      : { terminal: { columns: scenario.columns, rows: 24 } }),
-  });
+async function run(
+  argv: string[],
+  scenario: Scenario,
+  options: Parameters<typeof runOnMock>[2] = {},
+) {
+  return await runOnMock(
+    skillsApplication(scenario),
+    {
+      argv,
+      cwd: scenario.cwd,
+      env: scenario.env,
+      home: scenario.env.HOME ?? '',
+      platform: scenario.platform ?? 'linux',
+      release: scenario.release ?? { build: 'distributed' },
+      ...(scenario.columns === undefined
+        ? {}
+        : { terminal: { columns: scenario.columns, rows: 24 } }),
+    },
+    options,
+  );
 }
 
 export { run, skillsApplication };

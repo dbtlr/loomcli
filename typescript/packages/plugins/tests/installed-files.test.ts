@@ -45,7 +45,7 @@
  *   reports the path, and so does an install whose plugin's file is damaged or holds an unknown
  *   `format`. Installing a folder writes it whole and records its path; a second install whose
  *   folder drops a file and moves another into a subfolder leaves exactly the new files, even after
- *   someone edited and added files inside it; an install that no longer lists it removes it whole.
+ *   someone edited and added files inside it; an install that names it to remove removes it whole.
  *   An install over an unrecorded folder, a file, or a symbolic link at a listed folder's path
  *   refuses and writes nothing, and the force mode replaces each, removing a link without touching
  *   its target. A process killed between moving the old folder aside and renaming the new one into
@@ -1457,14 +1457,19 @@ test('an uninstall reads nothing inside a folder it leaves, and its check passes
     folderOf(box.directory, { 'SKILL.md': 'test' }),
     { files: [{ content: 'abc', generated: true, path: 'a.md' }], path: other },
   ]);
-  // A generated file that became a directory cannot be read, so a run that reads it here fails.
+  // A generated file that became a directory makes its folder a changed one, so an uninstall that
+  // Judged this folder would report it kept.
   rmSync(join(other, 'a.md'));
   mkdirSync(join(other, 'a.md'));
   const request = { plugin: 'skill', record: box.record, remove: [box.directory] };
   expect(() => {
     checkUninstall(request);
   }).not.toThrow();
-  expect(uninstalled(box, [box.directory])).toMatchObject({ removed: [box.directory] });
+  expect(uninstalled(box, [box.directory])).toEqual({
+    kept: [],
+    removed: [box.directory],
+    status: 'uninstalled',
+  });
   expect(read(box)).toMatchObject({ folders: [{ path: other }] });
 });
 

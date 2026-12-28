@@ -144,7 +144,7 @@ type InstallOutcome =
       readonly written: readonly string[];
       /** Recorded files the install no longer lists, removed because no one changed them, and recorded folders it names to remove. */
       readonly removed: readonly string[];
-      /** Recorded files the install no longer lists, kept because someone changed them. */
+      /** Recorded files the install no longer lists and recorded folders it names to remove, kept because someone changed them. */
       readonly kept: readonly string[];
       /** Unrecorded folder paths the force mode took over; the member is absent when it took none. */
       readonly replaced?: readonly string[];

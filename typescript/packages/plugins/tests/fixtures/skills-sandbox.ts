@@ -16,6 +16,8 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Writable } from 'node:stream';
+import { callbackify } from 'node:util';
 
 import { afterEach } from 'vite-plus/test';
 
@@ -89,6 +91,27 @@ interface Scenario {
   readonly umask?: number;
   readonly platform?: string;
   readonly build?: 'development' | 'distributed';
+  /** What another run does once this run writes its first line to stderr, which waits for it. */
+  readonly afterFirstLine?: () => Promise<unknown>;
+}
+
+/** A stderr that lets another run act between the first line it receives and the next. */
+function interrupted(recording: Writable, act: () => Promise<unknown>): Writable {
+  let pending: (() => Promise<unknown>) | undefined = act;
+  return new Writable({
+    write(chunk: Uint8Array, encoding, done) {
+      const next = pending;
+      pending = undefined;
+      recording.write(chunk, encoding);
+      if (next === undefined) {
+        done();
+      } else {
+        callbackify(next)((error) => {
+          done(error);
+        });
+      }
+    },
+  });
 }
 
 /** Runs `notes skills ...argv` in the sandbox, its fixture skills and environment from the scenario. */
@@ -110,7 +133,14 @@ async function run(box: Box, argv: string[], scenario: Scenario = {}) {
   if (scenario.umask !== undefined || scenario.processCeiling === true) {
     return invoke(fixture, argv, { env: { SKILLS_SCENARIO: box.scenario } });
   }
-  return await fixtureRun(argv, facts);
+  const { afterFirstLine } = scenario;
+  return await fixtureRun(
+    argv,
+    facts,
+    afterFirstLine === undefined
+      ? {}
+      : { stderr: (recording) => interrupted(recording, afterFirstLine) },
+  );
 }
 
 /** The skill names the loaders were called for, in order. */

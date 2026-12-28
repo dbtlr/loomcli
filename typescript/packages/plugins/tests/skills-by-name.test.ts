@@ -14,8 +14,9 @@
  *   new name is mentioned. A named update acts on that skill alone, where it is recorded.
  * - Uninstalling. A named uninstall removes that skill alone, a skill the application no longer
  *   declares included, and the last one takes the record and the created directories with it.
- * - Overlapping. A run that plans before another commits removes only the folders its own plan named,
- *   so both commands succeed and each skill the other installed is still there.
+ * - Overlapping. A run that plans before another commits removes only the folders its own plan named:
+ *   an install, an update, and an uninstall of the only skill it read each leave the skill another
+ *   run installed since, on disk and in the record.
  * - Names. An unknown name fails `install`, `update`, and `status` with exit 2 before a loader runs,
  *   listing every skill. A skill that is not installed gets a line from `update` and `uninstall`.
  * - Refusing. A skill in the way stops only a child that acts on it, and the step that forces past it
@@ -265,22 +266,21 @@ describe('uninstalling', () => {
 });
 
 describe('overlapping another run', () => {
+  // Every command checks both targets, then acts on claude and prints its line, then acts on agents.
   it.each([
-    ['install digest', 'install review', { digest: '# digest v2', review: '# review v2' }],
-    ['install review', 'install digest', { digest: '# digest v2', review: '# review v2' }],
-    ['update notes', 'install digest', { digest: '# digest v2', notes: '# notes v2' }],
-    ['install digest', 'update notes', { digest: '# digest v2', notes: '# notes v2' }],
-    ['uninstall notes', 'install digest', { digest: '# digest v2' }],
-    ['install digest', 'uninstall notes', { digest: '# digest v2' }],
-  ])('%s beside %s deletes no skill it did not name', async (one, two, left) => {
+    ['install review', { digest: '# digest v2', notes: '# notes v1', review: '# review v2' }],
+    ['update notes', { digest: '# digest v2', notes: '# notes v2' }],
+    ['uninstall notes', { digest: '# digest v2' }],
+  ])('%s keeps a skill another run installed since it read the record', async (words, left) => {
     const box = sandbox();
-    if (!`${one} ${two}`.includes('review')) {
-      await child(box, 'install notes');
-    }
-    const results = await Promise.all([one, two].map((words) => child(box, words, revised)));
-    expect(results.map(({ status }) => status)).toEqual([0, 0]);
-    expect(held(box, 'claude')).toEqual(left);
+    await child(box, 'install notes');
+    const result = await run(box, ['skills', ...words.split(' ')], {
+      afterFirstLine: () => child(box, 'install digest --agent agents', revised),
+      skills: revised,
+    });
+    expect(result.status).toBe(0);
     expect(held(box, 'agents')).toEqual(left);
+    expect(listed(box, 'agents').toSorted()).toEqual(Object.keys(left));
   });
 
   it('a stopped run leaves an install that writes and removes nothing with every skill in place', async () => {
