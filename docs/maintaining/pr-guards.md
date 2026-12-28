@@ -117,7 +117,7 @@ The [Cargo launcher](release-workflow.md#the-cargo-launcher) is published at the
 - The version in `rust/launcher/Cargo.toml`, the version of `loomcli` in `rust/Cargo.lock`, and the version in `typescript/packages/loom/package.json` are the same at the head.
 - In a pull request whose title begins with `chore(release)`, `rust/launcher/Cargo.toml` and `rust/Cargo.lock` differ from the merge base in the launcher's version alone.
 
-The guard names the file and the version to set. An ordinary pull request cannot change the tool's version, so it cannot change the launcher's either.
+The guard names the file and the version to set. Once the two agree on `main`, an ordinary pull request can change neither.
 
 ## GitHub Actions
 

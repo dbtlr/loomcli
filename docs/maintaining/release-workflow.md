@@ -205,20 +205,21 @@ The `loomcli` crate in `rust/launcher/` is the [Cargo launcher](../toolchain/ins
 - **No release of its own.** The launcher is not a release unit. It has no fragments, changelog, tag or GitHub Release. A change to it takes a fragment in `typescript/packages/loom/.changes/` and reaches crates.io with the next tool release, because crates.io never takes a version twice.
 - **The launcher's commit.** This is the first-parent commit on `main` that set the version in `rust/launcher/Cargo.toml`. Every run packages, checks and publishes that commit, whatever landed on `main` after it. For 0.23.0, the launcher's first version, it is later than the commit `loom/v0.23.0` names. After that it is the tool's cut commit.
 
-`rust/scripts/release.mjs` carries the logic, with `--unit launcher` on its `commit`, `plan`, `package` and `publish` commands. Without `--unit`, those commands act on the eight library crates and never on the launcher. Like the Rust workflow, each job runs the script of the commit that started the run on the sources of the launcher's commit.
+`rust/scripts/release.mjs` carries the logic, with `--unit launcher` on its `commit`, `plan`, `package` and `publish` commands. Without `--unit`, those commands act on the eight library crates and never on the launcher. `package --unit launcher` installs the packaged crate and runs both of its commands, unless `--no-verify` is given, and `publish --unit launcher` checks the tool's release itself, so a [publication by hand](#publish-the-launcher-by-hand) passes the same checks. Like the Rust workflow, each job runs the script of the commit that started the run on the sources of the launcher's commit.
 
-- **`launcher_plan`** reads the crates.io index. When the index lists the launcher's version, the job downloads that crate, checks it against the index's checksum, and reads the commit cargo recorded in it. The launcher's commit means that nothing is missing, and the run ends there. Any other commit, a crate that records none, or one packaged from a changed checkout fails the job. When the index lacks the version, the job checks [the tool's release](#the-release-behind-the-launcher).
-- **`launcher_check`** runs the launcher's tests at its commit and packages it. It then installs the crate from that package into an empty folder, with an empty cache and outside any project, and runs `loom --version` and `cargo-loom loom --version`. Each must print the launcher's version, so the published binary for the runner's platform is downloaded and verified as an operator's would be. The job hands on the package's SHA-256.
-- **`launcher_publish`** compiles nothing and restores no cache, so no dependency's code runs in the job that can ask for a token. It packages the launcher again without building it, and stops unless the SHA-256 matches. It repeats the checks of `launcher_plan`, exchanges GitHub's OIDC token for a crates.io token, and publishes. A version that reached the index in the meantime from the launcher's commit is left as it is.
+- **`launcher_plan`** reads the crates.io index. When the index lists the launcher's version, the job downloads that crate, checks it against the index's checksum, and reads the commit cargo recorded in it. The launcher's commit means that nothing is missing, and the run ends there. Any other commit, a crate that records none, or one packaged from a changed checkout fails the job. When the index lacks the version, the job checks [what the launcher needs](#the-release-behind-the-launcher).
+- **`launcher_check`** runs the launcher's tests at its commit, then `package --unit launcher`, which installs the crate from its package into an empty folder, with an empty cache and outside any project, and runs `loom --version` and `cargo-loom loom --version`. Each must print the launcher's version, so the published binary for the runner's platform is downloaded and verified as an operator's would be. The job hands on the package's SHA-256.
+- **`launcher_publish`** compiles nothing and restores no cache, so it never runs a dependency's code while it can ask for a token. It repeats the checks of `launcher_plan`, and leaves a version that has reached the index from the launcher's commit as it is. Otherwise it packages the launcher again without building it, stops unless the SHA-256 matches, exchanges GitHub's OIDC token for a crates.io token, and publishes.
 
 ### The release behind the launcher
 
-A launcher is published only when all of these hold for its version:
+A launcher is published only when all of these hold:
 
-- The tag `loom/v<version>` exists, names a commit on `main`, and `typescript/packages/loom/package.json` at that commit carries the version.
+- The tag `loom/v<version>` exists, names a commit on `main` as GitHub holds it, and `typescript/packages/loom/package.json` at that commit carries the version.
 - The GitHub Release of that tag is published, not a draft.
 - The Release holds the six `loom-<platform>` binaries and `SHA256SUMS`, each one that GitHub reports as `uploaded` with a size above 0.
 - `SHA256SUMS` lists each of the six binaries with one digest, and it is the digest GitHub computed for that asset.
+- crates.io lists a version of `loomcli-style` that satisfies the requirement in `rust/Cargo.toml` at the launcher's commit. The launcher is built from it.
 
 A failure names each condition that does not hold. Nothing is uploaded to crates.io.
 
@@ -228,10 +229,14 @@ The tool and the libraries are already released, so only the launcher waits. Unt
 
 - **A network failure or a lost runner.** Re-run the failed jobs with `gh run rerun <run-id> --failed`. An upload that reached crates.io before the failure is found in the index and kept.
 - **crates.io refuses the token exchange or the upload.** Compare the [trusted publisher](#the-launchers-trusted-publisher) with its table, then re-run the failed job.
+- **The SHA-256 differs between `launcher_check` and `launcher_publish`.** A newer compatible `loomcli-style` reached crates.io between them, and cargo records it in the package. Re-run every job with `gh run rerun <run-id>`, because the failed job alone compares with the old checksum again.
+- **crates.io lacks the `loomcli-style` the launcher requires.** The Rust version on `main` is cut and not published. [Finish that release](../../rust/docs/maintaining/release.md#when-the-workflow-stops), or publish the patch that supersedes it, then re-run every job. The launcher needs no new version.
 - **The tool's release fails a condition.** Correct that release with the [recovery](#recovery) of this page. A finished asset is never replaced, so a Release whose binaries and `SHA256SUMS` disagree is superseded by the next tool release.
 - **A defect in the workflow or in `release.mjs`.** Fix it on `main` through an ordinary PR. The merge starts a run that publishes the same launcher's commit.
 - **The launcher fails its tests or cannot be packaged.** Fix it on `main` with a tool fragment and cut the next tool version, which publishes the next launcher. The earlier version stays off crates.io, and its CLI release is unaffected.
 - **crates.io holds the version from another source.** Publish nothing more at that version, because crates.io never replaces one. Find out who published it from the crate's page. Yank it if its contents are wrong, and cut the next tool version.
+
+### Publish the launcher by hand
 
 To publish by hand while GitHub Actions or trusted publishing is unavailable, use an account that owns `loomcli`, `cargo login`, and a signed-in `gh`. From the root of a clean checkout with full history:
 
@@ -320,8 +325,10 @@ The eight library crates name `release-rust.yml` instead, so neither workflow ca
 
 The `record` job runs third-party code while it holds `contents: write`: the pinned `@loomcli/loom` and the packages it depends on. Every one of them is integrity-pinned by the release tool's lockfile and installed with scripts disabled, and the job installs and builds nothing from the checkout, so a new dependency version reaches the job only through a reviewed pull request.
 
+Two jobs of this workflow can ask for the credentials of both registries: `publish` and `launcher_publish`. npm and crates.io match a trusted publisher on the workflow file and the environment, not on the job. Neither job may compile anything, restore a cache, or run a dependency's code.
+
 ## A run with nothing to do
 
 When each unit's version is on the registry with its tag and its Release, both plans report `publish=false` and `record=false`. The `build`, `publish`, `binaries`, and `record` jobs are all skipped. When crates.io also lists the launcher from its commit, `launcher_plan` ends the run, and `launcher_check` and `launcher_publish` are skipped. The plan summaries are the run's result. No permission beyond `contents: read` is used, and no external record changes.
 
-A repository whose manifests still carry `0.0.0` ends the same way. Before the initial cut there is no version to publish and no section to read, so every push to `main` reports that `0.0.0` is the unreleased version and skips the same four jobs.
+A release unit whose manifests still carry `0.0.0` plans the same way. Before the initial cut there is no version to publish and no section to read, so its plan reports that `0.0.0` is the unreleased version and asks for nothing.
