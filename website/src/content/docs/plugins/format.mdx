@@ -1,0 +1,114 @@
+---
+title: Formatter
+description: Let people and scripts ask a command for JSON, and keep the output it already has.
+head:
+  - tag: link
+    attrs: { rel: alternate, type: text/markdown, href: /plugins/format.md }
+---
+
+import { libraryVersion } from '../../../loom-release.ts';
+
+Formatter is a Loom plugin that lets each call choose how a command shows its result. The command does the same work and returns the same data. Only the presentation changes.
+
+## Will adding JSON break my script?
+
+**Adding Formatter keeps your existing output views and defaults.** If your script reads a table today, it still gets that table. A caller can ask for JSON with `--format json`.
+
+Check the whole app first. A command that prints its own text instead of declaring a result doesn't get JSON from Formatter. Look for options and positional arguments named `format` or `fields` on other commands and command groups too, and check global options. If [Formatter adds an option](/plugins/format/#what-formatter-adds) where that name is already in use, the whole app stops running.
+
+We tested this with Loom's TypeScript packages, version {libraryVersion}. We haven't tested this example in Rust.
+
+The example command, `items`, declares a result with two rows. A table is its only view, so everyone gets the table, on a terminal or through a pipe. Adding Formatter doesn't change that:
+
+```console title="Before and after adding Formatter"
+$ items
+id  status
+A3  open
+B8  ready
+$ echo $?
+0
+$ items | cat
+id  status
+A3  open
+B8  ready
+```
+
+The flag `--format json` applies to that one call. It returns the same two rows as JSON, and the next call without the flag returns the table again:
+
+```console title="With Formatter"
+$ items --format json
+[
+  {
+    "id": "A3",
+    "status": "open"
+  },
+  {
+    "id": "B8",
+    "status": "ready"
+  }
+]
+$ echo $?
+0
+$ items
+id  status
+A3  open
+B8  ready
+```
+
+None of these calls writes anything to standard error.
+
+> **Warning:** Offering JSON is different from making it the default for a pipe. If you change the piped view to JSON, every call that doesn't name a format sends JSON to pipes, file redirects and captured runs, such as a CI job that saves the output. A script that reads the table there can break, even though a person at a terminal still sees the table.
+
+To try this in your app, [ask your agent](/guides/add-json-output/) or give it [the recipe](/cookbook/keep-a-script-working/). To change the default on purpose, see [how to make JSON the default for a pipe](/plugins/format/#make-json-the-default-for-a-pipe).
+
+## What Formatter adds
+
+Install Formatter once on the application. It adds `--format` to each command that declares a result.
+
+- `--format` takes the name of a view, such as `table`. Formatter supplies missing views named `json` for one JSON document and `jsonl` for one line of JSON per row. It keeps any views the command already defines under those names.
+- On a command that declares a result, Formatter adds `--fields` only when it supplies at least one of those views. It selects top-level fields in the views Formatter supplies. If the command defines both views itself, Formatter leaves field selection to the command.
+
+On a command group without an action, including the root of a multi-command app, Formatter adds both options but hides them from help. They still count when Loom checks for name conflicts.
+
+When the example command fails with `--format json`, the error is JSON too. It's one line on standard error, and the exit status is the same as without the flag:
+
+```console title="With Formatter"
+$ items --format json --unknown
+{"error":{"code":"unknown-option","exitCode":2,"message":"Unknown option \"--unknown\". Supply a declared option; prefix a hyphenated path with \"./\".","hints":[]}}
+$ echo $?
+2
+```
+
+## Make JSON the default for a pipe
+
+This is a separate choice from adding Formatter. In the code, it's one more line after the command's result:
+
+```ts
+.views({}, { piped: 'json' })
+```
+
+A call can still ask for the table by name:
+
+```console title="With JSON as the piped view"
+$ items
+id  status
+A3  open
+B8  ready
+$ items | cat
+[
+  {
+    "id": "A3",
+    "status": "open"
+  },
+  {
+    "id": "B8",
+    "status": "ready"
+  }
+]
+$ items --format table | cat
+id  status
+A3  open
+B8  ready
+```
+
+Before you make this change, find every script that reads the command and add `--format table` to its calls, or update the script to read JSON.
