@@ -332,6 +332,33 @@ async fn the_last_skill_takes_the_record_and_the_created_directories_with_it() {
 }
 
 #[tokio::test]
+async fn an_install_with_nothing_to_do_after_a_stopped_run_leaves_every_skill_in_place() {
+    let sandbox = sandbox();
+    let entries = || {
+        ["notes", "digest"]
+            .map(|name| optional(skill(name, 1)))
+            .to_vec()
+    };
+    child(&sandbox, "install notes digest --agent claude", entries()).await;
+    let path = record_path(&sandbox, CLAUDE);
+    let mut record: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    record["state"] = "pending".into();
+    for folder in record["folders"].as_array_mut().unwrap() {
+        let files = folder["files"].take();
+        *folder = serde_json::json!({ "path": folder["path"], "prior": files, "intended": files });
+    }
+    fs::write(&path, format!("{record}\n")).unwrap();
+    let ran = child(&sandbox, "install --agent claude", entries()).await;
+    assert_eq!(ran.status, 0);
+    assert_eq!(
+        held(&sandbox, CLAUDE),
+        holds(&[("digest", "# digest v1"), ("notes", "# notes v1")])
+    );
+    assert_eq!(listed(&sandbox, CLAUDE), ["notes", "digest"]);
+}
+
+#[tokio::test]
 async fn an_unknown_name_exits_2_lists_every_skill_and_calls_no_loader() {
     for words in [
         "install",

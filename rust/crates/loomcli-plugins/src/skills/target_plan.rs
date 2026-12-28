@@ -1,5 +1,5 @@
-//! What a global child does at one target: the skill folders it writes, the recorded ones it removes,
-//! and the ones it leaves as they are, planned from the record before anything changes.
+//! What a global child does at one target: the skill folders it writes and the recorded ones it
+//! removes, planned from the record before anything changes.
 
 use std::path::{Path, PathBuf};
 
@@ -41,33 +41,33 @@ impl Recorded {
     }
 }
 
-/// A recorded target with what a child does there: the folders it writes, the recorded folders it
-/// removes, and the paths of the ones it leaves as they are.
+/// A recorded target with what a child does there: the folders it writes and the recorded folders it
+/// removes. The module keeps every other recorded folder, one another run records after this plan
+/// included.
 pub(super) struct Wanted {
     pub(super) recorded: Recorded,
     pub(super) wanted: Vec<NamedFolder>,
     pub(super) removing: Vec<PathBuf>,
-    pub(super) keep: Vec<PathBuf>,
 }
 
 impl Wanted {
-    /// A target with the folders it writes and removes, and every other recorded folder kept.
+    /// A target with the folders it writes, and the recorded ones among the rest it removes.
     pub(super) fn new(
         recorded: Recorded,
         wanted: Vec<NamedFolder>,
         removes: impl Fn(&str) -> bool,
     ) -> Self {
-        let (removing, keep) = recorded
+        let removing = recorded
             .folders
             .iter()
             .map(|folder| folder.path.clone())
             .filter(|path| !wanted.iter().any(|named| named.folder.path == *path))
-            .partition(|path: &PathBuf| removes(&skill_of(path)));
+            .filter(|path| removes(&skill_of(path)))
+            .collect();
         Self {
             recorded,
             wanted,
             removing,
-            keep,
         }
     }
 
@@ -76,10 +76,11 @@ impl Wanted {
         self.wanted.is_empty() && self.removing.is_empty()
     }
 
-    /// Whether the child leaves the target no recorded folder, so the module uninstalls what it
-    /// records.
-    pub(super) fn leaves_none(&self) -> bool {
-        self.wanted.is_empty() && self.keep.is_empty() && !self.removing.is_empty()
+    /// Whether the child only removes folders here, which the module's uninstall does. One that
+    /// neither writes nor removes a folder goes to the module's install, which recovers a `pending`
+    /// file.
+    pub(super) fn only_removes(&self) -> bool {
+        self.wanted.is_empty() && !self.removing.is_empty()
     }
 
     /// Whether every wanted folder is recorded with digests, unchanged references and current files,

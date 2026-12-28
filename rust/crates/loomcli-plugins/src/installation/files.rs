@@ -197,7 +197,7 @@ pub struct Installed {
     /// The files and the folders written, files first, in the order listed.
     pub written: Vec<PathBuf>,
     /// Recorded files the install no longer lists, removed because no one changed them, then
-    /// recorded folders it neither lists nor keeps.
+    /// recorded folders it names to remove.
     pub removed: Vec<PathBuf>,
     /// Recorded files and folders the install would remove and leaves in place because someone edited
     /// them.
@@ -270,9 +270,10 @@ pub struct InstallRequest {
     pub files: Vec<InstalledFile>,
     /// The folders to write whole.
     pub folders: Vec<InstalledFolder>,
-    /// The recorded folders the install does not list and leaves as they are, on disk and in the
-    /// record.
-    pub keep: Vec<PathBuf>,
+    /// The recorded folders the install removes. Every other recorded folder it does not list stays,
+    /// on disk and in the record, one another run recorded since the plugin last read the file
+    /// included.
+    pub remove: Vec<PathBuf>,
     /// The startup lines to hold.
     pub lines: Vec<InstalledLine>,
     /// The startup files whose recorded lines are dropped without reading or writing the file.
@@ -314,10 +315,10 @@ impl InstallRequest {
         }
     }
 
-    /// Names the recorded folders to keep without listing them.
-    pub fn keep(self, keep: impl IntoIterator<Item = PathBuf>) -> Self {
+    /// Names the recorded folders to remove.
+    pub fn remove(self, remove: impl IntoIterator<Item = PathBuf>) -> Self {
         Self {
-            keep: keep.into_iter().collect(),
+            remove: remove.into_iter().collect(),
             ..self
         }
     }
@@ -373,11 +374,16 @@ impl InstallRequest {
     }
 }
 
-/// What an uninstall leaves alone: the startup files whose recorded lines and the recorded JSON
-/// entries that the plugin releases, each dropped without reading or writing its file.
+/// What an uninstall removes and leaves alone: the recorded folders it removes, and the startup files
+/// whose recorded lines and the recorded JSON entries that the plugin releases, each dropped without
+/// reading or writing its file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[must_use]
 pub struct UninstallRequest {
+    /// The recorded folders the uninstall removes, or `None` to remove every one. With a list, an
+    /// empty one included, every folder not on it stays, on disk and in the record, one another run
+    /// recorded since the plugin last read the file included.
+    pub remove: Option<Vec<PathBuf>>,
     /// The startup files whose recorded lines are dropped.
     pub release: Vec<PathBuf>,
     /// The recorded JSON entries that are dropped.
@@ -385,9 +391,17 @@ pub struct UninstallRequest {
 }
 
 impl UninstallRequest {
-    /// An uninstall that releases nothing.
+    /// An uninstall that removes every recorded folder and releases nothing.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Names the recorded folders to remove, and leaves every other one.
+    pub fn remove(self, remove: impl IntoIterator<Item = PathBuf>) -> Self {
+        Self {
+            remove: Some(remove.into_iter().collect()),
+            ..self
+        }
     }
 
     /// Lists the startup files whose recorded lines the plugin releases.
@@ -459,6 +473,13 @@ struct InstallPlan {
     lines: Vec<LineAction>,
     entries: Vec<EntryAction>,
     committed: Committed,
+}
+
+impl InstallPlan {
+    /// Whether the plugin's file still records a folder once the plan is carried out.
+    fn leaves_folders(&self) -> bool {
+        !self.committed.folders.is_empty()
+    }
 }
 
 /// The entries in order, each once.
@@ -833,7 +854,7 @@ impl PluginRecord {
     /// Each file goes through a staging file and a rename, unless it is already there with the
     /// digest it would be written with, each folder through a staging folder and renames, each
     /// recorded file the install no longer lists is removed when no one changed it, and each
-    /// recorded folder it neither lists nor keeps is removed whole when its generated references have no
+    /// recorded folder it names to remove is removed whole when its generated references have no
     /// edits. Each listed startup line is added, recorded as held, or replaced where it stands,
     /// each recorded line it no longer lists is removed, and each released line is dropped. JSON
     /// entries are added, recorded, replaced, held, removed, and dropped the same way, and a JSON
@@ -939,8 +960,9 @@ impl PluginRecord {
     /// Checks everything [`Self::uninstall`] reads and removes before the caller changes anything,
     /// and changes nothing, not even a leftover staging file or a pending record: the recorded
     /// startup files and JSON files it would read, and that it may remove every recorded file and
-    /// folder it removes, every recorded directory that exists, and the plugin's file, write every
-    /// JSON file it takes an entry from, and empty every folder it removes. It also checks the
+    /// folder it removes, every recorded directory that exists when it leaves no folder recorded, and
+    /// write or remove the plugin's file, write every JSON file it takes an entry from, and empty
+    /// every folder it removes. It also checks the
     /// staging files and folders that recovery removes. A plugin that uninstalls several targets
     /// checks each before it removes any. Leaves a refusal of the plugin's file for
     /// [`Self::uninstall`] to report.
@@ -962,15 +984,16 @@ impl PluginRecord {
         let Some((committed, present)) = self.recorded_for_check(true)? else {
             return Ok(());
         };
-        unlisted_actions(&committed.lines, &released_files(&request.release))?;
-        let entries = plan_entries(&[], &request.release_entries, &committed.entries)?;
-        let entry_files = written_entry_files(&entries.actions)?;
-        let files = removable_files(&committed.files)?;
-        let folders = removable_folders(&committed.folders)?;
+        let plan = plan_uninstall(request, &committed)?;
+        let entry_files = written_entry_files(&plan.entries)?;
+        let files = removable_files(&plan.removals)?;
+        let folders = removable_folders(&plan.folder_removals)?;
         let mut directories = Vec::new();
-        for directory in &committed.directories {
-            if preflight::exists(directory)? {
-                directories.push(directory.as_path());
+        if !plan.leaves_folders() {
+            for directory in &committed.directories {
+                if preflight::exists(directory)? {
+                    directories.push(directory.as_path());
+                }
             }
         }
         let record = self.path();
@@ -1002,6 +1025,11 @@ impl PluginRecord {
     /// removed. A missing plugin's file records nothing, so nothing is removed and nothing is
     /// written.
     ///
+    /// A request with a removal list removes only the folders on it. When that leaves a folder
+    /// recorded, the uninstall reads nothing inside that folder of a committed file, writes the
+    /// plugin's file pending and then committed as an install does, and leaves the directories and
+    /// the plugin's file in place.
+    ///
     /// # Errors
     ///
     /// As [`PluginRecord::install`].
@@ -1015,18 +1043,26 @@ impl PluginRecord {
             Ok(committed) => committed,
             Err(refusal) => return Ok(UninstallOutcome::Refused(vec![refusal])),
         };
-        let lines = unlisted_actions(&committed.lines, &released_files(&request.release))?;
-        let entries = plan_entries(&[], &request.release_entries, &committed.entries)?.actions;
+        let plan = plan_uninstall(request, &committed)?;
         read_signal(signal)?;
-        let log = self.log.as_ref();
-        let (removed, kept) = remove_recorded(&committed.files, log)?;
-        let (removed_folders, kept_folders) = remove_folders(&committed.folders, log)?;
+        let (path, log) = (self.path(), self.log.as_ref());
+        let leaves_folders = plan.leaves_folders();
+        if leaves_folders {
+            write_plugin_file(&path, &PluginFile::Pending(plan.pending), self.write())?;
+        }
+        let (removed, kept) = remove_recorded(&plan.removals, log)?;
+        let (removed_folders, kept_folders) = remove_folders(&plan.folder_removals, log)?;
+        let (lines, entries) = (plan.lines, plan.entries);
         for action in &lines {
             action.apply(log)?;
         }
         apply_entries(&entries, log)?;
-        remove_directories(&committed.directories)?;
-        self.delete()?;
+        if leaves_folders {
+            write_plugin_file(&path, &PluginFile::Committed(plan.committed), self.write())?;
+        } else {
+            remove_directories(&committed.directories)?;
+            self.delete()?;
+        }
         Ok(UninstallOutcome::Uninstalled(Uninstalled {
             removed: removed.into_iter().chain(removed_folders).collect(),
             kept: kept.into_iter().chain(kept_folders).collect(),
@@ -1505,7 +1541,7 @@ fn plan_folders(request: &InstallRequest, recorded: &[RecordedFolder]) -> Folder
     };
     for held in recorded {
         let intended = written(&held.path);
-        if intended.is_none() && request.keep.contains(&held.path) {
+        if intended.is_none() && !request.remove.contains(&held.path) {
             plan.pending.push(kept_folder(held));
             plan.committed.push(held.clone());
             continue;
@@ -1645,6 +1681,27 @@ fn plan_install(
         lines: targets.lines,
         entries: targets.entries,
     })
+}
+
+/// The plan of an uninstall: an install's that lists nothing, removing the folders the request names,
+/// or every recorded one when it names no list.
+fn plan_uninstall(
+    request: &UninstallRequest,
+    committed: &Committed,
+) -> Result<InstallPlan, InstallationError> {
+    let removing = request.remove.clone().unwrap_or_else(|| {
+        let folders = committed.folders.iter();
+        folders.map(|folder| folder.path.clone()).collect()
+    });
+    let entries = plan_entries(&[], &request.release_entries, &committed.entries)?;
+    let targets = Targets {
+        priors: Vec::new(),
+        refused: Vec::new(),
+        replaced: Vec::new(),
+        lines: unlisted_actions(&committed.lines, &released_files(&request.release))?,
+        entries: entries.actions,
+    };
+    plan_install(&InstallRequest::new().remove(removing), committed, targets)
 }
 
 /// The writes of an install, which do not stop between targets once the pending file is written:

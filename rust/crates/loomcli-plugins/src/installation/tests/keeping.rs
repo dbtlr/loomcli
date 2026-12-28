@@ -1,5 +1,6 @@
-//! Folders an install keeps: recorded ones it neither lists nor removes, which it leaves as they are
-//! on disk and in the record, a stopped run's pending record included.
+//! Folders a run keeps: recorded ones an install neither lists nor names to remove, and ones not on an
+//! uninstall's removal list, which it leaves as they are on disk and in the record, a stopped run's
+//! pending record included.
 
 use std::cell::RefCell;
 use std::fs;
@@ -8,7 +9,8 @@ use std::rc::Rc;
 
 use super::super::{
     Cancellation, FolderDigest, FolderFile, InstallOutcome, InstallRequest, Installed,
-    InstalledFolder, PluginRecord, RecordedFolder, RecordedRead, Step, digest_of,
+    InstalledFolder, PluginRecord, RecordedFolder, RecordedRead, Step, UninstallOutcome,
+    UninstallRequest, Uninstalled, digest_of,
 };
 use super::{Sandbox, at_steps};
 
@@ -47,6 +49,15 @@ fn install(record: &PluginRecord, request: &InstallRequest) -> Installed {
     }
 }
 
+fn uninstall(record: &PluginRecord, remove: &[&Path]) -> Uninstalled {
+    let request = UninstallRequest::new().remove(remove.iter().map(PathBuf::from));
+    record.check_uninstall(&request).unwrap();
+    match record.uninstall(&request, &Never).unwrap() {
+        UninstallOutcome::Uninstalled(done) => done,
+        UninstallOutcome::Refused(refused) => panic!("refused {refused:?}"),
+    }
+}
+
 fn recorded(record: &PluginRecord) -> Vec<RecordedFolder> {
     match record.read().unwrap() {
         RecordedRead::Read { folders, .. } => folders,
@@ -55,18 +66,17 @@ fn recorded(record: &PluginRecord) -> Vec<RecordedFolder> {
 }
 
 #[test]
-fn an_install_leaves_a_kept_folder_as_it_is_on_disk_and_in_the_record() {
+fn an_install_leaves_a_folder_it_neither_lists_nor_names_as_it_is() {
     let sandbox = Sandbox::new();
     let (notes, other) = (sandbox.0.join("notes"), sandbox.0.join("other"));
     let record = record_in(&sandbox);
     let both = InstallRequest::new().folders([folder(&notes, "old"), folder(&other, "old")]);
     install(&record, &both);
     fs::write(other.join("SKILL.md"), "edited").unwrap();
-    let never = sandbox.0.join("never-recorded");
-    let request = InstallRequest::new()
-        .folders([folder(&notes, "new")])
-        .keep([other.clone(), never]);
-    let done = install(&record, &request);
+    let done = install(
+        &record,
+        &InstallRequest::new().folders([folder(&notes, "new")]),
+    );
     assert_eq!(done.written, std::slice::from_ref(&notes));
     assert!(done.removed.is_empty() && done.kept.is_empty());
     assert_eq!(
@@ -80,16 +90,74 @@ fn an_install_leaves_a_kept_folder_as_it_is_on_disk_and_in_the_record() {
 }
 
 #[test]
-fn an_install_that_lists_no_folder_and_keeps_one_removes_the_rest() {
+fn an_install_removes_only_the_folders_it_names_and_passes_over_an_unrecorded_one() {
     let sandbox = Sandbox::new();
     let (notes, other) = (sandbox.0.join("notes"), sandbox.0.join("other"));
     let record = record_in(&sandbox);
     let both = InstallRequest::new().folders([folder(&notes, "old"), folder(&other, "old")]);
     install(&record, &both);
-    let done = install(&record, &InstallRequest::new().keep([other.clone()]));
+    let alien = sandbox.0.join("alien");
+    fs::create_dir(&alien).unwrap();
+    let request = InstallRequest::new().remove([notes.clone(), alien.clone()]);
+    let done = install(&record, &request);
     assert_eq!(done.removed, std::slice::from_ref(&notes));
-    assert!(!notes.exists());
+    assert!(!notes.exists() && alien.exists());
     assert_eq!(recorded(&record), [digests(&other, "old")]);
+}
+
+#[test]
+fn an_uninstall_leaves_every_folder_not_on_its_list_with_the_directories_and_the_file() {
+    let sandbox = Sandbox::new();
+    let deep = sandbox.0.join("deep");
+    let (notes, other) = (deep.join("notes"), deep.join("other"));
+    let record = record_in(&sandbox);
+    let both = InstallRequest::new().folders([folder(&notes, "old"), folder(&other, "old")]);
+    install(&record, &both);
+    fs::write(other.join("SKILL.md"), "edited").unwrap();
+    let alien = sandbox.0.join("alien");
+    fs::create_dir(&alien).unwrap();
+    let done = uninstall(&record, &[&notes, &alien]);
+    assert_eq!(done.removed, std::slice::from_ref(&notes));
+    assert!(!notes.exists() && alien.exists());
+    assert_eq!(
+        fs::read_to_string(other.join("SKILL.md")).unwrap(),
+        "edited"
+    );
+    assert_eq!(recorded(&record), [digests(&other, "old")]);
+    uninstall(&record, &[&other]);
+    assert!(!deep.exists() && !record.path().exists());
+}
+
+#[test]
+fn an_uninstall_with_an_empty_list_removes_no_folder_and_one_with_no_list_removes_all() {
+    let sandbox = Sandbox::new();
+    let notes = sandbox.0.join("notes");
+    let record = record_in(&sandbox);
+    install(
+        &record,
+        &InstallRequest::new().folders([folder(&notes, "old")]),
+    );
+    assert_eq!(uninstall(&record, &[]), Uninstalled::default());
+    assert_eq!(recorded(&record), [digests(&notes, "old")]);
+    record.uninstall(&UninstallRequest::new(), &Never).unwrap();
+    assert!(!notes.exists() && !record.path().exists());
+}
+
+#[test]
+fn an_uninstall_and_its_check_read_nothing_inside_a_folder_they_leave() {
+    let sandbox = Sandbox::new();
+    let (notes, other) = (sandbox.0.join("notes"), sandbox.0.join("other"));
+    let record = record_in(&sandbox);
+    let mut file = FolderFile::new("SKILL.md", "old");
+    file.generated = true;
+    let marked = InstalledFolder::new(&other, [file]);
+    let both = InstallRequest::new().folders([folder(&notes, "old"), marked]);
+    install(&record, &both);
+    // A generated file that became a directory cannot be read, so a run that reads it here fails.
+    fs::remove_file(other.join("SKILL.md")).unwrap();
+    fs::create_dir(other.join("SKILL.md")).unwrap();
+    assert_eq!(uninstall(&record, &[&notes]).removed, [notes]);
+    assert_eq!(recorded(&record).len(), 1);
 }
 
 /// Runs an install and answers the record's bytes as they were while it moved `moving` into place,
@@ -120,9 +188,7 @@ fn a_stopped_run_keeps_each_kept_folder_recorded_as_it_was() {
     install(&record, &InstallRequest::new().folders(every));
     fs::write(edited.join("SKILL.md"), "mine").unwrap();
     fs::remove_dir_all(&gone).unwrap();
-    let request = InstallRequest::new()
-        .folders([folder(&notes, "new")])
-        .keep([edited.clone(), gone.clone()]);
+    let request = InstallRequest::new().folders([folder(&notes, "new")]);
     let pending = pending_bytes(&record, &request, &notes);
     assert!(pending.contains(r#""state":"pending""#));
     fs::write(record.path(), pending).unwrap();
@@ -150,9 +216,7 @@ fn a_folder_recorded_by_its_path_alone_is_kept_that_way_a_stopped_run_included()
         r#"{{"format":1,"state":"committed","directories":[],"files":[],"folders":[{{"path":{notes:?}}},{{"path":{other:?}}}]}}"#
     );
     fs::write(record.path(), text + "\n").unwrap();
-    let request = InstallRequest::new()
-        .folders([folder(&notes, "new")])
-        .keep([other.clone()]);
+    let request = InstallRequest::new().folders([folder(&notes, "new")]);
     let pending = pending_bytes(&record, &request, &notes);
     let kept = RecordedFolder {
         path: other,

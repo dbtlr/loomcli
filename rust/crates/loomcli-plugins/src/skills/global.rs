@@ -175,7 +175,7 @@ async fn report_install(
 fn install_request_of(facts: &InstallRequestFacts, entry: &Wanted) -> InstallRequest {
     InstallRequest::new()
         .folders(entry.wanted.iter().map(|named| named.folder.clone()))
-        .keep(entry.keep.iter().cloned())
+        .remove(entry.removing.iter().cloned())
         .force(facts.force)
 }
 
@@ -190,7 +190,7 @@ fn check_targets(
         if entry.is_unchanged()? {
             continue;
         }
-        if entry.leaves_none() {
+        if entry.only_removes() {
             check_removal(record, entry)?;
         } else {
             PluginRecord::new(record, record_name(entry.recorded.place.target))
@@ -215,16 +215,14 @@ async fn write_target(
         }
         return Ok(());
     }
-    if entry.leaves_none() {
+    if entry.only_removes() {
         return remove_folders(run, record, entry).await;
     }
     let mut modified = HashSet::new();
-    for folder in entry
-        .recorded
-        .folders
-        .iter()
-        .filter(|held| !entry.keep.contains(&held.path))
-    {
+    for folder in entry.recorded.folders.iter().filter(|held| {
+        let wanted = &mut entry.wanted.iter();
+        wanted.any(|named| named.folder.path == held.path)
+    }) {
         if !changed_references(folder)
             .map_err(InstallationError::from)?
             .is_empty()

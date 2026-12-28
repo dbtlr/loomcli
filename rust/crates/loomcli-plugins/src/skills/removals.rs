@@ -1,66 +1,26 @@
-//! The removal of recorded skill folders at one target. A child that leaves the target other skills
-//! keeps them through an install that lists none, and one that leaves it none uninstalls it, which
-//! takes the created directories and the plugin's file with it.
+//! The removal of recorded skill folders at one target, through the module's uninstall. The child
+//! names the folders it removes, so a folder another run recorded since the child read the record
+//! stays. Once the target records none, the created directories and the plugin's file go too.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use loomcli_core::{Error, FatalError};
 
 use super::global::{ChildRun, record_name};
 use super::messages;
 use super::target_plan::Wanted;
-use crate::installation::{
-    InstallOutcome, InstallRequest, PluginRecord, Refusal, UninstallOutcome, UninstallRequest,
-};
+use crate::installation::{PluginRecord, UninstallOutcome, UninstallRequest};
 
-/// What the module did with the folders a child removes.
-struct Removed {
-    removed: Vec<PathBuf>,
-    kept: Vec<PathBuf>,
-}
-
-/// The install that lists no folder and keeps the ones the child does not remove.
-fn keeping(entry: &Wanted) -> InstallRequest {
-    InstallRequest::new().keep(entry.keep.iter().cloned())
+/// The uninstall that names the folders the child removes.
+fn removal_of(entry: &Wanted) -> UninstallRequest {
+    UninstallRequest::new().remove(entry.removing.iter().cloned())
 }
 
 /// The module's reads and checks of a removal, before the child changes any target.
 pub(super) fn check_removal(record: &Path, entry: &Wanted) -> Result<(), Error> {
-    let file = PluginRecord::new(record, record_name(entry.recorded.place.target));
-    if entry.leaves_none() {
-        file.check_uninstall(&UninstallRequest::new())?;
-    } else {
-        file.check_install(&keeping(entry))?;
-    }
+    PluginRecord::new(record, record_name(entry.recorded.place.target))
+        .check_uninstall(&removal_of(entry))?;
     Ok(())
-}
-
-/// Removes the folders through the module, or answers the refusal of its record.
-fn remove(
-    run: &ChildRun<'_>,
-    record: &Path,
-    entry: &Wanted,
-) -> Result<Result<Removed, Vec<Refusal>>, Error> {
-    let file =
-        PluginRecord::new(record, record_name(entry.recorded.place.target)).with_log(run.log);
-    if entry.leaves_none() {
-        return Ok(
-            match file.uninstall(&UninstallRequest::new(), run.signal)? {
-                UninstallOutcome::Refused(refused) => Err(refused),
-                UninstallOutcome::Uninstalled(done) => Ok(Removed {
-                    removed: done.removed,
-                    kept: done.kept,
-                }),
-            },
-        );
-    }
-    Ok(match file.install(&keeping(entry), run.signal)? {
-        InstallOutcome::Refused(refused) => Err(refused),
-        InstallOutcome::Installed(done) => Ok(Removed {
-            removed: done.removed,
-            kept: done.kept,
-        }),
-    })
 }
 
 /// Removes the target's folders the child acts on through the module, and states each.
@@ -69,9 +29,11 @@ pub(super) async fn remove_folders(
     record: &Path,
     entry: &Wanted,
 ) -> Result<(), Error> {
-    let done = match remove(run, record, entry)? {
-        Ok(done) => done,
-        Err(refused) => {
+    let file =
+        PluginRecord::new(record, record_name(entry.recorded.place.target)).with_log(run.log);
+    let done = match file.uninstall(&removal_of(entry), run.signal)? {
+        UninstallOutcome::Uninstalled(done) => done,
+        UninstallOutcome::Refused(refused) => {
             let path = refused.first().map_or(record, |refusal| &refusal.path);
             return Err(FatalError::new(messages::record(run.name, path, "uninstall")).into());
         }
