@@ -695,8 +695,9 @@ interface Listed {
  * already there with the digest it would be written with, each folder through a staging folder and
  * renames, and each recorded file the install no longer lists is removed when no one changed it,
  * and each recorded folder it neither lists nor keeps is removed whole unless its references
- * changed, in which case it is left in place. It reads and writes nothing inside a folder it
- * keeps, checks only that its path can be reached, and leaves it recorded as it was. Each listed startup line is added, recorded as held, or replaced where it
+ * changed, in which case it is left in place. When the plugin's file is
+ * committed, it reads and writes nothing inside a folder it keeps, and checks only that its path can
+ * be reached. It leaves that folder recorded as it was. Each listed startup line is added, recorded as held, or replaced where it
  * stands. Each recorded line it no longer lists is removed, and each released line is dropped, as
  * Installed files states. JSON entries are added, recorded, replaced, held, removed, and dropped the
  * same way, and a JSON file that changed since it was read fails the run unchanged.
