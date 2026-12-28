@@ -10,29 +10,22 @@ import type { CommandGraph, Host, Log, Phrase } from '@loomcli/core';
 
 import { recordDirectory } from '../application-folders.js';
 import { realPath } from '../installation/disk.js';
-import {
-  checkInstall,
-  checkUninstall,
-  folderRefusals,
-  hasPendingRecord,
-  install,
-  readRecorded,
-  uninstall,
-} from '../installation/files.js';
-import type {
-  InstalledFolder,
-  InstallOutcome,
-  Refusal,
-  FolderRefusal,
-} from '../installation/files.js';
-import { changedReferences, staleFiles } from '../installation/folders.js';
+import { checkInstall, hasPendingRecord, install, readRecorded } from '../installation/files.js';
+import type { InstallOutcome, Refusal } from '../installation/files.js';
+import { changedReferences } from '../installation/folders.js';
 import type { RecordedFolder } from '../installation/record.js';
+import { skillOf } from './choice.js';
+import type { Choice } from './choice.js';
 import { isOwned, loadSkills, withModes } from './load.js';
 import type { LoadedSkill } from './load.js';
 import { skillsPhrase } from './phrases.js';
+import { checkRemoval, removeFolders } from './removals.js';
 import type { Declared } from './settings.js';
+import { isUnchanged, leavesNone, records, unrecorded, wantedAt } from './target-plan.js';
+import type { NamedFolder, Recorded, Wanted } from './target-plan.js';
 import { globalPlaces, recordName, selectedTargets } from './targets.js';
 import type { Place, Target } from './targets.js';
+import { forceSteps, installStep } from './wording.js';
 
 /** What a child reads from its action: the application, the run, and the lanes it writes. */
 interface ChildRun {
@@ -54,26 +47,32 @@ const none = 0;
 /** The Commands that write the skills of a target. */
 type WritingVerb = 'install' | 'update';
 
-/** A folder an install writes, with the name of the skill it holds. */
-interface NamedFolder extends InstalledFolder {
-  readonly name: string;
-}
-
 /** The folders of the loaded skills under a skills directory. */
 function foldersIn(directory: string, loaded: readonly LoadedSkill[]): NamedFolder[] {
   return loaded.map(({ files, name }) => ({ files, name, path: join(directory, name) }));
 }
 
+/** The skills a child acts on, with their files, and the name of every declared skill, in install order. */
+interface RunSkills {
+  readonly skills: readonly LoadedSkill[];
+  readonly declared: readonly string[];
+}
+
 /**
- * Every skill's files, the generated files included, from the run's build and graph, with a `-vv`
- * line for each author's file left out at a name the plugin owns, in install order.
+ * The files of every skill the child acts on, the generated files included, from the run's build
+ * and graph, with a `-vv` line for each author's file left out at a name the plugin owns, in install
+ * order.
  */
-async function loadForRun(run: ChildRun, declared: Declared): Promise<readonly LoadedSkill[]> {
-  const loaded = await loadSkills(declared, { build: run.host.release.build, graph: run.graph });
+async function loadForRun(run: ChildRun, declared: Declared, choice: Choice): Promise<RunSkills> {
+  const loaded = await loadSkills(declared, {
+    build: run.host.release.build,
+    choice,
+    graph: run.graph,
+  });
   for (const { path, skill } of loaded.leftOut) {
     run.log.trace(skillsPhrase('skillFileLeftOut'), { path, skill });
   }
-  return loaded.skills.map(({ files, name }) => ({
+  const skills = loaded.skills.map(({ files, name }): LoadedSkill => ({
     files: withModes(files).map((file) => {
       if (
         declared.selections.some(
@@ -92,6 +91,7 @@ async function loadForRun(run: ChildRun, declared: Declared): Promise<readonly L
     }),
     name,
   }));
+  return { declared: loaded.declared, skills };
 }
 
 /** The run and the record's directory, which every read of a plugin's file needs. */
@@ -132,14 +132,6 @@ async function actingPlaces(
   return [first];
 }
 
-/** A place with the folders its plugin's file lists, and whether that file is still `pending`. */
-interface Recorded {
-  readonly place: Place;
-  readonly folders: readonly string[];
-  readonly recorded: readonly RecordedFolder[];
-  readonly pending: boolean;
-}
-
 /** The folders each place's plugin's file lists, or the refusal of a file that cannot be read. */
 function recordedBy(
   where: Where,
@@ -155,7 +147,6 @@ function recordedBy(
       );
     }
     return {
-      folders: (read.folders ?? []).map(({ path }) => path),
       pending: hasPendingRecord(request),
       place,
       recorded: read.folders ?? [],
@@ -163,57 +154,32 @@ function recordedBy(
   });
 }
 
-/** A recorded target with the folders an install would write there. */
-interface Wanted extends Recorded {
-  readonly wanted: readonly NamedFolder[];
-}
-
-/** The refusals of every wanted folder that something other than the record's folder holds. */
-function unrecorded(entries: readonly Wanted[]): readonly FolderRefusal[] {
-  return entries.flatMap(({ recorded, wanted }) =>
-    folderRefusals(
-      wanted.map(({ path }) => path),
-      recorded,
-    ),
-  );
-}
-
-/**
- * Whether all wanted folders have digests, unchanged references and current files, and no other
- * folder is recorded. A `pending` file is never unchanged: the module's install resolves it and
- * removes its leftovers.
- */
-function isUnchanged({ folders, pending, wanted, recorded }: Wanted): boolean {
-  const paths = new Set(folders);
-  return (
-    !pending &&
-    recorded.every((folder) => changedReferences(folder).length === none) &&
-    paths.size === wanted.length &&
-    wanted.every(
-      (folder) =>
-        paths.has(folder.path) &&
-        recorded.find((entry) => entry.path === folder.path)?.files !== undefined &&
-        staleFiles(
-          folder.path,
-          folder.files,
-          recorded.find((entry) => entry.path === folder.path)?.files,
-        ).length === none,
-    )
-  );
-}
-
 /** The refusal an install returns, as the failure the child reports. */
-function failureOf(run: ChildRun, verb: WritingVerb, refused: readonly Refusal[]): Error {
+function failureOf(
+  run: ChildRun,
+  verb: WritingVerb,
+  { place, refused, wanted }: Wanted & { readonly refused: readonly Refusal[] },
+): Error {
   const [first] = refused;
   if (first?.reason === 'damaged' || first?.reason === 'unknown-format') {
     return new FatalError(skillsPhrase('recordUnreadable', run.name, first.path, 'install'));
   }
-  return new FatalError(skillsPhrase('skillsInTheWay', run.name, verb));
+  const paths = new Set(refused.map(({ path }) => path));
+  const skills = wanted.filter(({ path }) => paths.has(path)).map(({ name }) => name);
+  return new FatalError(
+    skillsPhrase(
+      'skillsInTheWay',
+      run.name,
+      verb,
+      forceSteps(run.name, [{ skills, target: place.target }]),
+    ),
+  );
 }
 
 /** What `install` and `update` read from the command line. */
 interface InstallRequest {
   readonly skills: Declared;
+  readonly choice: Choice;
   readonly verb: WritingVerb;
   readonly agent: Target | undefined;
   readonly force: boolean;
@@ -260,22 +226,20 @@ function installRequestOf(writing: Writing, entry: Wanted) {
     files: [],
     folders: entry.wanted,
     force: writing.force,
+    keep: entry.keep,
     plugin: recordName(entry.place.target),
     record: writing.record,
   };
 }
 
-/** Writes the skills of one target through the module, or states that they are unchanged. */
-async function writeTarget(writing: Writing, entry: Wanted): Promise<void> {
+/** Writes the skills of one target through the module, and states what it did. */
+async function writeFolders(writing: Writing, entry: Wanted): Promise<void> {
   const { run } = writing;
-  if (isUnchanged(entry)) {
-    for (const { path } of entry.wanted) {
-      await run.info(skillsPhrase('folderUnchanged', path));
-    }
-    return;
-  }
+  const paths = new Set(entry.wanted.map(({ path }) => path));
   const modified = new Set(
-    entry.recorded.filter((held) => changedReferences(held).length > none).map(({ path }) => path),
+    entry.recorded
+      .filter((held) => paths.has(held.path) && changedReferences(held).length > none)
+      .map(({ path }) => path),
   );
   const outcome = install({
     ...installRequestOf(writing, entry),
@@ -283,32 +247,60 @@ async function writeTarget(writing: Writing, entry: Wanted): Promise<void> {
     signal: run.signal,
   });
   if (outcome.status === 'refused') {
-    throw failureOf(run, writing.verb, outcome.refused);
+    throw failureOf(run, writing.verb, { ...entry, refused: outcome.refused });
   }
   await reportInstall(writing, { ...entry, modified }, outcome);
 }
 
+/** Brings one target to its plan, or states that its skills are unchanged. */
+async function writeTarget(writing: Writing, entry: Wanted): Promise<void> {
+  const { record, run } = writing;
+  if (isUnchanged(entry)) {
+    for (const { path } of entry.wanted) {
+      await run.info(skillsPhrase('folderUnchanged', path));
+    }
+  } else if (leavesNone(entry)) {
+    await removeFolders({ entry, record, run });
+  } else {
+    await writeFolders(writing, entry);
+  }
+}
+
+/** What an install or update does: the targets it acts on, and what it loaded for them. */
+interface Chosen {
+  readonly targets: readonly Wanted[];
+  readonly loaded: RunSkills;
+}
+
 /**
- * The targets an install or update writes, each with the folders it would write: after the checks,
- * the loaders, and the record. `update` keeps the targets whose plugin's file lists a folder.
+ * The targets an install or update acts on, each with what it does there: after the checks, the
+ * loaders, and the record. `update` keeps the targets that record a skill it acts on, and writes no
+ * other skill there. A child that names no skill removes the skills no longer declared.
  */
 async function chosenTargets(
   where: Where,
   request: InstallRequest,
   places: readonly Place[],
-): Promise<readonly Wanted[]> {
+): Promise<Chosen> {
+  const { choice, verb } = request;
   const acting = await actingPlaces(where.run, places);
-  const loaded = await loadForRun(where.run, request.skills);
-  const entries = recordedBy(where, acting, 'install');
-  const chosen =
-    request.verb === 'update' ? entries.filter(({ folders }) => folders.length > none) : entries;
-  return chosen.map(({ folders, pending, place, recorded }) => ({
-    folders,
-    pending,
-    place,
-    recorded,
-    wanted: foldersIn(place.directory, loaded),
-  }));
+  const loaded = await loadForRun(where.run, request.skills, choice);
+  const acts = new Set(loaded.skills.map(({ name }) => name));
+  const removes = (folder: RecordedFolder) =>
+    acts.has(skillOf(folder)) ||
+    (choice.named.length === none && !loaded.declared.includes(skillOf(folder)));
+  const targets = recordedBy(where, acting, 'install').map((entry) => {
+    const skills =
+      verb === 'update' ? loaded.skills.filter(({ name }) => records(entry, name)) : loaded.skills;
+    return wantedAt(entry, foldersIn(entry.place.directory, skills), removes);
+  });
+  return {
+    loaded,
+    targets:
+      verb === 'update'
+        ? targets.filter(({ removing, wanted }) => wanted.length + removing.length > none)
+        : targets,
+  };
 }
 
 /** Refuses, before any write, every folder something else holds, stating each one. */
@@ -318,7 +310,7 @@ async function refuseUnrecorded(
   chosen: readonly Wanted[],
 ): Promise<void> {
   const refused = request.force ? [] : unrecorded(chosen);
-  for (const refusal of refused) {
+  for (const refusal of refused.flatMap(({ refusals }) => refusals)) {
     await run.warn(
       refusal.reason === 'changed'
         ? skillsPhrase('referenceChanged', run.name, join(refusal.path, refusal.file))
@@ -326,14 +318,84 @@ async function refuseUnrecorded(
     );
   }
   if (refused.length > none) {
-    throw new FatalError(skillsPhrase('skillsInTheWay', run.name, request.verb));
+    throw new FatalError(
+      skillsPhrase('skillsInTheWay', run.name, request.verb, forceSteps(run.name, refused)),
+    );
   }
 }
 
 /** The module's reads and checks of every target an install writes, before it writes any. */
 function checkTargets(writing: Writing, chosen: readonly Wanted[]): void {
   for (const entry of chosen.filter((target) => !isUnchanged(target))) {
-    checkInstall(installRequestOf(writing, entry));
+    if (leavesNone(entry)) {
+      checkRemoval({ entry, record: writing.record });
+    } else {
+      checkInstall(installRequestOf(writing, entry));
+    }
+  }
+}
+
+/** Writes every target, once each refusal and the module's checks of every target are past. */
+async function writeTargets(
+  where: Where,
+  request: InstallRequest,
+  targets: readonly Wanted[],
+): Promise<void> {
+  await refuseUnrecorded(where.run, request, targets);
+  const writing = { ...where, force: request.force, verb: request.verb };
+  checkTargets(writing, targets);
+  for (const entry of targets) {
+    await writeTarget(writing, entry);
+  }
+}
+
+/** States that an install wrote nothing because every declared skill waits to be named. */
+async function reportNoDefault(
+  run: ChildRun,
+  {
+    choice,
+    declared,
+    loaded,
+  }: {
+    readonly choice: Choice;
+    readonly declared: readonly string[];
+    readonly loaded: readonly LoadedSkill[];
+  },
+): Promise<void> {
+  if (choice.named.length === none && declared.length > none && loaded.length === none) {
+    await run.info(skillsPhrase('everySkillOptional', run.name, declared));
+  }
+}
+
+/**
+ * The lines an update ends with: each named skill no target records, or, when none was named, each
+ * default skill none of the targets it acted on records.
+ */
+async function reportNotInstalled(
+  run: ChildRun,
+  request: InstallRequest,
+  { loaded, targets }: Chosen,
+): Promise<void> {
+  const absent = loaded.skills
+    .map(({ name }) => name)
+    .filter((name) => !targets.some((entry) => records(entry, name)));
+  if (request.choice.named.length > none) {
+    for (const name of absent) {
+      await run.success(skillsPhrase('skillNotUpdated', run.name, name));
+    }
+    return;
+  }
+  const [only, ...others] = targets;
+  const target = others.length === none ? only?.place.target : undefined;
+  for (const name of absent.filter((skill) => !request.skills.optional.has(skill))) {
+    await run.info(
+      skillsPhrase(
+        'skillAlsoAvailable',
+        run.name,
+        name,
+        installStep(run.name, { skill: name, target }),
+      ),
+    );
   }
 }
 
@@ -341,71 +403,60 @@ function checkTargets(writing: Writing, chosen: readonly Wanted[]): void {
  * `install` and `update` at global scope: the checks, the loaders, the record, every refusal, and
  * the module's reads and checks of every target it writes, before any write, so a target it cannot
  * reach or write fails the run with no target changed, then each target written or stated
- * unchanged. `update` acts only on the targets whose plugin's file lists a folder.
+ * unchanged. `update` acts only on the skills each target records.
  */
 async function installGlobal(run: ChildRun, request: InstallRequest): Promise<void> {
   const { places, ...where } = prepare(run, request.agent);
   const chosen = await chosenTargets(where, request, places);
-  if (chosen.length === none) {
+  const { choice, verb } = request;
+  if (chosen.targets.length === none && choice.named.length === none) {
     await run.success(skillsPhrase('noSkillsToUpdate', run.name));
     return;
   }
-  await refuseUnrecorded(run, request, chosen);
-  const writing = { ...where, force: request.force, verb: request.verb };
-  checkTargets(writing, chosen);
-  for (const entry of chosen) {
-    await writeTarget(writing, entry);
+  await writeTargets(where, request, chosen.targets);
+  const { declared, skills: loaded } = chosen.loaded;
+  await (verb === 'update'
+    ? reportNotInstalled(run, request, chosen)
+    : reportNoDefault(run, { choice, declared, loaded }));
+}
+
+/** Removes what the child acts on at every target, once the module has checked them all. */
+async function removeTargets({ record, run }: Where, targets: readonly Wanted[]): Promise<void> {
+  for (const entry of targets) {
+    checkRemoval({ entry, record });
+  }
+  for (const entry of targets) {
+    await removeFolders({ entry, record, run });
   }
 }
 
-/** Removes one target's recorded folders through the module and states each. */
-async function removeTarget(where: Where, entry: Recorded): Promise<void> {
-  const { record, run } = where;
-  const outcome = uninstall({
-    log: run.log,
-    plugin: recordName(entry.place.target),
-    record,
-    signal: run.signal,
-  });
-  if (outcome.status === 'refused') {
-    const [refused] = outcome.refused;
-    throw new FatalError(
-      skillsPhrase('recordUnreadable', run.name, refused?.path ?? record, 'uninstall'),
-    );
-  }
-  for (const folder of entry.folders) {
-    await (outcome.kept.includes(folder)
-      ? run.warn(skillsPhrase('modifiedKept', run.name, folder))
-      : run.info(
-          outcome.removed.includes(folder)
-            ? skillsPhrase('removedFolder', folder)
-            : skillsPhrase('folderGone', folder),
-        ));
-  }
+/** What `uninstall` reads from the command line. */
+interface UninstallRequest {
+  readonly choice: Choice;
+  readonly agent: Target | undefined;
 }
 
 /**
  * `uninstall`: the module reads and checks every target first, so a folder one target cannot
- * remove fails the run with nothing removed, then removes each target's recorded folders, and the
- * child states each.
+ * remove fails the run with nothing removed, then removes the recorded folders the child acts on at
+ * each target, and the child states each, and each named skill no target records.
  */
-async function uninstallGlobal(run: ChildRun, agent: Target | undefined): Promise<void> {
+async function uninstallGlobal(run: ChildRun, { agent, choice }: UninstallRequest): Promise<void> {
   const { places, ...where } = prepare(run, agent);
   const acting = await actingPlaces(run, places);
-  const recording = recordedBy(where, acting, 'uninstall').filter(
-    ({ folders }) => folders.length > none,
-  );
-  if (recording.length === none) {
+  const recording = recordedBy(where, acting, 'uninstall')
+    .map((entry) => wantedAt(entry, [], (folder) => choice.acts(skillOf(folder))))
+    .filter(({ removing }) => removing.length > none);
+  if (recording.length === none && choice.named.length === none) {
     await run.success(skillsPhrase('noSkillsToRemove', run.name));
     return;
   }
-  for (const entry of recording) {
-    checkUninstall({ plugin: recordName(entry.place.target), record: where.record });
-  }
-  for (const entry of recording) {
-    await removeTarget(where, entry);
+  await removeTargets(where, recording);
+  const absent = choice.named.filter((name) => !recording.some((entry) => records(entry, name)));
+  for (const name of absent) {
+    await run.success(skillsPhrase('skillNotRemoved', run.name, name));
   }
 }
 
-export type { ChildRun };
-export { actingPlaces, prepare, installGlobal, loadForRun, uninstallGlobal };
+export type { ChildRun, RunSkills };
+export { actingPlaces, installGlobal, loadForRun, prepare, reportNoDefault, uninstallGlobal };

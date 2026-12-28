@@ -4,6 +4,8 @@ import { oneOf } from '@loomcli/validators';
 
 import { isEmpty } from '../help-cells.js';
 import { json } from '../json-views.js';
+import { choiceOf } from './choice.js';
+import type { Choice } from './choice.js';
 import { skillCommand } from './extension.js';
 import type { ChildRun } from './global.js';
 import { recordedSkills, recordGraph } from './graphs.js';
@@ -49,6 +51,7 @@ function childRun(context: ChildContext): ChildRun {
 /** What `install` reads from its options, beside the declared skills. */
 interface InstallOptions {
   readonly skills: Declared;
+  readonly choice: Choice;
   readonly agent: Target | undefined;
   readonly directory: string | undefined;
   readonly force: boolean;
@@ -57,10 +60,10 @@ interface InstallOptions {
 
 /** Installs into the project or the home folder, loading the child's work when it runs. */
 async function install(run: ChildRun, options: InstallOptions): Promise<void> {
-  const { agent, directory, force, project, skills: declared } = options;
+  const { agent, choice, directory, force, project, skills: declared } = options;
   if (project) {
     const { installProject } = await import('./project.js');
-    await installProject(run, { agent, directory, skills: declared });
+    await installProject(run, { agent, choice, directory, skills: declared });
     return;
   }
   if (directory !== undefined) {
@@ -68,12 +71,16 @@ async function install(run: ChildRun, options: InstallOptions): Promise<void> {
     throw directoryNeedsProject();
   }
   const { installGlobal } = await import('./global.js');
-  await installGlobal(run, { agent, force, skills: declared, verb: 'install' });
+  await installGlobal(run, { agent, choice, force, skills: declared, verb: 'install' });
 }
 
 /** `install`: global folders recorded in the installation record, or `--project` copies at the repository root. */
 function installCommand(declared: Declared) {
   return new Command('install', { description: 'Install the skills for your coding agents.' })
+    .argument('skill', {
+      description: 'The skills to install. The default ones when left out.',
+      variadic: true,
+    })
     .option('agent', {
       description:
         'The agents to install for: claude, or agents for Codex and others. Both when left out.',
@@ -94,7 +101,8 @@ function installCommand(declared: Declared) {
       type: 'boolean',
     })
     .action(async (context) => {
-      await install(childRun(context), { ...context.options, skills: declared });
+      const choice = choiceOf(context.args.skill, (name) => !declared.optional.has(name));
+      await install(childRun(context), { ...context.options, choice, skills: declared });
     });
 }
 
@@ -102,20 +110,30 @@ function installCommand(declared: Declared) {
 function updateCommand(declared: Declared) {
   return new Command('update', {
     description: 'Bring installed skills up to date with this version.',
-  }).action(async (context) => {
-    const { installGlobal } = await import('./global.js');
-    await installGlobal(childRun(context), {
-      agent: undefined,
-      force: false,
-      skills: declared,
-      verb: 'update',
+  })
+    .argument('skill', {
+      description: 'The skills to update. Every installed one when left out.',
+      variadic: true,
+    })
+    .action(async (context) => {
+      const { installGlobal } = await import('./global.js');
+      await installGlobal(childRun(context), {
+        agent: undefined,
+        choice: choiceOf(context.args.skill),
+        force: false,
+        skills: declared,
+        verb: 'update',
+      });
     });
-  });
 }
 
-/** `uninstall`: every recorded folder of the selected targets, removed whole. */
+/** `uninstall`: the recorded folders of the selected targets, or the named skills' alone, removed whole. */
 function uninstallCommand() {
   return new Command('uninstall', { description: 'Remove the skills from your coding agents.' })
+    .argument('skill', {
+      description: 'The skills to remove. Every installed one when left out.',
+      variadic: true,
+    })
     .option('agent', {
       description: 'The agents to remove the skills from: claude or agents. Both when left out.',
       type: 'string',
@@ -123,7 +141,10 @@ function uninstallCommand() {
     })
     .action(async (context) => {
       const { uninstallGlobal } = await import('./global.js');
-      await uninstallGlobal(childRun(context), context.options.agent);
+      await uninstallGlobal(childRun(context), {
+        agent: context.options.agent,
+        choice: choiceOf(context.args.skill),
+      });
     });
 }
 
@@ -132,6 +153,10 @@ function statusCommand(declared: Declared) {
   return new Command('status', {
     description: 'Report whether each skill is installed and up to date.',
   })
+    .argument('skill', {
+      description: 'The skills to report on. Every one when left out.',
+      variadic: true,
+    })
     .option('agent', {
       description: 'The agents to report on: claude or agents. Both when left out.',
       type: 'string',
@@ -150,7 +175,10 @@ function statusCommand(declared: Declared) {
     .views({ json: json<readonly SkillStatus[]>() })
     .action(async (context) => {
       const { statusRows } = await import('./status.js');
-      const result = await statusRows(childRun(context), declared, context.options);
+      const result = await statusRows(childRun(context), declared, {
+        ...context.options,
+        choice: choiceOf(context.args.skill),
+      });
       await context.out.results(result.rows);
       for (const notice of result.notices) {
         await context.out.info(notice);
@@ -309,6 +337,7 @@ export type {
   SkillFile,
   SkillFolder,
   SkillFoldersOptions,
+  SkillInstall,
   FolderSkillsSettings,
   SkillsSettings,
 } from './types.js';

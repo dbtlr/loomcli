@@ -468,6 +468,13 @@ export default defineConfig({
         },
       },
       {
+        files: ['packages/plugins/src/skills/messages.ts'],
+        rules: {
+          // A phrasebook implements each sentence's parameters, so a sentence that gains a value takes it last instead of gathering them in an object.
+          'eslint/max-params': 'off',
+        },
+      },
+      {
         files: ['packages/plugins/src/logging/directory.ts'],
         rules: {
           // A logging error with no directory to name reads `null` for its path, as the contract states.

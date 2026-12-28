@@ -28,17 +28,18 @@ interface Selection {
 
 /**
  * What the settings declare once judged: the folder as given, the listed skills, which a loader
- * supplies, the names of the entries without files, which the folder's skills supply, and the
- * Commands every entry selects, in declaration order.
+ * supplies, the names of the entries without files, which the folder's skills supply, the
+ * Commands every entry selects, in declaration order, and the names of the optional skills.
  */
 interface Declared {
   readonly folder: URL | string | undefined;
   readonly skills: readonly Skill[];
   readonly folderEntries: readonly string[];
   readonly selections: readonly Selection[];
+  readonly optional: ReadonlySet<string>;
 }
 
-/** One entry of the `skills` list: a listed skill, or one that selects for a folder skill. */
+/** One entry of the `skills` list: a listed skill, or the settings of a folder skill. */
 type Entry = Skill | FolderSkillCommands;
 
 /** What a setting's fault says: the sentence after the plugin's name, its correction, and its mark. */
@@ -133,7 +134,8 @@ function judgeSettings(settings: Settings): Declared {
 
 /**
  * The entries of the `skills` list apart: the listed skills, the names of the entries without
- * files, and the Commands every entry selects, in declaration order.
+ * files, the Commands every entry selects, in declaration order, and the names of the optional
+ * skills.
  */
 function entriesOf(listed: readonly Entry[]): Omit<Declared, 'folder'> {
   const skills: Skill[] = [];
@@ -147,6 +149,7 @@ function entriesOf(listed: readonly Entry[]): Omit<Declared, 'folder'> {
   }
   return {
     folderEntries,
+    optional: new Set(listed.filter(({ optional }) => optional === true).map(({ name }) => name)),
     selections: listed.map(({ commands, name }) => ({ commands: commands ?? [], name })),
     skills,
   };

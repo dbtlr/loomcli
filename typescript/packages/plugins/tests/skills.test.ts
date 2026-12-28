@@ -17,7 +17,8 @@
  *   when `XDG_STATE_HOME` is absolute. An `--agent` value outside the set exits 2.
  * - Refusing. An unrecorded directory, a regular file, and a symbolic link at a skill folder's path
  *   each fail `install` and `update` with exit 1, print the refused-folder line, and leave both
- *   targets byte for byte, including the target that had nothing in the way. A damaged and an
+ *   targets byte for byte, including the target that had nothing in the way. `update` meets one
+ *   where a changed `CLAUDE_CONFIG_DIR` moves a recorded skill. A damaged and an
  *   unknown-format plugin's file each fail `install` and `uninstall` with the pinned sentence for
  *   that child. A relative `HOME` fails every global child, and a relative `XDG_STATE_HOME` with a
  *   relative `HOME` fails with the record sentence naming the variable the lookup answers.
@@ -71,250 +72,39 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
-  readlinkSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { afterEach, describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it } from 'vite-plus/test';
 
-import { invoke } from '../../../scripts/test-process.js';
 import { folderSkills } from '../src/skills/source.js';
-import { run as fixtureRun } from './fixtures/skills-run-app.js';
-
-const fixture = new URL('fixtures/skills-run.mjs', import.meta.url);
-
-/** One file a fixture loader answers. */
-interface SkillFile {
-  readonly path: string;
-  readonly content?: string;
-  readonly bytes?: readonly number[];
-  readonly executable?: boolean;
-}
-
-/** One skill of the fixture application, and how its loader answers. */
-interface SkillEntry {
-  readonly name: string;
-  readonly files?: readonly SkillFile[];
-  readonly throws?: boolean;
-  readonly result?: unknown;
-}
-
-const notesFiles: readonly SkillFile[] = [
-  { content: '# Notes\n', path: 'SKILL.md' },
-  { content: 'commands v1\n', path: 'references/commands.md' },
-  { content: '#!/bin/sh\n', executable: true, path: 'scripts/run.sh' },
-];
-
-const notes: SkillEntry = { files: notesFiles, name: 'notes' };
-
-const roots: string[] = [];
-
-afterEach(() => {
-  for (const root of roots.splice(0)) {
-    rmSync(root, { force: true, recursive: true });
-  }
-});
-
-/** A sandbox: a home, a state directory, a repository, and a place for the loader log. */
-function sandbox() {
-  const root = mkdtempSync(join(tmpdir(), 'loom-skills-'));
-  roots.push(root);
-  const box = {
-    elsewhere: join(root, 'elsewhere'),
-    home: join(root, 'home'),
-    loaded: join(root, 'loaded.log'),
-    repo: join(root, 'repo'),
-    root,
-    scenario: join(root, 'scenario.json'),
-    state: join(root, 'state'),
-  };
-  for (const directory of [box.home, box.state, box.repo, box.elsewhere]) {
-    mkdirSync(directory, { recursive: true });
-  }
-  return box;
-}
-
-type Box = ReturnType<typeof sandbox>;
-
-interface Scenario {
-  readonly processCeiling?: boolean;
-  /** The width of the terminal the run writes to, or a pipe when left out. */
-  readonly columns?: number;
-  readonly skills?: readonly SkillEntry[];
-  readonly env?: Record<string, string | undefined>;
-  readonly cwd?: string;
-  readonly umask?: number;
-  readonly platform?: string;
-  readonly build?: 'development' | 'distributed';
-}
-
-/** Runs `notes skills ...argv` in the sandbox, its fixture skills and environment from the scenario. */
-async function run(box: Box, argv: string[], scenario: Scenario = {}) {
-  const facts = {
-    ceiling: box.root,
-    columns: scenario.columns,
-    cwd: scenario.cwd ?? box.repo,
-    env: { HOME: box.home, XDG_STATE_HOME: box.state, ...scenario.env },
-    loaded: box.loaded,
-    platform: scenario.platform,
-    release: { build: scenario.build ?? 'distributed' },
-    skills: scenario.skills ?? [notes],
-    umask: scenario.umask,
-  };
-  writeFileSync(box.scenario, JSON.stringify(facts));
-  // A real process owns the umask, and only the process fixture installs the .git ceiling trap.
-  // So the ceiling cases run there under both runtimes.
-  if (scenario.umask !== undefined || scenario.processCeiling === true) {
-    return invoke(fixture, argv, { env: { SKILLS_SCENARIO: box.scenario } });
-  }
-  return await fixtureRun(argv, facts);
-}
-
-/** The skill names the loaders were called for, in order. */
-function loaded(box: Box): string[] {
-  return existsSync(box.loaded) ? readFileSync(box.loaded, 'utf8').trim().split('\n') : [];
-}
-
-/** The lines a run wrote to stderr, each with any lane glyph and the space after it removed. */
-function lines(stderr: string): string[] {
-  return stderr
-    .trim()
-    .split('\n')
-    .map((line) => line.replace(/^\P{ASCII} /u, ''));
-}
-
-type Target = 'claude' | 'agents';
-
-function folderOf(box: Box, target: Target, name = 'notes') {
-  return join(box.home, `.${target}`, 'skills', name);
-}
-
-function projectFolder(root: string, target: Target, name = 'notes'): string {
-  return join(root, `.${target}`, 'skills', name);
-}
-
-function recordPath(box: Box, target: Target): string {
-  return join(box.state, 'notes', 'installation', `skills.${target}.json`);
-}
-
-/** What the plugin's file for the target records: its state, directories, and folder paths. */
-function recorded(box: Box, target: Target) {
-  const file: {
-    state: string;
-    directories: string[];
-    files: unknown[];
-    folders?: { path: string }[];
-  } = JSON.parse(readFileSync(recordPath(box, target), 'utf8'));
-  return { ...file, folders: (file.folders ?? []).map(({ path }) => path) };
-}
-
-/** Every entry under a path with its kind, permission bits, and content, without following a link. */
-function tree(path: string): Record<string, string> {
-  const entries: Record<string, string> = {};
-  const walk = (current: string, key: string) => {
-    const stats = lstatSync(current, { throwIfNoEntry: false });
-    if (stats === undefined) {
-      entries[key] = 'absent';
-    } else if (stats.isSymbolicLink()) {
-      entries[key] = `link ${readlinkSync(current)}`;
-    } else if (stats.isDirectory()) {
-      entries[key] = 'directory';
-      for (const name of readdirSync(current)) {
-        walk(join(current, name), `${key}/${name}`);
-      }
-    } else {
-      entries[key] =
-        `file ${(stats.mode & 0o777).toString(8)} ${readFileSync(current).toString('latin1')}`;
-    }
-  };
-  walk(path, '.');
-  return entries;
-}
-
-/** The permission bits of a file. */
-function modeOf(path: string): number {
-  return lstatSync(path).mode & 0o777;
-}
-
-const written = {
-  'SKILL.md': 'file 644 # Notes\n',
-  'references/commands.md': 'file 644 commands v1\n',
-  'scripts/run.sh': 'file 755 #!/bin/sh\n',
-};
-
-/** The tree of a folder holding exactly these files, each as `tree` spells it. */
-function holding(files: Record<string, string>): Record<string, string> {
-  const entries: Record<string, string> = { '.': 'directory' };
-  for (const [path, spelled] of Object.entries(files)) {
-    const parts = path.split('/');
-    for (let depth = 1; depth < parts.length; depth += 1) {
-      entries[`./${parts.slice(0, depth).join('/')}`] = 'directory';
-    }
-    entries[`./${path}`] = spelled;
-  }
-  return entries;
-}
-
-/** A path's inode and modification time, or `absent`, without following a link. */
-function identity(path: string): string {
-  const stats = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-  return stats === undefined ? 'absent' : `${stats.ino} ${stats.mtimeNs}`;
-}
-
-/** A record's content and identity, or `absent`. */
-function recordState(path: string): string {
-  return existsSync(path) ? `${readFileSync(path, 'utf8')} ${identity(path)}` : 'absent';
-}
-
-/**
- * What a run that writes nothing must leave alone: each target's folder identity and each target's
- * record by its content and modification time, absent when nothing is there.
- */
-function writeState(box: Box) {
-  const target = (name: Target) => ({
-    folder: identity(folderOf(box, name)),
-    record: recordState(recordPath(box, name)),
-  });
-  return { agents: target('agents'), claude: target('claude') };
-}
-
-/**
- * Leaves what a process killed after the swap leaves for a target: the new folder in place, a
- * stale full copy retired beside it, and a plugin's file still `pending`.
- */
-function killedAfterSwap(box: Box): string[] {
-  const retired: string[] = [];
-  for (const target of ['claude', 'agents'] as const) {
-    const leftover = join(folderOf(box, target), '..', '.notes.0123456789abcdef.loom-retired');
-    mkdirSync(leftover);
-    writeFileSync(join(leftover, 'SKILL.md'), 'stale\n');
-    retired.push(leftover);
-    const record = JSON.parse(readFileSync(recordPath(box, target), 'utf8'));
-    writeFileSync(
-      recordPath(box, target),
-      `${JSON.stringify({ ...record, folders: record.folders.map((folder: { path: string; files: unknown[] }) => ({ intended: folder.files, path: folder.path, prior: [{ digest: `sha256:${'0'.repeat(64)}`, path: 'SKILL.md' }] })), state: 'pending' })}\n`,
-    );
-  }
-  return retired;
-}
-
-const installedBoth = [
-  'Installed notes for claude in HOME/.claude/skills/notes.',
-  'Installed notes for agents in HOME/.agents/skills/notes.',
-];
-
-/** Lines with the sandbox's home replaced by the word HOME. */
-function pinned(box: Box, text: string): string[] {
-  return lines(text).map((line) => line.replaceAll(box.home, 'HOME'));
-}
+import {
+  folderOf,
+  holding,
+  installedBoth,
+  killedAfterSwap,
+  lines,
+  loaded,
+  modeOf,
+  notes,
+  notesFiles,
+  pinned,
+  projectFolder,
+  recordPath,
+  recorded,
+  run,
+  sandbox,
+  tree,
+  writeState,
+  written,
+} from './fixtures/skills-sandbox.js';
+import type { Box, Scenario, SkillEntry } from './fixtures/skills-sandbox.js';
 
 describe('installing globally', () => {
   it.each([0o002, 0o077])(
@@ -537,7 +327,7 @@ describe('refusing', () => {
       expect(result.status).toBe(1);
       expect(pinned(box, result.stderr)).toEqual([
         'HOME/.agents/skills/notes was not installed by notes skills install.',
-        'notes skills install changed nothing, because folders it did not install, or whose command references changed since it installed them, are in the way. Copy any file you want to keep out of them, then remove them or run notes skills install --force to replace them.',
+        'notes skills install changed nothing, because folders it did not install, or whose command references changed since it installed them, are in the way. Copy any file you want to keep out of them, then remove them or run notes skills install notes --agent agents --force to replace them.',
       ]);
       expect(tree(join(box.home, '.agents'))).toEqual(before.agents);
       expect(tree(join(box.home, '.claude'))).toEqual(before.claude);
@@ -549,29 +339,26 @@ describe('refusing', () => {
   );
 
   it.each(obstacles)(
-    'update refuses %s in the way of a newly declared skill and writes nothing',
+    'update refuses %s where a changed CLAUDE_CONFIG_DIR moves a recorded skill',
     async (_name, obstruct) => {
       const box = sandbox();
       await run(box, ['skills', 'install']);
-      const second: SkillEntry = {
-        files: [{ content: 'second\n', path: 'SKILL.md' }],
-        name: 'second',
-      };
-      obstruct(box, folderOf(box, 'agents', 'second'));
+      const moved = join(box.root, 'moved');
+      obstruct(box, join(moved, 'skills', 'notes'));
       const before = {
-        agents: tree(join(box.home, '.agents')),
-        claude: tree(join(box.home, '.claude')),
+        home: tree(box.home),
+        moved: tree(moved),
         written: writeState(box),
       };
-      const result = await run(box, ['skills', 'update'], { skills: [notes, second] });
+      const result = await run(box, ['skills', 'update'], { env: { CLAUDE_CONFIG_DIR: moved } });
       expect(result.status).toBe(1);
-      expect(pinned(box, result.stderr)).toEqual([
-        'HOME/.agents/skills/second was not installed by notes skills install.',
-        'notes skills update changed nothing, because folders it did not install, or whose command references changed since it installed them, are in the way. Copy any file you want to keep out of them, then remove them or run notes skills install --force to replace them.',
+      expect(pinned(box, result.stderr).map((line) => line.replaceAll(box.root, 'ROOT'))).toEqual([
+        'ROOT/moved/skills/notes was not installed by notes skills install.',
+        'notes skills update changed nothing, because folders it did not install, or whose command references changed since it installed them, are in the way. Copy any file you want to keep out of them, then remove them or run notes skills install notes --agent claude --force to replace them.',
       ]);
-      expect(tree(join(box.home, '.agents'))).toEqual(before.agents);
-      expect(tree(join(box.home, '.claude'))).toEqual(before.claude);
-      expect(writeState(box)).toEqual(before.written);
+      expect({ home: tree(box.home), moved: tree(moved), written: writeState(box) }).toEqual(
+        before,
+      );
     },
   );
 
@@ -1169,7 +956,7 @@ describe('the status text', () => {
     expect(result.status).toBe(0);
     expect(result.stdout).toBe(
       `notes for claude: missing\n  folder  ${projectFolder(repo, 'claude')}\n` +
-        `  note    Run notes skills install --project --agent claude --directory '${repo}' to install it.\n`,
+        `  note    Run notes skills install notes --project --agent claude --directory '${repo}' to install it.\n`,
     );
   });
 });

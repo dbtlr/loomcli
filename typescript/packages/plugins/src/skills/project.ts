@@ -21,8 +21,9 @@ import {
 } from '../installation/disk.js';
 import { writeFolder } from '../installation/folders.js';
 import { writing } from '../installation/reach.js';
-import { loadForRun } from './global.js';
-import type { ChildRun } from './global.js';
+import type { Choice } from './choice.js';
+import { loadForRun, reportNoDefault } from './global.js';
+import type { ChildRun, RunSkills } from './global.js';
 import type { LoadedSkill } from './load.js';
 import { skillsPhrase } from './phrases.js';
 import type { Declared } from './settings.js';
@@ -125,6 +126,7 @@ function guardGlobal(
 /** What `install --project` reads from the command line. */
 interface ProjectRequest {
   readonly skills: Declared;
+  readonly choice: Choice;
   readonly agent: Target | undefined;
   readonly directory: string | undefined;
 }
@@ -145,10 +147,17 @@ function readyFolders(folders: readonly string[]): void {
   }
 }
 
+/** One skill folder a project install writes. */
+interface ProjectWrite {
+  readonly folder: string;
+  readonly loaded: LoadedSkill;
+  readonly target: Target;
+}
+
 /** Replaces one skill's folder under the root whole, records it, and states it. */
 async function replaceFolder(
   run: ChildRun,
-  { folder, loaded, target }: { folder: string; loaded: LoadedSkill; target: Target },
+  { folder, loaded, target }: ProjectWrite,
 ): Promise<void> {
   const replacing = exists(folder);
   recordLeftovers(run.log, writeFolder(folder, loaded.files));
@@ -156,6 +165,39 @@ async function replaceFolder(
   await run.success(
     skillsPhrase(replacing ? 'installedSkillOver' : 'installedSkill', loaded.name, target, folder),
   );
+}
+
+/** Every folder a project install writes: each loaded skill's, at each selected target. */
+function writesUnder(
+  root: string,
+  agent: Target | undefined,
+  loaded: readonly LoadedSkill[],
+): readonly ProjectWrite[] {
+  return selectedTargets(agent).flatMap((target) =>
+    loaded.map((skill) => ({
+      folder: projectFolder(root, target, skill.name),
+      loaded: skill,
+      target,
+    })),
+  );
+}
+
+/**
+ * The skills a project install writes, once no skill it acts on would land in a global folder. A
+ * listed skill meets that guard before anything loads, and a folder's skill once the folder is
+ * read, because only the folder knows its name.
+ */
+async function loadGuarded(
+  run: ChildRun,
+  root: string,
+  { agent, choice, skills }: ProjectRequest,
+): Promise<RunSkills> {
+  const listed = skills.skills.map(({ name }) => name);
+  guardGlobal(run, root, { agent, names: listed.filter(choice.acts) });
+  const loaded = await loadForRun(run, skills, choice);
+  guardGlobal(run, root, { agent, names: loaded.skills.map(({ name }) => name) });
+  run.signal.throwIfAborted();
+  return loaded;
 }
 
 /**
@@ -167,24 +209,15 @@ async function replaceFolder(
  * one target cannot take fails the run with no copy replaced.
  */
 async function installProject(run: ChildRun, request: ProjectRequest): Promise<void> {
-  const root = repositoryRoot(startOf(run, request.directory));
-  const { agent } = request;
-  guardGlobal(run, root, { agent, names: request.skills.skills.map(({ name }) => name) });
-  const loaded = await loadForRun(run, request.skills);
-  // Only the folder knows its skills' names, so its skills meet the guard once they are read.
-  guardGlobal(run, root, { agent, names: loaded.map(({ name }) => name) });
-  run.signal.throwIfAborted();
-  const writes = selectedTargets(request.agent).flatMap((target) =>
-    loaded.map((skill) => ({
-      folder: projectFolder(root, target, skill.name),
-      loaded: skill,
-      target,
-    })),
-  );
+  const { agent, choice, directory } = request;
+  const root = repositoryRoot(startOf(run, directory));
+  const { declared, skills: loaded } = await loadGuarded(run, root, request);
+  const writes = writesUnder(root, agent, loaded);
   readyFolders(writes.map(({ folder }) => folder));
   for (const write of writes) {
     await replaceFolder(run, write);
   }
+  await reportNoDefault(run, { choice, declared, loaded });
 }
 
 export {

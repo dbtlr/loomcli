@@ -7,6 +7,8 @@ import { exists, observe } from '../installation/disk.js';
 import { readRecorded } from '../installation/files.js';
 import { changedReferences, staleFiles } from '../installation/folders.js';
 import type { RecordedFolder } from '../installation/record.js';
+import { skillOf } from './choice.js';
+import type { Choice } from './choice.js';
 import { actingPlaces, loadForRun, prepare } from './global.js';
 import type { ChildRun } from './global.js';
 import type { LoadedSkill } from './load.js';
@@ -23,9 +25,11 @@ import { statusNote } from './status-notes.js';
 import { recordName, selectedTargets } from './targets.js';
 import type { Place, Target } from './targets.js';
 import type { SkillState, SkillStatus } from './types.js';
+import { uninstallStep } from './wording.js';
 
 const none = 0;
 interface StatusOptions {
+  readonly choice: Choice;
   readonly agent: Target | undefined;
   readonly project: boolean;
   readonly directory: string | undefined;
@@ -34,6 +38,8 @@ interface Subject {
   readonly target: Target;
   readonly folder: string;
   readonly project: boolean;
+  /** Whether nobody asked for the skill: it is optional, and the target does not record it. */
+  readonly unasked: boolean;
   readonly held?: RecordedFolder | undefined;
   readonly root?: string | undefined;
 }
@@ -55,7 +61,7 @@ function stateFor(
 ): SkillState {
   const kind = observe(subject.folder).kind;
   if (kind === 'absent') {
-    return 'missing';
+    return subject.unasked ? 'available' : 'missing';
   }
   if (subject.project ? kind !== 'directory' : subject.held === undefined) {
     return 'unmanaged';
@@ -74,7 +80,7 @@ function rowFor(run: ChildRun, skill: LoadedSkill, subject: Subject): SkillStatu
   };
   const state = stateFor(subject, differences);
   const files = state === 'modified' || state === 'stale' ? differences[state] : [];
-  const notes = statusNote(run.name, state, { target, project, root });
+  const notes = statusNote(run.name, state, { project, root, skill: skill.name, target });
   return phrasedData({
     skill: skill.name,
     target,
@@ -92,12 +98,13 @@ async function projectRows(
   options: StatusOptions,
 ): Promise<Report> {
   const root = repositoryRoot(startOf(run, options.directory));
+  const listed = declared.skills.map(({ name }) => name);
   guardGlobal(run, root, {
     agent: options.agent,
-    names: declared.skills.map(({ name }) => name),
+    names: listed.filter(options.choice.acts),
     status: true,
   });
-  const loaded = await loadForRun(run, declared);
+  const { skills: loaded } = await loadForRun(run, declared, options.choice);
   guardGlobal(run, root, {
     agent: options.agent,
     names: loaded.map(({ name }) => name),
@@ -110,15 +117,24 @@ async function projectRows(
         project: true,
         root: options.directory === undefined ? undefined : root,
         target,
+        unasked: declared.optional.has(skill.name),
       }),
     ),
   );
   return { notices: [], rows };
 }
+/** What a global report reads: the settings, the loaded skills, and every declared skill's name. */
+interface Reported {
+  readonly declared: Declared;
+  readonly loaded: readonly LoadedSkill[];
+  readonly names: readonly string[];
+  readonly choice: Choice;
+}
+
 /** Reads one target's record as recovery would, including obsolete installed skills. */
 function targetReport(
   run: ChildRun,
-  loaded: readonly LoadedSkill[],
+  { choice, declared, loaded, names }: Reported,
   where: { place: Place; record: string },
 ): Report {
   const { place, record } = where;
@@ -133,16 +149,22 @@ function targetReport(
       held: read.folders?.find((entry) => entry.path === folder),
       project: false,
       target: place.target,
+      unasked:
+        declared.optional.has(skill.name) &&
+        !(read.folders ?? []).some((entry) => skillOf(entry) === skill.name),
     });
   });
-  const notices = (read.folders ?? [])
-    .filter(
-      (folder) =>
-        !loaded.some((skill) => join(place.directory, skill.name) === folder.path) &&
-        exists(folder.path),
-    )
+  const obsolete = choice.named.length === none ? (read.folders ?? []) : [];
+  const notices = obsolete
+    .filter((folder) => !names.includes(skillOf(folder)) && exists(folder.path))
     .map((folder) =>
-      skillsPhrase('obsoleteSkill', run.name, folder.path, changedReferences(folder).length > none),
+      skillsPhrase(
+        'obsoleteSkill',
+        run.name,
+        folder.path,
+        changedReferences(folder).length > none,
+        uninstallStep(run.name, { skill: skillOf(folder), target: place.target }),
+      ),
     );
   return { notices, rows };
 }
@@ -154,9 +176,10 @@ async function globalRows(
 ): Promise<Report> {
   const prepared = prepare(run, options.agent);
   const places = await actingPlaces(run, prepared.places, 'statusSameFolder');
-  const loaded = await loadForRun(run, declared);
+  const { choice } = options;
+  const { declared: names, skills: loaded } = await loadForRun(run, declared, choice);
   const reports = places.map((place) =>
-    targetReport(run, loaded, { place, record: prepared.record }),
+    targetReport(run, { choice, declared, loaded, names }, { place, record: prepared.record }),
   );
   return {
     notices: reports.flatMap((report) => report.notices),
