@@ -27,8 +27,8 @@ export const app = new Application('notes', { description: 'Keep notes.', plugin
 
 **Steps.**
 
-1. When the application reads variables from the working directory's `.env` files, install `dotenv()`.
+1. When the application reads variables from the working directory's `.env` files, install `dotenv()`. Compare each value that holds `$` or a backslash, because the plugin reads some of them differently from Bun, as [References](../../../docs/plugins/dotenv.md#references) describes.
 2. When it relied on `.env.development` or `.env.development.local`, set `NODE_ENV=development` in the environment that starts it, or move the values to `.env` or `.env.local`. Bun loaded those two files with `NODE_ENV` unset. The plugin reads a `.env.<mode>` file only when `NODE_ENV` names the mode, and a value inside a `.env` file never sets it.
 3. Where a module reads such a variable from `process.env` as it loads, move the read into an action, which reads `host.env`, or bind it to an option with `env`. Bun set the variable before any code ran, and the plugin supplies it during the run.
 
-**Validation.** Build the application. In an empty folder, write `preload = ["missing/register"]` to `bunfig.toml` and start the compiled binary there. It runs, where it failed with `preload not found` before. Then put each variable the application reads in the `.env` file it comes from, start the application the same way, and check that it sees the value.
+**Validation.** Build the application. In an empty folder, write `preload = ["missing/register"]` to `bunfig.toml` and start the compiled binary there. It runs, where it failed with `preload not found` before. Then copy the `.env` files the application reads into that folder, start the application the same way, and check that each variable it reads has the same value as before.
