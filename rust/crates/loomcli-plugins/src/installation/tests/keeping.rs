@@ -67,7 +67,7 @@ fn an_install_leaves_a_kept_folder_as_it_is_on_disk_and_in_the_record() {
         .folders([folder(&notes, "new")])
         .keep([other.clone(), never]);
     let done = install(&record, &request);
-    assert_eq!(done.written, [notes.clone()]);
+    assert_eq!(done.written, std::slice::from_ref(&notes));
     assert!(done.removed.is_empty() && done.kept.is_empty());
     assert_eq!(
         fs::read_to_string(other.join("SKILL.md")).unwrap(),
@@ -87,7 +87,7 @@ fn an_install_that_lists_no_folder_and_keeps_one_removes_the_rest() {
     let both = InstallRequest::new().folders([folder(&notes, "old"), folder(&other, "old")]);
     install(&record, &both);
     let done = install(&record, &InstallRequest::new().keep([other.clone()]));
-    assert_eq!(done.removed, [notes.clone()]);
+    assert_eq!(done.removed, std::slice::from_ref(&notes));
     assert!(!notes.exists());
     assert_eq!(recorded(&record), [digests(&other, "old")]);
 }
