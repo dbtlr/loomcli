@@ -121,12 +121,12 @@ The post-install message is text a package declares in `postInstall.message` of 
 ## The release shape
 
 ```sh
-# A repository's own release workflow, for version 1.4.0 of notes:
+# A repository's own release workflow, for version 1.4.0 of notes, on the commit the pushed tag v1.4.0 names:
 for target in darwin-arm64 linux-x64 linux-arm64; do
   loom build --release --target "bun-$target" --out "dist/notes-$target"
 done
 (cd dist && sha256sum notes-* > SHA256SUMS)
-gh release create v1.4.0 dist/notes-* dist/SHA256SUMS   # add --prerelease for 1.5.0-next.2, --latest=false for an older line
+gh release create v1.4.0 dist/notes-* dist/SHA256SUMS --verify-tag   # add --prerelease for 1.5.0-next.2, --latest=false for an older line
 ```
 
 The installer script, self-update, and the Homebrew formula use the same release shape, each under the package's `tagPrefix` when the configuration file sets one. Each repository's release workflow publishes it.

@@ -17,7 +17,7 @@ The application module (`src/application.ts`) declares the Application and expor
 Write the application module in this order, because each step types the next:
 
 1. `const configured = new Application(name, { ... })` with every plugin, view override, translator, and Application-level extension value.
-2. Each `globalOption()` call, then any root-local `option()`.
+2. Each `globalOption()` call, then any root-local `option()`, chained onto the `new Application(...)` of step 1, so `configured` holds the result. Each call [returns a new Application](../../../../../../docs/core/commands.md#global-options) and leaves the one it is called on unchanged.
 3. When the root has children, the [Application registration](../../../../../../docs/core/commands.md#modular-authoring): `declare module '@loomcli/core'` with `Register.environment` set to `EnvironmentOf<typeof configured>`. Register this configured value, never the finished Application, because the finished one imports the Commands that read the registered types. To type an action's `invoke`, also set `Register.paths` to `PathsOf<typeof app>` of the finished Application from step 4: Command paths are read only where a call reads them, so this one registration of the finished value is not circular, under [Typed paths](../../../../../../docs/core/invocation.md#typed-paths).
 4. The exported Application: `configured.command(...)` for each child, then `rows()` or `result()` and `action()` for a root that runs.
 
@@ -77,7 +77,7 @@ A skill the application installs for agents can carry a generated reference for 
 
 ## The toolchain configuration file
 
-A package that keeps the conventions needs no `loom.config.json`. Add one beside `package.json` only to move a path, under [The configuration file](../../../../../../docs/toolchain/build.md#the-configuration-file). `loom init` writes one itself only to hold a confirmed `paths.skillRoot`.
+A package that keeps the conventions needs no `loom.config.json`. Add one beside `package.json` only to move a path or to set another key, such as `tagPrefix`, `postInstall`, or `npm`, under [The configuration file](../../../../../../docs/toolchain/build.md#the-configuration-file). `loom init` writes one itself only to hold a confirmed `paths.skillRoot`.
 
 - `paths.application` and `paths.entry` follow `paths.source` unless they are set themselves. Every path resolves against the package directory, except the value `"<repository>"` of `paths.skillRoot`.
 - The application module and the entry need different base names. A `node` or `bun` bundle names each output file for its module alone, so an entry at `src/cli/application.ts` beside an application module at `src/application.ts` fails the build.

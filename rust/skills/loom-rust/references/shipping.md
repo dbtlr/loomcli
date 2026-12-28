@@ -42,16 +42,19 @@ When the Application's name differs from the binary's, a binary that `install.sh
 
 ## Publish the release shape
 
-`install.sh`, self-update, and the Homebrew formula read one [release shape](../../../../docs/toolchain/install.md#the-release-shape), which your release workflow publishes. Use the [same pinned CLI](toolchain.md#run-loom-beside-cargo) as the checkout. A workflow for version 1.4.0 of `notes`, run after the cut is committed, looks like this:
+`install.sh`, self-update, and the Homebrew formula read one [release shape](../../../../docs/toolchain/install.md#the-release-shape), which your release workflow publishes. Use the [same pinned CLI](toolchain.md#run-loom-beside-cargo) as the checkout. For version 1.4.0 of `notes`, commit the cut and push the tag `v1.4.0` on that commit. A workflow that runs on that commit looks like this:
 
 ```sh
 for target in aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu \
   aarch64-unknown-linux-gnu x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
   loom build --release --target "$target"
 done
-gh release create v1.4.0 dist/notes-* dist/SHA256SUMS --notes "$(loom changelog notes 1.4.0)"
+notes=$(loom changelog notes 1.4.0) || exit 1
+gh release create v1.4.0 dist/notes-* dist/SHA256SUMS --verify-tag --notes "$notes"
 ```
 
+- **Push the tag first.** Without `--verify-tag`, `gh release create` creates a missing tag on the newest commit of the default branch, which may not be the commit you built.
+- **Read the notes before you publish.** With `loom changelog notes` inside the `gh` command, a failure there still publishes the release, with empty notes.
 - **Upload each binary under its asset name.** Self-update requests the name the binary baked, which is the file name `loom build --release` wrote.
 - **List every asset in `SHA256SUMS`.** A release without the file, or without a line for an asset, installs nothing.
 - **Mark what is not the latest stable.** Publish a prerelease version as a GitHub prerelease, and an older line's release with `--latest=false`, so `releases/latest` stays the highest stable version.
