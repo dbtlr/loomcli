@@ -392,7 +392,7 @@ Feature `skills`; `skills(list)`, with `.folder(path)` and `.embedded_folder(lis
 - **Agent:** `app skills install` writes the application's agent skills to the Claude folder and the shared agents folder, and `--project` to the repository root; `update` and `uninstall` keep them current or remove them. A skill's files are embedded in the binary with `SkillFile::embedded(path, include_bytes!(…))`.
   `app skills status` reports whether each skill is installed and up to date, and `--project` checks the repository's skills.
   On both commands, `--project -C <directory>` or `--project --directory <directory>` starts the search at the named directory, including Unix paths outside UTF-8. Status escapes non-Unicode bytes in the folder name and uses dollar-single-quotes with octal escapes for those bytes in a suggested Bash or Zsh command.
-- **Author:** Use `Skills::select_commands` to choose which Command references a skill includes, or call `skills::command_references` to generate the Markdown from a built graph. See [skill Command references](../design/core-api.md#skills).
+- **Author:** Use `Skills::select_commands` to choose which Command references a skill includes, or call `skills::command_references` to generate the Markdown from a built graph. `Skills::optional` leaves a skill out of an install that names none, and `Skills::install_as` sets how a skill is installed. See [skill Command references](../design/core-api.md#skills).
 
 ### Agent hooks
 
