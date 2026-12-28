@@ -1,4 +1,0 @@
-- Fix log files on macOS that a run under `sudo` left to root, so the user's own later runs lost their records with no message. A run as root now gives each log file and folder it creates to the user and group of the folder it is created in, after a rotation too. A log an earlier release left to root stays root's: give it back once with `sudo chown -R "$(id -u):$(id -g)" ~/Library/Logs/<app>`. See [Logging plugin](../docs/plugins/logging.md).
-- Fix the rotated copies of a log whose path holds `..` after a link to a folder. They landed in the folder that holds the link, not beside the log.
-- Add `user`, `group`, and `mode` to the logging plugin's file settings. `user` and `group` are numeric IDs that replace the folder's for what root creates, and `mode` sets the permission bits of each new log file whatever the umask.
-- Add `uid` to the log destination an `onLog` hook receives, the user ID of the outermost run's host. `logDestination({ uid })` sets it in a test.
