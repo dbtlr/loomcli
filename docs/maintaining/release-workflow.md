@@ -53,15 +53,12 @@ Each job holds one permission, and the two writing jobs run under the `release` 
 
 | Job       | Runs when                | Permission        | Environment |
 | --------- | ------------------------ | ----------------- | ----------- |
-| `tool`    | Every run                | `contents: read`  | None        |
 | `plan`    | Every run                | `contents: read`  | None        |
 | `build`   | Either unit misses a publication | `contents: read`  | None        |
 | `publish` | Either unit misses a publication | `id-token: write` | `release`   |
 | `binaries` | The tool's plan asks to record | `contents: read`  | None        |
 | `record`  | Either plan asks to record | `contents: write` | `release`   |
 | `outcome` | The tool's plan failed | None | None |
-
-`tool` builds the [release tool](#release-tool) from the checkout and uploads its packed tarball as the `release-tool` artifact.
 
 `plan` checks out `main` with full history, installs the release tool, and runs `loom release plan` from `typescript/` once for each unit, the libraries first. A libraries' plan that fails stops the run before anything is published. The libraries do not depend on the tool, so when only the tool's plan fails, the run still publishes and records the libraries, publishes and records nothing for the tool, and then fails: the `outcome` job runs last, prints the tool's reason, and exits with status 1. The job reports `publish` and `libraries` for both units together, `record` for each unit, and the tool's `version`, `publish` and `provenanceCommit`. `libraries` is a compact JSON array of the directories of the units that miss a publication. No job uploads the plans, because the `record` job derives them again from the same checkout.
 
@@ -83,15 +80,13 @@ The packed consumer runs in CI under Node and Bun, each selected by `LOOM_TEST_R
 
 The `plan` and `record` jobs run one copy of `@loomcli/loom`, installed outside the checkout so that the install leaves the working tree the plan reads untouched.
 
-That copy is built from the checkout until the tool's first own release. No published version can plan two units: 0.22.0 stops with `Publishable library versions must match.` as soon as the versions differ. The `tool` job, which has read access alone, builds and packs `@loomcli/loom`. `plan` and `record` install that tarball with `npm install --ignore-scripts`. The package has no runtime dependencies, so the install downloads nothing. After `loom/v0.23.0` or a later first release, an ordinary PR moves the pin in `.github/release-tool` to it, removes the `tool` job, and returns both jobs to the pinned copy.
-
-`.github/release-tool` pins the published `@loomcli/loom` that the Rust workflow's `plan` job runs, for `loom changelog notes`.
+That copy is the published version `.github/release-tool` pins. The Rust workflow's `plan` job runs the same pinned copy, for `loom changelog notes`.
 
 An explicit `release cut --target VERSION` or `changelog write --target VERSION` is recorded in the unit's manifests and changelog before merge. The PR guard builds the checkout's tool to validate that target. The `plan` and `record` commands read the committed version, so target selection requires no new workflow option or release-tool bootstrap.
 
 `.github/release-tool/package.json` names `@loomcli/loom` at one exact version, and `.github/release-tool/package-lock.json` pins it and every package it depends on by integrity. Each job copies both files into `$RUNNER_TEMP/release-tool`, outside the checkout so the install leaves the working tree the plan reads untouched, and runs `npm ci --ignore-scripts` there. The jobs then run `$RUNNER_TEMP/release-tool/node_modules/.bin/loom` from the checkout.
 
-Once the workflow runs a pinned copy, a change to `release plan` or `release record` reaches it one tool release later: a release publishes it, and then the pin moves to that version. The pinned version must carry every command and option the workflow calls. The `build` job still installs and builds the workspace, because it packs the release from the commit the run attests.
+Because the workflow runs a pinned copy, a change to `release plan` or `release record` reaches it one tool release later: a release publishes it, and then the pin moves to that version. The pinned version must carry every command and option the workflow calls. The `build` job still installs and builds the workspace, because it packs the release from the commit the run attests.
 
 Dependabot proposes each new version of the release tool as a pull request. To move the pin by hand, set the exact version in `.github/release-tool/package.json`, then regenerate the lockfile from that directory, which npm treats as its own project:
 
@@ -203,7 +198,7 @@ Recovery has three modes. Take them in order.
 1. **Re-run the failed job.** A network failure, a registry timeout, or a cancelled runner needs nothing else. The run reads the current state and continues from it. When the `outcome` job failed, re-run every job with `gh run rerun <run-id>`, or dispatch the workflow from `main`. That job repeats what the `plan` job reported, and a re-run of the failed job alone does not plan again.
 2. **Fix the workflow on `main`, then dispatch it.** A defect in the workflow is fixed through an ordinary PR. Dispatch the workflow from `main` afterwards. It publishes only while no package of the version is on the registry and every build input that `loom release plan` compares is unchanged since the cut commit. A version published in part finishes from a re-run of its own release run, which runs the workflow file of that commit.
 
-   Once the workflow runs a pinned copy, a defect in the release commands lives in the published CLI, so a fix in `typescript/packages/loom` reaches the workflow only after a release publishes it. When an earlier published version works, a PR moves the pin back to it. When the defect blocks the release that would publish its fix, a PR switches the `plan` and `record` jobs to install the workspace and run `node packages/loom/dist/main.js` after `pnpm build` for that release, and a later PR restores the release tool and moves its pin to the fixed version.
+   Because the workflow runs a pinned copy, a defect in the release commands lives in the published CLI, so a fix in `typescript/packages/loom` reaches the workflow only after a release publishes it. When an earlier published version works, a PR moves the pin back to it. When the defect blocks the release that would publish its fix, a PR switches the `plan` and `record` jobs to install the workspace and run `node packages/loom/dist/main.js` after `pnpm build` for that release, and a later PR restores the release tool and moves its pin to the fixed version.
 3. **Fix forward with a new cut.** Nothing is ever repaired in place. What the next cut says depends on whether bytes reached the registry.
 
 A version that never published is abandoned as unpublished. This happens when the plan refuses publication, for example after a tag landed at the wrong commit or a participating file changed after the cut. The version never reaches the registry, the material-change baseline stays the commit that set it, and the next cut supersedes it. Say so in the narrative of the next cut.
@@ -250,10 +245,8 @@ The workflow depends on settings that live outside this repository's files.
 
 The `record` job runs third-party code while it holds `contents: write`: the pinned `@loomcli/loom` and the packages it depends on. Every one of them is integrity-pinned by the release tool's lockfile and installed with scripts disabled, and the job installs and builds nothing from the checkout, so a new dependency version reaches the job only through a reviewed pull request.
 
-Until the tool's first own release, `record` runs a copy the `tool` job built from the checkout instead. The packages that build it are integrity-pinned by `typescript/pnpm-lock.yaml`, and the job that runs them has read access alone. `record` installs the resulting tarball with scripts disabled.
-
 ## A run with nothing to do
 
-When each unit's version is on the registry with its tag and its Release, both plans report `publish=false` and `record=false`. The `build`, `publish`, `binaries`, and `record` jobs are all skipped, and the plan summaries are the run's result. Until the pin moves, the run still builds the [release tool](#release-tool) first. No permission beyond `contents: read` is used, and no external record changes.
+When each unit's version is on the registry with its tag and its Release, both plans report `publish=false` and `record=false`. The `build`, `publish`, `binaries`, and `record` jobs are all skipped, and the plan summaries are the run's result. No permission beyond `contents: read` is used, and no external record changes.
 
 A repository whose manifests still carry `0.0.0` ends the same way. Before the initial cut there is no version to publish and no section to read, so every push to `main` reports that `0.0.0` is the unreleased version and skips the same four jobs.

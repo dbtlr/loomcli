@@ -266,7 +266,7 @@ test('each artifact is uploaded over the one an earlier attempt of the run left'
     'utf8',
   );
   const uploads = source.split('actions/upload-artifact@').slice(1);
-  expect(uploads).toHaveLength(3);
+  expect(uploads).toHaveLength(2);
   for (const upload of uploads) {
     expect(upload.split('- name:')[0]).toContain('overwrite: true');
   }

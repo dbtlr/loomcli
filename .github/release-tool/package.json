@@ -3,6 +3,6 @@
   "private": true,
   "description": "Pins the published Loom CLI for the release workflows.",
   "dependencies": {
-    "@loomcli/loom": "0.22.0"
+    "@loomcli/loom": "0.23.0"
   }
 }

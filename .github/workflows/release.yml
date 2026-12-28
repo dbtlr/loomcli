@@ -22,60 +22,8 @@ env:
   BUN_VERSION: 1.4.4
 
 jobs:
-  # Builds the Loom CLI the plan and record jobs run, because no published version can plan two units. Once loom/v0.23.0
-  # is published, move the pin in .github/release-tool to it, remove this job, and install the pinned copy instead.
-  tool:
-    name: Release / tool
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    defaults:
-      run:
-        working-directory: typescript
-    steps:
-      - name: Check out main
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: ${{ env.PNPM_VERSION }}
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          cache: pnpm
-          cache-dependency-path: typescript/pnpm-lock.yaml
-          node-version: ${{ env.NODE_VERSION }}
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build
-        run: pnpm build
-
-      - name: Pack the release tool
-        run: pnpm --dir packages/loom pack --pack-destination "$RUNNER_TEMP/release-tool"
-
-      - name: Upload the release tool
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-tool
-          path: ${{ runner.temp }}/release-tool/*.tgz
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 7
-
   plan:
     name: Release / plan
-    needs: tool
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -111,17 +59,16 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      # Installs the copy the tool job packed outside the checkout, so the install leaves the working tree the plan
-      # reads untouched. The package has no runtime dependencies, so the install downloads nothing.
-      - name: Download the release tool
-        uses: actions/download-artifact@v8
-        with:
-          name: release-tool
-          path: ${{ runner.temp }}/release-tool
-
+      # Installs the published Loom CLI pinned by .github/release-tool outside the checkout, so the install leaves
+      # the working tree the plan reads untouched. Nothing from the checkout is installed or built.
       - name: Install the release tool
-        working-directory: ${{ runner.temp }}/release-tool
-        run: npm install --prefix . --offline --ignore-scripts --no-audit --no-fund ./*.tgz
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -eu
+          mkdir release-tool
+          cp "$GITHUB_WORKSPACE/.github/release-tool/package.json" "$GITHUB_WORKSPACE/.github/release-tool/package-lock.json" release-tool/
+          cd release-tool
+          npm ci --ignore-scripts --no-audit --no-fund
 
       - name: Plan the reconciliation
         id: plan
@@ -374,17 +321,16 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      # Installs the copy the tool job packed outside the checkout, so the install leaves the working tree the plan
-      # reads untouched. The package has no runtime dependencies, so the install downloads nothing.
-      - name: Download the release tool
-        uses: actions/download-artifact@v8
-        with:
-          name: release-tool
-          path: ${{ runner.temp }}/release-tool
-
+      # Installs the published Loom CLI pinned by .github/release-tool outside the checkout, so the install leaves
+      # the working tree the plan reads untouched. Nothing from the checkout is installed or built.
       - name: Install the release tool
-        working-directory: ${{ runner.temp }}/release-tool
-        run: npm install --prefix . --offline --ignore-scripts --no-audit --no-fund ./*.tgz
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -eu
+          mkdir release-tool
+          cp "$GITHUB_WORKSPACE/.github/release-tool/package.json" "$GITHUB_WORKSPACE/.github/release-tool/package-lock.json" release-tool/
+          cd release-tool
+          npm ci --ignore-scripts --no-audit --no-fund
 
       - name: Download the binaries
         if: needs.binaries.result == 'success'
