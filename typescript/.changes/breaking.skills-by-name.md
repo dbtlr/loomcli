@@ -17,13 +17,16 @@
 Before, a phrasebook's entry took the application and the Command:
 
 ```ts sketch
-skillsInTheWay: (name, verb) => `${name} skills ${verb} hat nichts geändert. Ersetze die Ordner mit ${name} skills install --force.`,
+// A failure is marked text, so each value it repeats passes both escapes.
+const shown = (value: string) => style.escape(escapeControlCharacters(value));
+
+skillsInTheWay: (name, verb) => `${shown(name)} skills ${shown(verb)} hat nichts geändert. Ersetze die Ordner mit ${shown(name)} skills install --force.`,
 ```
 
 After, it also takes the steps to suggest:
 
 ```ts sketch
-skillsInTheWay: (name, verb, steps) => `${name} skills ${verb} hat nichts geändert. Ersetze die Ordner mit ${steps.join(' und ')}.`,
+skillsInTheWay: (name, verb, steps) => `${shown(name)} skills ${shown(verb)} hat nichts geändert. Ersetze die Ordner mit ${steps.map(shown).join(' und ')}.`,
 ```
 
 **Steps.**
