@@ -242,6 +242,8 @@ function removeIfPresent(path: string, log: Log): void {
 interface InstallRequest extends UninstallRequest {
   readonly files: readonly InstalledFile[];
   readonly folders?: readonly InstalledFolder[];
+  /** Recorded folders the install does not list and leaves as they are, on disk and in the record. */
+  readonly keep?: readonly string[];
   readonly force?: boolean;
   readonly lines?: readonly InstalledLine[];
   readonly update?: boolean;
@@ -536,17 +538,59 @@ interface InstallPlan {
 }
 
 /**
+ * A kept folder as the pending file holds it: its files as both `prior` and `intended`, so recovery
+ * records them whatever the folder holds, or the shape of a folder recorded by its path alone.
+ */
+function keptFolder({ files, path }: RecordedFolder): PendingFolder {
+  return files === undefined
+    ? { intended: null, path, prior: 'path' }
+    : { intended: files, path, prior: files };
+}
+
+/** What an install does to each folder: the pending and committed entries, and the removals. */
+function planFolders(
+  { folders, keep }: Pick<Listed, 'folders' | 'keep'>,
+  recorded: readonly RecordedFolder[],
+) {
+  const listed = new Map(folders.map(({ files, path }) => [path, folderDigests(files)]));
+  const priors = new Map(recorded.map((folder) => [folder.path, folder]));
+  const isKept = (path: string) => keep.has(path) && !listed.has(path);
+  const written = folders.map(({ path }) => path).filter((path) => !priors.has(path));
+  const everyPath = [...priors.keys(), ...written];
+  return {
+    committed: everyPath.flatMap((path): RecordedFolder[] => {
+      const files = listed.get(path);
+      const prior = priors.get(path);
+      if (files !== undefined) {
+        return [{ files, path }];
+      }
+      return prior !== undefined && isKept(path) ? [prior] : [];
+    }),
+    pending: everyPath.map((path): PendingFolder => {
+      const prior = priors.get(path);
+      return prior !== undefined && isKept(path)
+        ? keptFolder(prior)
+        : {
+            intended: listed.get(path) ?? null,
+            path,
+            prior: prior === undefined ? null : (prior.files ?? 'path'),
+          };
+    }),
+    removals: recorded.filter(({ path }) => !listed.has(path) && !isKept(path)),
+  };
+}
+
+/**
  * The plan for the targets it writes, with no folder taken over yet. The pending file lists
  * every folder recorded before and every folder listed now, so a folder stays recorded wherever a
  * kill leaves the install.
  */
 function planInstall(
   targets: readonly { file: InstalledFile; prior: string | null }[],
-  folders: readonly InstalledFolder[],
+  { folders, keep }: Pick<Listed, 'folders' | 'keep'>,
   committed: Committed,
 ): InstallPlan {
   const listed = new Set(targets.map(({ file }) => file.path));
-  const listedFolders = new Set(folders.map(({ path }) => path));
   const created = [
     ...new Set(
       [...targets.map(({ file }) => file.path), ...folders.map(({ path }) => path)].flatMap(
@@ -565,39 +609,26 @@ function planInstall(
     ...written,
     ...removals.map(({ digest, path }) => ({ intended: null, path, prior: digest })),
   ];
-  const folderRemovals = committed.folders.filter(({ path }) => !listedFolders.has(path));
-  const everyFolder = [
-    ...committed.folders,
-    ...folders.filter(({ path }) => !committed.folders.some((entry) => entry.path === path)),
-  ].map(({ path }): PendingFolder => ({
-    intended:
-      folders.find((folder) => folder.path === path)?.files === undefined
-        ? null
-        : folderDigests(folders.find((folder) => folder.path === path)?.files ?? []),
-    path,
-    prior:
-      committed.folders.find((folder) => folder.path === path)?.files ??
-      (committed.folders.some((folder) => folder.path === path) ? 'path' : null),
-  }));
+  const planned = planFolders({ folders, keep }, committed.folders);
   return {
     committed: {
       directories,
       entries: [],
       files: written.map(({ intended, path }) => ({ digest: intended, path })),
-      folders: folders.map(({ path, files }) => ({ files: folderDigests(files), path })),
+      folders: planned.committed,
       lines: [],
       registrations: [],
       state: 'committed',
     },
     created,
     entries: [],
-    folderRemovals,
+    folderRemovals: planned.removals,
     lines: [],
     pending: {
       directories,
       entries: [],
       files: pendingFiles,
-      folders: everyFolder,
+      folders: planned.pending,
       lines: [],
       registrations: [],
       state: 'pending',
@@ -637,12 +668,13 @@ function withEntries(plan: InstallPlan, actions: readonly EntryAction[]): Instal
 }
 
 /**
- * What an install lists: its files, its folders, whether it may take over an unrecorded folder, its
+ * What an install lists: its files, its folders, the recorded folders it keeps, whether it may take over an unrecorded folder, its
  * startup lines with the releases and the update mark, its JSON entries, and the mode of the directories it creates.
  */
 interface Listed {
   readonly files: readonly InstalledFile[];
   readonly folders: readonly InstalledFolder[];
+  readonly keep: ReadonlySet<string>;
   readonly force: boolean;
   readonly lines: LineListing;
   readonly entries: EntryListing;
@@ -662,8 +694,9 @@ interface Listed {
  * does not stop between targets. Each file goes through a staging file and a rename, unless it is
  * already there with the digest it would be written with, each folder through a staging folder and
  * renames, and each recorded file the install no longer lists is removed when no one changed it,
- * and each recorded folder it no longer lists is removed whole unless its references changed, in
- * which case it is kept. Each listed startup line is added, recorded as held, or replaced where it
+ * and each recorded folder it neither lists nor keeps is removed whole unless its references
+ * changed, in which case it is left in place. A folder it keeps is neither read nor written, and
+ * stays recorded as it was. Each listed startup line is added, recorded as held, or replaced where it
  * stands. Each recorded line it no longer lists is removed, and each released line is dropped, as
  * Installed files states. JSON entries are added, recorded, replaced, held, removed, and dropped the
  * same way, and a JSON file that changed since it was read fails the run unchanged.
@@ -710,6 +743,7 @@ function listedOf(request: Omit<InstallRequest, 'log' | 'signal'>): Listed {
     files: request.files,
     folders: request.folders ?? [],
     force: request.force === true,
+    keep: new Set(request.keep),
     lines: {
       lines: request.lines ?? [],
       release: new Set(request.release),
@@ -817,7 +851,7 @@ function prepareInstall(
   if (targets.refused.length !== EMPTY) {
     return { found, refused: targets.refused };
   }
-  const plan = planInstall(withPriors(targets.observed), listed.folders, found.committed);
+  const plan = planInstall(withPriors(targets.observed), listed, found.committed);
   const removals = judgeRemovals(plan.removals, plan.folderRemovals);
   checkInstallWrites(path, listed, {
     entries: targets.entries,

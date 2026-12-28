@@ -7,6 +7,7 @@ import { syncBuiltinESMExports } from 'node:module';
  * - `record` and `files`, each file `{ path, content }` or `{ path, fill, size }` for `size` copies
  *   of the character `fill`, installed by the plugin `plugin`, `skill` when it names none;
  * - `folders`: installed folders `{ path, files }`, each file `{ path, content }`, listed with the files;
+ * - `keep`: the paths of recorded folders the install keeps without listing them;
  * - `lines`: startup lines `{ path, line }`, listed with the files;
  * - `entries`: JSON entries `{ path, pointer, value, recorded? }`, listed with the files;
  * - `writeBeforeRename`: `{ path, content }`, the content another program saves to `path` once this
@@ -162,6 +163,7 @@ for (let round = 0; round < (request.rounds ?? 1); round += 1) {
       entries: request.entries ?? [],
       files,
       folders,
+      keep: request.keep ?? [],
       lines,
       log,
       plugin,
