@@ -1,0 +1,5 @@
+{
+  "ignorePatterns": ["**/*.{md,mdx}"],
+  "singleQuote": true,
+  "sortImports": { "ignoreCase": true }
+}

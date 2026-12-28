@@ -1,0 +1,19 @@
+@import '@fontsource-variable/onest';
+@import '@fontsource-variable/jetbrains-mono';
+
+/* Loom's fonts and colors on Starlight's own layout. */
+:root {
+  --sl-font: 'Onest Variable';
+  --sl-font-mono: 'JetBrains Mono Variable';
+  --sl-color-accent-low: #15332f;
+  --sl-color-accent: #00806f;
+  --sl-color-accent-high: #a8ecd8;
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: #d3f3ea;
+  --sl-color-accent: #00665c;
+  --sl-color-accent-high: #00453e;
+  --sl-color-white: #242043;
+  --sl-color-black: #f9f8f3;
+}

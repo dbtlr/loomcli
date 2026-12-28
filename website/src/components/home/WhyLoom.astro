@@ -1,0 +1,102 @@
+---
+const benefits = [
+  {
+    text: 'Your agent can reuse options and validation rules. A single definition can drive input checks, help and completions, so each new command follows familiar conventions.',
+    title: 'Carry decisions across commands.',
+  },
+  {
+    text: 'The same result can feed a table for a person and structured output for a script. Your agent can add a new view without rewriting the action.',
+    title: 'Write the app logic once.',
+  },
+  {
+    text: 'Loom can publish a command’s inputs, defaults and constraints in a manifest and as an MCP tool. Another agent can inspect what’s allowed without the original build conversation.',
+    title: 'Help a fresh agent get started.',
+  },
+  {
+    text: 'Your coding agent can test what appears in a terminal, what reaches a pipe and what happens when an input is invalid, all in the same test process.',
+    title: 'Check a change before handing it over.',
+  },
+];
+---
+
+<section id="why">
+  <div class="wrap">
+    <p class="kicker">Why Loom</p>
+    <div class="split opening">
+      <h2>Give your agent more room to focus on your app.</h2>
+      <p>
+        Loom’s authoring skill shows your coding agent which parts it can reuse. You can spend your
+        next request on the filters you need or how the results should look.
+      </p>
+    </div>
+    <div class="benefits">
+      {benefits.map(({ text, title }) => (
+        <div class="split benefit">
+          <h3>{title}</h3>
+          <p>{text}</p>
+        </div>
+      ))}
+    </div>
+  </div>
+</section>
+
+<style>
+  section {
+    padding-block: clamp(50px, 6vw, 84px);
+    background: var(--sand);
+  }
+
+  p {
+    color: var(--muted);
+  }
+
+  .kicker {
+    margin-bottom: 11px;
+    color: var(--violet);
+    font-size: 0.9375rem;
+    font-weight: 590;
+  }
+
+  .opening p {
+    font-size: 1.125rem;
+    letter-spacing: -0.016em;
+  }
+
+  .benefits {
+    margin-top: 37px;
+  }
+
+  .benefit {
+    align-items: stretch;
+    padding: 24px 0;
+    border-top: 1px solid #cecabe;
+  }
+
+  h3 {
+    font-size: 1.4375rem;
+    letter-spacing: -0.03em;
+    line-height: 1.25;
+  }
+
+  @media (width <= 51.875em) {
+    .opening {
+      gap: 16px;
+    }
+
+    .benefit {
+      gap: 10px;
+    }
+  }
+
+  @media (width <= 33.125em) {
+    .opening p {
+      font-size: 1rem;
+    }
+  }
+
+  @media (width <= 23.75em) {
+    h3 {
+      font-size: 1.1875rem;
+    }
+  }
+</style>

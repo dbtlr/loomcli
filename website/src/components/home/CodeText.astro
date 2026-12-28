@@ -1,0 +1,32 @@
+---
+/** Shows a sentence whose backticks mark code. Hyphenated names in the code stay on one line. */
+interface Props {
+  text: string;
+}
+
+const { text } = Astro.props;
+const parts = text.split('`').map((part, index) => ({
+  isCode: index % 2 === 1,
+  words: part.split(/( )/),
+  part,
+}));
+---
+
+{parts.map(({ isCode, part, words }) =>
+  isCode ? (
+    <code>{words.map((word) => (word.includes('-') ? <span>{word}</span> : word))}</code>
+  ) : (
+    part
+  ),
+)}
+
+<style>
+  code {
+    white-space: normal;
+    word-break: keep-all;
+  }
+
+  span {
+    white-space: nowrap;
+  }
+</style>

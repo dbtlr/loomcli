@@ -1,0 +1,48 @@
+---
+/** The threads that run behind the setup panel on wide screens and beneath it on narrow ones. */
+const threads = [
+  { color: '#242047', path: 'M-10 125 C310 125 342 36 571 36 S876 184 1112 91 S1328 21 1450 21' },
+  { color: '#6453c6', path: 'M-10 132 C310 132 342 32 571 43 S876 191 1112 98 S1328 28 1450 28' },
+  { color: '#9881e0', path: 'M-10 139 C310 139 342 28 571 50 S876 198 1112 105 S1328 35 1450 35' },
+  { color: '#e14728', path: 'M-10 146 C310 146 342 24 571 57 S876 205 1112 112 S1328 42 1450 42' },
+  { color: '#fe652d', path: 'M-10 153 C310 153 342 20 571 64 S876 212 1112 119 S1328 49 1450 49' },
+  { color: '#ffac22', path: 'M-10 160 C310 160 342 16 571 71 S876 219 1112 126 S1328 56 1450 56' },
+  { color: '#f6cf6d', path: 'M-10 167 C310 167 342 12 571 78 S876 226 1112 133 S1328 63 1450 63' },
+  { color: '#169584', path: 'M-10 174 C310 174 342 8 571 85 S876 233 1112 140 S1328 70 1450 70' },
+  { color: '#00665c', path: 'M-10 181 C310 181 342 4 571 92 S876 240 1112 147 S1328 77 1450 77' },
+];
+---
+
+<svg data-testid="ribbon" viewBox="0 0 1440 224" preserveAspectRatio="none" aria-hidden="true">
+  {threads.map(({ color, path }) => (
+    <path d={path} stroke={color} />
+  ))}
+</svg>
+
+<style>
+  svg {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: -1;
+    display: block;
+    width: 100%;
+    height: clamp(136px, 14vw, 210px);
+    fill: none;
+    pointer-events: none;
+    stroke-width: 4.3;
+  }
+
+  @media (width <= 51.875em) {
+    svg {
+      height: 104px;
+    }
+  }
+
+  @media (width <= 33.125em) {
+    svg {
+      height: 88px;
+    }
+  }
+</style>
