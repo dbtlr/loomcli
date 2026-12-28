@@ -62,8 +62,10 @@ function skillNotUpdated(name: string, skill: string): string {
   return `${shown(name)} has not installed the skill ${shown(skill)} in your home folder, so there is nothing to update. Run ${shown(name)} skills install ${shown(skill)} to install it.`;
 }
 
-function skillNotRemoved(name: string, skill: string): string {
-  return `${shown(name)} has not installed the skill ${shown(skill)} in your home folder, so there is nothing to remove.`;
+/** The line of a named uninstall of a skill that is not installed, at the one target `--agent` gave or at both. */
+function skillNotRemoved(name: string, skill: string, target?: string): string {
+  const where = target === undefined ? 'in your home folder' : `for ${shown(target)}`;
+  return `${shown(name)} has not installed the skill ${shown(skill)} ${where}, so there is nothing to remove.`;
 }
 
 function everySkillOptional(name: string, skills: readonly string[]): string {

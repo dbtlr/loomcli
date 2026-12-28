@@ -454,7 +454,7 @@ async function uninstallGlobal(run: ChildRun, { agent, choice }: UninstallReques
   await removeTargets(where, recording);
   const absent = choice.named.filter((name) => !recording.some((entry) => records(entry, name)));
   for (const name of absent) {
-    await run.success(skillsPhrase('skillNotRemoved', run.name, name));
+    await run.success(skillsPhrase('skillNotRemoved', run.name, name, agent));
   }
 }
 

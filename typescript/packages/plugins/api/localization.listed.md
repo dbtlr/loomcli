@@ -969,7 +969,7 @@ declare function skillAvailable(install: string): string;
 
 declare const skillFileLeftOut = "Left out {path}, which the skill {skill} supplies, because the plugin owns that name for its command references.";
 
-declare function skillNotRemoved(name: string, skill: string): string;
+declare function skillNotRemoved(name: string, skill: string, target?: string): string;
 
 declare function skillNotUpdated(name: string, skill: string): string;
 

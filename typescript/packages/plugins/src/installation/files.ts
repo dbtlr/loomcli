@@ -142,7 +142,7 @@ type InstallOutcome =
       readonly status: 'installed';
       /** The files and the folders written. */
       readonly written: readonly string[];
-      /** Recorded files the install no longer lists, removed because no one changed them, and recorded folders it no longer lists. */
+      /** Recorded files the install no longer lists, removed because no one changed them, and recorded folders it neither lists nor keeps. */
       readonly removed: readonly string[];
       /** Recorded files the install no longer lists, kept because someone changed them. */
       readonly kept: readonly string[];
@@ -695,8 +695,8 @@ interface Listed {
  * already there with the digest it would be written with, each folder through a staging folder and
  * renames, and each recorded file the install no longer lists is removed when no one changed it,
  * and each recorded folder it neither lists nor keeps is removed whole unless its references
- * changed, in which case it is left in place. A folder it keeps is neither read nor written, and
- * stays recorded as it was. Each listed startup line is added, recorded as held, or replaced where it
+ * changed, in which case it is left in place. It reads and writes nothing inside a folder it
+ * keeps, checks only that its path can be reached, and leaves it recorded as it was. Each listed startup line is added, recorded as held, or replaced where it
  * stands. Each recorded line it no longer lists is removed, and each released line is dropped, as
  * Installed files states. JSON entries are added, recorded, replaced, held, removed, and dropped the
  * same way, and a JSON file that changed since it was read fails the run unchanged.
@@ -920,7 +920,7 @@ function entriesMember(actions: readonly EntryAction[]): {
 
 /**
  * What carrying out an install reads beside its plan: what it lists, the run's log, and what it
- * removes of the recorded files and folders it no longer lists.
+ * removes of the recorded files it no longer lists and the folders it neither lists nor keeps.
  */
 interface Carrying extends RecordWrite {
   readonly listed: Listed;

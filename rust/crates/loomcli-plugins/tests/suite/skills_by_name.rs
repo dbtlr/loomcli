@@ -300,6 +300,19 @@ async fn a_named_uninstall_removes_those_skills_alone_one_no_longer_declared_inc
 }
 
 #[tokio::test]
+async fn an_uninstall_names_the_one_target_agent_gave_when_the_other_has_the_skill() {
+    let sandbox = sandbox();
+    child(&sandbox, "install review --agent agents", shipped()).await;
+    let ran = child(&sandbox, "uninstall review --agent claude", shipped()).await;
+    assert_eq!(ran.status, 0);
+    assert_eq!(
+        pinned(&sandbox, &ran.stderr),
+        ["notes has not installed the skill review for claude, so there is nothing to remove."]
+    );
+    assert_eq!(held(&sandbox, AGENTS), holds(&[("review", "# review v1")]));
+}
+
+#[tokio::test]
 async fn the_last_skill_takes_the_record_and_the_created_directories_with_it() {
     let sandbox = sandbox();
     child(&sandbox, "install notes review --agent claude", shipped()).await;
@@ -399,6 +412,22 @@ async fn a_skill_in_the_way_stops_only_a_child_that_acts_on_it() {
             ),
         ]
     );
+}
+
+#[tokio::test]
+async fn a_forced_install_of_one_skill_leaves_the_others_installed_and_recorded() {
+    let sandbox = sandbox();
+    let words = "install notes review --agent claude";
+    child(&sandbox, words, referencing()).await;
+    edit(&sandbox, CLAUDE, "review");
+    let words = "install review --agent claude --force";
+    let ran = child(&sandbox, words, referencing()).await;
+    assert_eq!(ran.status, 0);
+    assert_eq!(
+        held(&sandbox, CLAUDE),
+        holds(&[("notes", "# notes v1"), ("review", "# review v1")])
+    );
+    assert_eq!(listed(&sandbox, CLAUDE), ["notes", "review"]);
 }
 
 #[tokio::test]

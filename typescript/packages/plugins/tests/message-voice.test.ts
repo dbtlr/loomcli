@@ -127,6 +127,10 @@ const exceptions: VoiceExceptions = {
         reason: 'The composed steps, each passed through shown.',
         sites: 1,
       },
+      '${where}': {
+        reason: 'Fixed words, or the target passed through shown.',
+        sites: 1,
+      },
     },
     'skills/wording.ts': {
       '${agent}': {

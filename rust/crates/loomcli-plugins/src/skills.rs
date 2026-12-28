@@ -313,8 +313,8 @@ pub(crate) struct Declared {
     pub(crate) folder: Option<PathBuf>,
     pub(crate) embedded: Option<Vec<Skill>>,
     selections: Vec<Selection>,
-    /// The skills a builder call names, in the order of the calls, each of which a list or the
-    /// folder holds.
+    /// The skills a builder call names, in the order of the calls. A run that reads the folder
+    /// faults one that neither the list nor the folder holds.
     set: Vec<String>,
     /// The skills an install that names none leaves out.
     optional: BTreeSet<String>,

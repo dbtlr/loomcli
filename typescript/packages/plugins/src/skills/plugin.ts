@@ -148,7 +148,7 @@ function uninstallCommand() {
     });
 }
 
-/** Reports each declared skill without changing its installation. */
+/** Reports each declared skill, or the named ones alone, without changing their installation. */
 function statusCommand(declared: Declared) {
   return new Command('status', {
     description: 'Report whether each skill is installed and up to date.',

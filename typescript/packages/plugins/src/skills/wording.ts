@@ -1,5 +1,6 @@
 /*
- * The skills plugin's composed wording: the install step the status notes repeat, and the steps
+ * The skills plugin's composed wording: the step that installs a skill, the step that
+ * removes one, and the steps
  * that force past folders in the way. Each note is a sentence of `messages.ts`, chosen in `status-notes.ts`.
  * `tests/message-voice.test.ts` reads this module as a message module.
  */

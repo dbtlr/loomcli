@@ -197,9 +197,9 @@ pub struct Installed {
     /// The files and the folders written, files first, in the order listed.
     pub written: Vec<PathBuf>,
     /// Recorded files the install no longer lists, removed because no one changed them, then
-    /// recorded folders it no longer lists.
+    /// recorded folders it neither lists nor keeps.
     pub removed: Vec<PathBuf>,
-    /// Recorded files and folders the install no longer lists and keeps because someone edited
+    /// Recorded files and folders the install would remove and leaves in place because someone edited
     /// them.
     pub kept: Vec<PathBuf>,
     /// Unrecorded or modified folder paths the force mode took over. `None` when it took none.
@@ -833,7 +833,7 @@ impl PluginRecord {
     /// Each file goes through a staging file and a rename, unless it is already there with the
     /// digest it would be written with, each folder through a staging folder and renames, each
     /// recorded file the install no longer lists is removed when no one changed it, and each
-    /// recorded folder it no longer lists is removed whole when its generated references have no
+    /// recorded folder it neither lists nor keeps is removed whole when its generated references have no
     /// edits. Each listed startup line is added, recorded as held, or replaced where it stands,
     /// each recorded line it no longer lists is removed, and each released line is dropped. JSON
     /// entries are added, recorded, replaced, held, removed, and dropped the same way, and a JSON

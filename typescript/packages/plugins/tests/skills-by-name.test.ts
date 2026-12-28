@@ -238,6 +238,17 @@ describe('uninstalling', () => {
     expect(listed(box)).toEqual(['notes']);
   });
 
+  it('names the one target --agent gave when the skill is installed for the other', async () => {
+    const box = sandbox();
+    await child(box, 'install review --agent agents');
+    const result = await child(box, 'uninstall review --agent claude');
+    expect(result.status).toBe(0);
+    expect(result.lines).toEqual([
+      'notes has not installed the skill review for claude, so there is nothing to remove.',
+    ]);
+    expect(held(box, 'agents')).toEqual({ review: '# review v1' });
+  });
+
   it('removes the record and the created directories with the last skill', async () => {
     const box = sandbox();
     await child(box, 'install notes review --agent claude');
@@ -315,6 +326,16 @@ describe('refusing', () => {
     ]);
   });
 
+  it('forces past one skill and leaves the others installed and recorded', async () => {
+    const box = sandbox();
+    await child(box, 'install notes review --agent claude', referencing);
+    edit(box, 'claude', 'review');
+    const result = await child(box, 'install review --agent claude --force', referencing);
+    expect(result.status).toBe(0);
+    expect(held(box)).toEqual({ notes: '# notes v1', review: '# review v1' });
+    expect(listed(box)).toEqual(['notes', 'review']);
+  });
+
   it('names no target in the step when both refused the same skills', async () => {
     const box = sandbox();
     await child(box, 'install', referencing);
@@ -345,7 +366,7 @@ describe('refusing', () => {
   });
 });
 
-/** The rows of a JSON status, each as its skill, target, state, and notes. */
+/** One status run, which exits 0 whatever it reports. */
 async function states(box: Box, words: string, entries: readonly SkillEntry[] = shipped) {
   const result = await child(box, `status ${words}`.trim(), entries);
   expect(result.status).toBe(0);

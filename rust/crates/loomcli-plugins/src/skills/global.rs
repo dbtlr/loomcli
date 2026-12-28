@@ -406,7 +406,11 @@ pub(super) async fn uninstall_global(
     for name in &choice.named {
         if !recording.iter().any(|entry| entry.recorded.records(name)) {
             run.out
-                .success(&messages::skill_not_removed(run.name, name))
+                .success(&messages::skill_not_removed(
+                    run.name,
+                    name,
+                    agent.map(SkillTarget::as_str),
+                ))
                 .await?;
         }
     }
