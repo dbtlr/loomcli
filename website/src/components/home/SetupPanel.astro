@@ -1,0 +1,288 @@
+---
+import { setupRequests } from '../../setup-requests.ts';
+import CodeText from './CodeText.astro';
+---
+
+<div class="panel" id="setup">
+  <h2>Set up your agent</h2>
+  <p class="intro">
+    Choose your language. Give your coding agent one request to set up Loom for the whole team.
+  </p>
+  <fieldset>
+    <legend class="visually-hidden">Project language</legend>
+    <label>
+      <input class="visually-hidden" type="radio" name="language" value="typescript" checked />
+      <span>TypeScript</span>
+    </label>
+    <label>
+      <input class="visually-hidden" type="radio" name="language" value="rust" />
+      <span>Rust</span>
+    </label>
+  </fieldset>
+  <div aria-live="polite">
+    <div class="request" data-language="typescript">
+      <strong>TypeScript</strong>
+      <p data-request>
+        <CodeText text={setupRequests.typescript} />
+      </p>
+    </div>
+    <div class="request" data-language="rust">
+      <strong>Rust</strong>
+      <p data-request>
+        <CodeText text={setupRequests.rust} />
+      </p>
+    </div>
+  </div>
+  <button type="button" data-copy>
+    <svg class="idle" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M8 8H20V21H8ZM4 16H3V3H15V4"></path>
+    </svg>
+    <svg class="done" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M5 12.5l4.5 4.5L19 7.5"></path>
+    </svg>
+    <span data-label>Copy setup request</span>
+  </button>
+  <p class="visually-hidden" role="status"></p>
+  <p class="next">
+    After setup, continue with <a href="/getting-started/">Getting started</a>.
+  </p>
+</div>
+
+<script>
+  import { startSetupPanel } from './setup-panel.ts';
+
+  startSetupPanel();
+</script>
+
+<style>
+  .panel {
+    padding: 30px 32px 25px;
+    border-radius: 16px;
+    background: var(--ink);
+    box-shadow: 0 17px 34px -22px #29205582;
+    color: var(--panel-text);
+  }
+
+  h2 {
+    font-size: 1.8125rem;
+  }
+
+  .intro,
+  .next {
+    max-width: 43ch;
+    color: #d6d2e8;
+    font-size: 1rem;
+    line-height: 1.48;
+  }
+
+  .intro {
+    margin-top: 11px;
+  }
+
+  fieldset {
+    display: flex;
+    gap: 4px;
+    min-width: 0;
+    margin: 22px 0 18px;
+    padding: 4px;
+    border: 0;
+    border-radius: 10px;
+    background: #15132d;
+  }
+
+  label {
+    position: relative;
+    flex: 1;
+    cursor: pointer;
+  }
+
+  label span {
+    display: block;
+    padding: 10px;
+    border-radius: 7px;
+    color: #d5d1eb;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    text-align: center;
+  }
+
+  label:hover span {
+    box-shadow: inset 0 0 0 1px var(--mint);
+  }
+
+  input:checked + span {
+    background: var(--mint);
+    color: var(--ink);
+  }
+
+  .panel :focus-visible,
+  input:focus-visible + span {
+    outline: 3px solid var(--amber);
+    outline-offset: 2px;
+  }
+
+  .request {
+    font-size: 1rem;
+    letter-spacing: -0.005em;
+    line-height: 1.55;
+  }
+
+  .request strong {
+    display: block;
+    margin-top: 15px;
+    color: var(--mint);
+  }
+
+  .request :global(code) {
+    color: #ffda95;
+    font-size: 0.88em;
+  }
+
+  button {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    margin-top: 21px;
+    padding: 15px 21px;
+    border: 0;
+    border-radius: 9px;
+    background: var(--panel-text);
+    color: var(--ink);
+    cursor: pointer;
+    font: inherit;
+    font-size: 1rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.3;
+  }
+
+  button:hover,
+  button[data-copied] {
+    background: var(--mint);
+  }
+
+  svg {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentcolor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 1.8;
+  }
+
+  .done,
+  [data-copied] .idle {
+    display: none;
+  }
+
+  [data-copied] .done {
+    display: block;
+  }
+
+  .next {
+    margin-top: 20px;
+  }
+
+  .next a {
+    position: relative;
+    margin-right: -6px;
+    padding-right: 6px;
+    color: var(--panel-text);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 4px;
+    white-space: nowrap;
+  }
+
+  /* Extends the target above and below the text. */
+  .next a::after {
+    position: absolute;
+    inset: -13px 0;
+    content: '';
+  }
+
+  .next a:hover {
+    color: var(--mint);
+  }
+
+  .panel .next a:focus-visible {
+    outline-offset: 0;
+  }
+
+  /* The script adds the class. Without it, both requests show under their language names. */
+  :global(html:not(.js)) :is(fieldset, button),
+  :global(.js) .request strong,
+  :global(.js) .panel:has([value='typescript']:checked) [data-language='rust'],
+  :global(.js) .panel:has([value='rust']:checked) [data-language='typescript'] {
+    display: none;
+  }
+
+  /* Forced colors drop every fill, so the choice and the edges need the system's own. */
+  @media (forced-colors: active) {
+    .panel,
+    button {
+      border: 1px solid;
+    }
+
+    input:checked + span {
+      background: SelectedItem;
+      color: SelectedItemText;
+      forced-color-adjust: none;
+    }
+  }
+
+  @media (51.875em < width <= 66.25em) {
+    .panel {
+      padding: 22px;
+    }
+
+    h2 {
+      font-size: 1.5625rem;
+    }
+  }
+
+  @media (width <= 51.875em) {
+    .panel {
+      padding: 23px;
+    }
+
+    .request :global(code) {
+      font-size: 0.8125rem;
+    }
+  }
+
+  @media (width <= 33.125em) {
+    .panel {
+      padding: 18px;
+    }
+
+    h2 {
+      font-size: 1.4375rem;
+    }
+
+    .intro,
+    .next,
+    .request {
+      font-size: 0.9375rem;
+    }
+
+    fieldset {
+      margin: 14px 0;
+    }
+
+    button {
+      margin-top: 15px;
+      padding: 13px;
+    }
+  }
+
+  @media (width <= 23.75em) {
+    .panel {
+      padding: 16px;
+    }
+  }
+</style>

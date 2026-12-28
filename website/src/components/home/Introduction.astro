@@ -1,0 +1,92 @@
+---
+import Ribbon from './Ribbon.astro';
+import SetupPanel from './SetupPanel.astro';
+import Wordmark from './Wordmark.astro';
+---
+
+<section>
+  <div class="wrap split columns">
+    <div class="lead-column">
+      <Wordmark />
+      <h1>
+        Your agent builds the app. <br />
+        Loom handles the command line.
+      </h1>
+      <p>
+        Give your coding agent a head start with Loom’s tested CLI building blocks. Your agent can
+        define a command once, reuse it for validation, help and structured output, and focus on the
+        logic unique to your app.
+      </p>
+    </div>
+    <SetupPanel />
+  </div>
+  <Ribbon />
+</section>
+
+<style>
+  section {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .columns {
+    align-items: start;
+    padding: clamp(30px, 3.4vw, 62px) 0 clamp(125px, 12.4vw, 192px);
+  }
+
+  .lead-column {
+    padding-top: 21px;
+  }
+
+  h1 {
+    font-size: clamp(1.5625rem, 2.88vw, 2.375rem);
+    letter-spacing: -0.052em;
+  }
+
+  p {
+    max-width: 45ch;
+    margin-top: 19px;
+    color: #484461;
+    font-size: clamp(1.0625rem, 1.47vw, 1.3125rem);
+    letter-spacing: -0.018em;
+    line-height: 1.57;
+  }
+
+  @media (width <= 51.875em) {
+    .columns {
+      gap: 26px;
+      align-items: stretch;
+      padding: 19px 0 120px;
+    }
+
+    .lead-column {
+      padding-top: 0;
+    }
+
+    h1 {
+      font-size: clamp(2.0625rem, 6vw, 2.6875rem);
+    }
+
+    p {
+      margin-top: 16px;
+      font-size: 1.125rem;
+    }
+  }
+
+  @media (width <= 33.125em) {
+    .columns {
+      gap: 22px;
+      padding: 18px 0 104px;
+    }
+
+    h1 {
+      font-size: clamp(1.8125rem, 7.35vw, 2.25rem);
+    }
+
+    p {
+      margin-top: 14px;
+      font-size: 1rem;
+      line-height: 1.45;
+    }
+  }
+</style>

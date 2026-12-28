@@ -1,0 +1,35 @@
+---
+import '../styles/home.css';
+import Introduction from '../components/home/Introduction.astro';
+import Questions from '../components/home/Questions.astro';
+import SiteFooter from '../components/home/SiteFooter.astro';
+import SiteHeader from '../components/home/SiteHeader.astro';
+import WhyLoom from '../components/home/WhyLoom.astro';
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <meta
+      name="description"
+      content="Give your coding agent Loom’s tested building blocks for command-line apps in TypeScript or Rust."
+    />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>Loom · Your agent builds the app. Loom handles the command line.</title>
+    <script is:inline>
+      document.documentElement.classList.add('js');
+    </script>
+  </head>
+  <body>
+    <SiteHeader />
+    <main>
+      <Introduction />
+      <WhyLoom />
+      <Questions />
+    </main>
+    <SiteFooter />
+  </body>
+</html>

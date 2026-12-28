@@ -1,0 +1,9 @@
+# The website is its own workspace, so its dependencies never reach the published packages.
+packages:
+  - .
+# Scripts set environment variables inline. This keeps them working on Windows.
+shellEmulator: true
+# Starlight 0.43 needs @astrojs/markdown-satteri 0.4, and MDX 8.2 needs 0.5.
+# Remove this when Starlight accepts 0.5.
+overrides:
+  '@astrojs/mdx': 8.1.2

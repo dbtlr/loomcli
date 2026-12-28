@@ -1,0 +1,121 @@
+---
+import { loomVersion } from '../../loom-release.ts';
+import CodeText from './CodeText.astro';
+
+const questions = [
+  {
+    answer:
+      'Your agent pins the Loom CLI for the project, adds the authoring and changelog skills, and records the authoring skill and CLI in `AGENTS.md`. It leaves the application code alone. A new project also gets a named `package.json` or a `Cargo.toml`.',
+    question: 'What does setup change?',
+  },
+  {
+    answer:
+      'The checkout carries Loom’s skills and `AGENTS.md`. In TypeScript, a normal development install restores the CLI from the project lockfile. In Rust, a teammate runs `cargo install loomcli` once, and `cargo loom` then uses the version pinned in `Cargo.toml`. Keep binaries, credentials and personal settings out of Git.',
+    question: 'What will a teammate get after cloning?',
+  },
+  {
+    answer:
+      'No. `cargo install loomcli` provides `loom` and `cargo loom`. The first run uses `curl` to download the pinned CLI release and verifies it. Later runs use the cached copy. The `loomcli-core` library does not install the CLI.',
+    question: 'Does Rust need a JavaScript runtime?',
+  },
+  {
+    answer:
+      'Choose the language of the package you want to work on. Ask your agent to check how people and scripts use the app today. Try a single change and compare the results before moving more commands.',
+    question: 'Can I use Loom in an existing project?',
+  },
+  {
+    answer: `The authoring skill is enough to start. Loom ${loomVersion} doesn’t include an authoring MCP server. You decide separately which commands your finished app shares over MCP.`,
+    question: 'Do I need an MCP server?',
+  },
+  {
+    answer:
+      'Give a new session access to the tool and describe the job in your own words. Leave out the command names and flags. Check what it returns, then change one input and ask again.',
+    question: 'How do I know another agent can use my app?',
+  },
+];
+---
+
+<section class="wrap" id="questions">
+  <h2>Before you start</h2>
+  {questions.map(({ answer, question }) => (
+    <details>
+      <summary>{question}</summary>
+      <p>
+        <CodeText text={answer} />
+      </p>
+    </details>
+  ))}
+</section>
+
+<style>
+  section {
+    padding-block: clamp(50px, 6vw, 84px);
+  }
+
+  h2 {
+    margin-bottom: 27px;
+  }
+
+  details {
+    border-top: 1px solid var(--rule);
+  }
+
+  summary {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 18px 0;
+    cursor: pointer;
+    font-size: 1.25rem;
+    font-weight: 560;
+    letter-spacing: -0.02em;
+    line-height: 1.35;
+    list-style: none;
+  }
+
+  summary::-webkit-details-marker {
+    display: none;
+  }
+
+  summary::after {
+    font: 1.125rem var(--mono);
+    content: '+' / '';
+  }
+
+  [open] > summary::after {
+    content: '−' / '';
+  }
+
+  summary:hover {
+    color: var(--teal);
+  }
+
+  summary:focus-visible {
+    outline-offset: 1px;
+  }
+
+  p {
+    max-width: 70ch;
+    margin-bottom: 20px;
+    color: var(--muted);
+    font-size: 1.125rem;
+    letter-spacing: -0.016em;
+  }
+
+  p :global(code) {
+    color: var(--ink);
+    font-size: 0.88em;
+    line-height: 1;
+  }
+
+  @media (width <= 33.125em) {
+    summary {
+      font-size: 1.125rem;
+    }
+
+    p {
+      font-size: 1rem;
+    }
+  }
+</style>

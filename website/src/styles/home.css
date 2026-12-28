@@ -1,0 +1,128 @@
+@import '@fontsource-variable/onest';
+@import '@fontsource-variable/jetbrains-mono';
+
+/*
+ * The homepage's shared rules. They sit in a layer, so a component's own styles always win.
+ *
+ * Layout breaks at 830px, 530px and 380px, written in em so that larger text gets the narrower
+ * layout: 51.875em, 33.125em and 23.75em. From 831px to 1060px (66.25em) the columns tighten.
+ */
+@layer home {
+  :root {
+    --paper: #f9f8f3;
+    --sand: #eeece4;
+    --ink: #242043;
+    --muted: #504c65;
+    --teal: #00665c;
+    --violet: #5943b9;
+    --mint: #a8ecd8;
+    --amber: #ffbc56;
+    --panel-text: #fffef9;
+    --rule: #d8d6ce;
+    --mono: 'JetBrains Mono Variable', monospace;
+
+    scroll-padding-top: 22px;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font:
+      1.0625rem/1.55 'Onest Variable',
+      system-ui,
+      sans-serif;
+    overflow-wrap: anywhere;
+  }
+
+  h1,
+  h2,
+  h3,
+  p {
+    margin: 0;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-weight: 660;
+    letter-spacing: -0.048em;
+    line-height: 1.11;
+    text-wrap: balance;
+  }
+
+  h2 {
+    font-size: clamp(1.5rem, 2.6vw, 2.125rem);
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  code {
+    font: 0.875rem/1.6 var(--mono);
+    font-variant-ligatures: none;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--violet);
+    outline-offset: 4px;
+  }
+
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .wrap {
+    width: min(88%, 1180px);
+    margin-inline: auto;
+  }
+
+  .split {
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    gap: 7%;
+    align-items: center;
+  }
+
+  @media (51.875em < width <= 66.25em) {
+    .wrap {
+      width: 91%;
+    }
+
+    .split {
+      gap: 5%;
+    }
+  }
+
+  @media (width <= 51.875em) {
+    h2 {
+      font-size: 1.875rem;
+    }
+
+    .wrap {
+      width: min(89%, 610px);
+    }
+
+    .split {
+      display: flex;
+      flex-direction: column;
+      gap: 25px;
+      align-items: stretch;
+    }
+  }
+
+  @media (width <= 33.125em) {
+    h2 {
+      font-size: 1.625rem;
+    }
+  }
+}

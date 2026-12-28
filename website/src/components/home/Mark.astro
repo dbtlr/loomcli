@@ -1,0 +1,35 @@
+---
+import AppIcon from '../../../../brand/app.svg';
+---
+
+<AppIcon class="mark" />
+
+<style is:global>
+  .mark {
+    flex: none;
+    width: 43px;
+    height: 43px;
+  }
+
+  /* The icon's own tile is nearly the page's color, and it would show as a faint box.
+     Forced colors can put the icon on black, where it needs the tile. */
+  @media (forced-colors: none) {
+    .mark > rect {
+      display: none;
+    }
+  }
+
+  @media (width <= 51.875em) {
+    .mark {
+      width: 36px;
+      height: 36px;
+    }
+  }
+
+  @media (width <= 23.75em) {
+    .mark {
+      width: 30px;
+      height: 30px;
+    }
+  }
+</style>
