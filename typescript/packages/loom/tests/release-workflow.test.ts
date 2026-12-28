@@ -333,7 +333,7 @@ test.each([
     false,
   ],
   ['a failed record', { ...finished, record: 'failure' }, 'made', false],
-])('after %s, the launcher is planned: %#', (_case, results, toolPlan, runs) => {
+])('whether the launcher is planned after %s', (_case, results, toolPlan, runs) => {
   const job = workflow.jobs.launcher_plan;
   const needs = {
     ...Object.fromEntries(Object.entries(results).map(([name, result]) => [name, { result }])),

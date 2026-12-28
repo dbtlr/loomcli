@@ -1634,6 +1634,34 @@ describe('the launcher', () => {
     }
   });
 
+  test('says where to go on when cargo cannot package it', async () => {
+    const fixture = releasedFixture();
+    fixture.git('switch', '--quiet', '--detach', fixture.cutCommit);
+
+    const result = await fixture.run(['package', '--unit=launcher', `--sums=${fixture.sums}`], {
+      env: { STAND_IN_REFUSE: 'loomcli' },
+    });
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /cargo package failed.*When the launcher stops/u);
+    assert.doesNotMatch(result.stderr, /run this again/u);
+  });
+
+  test('names the host that refuses a read', async () => {
+    const fixture = releasedFixture();
+    const refusing = `data:text/javascript,${encodeURIComponent(
+      'globalThis.fetch = async () => new Response("", { status: 403 });',
+    )}`;
+
+    const result = await fixture.run(['plan', '--unit=launcher'], { node: ['--import', refusing] });
+
+    assert.equal(result.code, 1);
+    assert.match(
+      result.stderr,
+      /index\.crates\.io answered 403.*Run this again once the index answers/u,
+    );
+  });
+
   test('publishes alone, and a second run uploads nothing', async () => {
     const fixture = await packagedFixture();
 
@@ -1676,6 +1704,7 @@ describe('the launcher', () => {
 
     assert.equal(result.code, 1);
     assert.match(result.stderr, /does not hold the checksum of loomcli/u);
+    assert.match(result.stderr, /loomcli-style.*Re-run every job.*When the launcher stops/u);
     assert.deepEqual(uploads(fixture), []);
   });
 

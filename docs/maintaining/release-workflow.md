@@ -250,6 +250,11 @@ node "$release" plan --unit launcher
 git switch --detach "$(node "$release" commit --unit launcher)"
 cd rust && cargo test --locked -p loomcli -j 4
 node "$release" package --unit launcher --sums "$repository/.scratch/launcher/SHA256SUMS"
+```
+
+Stop here when any command failed. Nothing has been published. Otherwise publish:
+
+```sh
 node "$release" publish --unit launcher --sums "$repository/.scratch/launcher/SHA256SUMS"
 ```
 

@@ -10,7 +10,7 @@ type UnitName = (typeof unitNames)[number];
 /**
  * One release unit: a set of packages that share one version, changelog, set of fragments, and tag.
  * Every release command and the PR guard read what differs between the units from here. Each path is
- * relative to the workspace directory.
+ * relative to the workspace directory, except those of `versionedBeside`.
  */
 interface ReleaseUnit {
   readonly name: UnitName;

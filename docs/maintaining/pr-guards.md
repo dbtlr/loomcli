@@ -105,7 +105,7 @@ A title that begins with `chore(rust): Release` must match that form, and its pu
 - The version in `[workspace.package]` and in each of the six requirements is the title version. It is a stable version above the one at the merge base.
 - No tag `rust/v<version>` exists.
 - `rust/CHANGELOG.md` has a section for the version, and `rust/.changes/` holds no pending fragment.
-- Every `blob/` and `tree/` link into `dbtlr/loomcli` in a published crate's README names `rust/v<version>`.
+- Every `blob/` and `tree/` link into `dbtlr/loomcli` in a library crate's README names `rust/v<version>`.
 - The authoring skill, `rust/skills/loom-rust/SKILL.md`, names the version as its `metadata.version`.
 
 Success prints `Rust release checks passed.` and exits with status 0. A pull request that fails a check exits with status 1 and names each one. Invalid arguments exit with status 2.

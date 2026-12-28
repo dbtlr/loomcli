@@ -68,13 +68,29 @@ const requirements = [
   'loomcli-validators',
 ];
 
-/** What one release publishes: its crates, and the table of the manifest that holds their version. */
-const libraries = { crates, manifest: 'rust/Cargo.toml', table: 'workspace.package' };
-const launcher = { crates: ['loomcli'], manifest: 'rust/launcher/Cargo.toml', table: 'package' };
-const units = { launcher, libraries };
-
 const launcherAdvice =
   'docs/maintaining/release-workflow.md says how to go on, under "When the launcher stops".';
+
+/**
+ * What one release publishes: its crates, the table of the manifest that holds their version, and what
+ * to do when they cannot be packaged or differ from the checked ones.
+ */
+const libraries = {
+  crates,
+  differs:
+    'Check that both runs used the release commit and the pinned toolchain, then package again.',
+  manifest: 'rust/Cargo.toml',
+  table: 'workspace.package',
+  unpackaged: 'Correct the cause, then run this again.',
+};
+const launcher = {
+  crates: ['loomcli'],
+  differs: `A newer loomcli-style on crates.io changes the package too. Re-run every job, because the failed one alone compares with the old checksum again. ${launcherAdvice}`,
+  manifest: 'rust/launcher/Cargo.toml',
+  table: 'package',
+  unpackaged: launcherAdvice,
+};
+const units = { launcher, libraries };
 
 /** The loom tool, whose version the launcher carries and whose Release holds the binaries it runs. */
 const toolManifest = 'typescript/packages/loom/package.json';
@@ -228,7 +244,7 @@ async function readRegistry(url) {
     return undefined;
   }
   if (!response.ok) {
-    throw new Error(`the index answered ${response.status}`);
+    throw new Error(`${url.host} answered ${response.status}`);
   }
   return Buffer.from(await response.arrayBuffer());
 }
@@ -250,7 +266,7 @@ async function requireRead(read, subject, unknown) {
     return await read();
   } catch (error) {
     throw new Failure(
-      `${subject} (${error.cause?.message ?? error.message}), so ${unknown} is unknown. Run this again once it answers.`,
+      `${subject} (${error.cause?.message ?? error.message}), so ${unknown} is unknown. Run this again once the index answers.`,
     );
   }
 }
@@ -433,7 +449,7 @@ function packageCrates(repository, version, { registry, unit = libraries, verify
   ]);
   if (!packaged) {
     throw new Failure(
-      'cargo package failed, and its reason is above. Nothing was uploaded. Correct the cause, then run this again.',
+      `cargo package failed, and its reason is above. Nothing was uploaded. ${unit.unpackaged}`,
     );
   }
   return new Map(
@@ -446,8 +462,8 @@ function packageCrates(repository, version, { registry, unit = libraries, verify
 
 /**
  * Installs the launcher from its package in a folder of its own, and runs both commands there. With no
- * project and an empty cache, each prints its version only after it fetched and verified the released
- * binary, as it does for an operator.
+ * project and an empty cache, the first prints its version only after it fetched and verified the
+ * released binary, as it does for an operator. The second runs that binary from the cache.
  */
 function tryLauncher(repository, version) {
   const folder = mkdtempSync(join(tmpdir(), 'loomcli-'));
@@ -512,14 +528,14 @@ function readInput(path, name) {
 }
 
 /** Stops unless this checkout's packages are the ones whose checksums the file holds. */
-function requireSums(sums, packages, version) {
+function requireSums(sums, packages, version, unit = libraries) {
   const lines = readInput(sums, 'checksums').split('\n');
   const differing = [...packages].filter(
     ([crate, checksum]) => !lines.includes(`${checksum}  ${packageName(crate, version)}`),
   );
   if (differing.length > 0) {
     throw new Failure(
-      `${sums} does not hold the checksum of ${differing.map(([crate]) => crate).join(', ')} as packaged here. Nothing was uploaded. Check that both runs used the release commit and the pinned toolchain, then package again.`,
+      `${sums} does not hold the checksum of ${differing.map(([crate]) => crate).join(', ')} as packaged here. Nothing was uploaded. ${unit.differs}`,
     );
   }
 }
@@ -699,7 +715,7 @@ async function publishLauncher({ checkOnly, index, registry, sums }) {
   }
   await requireToolRelease(repository, release);
   const packages = packageCrates(repository, version, { registry, unit: launcher, verify: false });
-  requireSums(sums, packages, version);
+  requireSums(sums, packages, version, launcher);
   process.stdout.write(`The index misses loomcli at ${version}.\n`);
   writeOutputs({ publish: true });
   if (!checkOnly) {
