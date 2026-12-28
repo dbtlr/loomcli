@@ -1,1 +1,0 @@
-- Fix `service status` and `service install` on Linux, which since 0.22.0 left out the login session and never said that a service stops when you log out because lingering is off.

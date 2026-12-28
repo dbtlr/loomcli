@@ -6,6 +6,276 @@ description: Release history of the Loom CLI crates for Rust, and migration inst
 
 Release history starts with the first release of the crates, 0.21.0. Pending changes live in [.changes/](.changes/README.md), and the [release procedure](docs/maintaining/release.md) cuts and publishes them.
 
+## v0.23.0 - 2026-12-27
+
+This release lets an application install a system service, one that starts at boot and runs as a named account, on Linux and macOS, and gives that service a log of its own when the logging plugin writes to a file. The changes below reach an application, its operators, or a script with no compile error, so check for them first:
+
+- `service install` as root in another user's home, as under `sudo` on macOS, exits 1. Remove `sudo` from scripts and instructions that install a user service.
+- An option that a Command does not take is often a `MisplacedOptionError` with the code `misplaced-option` now, where it was an `UnknownOptionError` with the code `unknown-option`, and in a few cases the reverse. A hook, a view, a test, or a script that matches one of them matches both. The exit code is still 2.
+- An `installed` or `status` callback of `service(…)` whose map holds a member named `account` loses it. Rename the member.
+- Under a phrasebook, `answered_line()` prints `yes` or `no` untranslated for an `AnsweredLine` that an application builds with `AnsweredLine::new`. In a replaced view, change a clone of the line the view received.
+- A run as root creates nothing when the log file is a link to a file that does not exist, and the record is lost. Create the file first, as the user who should own it.
+- A log file that is a link now rotates where the link leads. The copies sit beside the linked file and take its name, where they sat beside the link. Point a script that collects them at that folder, and give the account that runs the application write access to it. Without that access the file grows past its size limit, and only an application that sets `on_error` hears of it.
+- On macOS, a log file that an earlier release left to root after a run under `sudo` stays root's, and the user's own runs keep losing their records. Give it back once with `sudo chown -R "$(id -u):$(id -g)" ~/Library/Logs/<app>`. New files belong to the user.
+- `hooks install`, `mcp install`, `mcp config`, and `service install` exit 1 when the program's path is outside UTF-8, and a run with the dotenv plugin exits 1 when a value refers to a variable outside UTF-8. They used text that named another file.
+
+The compiler reports each callback passed to `service(…).environment(…)`, which now takes a second parameter.
+
+### Breaking Changes
+
+- Change the error for an option a Command does not take when the nearest Command above it that declares the option has a Command to name. It now names the Commands that take it, whether the option comes before or after the Command's name. With `--vault` on the group `vault` and on `vault status`, both `norn vault --vault x list` and `norn vault list --vault x` print `Command "vault list" does not take "--vault". Commands that take it: vault status.` Both printed the unknown-option error before. The failure is a `MisplacedOptionError` with the code `misplaced-option`, where it was an `UnknownOptionError` with the code `unknown-option`. The exit code is still 2. See [An option the routed Command does not take](../docs/core/commands.md#an-option-the-routed-command-does-not-take).
+- Name only the Commands that take the option in the sentence for an option typed before its Command's name. A group that declares an option only to carry it to a child, and a Command that hides the option, are no longer named, because supplying the option after such a group's name fails again. With `--vault` on the group `vault` and on `vault status`, `norn --vault x` prints `Option "--vault" belongs to command "vault status". Supply it after "vault status".`, where it also named `vault`. When no Command below takes the option, and no Command above gives the error a Command to name, the failure is an `UnknownOptionError` with the code `unknown-option`, where it was a `MisplacedOptionError` with the code `misplaced-option`. When a Command above does, the failure is still a `MisplacedOptionError`, now in the form that says the routed Command does not take the option. The exit code is still 2, and an unknown-option hook hears the same options as before.
+- Add `MisplacedOptionError::not_taken`, which builds this form, and `MisplacedOptionError::command()`, which returns the path of the routed Command that does not take the option, or `None` when the option belongs to the Commands named. An empty path in `commands()` is the root.
+- Add the sentence `option_not_taken` to the `failures` module of core's phrasebook.
+
+### Migration
+
+**Affected surface.** No compile error: behavior changes at run time. The surface is a failure view, an `on_failure` hook, a test, or a script that matches `UnknownOptionError` or the code `unknown-option` for an option that a Command above the routed one declares, when the error can name a Command that takes it. With the formatter installed, that includes `--format` on a Command that declares no result, when the nearest Command above it that declares `--format` can name a Command with one.
+
+It is also one that reads `commands()`, or matches the sentence, for an option that a group, or a Command that hides it, declares below the routed Command, whether or not another Command takes the option. When the error is left with no Command to name, it is also one that matches `MisplacedOptionError` or the code `misplaced-option`.
+
+**Why.** The error can name the Commands that take the option, and those Commands are what `MisplacedOptionError` carries.
+
+**Before and after.**
+
+Before, a hook heard the option as unknown:
+
+```rust
+failure.is::<UnknownOptionError>()
+```
+
+After, it matches both classes:
+
+```rust
+failure.is::<UnknownOptionError>() || failure.is::<MisplacedOptionError>()
+```
+
+**Steps.**
+
+1. Find each use of `UnknownOptionError` and `MisplacedOptionError`, and of the codes `unknown-option` and `misplaced-option`.
+2. Where it must also cover an option that a Command above the routed one declares, match `MisplacedOptionError` or `misplaced-option` too.
+3. Remove a hook or a view that named the Commands itself, because core's sentence now does.
+4. In a view for `MisplacedOptionError`, read `command()` to tell the two forms apart, and handle an empty path in `commands()`.
+5. Where code expects `MisplacedOptionError` or `misplaced-option` for an option that no Command below takes, match `UnknownOptionError` or `unknown-option` too, which is the failure when the error has no Command to name.
+6. Where code expects `commands()` or the sentence to name a group that only carries the option, or a Command that hides it, expect only the Commands that take the option.
+
+**Validation.** Run the application's tests. Then give a Command an option that only the Command above it and a sibling declare, and check that the error names the sibling. Also supply, before any Command's name, an option that the root does not declare and that a group carries to one of its Commands, and check that the error names that Command and not the group.
+
+- Change the answered line of a confirm question to translate only the answer the question gave. Under a phrasebook, `answered_line()` printed the translation for any `AnsweredLine` whose kind is `Confirm` and whose answer is `yes` or `no`. It now prints that word as written for an `AnsweredLine` an application builds with `AnsweredLine::new`. A clone of a question's own line keeps its translation. See [Localization](docs/design/core-api.md#14-localization).
+
+### Migration
+
+**Affected surface.** No compile error: the text changes at run time. The surface is an application whose phrasebook for `loomcli-prompts` answers `yes_answer` or `no_answer`, and that renders an `AnsweredLine` it built with `AnsweredLine::new`, the kind `Confirm`, and the answer `yes` or `no` through `answered_line()`, whether it draws the line or renders it inside a replacement view. English output is unchanged.
+
+**Why.** The translation now comes from the phrase the question's own line carries, which `localized_text` reads, and no longer from matching the words `yes` and `no`. A line built with `AnsweredLine::new` carries no phrase.
+
+**Before and after.**
+
+Before, a replacement built a new line, and Loom's view translated its answer:
+
+```rust
+View::new(|data: &AnsweredLine, context: &ViewContext| {
+    let mut line = AnsweredLine::new(format!("[setup] {}", data.message), data.answer.clone());
+    line.kind = data.kind;
+    line.lines = data.lines;
+    answered_line().render(&line, context)
+})
+```
+
+After, it changes a clone, which keeps the phrase:
+
+```rust
+View::new(|data: &AnsweredLine, context: &ViewContext| {
+    let mut line = data.clone();
+    line.message = format!("[setup] {}", data.message);
+    answered_line().render(&line, context)
+})
+```
+
+Before, an application drew a line of its own:
+
+```rust
+let sure = AnsweredLine::new("Sure?", Some("yes".to_owned())).kind(QuestionKind::Confirm);
+context.out.draw(&sure, &answered_line()).await?;
+```
+
+After, a view of its own gives the line the word to show, where `messages::YES` is a phrase of the application's own message module:
+
+```rust
+let sure = AnsweredLine::new("Sure?", Some("yes".to_owned())).kind(QuestionKind::Confirm);
+let translated = View::new(|data: &AnsweredLine, context: &ViewContext| {
+    let mut line = data.clone();
+    line.answer = Some(context.localize(&messages::YES));
+    answered_line().render(&line, context)
+});
+context.out.draw(&sure, &translated).await?;
+```
+
+**Steps.**
+
+1. Find each `AnsweredLine::new` whose line has the kind `Confirm`.
+2. In a replacement of `answered_line()`, clone the line the view received and change the clone's fields.
+3. For a line of the application's own, give the answer the word to show, through a phrase and phrasebook entry of its own when it must follow the run's language.
+
+**Validation.** Run the application with `MockFields::new().locale("de-DE")`, or the language of your phrasebook, with the phrasebook installed. Answer a confirm question, and check that each answered line prints the translated word.
+
+- Add system services to the service plugin. `service(label, run).system()` lets an operator install a service that starts at boot, runs as a named account, and needs nobody logged in, with `sudo notes service install --system --account svc`: a systemd system unit on Linux and a launchd daemon on macOS. The other `service` Commands reach it with `--system`. Without the setting, no Command, option, or message changes. See [A system service](docs/guide/shipping.md#a-system-service).
+  - `.system_with(callback)` allows one with a callback that decides each install before anything is written. It receives the account, the options, the program, and the paths Loom chose as a `SystemContext`, and returns the paths to use in their place as `SystemChoices`, or an error to refuse.
+  - The results of `service install` and `service status` hold `account` for a system service, and both text views print it.
+- Change the callback of `.environment(callback)` to take an `EnvironmentContext` after the host. Its `options` reads every option of the install by name, for a user service too, and its `account` is the account a system service runs as.
+- Reserve the member name `account` in the results of `service install` and `service status`. Loom drops an `account` member that an `installed` or `status` callback returns.
+
+### Migration
+
+**Affected surface.** The compiler reports every closure or function passed to `service(…).environment(…)`. It reports nothing about the reserved name: the other surface is an `installed` or `status` callback of `service(…)` whose map holds a member named `account`, which Loom drops at run time.
+
+**Why.** `sudo` drops most environment variables, so the environment of a system service is computed from the options and the account of the install. Both results now hold `account`, the account a system service runs as, and Loom's own members keep their names whatever a callback returns.
+
+**Before and after.**
+
+Before:
+
+```rust
+service("com.acme.notes", ["serve"])
+    .environment(|host| {
+        let path = host.env.get("PATH").cloned().unwrap_or_default();
+        Ok(Env::from([("PATH".to_owned(), path)]))
+    })
+    .status(|_status| {
+        Box::pin(async { Ok(Map::from_iter([("account".to_owned(), json!("team-7"))])) })
+    })
+```
+
+After:
+
+```rust
+service("com.acme.notes", ["serve"])
+    .environment(|host, _context| {
+        let path = host.env.get("PATH").cloned().unwrap_or_default();
+        Ok(Env::from([("PATH".to_owned(), path)]))
+    })
+    .status(|_status| {
+        Box::pin(async { Ok(Map::from_iter([("team".to_owned(), json!("team-7"))])) })
+    })
+```
+
+**Steps.**
+
+1. Add a second parameter to each callback passed to `.environment(…)`. Name it `_context` when the callback reads the host alone.
+2. Rename the `account` member in each `installed` and `status` callback.
+3. Read the new name wherever a replaced view, a script, or a tool reads `account` from the result of `service install` or `service status`.
+
+**Validation.** Run `cargo check`. Then run `<application> service status --format json`, or the application's own JSON option, and check that the renamed member is there.
+
+- Change a run as root to create nothing when the log's path is a link to a file that does not exist. The record is lost and the failure is reported to `on_error`. Create the file first, as its user, to log through such a link.
+
+### Migration
+
+**Affected surface.** No compile error: behavior changes at run time. The surface is an application with the logging plugin that runs as root and whose log file is itself a link to a file that does not exist. A link to a file that exists, a link to a folder on the way, and a run as any other user work as before.
+
+**Why.** Root would own the new file, or give it away wherever the link points.
+
+**Before and after.**
+
+Before, the first run as root created the file the link names:
+
+```sh
+ln -s /data/notes.jsonl /var/log/notes/notes.jsonl
+sudo notes sync
+```
+
+After, the file exists before that run. Here `svc` is the account that should own it:
+
+```sh
+ln -s /data/notes.jsonl /var/log/notes/notes.jsonl
+sudo -u svc touch /data/notes.jsonl
+sudo notes sync
+```
+
+**Steps.**
+
+1. Find each log file that is a link and that a run as root writes to.
+2. Create the file the link names, as the user who should own it, before the first run and again after anything removes it.
+
+**Validation.** As root, run a Command that logs at `info` or above, and check that the file the link names gains a record.
+
+- Fix `service install` under `sudo` on macOS, which left a root-owned unit the user could not uninstall. An install as root in another user's home now fails in every application with `<name> cannot install a user service as root in <home>. Run the command again without sudo.` An application that allows a system service also names the `--system` command. Call `.allow_root_install()` to allow it.
+
+### Migration
+
+**Affected surface.** No compile error: `service install` exits 1 at run time. The surface is every application with the service plugin that someone, or an installer or a script, installs as root while `HOME` is another user's folder. `sudo` on macOS does that by default, and `sudo` on Linux does when it is set to keep `HOME`.
+
+**Why.** The unit then belonged to root in that user's home, and the user could not manage the service.
+
+**Before and after.**
+
+Before:
+
+```sh
+sudo notes service install
+```
+
+After, the user installs it:
+
+```sh
+notes service install
+```
+
+To keep the install as root, allow it in the application:
+
+```rust
+service("com.acme.notes", ["serve"]).allow_root_install()
+```
+
+**Steps.**
+
+1. Remove `sudo` from each `service install` for a user service in scripts, installers, and instructions.
+2. Where an earlier install ran with `sudo`, run `sudo <application> service uninstall` once, then install as the user. If that fails on a folder root still owns, give the folder back with `sudo chown "$(id -u):$(id -g)" <folder>`.
+3. Call `.allow_root_install()` only when the application needs the install as root.
+
+**Validation.** Run `<application> service install` as the user, in a login session. Then run `<application> service status --check`, and check that it exits 0.
+
+### Features
+
+- Add `Host::program_os()`, which answers the program's words by their exact bytes, and `EnvironmentContext::env_os()`, which answers a variable's exact value to an `on_environment` hook, so a plugin can refuse a path outside UTF-8 rather than write text that names another file. A `ProcessHandle` reports the words through `native_program()`, whose default answers the text of `program()`; a handle that wraps another and passes on its `program` should pass on `native_program` too, or the plugins read the replaced text as exact. `MockFields::program_os()` sets the words in a test.
+
+- Add `localized_text(data, text, context)`, which gives a view a string of its data in the run's language. An application that replaces a view of Loom's can now print the translation of a note under `service install`, `service status`, `skills status`, and `hooks status`, and of a confirm answer. The data and its JSON stay English, and a view that does not call it prints English, with no warning. See [Localization](docs/design/core-api.md#14-localization).
+- Add the trait `PhrasedData` and the type `TextPhrases`, so a plugin's own view data can be read through `localized_text`.
+- Add the declared row views `skills::views::skill_status()` and `agent_hooks::views::agent_hook_status()`, so an application can replace the text of `skills status` and `hooks status` with `override_view`. `skills` now exports the row, `SkillStatus`, and its `SkillTarget`, `SkillScope`, and `SkillState`.
+- Add the sentence `issue_sentences` to the phrasebook of `loomcli-prompts`. It joins the two sentences of an issue that names values a list cannot select and values past its maximum.
+
+- Fix log files on macOS that a run under `sudo` left to root, so the user's own later runs lost their records with no message. A run as root now gives each log file and folder it creates to the user and group of the folder it is created in, after a rotation too. A log an earlier release left to root stays root's: give it back once with `sudo chown -R "$(id -u):$(id -g)" ~/Library/Logs/<app>`. See [Logging plugin](../docs/plugins/logging.md).
+- Add `user`, `group`, and `mode` to the logging plugin's file settings, as `.user(id)`, `.group(id)`, and `.mode(bits)` on `logging()` and `FileDestination`. `user` and `group` are numeric IDs that replace the folder's for what root creates, and `mode` sets the permission bits of each new log file whatever the umask.
+- Add `uid` to the log destination an `on_log` hook receives, the user ID of the outermost run's host. `LogDestinationValues::uid` sets it in a test.
+
+- Add a log of its own for a system service of an application whose logging plugin writes to a file. `sudo notes service install --system --account svc` prepares `/var/log/notes/svc/`, or `/Library/Logs/notes/svc/` on macOS, for the account, and the service keeps its log there, readable by that account and root alone. `service install` and `service status --system` name the file. An account with no home folder keeps its log too. See [The system service's log](docs/guide/shipping.md#the-system-services-log).
+- Add `.place(callback)` to `logging()` and `FileDestination`, which decides the file, the owner, the group, and the permission bits for each place the application runs. It receives `system`, `uid`, `home`, `env`, `platform`, and the `path` the other settings give, as `LogPlaceContext`, and returns what it changes, as `LogPlaceChoices`. The operator's `<APP>_LOG_FILE` still wins.
+- Add `protection`, a `LogProtection` with each file's `user`, `group`, and `mode`, to the `ResolvedLogFile` that `resolve_logging_files` returns, and `user`, `group`, `mode`, and `place` to `DeclaredLogFile`.
+- Add `with_uid`, `uid`, and `platform` to `DirectoryFacts`. The facts built from a `Host` or a `LogDestination` hold its user ID.
+
+### Fixes
+
+- Fix the lowest `serde_json` and `url` the crates accept, so an application no longer resolves a version with a published advisory. The crates now need `serde_json` 1.0.157, which fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650, and RUSTSEC-2026-0659, and `url` 2.5.9, which fixes RUSTSEC-2026-0592. `cargo update` takes both, unless the application pins an older one.
+- Fix the `url` validator reading `file://host/C:/x` as `file:///C:/x`. It now keeps the host of a `file:` URL whose path starts with a drive letter, as the WHATWG URL Standard does.
+
+- Change `hooks install`, `mcp install`, `mcp config`, and `service install` to fail with exit 1 and change nothing when the program's path is outside UTF-8. They wrote a command that named a path with U+FFFD, which does not exist, and reported success. `hooks status` shows an entry such an install wrote as `stale`.
+- Change `service install` to fail and change nothing when the home folder is outside UTF-8, or when a value of the `environment` callback repeats a variable of `host.env` outside UTF-8, alone or joined to other text. The unit named another folder or value.
+- Change the dotenv plugin to fail the run with exit 1 when a value it would import refers to a variable outside UTF-8. The message names the variable and the file. The expanded path named another file.
+- Fix `completion install pwsh` and the external-commands plugin, which could run a program from the folder whose name holds U+FFFD in place of a `PATH` entry's own bytes. They search the entry itself, and refuse a program found there, because a child program starts by its text.
+- Change `completion install pwsh` to fail and change nothing when the folder PowerShell keeps its profile in is outside UTF-8. It wrote the startup line to a profile in another folder.
+- Fix a `PAGER`, `VISUAL`, or `EDITOR` outside UTF-8, which could start the program its text with U+FFFD names. The help page prints unpaged, and an editor question says the editor could not start. An update notice starts no refresh when the program's path is outside UTF-8.
+- Change most plugin messages that name a path, and an editor question's message about `TMPDIR`, to show each byte outside UTF-8 of a path as `\xFF`, not as U+FFFD, so an instruction such as the line to add to a startup file names the right file.
+
+- Fix the `skills status` text to escape control characters, line breaks, and bidirectional marks in a phrasebook's note, as the notes of `service install`, `service status`, and `hooks status` already are. A note that holds a right-to-left mark now shows `\u200f`, so leave such marks out of the sentence. English output is unchanged.
+
+- Fix `service status` and `service install` on Linux, which since 0.22.0 left out the login session and never said that a service stops when you log out because lingering is off.
+
+- Fix `service status`, `start`, `stop`, `restart`, and `uninstall` when the folder of the unit cannot be searched. They name the path and the step, where they printed `Something went wrong.`
+
+- Fix `service stop` and `service uninstall` under `sudo` on macOS, which said they stopped or removed the service while it kept running. `status`, `start`, `stop`, `restart`, and `uninstall` as root now act on the service of the user whose home the run was given.
+
+- Fix the rotation of a log file that is a link. It renamed the link and started a plain file in its place, so later records no longer reached the file an operator had linked to. The linked file now rotates where it is, with its copies beside it, and the link stays. That takes write access to the linked file's folder. Without it the file keeps growing, and `on_error` receives a `LoggingErrorKind::Rotate` failure.
+
 ## v0.22.0 - 2026-12-24
 
 The compiler reports much of what this release breaks, and each entry under Breaking Changes says what it does not. The changes below reach an application, its operators, or a script with no compile error, so check for them first:
