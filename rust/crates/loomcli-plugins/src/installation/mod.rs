@@ -88,8 +88,9 @@
 //! [`InstallOutcome::Refused`] and [`UninstallOutcome::Refused`] list each [`Refusal`] with its
 //! [`RefusalReason`], whose [`RefusalReason::as_str`] is the reference's spelling. An install's
 //! [`Installed`] lists `written` (files, then folders, as listed), `removed` (recorded files no
-//! longer listed and unchanged, then recorded folders no longer listed), `kept` (recorded files no
-//! longer listed that someone changed), `replaced` (folders the force mode took over, `None` when
+//! longer listed and unchanged, then unchanged recorded folders the install names to remove),
+//! `kept` (recorded files no longer listed, then recorded folders the install names to remove, that
+//! someone changed), `replaced` (folders the force mode took over, `None` when
 //! none) and `lines` (a [`StartupLinesOutcome`], `None` when no line was listed, recorded, or
 //! released) and `entries` (an [`EntryOutcome`] for each JSON entry). Each plugin states these to
 //! the operator under its own contract.

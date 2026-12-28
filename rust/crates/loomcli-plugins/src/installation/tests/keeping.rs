@@ -153,10 +153,13 @@ fn an_uninstall_and_its_check_read_nothing_inside_a_folder_they_leave() {
     let marked = InstalledFolder::new(&other, [file]);
     let both = InstallRequest::new().folders([folder(&notes, "old"), marked]);
     install(&record, &both);
-    // A generated file that became a directory cannot be read, so a run that reads it here fails.
+    // A generated file that became a directory makes its folder a changed one, so an uninstall that
+    // judged this folder would report it kept.
     fs::remove_file(other.join("SKILL.md")).unwrap();
     fs::create_dir(other.join("SKILL.md")).unwrap();
-    assert_eq!(uninstall(&record, &[&notes]).removed, [notes]);
+    let done = uninstall(&record, &[&notes]);
+    assert_eq!(done.removed, [notes]);
+    assert!(done.kept.is_empty());
     assert_eq!(recorded(&record).len(), 1);
 }
 

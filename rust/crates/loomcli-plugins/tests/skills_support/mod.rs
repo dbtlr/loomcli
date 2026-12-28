@@ -4,6 +4,8 @@
 
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod interrupted;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -17,7 +19,9 @@ use loomcli_core::{
     RunOptions,
 };
 use loomcli_plugins::skills::{Skill, SkillFile, Skills, skills};
-use loomcli_testing::{MockFields, MockTerminal, mock_process};
+use loomcli_testing::{MockFields, MockProcess, MockTerminal, mock_process};
+
+use self::interrupted::Interrupted;
 
 pub type App = Application<NoInputs, NoResult, Group>;
 
@@ -256,13 +260,8 @@ pub fn application(sandbox: &Sandbox, scenario: &Scenario) -> App {
     application_with(settings)
 }
 
-/// Runs an application on a mock process in the sandbox.
-pub async fn run_application(
-    application: &App,
-    sandbox: &Sandbox,
-    argv: &[&str],
-    scenario: &Scenario,
-) -> Ran {
+/// The mock process of one run in the sandbox.
+fn process_of(sandbox: &Sandbox, argv: &[&str], scenario: &Scenario) -> Arc<MockProcess> {
     let mut fields = MockFields::new()
         .argv(argv.iter().copied())
         .cwd(scenario.cwd.clone().unwrap_or_else(|| sandbox.repo.clone()))
@@ -283,10 +282,36 @@ pub async fn run_application(
     if let Some(columns) = scenario.columns {
         fields = fields.terminal(MockTerminal::new(columns, 24));
     }
-    let process = mock_process(fields);
-    let code = application
-        .run(RunOptions::new().process(Arc::clone(&process) as Arc<dyn ProcessHandle>))
-        .await;
+    mock_process(fields)
+}
+
+/// Runs an application on a mock process in the sandbox.
+pub async fn run_application(
+    application: &App,
+    sandbox: &Sandbox,
+    argv: &[&str],
+    scenario: &Scenario,
+) -> Ran {
+    let process = process_of(sandbox, argv, scenario);
+    let handle = Arc::clone(&process) as Arc<dyn ProcessHandle>;
+    run_on(application, &process, handle).await
+}
+
+/// Runs `notes ...argv`, and lets another run act once this one wrote its first line to stderr.
+pub async fn run_interrupted(
+    sandbox: &Sandbox,
+    argv: &[&str],
+    scenario: &Scenario,
+    act: impl FnOnce() + Send + 'static,
+) -> Ran {
+    let process = process_of(sandbox, argv, scenario);
+    let handle = Arc::new(Interrupted::new(Arc::clone(&process), act));
+    run_on(&application(sandbox, scenario), &process, handle).await
+}
+
+/// Runs an application on a handle and answers what the mock process behind it recorded.
+async fn run_on(application: &App, process: &MockProcess, handle: Arc<dyn ProcessHandle>) -> Ran {
+    let code = application.run(RunOptions::new().process(handle)).await;
     Ran {
         status: code.get(),
         stdout: process.stdout_text(),
