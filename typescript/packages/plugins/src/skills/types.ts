@@ -27,11 +27,22 @@ export interface Skill {
    * the path [] selects the whole application.
    */
   readonly commands?: readonly (readonly string[])[];
+  /** How the skill is installed, `carried` when left out. */
+  readonly install?: SkillInstall;
+  /** Whether `skills install` leaves the skill out until an operator names it, false when left out. */
+  readonly optional?: boolean;
 }
 
 /**
+ * How a skill is installed: `carried`, the whole skill as the application holds it.
+ *
+ * @public
+ */
+export type SkillInstall = 'carried';
+
+/**
  * An entry that names a skill the skills folder holds, which supplies its files, and adds the
- * Commands whose command references the plugin generates for it.
+ * Commands whose command references the plugin generates for it and its other settings.
  *
  * @public
  */
@@ -41,7 +52,11 @@ export interface FolderSkillCommands {
   /** Never given: the skills folder supplies the files. */
   readonly files?: never;
   /** The Commands whose command references the plugin generates for that skill. */
-  readonly commands: readonly (readonly string[])[];
+  readonly commands?: readonly (readonly string[])[];
+  /** How the skill is installed, `carried` when left out. */
+  readonly install?: SkillInstall;
+  /** Whether `skills install` leaves the skill out until an operator names it, false when left out. */
+  readonly optional?: boolean;
 }
 
 /**
@@ -60,8 +75,8 @@ export interface SkillsSettings {
 }
 
 /**
- * Settings that name a skills folder and may list an entry without files, which selects Commands
- * for the folder's skill of its name.
+ * Settings that name a skills folder and may list an entry without files, which holds the settings
+ * of the folder's skill of its name.
  *
  * @public
  */
@@ -71,7 +86,7 @@ export interface FolderSkillsSettings {
    * string that starts with `file:` reads as that URL.
    */
   readonly folder: URL | string;
-  /** Listed skills, and the Commands folder skills select. */
+  /** Listed skills, and the settings of folder skills. */
   readonly skills?: readonly (Skill | FolderSkillCommands)[];
 }
 
@@ -140,7 +155,7 @@ export type { RefreshContext } from '../refresh.js';
  * @public
  * @sealed
  */
-export type SkillState = 'missing' | 'unmanaged' | 'modified' | 'stale' | 'current';
+export type SkillState = 'missing' | 'available' | 'unmanaged' | 'modified' | 'stale' | 'current';
 /**
  * One declared skill's installation state at one agent target.
  *

@@ -2,13 +2,15 @@ import type { CommandGraph, ReleaseFacts } from '@loomcli/core';
 
 import type { FolderFile } from '../installation/folders.js';
 import { carriedBase, carriedSkills } from './carried.js';
+import { choiceOf, judgeChoice } from './choice.js';
+import type { Choice } from './choice.js';
 import type { LoaderReport } from './graphs.js';
 import { judged } from './judge.js';
 import { renderReferences } from './references.js';
 import { referencesFolder } from './selection.js';
 import type { Declared } from './settings.js';
 import { folderSkills } from './source.js';
-import type { SkillFile, SkillFolder } from './types.js';
+import type { Skill, SkillFile, SkillFolder } from './types.js';
 
 /** A skill whose files the plugin read or a loader answered and the plugin judged, ready to write. */
 interface LoadedSkill {
@@ -23,21 +25,26 @@ interface LeftOut {
   readonly path: string;
 }
 
-/** Every skill an install writes, in install order, and the author's files it leaves out. */
+/**
+ * The skills a load answers, in install order, the author's files it leaves out, and the names of
+ * every declared skill, in install order.
+ */
 interface LoadedSkills {
+  readonly declared: readonly string[];
   readonly skills: readonly SkillFolder[];
   readonly leftOut: readonly LeftOut[];
 }
 
 /**
- * What a load reads beside the declaration: the run's build and graph, the module's directory, and
- * where each loader's start and finish are reported, when a reader asks for them.
+ * What a load reads beside the declaration: the run's build and graph, the module's directory, the
+ * skills a child acts on, every declared one when left out, and where each loader's start and finish are reported, when a reader asks for them.
  */
 interface LoadRequest {
   readonly build: ReleaseFacts['build'];
   readonly graph: CommandGraph;
   /** The application module's directory, which a relative folder setting resolves against. */
   readonly moduleDirectory?: string | undefined;
+  readonly choice?: Choice;
   readonly report?: LoaderReport | undefined;
 }
 
@@ -101,17 +108,15 @@ function withReferences(
   return { files: [...kept, ...generated], leftOut, name: skill.name };
 }
 
-/**
- * Reads the skills folder, then calls each listed skill's loader once, in declaration order,
- * awaiting and judging each result before the next loader is called, and before anything is
- * written, then generates each selecting skill's command references from the graph. The folder's
- * skills come first, in name order, then the listed skills. The first fault throws a
- * `DeclarationError`, and a loader that throws or rejects fails the run as it threw. A request's
- * `report` hears each loader start just before it is called and finish once its files are judged,
- * so a loader that throws, or whose answer is a fault, never finishes.
- */
-async function loadSkills(declared: Declared, request: LoadRequest): Promise<LoadedSkills> {
-  const fromFolder = folderSkills({
+/** One skill with its author's files, read from the folder or answered by its loader. */
+interface AuthoredSkill {
+  readonly name: string;
+  readonly files: readonly SkillFile[];
+}
+
+/** The skills of the folder the setting names, as this run reads it, in name order. */
+function readFolder(declared: Declared, request: LoadRequest): readonly AuthoredSkill[] {
+  return folderSkills({
     base: carriedBase,
     build: request.build,
     carried: carriedSkills(),
@@ -122,13 +127,38 @@ async function loadSkills(declared: Declared, request: LoadRequest): Promise<Loa
     },
     setting: declared.folder,
   });
-  const answers: { name: string; files: readonly SkillFile[] }[] = [];
-  for (const { files, name } of declared.skills) {
-    request.report?.({ loader: 'started', skill: name });
+}
+
+/** Calls each loader once, in order, judging each result before the next loader is called. */
+async function callLoaders(
+  skills: readonly Skill[],
+  report: LoaderReport | undefined,
+): Promise<readonly AuthoredSkill[]> {
+  const answers: AuthoredSkill[] = [];
+  for (const { files, name } of skills) {
+    report?.({ loader: 'started', skill: name });
     answers.push({ files: judged(name, await files()), name });
-    request.report?.({ loader: 'finished', skill: name });
+    report?.({ loader: 'finished', skill: name });
   }
-  const authored = [...fromFolder, ...answers];
+  return answers;
+}
+
+/**
+ * Reads the skills folder, judges the names the operator gave, then calls the loader of each listed
+ * skill the choice takes once, in declaration order, before anything is written, then generates each selecting skill's command references from the graph. The folder's
+ * skills come first, in name order, then the listed skills. The first fault throws a
+ * `DeclarationError`, and a loader that throws or rejects fails the run as it threw. A request's
+ * `report` hears each loader start just before it is called and finish once its files are judged,
+ * so a loader that throws, or whose answer is a fault, never finishes.
+ */
+async function loadSkills(declared: Declared, request: LoadRequest): Promise<LoadedSkills> {
+  const fromFolder = readFolder(declared, request);
+  const names = [...fromFolder, ...declared.skills].map(({ name }) => name);
+  const choice = request.choice ?? choiceOf([]);
+  judgeChoice(request.graph.name, choice, names);
+  const acts = ({ name }: { readonly name: string }) => choice.acts(name);
+  const answers = await callLoaders(declared.skills.filter(acts), request.report);
+  const authored = [...fromFolder.filter(acts), ...answers];
   const sets = authored.map((skill) =>
     withReferences(skill, {
       commands: declared.selections.find(({ name }) => name === skill.name)?.commands ?? [],
@@ -136,6 +166,7 @@ async function loadSkills(declared: Declared, request: LoadRequest): Promise<Loa
     }),
   );
   return {
+    declared: names,
     leftOut: sets.flatMap(({ leftOut }) => leftOut),
     skills: sets.map(({ files, name }) => ({
       files: files.map(({ content, executable, path }) => ({

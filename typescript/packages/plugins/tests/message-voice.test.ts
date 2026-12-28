@@ -110,15 +110,47 @@ const exceptions: VoiceExceptions = {
       '${String(group)}': { reason: 'A numeric group ID the author set.', sites: 2 },
     },
     'skills/messages.ts': {
+      "${declared.map(escapeControlCharacters).join(', ')}": {
+        reason: 'The declared skill names, each escaped for the plain text of an input failure.',
+        sites: 2,
+      },
       '${install}': {
         reason:
-          'The install step is built from fixed spellings and escaped application, target, and root values.',
-        sites: 6,
+          'The install step is built from fixed spellings and escaped application, skill, target, and root values.',
+        sites: 7,
+      },
+      "${skills.map(shown).join(', ')}": {
+        reason: 'The declared skill names, each passed through shown.',
+        sites: 1,
+      },
+      "${steps.map(shown).join(' and ')}": {
+        reason: 'The composed steps, each passed through shown.',
+        sites: 1,
+      },
+      '${where}': {
+        reason: 'Fixed words, or the target passed through shown.',
+        sites: 1,
       },
     },
     'skills/wording.ts': {
+      '${agent}': {
+        reason: 'A fixed option spelling followed by the escaped target.',
+        sites: 1,
+      },
       '${directory}': {
         reason: 'A fixed option spelling followed by the root passed through shown.',
+        sites: 1,
+      },
+      '${first.install}': {
+        reason: 'The step this function composed from escaped application and skill names.',
+        sites: 1,
+      },
+      '${install}': {
+        reason: 'The step this function composed from escaped application and skill names.',
+        sites: 1,
+      },
+      "${skills.map(escapeControlCharacters).join(' ')}": {
+        reason: 'The skill names, each escaped for the plain text of a step.',
         sites: 1,
       },
     },
@@ -305,6 +337,8 @@ const plain: PlainText = {
     globalSkillOutdated: note,
     projectSkillUnmanaged: note,
     skillsNotRefreshed: refreshLine,
+    unknownSkill: inputFailure,
+    unknownSkillIssue: inputFailure,
   },
   'skills/wording.ts': note,
   'suggestions/messages.ts': "The plugin's failure view escapes its lines whole.",

@@ -14,6 +14,8 @@ function skillsDeclaration(entries, loaded) {
         return 'result' in entry ? entry.result : entry.files.map(fileOf);
       },
       name: entry.name,
+      ...(entry.commands === undefined ? {} : { commands: entry.commands }),
+      ...(entry.optional === undefined ? {} : { optional: entry.optional }),
     })),
   });
 }

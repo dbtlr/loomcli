@@ -2259,6 +2259,14 @@ empty list selects no Commands. A later call for the same skill replaces its sel
 a reference file name also belongs to another selected Command or the index. Hidden Commands and
 their descendants give no reference.
 
+`.install_as(skill, SkillInstall::Carried)` sets how a named skill is installed, and
+`.optional(skill)` leaves it out of a `skills install` that names no skill. Both name a listed skill
+or a folder's, as `select_commands` does, judge the name at the call, and give the fault of an entry
+without files when a run reads a folder that does not hold it. `SkillInstall` is `#[non_exhaustive]`,
+`Carried` is its default and only variant, and a later `install_as` for the same skill replaces the
+earlier one. [Choosing skills](../../../docs/plugins/skills.md#choosing-skills) states what each child
+does with the names an operator gives.
+
 `skills status` sends one `SkillStatus` for each skill and target through its `text` view, the
 declared row view `skills::views::skill_status()`, identity `@loomcli/plugins/skills/status`:
 
@@ -2269,7 +2277,7 @@ pub struct SkillStatus {
     pub skill: String,
     pub target: SkillTarget, // Claude, Agents
     pub scope: SkillScope,   // Global, Project
-    pub state: SkillState,   // Missing, Unmanaged, Modified, Stale, Current
+    pub state: SkillState,   // Missing, Available, Unmanaged, Modified, Stale, Current
     pub folder: String,
     pub files: Vec<String>,
     pub notes: Vec<String>,

@@ -7,7 +7,7 @@
 import { DeclaredRowView } from '@loomcli/core';
 
 // @public @sealed
-export type SkillState = 'missing' | 'unmanaged' | 'modified' | 'stale' | 'current';
+export type SkillState = 'missing' | 'available' | 'unmanaged' | 'modified' | 'stale' | 'current';
 
 // @public @sealed
 export interface SkillStatus {

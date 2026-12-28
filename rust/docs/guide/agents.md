@@ -223,7 +223,7 @@ The [README](../../README.md#what-an-agent-gets) shows a session under the `2025
 
 ## Skills
 
-The skills plugin ships the application's agent skills inside its binary and installs them where coding agents read them. `skills install` writes each skill's folder to `<claude>/skills/<name>/`, where `<claude>` is an absolute `CLAUDE_CONFIG_DIR` or else `~/.claude`, and to `~/.agents/skills/<name>/`, and records both; `skills install --project` writes them at the repository root instead, with no record. `skills update` rewrites the recorded folders, and `skills uninstall` removes them.
+The skills plugin ships the application's agent skills inside its binary and installs them where coding agents read them. `skills install` writes each skill's folder to `<claude>/skills/<name>/`, where `<claude>` is an absolute `CLAUDE_CONFIG_DIR` or else `~/.claude`, and to `~/.agents/skills/<name>/`, and records both; `skills install --project` writes them at the repository root instead, with no record. `skills update` rewrites the recorded folders, and `skills uninstall` removes them. Each takes skill names and then acts on those alone, and `Skills::optional(name)` leaves a skill out until an operator names it ([choosing skills](../../../docs/plugins/skills.md#choosing-skills)).
 
 ```rust
 use loomcli_core::{Application, Context, RunOptions};

@@ -911,6 +911,8 @@ declare const directoryWithoutProject = "Option \"--directory\" needs --project.
 
 declare const directoryWithoutProjectIssue = "Add --project, or leave out --directory.";
 
+declare function everySkillOptional(name: string, skills: readonly string[]): string;
+
 declare function folderGone(folder: string): string;
 
 declare const folderLabel = "folder";
@@ -923,7 +925,7 @@ declare function globalSkillMissing(install: string): string;
 
 declare function globalSkillModified(name: string, install: string): string;
 
-declare function globalSkillOutdated(name: string): string;
+declare function globalSkillOutdated(name: string, skill: string): string;
 
 declare function globalSkillUnmanaged(install: string): string;
 
@@ -939,7 +941,7 @@ declare function noSkillsToUpdate(name: string): string;
 
 declare const noteLabel = "note";
 
-declare function obsoleteSkill(name: string, folder: string, modified: boolean): string;
+declare function obsoleteSkill(name: string, folder: string, modified: boolean, uninstall: string): string;
 
 declare function projectIsGlobal(name: string, folder: string): string;
 
@@ -961,9 +963,17 @@ declare function replacedModified(name: string, folder: string): string;
 
 declare function sameSkillsFolder(name: string, agents: string, claude: string): string;
 
+declare function skillAlsoAvailable(name: string, skill: string, install: string): string;
+
+declare function skillAvailable(install: string): string;
+
 declare const skillFileLeftOut = "Left out {path}, which the skill {skill} supplies, because the plugin owns that name for its command references.";
 
-declare function skillsInTheWay(name: string, verb: 'install' | 'update'): string;
+declare function skillNotRemoved(name: string, skill: string, target?: string): string;
+
+declare function skillNotUpdated(name: string, skill: string): string;
+
+declare function skillsInTheWay(name: string, verb: 'install' | 'update', steps: readonly string[]): string;
 
 declare function skillsNotRefreshed(path: string, name: string): string;
 
@@ -976,6 +986,10 @@ declare function statusProjectIsGlobal(name: string, folder: string): string;
 declare function statusRecordUnreadable(name: string, path: string): string;
 
 declare function statusSameFolder(name: string, agents: string, claude: string): string;
+
+declare function unknownSkill(name: string, skill: string, declared: readonly string[]): string;
+
+declare function unknownSkillIssue(name: string, skill: string, declared: readonly string[]): string;
 
 declare function updatedSkill(name: string, target: string, folder: string): string;
 

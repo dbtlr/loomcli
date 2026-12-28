@@ -1,6 +1,7 @@
 /*
- * The skills plugin's status-note wording: the install step the
- * notes repeat. Each note is a sentence of `messages.ts`, chosen in `status-notes.ts`.
+ * The skills plugin's composed wording: the step that installs a skill, the step that
+ * removes one, and the steps
+ * that force past folders in the way. Each note is a sentence of `messages.ts`, chosen in `status-notes.ts`.
  * `tests/message-voice.test.ts` reads this module as a message module.
  */
 import { escapeControlCharacters } from '@loomcli/core';
@@ -8,8 +9,10 @@ import { escapeControlCharacters } from '@loomcli/core';
 import { shellWord } from '../shell-quoting.js';
 
 interface NoteScope {
-  readonly target: string;
-  readonly project: boolean;
+  readonly skill: string;
+  /** The target the step acts on, or both when left out. */
+  readonly target?: string | undefined;
+  readonly project?: boolean;
   readonly root?: string | undefined;
 }
 /**
@@ -22,8 +25,42 @@ function installStep(name: string, scope: NoteScope): string {
     scope.root === undefined
       ? ''
       : ` --directory ${escapeControlCharacters(shellWord(scope.root))}`;
-  return `${escapeControlCharacters(name)} skills install${scope.project ? ' --project' : ''} --agent ${escapeControlCharacters(scope.target)}${directory}`;
+  const agent =
+    scope.target === undefined ? '' : ` --agent ${escapeControlCharacters(scope.target)}`;
+  return `${escapeControlCharacters(name)} skills install ${escapeControlCharacters(scope.skill)}${scope.project === true ? ' --project' : ''}${agent}${directory}`;
 }
 
-export { installStep };
-export type { NoteScope };
+/** The step that removes a recorded skill at one target. */
+function uninstallStep(
+  name: string,
+  { skill, target }: { readonly skill: string; readonly target: string },
+): string {
+  return `${escapeControlCharacters(name)} skills uninstall ${escapeControlCharacters(skill)} --agent ${escapeControlCharacters(target)}`;
+}
+
+/** The skills whose folders refused at one target, in install order. */
+interface RefusedSkills {
+  readonly target: string;
+  readonly skills: readonly string[];
+}
+
+/**
+ * The steps that force past the folders in the way, plain as the install step is. They reach no
+ * folder that did not refuse: one command for both targets when they refused the same skills, or
+ * else one for each.
+ */
+function forceSteps(name: string, refused: readonly RefusedSkills[]): readonly string[] {
+  const steps = refused.map(({ skills, target }) => ({
+    install: `${escapeControlCharacters(name)} skills install ${skills.map(escapeControlCharacters).join(' ')}`,
+    target,
+  }));
+  const [first, second] = steps;
+  return first !== undefined && first.install === second?.install
+    ? [`${first.install} --force`]
+    : steps.map(
+        ({ install, target }) => `${install} --agent ${escapeControlCharacters(target)} --force`,
+      );
+}
+
+export { forceSteps, installStep, uninstallStep };
+export type { NoteScope, RefusedSkills };

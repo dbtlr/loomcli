@@ -190,15 +190,13 @@ test('a view that replaces the rows of skills status prints each note in German'
   });
   const argv = ['skills', 'status', '--agent', 'claude'];
   await expect(reported(plugins, replacement, argv)).resolves.toBe(
-    'notes: Installiere ihn mit notes skills install --agent claude.\n',
+    'notes: Installiere ihn mit notes skills install notes --agent claude.\n',
   );
   expect(
     JSON.parse(await reported(plugins, replacement, [...argv, '--format', 'json'])),
   ).toMatchObject([
     {
-      notes: [
-        'Run notes skills install --agent claude to install it, once no skill reads modified or unmanaged.',
-      ],
+      notes: ['Run notes skills install notes --agent claude to install it.'],
     },
   ]);
 });

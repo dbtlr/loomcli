@@ -10,6 +10,7 @@ use loomcli_validators::one_of;
 
 use super::Declared;
 use super::WritingVerb;
+use super::choice::Choice;
 use super::global::{ChildRun, InstallRequestFacts, install_global, uninstall_global};
 use super::project::{ProjectDirectory, ProjectRequest, directory_needs_project, install_project};
 use super::status::{self, SkillStatus};
@@ -20,6 +21,9 @@ use crate::format::views::json;
 /// The options of `skills install`.
 #[derive(Inputs)]
 struct InstallInputs {
+    /// The skills to install. The default ones when left out.
+    #[argument]
+    skill: Vec<String>,
     /// The agents to install for: claude, or agents for Codex and others. Both when left out.
     #[option(validate = one_of(["claude", "agents"]))]
     agent: Option<String>,
@@ -34,9 +38,20 @@ struct InstallInputs {
     force: bool,
 }
 
+/// The names `skills update` takes.
+#[derive(Inputs)]
+struct UpdateInputs {
+    /// The skills to update. Every installed one when left out.
+    #[argument]
+    skill: Vec<String>,
+}
+
 /// The options of `skills uninstall`.
 #[derive(Inputs)]
 struct UninstallInputs {
+    /// The skills to remove. Every installed one when left out.
+    #[argument]
+    skill: Vec<String>,
     /// The agents to remove the skills from: claude or agents. Both when left out.
     #[option(validate = one_of(["claude", "agents"]))]
     agent: Option<String>,
@@ -73,8 +88,10 @@ fn install_command(declared: &Arc<Declared>) -> Command<InstallInputs> {
                 let run = child_run(&context, &name);
                 let inputs = &context.inputs;
                 let agent = target_of(inputs.agent.as_deref());
+                let choice = Choice::without(&inputs.skill, &declared.optional);
                 if inputs.project {
                     let request = ProjectRequest {
+                        choice,
                         agent,
                         directory: inputs.directory.as_deref(),
                     };
@@ -84,6 +101,7 @@ fn install_command(declared: &Arc<Declared>) -> Command<InstallInputs> {
                     return Err(Error::from(directory_needs_project()));
                 }
                 let facts = InstallRequestFacts {
+                    choice,
                     verb: WritingVerb::Install,
                     agent,
                     force: inputs.force,
@@ -94,16 +112,18 @@ fn install_command(declared: &Arc<Declared>) -> Command<InstallInputs> {
 }
 
 /// `update`: the skills of each target whose record lists folders, brought up to date.
-fn update_command(declared: &Arc<Declared>) -> Command {
+fn update_command(declared: &Arc<Declared>) -> Command<UpdateInputs> {
     let declared = Arc::clone(declared);
     Command::new("update")
         .description("Bring installed skills up to date with this version.")
-        .action(move |context: Context| {
+        .inputs::<UpdateInputs>()
+        .action(move |context: Context<UpdateInputs>| {
             let declared = Arc::clone(&declared);
             async move {
                 let name = context.graph.name.clone();
                 let run = child_run(&context, &name);
                 let facts = InstallRequestFacts {
+                    choice: Choice::of(&context.inputs.skill),
                     verb: WritingVerb::Update,
                     agent: None,
                     force: false,
@@ -113,7 +133,8 @@ fn update_command(declared: &Arc<Declared>) -> Command {
         })
 }
 
-/// `uninstall`: every recorded folder of the selected targets, removed whole. It calls no loader.
+/// `uninstall`: the recorded folders of the selected targets, or the named skills' alone, removed
+/// whole. It calls no loader.
 fn uninstall_command() -> Command<UninstallInputs> {
     Command::new("uninstall")
         .description("Remove the skills from your coding agents.")
@@ -121,12 +142,16 @@ fn uninstall_command() -> Command<UninstallInputs> {
         .action(|context: Context<UninstallInputs>| async move {
             let name = context.graph.name.clone();
             let run = child_run(&context, &name);
-            uninstall_global(&run, target_of(context.inputs.agent.as_deref())).await
+            let choice = Choice::of(&context.inputs.skill);
+            uninstall_global(&run, &choice, target_of(context.inputs.agent.as_deref())).await
         })
 }
 
 #[derive(Inputs)]
 struct StatusInputs {
+    /// The skills to report on. Every one when left out.
+    #[argument]
+    skill: Vec<String>,
     /// The agents to report on: claude or agents. Both when left out.
     #[option(validate = one_of(["claude", "agents"]))]
     agent: Option<String>,
@@ -154,6 +179,7 @@ fn status_command(declared: &Arc<Declared>) -> Command<StatusInputs, RowsResult<
                 async move {
                     let run = child_run(&context, &context.graph.name);
                     let request = ProjectRequest {
+                        choice: Choice::of(&context.inputs.skill),
                         agent: target_of(context.inputs.agent.as_deref()),
                         directory: context.inputs.directory.as_deref(),
                     };

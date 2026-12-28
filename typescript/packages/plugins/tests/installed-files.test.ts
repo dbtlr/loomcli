@@ -45,7 +45,7 @@
  *   reports the path, and so does an install whose plugin's file is damaged or holds an unknown
  *   `format`. Installing a folder writes it whole and records its path; a second install whose
  *   folder drops a file and moves another into a subfolder leaves exactly the new files, even after
- *   someone edited and added files inside it; an install that no longer lists it removes it whole.
+ *   someone edited and added files inside it; an install that names it to remove removes it whole.
  *   An install over an unrecorded folder, a file, or a symbolic link at a listed folder's path
  *   refuses and writes nothing, and the force mode replaces each, removing a link without touching
  *   its target. A process killed between moving the old folder aside and renaming the new one into
@@ -54,6 +54,12 @@
  *   the swap, the write fails naming the folder and the folder holds the old files or the other
  *   run's files, each whole; a crashed run's staging and retired folders go at the next install and
  *   at recovery.
+ * - Keeping. An install leaves a recorded folder it neither lists nor names to remove: it writes,
+ *   removes, and reads nothing in it, and records it as it was, by its path alone included. A process
+ *   killed partway leaves a `pending` file that recovery resolves to the kept folder's record. An
+ *   uninstall given a removal list does the same for each folder not on it, removes none when the
+ *   list is empty, and is a whole uninstall when it leaves none recorded. A path on the list that the
+ *   plugin's file does not record is passed over.
  * - Uninstalling. Uninstall removes unchanged files and the created directory, keeps and reports a
  *   changed file, passes over a file already gone, and deletes the plugin's file.
  * - Startup lines. Installing a line into a missing startup file creates it with mode `644` and
@@ -113,6 +119,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from 'vite-plus/test';
 import { invoke, start } from '../../../scripts/test-process.js';
 import { replaceFile } from '../src/installation/disk.js';
 import {
+  checkUninstall,
   deletePluginFile,
   inspectStartupFile,
   install,
@@ -367,13 +374,14 @@ function installed(
   return install({ files, log, plugin: 'skill', record: box.record, signal });
 }
 
-/** One uninstall by the skill plugin. */
-function uninstalled(box: Box) {
+/** One uninstall by the skill plugin, with a removal list when one is given. */
+function uninstalled(box: Box, remove?: readonly string[]) {
   return uninstall({
     log,
     plugin: 'skill',
     record: box.record,
     signal: new AbortController().signal,
+    ...(remove === undefined ? {} : { remove }),
   });
 }
 
@@ -1034,7 +1042,7 @@ function folderOf(path: string, files: Record<string, string>): InstalledFolder 
 function installedFolders(
   box: Box,
   folders: readonly InstalledFolder[],
-  extra: { files?: readonly InstalledFile[]; force?: boolean } = {},
+  extra: { files?: readonly InstalledFile[]; force?: boolean; remove?: readonly string[] } = {},
 ) {
   return install({
     files: extra.files ?? [],
@@ -1044,6 +1052,7 @@ function installedFolders(
     record: box.record,
     signal: new AbortController().signal,
     ...(extra.force === undefined ? {} : { force: extra.force }),
+    ...(extra.remove === undefined ? {} : { remove: extra.remove }),
   });
 }
 
@@ -1143,7 +1152,7 @@ test('a second install leaves exactly the new files, even after edits and additi
   );
 });
 
-test('an install that no longer lists a recorded folder removes it whole, edits included', () => {
+test('an install removes a recorded folder it names whole, edits included', () => {
   const box = sandbox();
   const other = join(box.skills, 'other');
   installedFolders(box, [
@@ -1151,7 +1160,9 @@ test('an install that no longer lists a recorded folder removes it whole, edits 
     folderOf(other, { 'a.md': 'abc' }),
   ]);
   writeFileSync(join(box.directory, 'added.md'), 'mine');
-  const outcome = installedFolders(box, [folderOf(other, { 'a.md': 'abc' })]);
+  const outcome = installedFolders(box, [folderOf(other, { 'a.md': 'abc' })], {
+    remove: [box.directory],
+  });
   expect(outcome).toEqual({
     kept: [],
     removed: [box.directory],
@@ -1289,6 +1300,179 @@ test('a recorded folder replaced by a link or a file is replaced without followi
   expect(listing(target)).toEqual(['keep.txt']);
 });
 
+// Keeping folders
+
+test('an install leaves a folder it neither lists nor names as it is, on disk and in the record', () => {
+  const box = sandbox();
+  const other = join(box.skills, 'other');
+  installedFolders(box, [
+    folderOf(box.directory, { 'SKILL.md': 'test' }),
+    folderOf(other, { 'a.md': 'abc' }),
+  ]);
+  writeFileSync(join(other, 'a.md'), 'edited');
+  const outcome = installedFolders(box, [folderOf(box.directory, { 'SKILL.md': 'new' })]);
+  expect(outcome).toEqual({
+    kept: [],
+    removed: [],
+    status: 'installed',
+    written: [box.directory],
+  });
+  expect(readFileSync(join(other, 'a.md'), 'utf8')).toBe('edited');
+  expect(ownerText(box)).toBe(
+    committedFolders(
+      [],
+      [box.directory, other],
+      [{ 'SKILL.md': digests.new }, { 'a.md': digests.abc }],
+    ),
+  );
+});
+
+test('an install that lists no folder removes only the ones it names, and passes over an unrecorded one', () => {
+  const box = sandbox();
+  const other = join(box.skills, 'other');
+  installedFolders(box, [
+    folderOf(box.directory, { 'SKILL.md': 'test' }),
+    folderOf(other, { 'a.md': 'abc' }),
+  ]);
+  const alien = join(box.skills, 'alien');
+  mkdirSync(alien);
+  expect(installedFolders(box, [], { remove: [box.directory, alien] })).toEqual({
+    kept: [],
+    removed: [box.directory],
+    status: 'installed',
+    written: [],
+  });
+  expect(listing(box.skills)).toEqual(['alien/', 'other/', 'other/a.md']);
+  expect(ownerText(box)).toBe(committedFolders([], [other], [{ 'a.md': digests.abc }]));
+});
+
+test('a folder an earlier format recorded by its path alone is kept that way, a stopped run included', () => {
+  const box = sandbox();
+  const other = join(box.skills, 'other');
+  mkdirSync(box.record);
+  for (const path of [box.directory, other]) {
+    mkdirSync(path);
+    writeFileSync(join(path, 'SKILL.md'), 'test');
+  }
+  writeFileSync(
+    box.owner,
+    `${JSON.stringify({ format: 1, state: 'committed', directories: [], files: [], folders: [{ path: box.directory }, { path: other }] })}\n`,
+  );
+  const killed = inProcess({
+    files: [],
+    folders: [{ files: [{ content: 'new', path: 'SKILL.md' }], path: box.directory }],
+    killAfterMoveAside: box.directory,
+    record: box.record,
+  });
+  expect(killed).toMatchObject({ status: null, stdout: '' });
+  expect(read(box)).toMatchObject({ folders: [{ path: box.directory }, { path: other }] });
+  installedFolders(box, [folderOf(box.directory, { 'SKILL.md': 'new' })]);
+  expect(read(box)).toEqual({
+    files: [],
+    folders: [
+      { files: [{ digest: digests.new, path: 'SKILL.md' }], path: box.directory },
+      { path: other },
+    ],
+    status: 'read',
+  });
+  expect(readFileSync(join(other, 'SKILL.md'), 'utf8')).toBe('test');
+});
+
+test('a stopped run keeps a folder recorded with its files, changed or gone', () => {
+  const box = sandbox();
+  const edited = join(box.skills, 'edited');
+  const gone = join(box.skills, 'gone');
+  installedFolders(box, [
+    folderOf(box.directory, { 'SKILL.md': 'test' }),
+    folderOf(edited, { 'a.md': 'abc' }),
+    folderOf(gone, { 'a.md': 'abc' }),
+  ]);
+  writeFileSync(join(edited, 'a.md'), 'mine');
+  rmSync(gone, { recursive: true });
+  inProcess({
+    files: [],
+    folders: [{ files: [{ content: 'new', path: 'SKILL.md' }], path: box.directory }],
+    killAfterMoveAside: box.directory,
+    record: box.record,
+  });
+  expect(JSON.parse(ownerText(box))).toMatchObject({ state: 'pending' });
+  expect(read(box)).toMatchObject({
+    folders: [
+      { path: box.directory },
+      { files: [{ digest: digests.abc, path: 'a.md' }], path: edited },
+      { files: [{ digest: digests.abc, path: 'a.md' }], path: gone },
+    ],
+  });
+});
+
+test('an uninstall given a removal list leaves every other folder, the directories and the file', () => {
+  const box = sandbox();
+  const parent = join(box.skills, 'deep');
+  const [first, second] = [join(parent, 'one'), join(parent, 'two')];
+  installedFolders(box, [folderOf(first, { 'a.md': 'abc' }), folderOf(second, { 'b.md': 'abc' })], {
+    files: [{ content: 'test', path: box.first }],
+  });
+  writeFileSync(join(second, 'b.md'), 'edited');
+  const alien = join(box.skills, 'alien');
+  mkdirSync(alien);
+  expect(uninstalled(box, [first, alien])).toEqual({
+    kept: [],
+    removed: [box.first, first],
+    status: 'uninstalled',
+  });
+  expect(listing(box.skills)).toEqual(['alien/', 'deep/', 'deep/two/', 'deep/two/b.md', 'notes/']);
+  expect(readFileSync(join(second, 'b.md'), 'utf8')).toBe('edited');
+  expect(ownerText(box)).toBe(
+    committedFolders([box.directory, parent], [second], [{ 'b.md': digests.abc }]),
+  );
+});
+
+test('an uninstall given an empty removal list removes no folder', () => {
+  const box = sandbox();
+  installedFolders(box, [folderOf(box.directory, { 'SKILL.md': 'test' })]);
+  const before = ownerText(box);
+  expect(uninstalled(box, [])).toEqual({ kept: [], removed: [], status: 'uninstalled' });
+  expect(listing(box.skills)).toEqual(['notes/', 'notes/SKILL.md']);
+  expect(ownerText(box)).toBe(before);
+});
+
+test('an uninstall whose removal list leaves no folder recorded is a whole uninstall', () => {
+  const box = sandbox();
+  const parent = join(box.skills, 'deep');
+  const folder = join(parent, 'one');
+  installedFolders(box, [folderOf(folder, { 'a.md': 'abc' })]);
+  expect(uninstalled(box, [folder])).toEqual({
+    kept: [],
+    removed: [folder],
+    status: 'uninstalled',
+  });
+  expect(listing(box.skills)).toEqual([]);
+  expect(existsSync(box.owner)).toBe(false);
+});
+
+test('an uninstall reads nothing inside a folder it leaves, and its check passes over it too', () => {
+  const box = sandbox();
+  const other = join(box.skills, 'other');
+  installedFolders(box, [
+    folderOf(box.directory, { 'SKILL.md': 'test' }),
+    { files: [{ content: 'abc', generated: true, path: 'a.md' }], path: other },
+  ]);
+  // A generated file that became a directory makes its folder a changed one, so an uninstall that
+  // Judged this folder would report it kept.
+  rmSync(join(other, 'a.md'));
+  mkdirSync(join(other, 'a.md'));
+  const request = { plugin: 'skill', record: box.record, remove: [box.directory] };
+  expect(() => {
+    checkUninstall(request);
+  }).not.toThrow();
+  expect(uninstalled(box, [box.directory])).toEqual({
+    kept: [],
+    removed: [box.directory],
+    status: 'uninstalled',
+  });
+  expect(read(box)).toMatchObject({ folders: [{ path: other }] });
+});
+
 // Uninstalling folders
 
 test('an uninstall removes recorded folders whole, passes over a gone folder, and removes empty created parents', () => {
@@ -1421,7 +1605,7 @@ test('reading a plugin file returns its recorded folders, and none when it recor
     folders: [{ path: box.directory, files: [{ path: 'a.md', digest: digests.abc }] }],
     status: 'read',
   });
-  installedFolders(box, []);
+  installedFolders(box, [], { remove: [box.directory] });
   expect(read(box)).toEqual({ files: [], status: 'read' });
 });
 

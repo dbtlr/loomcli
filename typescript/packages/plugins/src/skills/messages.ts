@@ -6,8 +6,12 @@ import { escapeControlCharacters } from '@loomcli/core';
 
 import { shown, shownPath } from '../wording.js';
 
-function skillsInTheWay(name: string, verb: 'install' | 'update'): string {
-  return `${shown(name)} skills ${shown(verb)} changed nothing, because folders it did not install, or whose command references changed since it installed them, are in the way. Copy any file you want to keep out of them, then remove them or run ${shown(name)} skills install --force to replace them.`;
+function skillsInTheWay(
+  name: string,
+  verb: 'install' | 'update',
+  steps: readonly string[],
+): string {
+  return `${shown(name)} skills ${shown(verb)} changed nothing, because folders it did not install, or whose command references changed since it installed them, are in the way. Copy any file you want to keep out of them, then remove them or run ${steps.map(shown).join(' and ')} to replace them.`;
 }
 
 function projectIsGlobal(name: string, folder: string): string {
@@ -47,6 +51,35 @@ function noSkillsToRemove(name: string): string {
 
 function noSkillsToUpdate(name: string): string {
   return `${shown(name)} has no skills installed in your home folder, so there is nothing to update. Run ${shown(name)} skills install to install them.`;
+}
+
+/** The line `update` prints for a default skill no target it acts on records, with its install step. */
+function skillAlsoAvailable(name: string, skill: string, install: string): string {
+  return `${shown(name)} also has the skill ${shown(skill)}, which is not installed. Run ${shown(install)} to install it.`;
+}
+
+function skillNotUpdated(name: string, skill: string): string {
+  return `${shown(name)} has not installed the skill ${shown(skill)} in your home folder, so there is nothing to update. Run ${shown(name)} skills install ${shown(skill)} to install it.`;
+}
+
+/** The line of a named uninstall of a skill that is not installed, at the one target `--agent` gave or at both. */
+function skillNotRemoved(name: string, skill: string, target?: string): string {
+  const where = target === undefined ? 'in your home folder' : `for ${shown(target)}`;
+  return `${shown(name)} has not installed the skill ${shown(skill)} ${where}, so there is nothing to remove.`;
+}
+
+function everySkillOptional(name: string, skills: readonly string[]): string {
+  return `Every skill of ${shown(name)} is optional, so none was installed. Name one to install it: ${skills.map(shown).join(', ')}.`;
+}
+
+/** The failure line of a name the operator gave that is no skill of the application. */
+function unknownSkill(name: string, skill: string, declared: readonly string[]): string {
+  return `Argument "skill" names ${escapeControlCharacters(skill)}, which is not a skill of ${escapeControlCharacters(name)}. Name one of: ${declared.map(escapeControlCharacters).join(', ')}.`;
+}
+
+/** The issue of such a name, which a reader of the structured failure sees without the argument. */
+function unknownSkillIssue(name: string, skill: string, declared: readonly string[]): string {
+  return `${escapeControlCharacters(skill)} is not a skill of ${escapeControlCharacters(name)}. Name one of: ${declared.map(escapeControlCharacters).join(', ')}.`;
 }
 
 function folderNotInstalled(name: string, folder: string): string {
@@ -105,6 +138,11 @@ function projectSkillMissing(install: string): string {
   return `Run ${install} to install it.`;
 }
 
+/** The note under an optional skill nobody installed, at either scope. */
+function skillAvailable(install: string): string {
+  return `Run ${install} to add it.`;
+}
+
 /** The note under a project skill whose path holds something that is not a folder. */
 function projectSkillUnmanaged(name: string, install: string): string {
   return `${escapeControlCharacters(name)} skills install --project did not write this, because it is not a folder. Run ${install} to replace it.`;
@@ -115,9 +153,9 @@ function projectSkillOutdated(install: string): string {
   return `Run ${install} to replace it with this version's.`;
 }
 
-/** The note under a global skill that is missing; the global notes explain refusals first. */
+/** The note under a global skill that is missing. */
 function globalSkillMissing(install: string): string {
-  return `Run ${install} to install it, once no skill reads modified or unmanaged.`;
+  return `Run ${install} to install it.`;
 }
 
 /** The note under a global skill whose path the installation record does not list. */
@@ -131,8 +169,8 @@ function globalSkillModified(name: string, install: string): string {
 }
 
 /** The note under a global skill that differs from this version's. */
-function globalSkillOutdated(name: string): string {
-  return `Run ${escapeControlCharacters(name)} skills update to bring it up to date, once no skill reads modified or unmanaged.`;
+function globalSkillOutdated(name: string, skill: string): string {
+  return `Run ${escapeControlCharacters(name)} skills update ${escapeControlCharacters(skill)} to bring it up to date, once no copy of it reads modified.`;
 }
 
 function statusRecordUnreadable(name: string, path: string): string {
@@ -141,10 +179,14 @@ function statusRecordUnreadable(name: string, path: string): string {
 function statusSameFolder(name: string, agents: string, claude: string): string {
   return `${shownPath(agents)} is the same folder as ${shownPath(claude)}, so ${shown(name)} reports on it once, for claude.`;
 }
-function obsoleteSkill(name: string, folder: string, modified: boolean): string {
+/**
+ * The line of a recorded skill the application no longer declares, with the step that removes one
+ * whose command references did not change.
+ */
+function obsoleteSkill(name: string, folder: string, modified: boolean, uninstall: string): string {
   return modified
     ? `${shown(name)} skills install recorded ${shownPath(folder)}, a skill this version no longer declares, and command references in it changed, so ${shown(name)} skills update will leave it in place. Copy what you want to keep, then remove the folder.`
-    : `${shown(name)} skills install recorded ${shownPath(folder)}, a skill this version no longer declares. Run ${shown(name)} skills update to remove it, once no skill reads modified or unmanaged.`;
+    : `${shown(name)} skills install recorded ${shownPath(folder)}, a skill this version no longer declares. Run ${shown(uninstall)} to remove it.`;
 }
 function statusProjectIsGlobal(name: string, folder: string): string {
   return `${shown(name)} skills status --project would read ${shownPath(folder)}, the folder ${shown(name)} skills install keeps for your home folder. Run it inside a repository, name one with --directory, or leave out --project.`;
@@ -167,6 +209,7 @@ export {
   directoryMissingIssue,
   directoryWithoutProject,
   directoryWithoutProjectIssue,
+  everySkillOptional,
   folderGone,
   folderNotInstalled,
   folderUnchanged,
@@ -179,11 +222,17 @@ export {
   removedFolder,
   replacedFolder,
   sameSkillsFolder,
+  skillAlsoAvailable,
+  skillAvailable,
   skillFileLeftOut,
+  skillNotRemoved,
+  skillNotUpdated,
   skillsInTheWay,
   skillsNotRefreshed,
   skillsRefreshSkipped,
   skillsRefreshFailed,
+  unknownSkill,
+  unknownSkillIssue,
   updatedSkill,
   referenceChanged,
   replacedModified,

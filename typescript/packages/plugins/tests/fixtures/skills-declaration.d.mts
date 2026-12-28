@@ -8,6 +8,8 @@ export interface SkillEntry {
     readonly content?: string;
     readonly executable?: boolean;
   }[];
+  readonly commands?: readonly (readonly string[])[];
+  readonly optional?: boolean;
   readonly throws?: boolean;
   readonly result?: unknown;
 }

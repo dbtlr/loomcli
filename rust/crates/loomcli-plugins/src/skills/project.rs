@@ -13,8 +13,9 @@ use loomcli_core::{
 };
 
 use super::Declared;
-use super::global::ChildRun;
-use super::load::{LoadedSkill, load_for_run};
+use super::choice::Choice;
+use super::global::{ChildRun, report_no_default};
+use super::load::{LoadedSkill, RunSkills, load_for_run};
 use super::messages;
 use super::targets::{SkillTarget, real_folder, selected_targets, skills_directory};
 use crate::installation::{InstallationError, exists, prepare_unrecorded_folders, write_folder};
@@ -154,6 +155,7 @@ fn guard_global<R>(
 
 /// What `install --project` reads from the command line.
 pub(super) struct ProjectRequest<'a> {
+    pub(super) choice: Choice,
     pub(super) agent: Option<SkillTarget>,
     pub(super) directory: Option<&'a Path>,
 }
@@ -185,7 +187,7 @@ pub(super) async fn install_project(
     run.signal.throw_if_cancelled()?;
     let mut writes = Vec::new();
     for target in selected_targets(request.agent) {
-        for skill in &loaded {
+        for skill in &loaded.skills {
             let folder = project_folder(&root, target, &skill.name);
             writes.push((folder, skill, target));
         }
@@ -194,7 +196,7 @@ pub(super) async fn install_project(
     for (folder, skill, target) in writes {
         replace_folder(run, &folder, skill, target).await?;
     }
-    Ok(())
+    report_no_default(run, &request.choice, &loaded).await
 }
 
 /// Resolves the project and loads the skills for both install and status.
@@ -203,13 +205,22 @@ pub(super) async fn project_skills<R>(
     declared: &Declared,
     request: &ProjectRequest<'_>,
     status: bool,
-) -> Result<(PathBuf, Vec<LoadedSkill>), Error> {
+) -> Result<(PathBuf, RunSkills), Error> {
     let root = repository_root(&start_of(run, request.directory)?)?;
-    let listed: Vec<&str> = declared.listed.iter().map(super::Skill::name).collect();
+    let listed: Vec<&str> = declared
+        .listed
+        .iter()
+        .map(super::Skill::name)
+        .filter(|name| request.choice.acts(name))
+        .collect();
     guard_global(run, &root, request.agent, &listed, status)?;
-    let loaded = load_for_run(run, declared).await?;
+    let loaded = load_for_run(run, declared, &request.choice).await?;
     // Only the folder knows its skills' names, so its skills meet the guard once they are read.
-    let names: Vec<&str> = loaded.iter().map(|skill| skill.name.as_str()).collect();
+    let names: Vec<&str> = loaded
+        .skills
+        .iter()
+        .map(|skill| skill.name.as_str())
+        .collect();
     guard_global(run, &root, request.agent, &names, status)?;
     Ok((root, loaded))
 }

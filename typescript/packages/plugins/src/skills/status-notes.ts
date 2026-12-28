@@ -9,7 +9,14 @@ import type { SkillState } from './types.js';
 import { installStep } from './wording.js';
 import type { NoteScope } from './wording.js';
 
-function projectNote(name: string, state: SkillState, install: string): Phrase[] {
+/** What a note repeats: the application, the skill, and the step that installs the skill. */
+interface NoteFacts {
+  readonly name: string;
+  readonly skill: string;
+  readonly install: string;
+}
+
+function projectNote(state: SkillState, { install, name }: NoteFacts): Phrase[] {
   if (state === 'missing') {
     return [skillsPhrase('projectSkillMissing', install)];
   }
@@ -19,7 +26,7 @@ function projectNote(name: string, state: SkillState, install: string): Phrase[]
   return [skillsPhrase('projectSkillOutdated', install)];
 }
 /** The global notes explain refusal conditions before offering a replacing command. */
-function globalNote(name: string, state: SkillState, install: string): Phrase[] {
+function globalNote(state: SkillState, { install, name, skill }: NoteFacts): Phrase[] {
   if (state === 'missing') {
     return [skillsPhrase('globalSkillMissing', install)];
   }
@@ -29,13 +36,17 @@ function globalNote(name: string, state: SkillState, install: string): Phrase[] 
   if (state === 'modified') {
     return [skillsPhrase('globalSkillModified', name, install)];
   }
-  return [skillsPhrase('globalSkillOutdated', name)];
+  return [skillsPhrase('globalSkillOutdated', name, skill)];
 }
 function statusNote(name: string, state: SkillState, scope: NoteScope): Phrase[] {
   if (state === 'current') {
     return [];
   }
-  return (scope.project ? projectNote : globalNote)(name, state, installStep(name, scope));
+  const install = installStep(name, scope);
+  if (state === 'available') {
+    return [skillsPhrase('skillAvailable', install)];
+  }
+  return (scope.project ? projectNote : globalNote)(state, { install, name, skill: scope.skill });
 }
 
 export { statusNote };

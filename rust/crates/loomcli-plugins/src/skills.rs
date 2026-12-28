@@ -7,7 +7,8 @@
 //! (`<home>/.agents/skills/<name>/`), and records each folder in the installation record;
 //! `skills install --project` writes the same folders at the repository root with no record;
 //! `skills update` brings the recorded folders up to date, `skills uninstall` removes them, and
-//! `skills status` reports each skill at each selected target.
+//! `skills status` reports each skill at each selected target. Each takes skill names and then acts
+//! on those alone, and [`Skills::optional`] leaves a skill out of an install that names none.
 //! Install it once, and pass [`refresh_skills`] to the self-update plugin so a replaced binary
 //! brings the skills along.
 //!
@@ -98,6 +99,7 @@
 //! skill with no `SKILL.md`, a path that leaves the skill's folder) are `DeclarationError`s the
 //! Command reports before it writes anything.
 
+mod choice;
 mod commands;
 pub mod extension;
 mod folder;
@@ -129,13 +131,16 @@ impl WritingVerb {
 
 mod project;
 mod references;
+mod removals;
 mod selection;
 mod settings;
 mod status;
+mod target_plan;
 mod targets;
 pub mod views;
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::fmt;
 use std::future::Future;
 use std::path::PathBuf;
@@ -308,6 +313,20 @@ pub(crate) struct Declared {
     pub(crate) folder: Option<PathBuf>,
     pub(crate) embedded: Option<Vec<Skill>>,
     selections: Vec<Selection>,
+    /// The skills a builder call names, in the order of the calls. A run that reads the folder
+    /// faults one that neither the list nor the folder holds.
+    set: Vec<String>,
+    /// The skills an install that names none leaves out.
+    optional: BTreeSet<String>,
+}
+
+/// How a skill is installed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SkillInstall {
+    /// The whole skill, as the application holds it.
+    #[default]
+    Carried,
 }
 
 /// The skills plugin's settings builder.
@@ -332,6 +351,8 @@ pub fn skills(skills: Vec<Skill>) -> Skills {
             folder: None,
             embedded: None,
             selections: Vec::new(),
+            set: Vec::new(),
+            optional: BTreeSet::new(),
         },
     }
 }
@@ -396,7 +417,7 @@ impl Skills {
         paths: impl IntoIterator<Item = impl IntoIterator<Item = impl AsRef<str>>>,
     ) -> Self {
         let skill = skill.into();
-        settings::judge_selection_name(&skill);
+        self.name("Skills::select_commands", &skill);
         let paths = collect_paths(paths);
         if let Some(selection) = self
             .declared
@@ -409,6 +430,46 @@ impl Skills {
             self.declared.selections.push(Selection { skill, paths });
         }
         self
+    }
+
+    /// Leaves the named skill out of a `skills install` that names none, so an operator installs it
+    /// by its name.
+    ///
+    /// # Panics
+    ///
+    /// With the `@loomcli/plugins/skills/settings` diagnostic when the name is outside the skill
+    /// name grammar.
+    #[track_caller]
+    pub fn optional(mut self, skill: impl Into<String>) -> Self {
+        let skill = skill.into();
+        self.name("Skills::optional", &skill);
+        self.declared.optional.insert(skill);
+        self
+    }
+
+    /// Sets how the named skill is installed. [`SkillInstall::Carried`] is the default and the only
+    /// way.
+    ///
+    /// # Panics
+    ///
+    /// With the `@loomcli/plugins/skills/settings` diagnostic when the name is outside the skill
+    /// name grammar.
+    #[track_caller]
+    pub fn install_as(mut self, skill: impl Into<String>, install: SkillInstall) -> Self {
+        let skill = skill.into();
+        self.name("Skills::install_as", &skill);
+        match install {
+            SkillInstall::Carried => self,
+        }
+    }
+
+    /// Judges the name a builder call takes and remembers that the call names a skill.
+    #[track_caller]
+    fn name(&mut self, call: &str, skill: &str) {
+        settings::judge_setting_name(call, skill);
+        if !self.declared.set.iter().any(|name| name == skill) {
+            self.declared.set.push(skill.to_owned());
+        }
     }
 
     /// The plugin.

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use loomcli_core::{Build, CommandGraph, Error, LogFields, ReleaseFacts};
 
+use super::choice::Choice;
 use super::folder::{FolderSkill, Missing, check_folder_skills, folder_fault, read_skills_folder};
 use super::global::ChildRun;
 use super::judge::judged;
@@ -112,9 +113,9 @@ async fn folder_skills(declared: &Declared, build: Build) -> Result<Vec<FolderSk
     };
     let listed: Vec<&str> = declared.listed.iter().map(Skill::name).collect();
     let selecting = declared
-        .selections
+        .set
         .iter()
-        .map(|selection| selection.skill.as_str())
+        .map(String::as_str)
         .filter(|name| !listed.contains(name))
         .collect::<Vec<_>>();
     let folder = folder_path(setting)?;
@@ -129,31 +130,58 @@ async fn folder_skills(declared: &Declared, build: Build) -> Result<Vec<FolderSk
     read_skills_folder(&folder, &listed, &selecting, missing)
 }
 
-/// Reads the folder's skills in name order, then calls the listed loaders in declaration order.
-/// Each result is judged before the next call and before anything is written. Invalid files
+/// The skills a load answers and the name of every declared skill, both in install order.
+struct Loaded {
+    skills: Vec<LoadedSkill>,
+    declared: Vec<String>,
+}
+
+/// Reads the folder's skills in name order, judges the names the operator gave, then calls the
+/// listed loaders the choice takes in declaration order. Each result is judged before the next call and before anything is written. Invalid files
 /// return a `DeclarationError`, and a loader's own error passes through unchanged.
-async fn load_skills(declared: &Declared, build: Build) -> Result<Vec<LoadedSkill>, Error> {
+async fn load_skills(
+    declared: &Declared,
+    build: Build,
+    application: &str,
+    choice: &Choice,
+) -> Result<Loaded, Error> {
     let from_folder = folder_skills(declared, build).await?;
-    let mut loaded: Vec<LoadedSkill> = from_folder
+    let names: Vec<String> = from_folder
+        .iter()
+        .map(|skill| skill.name.as_str())
+        .chain(declared.listed.iter().map(Skill::name))
+        .map(str::to_owned)
+        .collect();
+    choice.judge(application, &names)?;
+    let mut skills: Vec<LoadedSkill> = from_folder
         .into_iter()
+        .filter(|skill| choice.acts(&skill.name))
         .map(|skill| LoadedSkill {
             name: skill.name,
             files: with_modes(skill.files),
         })
         .collect();
-    for skill in &declared.listed {
+    for skill in declared
+        .listed
+        .iter()
+        .filter(|skill| choice.acts(skill.name()))
+    {
         let name = skill.name();
         let files = judged(name, skill.files().await?)?;
-        loaded.push(LoadedSkill {
+        skills.push(LoadedSkill {
             name: name.to_owned(),
             files: with_modes(files),
         });
     }
-    Ok(loaded)
+    Ok(Loaded {
+        skills,
+        declared: names,
+    })
 }
 
 struct LoadedSkills {
     skills: Vec<LoadedSkill>,
+    declared: Vec<String>,
     left_out: Vec<(String, String)>,
 }
 
@@ -162,8 +190,12 @@ async fn load_with_references(
     declared: &Declared,
     build: Build,
     graph: &CommandGraph,
+    choice: &Choice,
 ) -> Result<LoadedSkills, Error> {
-    let mut skills = load_skills(declared, build).await?;
+    let Loaded {
+        mut skills,
+        declared: names,
+    } = load_skills(declared, build, &graph.name, choice).await?;
     let mut left_out = Vec::new();
     for skill in &mut skills {
         let Some(selection) = declared
@@ -191,22 +223,38 @@ async fn load_with_references(
             skill.files.push(file);
         }
     }
-    Ok(LoadedSkills { skills, left_out })
+    Ok(LoadedSkills {
+        skills,
+        declared: names,
+        left_out,
+    })
+}
+
+/// The skills a child acts on, with their files, and the name of every declared skill, both in
+/// install order.
+pub(super) struct RunSkills {
+    pub(super) skills: Vec<LoadedSkill>,
+    pub(super) declared: Vec<String>,
 }
 
 /// Reports omitted files on a run and returns the file sets with installation metadata.
 pub(super) async fn load_for_run<R>(
     run: &ChildRun<'_, R>,
     declared: &Declared,
-) -> Result<Vec<LoadedSkill>, Error> {
-    let loaded = load_with_references(declared, run.host.release.build, run.graph).await?;
+    choice: &Choice,
+) -> Result<RunSkills, Error> {
+    let build = run.host.release.build;
+    let loaded = load_with_references(declared, build, run.graph, choice).await?;
     for (path, skill) in loaded.left_out {
         run.log.trace(
             messages::SKILL_FILE_LEFT_OUT,
             LogFields::new().field("path", &path).field("skill", &skill),
         );
     }
-    Ok(loaded.skills)
+    Ok(RunSkills {
+        skills: loaded.skills,
+        declared: loaded.declared,
+    })
 }
 
 /// The source skills folder that [`Skills::folder`](super::Skills::folder) names for the
@@ -234,7 +282,8 @@ pub async fn skill_folders(graph: &Arc<CommandGraph>) -> Result<Option<Vec<Skill
     let Some(declared) = graphs::declaration(graph) else {
         return Ok(None);
     };
-    let loaded = load_with_references(&declared, ReleaseFacts::baked().build, graph).await?;
+    let build = ReleaseFacts::baked().build;
+    let loaded = load_with_references(&declared, build, graph, &Choice::of(&[])).await?;
     let folders = loaded
         .skills
         .into_iter()

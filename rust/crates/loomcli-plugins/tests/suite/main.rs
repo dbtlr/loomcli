@@ -160,6 +160,8 @@ mod service_status;
 #[cfg(feature = "service")]
 mod service_waiting;
 #[cfg(feature = "skills")]
+mod skills_by_name;
+#[cfg(feature = "skills")]
 mod skills_loading;
 #[cfg(feature = "skills")]
 mod skills_project;
