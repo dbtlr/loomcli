@@ -1,6 +1,6 @@
 /*
- * What a global child does at one target: the skill folders it writes, the recorded ones it removes,
- * and the ones it leaves as they are, planned from the record before anything changes.
+ * What a global child does at one target: the skill folders it writes and the recorded ones it removes,
+ * planned from the record before anything changes.
  */
 import { folderRefusals } from '../installation/files.js';
 import type { FolderRefusal, InstalledFolder } from '../installation/files.js';
@@ -26,27 +26,25 @@ interface Recorded {
 }
 
 /**
- * A recorded target with what a child does there: the folders it writes, the recorded folders it
- * removes, and the paths of the ones it leaves as they are.
+ * A recorded target with what a child does there: the folders it writes and the recorded folders it
+ * removes. The module keeps every other recorded folder, one another run records after this plan
+ * included.
  */
 interface Wanted extends Recorded {
   readonly wanted: readonly NamedFolder[];
   readonly removing: readonly RecordedFolder[];
-  readonly keep: readonly string[];
 }
 
-/** A recorded target with the folders it removes, and every other recorded folder kept. */
+/** A recorded target with the folders it writes, and the recorded ones among the rest it removes. */
 function wantedAt(
   entry: Recorded,
   wanted: readonly NamedFolder[],
   removes: (folder: RecordedFolder) => boolean,
 ): Wanted {
   const written = new Set(wanted.map(({ path }) => path));
-  const others = entry.recorded.filter(({ path }) => !written.has(path));
   return {
     ...entry,
-    keep: others.filter((folder) => !removes(folder)).map(({ path }) => path),
-    removing: others.filter(removes),
+    removing: entry.recorded.filter((folder) => !written.has(folder.path) && removes(folder)),
     wanted,
   };
 }
@@ -100,10 +98,13 @@ function isUnchanged({ pending, recorded, removing, wanted }: Wanted): boolean {
   );
 }
 
-/** Whether a child leaves a target no recorded folder, so the module uninstalls what it records. */
-function leavesNone({ keep, removing, wanted }: Wanted): boolean {
-  return wanted.length === none && keep.length === none && removing.length > none;
+/**
+ * Whether a child only removes folders at a target, which the module's uninstall does. One that
+ * neither writes nor removes a folder goes to the module's install, which recovers a `pending` file.
+ */
+function onlyRemoves({ removing, wanted }: Wanted): boolean {
+  return wanted.length === none && removing.length > none;
 }
 
 export type { NamedFolder, Recorded, Wanted };
-export { isUnchanged, leavesNone, records, unrecorded, wantedAt };
+export { isUnchanged, onlyRemoves, records, unrecorded, wantedAt };

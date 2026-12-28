@@ -142,7 +142,7 @@ type InstallOutcome =
       readonly status: 'installed';
       /** The files and the folders written. */
       readonly written: readonly string[];
-      /** Recorded files the install no longer lists, removed because no one changed them, and recorded folders it neither lists nor keeps. */
+      /** Recorded files the install no longer lists, removed because no one changed them, and recorded folders it names to remove. */
       readonly removed: readonly string[];
       /** Recorded files the install no longer lists, kept because someone changed them. */
       readonly kept: readonly string[];
@@ -194,12 +194,18 @@ interface RecordChange extends RecordRequest {
 }
 
 /**
- * Whose files, the run's log and signal, and the startup files whose recorded lines the plugin
- * releases because it cannot change them: each is dropped from the plugin's file and reported, and
- * its startup file is neither read nor written.
+ * Whose files, the run's log and signal, the recorded folders the run removes, and the startup files
+ * whose recorded lines the plugin releases because it cannot change them: each is dropped from the
+ * plugin's file and reported, and its startup file is neither read nor written.
  */
 interface UninstallRequest extends RecordChange {
   readonly signal: AbortSignal;
+  /**
+   * The recorded folders the run removes. Every other one stays, on disk and in the record, one
+   * another run recorded since the plugin last read the file included. An install that leaves the
+   * list out removes none, and an uninstall that leaves it out removes every one.
+   */
+  readonly remove?: readonly string[];
   readonly release?: readonly string[];
   /** The recorded JSON entries the run drops from the plugin's file, reading no file for them. */
   readonly releaseEntries?: readonly JsonEntry[];
@@ -242,8 +248,6 @@ function removeIfPresent(path: string, log: Log): void {
 interface InstallRequest extends UninstallRequest {
   readonly files: readonly InstalledFile[];
   readonly folders?: readonly InstalledFolder[];
-  /** Recorded folders the install does not list and leaves as they are, on disk and in the record. */
-  readonly keep?: readonly string[];
   readonly force?: boolean;
   readonly lines?: readonly InstalledLine[];
   readonly update?: boolean;
@@ -549,12 +553,12 @@ function keptFolder({ files, path }: RecordedFolder): PendingFolder {
 
 /** What an install does to each folder: the pending and committed entries, and the removals. */
 function planFolders(
-  { folders, keep }: Pick<Listed, 'folders' | 'keep'>,
+  { folders, remove }: Pick<Listed, 'folders' | 'remove'>,
   recorded: readonly RecordedFolder[],
 ) {
   const listed = new Map(folders.map(({ files, path }) => [path, folderDigests(files)]));
   const priors = new Map(recorded.map((folder) => [folder.path, folder]));
-  const isKept = (path: string) => keep.has(path) && !listed.has(path);
+  const isKept = (path: string) => !remove.has(path) && !listed.has(path);
   const written = folders.map(({ path }) => path).filter((path) => !priors.has(path));
   const everyPath = [...priors.keys(), ...written];
   return {
@@ -587,7 +591,7 @@ function planFolders(
  */
 function planInstall(
   targets: readonly { file: InstalledFile; prior: string | null }[],
-  { folders, keep }: Pick<Listed, 'folders' | 'keep'>,
+  { folders, remove }: Pick<Listed, 'folders' | 'remove'>,
   committed: Committed,
 ): InstallPlan {
   const listed = new Set(targets.map(({ file }) => file.path));
@@ -609,7 +613,7 @@ function planInstall(
     ...written,
     ...removals.map(({ digest, path }) => ({ intended: null, path, prior: digest })),
   ];
-  const planned = planFolders({ folders, keep }, committed.folders);
+  const planned = planFolders({ folders, remove }, committed.folders);
   return {
     committed: {
       directories,
@@ -668,13 +672,13 @@ function withEntries(plan: InstallPlan, actions: readonly EntryAction[]): Instal
 }
 
 /**
- * What an install lists: its files, its folders, the recorded folders it keeps, whether it may take over an unrecorded folder, its
+ * What an install lists: its files, its folders, the recorded folders it removes, whether it may take over an unrecorded folder, its
  * startup lines with the releases and the update mark, its JSON entries, and the mode of the directories it creates.
  */
 interface Listed {
   readonly files: readonly InstalledFile[];
   readonly folders: readonly InstalledFolder[];
-  readonly keep: ReadonlySet<string>;
+  readonly remove: ReadonlySet<string>;
   readonly force: boolean;
   readonly lines: LineListing;
   readonly entries: EntryListing;
@@ -694,10 +698,10 @@ interface Listed {
  * does not stop between targets. Each file goes through a staging file and a rename, unless it is
  * already there with the digest it would be written with, each folder through a staging folder and
  * renames, and each recorded file the install no longer lists is removed when no one changed it,
- * and each recorded folder it neither lists nor keeps is removed whole unless its references
- * changed, in which case it is left in place. When the plugin's file is
- * committed, it reads and writes nothing inside a folder it keeps, and checks only that its path can
- * be reached. It leaves that folder recorded as it was. Each listed startup line is added, recorded as held, or replaced where it
+ * and each recorded folder it names to remove is removed whole unless its references changed, in
+ * which case it is left in place. It keeps every recorded folder it neither lists nor names: when
+ * the plugin's file is committed, it reads and writes nothing inside that folder, and checks only
+ * that its path can be reached. It leaves that folder recorded as it was. Each listed startup line is added, recorded as held, or replaced where it
  * stands. Each recorded line it no longer lists is removed, and each released line is dropped, as
  * Installed files states. JSON entries are added, recorded, replaced, held, removed, and dropped the
  * same way, and a JSON file that changed since it was read fails the run unchanged.
@@ -744,12 +748,12 @@ function listedOf(request: Omit<InstallRequest, 'log' | 'signal'>): Listed {
     files: request.files,
     folders: request.folders ?? [],
     force: request.force === true,
-    keep: new Set(request.keep),
     lines: {
       lines: request.lines ?? [],
       release: new Set(request.release),
       update: request.update === true,
     },
+    remove: new Set(request.remove),
   };
 }
 
@@ -921,7 +925,7 @@ function entriesMember(actions: readonly EntryAction[]): {
 
 /**
  * What carrying out an install reads beside its plan: what it lists, the run's log, and what it
- * removes of the recorded files it no longer lists and the folders it neither lists nor keeps.
+ * removes of the recorded files it no longer lists and the folders it names to remove.
  */
 interface Carrying extends RecordWrite {
   readonly listed: Listed;
@@ -962,8 +966,8 @@ function removeDirectories(directories: readonly string[]): void {
 }
 
 /**
- * Uninstalls the plugin's files and folders. It reads the plugin's file, every recorded file and
- * folder, and the file of every recorded startup line and JSON entry first, and checks that it may remove the leftover
+ * Uninstalls the plugin's files and folders. It reads the plugin's file, every recorded file, every
+ * recorded folder it removes, and the file of every recorded startup line and JSON entry first, and checks that it may remove the leftover
  * staging files and folders `settle` removes, every file, folder, and directory it would remove,
  * and the plugin's file, and empty every folder it would remove, so a path it cannot reach, read,
  * or remove fails the run before it removes anything. Then it removes the plugin's file's leftover
@@ -972,7 +976,10 @@ function removeDirectories(directories: readonly string[]): void {
  * each changed one, removes each recorded startup line and JSON entry from its file, removes each recorded
  * directory that is then empty, deepest first, and deletes the plugin's file. A released line or
  * entry is dropped without reading or writing its file, and a file that no longer holds one is
- * reported. It reads the run signal before the first removal. A path already gone is no
+ * reported. A request with a removal list removes only the folders on it. When that leaves a folder
+ * recorded, the uninstall reads nothing inside that folder of a committed file, writes the plugin's
+ * file pending and then committed as an install does, and leaves the directories and the plugin's
+ * file in place. It reads the run signal before the first removal. A path already gone is no
  * error, and a startup file or a JSON file is never removed.
  */
 function uninstall(request: UninstallRequest): UninstallOutcome {
@@ -983,8 +990,29 @@ function uninstall(request: UninstallRequest): UninstallOutcome {
   }
   settle(prepared.found, request);
   request.signal.throwIfAborted();
-  const outcome = removeEverything(prepared, request.log);
-  removeIfPresent(path, request.log);
+  return carryOutRemovals(path, prepared, request);
+}
+
+/**
+ * The removals of an uninstall. One that leaves a folder recorded writes the plugin's file pending
+ * before them and committed after, and any other removes the directories and the plugin's file.
+ */
+function carryOutRemovals(
+  path: string,
+  plan: UninstallPlan,
+  request: UninstallRequest,
+): UninstallOutcome {
+  const { found, leaving } = plan;
+  if (leaving !== undefined) {
+    writeRecordFile(path, leaving.pending, request);
+  }
+  const outcome = removeRecorded(plan, request.log);
+  if (leaving === undefined) {
+    removeDirectories(found.committed.directories);
+    removeIfPresent(path, request.log);
+  } else {
+    writeRecordFile(path, leaving.committed, request);
+  }
   return outcome;
 }
 
@@ -995,7 +1023,7 @@ function uninstall(request: UninstallRequest): UninstallOutcome {
  * uninstall, which reports it.
  */
 function checkUninstall(
-  request: RecordRequest & Pick<UninstallRequest, 'release' | 'releaseEntries'>,
+  request: RecordRequest & Pick<UninstallRequest, 'release' | 'releaseEntries' | 'remove'>,
 ): void {
   prepareUninstall(pluginFilePath(request.record, request.plugin), request);
 }
@@ -1003,65 +1031,95 @@ function checkUninstall(
 /** What an uninstall read before it removes anything: the plugin's file, its removals, and its lines. */
 interface UninstallPlan {
   readonly found: Found;
+  /** The plugin's file as the run writes it when it leaves a folder recorded, and none otherwise. */
+  readonly leaving: Pick<InstallPlan, 'pending' | 'committed'> | undefined;
   readonly removals: Removals;
   readonly lines: readonly LineAction[];
   readonly entries: readonly EntryAction[];
 }
 
 /**
+ * What an uninstall removes of what the plugin's file records: the plan of an install that lists
+ * nothing, removing the folders the request names, or every recorded one when it gives no list.
+ */
+function planUninstall(
+  found: Found,
+  {
+    release,
+    releaseEntries,
+    remove,
+  }: Pick<UninstallRequest, 'release' | 'releaseEntries' | 'remove'>,
+): UninstallPlan {
+  const { committed } = found;
+  const entries = unlistedEntryActions(committed.entries, releaseEntries ?? []);
+  const lines = unlistedActions(committed.lines, new Set(release));
+  const removing = new Set(remove ?? committed.folders.map((folder) => folder.path));
+  const emptied = withEntries(
+    withLines(planInstall([], { folders: [], remove: removing }, committed), lines),
+    entries,
+  );
+  return {
+    entries,
+    found,
+    leaving: emptied.committed.folders.length === EMPTY ? undefined : emptied,
+    lines,
+    removals: judgeRemovals(emptied.removals, emptied.folderRemovals),
+  };
+}
+
+/**
  * Everything an uninstall reads and checks before it removes anything, without changing anything:
- * the plugin's file, every recorded file and folder, the file of each recorded startup line and
- * JSON entry it does not release, and whether it may remove the leftovers `settle` removes, each file, folder, and
- * directory it removes, and the plugin's file, and empty each folder it removes. It answers the
- * refusal of a plugin's file it cannot read, or what it removes.
+ * the plugin's file, every recorded file, every recorded folder it removes, the file of each
+ * recorded startup line and JSON entry it does not release, and whether it may remove the leftovers
+ * `settle` removes, each file, folder, and directory it removes, and write or remove the plugin's
+ * file, and empty each folder it removes. It answers the refusal of a plugin's file it cannot read,
+ * or what it removes.
  */
 function prepareUninstall(
   path: string,
-  { release, releaseEntries }: Pick<UninstallRequest, 'release' | 'releaseEntries'>,
+  request: Pick<UninstallRequest, 'release' | 'releaseEntries' | 'remove'>,
 ): UninstallPlan | { readonly refused: Refusal<RecordRefusalReason> } {
   const found = examine(path);
   if ('refused' in found) {
     return found;
   }
   checkSettle(found);
-  const { committed } = found;
-  const plan = {
-    entries: unlistedEntryActions(committed.entries, releaseEntries ?? []),
-    found,
-    lines: unlistedActions(committed.lines, new Set(release)),
-    removals: judgeRemovals(committed.files, committed.folders),
-  };
+  const plan = planUninstall(found, request);
   checkUninstallWrites(path, plan);
   return plan;
 }
 
 /**
- * Checks that an uninstall may remove each file, folder, and directory it removes and the plugin's
- * file at `path`, write each JSON file it takes an entry from, and empty each folder it removes.
+ * Checks that an uninstall may remove each file, folder, and directory it removes, write or remove
+ * the plugin's file at `path`, write each JSON file it takes an entry from, and empty each folder it
+ * removes.
  */
-function checkUninstallWrites(path: string, { entries, found, removals }: UninstallPlan): void {
+function checkUninstallWrites(
+  path: string,
+  { entries, found, leaving, removals }: UninstallPlan,
+): void {
+  const directories = leaving === undefined ? found.committed.directories : [];
   checkWritable([
     ...removals.files,
     ...removals.folders,
     ...writtenEntryFiles(entries),
-    ...found.committed.directories.filter((directory) => exists(directory)),
+    ...directories.filter((directory) => exists(directory)),
     ...(found.read.kind === 'read' ? [path] : []),
   ]);
   checkEmptiable(removals.folders);
 }
 
 /**
- * The removals of an uninstall: each unchanged recorded file, each recorded folder, each recorded
- * startup line as its action says, and each recorded directory that is then empty.
+ * The removals of an uninstall before its directories: each unchanged recorded file, each recorded
+ * folder it removes, and each recorded startup line and JSON entry as its action says.
  */
-function removeEverything(
-  { entries, found, lines, removals }: UninstallPlan,
+function removeRecorded(
+  { entries, lines, removals }: UninstallPlan,
   log: Log,
 ): UninstallOutcome & { readonly status: 'uninstalled' } {
   const { kept, removed } = applyRemovals(removals, log);
   applyLines(lines, log);
   writeEntries(entries, log);
-  removeDirectories(found.committed.directories);
   return {
     kept,
     removed,

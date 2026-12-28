@@ -14,6 +14,8 @@
  *   new name is mentioned. A named update acts on that skill alone, where it is recorded.
  * - Uninstalling. A named uninstall removes that skill alone, a skill the application no longer
  *   declares included, and the last one takes the record and the created directories with it.
+ * - Overlapping. A run that plans before another commits removes only the folders its own plan named,
+ *   so both commands succeed and each skill the other installed is still there.
  * - Names. An unknown name fails `install`, `update`, and `status` with exit 2 before a loader runs,
  *   listing every skill. A skill that is not installed gets a line from `update` and `uninstall`.
  * - Refusing. A skill in the way stops only a child that acts on it, and the step that forces past it
@@ -259,6 +261,46 @@ describe('uninstalling', () => {
     expect(last.lines).toEqual(['Removed HOME/.claude/skills/notes.']);
     expect(existsSync(recordPath(box, 'claude'))).toBe(false);
     expect(existsSync(join(box.home, '.claude'))).toBe(false);
+  });
+});
+
+describe('overlapping another run', () => {
+  it.each([
+    ['install digest', 'install review', { digest: '# digest v2', review: '# review v2' }],
+    ['install review', 'install digest', { digest: '# digest v2', review: '# review v2' }],
+    ['update notes', 'install digest', { digest: '# digest v2', notes: '# notes v2' }],
+    ['install digest', 'update notes', { digest: '# digest v2', notes: '# notes v2' }],
+    ['uninstall notes', 'install digest', { digest: '# digest v2' }],
+    ['install digest', 'uninstall notes', { digest: '# digest v2' }],
+  ])('%s beside %s deletes no skill it did not name', async (one, two, left) => {
+    const box = sandbox();
+    if (!`${one} ${two}`.includes('review')) {
+      await child(box, 'install notes');
+    }
+    const results = await Promise.all([one, two].map((words) => child(box, words, revised)));
+    expect(results.map(({ status }) => status)).toEqual([0, 0]);
+    expect(held(box, 'claude')).toEqual(left);
+    expect(held(box, 'agents')).toEqual(left);
+  });
+
+  it('a stopped run leaves an install that writes and removes nothing with every skill in place', async () => {
+    const box = sandbox();
+    const optional = [skill('notes', { optional: true }), skill('digest', { optional: true })];
+    await child(box, 'install notes digest --agent claude', optional);
+    const file = recordPath(box, 'claude');
+    const record: { folders: readonly { files: unknown; path: string }[] } = JSON.parse(
+      readFileSync(file, 'utf8'),
+    );
+    const folders = record.folders.map(({ files, path }) => ({
+      intended: files,
+      path,
+      prior: files,
+    }));
+    writeFileSync(file, `${JSON.stringify({ ...record, folders, state: 'pending' })}\n`);
+    const result = await child(box, 'install --agent claude', optional);
+    expect(result.status).toBe(0);
+    expect(Object.keys(held(box))).toEqual(['notes', 'digest']);
+    expect(listed(box)).toEqual(['notes', 'digest']);
   });
 });
 

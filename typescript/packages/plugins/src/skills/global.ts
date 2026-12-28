@@ -21,7 +21,7 @@ import type { LoadedSkill } from './load.js';
 import { skillsPhrase } from './phrases.js';
 import { checkRemoval, removeFolders } from './removals.js';
 import type { Declared } from './settings.js';
-import { isUnchanged, leavesNone, records, unrecorded, wantedAt } from './target-plan.js';
+import { isUnchanged, onlyRemoves, records, unrecorded, wantedAt } from './target-plan.js';
 import type { NamedFolder, Recorded, Wanted } from './target-plan.js';
 import { globalPlaces, recordName, selectedTargets } from './targets.js';
 import type { Place, Target } from './targets.js';
@@ -226,9 +226,9 @@ function installRequestOf(writing: Writing, entry: Wanted) {
     files: [],
     folders: entry.wanted,
     force: writing.force,
-    keep: entry.keep,
     plugin: recordName(entry.place.target),
     record: writing.record,
+    remove: entry.removing.map(({ path }) => path),
   };
 }
 
@@ -259,7 +259,7 @@ async function writeTarget(writing: Writing, entry: Wanted): Promise<void> {
     for (const { path } of entry.wanted) {
       await run.info(skillsPhrase('folderUnchanged', path));
     }
-  } else if (leavesNone(entry)) {
+  } else if (onlyRemoves(entry)) {
     await removeFolders({ entry, record, run });
   } else {
     await writeFolders(writing, entry);
@@ -327,7 +327,7 @@ async function refuseUnrecorded(
 /** The module's reads and checks of every target an install writes, before it writes any. */
 function checkTargets(writing: Writing, chosen: readonly Wanted[]): void {
   for (const entry of chosen.filter((target) => !isUnchanged(target))) {
-    if (leavesNone(entry)) {
+    if (onlyRemoves(entry)) {
       checkRemoval({ entry, record: writing.record });
     } else {
       checkInstall(installRequestOf(writing, entry));
