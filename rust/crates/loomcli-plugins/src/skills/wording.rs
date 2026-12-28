@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use super::targets::SkillTarget;
 use crate::help::cells::labeled_aliases;
 use crate::shell_quoting::shell_word;
 use loomcli_core::escape_control_characters;
@@ -89,6 +90,46 @@ pub(super) fn selected_skill_missing(folder: &Path, name: &str) -> (String, Stri
             "Add a folder named {name}, holding its SKILL.md, to the skills folder, or give the entry its files."
         ),
     )
+}
+
+/// The step that installs one skill, at one target or at both.
+pub(super) fn install_step(name: &str, skill: &str, target: Option<SkillTarget>) -> String {
+    let agent = target.map_or_else(String::new, |target| {
+        format!(" --agent {}", target.as_str())
+    });
+    format!("{name} skills install {skill}{agent}")
+}
+
+/// The step that removes a recorded skill at one target.
+pub(super) fn uninstall_step(name: &str, skill: &str, target: SkillTarget) -> String {
+    format!(
+        "{name} skills uninstall {skill} --agent {}",
+        target.as_str()
+    )
+}
+
+/// The skills whose folders refused at one target, in install order.
+pub(super) struct RefusedSkills {
+    pub(super) target: SkillTarget,
+    pub(super) skills: Vec<String>,
+}
+
+/// The steps that force past the folders in the way. They reach no folder that did not refuse: one
+/// command for both targets when they refused the same skills, or else one for each.
+pub(super) fn force_steps(name: &str, refused: &[RefusedSkills]) -> Vec<String> {
+    if let [first, second] = refused
+        && first.skills == second.skills
+    {
+        let install = install_step(name, &first.skills.join(" "), None);
+        return vec![format!("{install} --force")];
+    }
+    refused
+        .iter()
+        .map(|entry| {
+            let install = install_step(name, &entry.skills.join(" "), Some(entry.target));
+            format!("{install} --force")
+        })
+        .collect()
 }
 
 pub(super) fn directory_word(root: &Path) -> String {

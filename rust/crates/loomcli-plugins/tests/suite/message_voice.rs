@@ -128,7 +128,11 @@ const PLAIN: &[Plain<'_>] = &[
         ],
         VIEW_ROW,
     ),
-    Plain::new("skills/messages.rs", &["directory_missing"], INPUT_FAILURE),
+    Plain::new(
+        "skills/messages.rs",
+        &["directory_missing", "unknown_skill", "unknown_skill_issue"],
+        INPUT_FAILURE,
+    ),
     Plain::new(
         "skills/messages.rs",
         &[
@@ -139,6 +143,7 @@ const PLAIN: &[Plain<'_>] = &[
             "project_skill_missing",
             "project_skill_outdated",
             "project_skill_unmanaged",
+            "skill_available",
         ],
         NOTE,
     ),
@@ -354,6 +359,34 @@ const PINS: &[Pin<'_>] = &[
         "{version}",
         1,
         COMMAND_ESCAPE,
+    ),
+    Pin::new(
+        Check::Escaping,
+        "skills/wording.rs",
+        "{name}",
+        2,
+        COMMAND_ESCAPE,
+    ),
+    Pin::new(
+        Check::Escaping,
+        "skills/wording.rs",
+        "{skill}",
+        2,
+        COMMAND_ESCAPE,
+    ),
+    Pin::new(
+        Check::Escaping,
+        "skills/wording.rs",
+        "{agent}",
+        1,
+        "A fixed option spelling followed by one of the two fixed target names.",
+    ),
+    Pin::new(
+        Check::Escaping,
+        "skills/wording.rs",
+        "{} => target.as_str()",
+        2,
+        "One of the two fixed target names.",
     ),
     Pin::new(
         Check::Escaping,

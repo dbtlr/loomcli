@@ -6,12 +6,14 @@ use std::path::Path;
 
 #[loomcli_core::messages(module = "skills")]
 mod sentences {
-    /// The failure of folders the record does not list that are in the way.
-    pub(super) fn in_the_way(name: &str, verb: &str) -> String {
+    /// The failure of folders the record does not list that are in the way, with the steps that
+    /// force past them.
+    pub(super) fn in_the_way(name: &str, verb: &str, steps: &[String]) -> String {
         format!(
-            "{name} skills {verb} changed nothing, because folders it did not install, or whose command references changed since it installed them, are in the way. Copy any file you want to keep out of them, then remove them or run {name} skills install --force to replace them.",
+            "{name} skills {verb} changed nothing, because folders it did not install, or whose command references changed since it installed them, are in the way. Copy any file you want to keep out of them, then remove them or run {steps} to replace them.",
             name = shown(name),
-            verb = shown(verb)
+            verb = shown(verb),
+            steps = shown(&steps.join(" and "))
         )
     }
 
@@ -72,6 +74,63 @@ mod sentences {
         format!(
             "{name} has no skills installed in your home folder, so there is nothing to update. Run {name} skills install to install them.",
             name = shown(name)
+        )
+    }
+
+    /// The line `update` prints for a default skill no target it acts on records.
+    pub(super) fn skill_also_available(name: &str, skill: &str, install: &str) -> String {
+        format!(
+            "{} also has the skill {}, which is not installed. Run {} to install it.",
+            shown(name),
+            shown(skill),
+            shown(install)
+        )
+    }
+
+    /// The line of an update of a named skill that is not installed.
+    pub(super) fn skill_not_updated(name: &str, skill: &str) -> String {
+        format!(
+            "{name} has not installed the skill {skill} in your home folder, so there is nothing to update. Run {name} skills install {skill} to install it.",
+            name = shown(name),
+            skill = shown(skill)
+        )
+    }
+
+    /// The line of an uninstall of a named skill that is not installed.
+    pub(super) fn skill_not_removed(name: &str, skill: &str) -> String {
+        format!(
+            "{} has not installed the skill {} in your home folder, so there is nothing to remove.",
+            shown(name),
+            shown(skill)
+        )
+    }
+
+    /// The line of an install that names no skill when every skill is optional.
+    pub(super) fn every_skill_optional(name: &str, skills: &[String]) -> String {
+        format!(
+            "Every skill of {} is optional, so none was installed. Name one to install it: {}.",
+            shown(name),
+            shown(&skills.join(", "))
+        )
+    }
+
+    /// The failure line of a name the operator gave that is no skill of the application.
+    pub(super) fn unknown_skill(name: &str, skill: &str, declared: &[String]) -> String {
+        format!(
+            "Argument \"skill\" names {}, which is not a skill of {}. Name one of: {}.",
+            escape_control_characters(skill),
+            escape_control_characters(name),
+            escape_control_characters(&declared.join(", "))
+        )
+    }
+
+    /// The issue of such a name, which a reader of the structured failure sees without the argument.
+    pub(super) fn unknown_skill_issue(name: &str, skill: &str, declared: &[String]) -> String {
+        format!(
+            "{} is not a skill of {}. Name one of: {}.",
+            escape_control_characters(skill),
+            escape_control_characters(name),
+            escape_control_characters(&declared.join(", "))
         )
     }
 
@@ -202,7 +261,14 @@ mod sentences {
         )
     }
 
-    pub(super) fn obsolete_skill(name: &str, folder: &Path, modified: bool) -> String {
+    /// The line of a recorded skill the application no longer declares, with the step that removes
+    /// one whose command references did not change.
+    pub(super) fn obsolete_skill(
+        name: &str,
+        folder: &Path,
+        modified: bool,
+        uninstall: &str,
+    ) -> String {
         let name = shown(name);
         let folder = shown_path(folder);
         if modified {
@@ -211,7 +277,8 @@ mod sentences {
             )
         } else {
             format!(
-                "{name} skills install recorded {folder}, a skill this version no longer declares. Run {name} skills update to remove it, once no skill reads modified or unmanaged."
+                "{name} skills install recorded {folder}, a skill this version no longer declares. Run {} to remove it.",
+                shown(uninstall)
             )
         }
     }
@@ -223,10 +290,12 @@ mod sentences {
     pub(super) const NOTE_LABEL: &str = "note";
 
     pub(super) fn global_skill_missing(install: &str) -> String {
-        format!(
-            "Run {} to install it, once no skill reads modified or unmanaged.",
-            escape_control_characters(install)
-        )
+        format!("Run {} to install it.", escape_control_characters(install))
+    }
+
+    /// The note under an optional skill nobody installed, at either scope.
+    pub(super) fn skill_available(install: &str) -> String {
+        format!("Run {} to add it.", escape_control_characters(install))
     }
 
     pub(super) fn global_skill_unmanaged(install: &str) -> String {
@@ -244,10 +313,11 @@ mod sentences {
         )
     }
 
-    pub(super) fn global_skill_outdated(name: &str) -> String {
+    pub(super) fn global_skill_outdated(name: &str, skill: &str) -> String {
         format!(
-            "Run {} skills update to bring it up to date, once no skill reads modified or unmanaged.",
-            escape_control_characters(name)
+            "Run {} skills update {} to bring it up to date, once no copy of it reads modified.",
+            escape_control_characters(name),
+            escape_control_characters(skill)
         )
     }
 

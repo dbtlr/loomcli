@@ -115,12 +115,12 @@ pub(super) fn embedded_without_folder(skills: &[Skill]) {
     );
 }
 
-/// Checks the skill name accepted by the selection builder.
+/// Checks the skill name a builder call that sets something for a named skill takes.
 #[track_caller]
-pub(super) fn judge_selection_name(name: &str) {
+pub(super) fn judge_setting_name(call: &str, name: &str) {
     if !is_skill_name(name) {
         settings_fault(
-            "Skills::select_commands",
+            call,
             Literal::String(name.to_owned()),
             "0",
             format!(

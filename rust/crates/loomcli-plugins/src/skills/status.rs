@@ -8,11 +8,13 @@ use loomcli_core::{
 use serde::Serialize;
 
 use super::Declared;
+use super::choice::{Choice, skill_of};
 use super::global::{ChildRun, acting_places, prepare, record_name};
-use super::load::{LoadedSkill, load_for_run};
+use super::load::{LoadedSkill, RunSkills, load_for_run};
 use super::messages;
 use super::project::{ProjectRequest, directory_needs_project, project_folder, project_skills};
 use super::targets::{SkillTarget, selected_targets};
+use super::wording::{install_step, uninstall_step};
 use crate::aligned_rows::aligned_rows;
 use crate::installation::{
     InstallationError, Observed, PluginRecord, RecordedFolder, RecordedRead, changed_references,
@@ -25,8 +27,10 @@ use crate::wording::shown;
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum SkillState {
-    /// Not there.
+    /// Not there: a default skill, or one the installation record lists.
     Missing,
+    /// Not there: an optional skill nobody installed.
+    Available,
     /// There, and not one an install of this application wrote.
     Unmanaged,
     /// Changed by the operator since an install wrote it.
@@ -43,6 +47,7 @@ impl SkillState {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Missing => "missing",
+            Self::Available => "available",
             Self::Unmanaged => "unmanaged",
             Self::Modified => "modified",
             Self::Stale => "stale",
@@ -123,12 +128,24 @@ impl Scope<'_> {
     }
 }
 
+/// Where one skill's row looks: its target and folder, the scope, and whether nobody asked for the
+/// skill, an optional one the target does not record.
+struct Subject<'a> {
+    target: SkillTarget,
+    folder: PathBuf,
+    scope: Scope<'a>,
+    unasked: bool,
+}
+
 fn row_for(
     name: &str,
     skill: &LoadedSkill,
-    target: SkillTarget,
-    folder: PathBuf,
-    scope: Scope<'_>,
+    Subject {
+        target,
+        folder,
+        scope,
+        unasked,
+    }: Subject<'_>,
 ) -> Result<SkillStatus, InstallationError> {
     let held = match scope {
         Scope::Global(held) => held,
@@ -146,7 +163,9 @@ fn row_for(
             .unwrap_or_default(),
     )?;
     let kind = observe(&folder)?;
-    let (state, files) = if kind == Observed::Absent {
+    let (state, files) = if kind == Observed::Absent && unasked {
+        (SkillState::Available, Vec::new())
+    } else if kind == Observed::Absent {
         (SkillState::Missing, Vec::new())
     } else if scope.unmanaged(&kind) {
         (SkillState::Unmanaged, Vec::new())
@@ -157,12 +176,14 @@ fn row_for(
     } else {
         (SkillState::Current, Vec::new())
     };
-    let agent = target.as_str();
     let (scope, note) = match scope {
-        Scope::Global(_) => (SkillScope::Global, global_status_note(name, agent, state)),
+        Scope::Global(_) => (
+            SkillScope::Global,
+            global_status_note(name, &skill.name, target, state),
+        ),
         Scope::Project(root) => (
             SkillScope::Project,
-            project_status_note(name, agent, root, state),
+            project_status_note(name, &skill.name, (target, root), state),
         ),
     };
     Ok(SkillStatus {
@@ -181,10 +202,14 @@ async fn global_report<R>(
     run: &ChildRun<'_, R>,
     declared: &Declared,
     agent: Option<SkillTarget>,
+    choice: &Choice,
 ) -> Result<Report, Error> {
     let (places, record) = prepare(run, agent)?;
     let places = acting_places(run, places, true).await?;
-    let loaded = load_for_run(run, declared).await?;
+    let RunSkills {
+        skills: loaded,
+        declared: names,
+    } = load_for_run(run, declared, choice).await?;
     let mut report = Report {
         rows: Vec::new(),
         notices: Vec::new(),
@@ -202,25 +227,29 @@ async fn global_report<R>(
         for skill in &loaded {
             let folder = place.directory.join(&skill.name);
             let held = folders.iter().find(|held| held.path == folder);
-            report.rows.push(row_for(
-                run.name,
-                skill,
-                place.target,
-                folder,
-                Scope::Global(held),
-            )?);
-        }
-        for folder in &folders {
-            let declared = loaded
+            let recorded = folders
                 .iter()
-                .any(|skill| place.directory.join(&skill.name) == folder.path);
-            if !declared && exists(&folder.path).map_err(InstallationError::from)? {
+                .any(|entry| skill_of(&entry.path) == skill.name);
+            let subject = Subject {
+                target: place.target,
+                scope: Scope::Global(held),
+                unasked: declared.optional.contains(&skill.name) && !recorded,
+                folder,
+            };
+            report.rows.push(row_for(run.name, skill, subject)?);
+        }
+        for folder in folders.iter().filter(|_| choice.is_plain()) {
+            let name = skill_of(&folder.path);
+            if !names.contains(&name) && exists(&folder.path).map_err(InstallationError::from)? {
                 let modified = !changed_references(folder)
                     .map_err(InstallationError::from)?
                     .is_empty();
-                report
-                    .notices
-                    .push(messages::obsolete_skill(run.name, &folder.path, modified));
+                report.notices.push(messages::obsolete_skill(
+                    run.name,
+                    &folder.path,
+                    modified,
+                    uninstall_step(run.name, &name, place.target),
+                ));
             }
         }
     }
@@ -236,9 +265,14 @@ async fn project_report<R>(
     let mut rows = Vec::new();
     let scope = Scope::Project(request.directory.map(|_| root.as_path()));
     for target in selected_targets(request.agent) {
-        for skill in &loaded {
-            let folder = project_folder(&root, target, &skill.name);
-            rows.push(row_for(run.name, skill, target, folder, scope)?);
+        for skill in &loaded.skills {
+            let subject = Subject {
+                target,
+                folder: project_folder(&root, target, &skill.name),
+                scope,
+                unasked: declared.optional.contains(&skill.name),
+            };
+            rows.push(row_for(run.name, skill, subject)?);
         }
     }
     Ok(Report {
@@ -259,36 +293,46 @@ pub(super) async fn report<R>(
         if request.directory.is_some() {
             return Err(directory_needs_project().into());
         }
-        global_report(run, declared, request.agent).await?
+        global_report(run, declared, request.agent, &request.choice).await?
     };
     run.signal.throw_if_cancelled()?;
     Ok(report)
 }
 
-fn global_status_note(name: &str, target: &str, state: SkillState) -> Option<Phrase> {
-    let install = format!("{name} skills install --agent {target}");
+fn global_status_note(
+    name: &str,
+    skill: &str,
+    target: SkillTarget,
+    state: SkillState,
+) -> Option<Phrase> {
+    let install = install_step(name, skill, Some(target));
     Some(match state {
         SkillState::Missing => messages::global_skill_missing(install),
+        SkillState::Available => messages::skill_available(install),
         SkillState::Unmanaged => messages::global_skill_unmanaged(install),
         SkillState::Modified => messages::global_skill_modified(name, install),
-        SkillState::Stale => messages::global_skill_outdated(name),
+        SkillState::Stale => messages::global_skill_outdated(name, skill),
         SkillState::Current => return None,
     })
 }
 
 fn project_status_note(
     name: &str,
-    target: &str,
-    root: Option<&Path>,
+    skill: &str,
+    (target, root): (SkillTarget, Option<&Path>),
     state: SkillState,
 ) -> Option<Phrase> {
-    let mut install = format!("{name} skills install --project --agent {target}");
+    let mut install = format!(
+        "{name} skills install {skill} --project --agent {}",
+        target.as_str()
+    );
     if let Some(root) = root {
         install.push_str(" --directory ");
         install.push_str(&super::wording::directory_word(root));
     }
     Some(match state {
         SkillState::Missing => messages::project_skill_missing(install),
+        SkillState::Available => messages::skill_available(install),
         SkillState::Unmanaged => messages::project_skill_unmanaged(name, install),
         SkillState::Modified | SkillState::Stale => messages::project_skill_outdated(install),
         SkillState::Current => return None,

@@ -8,13 +8,16 @@ use std::path::{Path, PathBuf};
 use loomcli_core::{CommandGraph, Error, FatalError, Host, Log, NoResult, Out, RunSignal};
 
 use super::Declared;
-use super::load::{LoadedSkill, load_for_run};
+use super::choice::Choice;
+use super::load::{LoadedSkill, RunSkills, load_for_run};
+use super::removals::{check_removal, remove_folders};
+use super::target_plan::{NamedFolder, Recorded, Wanted};
 use super::targets::{Place, SkillTarget, global_places, selected_targets};
+use super::wording::{RefusedSkills, force_steps, install_step};
 use super::{WritingVerb, messages};
 use crate::installation::{
     InstallOutcome, InstallRequest, InstallationError, Installed, InstalledFolder, PluginRecord,
-    RecordedFolder, RecordedRead, Refusal, RefusalReason, UninstallOutcome, UninstallRequest,
-    changed_references, folder_refusals, real_path, record_directory, stale_files,
+    RecordedRead, Refusal, RefusalReason, changed_references, real_path, record_directory,
 };
 
 /// What a child reads from its action: the application, the run, and the lanes it writes.
@@ -32,16 +35,12 @@ pub(super) fn record_name(target: SkillTarget) -> String {
     format!("skills.{}", target.as_str())
 }
 
-/// A folder an install writes, with the name of the skill it holds.
-struct NamedFolder {
-    name: String,
-    folder: InstalledFolder,
-}
-
 /// The folders of the loaded skills under a skills directory.
-fn folders_in(directory: &Path, loaded: &[LoadedSkill]) -> Vec<NamedFolder> {
+fn folders_in<'a>(
+    directory: &Path,
+    loaded: impl Iterator<Item = &'a LoadedSkill>,
+) -> Vec<NamedFolder> {
     loaded
-        .iter()
         .map(|skill| NamedFolder {
             name: skill.name.clone(),
             folder: InstalledFolder::new(directory.join(&skill.name), skill.files.clone()),
@@ -85,13 +84,6 @@ pub(super) async fn acting_places<R>(
     Ok(places.into_iter().take(1).collect())
 }
 
-/// A place with the folders its plugin's file lists, and whether that file is still `pending`.
-struct Recorded {
-    place: Place,
-    folders: Vec<RecordedFolder>,
-    pending: bool,
-}
-
 /// The folders each place's plugin's file lists, or the refusal of a file that cannot be read.
 fn recorded_by(
     run: &ChildRun<'_>,
@@ -117,64 +109,8 @@ fn recorded_by(
         .collect()
 }
 
-/// A recorded target with the folders an install would write there.
-struct Wanted {
-    recorded: Recorded,
-    wanted: Vec<NamedFolder>,
-}
-
-/// The refusals of wanted folders held by something else or holding edited references.
-fn refusals_of(entries: &[Wanted]) -> Result<Vec<Refusal>, Error> {
-    let mut refusals = Vec::new();
-    for entry in entries {
-        let paths: Vec<&Path> = entry
-            .wanted
-            .iter()
-            .map(|named| named.folder.path.as_path())
-            .collect();
-        refusals.extend(folder_refusals(&paths, &entry.recorded.folders)?);
-    }
-    Ok(refusals)
-}
-
-/// Whether a target's skills are all unchanged and its plugin's file lists no other folder. A
-/// `pending` file is never unchanged: the module's install resolves it and removes its leftovers.
-fn is_unchanged(entry: &Wanted) -> Result<bool, Error> {
-    let recorded = &entry.recorded;
-    let paths: HashSet<_> = recorded.folders.iter().map(|folder| &folder.path).collect();
-    if recorded.pending || paths.len() != entry.wanted.len() {
-        return Ok(false);
-    }
-    for held in &recorded.folders {
-        if !changed_references(held)
-            .map_err(InstallationError::from)?
-            .is_empty()
-        {
-            return Ok(false);
-        }
-    }
-    for named in &entry.wanted {
-        let folder = &named.folder;
-        let files = recorded
-            .folders
-            .iter()
-            .find(|held| held.path == folder.path)
-            .and_then(|held| held.files.as_deref());
-        let Some(files) = files else {
-            return Ok(false);
-        };
-        if !stale_files(&folder.path, &folder.files, files)
-            .map_err(InstallationError::from)?
-            .is_empty()
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
 /// The refusal an install returns, as the failure the child reports.
-fn failure_of(run: &ChildRun<'_>, verb: WritingVerb, refused: &[Refusal]) -> Error {
+fn failure_of(run: &ChildRun<'_>, verb: WritingVerb, entry: &Wanted, refused: &[Refusal]) -> Error {
     if let Some(first) = refused.first()
         && matches!(
             first.reason,
@@ -183,11 +119,18 @@ fn failure_of(run: &ChildRun<'_>, verb: WritingVerb, refused: &[Refusal]) -> Err
     {
         return FatalError::new(messages::record(run.name, &first.path, "install")).into();
     }
-    FatalError::new(messages::in_the_way(run.name, verb.word())).into()
+    in_the_way(run, verb, &[entry.refused_skills(refused)])
+}
+
+/// The failure of skill folders in the way, with the steps that force past them.
+fn in_the_way(run: &ChildRun<'_>, verb: WritingVerb, refused: &[RefusedSkills]) -> Error {
+    let steps = force_steps(run.name, refused);
+    FatalError::new(messages::in_the_way(run.name, verb.word(), &steps)).into()
 }
 
 /// What `install` and `update` read from the command line.
 pub(super) struct InstallRequestFacts {
+    pub(super) choice: Choice,
     pub(super) verb: WritingVerb,
     pub(super) agent: Option<SkillTarget>,
     pub(super) force: bool,
@@ -232,6 +175,7 @@ async fn report_install(
 fn install_request_of(facts: &InstallRequestFacts, entry: &Wanted) -> InstallRequest {
     InstallRequest::new()
         .folders(entry.wanted.iter().map(|named| named.folder.clone()))
+        .keep(entry.keep.iter().cloned())
         .force(facts.force)
 }
 
@@ -243,23 +187,27 @@ fn check_targets(
     chosen: &[Wanted],
 ) -> Result<(), Error> {
     for entry in chosen {
-        if is_unchanged(entry)? {
+        if entry.is_unchanged()? {
             continue;
         }
-        PluginRecord::new(record, record_name(entry.recorded.place.target))
-            .check_install(&install_request_of(facts, entry))?;
+        if entry.leaves_none() {
+            check_removal(record, entry)?;
+        } else {
+            PluginRecord::new(record, record_name(entry.recorded.place.target))
+                .check_install(&install_request_of(facts, entry))?;
+        }
     }
     Ok(())
 }
 
-/// Writes the skills of one target through the module, or states that they are unchanged.
+/// Brings one target to its plan, or states that its skills are unchanged.
 async fn write_target(
     run: &ChildRun<'_>,
     record: &Path,
     facts: &InstallRequestFacts,
     entry: &Wanted,
 ) -> Result<(), Error> {
-    if is_unchanged(entry)? {
+    if entry.is_unchanged()? {
         for named in &entry.wanted {
             run.out
                 .info(&messages::unchanged(&named.folder.path))
@@ -267,8 +215,16 @@ async fn write_target(
         }
         return Ok(());
     }
+    if entry.leaves_none() {
+        return remove_folders(run, record, entry).await;
+    }
     let mut modified = HashSet::new();
-    for folder in &entry.recorded.folders {
+    for folder in entry
+        .recorded
+        .folders
+        .iter()
+        .filter(|held| !entry.keep.contains(&held.path))
+    {
         if !changed_references(folder)
             .map_err(InstallationError::from)?
             .is_empty()
@@ -280,35 +236,49 @@ async fn write_target(
     let file =
         PluginRecord::new(record, record_name(entry.recorded.place.target)).with_log(run.log);
     match file.install(&request, run.signal)? {
-        InstallOutcome::Refused(refused) => Err(failure_of(run, facts.verb, &refused)),
+        InstallOutcome::Refused(refused) => Err(failure_of(run, facts.verb, entry, &refused)),
         InstallOutcome::Installed(done) => {
             report_install(run, facts.verb, entry, &done, &modified).await
         }
     }
 }
 
-/// The targets an install or update writes, each with the folders it would write: after the checks,
-/// the loaders, and the record. `update` keeps the targets whose plugin's file lists a folder.
+/// What an install or update does: the targets it acts on, and what it loaded for them.
+struct Chosen {
+    targets: Vec<Wanted>,
+    loaded: RunSkills,
+}
+
+/// The targets an install or update acts on, each with what it does there: after the checks, the
+/// loaders, and the record. `update` keeps the targets that record a skill it acts on, and writes no
+/// other skill there. A child that names no skill removes the skills no longer declared.
 async fn chosen_targets(
     run: &ChildRun<'_>,
     record: &Path,
     declared: &Declared,
     facts: &InstallRequestFacts,
     places: Vec<Place>,
-) -> Result<Vec<Wanted>, Error> {
+) -> Result<Chosen, Error> {
+    let updating = facts.verb == WritingVerb::Update;
     let acting = acting_places(run, places, false).await?;
-    let loaded = load_for_run(run, declared).await?;
-    let mut entries = recorded_by(run, record, acting, "install")?;
-    if facts.verb == WritingVerb::Update {
-        entries.retain(|entry| !entry.folders.is_empty());
-    }
-    Ok(entries
+    let loaded = load_for_run(run, declared, &facts.choice).await?;
+    let removes = |name: &str| {
+        loaded.skills.iter().any(|skill| skill.name == name)
+            || (facts.choice.is_plain() && !loaded.declared.iter().any(|known| known == name))
+    };
+    let targets = recorded_by(run, record, acting, "install")?
         .into_iter()
-        .map(|recorded| Wanted {
-            wanted: folders_in(&recorded.place.directory, &loaded),
-            recorded,
+        .map(|recorded| {
+            let skills = loaded
+                .skills
+                .iter()
+                .filter(|skill| !updating || recorded.records(&skill.name));
+            let wanted = folders_in(&recorded.place.directory, skills);
+            Wanted::new(recorded, wanted, removes)
         })
-        .collect())
+        .filter(|entry| !updating || !entry.is_idle())
+        .collect();
+    Ok(Chosen { targets, loaded })
 }
 
 /// Refuses, before any write, every folder something else holds, stating each one.
@@ -317,29 +287,77 @@ async fn refuse_unrecorded(
     facts: &InstallRequestFacts,
     chosen: &[Wanted],
 ) -> Result<(), Error> {
-    let refused = if facts.force {
-        Vec::new()
-    } else {
-        refusals_of(chosen)?
-    };
-    for refusal in &refused {
-        let warning = match &refusal.file {
-            Some(file) => messages::reference_changed(run.name, &refusal.path.join(file)),
-            None => messages::not_installed(run.name, &refusal.path),
-        };
-        run.out.warn(&warning).await?;
+    if facts.force {
+        return Ok(());
+    }
+    let mut refused = Vec::new();
+    for entry in chosen {
+        let refusals = entry.refusals()?;
+        for refusal in &refusals {
+            let warning = match &refusal.file {
+                Some(file) => messages::reference_changed(run.name, &refusal.path.join(file)),
+                None => messages::not_installed(run.name, &refusal.path),
+            };
+            run.out.warn(&warning).await?;
+        }
+        if !refusals.is_empty() {
+            refused.push(entry.refused_skills(&refusals));
+        }
     }
     if refused.is_empty() {
         Ok(())
     } else {
-        Err(FatalError::new(messages::in_the_way(run.name, facts.verb.word())).into())
+        Err(in_the_way(run, facts.verb, &refused))
     }
+}
+
+/// States that an install wrote nothing because every declared skill waits to be named.
+pub(super) async fn report_no_default(
+    run: &ChildRun<'_>,
+    choice: &Choice,
+    loaded: &RunSkills,
+) -> Result<(), Error> {
+    if !choice.is_plain() || loaded.declared.is_empty() || !loaded.skills.is_empty() {
+        return Ok(());
+    }
+    let line = messages::every_skill_optional(run.name, &loaded.declared);
+    run.out.info(&line).await
+}
+
+/// The lines an update ends with: each named skill no target records, or, when none was named, each
+/// default skill none of the targets it acted on records.
+async fn report_not_installed(
+    run: &ChildRun<'_>,
+    declared: &Declared,
+    choice: &Choice,
+    Chosen { targets, loaded }: &Chosen,
+) -> Result<(), Error> {
+    let target = match targets.as_slice() {
+        [only] => Some(only.recorded.place.target),
+        _ => None,
+    };
+    for LoadedSkill { name, .. } in &loaded.skills {
+        if targets.iter().any(|entry| entry.recorded.records(name)) {
+            continue;
+        }
+        if !choice.is_plain() {
+            run.out
+                .success(&messages::skill_not_updated(run.name, name))
+                .await?;
+        } else if !declared.optional.contains(name) {
+            let install = install_step(run.name, name, target);
+            run.out
+                .info(&messages::skill_also_available(run.name, name, install))
+                .await?;
+        }
+    }
+    Ok(())
 }
 
 /// `install` and `update` at global scope: the checks, the loaders, the record, and every refusal
 /// before any write, and the module's reads and checks of every target it writes, before any
-/// write, then each target written or stated unchanged. `update` acts only on the
-/// targets whose plugin's file lists a folder.
+/// write, then each target written or stated unchanged. `update` acts only on the skills each
+/// target records.
 pub(super) async fn install_global(
     run: &ChildRun<'_>,
     declared: &Declared,
@@ -347,72 +365,50 @@ pub(super) async fn install_global(
 ) -> Result<(), Error> {
     let (places, record) = prepare(run, facts.agent)?;
     let chosen = chosen_targets(run, &record, declared, facts, places).await?;
-    if chosen.is_empty() {
+    if chosen.targets.is_empty() && facts.choice.is_plain() {
         return run.out.success(&messages::none_to_update(run.name)).await;
     }
-    refuse_unrecorded(run, facts, &chosen).await?;
-    check_targets(&record, facts, &chosen)?;
-    for entry in &chosen {
+    refuse_unrecorded(run, facts, &chosen.targets).await?;
+    check_targets(&record, facts, &chosen.targets)?;
+    for entry in &chosen.targets {
         write_target(run, &record, facts, entry).await?;
     }
-    Ok(())
-}
-
-/// The module's reads and checks of every target an uninstall removes, before it removes any, so
-/// a folder one target cannot give up fails the run with no target changed.
-fn check_removals(record: &Path, recording: &[Recorded]) -> Result<(), Error> {
-    for entry in recording {
-        PluginRecord::new(record, record_name(entry.place.target))
-            .check_uninstall(&UninstallRequest::new())?;
-    }
-    Ok(())
-}
-
-/// Removes one target's recorded folders through the module and states each.
-async fn remove_target(run: &ChildRun<'_>, record: &Path, entry: &Recorded) -> Result<(), Error> {
-    let file = PluginRecord::new(record, record_name(entry.place.target)).with_log(run.log);
-    match file.uninstall(&UninstallRequest::new(), run.signal)? {
-        UninstallOutcome::Refused(refused) => {
-            let path = refused.first().map_or(record, |refusal| &refusal.path);
-            Err(FatalError::new(messages::record(run.name, path, "uninstall")).into())
-        }
-        UninstallOutcome::Uninstalled(done) => {
-            for folder in &entry.folders {
-                if done.kept.contains(&folder.path) {
-                    run.out
-                        .warn(&messages::modified_kept(run.name, &folder.path))
-                        .await?;
-                } else {
-                    let line = if done.removed.contains(&folder.path) {
-                        messages::removed(&folder.path)
-                    } else {
-                        messages::gone(&folder.path)
-                    };
-                    run.out.info(&line).await?;
-                }
-            }
-            Ok(())
-        }
+    match facts.verb {
+        WritingVerb::Install => report_no_default(run, &facts.choice, &chosen.loaded).await,
+        WritingVerb::Update => report_not_installed(run, declared, &facts.choice, &chosen).await,
     }
 }
 
 /// `uninstall`: the module reads and checks every target first, so a folder one target cannot
-/// give up fails the run with nothing removed, then removes each target's recorded folders, and
-/// the child states each.
+/// give up fails the run with nothing removed, then removes the recorded folders the child acts on
+/// at each target, and the child states each, and each named skill no target records.
 pub(super) async fn uninstall_global(
     run: &ChildRun<'_>,
+    choice: &Choice,
     agent: Option<SkillTarget>,
 ) -> Result<(), Error> {
     let (places, record) = prepare(run, agent)?;
     let acting = acting_places(run, places, false).await?;
-    let mut recording = recorded_by(run, &record, acting, "uninstall")?;
-    recording.retain(|entry| !entry.folders.is_empty());
-    if recording.is_empty() {
+    let recording: Vec<Wanted> = recorded_by(run, &record, acting, "uninstall")?
+        .into_iter()
+        .map(|recorded| Wanted::new(recorded, Vec::new(), |name| choice.acts(name)))
+        .filter(|entry| !entry.is_idle())
+        .collect();
+    if recording.is_empty() && choice.is_plain() {
         return run.out.success(&messages::none_to_remove(run.name)).await;
     }
-    check_removals(&record, &recording)?;
     for entry in &recording {
-        remove_target(run, &record, entry).await?;
+        check_removal(&record, entry)?;
+    }
+    for entry in &recording {
+        remove_folders(run, &record, entry).await?;
+    }
+    for name in &choice.named {
+        if !recording.iter().any(|entry| entry.recorded.records(name)) {
+            run.out
+                .success(&messages::skill_not_removed(run.name, name))
+                .await?;
+        }
     }
     Ok(())
 }

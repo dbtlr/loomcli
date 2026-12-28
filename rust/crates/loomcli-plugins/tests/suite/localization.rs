@@ -400,14 +400,12 @@ async fn a_view_that_replaces_the_rows_of_skills_status_prints_each_note_in_germ
     let argv = ["skills", "status", "--agent", "claude"];
     assert_eq!(
         reported(plugin(), replacement(), &argv).await,
-        "notes: Installiere ihn mit notes skills install --agent claude.\n"
+        "notes: Installiere ihn mit notes skills install notes --agent claude.\n"
     );
     let json = [&argv[..], &["--format", "json"]].concat();
     assert_eq!(
         json_notes(&reported(plugin(), replacement(), &json).await),
-        serde_json::json!([
-            "Run notes skills install --agent claude to install it, once no skill reads modified or unmanaged."
-        ])
+        serde_json::json!(["Run notes skills install notes --agent claude to install it."])
     );
 }
 

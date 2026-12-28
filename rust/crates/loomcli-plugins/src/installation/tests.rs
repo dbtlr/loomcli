@@ -22,6 +22,8 @@ pub(super) mod check_race;
 #[cfg(test)]
 pub(super) mod folder_cleanup;
 mod json_entries;
+#[cfg(feature = "skills")]
+mod keeping;
 
 /// What a test does at a step of its thread's run.
 type Trap = Box<dyn Fn(Step<'_>)>;

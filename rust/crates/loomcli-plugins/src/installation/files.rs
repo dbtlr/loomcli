@@ -270,6 +270,9 @@ pub struct InstallRequest {
     pub files: Vec<InstalledFile>,
     /// The folders to write whole.
     pub folders: Vec<InstalledFolder>,
+    /// The recorded folders the install does not list and leaves as they are, on disk and in the
+    /// record.
+    pub keep: Vec<PathBuf>,
     /// The startup lines to hold.
     pub lines: Vec<InstalledLine>,
     /// The startup files whose recorded lines are dropped without reading or writing the file.
@@ -307,6 +310,14 @@ impl InstallRequest {
     pub fn folders(self, folders: impl IntoIterator<Item = InstalledFolder>) -> Self {
         Self {
             folders: folders.into_iter().collect(),
+            ..self
+        }
+    }
+
+    /// Names the recorded folders to keep without listing them.
+    pub fn keep(self, keep: impl IntoIterator<Item = PathBuf>) -> Self {
+        Self {
+            keep: keep.into_iter().collect(),
             ..self
         }
     }
@@ -1459,6 +1470,75 @@ pub(crate) fn prepare_unrecorded_folders<'a>(
     Ok(())
 }
 
+/// What an install does to each folder.
+struct FolderPlan {
+    pending: Vec<PendingFolder>,
+    committed: Vec<RecordedFolder>,
+    removals: Vec<RecordedFolder>,
+}
+
+/// A kept folder as the pending file holds it: its files as both the prior and the intended ones,
+/// so recovery records them whatever the folder holds, or the shape of a folder recorded by its
+/// path alone.
+fn kept_folder(held: &RecordedFolder) -> PendingFolder {
+    PendingFolder {
+        path: held.path.clone(),
+        prior: Some(
+            held.files
+                .clone()
+                .map_or(FolderPrior::Path, FolderPrior::Files),
+        ),
+        intended: held.files.clone(),
+    }
+}
+
+/// Plans each folder recorded before, in the record's order, then each one the install adds.
+fn plan_folders(request: &InstallRequest, recorded: &[RecordedFolder]) -> FolderPlan {
+    let mut plan = FolderPlan {
+        pending: Vec::new(),
+        committed: Vec::new(),
+        removals: Vec::new(),
+    };
+    let written = |path: &Path| {
+        let folder = request.folders.iter().find(|folder| folder.path == path)?;
+        Some(folder_digests(&folder.files))
+    };
+    for held in recorded {
+        let intended = written(&held.path);
+        if intended.is_none() && request.keep.contains(&held.path) {
+            plan.pending.push(kept_folder(held));
+            plan.committed.push(held.clone());
+            continue;
+        }
+        if intended.is_none() {
+            plan.removals.push(held.clone());
+        } else {
+            plan.committed.push(RecordedFolder {
+                path: held.path.clone(),
+                files: intended.clone(),
+            });
+        }
+        plan.pending.push(PendingFolder {
+            intended,
+            ..kept_folder(held)
+        });
+    }
+    let is_new = |folder: &&InstalledFolder| !recorded.iter().any(|held| held.path == folder.path);
+    for folder in request.folders.iter().filter(is_new) {
+        let files = Some(folder_digests(&folder.files));
+        plan.pending.push(PendingFolder {
+            path: folder.path.clone(),
+            prior: Some(FolderPrior::Unrecorded),
+            intended: files.clone(),
+        });
+        plan.committed.push(RecordedFolder {
+            path: folder.path.clone(),
+            files,
+        });
+    }
+    plan
+}
+
 /// The plan for the targets an install writes. The pending file lists every folder recorded
 /// before and every folder listed now, so a folder stays recorded wherever a kill leaves the
 /// install; each missing directory above a target or a startup file the install creates is
@@ -1472,11 +1552,6 @@ fn plan_install(
         .files
         .iter()
         .map(|file| file.path.as_path())
-        .collect();
-    let listed_folders: BTreeSet<&Path> = request
-        .folders
-        .iter()
-        .map(|folder| folder.path.as_path())
         .collect();
     let mut parents = Vec::new();
     for path in request
@@ -1528,51 +1603,12 @@ fn plan_install(
             intended: None,
         }))
         .collect();
-    let folder_removals = committed
-        .folders
-        .iter()
-        .filter(|folder| !listed_folders.contains(folder.path.as_path()))
-        .cloned()
-        .collect();
-    let committed_folders: Vec<_> = request
-        .folders
-        .iter()
-        .map(|folder| RecordedFolder {
-            path: folder.path.clone(),
-            files: Some(folder_digests(&folder.files)),
-        })
-        .collect();
-    let pending_folders = committed
-        .folders
-        .iter()
-        .map(|folder| &folder.path)
-        .chain(
-            committed_folders
-                .iter()
-                .filter(|next| !committed.folders.iter().any(|held| held.path == next.path))
-                .map(|folder| &folder.path),
-        )
-        .map(|path| {
-            let prior = committed.folders.iter().find(|held| held.path == *path);
-            let intended = committed_folders.iter().find(|next| next.path == *path);
-            PendingFolder {
-                path: path.clone(),
-                prior: Some(match prior {
-                    Some(held) => held
-                        .files
-                        .clone()
-                        .map_or(FolderPrior::Path, FolderPrior::Files),
-                    None => FolderPrior::Unrecorded,
-                }),
-                intended: intended.and_then(|next| next.files.clone()),
-            }
-        })
-        .collect();
+    let folders = plan_folders(request, &committed.folders);
     Ok(InstallPlan {
         pending: Pending {
             directories: directories.clone(),
             files: pending_files,
-            folders: pending_folders,
+            folders: folders.pending,
             lines: targets
                 .lines
                 .iter()
@@ -1588,7 +1624,7 @@ fn plan_install(
         committed: Committed {
             directories,
             files: committed_files,
-            folders: committed_folders,
+            folders: folders.committed,
             lines: targets
                 .lines
                 .iter()
@@ -1604,7 +1640,7 @@ fn plan_install(
         created,
         unchanged,
         removals,
-        folder_removals,
+        folder_removals: folders.removals,
         replaced: targets.replaced,
         lines: targets.lines,
         entries: targets.entries,

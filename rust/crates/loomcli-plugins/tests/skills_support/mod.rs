@@ -112,6 +112,9 @@ pub struct Entry {
     pub name: String,
     pub files: Vec<FileSpec>,
     pub throws: bool,
+    pub optional: bool,
+    /// Whether the skill selects the `ping` Command, so an install generates its reference.
+    pub references: bool,
 }
 
 pub fn entry(name: &str, files: Vec<FileSpec>) -> Entry {
@@ -119,6 +122,8 @@ pub fn entry(name: &str, files: Vec<FileSpec>) -> Entry {
         name: name.to_owned(),
         files,
         throws: false,
+        optional: false,
+        references: false,
     }
 }
 
@@ -239,7 +244,16 @@ pub fn application(sandbox: &Sandbox, scenario: &Scenario) -> App {
         .iter()
         .map(|entry| skill_of(entry, &sandbox.loaded))
         .collect();
-    application_with(skills(listed))
+    let mut settings = skills(listed);
+    for entry in &scenario.skills {
+        if entry.optional {
+            settings = settings.optional(entry.name.clone());
+        }
+        if entry.references {
+            settings = settings.select_commands(entry.name.clone(), [["ping"]]);
+        }
+    }
+    application_with(settings)
 }
 
 /// Runs an application on a mock process in the sandbox.

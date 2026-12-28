@@ -1,0 +1,588 @@
+//! Choosing skills, ported from the reference's `skills-by-name.test.ts`: the fixture application
+//! ships the default skills `notes` and `review` and the optional skill `digest`, and each child
+//! acts on the skills the operator names, or on the ones it takes when no name is given.
+
+#![allow(clippy::unwrap_used)]
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use loomcli_core::Build;
+use loomcli_plugins::skills::{SkillInstall, skills};
+
+use crate::skills_support::{
+    AGENTS, CLAUDE, Entry, Ran, Sandbox, Scenario, application_with, entry, file, folder_of,
+    loaded, pinned, record_path, recorded, run, run_application, sandbox, tree,
+};
+
+/// A skill whose one file says its name and version.
+fn skill(name: &str, version: u8) -> Entry {
+    entry(
+        name,
+        vec![file("SKILL.md", &format!("# {name} v{version}\n"))],
+    )
+}
+
+fn optional(entry: Entry) -> Entry {
+    Entry {
+        optional: true,
+        ..entry
+    }
+}
+
+fn shipped_at(version: u8) -> Vec<Entry> {
+    vec![
+        skill("notes", version),
+        skill("review", version),
+        optional(skill("digest", version)),
+    ]
+}
+
+/// The skills the application ships.
+fn shipped() -> Vec<Entry> {
+    shipped_at(1)
+}
+
+/// The same skills in the application's next version, each with new content.
+fn revised() -> Vec<Entry> {
+    shipped_at(2)
+}
+
+/// Runs a `skills` child with these skills and environment.
+async fn child_in(sandbox: &Sandbox, words: &str, scenario: Scenario) -> Ran {
+    let argv: Vec<&str> = std::iter::once("skills").chain(words.split(' ')).collect();
+    run(sandbox, &argv, &scenario).await
+}
+
+async fn child(sandbox: &Sandbox, words: &str, entries: Vec<Entry>) -> Ran {
+    child_in(sandbox, words, Scenario::default().skills(entries)).await
+}
+
+/// The skill folders a target holds, each with its `SKILL.md`.
+fn held(sandbox: &Sandbox, target: &str) -> BTreeMap<&'static str, String> {
+    ["notes", "review", "digest", "old"]
+        .into_iter()
+        .filter_map(|name| {
+            let text = fs::read_to_string(folder_of(sandbox, target, name).join("SKILL.md"));
+            Some((name, text.ok()?.trim().to_owned()))
+        })
+        .collect()
+}
+
+fn holds(files: &[(&'static str, &str)]) -> BTreeMap<&'static str, String> {
+    files
+        .iter()
+        .map(|(name, text)| (*name, (*text).to_owned()))
+        .collect()
+}
+
+/// The names of the skills a target's record lists, in the record's order.
+fn listed(sandbox: &Sandbox, target: &str) -> Vec<String> {
+    recorded(sandbox, target)
+        .folders
+        .iter()
+        .map(|path| path.rsplit('/').next().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_plain_install_writes_the_default_skills() {
+    let sandbox = sandbox();
+    let ran = child(&sandbox, "install", shipped()).await;
+    assert_eq!(ran.status, 0);
+    assert_eq!(
+        pinned(&sandbox, &ran.stderr),
+        [
+            "Installed notes for claude in HOME/.claude/skills/notes.",
+            "Installed review for claude in HOME/.claude/skills/review.",
+            "Installed notes for agents in HOME/.agents/skills/notes.",
+            "Installed review for agents in HOME/.agents/skills/review.",
+        ]
+    );
+    assert_eq!(loaded(&sandbox), ["notes", "review"]);
+}
+
+#[tokio::test]
+async fn a_named_install_writes_those_skills_alone_in_install_order_and_each_once() {
+    let sandbox = sandbox();
+    let words = "install digest notes digest --agent claude";
+    let ran = child(&sandbox, words, shipped()).await;
+    assert_eq!(ran.status, 0);
+    assert_eq!(
+        pinned(&sandbox, &ran.stderr),
+        [
+            "Installed notes for claude in HOME/.claude/skills/notes.",
+            "Installed digest for claude in HOME/.claude/skills/digest.",
+        ]
+    );
+    assert_eq!(loaded(&sandbox), ["notes", "digest"]);
+    assert_eq!(listed(&sandbox, CLAUDE), ["notes", "digest"]);
+}
+
+#[tokio::test]
+async fn an_install_leaves_every_skill_it_does_not_act_on_as_it_is() {
+    let sandbox = sandbox();
+    child(&sandbox, "install notes digest --agent claude", shipped()).await;
+    child(&sandbox, "install review --agent claude", revised()).await;
+    assert_eq!(
+        held(&sandbox, CLAUDE),
+        holds(&[
+            ("digest", "# digest v1"),
+            ("notes", "# notes v1"),
+            ("review", "# review v2"),
+        ])
+    );
+    child(&sandbox, "install --agent claude", revised()).await;
+    assert_eq!(
+        held(&sandbox, CLAUDE),
+        holds(&[
+            ("digest", "# digest v1"),
+            ("notes", "# notes v2"),
+            ("review", "# review v2"),
+        ])
+    );
+    assert_eq!(listed(&sandbox, CLAUDE), ["notes", "digest", "review"]);
+}
+
+#[tokio::test]
+async fn only_an_install_that_names_no_skill_removes_one_no_longer_declared() {
+    let sandbox = sandbox();
+    let earlier = vec![skill("notes", 1), skill("old", 1)];
+    child(&sandbox, "install --agent claude", earlier).await;
+    child(&sandbox, "install digest --agent claude", shipped()).await;
+    assert_eq!(listed(&sandbox, CLAUDE), ["notes", "old", "digest"]);
+    let ran = child(&sandbox, "install --agent claude", shipped()).await;
+    assert!(pinned(&sandbox, &ran.stderr).contains(&"Removed HOME/.claude/skills/old.".to_owned()));
+    assert_eq!(listed(&sandbox, CLAUDE), ["notes", "digest", "review"]);
+}
+
+#[tokio::test]
+async fn a_plain_install_names_the_skills_when_every_one_is_optional() {
+    let sandbox = sandbox();
+    let entries = vec![optional(skill("review", 1)), optional(skill("digest", 1))];
+    let ran = child(&sandbox, "install", entries).await;
+    assert_eq!(ran.status, 0);
+    assert_eq!(
+        pinned(&sandbox, &ran.stderr),
+        [
+            "Every skill of notes is optional, so none was installed. Name one to install it: review, digest."
+        ]
+    );
+    assert!(!record_path(&sandbox, CLAUDE).exists());
+}
+
+#[tokio::test]
+async fn an_update_adds_nothing_and_names_each_default_skill_that_is_not_installed() {
+    let sandbox = sandbox();
+    child(&sandbox, "install notes digest", shipped()).await;
+    let ran = child(&sandbox, "update", revised()).await;
+    assert_eq!(ran.status, 0);
+    assert_eq!(
+        pinned(&sandbox, &ran.stderr),
+        [
+            "Updated notes for claude in HOME/.claude/skills/notes.",
+            "Updated digest for claude in HOME/.claude/skills/digest.",
+            "Updated notes for agents in HOME/.agents/skills/notes.",
+            "Updated digest for agents in HOME/.agents/skills/digest.",
+            "notes also has the skill review, which is not installed. Run notes skills install review to install it.",
+        ]
+    );
+    assert_eq!(
+        held(&sandbox, CLAUDE),
+        holds(&[("digest", "# digest v2"), ("notes", "# notes v2")])
+    );
+}
+
+#[tokio::test]
+async fn an_update_of_one_target_names_it_in_the_step() {
+    let sandbox = sandbox();
+    child(&sandbox, "install notes --agent agents", shipped()).await;
+    let ran = child(&sandbox, "update", shipped()).await;
+    assert_eq!(
+        pinned(&sandbox, &ran.stderr),
+        [
+            "HOME/.agents/skills/notes is unchanged.",
+            "notes also has the skill review, which is not installed. Run notes skills install review --agent agents to install it.",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_operator_who_had_every_skill_keeps_them_all_when_a_version_makes_one_optional() {
+    let sandbox = sandbox();
+    let earlier = vec![skill("notes", 1), skill("review", 1), skill("digest", 1)];
+    child(&sandbox, "install --agent claude", earlier).await;
+    let ran = child(&sandbox, "update", revised()).await;
+    assert_eq!(
+        pinned(&sandbox, &ran.stderr),
+        [
+            "Updated notes for claude in HOME/.claude/skills/notes.",
+            "Updated review for claude in HOME/.claude/skills/review.",
+            "Updated digest for claude in HOME/.claude/skills/digest.",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_update_removes_a_renamed_skill_mentions_its_new_name_and_drops_the_empty_record() {
+    let sandbox = sandbox();
+    child(&sandbox, "install --agent claude", vec![skill("old", 1)]).await;
+    let ran = child(&sandbox, "update", vec![skill("notes", 1)]).await;
+    assert_eq!(ran.status, 0);
+    assert_eq!(
+        pinned(&sandbox, &ran.stderr),
+        [
+            "Removed HOME/.claude/skills/old.",
+            "notes also has the skill notes, which is not installed. Run notes skills install notes --agent claude to install it.",
+        ]
+    );
+    assert!(!record_path(&sandbox, CLAUDE).exists());
+}
+
+#[tokio::test]
+async fn a_named_update_acts_on_that_skill_alone_where_it_is_recorded() {
+    let sandbox = sandbox();
+    child(&sandbox, "install notes review --agent claude", shipped()).await;
+    child(&sandbox, "install notes --agent agents", shipped()).await;
+    let ran = child(&sandbox, "update review digest", revised()).await;
+    assert_eq!(ran.status, 0);
+    assert_eq!(
+        pinned(&sandbox, &ran.stderr),
+        [
+            "Updated review for claude in HOME/.claude/skills/review.",
+            "notes has not installed the skill digest in your home folder, so there is nothing to update. Run notes skills install digest to install it.",
+        ]
+    );
+    assert_eq!(
+        held(&sandbox, CLAUDE),
+        holds(&[("notes", "# notes v1"), ("review", "# review v2")])
+    );
+    assert_eq!(held(&sandbox, AGENTS), holds(&[("notes", "# notes v1")]));
+}
+
+#[tokio::test]
+async fn an_update_moves_a_skill_recorded_under_an_earlier_claude_config_dir() {
+    let sandbox = sandbox();
+    child(&sandbox, "install notes digest --agent claude", shipped()).await;
+    let moved = sandbox.root.join("moved");
+    let scenario = Scenario::default()
+        .skills(revised())
+        .env("CLAUDE_CONFIG_DIR", &moved.to_string_lossy());
+    let ran = child_in(&sandbox, "update digest", scenario).await;
+    assert_eq!(ran.status, 0);
+    assert_eq!(held(&sandbox, CLAUDE), holds(&[("notes", "# notes v1")]));
+    assert_eq!(
+        fs::read_to_string(moved.join("skills/digest/SKILL.md")).unwrap(),
+        "# digest v2\n"
+    );
+}
+
+#[tokio::test]
+async fn a_named_uninstall_removes_those_skills_alone_one_no_longer_declared_included() {
+    let sandbox = sandbox();
+    let earlier = vec![skill("notes", 1), skill("old", 1), skill("review", 1)];
+    child(&sandbox, "install", earlier).await;
+    let ran = child(&sandbox, "uninstall review old digest", shipped()).await;
+    assert_eq!(ran.status, 0);
+    assert_eq!(
+        pinned(&sandbox, &ran.stderr),
+        [
+            "Removed HOME/.claude/skills/old.",
+            "Removed HOME/.claude/skills/review.",
+            "Removed HOME/.agents/skills/old.",
+            "Removed HOME/.agents/skills/review.",
+            "notes has not installed the skill digest in your home folder, so there is nothing to remove.",
+        ]
+    );
+    assert_eq!(held(&sandbox, CLAUDE), holds(&[("notes", "# notes v1")]));
+    assert_eq!(listed(&sandbox, CLAUDE), ["notes"]);
+}
+
+#[tokio::test]
+async fn the_last_skill_takes_the_record_and_the_created_directories_with_it() {
+    let sandbox = sandbox();
+    child(&sandbox, "install notes review --agent claude", shipped()).await;
+    fs::remove_dir_all(folder_of(&sandbox, CLAUDE, "review")).unwrap();
+    let first = child(&sandbox, "uninstall review", shipped()).await;
+    assert_eq!(
+        pinned(&sandbox, &first.stderr),
+        ["HOME/.claude/skills/review was already gone."]
+    );
+    let last = child(&sandbox, "uninstall notes", shipped()).await;
+    assert_eq!(
+        pinned(&sandbox, &last.stderr),
+        ["Removed HOME/.claude/skills/notes."]
+    );
+    assert!(!record_path(&sandbox, CLAUDE).exists());
+    assert!(!sandbox.home.join(".claude").exists());
+}
+
+#[tokio::test]
+async fn an_unknown_name_exits_2_lists_every_skill_and_calls_no_loader() {
+    for words in [
+        "install",
+        "update",
+        "status",
+        "install --project",
+        "status --project",
+    ] {
+        let sandbox = sandbox();
+        let words = format!("{words} notes reveiw nots reveiw");
+        let ran = child(&sandbox, &words, shipped()).await;
+        assert_eq!(ran.status, 2, "{words}");
+        assert_eq!(ran.stdout, "", "{words}");
+        for name in ["reveiw", "nots"] {
+            let line = format!(
+                "Argument \"skill\" names {name}, which is not a skill of notes. Name one of: notes, review, digest."
+            );
+            assert_eq!(ran.stderr.matches(&line).count(), 1, "{}", ran.stderr);
+        }
+        assert!(loaded(&sandbox).is_empty(), "{words}");
+        assert_eq!(tree(&sandbox.home).len(), 1, "{words}");
+    }
+}
+
+#[tokio::test]
+async fn an_uninstall_of_an_unknown_name_says_that_skill_is_not_installed() {
+    let sandbox = sandbox();
+    let ran = child(&sandbox, "uninstall reveiw", shipped()).await;
+    assert_eq!(ran.status, 0);
+    assert_eq!(
+        pinned(&sandbox, &ran.stderr),
+        [
+            "notes has not installed the skill reveiw in your home folder, so there is nothing to remove."
+        ]
+    );
+}
+
+/// The shipped skills with one Command reference each, which an operator's edit makes modified.
+fn referencing() -> Vec<Entry> {
+    shipped()
+        .into_iter()
+        .map(|entry| Entry {
+            references: true,
+            ..entry
+        })
+        .collect()
+}
+
+/// Edits the generated reference of an installed skill.
+fn edit(sandbox: &Sandbox, target: &str, name: &str) {
+    let reference = folder_of(sandbox, target, name).join("references/commands/notes-ping.md");
+    fs::write(reference, "edited\n").unwrap();
+}
+
+fn refusal(verb: &str, step: &str) -> String {
+    format!(
+        "notes skills {verb} changed nothing, because folders it did not install, or whose command references changed since it installed them, are in the way. Copy any file you want to keep out of them, then remove them or run {step} to replace them."
+    )
+}
+
+#[tokio::test]
+async fn a_skill_in_the_way_stops_only_a_child_that_acts_on_it() {
+    let sandbox = sandbox();
+    let folder = folder_of(&sandbox, CLAUDE, "digest");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("mine.md"), "mine").unwrap();
+    assert_eq!(child(&sandbox, "install", shipped()).await.status, 0);
+    assert_eq!(child(&sandbox, "update", shipped()).await.status, 0);
+    let ran = child(&sandbox, "install digest notes", shipped()).await;
+    assert_eq!(ran.status, 1);
+    assert_eq!(
+        pinned(&sandbox, &ran.stderr),
+        [
+            "HOME/.claude/skills/digest was not installed by notes skills install.".to_owned(),
+            refusal(
+                "install",
+                "notes skills install digest --agent claude --force"
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_forcing_step_names_no_target_when_both_refused_the_same_skills() {
+    let sandbox = sandbox();
+    child(&sandbox, "install", referencing()).await;
+    for target in [CLAUDE, AGENTS] {
+        edit(&sandbox, target, "review");
+        edit(&sandbox, target, "notes");
+    }
+    let ran = child(&sandbox, "update", referencing()).await;
+    assert_eq!(
+        pinned(&sandbox, &ran.stderr).last().unwrap(),
+        &refusal("update", "notes skills install notes review --force")
+    );
+}
+
+#[tokio::test]
+async fn each_target_gets_its_own_forcing_step_when_they_refused_different_skills() {
+    let sandbox = sandbox();
+    child(&sandbox, "install notes --agent claude", referencing()).await;
+    child(&sandbox, "install review --agent agents", referencing()).await;
+    edit(&sandbox, CLAUDE, "notes");
+    edit(&sandbox, AGENTS, "review");
+    let ran = child(&sandbox, "update", referencing()).await;
+    assert_eq!(ran.status, 1);
+    assert_eq!(
+        pinned(&sandbox, &ran.stderr).last().unwrap(),
+        &refusal(
+            "update",
+            "notes skills install notes --agent claude --force and notes skills install review --agent agents --force"
+        )
+    );
+}
+
+#[tokio::test]
+async fn status_reports_a_default_skill_as_missing_and_an_optional_one_as_available() {
+    let sandbox = sandbox();
+    let ran = child(&sandbox, "status --agent claude", shipped()).await;
+    assert_eq!(ran.status, 0);
+    assert_eq!(
+        ran.stdout.replace(&*sandbox.home.to_string_lossy(), "HOME"),
+        concat!(
+            "notes for claude: missing\n",
+            "  folder  HOME/.claude/skills/notes\n",
+            "  note    Run notes skills install notes --agent claude to install it.\n",
+            "\n",
+            "review for claude: missing\n",
+            "  folder  HOME/.claude/skills/review\n",
+            "  note    Run notes skills install review --agent claude to install it.\n",
+            "\n",
+            "digest for claude: available\n",
+            "  folder  HOME/.claude/skills/digest\n",
+            "  note    Run notes skills install digest --agent claude to add it.\n",
+        )
+    );
+}
+
+#[tokio::test]
+async fn status_reports_an_optional_skill_the_record_lists_and_the_disk_lacks_as_missing() {
+    let sandbox = sandbox();
+    child(&sandbox, "install digest --agent claude", shipped()).await;
+    fs::remove_dir_all(folder_of(&sandbox, CLAUDE, "digest")).unwrap();
+    let ran = child(&sandbox, "status digest --agent claude", shipped()).await;
+    assert!(ran.stdout.contains("digest for claude: missing\n"));
+}
+
+#[tokio::test]
+async fn a_named_status_reports_those_skills_alone() {
+    let sandbox = sandbox();
+    let earlier = vec![skill("notes", 1), skill("old", 1)];
+    child(&sandbox, "install --agent claude", earlier).await;
+    let all = child(&sandbox, "status --agent claude", revised()).await;
+    assert!(all.stdout.contains(
+        "Run notes skills update notes to bring it up to date, once no copy of it reads modified."
+    ));
+    assert_eq!(
+        pinned(&sandbox, &all.stderr),
+        [
+            "notes skills install recorded HOME/.claude/skills/old, a skill this version no longer declares. Run notes skills uninstall old --agent claude to remove it."
+        ]
+    );
+    let named = child(&sandbox, "status digest --agent claude", revised()).await;
+    assert!(named.stdout.starts_with("digest for claude: available\n"));
+    assert!(!named.stdout.contains("notes for claude"));
+    assert_eq!(named.stderr, "");
+}
+
+#[tokio::test]
+async fn status_never_calls_a_declared_skill_recorded_elsewhere_one_no_longer_declared() {
+    let sandbox = sandbox();
+    child(&sandbox, "install digest --agent claude", shipped()).await;
+    let scenario = Scenario::default().skills(shipped()).env(
+        "CLAUDE_CONFIG_DIR",
+        &sandbox.root.join("moved").to_string_lossy(),
+    );
+    let ran = child_in(&sandbox, "status --agent claude", scenario).await;
+    assert!(ran.stdout.contains("digest for claude: missing\n"));
+    assert_eq!(ran.stderr, "");
+}
+
+#[tokio::test]
+async fn a_project_installs_and_reports_the_default_skills_or_the_named_ones() {
+    let sandbox = sandbox();
+    fs::create_dir(sandbox.repo.join(".git")).unwrap();
+    child(
+        &sandbox,
+        "install digest --project --agent claude",
+        shipped(),
+    )
+    .await;
+    let plain = child(&sandbox, "install --project --agent claude", revised()).await;
+    assert_eq!(pinned(&sandbox, &plain.stderr).len(), 2);
+    assert_eq!(
+        fs::read_to_string(sandbox.repo.join(".claude/skills/digest/SKILL.md")).unwrap(),
+        "# digest v1\n"
+    );
+    let words = "status digest --project --agent";
+    let stale = child(&sandbox, &format!("{words} claude"), revised()).await;
+    assert!(stale.stdout.contains(
+        "Run notes skills install digest --project --agent claude to replace it with this version's."
+    ));
+    let absent = child(&sandbox, &format!("{words} agents"), shipped()).await;
+    assert!(absent.stdout.contains("digest for agents: available\n"));
+    assert!(
+        absent
+            .stdout
+            .contains("Run notes skills install digest --project --agent agents to add it.")
+    );
+}
+
+/// Writes a source folder of these skills.
+fn source(root: &Path, names: &[&str]) {
+    for name in names {
+        fs::create_dir_all(root.join(name)).unwrap();
+        fs::write(root.join(name).join("SKILL.md"), format!("# {name}\n")).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn the_settings_name_a_skill_of_the_folder() {
+    let sandbox = sandbox();
+    let folder = sandbox.root.join("source");
+    source(&folder, &["digest", "notes"]);
+    let application = application_with(
+        skills(Vec::new())
+            .folder(&folder)
+            .install_as("digest", SkillInstall::Carried)
+            .optional("digest"),
+    );
+    let scenario = Scenario::default().build(Build::Source);
+    let plain = ["skills", "install", "--agent", "claude"];
+    run_application(&application, &sandbox, &plain, &scenario).await;
+    assert_eq!(held(&sandbox, CLAUDE), holds(&[("notes", "# notes")]));
+    let named = ["skills", "install", "digest", "--agent", "claude"];
+    run_application(&application, &sandbox, &named, &scenario).await;
+    assert_eq!(
+        held(&sandbox, CLAUDE),
+        holds(&[("digest", "# digest"), ("notes", "# notes")])
+    );
+}
+
+#[tokio::test]
+async fn a_setting_that_names_no_skill_of_the_folder_fails_when_the_folder_is_read() {
+    let sandbox = sandbox();
+    let folder = sandbox.root.join("source");
+    source(&folder, &["notes"]);
+    let missing = "The skills setting lists the skill digest without files";
+    for settings in [
+        skills(Vec::new()).folder(&folder).optional("digest"),
+        skills(Vec::new())
+            .folder(&folder)
+            .install_as("digest", SkillInstall::Carried),
+    ] {
+        let application = application_with(settings);
+        let scenario = Scenario::default().build(Build::Source);
+        let ran = run_application(&application, &sandbox, &["skills", "install"], &scenario).await;
+        assert_eq!(ran.status, 1);
+        assert!(ran.stderr.contains(missing), "{}", ran.stderr);
+    }
+}
+
+#[test]
+#[should_panic(expected = "holds a name that is not a skill name: Digest.")]
+fn optional_judges_the_name_at_the_call() {
+    let _ = skills(Vec::new()).optional("Digest");
+}
