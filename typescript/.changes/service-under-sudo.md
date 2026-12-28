@@ -1,1 +1,0 @@
-- Fix `service stop` and `service uninstall` under `sudo` on macOS, which said they stopped or removed the service while it kept running. `status`, `start`, `stop`, `restart`, and `uninstall` as root now act on the service of the user whose home the run was given.
