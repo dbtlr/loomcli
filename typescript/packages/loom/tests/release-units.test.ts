@@ -444,6 +444,22 @@ test('the first tool cut the public command writes passes, with library fragment
   await expect(releaseGuard(units.workspace, base, toolTag)).resolves.toEqual(passed);
 });
 
+test("a tool cut may also change the Cargo launcher's manifest and the Rust lockfile, and nothing beside them", async () => {
+  const units = unitsRepository();
+  const { base } = await cutTool(units, '--target', '0.23.0');
+  put(units.root, 'rust/launcher/Cargo.toml', '[package]\nversion = "0.23.0"\n');
+  put(units.root, 'rust/Cargo.lock', 'version = 4\n');
+  commit(units.root);
+  await expect(releaseGuard(units.workspace, base, toolTag)).resolves.toEqual(passed);
+
+  put(units.root, 'rust/launcher/src/lib.rs', '//! The launcher.\n');
+  commit(units.root);
+  await expect(releaseGuard(units.workspace, base, toolTag)).resolves.toMatchObject({
+    status: 1,
+    stderr: expect.stringContaining('../rust/launcher/src/lib.rs'),
+  });
+});
+
 test('a later tool cut with a narrative passes, and an edit to its section or history does not', async () => {
   const units = unitsRepository({ loom: '0.23.0' });
   const earlier =

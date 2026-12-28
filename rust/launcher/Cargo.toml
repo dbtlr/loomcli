@@ -1,9 +1,9 @@
 [package]
 name = "loomcli"
 description = "Run the standalone Loom CLI at the version pinned by a Cargo project"
-version = "0.22.0"
-# Publication belongs to the shared CLI release, after the matching binaries exist.
-publish = false
+# The Loom tool's version, which is the CLI a launcher without a pin runs. A cut of the tool sets it, and the
+# tool's release publishes this crate. See docs/maintaining/release-workflow.md.
+version = "0.23.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

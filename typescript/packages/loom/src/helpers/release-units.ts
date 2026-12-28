@@ -10,7 +10,7 @@ type UnitName = (typeof unitNames)[number];
 /**
  * One release unit: a set of packages that share one version, changelog, set of fragments, and tag.
  * Every release command and the PR guard read what differs between the units from here. Each path is
- * relative to the workspace directory.
+ * relative to the workspace directory, except those of `versionedBeside`.
  */
 interface ReleaseUnit {
   readonly name: UnitName;
@@ -35,6 +35,8 @@ interface ReleaseUnit {
   readonly binaries: boolean;
   /** GitHub's `make_latest`, which its API types as a string. A later version that is the latest stays so. */
   readonly makeLatest: 'false' | 'true';
+  /** The files outside the workspace, from the git root, that its cut also sets the version in. */
+  readonly versionedBeside: readonly string[];
 }
 
 /** The directory of the `@loomcli/loom` package, which makes a package the tool. */
@@ -55,6 +57,7 @@ const libraries: ReleaseUnit = {
   tagPrefix: 'typescript/v',
   // The manifests carry 0.0.0 until the initial cut, and it is never published, tagged, or released.
   unreleasedThrough: '0.0.0',
+  versionedBeside: [],
 };
 
 // The tool shared the libraries' version, tag, changelog, and Release through 0.22.0.
@@ -75,6 +78,8 @@ const loom: ReleaseUnit = {
   synchronized: false,
   tagPrefix: 'loom/v',
   unreleasedThrough: lastSharedVersion,
+  // The Cargo launcher runs the tool at its own version. `rust/scripts/release.mjs guard` checks what changes in them.
+  versionedBeside: ['rust/Cargo.lock', 'rust/launcher/Cargo.toml'],
 };
 
 /** The two release units of the workspace, by name. */

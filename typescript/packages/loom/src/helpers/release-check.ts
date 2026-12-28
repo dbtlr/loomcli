@@ -28,6 +28,7 @@ import {
   currentVersion,
   git,
   gitLine,
+  readPlacement,
   readRegularFile,
   readRegularFileBytes,
   readUnit,
@@ -171,11 +172,13 @@ export async function checkRelease(
       throw new Error(onlyVersionField(path));
     }
   }
+  const { up } = await readPlacement(checkout);
   const allowed = new Set([
     unit.changelog,
     ...(unit.synchronized ? ['pnpm-lock.yaml'] : []),
     ...packages.map((each) => each.path),
     ...release.fragments.map((fragment) => `${unit.changes}/${fragment.name}`),
+    ...unit.versionedBeside.map((path) => `${up}${path}`),
   ]);
   for (const path of changed) {
     if (!allowed.has(path)) {

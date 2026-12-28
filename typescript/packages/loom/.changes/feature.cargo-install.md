@@ -1,0 +1,1 @@
+- Install the [Cargo launcher](../../../docs/toolchain/install.md#install-loom-with-cargo) from crates.io with `cargo install loomcli`, which provides `loom` and `cargo loom`. From 0.23.0 on, each release of `loom` publishes a launcher at the same version, and that is the CLI it runs in a project without a pin.

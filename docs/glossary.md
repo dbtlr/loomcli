@@ -1291,7 +1291,7 @@ The skill `loom init` writes as a managed file at `.agents/skills/loom-changelog
 _Avoid_: Changelog guide, release skill
 
 **Cargo launcher**:
-The Rust program in the `loomcli` crate that runs the [standalone Loom toolchain](toolchain/install.md#install-loom-with-cargo) as `loom` or `cargo loom`. It selects the version pinned in the Cargo manifest or its own fixed default.
+The Rust program in the `loomcli` crate that runs the [standalone Loom toolchain](toolchain/install.md#install-loom-with-cargo) as `loom` or `cargo loom`. It selects the version pinned in the Cargo manifest or its own fixed default. It is published with each tool release, at the [tool's version](maintaining/release-workflow.md#the-cargo-launcher).
 _Avoid_: Launcher package, language adapter
 
 **Launcher package**:

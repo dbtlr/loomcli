@@ -1,5 +1,5 @@
 ---
-description: Local and CI checks for PR fragments, library versions, normal or initial release cuts, and the version of the Rust crates.
+description: Local and CI checks for PR fragments, library versions, normal or initial release cuts, and the versions of the Rust crates and the Cargo launcher.
 binds: mixed
 ---
 
@@ -78,7 +78,7 @@ A tool release PR must satisfy every check:
 - The local Git tag `typescript/v<version>` exists for the version the libraries carry at the head, so the libraries that `loom init` pins are released. A clone that lacks the tag fetches it with `git fetch --tags`.
 - The authoring skill, `typescript/packages/loom/skills/loom-typescript/SKILL.md`, names the libraries' version as its `metadata.version`.
 - The changelog preserves its introduction and earlier releases, and the new section is what `loom changelog write` compiles from the base, with an optional narrative under the same rules as a library release. It has no material-change report. When the base has no tool changelog, the head creates it as `loom changelog write` does, with the `# Changelog` title and the new section.
-- The diff contains only the version field, the new changelog section, and consumed-fragment deletions. Retained files keep their modes.
+- The diff contains only the version field, the new changelog section, consumed-fragment deletions, and the [Cargo launcher's version](#the-cargo-launcher) in `rust/launcher/Cargo.toml` and `rust/Cargo.lock`. Retained files keep their modes.
 
 ### Both units
 
@@ -105,10 +105,19 @@ A title that begins with `chore(rust): Release` must match that form, and its pu
 - The version in `[workspace.package]` and in each of the six requirements is the title version. It is a stable version above the one at the merge base.
 - No tag `rust/v<version>` exists.
 - `rust/CHANGELOG.md` has a section for the version, and `rust/.changes/` holds no pending fragment.
-- Every `blob/` and `tree/` link into `dbtlr/loomcli` in a published crate's README names `rust/v<version>`.
+- Every `blob/` and `tree/` link into `dbtlr/loomcli` in a library crate's README names `rust/v<version>`.
 - The authoring skill, `rust/skills/loom-rust/SKILL.md`, names the version as its `metadata.version`.
 
 Success prints `Rust release checks passed.` and exits with status 0. A pull request that fails a check exits with status 1 and names each one. Invalid arguments exit with status 2.
+
+## The Cargo launcher
+
+The [Cargo launcher](release-workflow.md#the-cargo-launcher) is published at the tool's version, so `rust/scripts/release.mjs guard` holds the two together on every pull request, whatever its title:
+
+- The version in `rust/launcher/Cargo.toml`, the version of `loomcli` in `rust/Cargo.lock`, and the version in `typescript/packages/loom/package.json` are the same at the head.
+- In a pull request whose title begins with `chore(release)`, `rust/launcher/Cargo.toml` and `rust/Cargo.lock` differ from the merge base in the launcher's version alone.
+
+The guard names the file and the version to set. Once the two agree on `main`, an ordinary pull request can change neither.
 
 ## GitHub Actions
 
