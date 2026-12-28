@@ -47,16 +47,19 @@ When the Application's name differs from the `bin` key, a binary that `install.s
 
 ## Publish the release shape
 
-`install.sh` and self-update read one [release shape](../../../../../../docs/toolchain/install.md#the-release-shape), which your release workflow publishes. For `notes` 1.4.0 without a tag prefix, run these steps after committing the cut.
+`install.sh` and self-update read one [release shape](../../../../../../docs/toolchain/install.md#the-release-shape), which your release workflow publishes. For `notes` 1.4.0 without a tag prefix, commit the cut and push the tag `v1.4.0` on that commit. Then run these steps on that commit.
 
 ```sh
 for platform in darwin-arm64 linux-x64 linux-arm64 linux-x64-musl linux-arm64-musl; do
   npx loom build --release --target "bun-$platform" --out "dist/notes-$platform"
 done
 (cd dist && sha256sum notes-* > SHA256SUMS)
-gh release create v1.4.0 dist/notes-* dist/SHA256SUMS --notes "$(npx loom changelog notes 1.4.0)"
+notes=$(npx loom changelog notes 1.4.0) || exit 1
+gh release create v1.4.0 dist/notes-* dist/SHA256SUMS --verify-tag --notes "$notes"
 ```
 
+- **Push the tag first.** Without `--verify-tag`, `gh release create` creates a missing tag on the newest commit of the default branch, which may not be the commit you built.
+- **Read the notes before you publish.** With `loom changelog notes` inside the `gh` command, a failure there still publishes the release, with empty notes.
 - **Name each file for its asset.** A binary's default output is `dist/<name>`, so each call would overwrite the last. The uploaded file's name must be the asset the binary baked, because self-update requests that name.
 - **List every asset in `SHA256SUMS`.** A release without the file, or without a line for an asset, installs nothing.
 - **Publish the release with every file in it.** `install.sh` with no version downloads from the latest release as soon as it is public. `gh release create` with the files, as above, uploads them to a draft and then publishes it. A workflow that uploads in a later step creates the release with `--draft` and publishes it last.

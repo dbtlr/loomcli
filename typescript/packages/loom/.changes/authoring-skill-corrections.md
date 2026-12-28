@@ -1,0 +1,3 @@
+- Fix the release example in both authoring skills. It stops when `loom changelog notes` fails, instead of publishing a release with empty notes. It also publishes only from a tag you pushed, so `gh` cannot create the tag on a commit you did not build.
+- Correct what both authoring skills say about `loom.config.json`, which sets keys such as `tagPrefix` and `postInstall` as well as paths.
+- Correct two passages in the TypeScript authoring skill. `globalOption()` returns a new Application, so its calls chain into the `configured` value. An output view that throws a failure class keeps that class's code.
