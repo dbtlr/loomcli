@@ -1,7 +1,8 @@
 /*
  * Acceptance plan for the shell steps of `.github/workflows/release.yml` that read a plan. Each case
  * runs the step's own script with a stand-in for the installed release tool, so a refused plan of
- * the tool leaves the libraries free to publish, and no plan's text reaches a shell as code.
+ * the tool leaves the libraries free to publish, and no plan's text reaches a shell as code. The jobs of
+ * the Cargo launcher are read for when they run and for what the one that can publish may do.
  */
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, readFileSync } from 'node:fs';
@@ -21,12 +22,17 @@ const workflow = z
     jobs: z.record(
       z.string(),
       z.object({
+        environment: z.string().optional(),
         if: z.string().optional(),
+        needs: z.union([z.string(), z.array(z.string())]).optional(),
+        permissions: z.record(z.string(), z.string()),
         steps: z.array(
           z.object({
             env: z.record(z.string(), z.string()).optional(),
+            if: z.string().optional(),
             name: z.string(),
             run: z.string().optional(),
+            uses: z.string().optional(),
           }),
         ),
       }),
@@ -266,7 +272,7 @@ test('each artifact is uploaded over the one an earlier attempt of the run left'
     'utf8',
   );
   const uploads = source.split('actions/upload-artifact@').slice(1);
-  expect(uploads).toHaveLength(2);
+  expect(uploads).toHaveLength(3);
   for (const upload of uploads) {
     expect(upload.split('- name:')[0]).toContain('overwrite: true');
   }
@@ -309,3 +315,73 @@ test.each([
     });
   },
 );
+
+const finished = { binaries: 'success', build: 'success', publish: 'success', record: 'success' };
+const idle = { binaries: 'skipped', build: 'skipped', publish: 'skipped', record: 'skipped' };
+
+test.each([
+  ['a tool release that is recorded', finished, 'made', true],
+  ['a run with nothing to do for either unit', idle, 'made', true],
+  ['libraries released alone', { ...finished, binaries: 'skipped' }, 'made', true],
+  ['a refused plan of the tool', finished, 'refused', false],
+  ['a failed build', { ...idle, binaries: 'success', build: 'failure' }, 'made', false],
+  ['a failed publication', { ...finished, publish: 'failure', record: 'skipped' }, 'made', false],
+  [
+    'failed binaries, with the libraries recorded',
+    { ...finished, binaries: 'failure' },
+    'made',
+    false,
+  ],
+  ['a failed record', { ...finished, record: 'failure' }, 'made', false],
+])('after %s, the launcher is planned: %#', (_case, results, toolPlan, runs) => {
+  const job = workflow.jobs.launcher_plan;
+  const needs = {
+    ...Object.fromEntries(Object.entries(results).map(([name, result]) => [name, { result }])),
+    plan: { outputs: { toolPlan }, result: 'success' },
+  };
+  expect(new Set([job?.needs].flat())).toEqual(new Set(Object.keys(needs)));
+  expect(evaluate(job?.if, needs)).toBe(String(runs));
+});
+
+test('the launcher is checked only when it is missing, and published only once it is checked', () => {
+  const { launcher_check: check, launcher_publish: publish } = workflow.jobs;
+  for (const missing of ['true', 'false', '']) {
+    const needs = { launcher_plan: { outputs: { publish: missing } } };
+    expect(evaluate(check?.if, needs)).toBe(String(missing === 'true'));
+  }
+  for (const result of ['success', 'failure', 'skipped']) {
+    const needs = { launcher_check: { result } };
+    expect(evaluate(publish?.if, needs)).toBe(String(result === 'success'));
+  }
+});
+
+test('a job that can ask for a token compiles nothing, restores no cache, and runs under the release environment', () => {
+  const holders = Object.entries(workflow.jobs).filter(
+    ([, { permissions }]) => permissions['id-token'] !== undefined,
+  );
+  expect(holders.map(([name]) => name)).toEqual(['publish', 'launcher_publish']);
+  for (const [, { environment, steps }] of holders) {
+    expect(environment).toBe('release');
+    const actions = steps.flatMap(({ uses }) => (uses === undefined ? [] : [uses.split('@')[0]]));
+    expect(actions.filter((action) => action?.includes('cache'))).toEqual([]);
+    const commands = steps.map((step) => step.run ?? '').join('\n');
+    expect(commands).not.toMatch(/cargo |pnpm |npm (?:ci|install)|release\.mjs" package/u);
+  }
+});
+
+test('the launcher leaves the Rust workflow to the library crates', () => {
+  const rust = readFileSync(
+    new URL('../../../../.github/workflows/release-rust.yml', import.meta.url),
+    'utf8',
+  );
+  expect(rust).not.toContain('--unit');
+  for (const { steps } of [
+    workflow.jobs.launcher_plan,
+    workflow.jobs.launcher_check,
+    workflow.jobs.launcher_publish,
+  ].flatMap((job) => job ?? [])) {
+    const calls = steps.flatMap(({ run }) => run?.match(/release\.mjs"? \w+.*/gu) ?? []);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.filter((call) => !call.includes('--unit launcher'))).toEqual([]);
+  }
+});

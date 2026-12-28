@@ -1,8 +1,9 @@
 name: Release Rust
 
-# Publishes the eight Rust crates when the version in rust/Cargo.toml changes on main, then records the annotated
+# Publishes the eight Rust library crates when the version in rust/Cargo.toml changes on main, then records the annotated
 # tag and the GitHub Release. Every push to main runs it, and a run in which nothing is missing ends in plan.
 # crates.io trusts this file by its name and the release environment, so renaming either stops publication.
+# The Cargo launcher is not among them. release.yml publishes it with the loom tool.
 # See rust/docs/maintaining/release.md.
 
 on:

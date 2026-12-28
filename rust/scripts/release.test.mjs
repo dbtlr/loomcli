@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { gzipSync } from 'node:zlib';
 
 const script = fileURLToPath(new URL('release.mjs', import.meta.url));
 const temporary = mkdtempSync(join(realpathSync(tmpdir()), 'loom-release-test-'));
@@ -61,6 +62,37 @@ function run(command, args, options) {
 }
 
 const digest = (text) => createHash('sha256').update(text).digest('hex');
+
+/** The bytes of a crate file: a gzipped tar of the given texts. Its source also runs in the stand-in for cargo. */
+function crateFile(files, gzip) {
+  const blocks = Object.entries(files).flatMap(([name, text]) => {
+    const [header, content] = [Buffer.alloc(512), Buffer.from(text)];
+    // Each field sits at its offset in the ustar header, whose other bytes stay zero.
+    header.write(name);
+    header.write('0000644', 100);
+    header.write(content.length.toString(8).padStart(11, '0'), 124);
+    header.write('        0', 148);
+    header.write('ustar', 257);
+    header.write('00', 263);
+    const sum = header.reduce((total, byte) => total + byte, 0);
+    header.write(sum.toString(8).padStart(7, '0'), 148);
+    return [header, content, Buffer.alloc((512 - (content.length % 512)) % 512)];
+  });
+  return gzip(Buffer.concat([...blocks, Buffer.alloc(1024)]));
+}
+
+/** The launcher's crate, as cargo packages it at a commit. `vcs` replaces what cargo records of the checkout. */
+function launcherCrate(
+  version,
+  commit,
+  vcs = { git: { sha1: commit }, path_in_vcs: 'rust/launcher' },
+) {
+  const files = { [`loomcli-${version}/Cargo.toml`]: `version = "${version}"\n` };
+  if (vcs !== undefined && vcs !== null) {
+    files[`loomcli-${version}/.cargo_vcs_info.json`] = JSON.stringify(vcs);
+  }
+  return crateFile(files, gzipSync);
+}
 
 /**
  * Stands in for `gh api --include`, printing what gh prints: the status line, the headers, and the
@@ -102,6 +134,13 @@ if (args[0] !== 'api' || !args.includes('--include')) {
     answer('201 Created', {});
   }
   writeFileSync(process.env.STAND_IN_GITHUB, JSON.stringify(state));
+} else if (path in (state.bodies ?? {})) {
+  const value = state.bodies[path];
+  typeof value === 'string'
+    ? process.stdout.write('HTTP/2.0 200 OK\\nContent-Type: application/octet-stream\\r\\n\\r\\n' + value)
+    : answer('200 OK', value);
+} else if (path.startsWith('compare/') || path.startsWith('releases/assets/')) {
+  answer('404 Not Found', { message: 'Not Found' });
 } else {
   const [, kind, key] = /^(git\\/ref|git\\/tags|releases\\/tags)\\/(.*)$/.exec(path);
   const found = {
@@ -126,10 +165,25 @@ const args = process.argv.slice(2);
 const call = { program: 'cargo', args, cwd: process.cwd() };
 appendFileSync(process.env.STAND_IN_CALLS, JSON.stringify(call) + '\\n');
 const after = (flag) => args.flatMap((arg, index) => (arg === flag ? [args[index + 1]] : []));
-const version = /^version = "(.*)"/m.exec(readFileSync('Cargo.toml', 'utf8'))[1];
+const { gzipSync } = require('node:zlib');
+${crateFile}
+${launcherCrate}
+const versionIn = (manifest) => /^version = "(.*)"/m.exec(readFileSync(manifest, 'utf8'))[1];
+if (args[0] === 'install') {
+  const version = versionIn(after('--path')[0] + '/Cargo.toml');
+  mkdirSync(after('--root')[0] + '/bin', { recursive: true });
+  for (const name of ['loom', 'cargo-loom']) {
+    const { STAND_IN_BROKEN: broken, STAND_IN_CALLS: calls } = process.env;
+    const text = name === broken ? 'loom v0.0.1' : 'loom v' + version;
+    const script = '#!/bin/sh\\necho "$0 $*|$PWD|$HOME|$XDG_CACHE_HOME" >> ' + calls + '.commands\\necho "' + text + '"\\n';
+    writeFileSync(after('--root')[0] + '/bin/' + name, script, { mode: 0o755 });
+  }
+  process.exit(process.env.STAND_IN_REFUSE === 'install' ? 101 : 0);
+}
 const commit = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
-const bytes = (crate) => crate + ' ' + version + ' ' + commit;
 for (const crate of after('-p')) {
+  const version = versionIn(crate === 'loomcli' ? 'launcher/Cargo.toml' : 'Cargo.toml');
+  const bytes = crate === 'loomcli' ? launcherCrate(version, commit) : crate + ' ' + version + ' ' + commit;
   const { STAND_IN_REFUSE: any, STAND_IN_REFUSE_UPLOAD: upload } = process.env;
   if (crate === any || (args[0] === 'publish' && crate === upload)) {
     process.stderr.write('error: ' + crate + ' is refused\\n');
@@ -138,9 +192,9 @@ for (const crate of after('-p')) {
   if (args[0] === 'package') {
     const folder = after('--target-dir')[0] + '/package';
     mkdirSync(folder, { recursive: true });
-    writeFileSync(folder + '/' + crate + '-' + version + '.crate', bytes(crate));
+    writeFileSync(folder + '/' + crate + '-' + version + '.crate', bytes);
   } else {
-    const cksum = createHash('sha256').update(bytes(crate)).digest('hex');
+    const cksum = createHash('sha256').update(bytes).digest('hex');
     mkdirSync(process.env.STAND_IN_INDEX + '/lo/om', { recursive: true });
     const line = JSON.stringify({ name: crate, vers: version, cksum, yanked: false });
     appendFileSync(process.env.STAND_IN_INDEX + '/lo/om/' + crate, line + '\\n');
@@ -184,6 +238,7 @@ class Fixture {
     this.write('rust/.changes/README.md', '# Change fragments\n');
     this.write('rust/CHANGELOG.md', '# Changelog\n');
     this.write('LICENSE', 'MIT License\n');
+    this.launch('0.22.0');
     this.cut('0.22.0');
     this.first = this.commit('chore(rust): Release rust/v0.22.0 - commands');
   }
@@ -263,6 +318,41 @@ metadata:
       'rust/CHANGELOG.md',
       '# Changelog\n',
       `# Changelog\n\n## v${version} - 2026-12-26\n\n- Add a command.\n`,
+    );
+  }
+
+  /** Writes what a cut of the loom tool changes: its version, and the launcher's beside it. */
+  launch(version, { launcher = version, lock = launcher } = {}) {
+    this.write(
+      'typescript/packages/loom/package.json',
+      `${JSON.stringify({ name: '@loomcli/loom', version })}\n`,
+    );
+    this.write(
+      'rust/launcher/Cargo.toml',
+      `[package]
+name = "loomcli"
+version = "${launcher}"
+
+[dependencies]
+loomcli-style.workspace = true
+semver = { version = "1" }
+`,
+    );
+    this.write(
+      'rust/Cargo.lock',
+      `version = 4
+
+[[package]]
+name = "loomcli"
+version = "${lock}"
+dependencies = [
+ "semver",
+]
+
+[[package]]
+name = "semver"
+version = "1.0.28"
+`,
     );
   }
 
@@ -601,9 +691,10 @@ describe('package', () => {
       maxBuffer: 64 * 1024 * 1024,
     });
     assert.equal(metadata.status, 0, metadata.stderr);
-    const publishable = JSON.parse(metadata.stdout).packages.filter(
-      ({ publish }) => publish === null,
-    );
+    // The launcher is published with the loom tool, and no command without --unit launcher names it.
+    const packages = JSON.parse(metadata.stdout).packages.filter(({ publish }) => publish === null);
+    assert.ok(packages.some(({ name }) => name === 'loomcli'));
+    const publishable = packages.filter(({ name }) => name !== 'loomcli');
 
     assert.deepEqual([...order].sort(), publishable.map(({ name }) => name).sort());
     const required = new Set();
@@ -1209,4 +1300,470 @@ describe('arguments', () => {
       assert.match(result.stderr, /Usage: release\.mjs/u);
     });
   }
+});
+
+describe('the launcher', () => {
+  const platforms = [
+    'darwin-arm64',
+    'darwin-x64',
+    'linux-arm64',
+    'linux-arm64-musl',
+    'linux-x64',
+    'linux-x64-musl',
+  ];
+  const assets = platforms.map((platform) => `loom-${platform}`);
+
+  /** Serves crates.io's index, which the script reads for loomcli-style, with the given versions. */
+  const withStyle = (...versions) => [
+    '--import',
+    `data:text/javascript,${encodeURIComponent(`
+      const lines = ${JSON.stringify(
+        versions
+          .map((vers) =>
+            JSON.stringify({ cksum: digest(vers), name: 'loomcli-style', vers, yanked: false }),
+          )
+          .join('\n'),
+      )};
+      const real = globalThis.fetch;
+      globalThis.fetch = async (url, options) =>
+        String(url) === 'https://index.crates.io/lo/om/loomcli-style' ? new Response(lines) : real(url, options);
+    `)}`,
+  ];
+
+  /** The tool's GitHub Release as the API gives it, after `change` edits it. */
+  function toolRelease(change = () => {}) {
+    const release = {
+      assets: [...assets, 'loomcli-loom-0.23.0.tgz', 'SHA256SUMS'].map((name, index) => ({
+        digest: `sha256:${digest(name)}`,
+        id: index + 1,
+        name,
+        size: 10,
+        state: 'uploaded',
+      })),
+      draft: false,
+      tag_name: 'loom/v0.23.0',
+    };
+    const answers = {
+      onMain: 'ahead',
+      release,
+      sums: assets.map((name) => `${digest(name)}  ${name}\n`).join(''),
+    };
+    change(answers);
+    return answers;
+  }
+
+  /** A repository whose tool and launcher are both cut to 0.23.0, and whose tool is released. */
+  function releasedFixture(change) {
+    const fixture = new Fixture();
+    fixture.launch('0.23.0');
+    fixture.cutCommit = fixture.commit('chore(release): Release loom/v0.23.0 - a tool');
+    fixture.write('docs/page.md', 'A page.\n');
+    fixture.later = fixture.commit('docs: add a page');
+    fixture.release(fixture.cutCommit, change);
+    mkdirSync(fixture.index, { recursive: true });
+    const dl = `${pathToFileURL(fixture.home).href}/crates/{crate}/{version}/download`;
+    writeFileSync(join(fixture.index, 'config.json'), JSON.stringify({ dl }));
+    return fixture;
+  }
+
+  Fixture.prototype.release = function release(tag, change) {
+    const { onMain, release: body, sums } = toolRelease(change);
+    const id = body?.assets.find(({ name }) => name === 'SHA256SUMS')?.id;
+    const bodies = {
+      [`compare/${tag}...main?per_page=1`]: { status: onMain },
+      ...(body === undefined ? {} : { 'releases/tags/loom/v0.23.0': body }),
+      ...(id === undefined ? {} : { [`releases/assets/${id}`]: sums }),
+    };
+    const refs =
+      tag === undefined ? {} : { 'refs/tags/loom/v0.23.0': { sha: 'e'.repeat(40), type: 'tag' } };
+    const tags = { ['e'.repeat(40)]: { sha: tag, type: 'commit' } };
+    writeFileSync(this.github, JSON.stringify({ bodies, refs, releases: [], tags }));
+  };
+
+  /** Puts a crate file on the registry, as an upload does. */
+  function upload(fixture, bytes, cksum = digest(bytes)) {
+    const folder = join(fixture.home, 'crates/loomcli/0.23.0');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'download'), bytes);
+    fixture.list('loomcli', '0.23.0', cksum);
+  }
+
+  const index = (fixture) => pathToFileURL(fixture.index).href;
+
+  async function plan(fixture, { style = ['0.22.0'] } = {}) {
+    const outputs = join(fixture.home, 'outputs');
+    writeFileSync(outputs, '');
+    const result = await fixture.run(['plan', '--unit=launcher', `--index=${index(fixture)}`], {
+      env: { GITHUB_OUTPUT: outputs },
+      node: withStyle(...style),
+    });
+    return { ...result, outputs: readFileSync(outputs, 'utf8') };
+  }
+
+  const uploads = (fixture) =>
+    fixture
+      .recorded('cargo')
+      .filter(({ args }) => args[0] === 'publish')
+      .map(({ args }) => args[args.indexOf('-p') + 1]);
+
+  /** A released fixture at the launcher's commit, with its package checked. */
+  async function packagedFixture(change) {
+    const fixture = releasedFixture(change);
+    fixture.git('switch', '--quiet', '--detach', fixture.cutCommit);
+    const packaged = await fixture.run(['package', '--unit=launcher', `--sums=${fixture.sums}`]);
+    assert.equal(packaged.code, 0, packaged.stderr);
+    return fixture;
+  }
+
+  const publish = (fixture, args = [], env = {}) =>
+    fixture.run(
+      [
+        'publish',
+        '--unit=launcher',
+        `--sums=${fixture.sums}`,
+        '--registry=local',
+        `--index=${index(fixture)}`,
+        ...args,
+      ],
+      { env, node: withStyle('0.22.0') },
+    );
+
+  test('takes its commit from its own manifest, whatever landed later', async () => {
+    const fixture = releasedFixture();
+    fixture.cut('0.24.0');
+    fixture.commit('chore(rust): Release rust/v0.24.0 - services');
+
+    const result = await fixture.run(['commit', '--unit=launcher']);
+
+    assert.equal(result.stdout, `${fixture.cutCommit}\n`);
+  });
+
+  test('plans a first publication from the complete release of the tool', async () => {
+    const result = await plan(releasedFixture());
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.outputs, 'version=0.23.0\npublish=true\n');
+  });
+
+  test('accepts a tool tagged at a later commit of main than the launcher', async () => {
+    const fixture = releasedFixture();
+    fixture.release(fixture.later);
+    fixture.git('switch', '--quiet', '--detach', fixture.cutCommit);
+
+    const result = await plan(fixture);
+
+    assert.equal(result.code, 0, result.stderr);
+  });
+
+  const asset = (answers, name) => answers.release.assets.find((each) => each.name === name);
+  const refusals = [
+    [
+      'no Release',
+      (answers) => delete answers.release,
+      /GitHub Release loom\/v0\.23\.0 is not published/u,
+    ],
+    ['a draft', (answers) => (answers.release.draft = true), /not published/u],
+    ['a tag off main', (answers) => (answers.onMain = 'diverged'), /not on main/u],
+    [
+      'a missing binary',
+      ({ release }) =>
+        (release.assets = release.assets.filter(({ name }) => name !== 'loom-darwin-x64')),
+      /lacks loom-darwin-x64/u,
+    ],
+    [
+      'an unfinished upload',
+      (answers) => (asset(answers, 'loom-linux-x64').state = 'starter'),
+      /lacks loom-linux-x64/u,
+    ],
+    [
+      'an empty asset',
+      (answers) => (asset(answers, 'loom-linux-x64').size = 0),
+      /lacks loom-linux-x64/u,
+    ],
+    [
+      'no SHA256SUMS',
+      ({ release }) =>
+        (release.assets = release.assets.filter(({ name }) => name !== 'SHA256SUMS')),
+      /lacks SHA256SUMS/u,
+    ],
+    [
+      'a wrong checksum',
+      (answers) =>
+        (answers.sums = answers.sums.replace(digest('loom-linux-arm64'), digest('other'))),
+      /SHA256SUMS .*loom-linux-arm64/u,
+    ],
+    [
+      'a checksum listed twice with two digests',
+      (answers) => (answers.sums += `${digest('other')}  loom-linux-x64\n`),
+      /SHA256SUMS .*loom-linux-x64/u,
+    ],
+    [
+      'a binary SHA256SUMS leaves out',
+      (answers) => (answers.sums = answers.sums.replace(/^.*loom-darwin-arm64\n/mu, '')),
+      /SHA256SUMS .*loom-darwin-arm64/u,
+    ],
+  ];
+  for (const [name, change, expected] of refusals) {
+    test(`is not planned or published over ${name}`, async () => {
+      const planned = await plan(releasedFixture(change));
+
+      assert.equal(planned.code, 1);
+      assert.match(planned.stderr, expected);
+      assert.equal(planned.outputs, '');
+
+      const fixture = await packagedFixture(change);
+      const published = await publish(fixture);
+      assert.equal(published.code, 1);
+      assert.match(published.stderr, expected);
+      assert.deepEqual(uploads(fixture), []);
+    });
+  }
+
+  test('is not planned while the tool has no tag, or its tag carries another version', async () => {
+    const untagged = releasedFixture();
+    untagged.release(undefined);
+    assert.match((await plan(untagged)).stderr, /tag loom\/v0\.23\.0 is missing/u);
+
+    const other = releasedFixture();
+    other.release(other.first);
+    assert.match((await plan(other)).stderr, /package\.json at .* 0\.22\.0/u);
+  });
+
+  test('names every condition the release fails in one run', async () => {
+    const result = await plan(
+      releasedFixture((answers) => {
+        answers.onMain = 'diverged';
+        asset(answers, 'loom-linux-x64').size = 0;
+      }),
+      { style: [] },
+    );
+
+    assert.match(result.stderr, /not on main[\s\S]*lacks loom-linux-x64[\s\S]*loomcli-style/u);
+  });
+
+  test('needs a loomcli-style on crates.io that its requirement accepts', async () => {
+    for (const style of ['0.21.9', '0.23.0', '0.22.1-rc.1']) {
+      const result = await plan(releasedFixture(), { style: [style] });
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /loomcli-style .*0\.22\.0/u);
+    }
+    assert.equal((await plan(releasedFixture(), { style: ['0.22.3'] })).code, 0);
+  });
+
+  test('has nothing to plan once crates.io lists the crate from its commit', async () => {
+    const fixture = releasedFixture((answers) => delete answers.release);
+    upload(fixture, launcherCrate('0.23.0', fixture.cutCommit));
+
+    const result = await plan(fixture);
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.outputs, 'version=0.23.0\npublish=false\n');
+  });
+
+  const conflicts = [
+    [
+      'another commit',
+      () => ({ git: { sha1: 'a'.repeat(40) }, path_in_vcs: 'rust/launcher' }),
+      /a{40}/u,
+    ],
+    [
+      'a changed checkout',
+      (sha1) => ({ git: { dirty: true, sha1 }, path_in_vcs: 'rust/launcher' }),
+      /changed/u,
+    ],
+    ['another folder', (sha1) => ({ git: { sha1 }, path_in_vcs: 'elsewhere' }), /elsewhere/u],
+    ['no recorded commit', () => null, /records no commit/u],
+  ];
+  for (const [name, vcs, expected] of conflicts) {
+    test(`stops over a published crate from ${name}`, async () => {
+      const fixture = await packagedFixture();
+      upload(fixture, launcherCrate('0.23.0', fixture.cutCommit, vcs(fixture.cutCommit)));
+
+      for (const result of [await plan(fixture), await publish(fixture)]) {
+        assert.equal(result.code, 1);
+        assert.match(result.stderr, expected);
+        assert.match(result.stderr, /When the launcher stops/u);
+      }
+      assert.deepEqual(uploads(fixture), []);
+    });
+  }
+
+  test('does not trust a download whose checksum differs from the index', async () => {
+    const fixture = releasedFixture();
+    upload(fixture, launcherCrate('0.23.0', fixture.cutCommit), digest('other'));
+
+    const result = await plan(fixture);
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /checksum/u);
+  });
+
+  test('installs its package outside any project and runs both commands', async () => {
+    const fixture = await packagedFixture();
+
+    const commands = readFileSync(`${fixture.calls}.commands`, 'utf8').trim().split('\n');
+    assert.equal(commands.length, 2);
+    assert.match(commands[0], /\/bin\/loom --version\|/u);
+    assert.match(commands[1], /\/bin\/cargo-loom loom --version\|/u);
+    for (const command of commands) {
+      const [, folder, home, cache] = command.split('|');
+      assert.ok(!folder.startsWith(fixture.root));
+      assert.ok(!existsSync(home), 'The home folder was made for the check and is removed.');
+      assert.equal(cache, '');
+    }
+    const crate = launcherCrate('0.23.0', fixture.cutCommit);
+    assert.equal(readFileSync(fixture.sums, 'utf8'), `${digest(crate)}  loomcli-0.23.0.crate\n`);
+  });
+
+  test('is not packaged when it does not install or a command prints another version', async () => {
+    for (const env of [
+      { STAND_IN_REFUSE: 'install' },
+      { STAND_IN_BROKEN: 'loom' },
+      { STAND_IN_BROKEN: 'cargo-loom' },
+    ]) {
+      const fixture = releasedFixture();
+      fixture.git('switch', '--quiet', '--detach', fixture.cutCommit);
+
+      const result = await fixture.run(['package', '--unit=launcher', `--sums=${fixture.sums}`], {
+        env,
+      });
+
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /install|loom v0\.0\.1/u);
+      assert.ok(!existsSync(fixture.sums));
+    }
+  });
+
+  test('publishes alone, and a second run uploads nothing', async () => {
+    const fixture = await packagedFixture();
+
+    const checked = await publish(fixture, ['--check-only']);
+    assert.equal(checked.code, 0, checked.stderr);
+    assert.deepEqual(uploads(fixture), []);
+    const first = await publish(fixture);
+    assert.equal(first.code, 0, first.stderr);
+    assert.deepEqual(uploads(fixture), ['loomcli']);
+
+    const crate = launcherCrate('0.23.0', fixture.cutCommit);
+    mkdirSync(join(fixture.home, 'crates/loomcli/0.23.0'), { recursive: true });
+    writeFileSync(join(fixture.home, 'crates/loomcli/0.23.0/download'), crate);
+    const second = await publish(fixture);
+    assert.equal(second.code, 0, second.stderr);
+    assert.match(second.stdout, /Nothing to publish/u);
+    assert.deepEqual(uploads(fixture), ['loomcli']);
+  });
+
+  test('publishes in a later run from the same commit after a refused upload', async () => {
+    const fixture = await packagedFixture();
+    const refused = await publish(fixture, [], { STAND_IN_REFUSE_UPLOAD: 'loomcli' });
+    assert.equal(refused.code, 1);
+    assert.match(refused.stderr, /cargo publish failed for loomcli/u);
+    fixture.git('switch', '--quiet', 'main');
+    assert.equal((await plan(fixture)).outputs, 'version=0.23.0\npublish=true\n');
+    fixture.git('switch', '--quiet', '--detach', fixture.cutCommit);
+
+    assert.equal((await publish(fixture)).code, 0);
+
+    const line = readFileSync(join(fixture.index, 'lo/om/loomcli'), 'utf8');
+    assert.equal(JSON.parse(line).cksum, digest(launcherCrate('0.23.0', fixture.cutCommit)));
+  });
+
+  test('is not published when its package differs from the checked one', async () => {
+    const fixture = await packagedFixture();
+    writeFileSync(fixture.sums, `${digest('other')}  loomcli-0.23.0.crate\n`);
+
+    const result = await publish(fixture);
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /does not hold the checksum of loomcli/u);
+    assert.deepEqual(uploads(fixture), []);
+  });
+
+  test('has no record of its own, and an unknown unit is refused', async () => {
+    const fixture = releasedFixture();
+    assert.equal((await fixture.run(['record', '--unit=launcher', '--notes=notes'])).code, 2);
+    const unknown = await fixture.run(['plan', '--unit=loom']);
+    assert.equal(unknown.code, 2);
+    assert.match(unknown.stderr, /--unit takes libraries or launcher/u);
+  });
+
+  test('is never named by a command of the libraries', async () => {
+    const fixture = releasedFixture();
+    fixture.git('switch', '--quiet', '--detach', fixture.first);
+    await fixture.run(['package', `--sums=${fixture.sums}`]);
+    await fixture.run([
+      'publish',
+      `--sums=${fixture.sums}`,
+      '--registry=local',
+      `--index=${index(fixture)}`,
+    ]);
+
+    const named = fixture
+      .recorded('cargo')
+      .flatMap(({ args }) => args.filter((_, position) => args[position - 1] === '-p'));
+    assert.deepEqual([...new Set(named)].sort(), [...crates].sort());
+    assert.deepEqual(uploads(fixture), crates);
+  });
+
+  /** Guards a commit made from the first one by `change`, under a title. */
+  async function guard(title, change) {
+    const fixture = new Fixture();
+    fixture.git('switch', '--quiet', '--create', 'topic');
+    change(fixture);
+    fixture.commit(title);
+    return fixture.run(['guard', '--base=main', `--title=${title}`]);
+  }
+
+  const toolTitle = 'chore(release): Release loom/v0.23.0 - a tool';
+
+  test('passes the guard with the tool, in a cut and in the pull request that first aligns them', async () => {
+    assert.equal((await guard(toolTitle, (fixture) => fixture.launch('0.23.0'))).code, 0);
+
+    const fixture = new Fixture();
+    fixture.launch('0.23.0', { launcher: '0.22.0' });
+    fixture.commit('a tool ahead of its launcher');
+    fixture.git('switch', '--quiet', '--create', 'topic');
+    fixture.launch('0.23.0');
+    fixture.commit('feat: align the launcher');
+    const result = await fixture.run(['guard', '--base=main', '--title=feat: align the launcher']);
+    assert.equal(result.code, 0, result.stderr);
+  });
+
+  const apart = [
+    ['the tool alone', { launcher: '0.22.0' }, /launcher\/Cargo\.toml.*0\.22\.0.*0\.23\.0/u],
+    ['no lockfile entry', { lock: '0.22.0' }, /Cargo\.lock.*0\.22\.0.*0\.23\.0/u],
+  ];
+  for (const [name, versions, expected] of apart) {
+    test(`fails the guard when a cut moves ${name}`, async () => {
+      const result = await guard(toolTitle, (fixture) => fixture.launch('0.23.0', versions));
+
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, expected);
+    });
+  }
+
+  test('fails the guard when it moves without the tool, under any title', async () => {
+    for (const title of ['fix(launcher): a message', 'chore(rust): a version']) {
+      const result = await guard(title, (fixture) =>
+        fixture.launch('0.22.0', { launcher: '0.22.1' }),
+      );
+
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /launcher\/Cargo\.toml.*0\.22\.1.*0\.22\.0/u);
+    }
+  });
+
+  test('fails the guard when a release changes more of its files than the version', async () => {
+    for (const path of ['rust/launcher/Cargo.toml', 'rust/Cargo.lock']) {
+      const change = (fixture) => {
+        fixture.launch('0.23.0');
+        fixture.write(path, `${fixture.read(path)}# More.\n`);
+      };
+
+      const result = await guard(toolTitle, change);
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, new RegExp(`${path.replace('.', '\\.')} changes more than`, 'u'));
+      assert.equal((await guard('feat: a tool', change)).code, 0);
+    }
+  });
 });

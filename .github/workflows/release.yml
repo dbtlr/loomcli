@@ -1,8 +1,11 @@
 name: Release
 
 # Reconciles npm, the annotated tag, and the GitHub Release of each release unit, the libraries and the loom tool,
-# with the version in the unit's manifests.
-# Every push to main runs it; a dispatch re-runs it at main's head. Every job holds one permission.
+# with the version in the unit's manifests. Then publishes the Cargo launcher, which carries the tool's version, to
+# crates.io.
+# Every push to main runs it; a dispatch re-runs it at main's head.
+# npm and crates.io trust this file by its name and the release environment, so renaming either stops publication, and
+# each job that holds id-token can ask both for a token. Neither may compile, restore a cache, or run a dependency.
 # See docs/maintaining/release-workflow.md.
 
 on:
@@ -371,6 +374,152 @@ jobs:
           if [ "$RECORD_TOOL" = true ]; then
             record loom --binaries "$RUNNER_TEMP/binaries"
           fi
+
+  # The Cargo launcher, rust/launcher, whose version is the tool's. It downloads the tool's binaries, so nothing here
+  # starts until the tool's Release is recorded. Each job keeps release.mjs from the commit that started the run and
+  # switches the checkout to the launcher's commit, whose sources are the ones published.
+  launcher_plan:
+    name: Release / launcher plan
+    needs: [plan, build, publish, binaries, record]
+    if: >-
+      ${{ !cancelled()
+        && needs.plan.result == 'success'
+        && needs.plan.outputs.toolPlan == 'made'
+        && (needs.build.result == 'success' || needs.build.result == 'skipped')
+        && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
+        && (needs.binaries.result == 'success' || needs.binaries.result == 'skipped')
+        && (needs.record.result == 'success' || needs.record.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - name: Check out main with full history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Plan the launcher
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node rust/scripts/release.mjs plan --unit launcher
+
+  # Compiles the launcher and runs it, so it runs dependencies' code. It holds no permission to publish.
+  launcher_check:
+    name: Release / launcher check
+    needs: launcher_plan
+    if: ${{ !cancelled() && needs.launcher_plan.outputs.publish == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - name: Check out main with full history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Switch to the launcher's commit
+        run: |
+          set -eu
+          cp scripts/release.mjs "$RUNNER_TEMP/release.mjs"
+          commit="$(node "$RUNNER_TEMP/release.mjs" commit --unit launcher)"
+          git switch --detach "$commit"
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - name: Run the launcher's tests
+        run: cargo test --locked -p loomcli -j 4
+
+      - name: Package the launcher, install it, and run both commands
+        run: node "$RUNNER_TEMP/release.mjs" package --unit launcher --sums "$RUNNER_TEMP/SHA256SUMS"
+
+      - name: Upload the checksum
+        uses: actions/upload-artifact@v7
+        with:
+          name: launcher-checksum
+          path: ${{ runner.temp }}/SHA256SUMS
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  # Compiles nothing and restores no cache, so no dependency's code runs in a job that can ask for a token.
+  launcher_publish:
+    name: Release / launcher publish
+    needs: [launcher_plan, launcher_check]
+    if: ${{ !cancelled() && needs.launcher_check.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - name: Check out main with full history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Switch to the launcher's commit
+        run: |
+          set -eu
+          cp scripts/release.mjs "$RUNNER_TEMP/release.mjs"
+          commit="$(node "$RUNNER_TEMP/release.mjs" commit --unit launcher)"
+          git switch --detach "$commit"
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - name: Download the checksum
+        uses: actions/download-artifact@v8
+        with:
+          name: launcher-checksum
+          path: ${{ runner.temp }}/checked
+
+      - name: Compare the package with the checked one, the index, and the tool's release
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node "$RUNNER_TEMP/release.mjs" publish --unit launcher --check-only --sums "$RUNNER_TEMP/checked/SHA256SUMS"
+
+      # The token lasts 30 minutes, and the action revokes it when the job ends.
+      - name: Exchange the job's identity for a crates.io token
+        id: auth
+        if: steps.compare.outputs.publish == 'true'
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      - name: Publish the launcher
+        if: steps.compare.outputs.publish == 'true'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
+        run: node "$RUNNER_TEMP/release.mjs" publish --unit launcher --sums "$RUNNER_TEMP/checked/SHA256SUMS"
 
   # Fails a run whose plan of the tool was refused, once the libraries are published and recorded.
   outcome:

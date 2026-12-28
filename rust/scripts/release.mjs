@@ -3,13 +3,24 @@
  * Publishes the Rust crates and records their release, for release-rust.yml, the pull request guard,
  * and a maintainer who publishes by hand. rust/docs/maintaining/release.md is the procedure.
  *
+ * With --unit launcher it publishes the Cargo launcher instead, for release.yml, once the loom tool of
+ * the same version is released. docs/maintaining/release-workflow.md is that procedure.
+ *
  * It acts on the Git checkout that holds the working directory, wherever this file is, because the
  * workflow runs the scripts of the commit that started it on the sources of the release commit.
  * Every write reads first, so a repeated run finishes what is missing and changes nothing else.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
@@ -28,11 +39,14 @@ const usage = `Usage: release.mjs <command>
       Create the tag and the GitHub Release, once the index lists every crate as packaged here.
   guard --base <commit> [--head <commit>] --title <text>
       Check the version a pull request carries, and everything a release pull request pins to it.
+
+commit, plan, package, and publish take --unit launcher, which acts on the Cargo launcher alone. Its
+package is also installed, and both of its commands run, unless --no-verify is given.
 `;
 
 const githubRepository = 'dbtlr/loomcli';
 
-/** The published crates, each after the ones it depends on. The tests hold it to the manifests. */
+/** The published libraries, each after the ones it depends on. The tests hold it to the manifests. */
 const crates = [
   'loomcli-style',
   'loomcli-derive',
@@ -52,6 +66,25 @@ const requirements = [
   'loomcli-plugins',
   'loomcli-style',
   'loomcli-validators',
+];
+
+/** What one release publishes: its crates, and the table of the manifest that holds their version. */
+const libraries = { crates, manifest: 'rust/Cargo.toml', table: 'workspace.package' };
+const launcher = { crates: ['loomcli'], manifest: 'rust/launcher/Cargo.toml', table: 'package' };
+const units = { launcher, libraries };
+
+const launcherAdvice =
+  'docs/maintaining/release-workflow.md says how to go on, under "When the launcher stops".';
+
+/** The loom tool, whose version the launcher carries and whose Release holds the binaries it runs. */
+const toolManifest = 'typescript/packages/loom/package.json';
+const toolBinaries = [
+  'loom-darwin-arm64',
+  'loom-darwin-x64',
+  'loom-linux-arm64',
+  'loom-linux-arm64-musl',
+  'loom-linux-x64',
+  'loom-linux-x64-musl',
 ];
 
 const cratesIoIndex = 'https://index.crates.io';
@@ -130,13 +163,14 @@ function tomlTable(text, name) {
   return lines;
 }
 
-/** The version of `[workspace.package]` at a commit, or undefined when it holds none to read. */
-function workspaceVersion(repository, commit) {
-  const manifest = readAt(repository, commit, 'rust/Cargo.toml') ?? '';
-  return tomlTable(manifest, 'workspace.package')
+/** The version a unit's manifest carries at a commit, or undefined when it holds none to read. */
+function versionAt(repository, commit, { manifest, table }) {
+  return tomlTable(readAt(repository, commit, manifest) ?? '', table)
     .map((line) => /^version\s*=\s*"([^"]+)"/u.exec(line)?.[1])
     .find((version) => version !== undefined);
 }
+
+const workspaceVersion = (repository, commit) => versionAt(repository, commit, libraries);
 
 /** The version of each requirement on a published crate at a commit, undefined where it has none. */
 function requirementVersions(repository, commit) {
@@ -151,35 +185,34 @@ function requirementVersions(repository, commit) {
 }
 
 /**
- * The version HEAD carries, and the first-parent commit that set it. Everything published, checked,
- * and tagged comes from that commit, whatever landed after it.
+ * The version a unit carries at HEAD, and the first-parent commit that set it. Everything published,
+ * checked, and tagged comes from that commit, whatever landed after it.
  */
-function findRelease(repository) {
+function findRelease(repository, unit = libraries) {
   if (git(repository, ['rev-parse', '--is-shallow-repository']).trim() === 'true') {
     throw new Failure(
       'This checkout is shallow, so the commit that set the version may be missing. Run git fetch --unshallow, then run this again.',
     );
   }
   const commits = git(repository, ['rev-list', '--first-parent', 'HEAD']).trim().split('\n');
-  const version = workspaceVersion(repository, commits[0]);
+  const version = versionAt(repository, commits[0], unit);
   if (version === undefined || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(version)) {
     throw new Failure(
-      'rust/Cargo.toml at HEAD has no version to read in [workspace.package]. Write it there as version = "<major>.<minor>.<patch>".',
+      `${unit.manifest} at HEAD has no version to read in [${unit.table}]. Write it there as version = "<major>.<minor>.<patch>".`,
     );
   }
   const commit = commits.find((_, index) => {
     const parent = commits[index + 1];
-    return parent === undefined || workspaceVersion(repository, parent) !== version;
+    return parent === undefined || versionAt(repository, parent, unit) !== version;
   });
   return { commit, version };
 }
 
-/** The text of a crate's index file, or undefined when the index has no such crate. */
-async function readIndexFile(index, crate) {
-  const url = new URL(`${index.replace(/\/+$/u, '')}/lo/om/${crate}`);
+/** The bytes at a registry's URL, which a registry on this computer can give as a file, or undefined. */
+async function readRegistry(url) {
   if (url.protocol === 'file:') {
     try {
-      return readFileSync(url, 'utf8');
+      return readFileSync(url);
     } catch (error) {
       if (error.code === 'ENOENT') {
         return undefined;
@@ -197,27 +230,44 @@ async function readIndexFile(index, crate) {
   if (!response.ok) {
     throw new Error(`the index answered ${response.status}`);
   }
-  return response.text();
+  return Buffer.from(await response.arrayBuffer());
+}
+
+const indexFile = (index, path) => new URL(`${index.replace(/\/+$/u, '')}/${path}`);
+
+/** Every version the index lists for a crate. */
+async function readEntries(index, crate) {
+  const text = (await readRegistry(indexFile(index, `lo/om/${crate}`)))?.toString('utf8') ?? '';
+  return text
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line) => JSON.parse(line));
+}
+
+/** Runs a read of the registry, and says what stays unknown when it fails. */
+async function requireRead(read, subject, unknown) {
+  try {
+    return await read();
+  } catch (error) {
+    throw new Failure(
+      `${subject} (${error.cause?.message ?? error.message}), so ${unknown} is unknown. Run this again once it answers.`,
+    );
+  }
 }
 
 /** The checksum the index lists for a crate at a version, or undefined when it lists none. */
-async function readChecksum(index, crate, version) {
-  try {
-    const text = (await readIndexFile(index, crate)) ?? '';
-    const entry = text
-      .split('\n')
-      .filter((line) => line !== '')
-      .map((line) => JSON.parse(line))
-      .find((each) => each.vers === version);
-    if (entry !== undefined && !/^[0-9a-f]{64}$/u.test(entry.cksum)) {
-      throw new Error(`the entry for ${version} has no checksum`);
-    }
-    return entry?.cksum;
-  } catch (error) {
-    throw new Failure(
-      `${crate} could not be read from the index at ${index} (${error.cause?.message ?? error.message}), so whether ${version} is published is unknown. Run this again once the index answers.`,
-    );
-  }
+function readChecksum(index, crate, version) {
+  return requireRead(
+    async () => {
+      const entry = (await readEntries(index, crate)).find((each) => each.vers === version);
+      if (entry !== undefined && !/^[0-9a-f]{64}$/u.test(entry.cksum)) {
+        throw new Error(`the entry for ${version} has no checksum`);
+      }
+      return entry?.cksum;
+    },
+    `${crate} could not be read from the index at ${index}`,
+    `whether ${version} is published`,
+  );
 }
 
 /** Each crate with the checksum the index lists for it, in publishing order. */
@@ -227,15 +277,21 @@ async function readIndex(index, version) {
 }
 
 /**
- * Reads one GitHub API path, or posts a body to it. A read that finds nothing gives undefined, and
- * every other refusal fails. `forbiddenAdvice` says what to do about a 403 that signing in cannot
- * mend.
+ * Reads the text at one GitHub API path, or posts a body to it. A read that finds nothing gives
+ * undefined, and every other refusal fails. `forbiddenAdvice` says what to do about a 403 that signing
+ * in cannot mend.
  */
-function github(path, body, forbiddenAdvice) {
+function githubText(path, { accept, body, forbiddenAdvice } = {}) {
   const url = `repos/${githubRepository}/${path}`;
   const { stderr, stdout } = runProgram(
     'gh',
-    ['api', '--include', ...(body === undefined ? [] : ['--method', 'POST', '--input', '-']), url],
+    [
+      'api',
+      '--include',
+      ...(accept === undefined ? [] : ['--header', `Accept: ${accept}`]),
+      ...(body === undefined ? [] : ['--method', 'POST', '--input', '-']),
+      url,
+    ],
     { input: body === undefined ? '' : JSON.stringify(body) },
   );
   const [, status, answer] =
@@ -251,7 +307,13 @@ function github(path, body, forbiddenAdvice) {
       `GitHub refused ${path} (${status ?? 'no answer'}): ${stderr.trim()}\n${advice}`,
     );
   }
-  return JSON.parse(answer);
+  return answer;
+}
+
+/** Reads one GitHub API path as JSON, or posts a body to it, as githubText does. */
+function github(path, body, forbiddenAdvice) {
+  const answer = githubText(path, { body, forbiddenAdvice });
+  return answer === undefined ? undefined : JSON.parse(answer);
 }
 
 const tagOf = (version) => `rust/v${version}`;
@@ -309,8 +371,8 @@ function checkPins(repository, commit, version) {
 }
 
 /** The release of a checkout that is exactly at its release commit. Fails on any other checkout. */
-function requireReleaseCheckout(repository) {
-  const release = findRelease(repository);
+function requireReleaseCheckout(repository, unit = libraries) {
+  const release = findRelease(repository, unit);
   const head = resolveCommit(repository, 'HEAD');
   if (head !== release.commit) {
     throw new Failure(
@@ -348,14 +410,17 @@ function cargo(repository, args) {
 
 const packageName = (crate, version) => `${crate}-${version}.crate`;
 
+const packageFile = (repository, crate, version) =>
+  join(repository, 'rust', 'target', 'package', packageName(crate, version));
+
 /**
  * Packages the crates in one cargo run and returns the SHA-256 of each. `verify` also builds each
  * crate from its package, which runs the build scripts of its dependencies.
  */
-function packageCrates(repository, version, { registry, verify }) {
+function packageCrates(repository, version, { registry, unit = libraries, verify }) {
   const target = join(repository, 'rust', 'target');
   const files = new Map(
-    crates.map((crate) => [crate, join(target, 'package', packageName(crate, version))]),
+    unit.crates.map((crate) => [crate, packageFile(repository, crate, version)]),
   );
   const packaged = cargo(repository, [
     'package',
@@ -364,7 +429,7 @@ function packageCrates(repository, version, { registry, verify }) {
     ...registryArguments(registry),
     '--target-dir',
     target,
-    ...crates.flatMap((crate) => ['-p', crate]),
+    ...unit.crates.flatMap((crate) => ['-p', crate]),
   ]);
   if (!packaged) {
     throw new Failure(
@@ -379,10 +444,56 @@ function packageCrates(repository, version, { registry, verify }) {
   );
 }
 
-function writePackages({ 'no-verify': unverified = false, registry, sums }) {
+/**
+ * Installs the launcher from its package in a folder of its own, and runs both commands there. With no
+ * project and an empty cache, each prints its version only after it fetched and verified the released
+ * binary, as it does for an operator.
+ */
+function tryLauncher(repository, version) {
+  const folder = mkdtempSync(join(tmpdir(), 'loomcli-'));
+  try {
+    const home = join(folder, 'home');
+    mkdirSync(home);
+    const file = packageFile(repository, 'loomcli', version);
+    const unpacked = runProgram('tar', ['-xzf', file, '-C', folder]);
+    const root = join(folder, 'install');
+    const source = join(folder, `loomcli-${version}`);
+    if (
+      unpacked.status !== 0 ||
+      !cargo(repository, ['install', '--locked', '-j', '4', '--path', source, '--root', root])
+    ) {
+      throw new Failure(
+        `The packaged launcher does not install, and the reason is above. Nothing was uploaded. ${launcherAdvice}`,
+      );
+    }
+    for (const [name, ...args] of [
+      ['loom', '--version'],
+      ['cargo-loom', 'loom', '--version'],
+    ]) {
+      const { stderr, stdout } = runProgram(join(root, 'bin', name), args, {
+        cwd: home,
+        env: { HOME: home, PATH: process.env.PATH },
+      });
+      if (stdout.trim() !== `loom v${version}`) {
+        throw new Failure(
+          `The installed ${[name, ...args].join(' ')} printed "${`${stdout}${stderr}`.trim()}" in place of "loom v${version}". Nothing was uploaded. ${launcherAdvice}`,
+        );
+      }
+    }
+  } finally {
+    rmSync(folder, { force: true, recursive: true });
+  }
+}
+
+function writePackages({ 'no-verify': unverified = false, registry, sums, unit }) {
   const repository = findRepository();
-  const { version } = requireReleaseCheckout(repository);
-  const packages = packageCrates(repository, version, { registry, verify: !unverified });
+  const { version } = requireReleaseCheckout(repository, unit);
+  // Installing the launcher builds it from its package, so cargo need not build it there first.
+  const verify = !unverified && unit === libraries;
+  const packages = packageCrates(repository, version, { registry, unit, verify });
+  if (!unverified && unit === launcher) {
+    tryLauncher(repository, version);
+  }
   const lines = [...packages].map(
     ([crate, checksum]) => `${checksum}  ${packageName(crate, version)}\n`,
   );
@@ -429,10 +540,182 @@ function requireSameSource(packages, listed, version) {
   }
 }
 
+/** Hands values to the steps after this one, in a workflow. */
+function writeOutputs(outputs) {
+  if (process.env.GITHUB_OUTPUT) {
+    const lines = Object.entries(outputs).map(([name, value]) => `${name}=${value}\n`);
+    appendFileSync(process.env.GITHUB_OUTPUT, lines.join(''));
+  }
+}
+
+/** Uploads one crate. cargo waits for the index to list it, so the next one resolves it. */
+function upload(repository, crate, registry, advice) {
+  const args = ['publish', '--no-verify', '--locked', ...registryArguments(registry), '-p', crate];
+  if (!cargo(repository, args)) {
+    throw new Failure(`cargo publish failed for ${crate}, and its reason is above. ${advice}`);
+  }
+}
+
+/**
+ * Whether the index lists the launcher's version. A crate it lists must be the one packaged from the
+ * launcher's commit. The commit cargo records in it says so, where a checksum would not: it also
+ * changes with the versions of loomcli-style on crates.io.
+ */
+async function isLauncherPublished(index, { commit, version }) {
+  const listed = await readChecksum(index, 'loomcli', version);
+  if (listed === undefined) {
+    return false;
+  }
+  const bytes = await requireRead(
+    async () => {
+      const { dl } = JSON.parse(await readRegistry(indexFile(index, 'config.json')));
+      const address = dl.includes('{crate}') ? dl : `${dl}/{crate}/{version}/download`;
+      const url = address.replaceAll('{crate}', 'loomcli').replaceAll('{version}', version);
+      const file = await readRegistry(new URL(url));
+      if (file === undefined || createHash('sha256').update(file).digest('hex') !== listed) {
+        throw new Error('the download does not have the checksum the index lists');
+      }
+      return file;
+    },
+    `loomcli ${version} could not be downloaded from the registry of ${index}`,
+    'which commit it was packaged from',
+  );
+  const recorded = runProgram('tar', ['-xzOf', '-', `loomcli-${version}/.cargo_vcs_info.json`], {
+    input: bytes,
+  });
+  const { git: source, path_in_vcs: folder } =
+    recorded.status === 0 ? JSON.parse(recorded.stdout) : {};
+  const wrong =
+    source === undefined
+      ? 'records no commit'
+      : source.sha1 !== commit
+        ? `was packaged from ${source.sha1}`
+        : source.dirty
+          ? 'was packaged from a changed checkout'
+          : folder !== 'rust/launcher'
+            ? `was packaged from the folder ${folder}`
+            : undefined;
+  if (wrong !== undefined) {
+    throw new Failure(
+      `The published loomcli ${version} ${wrong}, and the launcher's commit is ${commit}. Publish nothing more at this version. ${launcherAdvice}`,
+    );
+  }
+  return true;
+}
+
+/** Whether cargo accepts a listed version for a requirement such as "0.23.0", a stable version. */
+function satisfies(listed, required) {
+  const [found, needed] = [listed, required].map((each) => each.split('.').map(Number));
+  if (found.length !== 3 || found.some(Number.isNaN)) {
+    return false;
+  }
+  // The first part above zero, and each part before it, stay as they are.
+  const fixed = needed.findIndex((part) => part > 0);
+  const kept = needed.slice(0, fixed === -1 ? 3 : fixed + 1);
+  return (
+    kept.every((part, position) => part === found[position]) &&
+    (listed === required || isAbove(listed, required))
+  );
+}
+
+/** What the tool's GitHub Release lacks of the binaries a launcher downloads, a sentence for each. */
+function checkToolBinaries(tag, assets) {
+  const finished = new Map(
+    assets
+      .filter(({ size, state }) => state === 'uploaded' && size > 0)
+      .map((each) => [each.name, each]),
+  );
+  const failures = [...toolBinaries, 'SHA256SUMS']
+    .filter((name) => !finished.has(name))
+    .map((name) => `The GitHub Release ${tag} lacks ${name}, or its upload did not finish.`);
+  const sums = finished.get('SHA256SUMS');
+  if (sums === undefined) {
+    return failures;
+  }
+  const listing =
+    githubText(`releases/assets/${sums.id}`, { accept: 'application/octet-stream' }) ?? '';
+  const lines = listing.split('\n').map((line) => /^([0-9a-f]{64}) [ *](.+)$/u.exec(line) ?? []);
+  for (const name of toolBinaries.filter((each) => finished.has(each))) {
+    const listed = [...new Set(lines.filter((line) => line[2] === name).map((line) => line[1]))];
+    const { digest } = finished.get(name);
+    if (listed.length !== 1 || `sha256:${listed[0]}` !== digest) {
+      failures.push(
+        `SHA256SUMS in the GitHub Release ${tag} lists ${listed.join(' and ') || 'nothing'} for ${name}, whose digest on GitHub is ${digest}.`,
+      );
+    }
+  }
+  return failures;
+}
+
+/** Stops unless everything the launcher is built from and downloads at its version is released. */
+async function requireToolRelease(repository, { commit, version }) {
+  const tag = `loom/v${version}`;
+  const failures = [];
+  const tagged = readTagCommit(tag);
+  // GitHub answers for its own main. HEAD is the launcher's commit, which the tool's tag can follow.
+  const relation =
+    tagged === undefined ? undefined : github(`compare/${tagged}...main?per_page=1`)?.status;
+  if (tagged === undefined) {
+    failures.push(`The tag ${tag} is missing.`);
+  } else if (relation !== 'ahead' && relation !== 'identical') {
+    failures.push(`The tag ${tag} names ${tagged}, which is not on main.`);
+  } else {
+    const carried = JSON.parse(readAt(repository, tagged, toolManifest) ?? '{}').version;
+    if (carried !== version) {
+      failures.push(`${toolManifest} at ${tagged}, the commit of ${tag}, has ${carried}.`);
+    }
+  }
+  const release = github(`releases/tags/${tag}`);
+  if (release === undefined || release.draft) {
+    failures.push(`The GitHub Release ${tag} is not published.`);
+  } else {
+    failures.push(...checkToolBinaries(tag, release.assets));
+  }
+  const required = requirementVersions(repository, commit).get('loomcli-style');
+  const styles = await requireRead(
+    () => readEntries(cratesIoIndex, 'loomcli-style'),
+    `loomcli-style could not be read from the index at ${cratesIoIndex}`,
+    `whether the launcher's dependency is published`,
+  );
+  if (!styles.some(({ vers, yanked }) => !yanked && satisfies(vers, required))) {
+    failures.push(`crates.io lists no loomcli-style that the requirement "${required}" accepts.`);
+  }
+  if (failures.length > 0) {
+    throw new Failure(
+      `loomcli ${version} cannot be published yet:\n${failures.join('\n')}\nNothing was uploaded. ${launcherAdvice}`,
+    );
+  }
+}
+
+/** Publishes the launcher when the index misses it, after the checks its plan makes. */
+async function publishLauncher({ checkOnly, index, registry, sums }) {
+  const repository = findRepository();
+  const release = requireReleaseCheckout(repository, launcher);
+  const { version } = release;
+  if (await isLauncherPublished(index, release)) {
+    process.stdout.write(`Nothing to publish: the index lists loomcli ${version}.\n`);
+    writeOutputs({ publish: false });
+    return;
+  }
+  await requireToolRelease(repository, release);
+  const packages = packageCrates(repository, version, { registry, unit: launcher, verify: false });
+  requireSums(sums, packages, version);
+  process.stdout.write(`The index misses loomcli at ${version}.\n`);
+  writeOutputs({ publish: true });
+  if (!checkOnly) {
+    upload(repository, 'loomcli', registry, launcherAdvice);
+    process.stdout.write(`Published loomcli ${version}.\n`);
+  }
+}
+
 /** Publishes the crates the index misses, once every package matches the checked checksums. */
-async function publish({ 'check-only': checkOnly = false, index, limit, registry, sums }) {
+async function publish({ 'check-only': checkOnly = false, index, limit, registry, sums, unit }) {
   if (limit !== undefined && !/^[1-9]\d*$/u.test(limit)) {
     throw new InvalidArguments('--limit takes a whole number above zero.');
+  }
+  if (unit === launcher) {
+    await publishLauncher({ checkOnly, index, registry, sums });
+    return;
   }
   const repository = findRepository();
   const { version } = requireReleaseCheckout(repository);
@@ -450,20 +733,12 @@ async function publish({ 'check-only': checkOnly = false, index, limit, registry
     return;
   }
   for (const crate of missing.slice(0, limit)) {
-    // cargo waits for the index to list the crate, so the next one resolves it.
-    const args = [
-      'publish',
-      '--no-verify',
-      '--locked',
-      ...registryArguments(registry),
-      '-p',
+    upload(
+      repository,
       crate,
-    ];
-    if (!cargo(repository, args)) {
-      throw new Failure(
-        `cargo publish failed for ${crate}, and its reason is above. The crates before it are published. Correct the cause, then run this again, which publishes the rest.`,
-      );
-    }
+      registry,
+      'The crates before it are published. Correct the cause, then run this again, which publishes the rest.',
+    );
     process.stdout.write(`Published ${crate} ${version}.\n`);
   }
 }
@@ -553,12 +828,31 @@ async function record({ 'dry-run': dryRun = false, index, notes, registry }) {
   report(released, `the GitHub Release ${tag}.`);
 }
 
-function printCommit() {
-  process.stdout.write(`${findRelease(findRepository()).commit}\n`);
+function printCommit({ unit }) {
+  process.stdout.write(`${findRelease(findRepository(), unit).commit}\n`);
+}
+
+/** Decides whether the launcher is still to be published, and stops when its tool is not ready. */
+async function planLauncher({ index }) {
+  const repository = findRepository();
+  const release = findRelease(repository, launcher);
+  const { commit, version } = release;
+  const published = await isLauncherPublished(index, release);
+  if (!published) {
+    await requireToolRelease(repository, release);
+  }
+  process.stdout.write(
+    `loomcli ${version}, set by ${commit}, is ${published ? 'published. Nothing is missing.' : 'missing, and the tool it runs is released.'}\n`,
+  );
+  writeOutputs({ version, publish: !published });
 }
 
 /** Decides what the workflow's other jobs do, and stops a release whose commit is not ready. */
-async function plan({ index }) {
+async function plan({ index, unit }) {
+  if (unit === launcher) {
+    await planLauncher({ index });
+    return;
+  }
   const repository = findRepository();
   const { commit, version } = findRelease(repository);
   const tag = tagOf(version);
@@ -588,12 +882,7 @@ async function plan({ index }) {
       throw new Failure(`The release commit ${commit} cannot be released:\n${failures.join('\n')}`);
     }
   }
-  if (process.env.GITHUB_OUTPUT) {
-    appendFileSync(
-      process.env.GITHUB_OUTPUT,
-      `version=${version}\npublish=${missesCrate}\nrecord=${missesRecord}\nnotes=${!released}\n`,
-    );
-  }
+  writeOutputs({ version, publish: missesCrate, record: missesRecord, notes: !released });
 }
 
 const releasePrefix = 'chore(rust): Release';
@@ -676,15 +965,47 @@ function checkRelease(repository, base, head, title) {
   return [...failures, ...checkPins(repository, head, version)];
 }
 
+/** The version line of the launcher in each file a tool cut sets it in. */
+const launcherVersions = new Map([
+  [launcher.manifest, /^(version = ")([^"]*)/mu],
+  ['rust/Cargo.lock', /^(name = "loomcli"\nversion = ")([^"]*)/mu],
+]);
+
+/**
+ * The rules that keep the launcher at the tool's version. A pull request that releases the tool may
+ * change nothing else in the launcher's files, because its merge publishes them.
+ */
+function checkLauncher(repository, base, head, title) {
+  const tool = JSON.parse(readAt(repository, head, toolManifest) ?? '{}').version;
+  return [...launcherVersions].flatMap(([path, line]) => {
+    const [before, now] = [base, head].map((commit) => readAt(repository, commit, path) ?? '');
+    const version = line.exec(now)?.[2];
+    if (version !== tool) {
+      return [
+        `${path} has ${version ?? 'no version'} for loomcli, and the loom tool has ${tool ?? 'no version'}. Set it to the version in ${toolManifest}.`,
+      ];
+    }
+    const only = before.replace(line, (_, start) => `${start}${version}`) === now;
+    return only || !title.startsWith('chore(release)')
+      ? []
+      : [
+          `${path} changes more than the launcher's version. Move the rest to a pull request of its own, and merge it before the cut.`,
+        ];
+  });
+}
+
 /** Checks a pull request from Git objects alone, and names every check it fails. */
 function guard({ base, head, title }) {
   const repository = findRepository();
   const from = resolveCommit(repository, base);
   const to = resolveCommit(repository, head);
   const mergeBase = git(repository, ['merge-base', from, to]).trim();
-  const failures = title.startsWith(releasePrefix)
-    ? checkRelease(repository, mergeBase, to, title)
-    : checkOrdinary(repository, mergeBase, to);
+  const failures = [
+    ...(title.startsWith(releasePrefix)
+      ? checkRelease(repository, mergeBase, to, title)
+      : checkOrdinary(repository, mergeBase, to)),
+    ...checkLauncher(repository, mergeBase, to, title),
+  ];
   if (failures.length > 0) {
     throw new Failure(failures.join('\n'));
   }
@@ -696,8 +1017,10 @@ const registryOptions = { index: { type: 'string' }, registry: { type: 'string' 
 
 const indexOption = { default: cratesIoIndex, type: 'string' };
 
+const unitOption = { default: 'libraries', type: 'string' };
+
 const commands = {
-  commit: { options: {}, run: printCommit },
+  commit: { options: { unit: unitOption }, run: printCommit },
   guard: {
     options: {
       base: { type: 'string' },
@@ -712,17 +1035,19 @@ const commands = {
       'no-verify': { type: 'boolean' },
       registry: { type: 'string' },
       sums: { type: 'string' },
+      unit: unitOption,
     },
     required: ['sums'],
     run: writePackages,
   },
-  plan: { options: { index: indexOption }, run: plan },
+  plan: { options: { index: indexOption, unit: unitOption }, run: plan },
   publish: {
     options: {
       ...registryOptions,
       'check-only': { type: 'boolean' },
       limit: { type: 'string' },
       sums: { type: 'string' },
+      unit: unitOption,
     },
     required: ['sums'],
     run: publish,
@@ -759,6 +1084,12 @@ async function main([name, ...args]) {
   }
   if (values.index !== undefined && !/^(?:https?|file):\/\//u.test(values.index)) {
     throw new InvalidArguments('--index takes an http://, https://, or file:// URL.');
+  }
+  if (values.unit !== undefined) {
+    if (!Object.hasOwn(units, values.unit)) {
+      throw new InvalidArguments('--unit takes libraries or launcher.');
+    }
+    values.unit = units[values.unit];
   }
   // One without the other would compare with one registry and publish to another.
   if (command.options.index === registryOptions.index) {
