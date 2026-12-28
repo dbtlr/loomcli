@@ -29,7 +29,10 @@ service({ label: 'com.acme.notes', run: ['serve'], allowRootInstall: true });
 **Steps.**
 
 1. Remove `sudo` from each `service install` for a user service in scripts, installers, and instructions.
-2. Where an earlier install ran with `sudo`, run `sudo <application> service uninstall` once, then install as the user. If that fails on a folder root still owns, give the folder back with `sudo chown "$(id -u):$(id -g)" <folder>`.
+2. Where an earlier install ran with `sudo`, undo it once, then install as the user.
+   - On macOS, run `sudo <application> service uninstall`.
+   - On Linux, where `sudo` kept your `HOME`, `uninstall` fails, because root's systemd manager, if one runs, does not read a unit in your home. Give the files back with `sudo chown -R "$(id -u):$(id -g)" ~/.config/systemd ~/.local/state/<application>`.
+   - If `install`, or a later `uninstall`, still fails on a folder, give back that folder, or the one above it that root owns, with `sudo chown "$(id -u):$(id -g)" <folder>`.
 3. Set `allowRootInstall: true` only when the application needs the install as root.
 
 **Validation.** Run `<application> service install` as the user, in a login session. Then run `<application> service status --check`, and check that it exits 0.
