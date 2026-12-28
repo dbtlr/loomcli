@@ -25,6 +25,16 @@ pnpm fix       # apply lint and formatting fixes
 pnpm test      # build, then test the built pages in Chromium
 ```
 
+Three more checks cover the parts that publish the site. Run them after `pnpm test`, because the last two read its build.
+
+```sh
+pnpm test:ci        # how CI decides which jobs a change needs
+pnpm pack:site      # collect the build and its Cloudflare settings in packed/
+pnpm check:packed   # serve packed/ with Wrangler and check every file
+```
+
+`pnpm check:packed` needs no Cloudflare account. It checks the address and content type of each page and Markdown file, the 404 page and a Wrangler dry run.
+
 The first time, install the test browser with `pnpm exec playwright install chromium`. The tests serve the site on `127.0.0.1:4327`. Set `LOOM_WEBSITE_TEST_PORT` to use another port.
 
 ## Where things are
@@ -38,6 +48,8 @@ The first time, install the test browser with `pnpm exec playwright install chro
 | `src/formatter-markdown.ts` | The Markdown files built from the Formatter page |
 | `examples/formatter/` | The example app before and after Formatter, and with JSON as the piped view |
 | `src/styles/` | Shared homepage rules, and Loom's fonts and colors for Starlight |
+| `wrangler.json` | The Cloudflare settings, including the production domain |
+| `scripts/` | Packing the site, and the checks of the packed site and of CI |
 
 ## Read the Formatter answer as Markdown
 
@@ -51,6 +63,101 @@ The Guide and Cookbook link to the same answer about adding JSON without changin
 | Just the answer as Markdown | `/plugins/format/will-adding-json-break-my-script.md` |
 
 The build renders the HTML and both Markdown files from the same source. A reader can fetch either Markdown file directly, without running JavaScript. Keep the tested language and version, the starting result and view, and the effect of `--format json` on one call in the answer itself. Include the warning that changing the piped view also changes what scripts receive through file redirects and captured runs.
+
+## What CI does
+
+The `website` job in [`ci.yml`](../.github/workflows/ci.yml) runs the checks above on every push to `main`, and when a pull request changes `website/`, `brand/` or a path every job shares, such as `.github/`. The required `Node LTS / verify` check fails when the website job fails.
+
+A pull request that changes only `website/` skips the Linux TypeScript and Rust build and test jobs in `ci.yml`. The separate [PR guard](../.github/workflows/pr.yml) still builds the Loom CLI. The macOS checks still apply.
+
+When every check has passed, the job uploads `packed/` as the artifact `loom-website`. The job has no Cloudflare credentials and never publishes the site. Publishing it involves no CLI or library release, and a release doesn't publish the site.
+
+### Preview a pull request
+
+Use GitHub CLI and Python 3.7 or later from a trusted directory. Replace `<run-id>` with the number after `/actions/runs/` in the CI run URL. You don't need to check out the pull request or install its dependencies.
+
+```sh
+preview=$(mktemp -d) &&
+  gh run download '<run-id>' --repo dbtlr/loomcli --name loom-website --dir "$preview" &&
+  python3 -I -m http.server 8000 --bind 127.0.0.1 --directory "$preview/dist"
+```
+
+Treat the pull request's files as untrusted, including its JavaScript. The server exposes only the static files. Never pass the downloaded configuration to Wrangler. The publication commands below use only trusted builds from `main`.
+
+Create a fresh temporary browser profile for each preview. Open `http://127.0.0.1:8000/` in that profile. When finished, press Ctrl+C in the terminal, close the preview and delete only that temporary profile. Reusing a profile can carry site data from one preview into another at the same address.
+
+## Publish the site
+
+The site is a set of static files on [Cloudflare Workers](https://developers.cloudflare.com/workers/static-assets/), with no Worker code. A maintainer publishes it by hand from a build that CI checked. The artifact holds everything that gets published, so nothing is built again.
+
+| Path in the artifact | What it holds |
+| --- | --- |
+| `dist/` | The site |
+| `wrangler.json` | The Cloudflare settings the checks used |
+| `COMMIT` | The commit CI built |
+| `SHA256SUMS` | A checksum for each of the other files |
+
+### Set the production domain
+
+No production domain is set yet. `workers_dev` and `preview_urls` are off, so until there is one, publishing uploads the site without giving it a public address.
+
+Set the domain in `wrangler.json` through a pull request. It must belong to a zone in the Cloudflare account that publishes the site.
+
+```json
+"routes": [{ "pattern": "<domain>", "custom_domain": true }],
+```
+
+Astro reads the same setting. With a domain, the build adds a sitemap, and the homepage and documentation pages name their canonical addresses. Without one, `pnpm build` warns that the sitemap integration needs `site`, which is expected. Because the domain is part of the build, publish only a build made after it was set.
+
+Publishing with a domain makes Cloudflare create that domain's DNS record and certificate. Agree on the domain and the account first.
+
+### Choose a build
+
+A good build comes from a push to `main` and has a `loom-website` artifact, which CI uploads only when every website check has passed. Builds from pull requests are for review.
+
+1. List recent runs on `main`, and pick the one for the commit you want.
+
+   ```sh
+   gh run list --workflow ci.yml --branch main --event push
+   ```
+
+2. Download its artifact. The command fails if the run has none.
+
+   ```sh
+   gh run download <run-id> --name loom-website --dir ~/loom-website/<run-id>
+   ```
+
+3. In the downloaded directory, check the files. `COMMIT` must be the commit you chose.
+
+   ```sh
+   cat COMMIT
+   shasum -a 256 --check SHA256SUMS
+   ```
+
+GitHub keeps a build of `main` for 90 days. Keep the directory of each build you publish, so you can restore it after that.
+
+### Publish a build
+
+Run these commands from `website/`, after `pnpm install --frozen-lockfile`. Sign in with `pnpm exec wrangler login`, and never add Cloudflare credentials to the CI workflow.
+
+```sh
+site=~/loom-website/<run-id>
+pnpm exec wrangler deploy --dry-run --config "$site/wrangler.json"
+pnpm exec wrangler deploy --config "$site/wrangler.json" --message "$(cat "$site/COMMIT")"
+```
+
+Then open the homepage, Getting started and `/plugins/format.md` on the production domain. Record the run ID and the commit you published.
+
+### Roll back
+
+To restore an earlier build, publish its directory again with the same commands. This needs no new build, and it restores that build's Cloudflare settings too.
+
+Wrangler lists the ten most recent deployable versions. If the commit you want appears in the list, you can roll back directly to its version ID. Otherwise, use the saved build above.
+
+```sh
+pnpm exec wrangler versions list --name loom-website
+pnpm exec wrangler rollback <version-id> --name loom-website
+```
 
 ## Move the site to a new Loom release
 

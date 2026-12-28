@@ -18,6 +18,7 @@ import WhyLoom from '../components/home/WhyLoom.astro';
       content="Give your coding agent Loom’s tested building blocks for command-line apps in TypeScript or Rust."
     />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    {Astro.site && <link rel="canonical" href={Astro.site.href} />}
     <title>Loom · Your agent builds the app. Loom handles the command line.</title>
     <script is:inline>
       document.documentElement.classList.add('js');

@@ -13,3 +13,7 @@ minimumReleaseAgeExclude:
   - '@loomcli/plugins@0.23.0'
   - '@loomcli/testing@0.23.0'
   - '@loomcli/validators@0.23.0'
+# Wrangler's tools ship as prebuilt packages. Their install scripts only check or speed them up.
+allowBuilds:
+  esbuild: false
+  workerd: false
