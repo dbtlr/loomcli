@@ -7,3 +7,9 @@ shellEmulator: true
 # Remove this when Starlight accepts 0.5.
 overrides:
   '@astrojs/mdx': 8.1.2
+# The site moves to a Loom release as soon as it is published, before pnpm's minimum age.
+minimumReleaseAgeExclude:
+  - '@loomcli/core@0.23.0'
+  - '@loomcli/plugins@0.23.0'
+  - '@loomcli/testing@0.23.0'
+  - '@loomcli/validators@0.23.0'

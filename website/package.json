@@ -1,7 +1,7 @@
 {
   "name": "loom-website",
   "private": true,
-  "description": "The Loom website: the homepage and Getting started.",
+  "description": "The Loom website: the homepage and documentation.",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -21,6 +21,9 @@
   },
   "devDependencies": {
     "@astrojs/check": "0.9.12",
+    "@loomcli/core": "0.23.0",
+    "@loomcli/plugins": "0.23.0",
+    "@loomcli/testing": "0.23.0",
     "@playwright/test": "1.66.1",
     "@types/node": "24.19.5",
     "oxfmt": "0.84.0",

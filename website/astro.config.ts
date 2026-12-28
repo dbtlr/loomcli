@@ -7,7 +7,12 @@ export default defineConfig({
       customCss: ['./src/styles/docs.css'],
       favicon: '/favicon.svg',
       logo: { alt: '', src: '../brand/app.svg' },
-      sidebar: ['getting-started'],
+      sidebar: [
+        'getting-started',
+        { items: ['guides/add-json-output'], label: 'Guides' },
+        { items: ['cookbook/keep-a-script-working'], label: 'Cookbook' },
+        { items: ['plugins/format'], label: 'Plugins' },
+      ],
       title: 'Loom',
     }),
   ],
