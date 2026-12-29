@@ -128,6 +128,10 @@ The rule wording test in diagnostics/tests.rs compares core's rule constants wit
 
 **Option declared twice.** An action reads the global options and its Command's own options from one options object, each under its declared name, and the global options, the application's and every installed plugin's, share every Command's one table of spellings. Two options with one name in either leave one of them unreadable.
 
+### @loomcli/core/option-edit-unmatched
+
+**Option edit matches nothing.** An option edit names an option by the name its plugin or option set declares it under. An edit under any other name would rename nothing, and the option would keep the name the edit meant to change.
+
 ### @loomcli/core/option-group
 
 **Invalid option group.** An option group relates already-declared local options. Its members must be distinct and its rules must permit those options to be used.

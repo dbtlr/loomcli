@@ -54,7 +54,7 @@ The immutable value an authoring call returns. Each authoring call returns a new
 _Avoid_: Builder, definition object, config
 
 **Authoring call**:
-One of the calls that produce a new declaration: `argument()`, `option()`, `options()`, `globalOption()`, `exclusive()`, `oneRequired()`, `requiredTogether()`, `requires()`, `stdin()`, `alias()`, `visibleAlias()`, `result()`, `rows()`, `views()`, `command()`, `action()`, and `extend()`. The set a declaration still offers is part of its type, so the calling order is a compile-time rule for an author; a plugin's lifecycle hook makes the same calls but `options()`, with their types erased, and the closures `action()` applies do not bind it. A hook declares its options one by one.
+One of the calls that produce a new declaration: `argument()`, `option()`, `options()`, `globalOption()`, `exclusive()`, `oneRequired()`, `requiredTogether()`, `requires()`, `stdin()`, `alias()`, `visibleAlias()`, `result()`, `rows()`, `views()`, `command()`, `action()`, and `extend()`. The set a declaration still offers is part of its type, so the calling order is a compile-time rule for an author; a plugin's lifecycle hook makes the same calls, with `attachOptions()` in place of `options()` and their types erased, and the closures `action()` applies do not bind it.
 _Avoid_: Builder method, chain step
 
 **Action**:
@@ -108,15 +108,27 @@ A Command input declared through `stdin()` that consumes no command-line word an
 _Avoid_: Stdin argument, stdin option, stream parameter
 
 **Local option**:
-An option declared on one Command, by its author or by a plugin's lifecycle hook, whose value reaches that Command's action and the request a middleware reads. An author's option is in the action's types; a hook's is present in the value at run time and absent from those types, and a middleware reads either untyped. Local options never inherit along a path, so an author's option on a group reaches no action, and routing reads it there as a parent's own option; a lifecycle hook's option on a group reaches its plugin's middleware alone.
+An option declared on one Command, by its author or by a plugin, whose value reaches that Command's action and the request a middleware reads. A plugin's local option is an attached option. An author's option is in the action's types; an attached option is present in the value at run time and absent from those types, and a middleware reads either untyped. Local options never inherit along a path, so an author's option on a group reaches no action, and routing reads it there as a parent's own option; an attached option on a group reaches its plugin's middleware alone.
 _Avoid_: Command option, scoped option
 
+**Attached option**:
+A local option a plugin puts on a Command, through its `onCommandAttach` hook or its `localOptions`. It is the plugin's own option, as its global options are: its middleware reads it under `ownOptions`, and every rule for a hook-declared option holds for it whichever way it was attached.
+_Avoid_: Injected option, plugin option (for an attached option)
+
 **Declared name**:
-The exact string an argument or option is declared under, which is the key its action reads. An option's own long spelling, when it has one, is the declared name verbatim; each of its aliases adds another long spelling.
+The exact string an argument or option is declared under, which is the key its action reads. An option's own long spelling, when it has one, is the declared name verbatim; each of its aliases adds another long spelling. An [option edit](#inputs) can give an option of a set, or one a plugin attaches, another name, its public name, which is then its key and its long spelling.
 _Avoid_: Key (when the spelling is meant), label
 
+**Public name**:
+The name an option has on a Command once every option edit has applied: its declared name unless an edit renamed it. The action, `inspect()`, every projection, an invocation by name, and what an operator reads use the public name, and its long spelling follows it. A declaration fault about an attached option names the declared name too. The plugin that attached the option still reads it by its declared name, so an application's rename never changes the plugin's code. A reference that says an application's code or a caller names an option by its declared name means the public name wherever the two differ.
+_Avoid_: Effective name, final name, alias (a rename keeps no old spelling)
+
+**Option edit**:
+A change an application or a set's user makes to an option someone else declared, through `withOptions()` on an Option set or an installed plugin, keyed by the option's declared name. It returns a new value and leaves the receiver as it was. A rename is the one edit Loom has.
+_Avoid_: Override (a view's replacement), option setting, remap (an unknown-option hook's claim)
+
 **Spelling**:
-A token form the parser accepts for an option: the long form, the short form, an alias's long form, or a generated negative form. Diagnostics about supplied input name the spelling; diagnostics about a declaration name the declared name.
+A token form the parser accepts for an option: the long form, the short form, an alias's long form, or a generated negative form. Diagnostics about supplied input name the spelling; diagnostics about a declaration name the option by its public name.
 _Avoid_: Flag name, syntax, alias (for the long form the declared name derives)
 
 **Reported spelling**:
@@ -152,7 +164,7 @@ A declared relationship among a Command's local options, or among an Option set'
 _Avoid_: Flag group, validation group, constraint, implication, dependency
 
 **Option set**:
-An immutable value `optionSet()` builds from a record of option name to option settings, each checked as `option()` checks it, and that may carry option groups over its own members. `options(set)` declares its options, then its groups, on a Command or the root exactly as one-by-one calls would, so no projection can tell the two apart. Applying a set to a parent gives its children nothing: each Command that shares the options applies the set itself. One option's shared settings are a Settings constant instead.
+An immutable value `optionSet()` builds from a record of option name to option settings, each checked as `option()` checks it, and that may carry option groups over its own members. `options(set)` declares its options, then its groups, on a Command or the root exactly as one-by-one calls would, so no projection can tell the two apart. Applying a set to a parent gives its children nothing: each Command that shares the options applies the set itself. A plugin can also attach a set to Commands it did not write, through `localOptions` or its `onCommandAttach` hook. One option's shared settings are a Settings constant instead.
 _Avoid_: Option bundle, mixin, shared options (for the value), persistent options, option preset
 
 **Settings constant**:

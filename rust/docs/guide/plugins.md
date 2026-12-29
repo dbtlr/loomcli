@@ -115,13 +115,55 @@ Feature `version`; `version()`, with `.postfix(text)`.
 
 ### Formatter
 
-Feature `format`; `format()`, with `.short(letter)`.
+Feature `format`; `format()`, with `.short(letter)`, and `.with_options(...)` to rename its options.
 
 - **Operator:** `--format <view>` on every Command that declares a result selects one of its views, such as `table` or `records`.
   Use `--fields` to select top-level keys in a formatter-provided JSON view, or use the hidden `--format` on a group root to select JSON or JSON Lines for failures. See [formatter options](../design/core-api.md#formatter-options).
 - **Agent:** every result gains `json` (one JSON document) and `jsonl` (one JSON document per line) views with their media types, `application/json` and `application/jsonl`. Under either one, a failure is written to stderr as one line, `{"error":{"code":…,"exitCode":…,"message":…,"hints":[…]}}`, so a machine reads the outcome from the same stream it asked for.
 - **Author:** `format::views::json::<D>()` and `format::views::jsonl::<D>()` are the views themselves, and `json_mapped(map)` and `jsonl_mapped(map)` reshape the data first. A Command lists one of them among its own views to choose its JSON shape.
   For a rows result, use `jsonl_rows()` to stream one JSON line per row or `jsonl_rows_mapped()` to reshape each row before writing it. See [formatter views](../design/core-api.md#formatter-views).
+
+An application that already uses `--format` for something else gives the formatter's option another name. Import `WithOptions` and rename the option by the name the plugin declares:
+
+```rust
+use loomcli_core::{
+    Application, Command, Context, NoInputs, Opt, RowViews, RowsResult, RunOptions, WithOptions,
+};
+use loomcli_plugins::format::format;
+use loomcli_plugins::records::{RecordsConfig, records};
+use loomcli_testing::{MockFields, mock_process};
+use serde::Serialize;
+
+#[derive(Serialize)]
+struct Screening {
+    screen: &'static str,
+    start: &'static str,
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() {
+    let shows = Command::new("shows")
+        .description("List the screenings.")
+        .option("format", Opt::string().description("Keep one film format."))
+        .rows(RowViews::new().view("list", records(RecordsConfig::new("screen"))))
+        .action(|context: Context<NoInputs, RowsResult<Screening>>| async move {
+            context.out.results(vec![Screening { screen: "02", start: "17:10" }]).await
+        });
+    let reel = Application::new("reel")
+        .plugins((format().with_options(|edits| {
+            edits.named("format").rename("output");
+        }),))
+        .description("Plan a cinema's week.")
+        .command(shows);
+
+    let argv = ["shows", "--format", "35mm", "--output", "jsonl"];
+    let process = mock_process(MockFields::new().argv(argv));
+    reel.run(RunOptions::new().process(process.clone())).await;
+    assert_eq!(process.stdout_text(), "{\"screen\":\"02\",\"start\":\"17:10\"}\n");
+}
+```
+
+The new name holds on every Command and group, for the operator, the action, `invoke`, and each projection. `--fields` is renamed the same way, by `edits.named("fields")`, in an application where the formatter adds it to some Command. Every plugin that attaches options to Commands takes the same call, under [renaming an attached option](../../../docs/core/plugin-contract.md#renaming-an-attached-option). A plugin's global options and the options of its own Commands keep their names.
 
 ### Pack views
 

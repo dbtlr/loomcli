@@ -6,7 +6,8 @@ use std::task::{Context, Waker};
 use loomcli_core::{
     BoxFuture, CommandTarget, Error, Extension, InputError, InputIdentity, InputKind, InputProblem,
     InputSchema, InvokedBy, Issue, MiddlewareContext, NoOptions, Out, Phrase, ResultKindName,
-    ResultTransform, ValidationContext, Validator, read_extension, with_schema_dialect,
+    ResultTransform, ValidationContext, Validator, read_extension, reported_spelling,
+    with_schema_dialect,
 };
 use serde_json::{Map, Value};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -66,15 +67,14 @@ pub(super) fn select_fields(
         .filter(|name| seen.insert(*name))
         .map(str::to_owned)
         .collect();
-    let (spelling, format) = match context.invoked_by {
-        InvokedBy::Argv => ("--fields", "--format"),
-        InvokedBy::Name => ("fields", "format"),
-    };
+    let (name, spelling) = named_option(context, "fields");
+    let (_, format) = named_option(context, "format");
     let appended = read_extension(&context.command, &PROVIDED_VIEWS)?.unwrap_or_default();
     if !context.view().is_some_and(|name| appended.contains(&name)) {
         return Err(refusal(
-            spelling,
-            messages::fields_need_encoding(spelling, format, &appended),
+            &name,
+            &spelling,
+            messages::fields_need_encoding(&spelling, &format, &appended),
         ));
     }
     let mut fields = Fields {
@@ -102,14 +102,32 @@ pub(super) fn select_fields(
     Ok(())
 }
 
+/// The public name of one of the formatter's own options and how this run's operator names it: by
+/// its spelling on argv, and by that name in an invocation by name. An application can rename
+/// either option.
+fn named_option(context: &MiddlewareContext<NoOptions>, declared: &str) -> (String, String) {
+    let node = context.own_option(declared);
+    let name = node
+        .as_ref()
+        .map_or(declared, |node| node.name())
+        .to_owned();
+    let spelling = match context.invoked_by {
+        InvokedBy::Argv => {
+            node.map_or_else(|| format!("--{declared}"), |node| reported_spelling(&node))
+        }
+        InvokedBy::Name => name.clone(),
+    };
+    (name, spelling)
+}
+
 /// The usage failure `--fields` raises before the action runs, with the sentence as the option's
 /// one issue.
-fn refusal(spelling: &str, sentence: Phrase) -> Error {
+fn refusal(name: &str, spelling: &str, sentence: Phrase) -> Error {
     let issue = Issue::new(sentence.clone());
     InputError::new(
         sentence,
         vec![InputProblem::Invalid {
-            input: InputIdentity::new(false, InputKind::Option, "fields"),
+            input: InputIdentity::new(false, InputKind::Option, name),
             spelling: spelling.to_owned(),
             issues: vec![issue],
         }],
@@ -119,8 +137,8 @@ fn refusal(spelling: &str, sentence: Phrase) -> Error {
 
 /// The warnings about the keys the named fields are judged against, for a value or a first row.
 struct Judgment {
-    none: fn(&'static str, &[&str]) -> Phrase,
-    unknown: fn(&'static str, &[&str], &[&str]) -> Phrase,
+    none: fn(String, &[&str]) -> Phrase,
+    unknown: fn(String, &[&str], &[&str]) -> Phrase,
 }
 
 const VALUE_JUDGMENT: Judgment = Judgment {
@@ -137,7 +155,7 @@ const ROW_JUDGMENT: Judgment = Judgment {
 /// does not hold and a value that holds no fields are each a warning and never a failure.
 struct Fields {
     names: Vec<String>,
-    spelling: &'static str,
+    spelling: String,
     out: Out,
     waiting: UnboundedSender<BoxFuture<'static, ()>>,
     /// Whether a value that is not an object has been warned about.
@@ -177,9 +195,9 @@ impl Fields {
             return;
         }
         self.warn(if available.is_empty() {
-            (judgment.none)(self.spelling, &unknown)
+            (judgment.none)(self.spelling.clone(), &unknown)
         } else {
-            (judgment.unknown)(self.spelling, &unknown, &available)
+            (judgment.unknown)(self.spelling.clone(), &unknown, &available)
         });
     }
 
@@ -202,7 +220,7 @@ impl Fields {
             Value::String(_) => "a string",
         };
         if !std::mem::replace(&mut self.warned, true) {
-            self.warn(messages::fields_need_objects(self.spelling, kind));
+            self.warn(messages::fields_need_objects(&self.spelling, kind));
         }
         value
     }

@@ -1,3 +1,4 @@
+import { attachedOption } from '../commands/attach-hooks.js';
 import type { BuiltGraph } from '../commands/build.js';
 import { frozenValues } from '../commands/globals.js';
 import { optionsOf } from '../commands/inputs.js';
@@ -378,7 +379,11 @@ async function validateHeldOptions(
   }
 }
 
-/** Read a supplied global or a local attached by this plugin, without filling omitted options. */
+/**
+ * Reads a supplied option by name without filling an omitted one. A name the plugin declares or
+ * attaches anywhere in the graph is its own option's declared name, so on a Command that lacks the
+ * option it reads as absent. Any other name is a global option's public name.
+ */
 export function routingReader(
   graph: BuiltGraph,
   invocation: DispatchInvocation,
@@ -393,17 +398,13 @@ export function routingReader(
   };
   const cache = new Map<InputDeclaration, Promise<unknown>>();
   return async (identity: string, name: string): Promise<unknown> => {
-    const global = graph.globals.inputs.find((input) => input.name === name);
-    const input =
-      global ??
-      routed.command.inputs.find(
-        (entry) =>
-          entry.kind === 'option' &&
-          entry.name === name &&
-          routed.command.attachedBy.get(entry) === identity,
-      );
-    const options = global ? routed.values.globals : routed.values.locals;
-    if (!input || routed.faulted.has(name) || !isSupplied(options, name)) {
+    const own = attachedOption(routed.command, identity, name);
+    const global = graph.attached.get(identity)?.has(name)
+      ? undefined
+      : graph.globals.inputs.find((entry) => entry.name === name);
+    const input = own ?? global;
+    const options = own ? routed.values.locals : routed.values.globals;
+    if (!input || routed.faulted.has(input.name) || !isSupplied(options, input.name)) {
       return undefined;
     }
     const prior = cache.get(input);
@@ -428,23 +429,25 @@ async function validateRoutingOption(
 
 /**
  * The record one plugin's middleware reads under `ownOptions`: each of the plugin's own global
- * options, and each local option its hook declared on the routed Command, that a pass of the run
- * validated, keyed by declared name. An option with an occurrence that faulted is absent, and so
+ * options, and each local option it attached to the routed Command, that a pass of the run
+ * validated, keyed by the name the plugin declared it under. An option with an occurrence that faulted is absent, and so
  * is one no pass validated. Each value is a copy frozen to every depth, as under `options`.
  */
 function ownRecord(routed: ParsedInvocation, validated: ValidatedInputs): Prepared['own'] {
   return (identity, inputs) => {
     const { command, faulted } = routed;
-    const attached = command.inputs.filter(
-      (input) => input.kind === 'option' && command.attachedBy.get(input) === identity,
+    const attached = [...command.attachedBy.values()].filter(
+      (entry) => entry.identity === identity && entry.input.kind === 'option',
     );
-    const record: Record<string, unknown> = {};
-    for (const input of [...inputs, ...attached]) {
-      if (validated.has(input) && !faulted.has(input.name)) {
-        record[input.name] = snapshot(validated.read(input));
-      }
-    }
-    return Object.freeze(record);
+    const own = [...inputs.map((input) => ({ declared: input.name, input })), ...attached];
+    // Entries become own keys even for a name such as `__proto__`, which assignment would not.
+    return Object.freeze(
+      Object.fromEntries(
+        own
+          .filter(({ input }) => validated.has(input) && !faulted.has(input.name))
+          .map(({ declared, input }) => [declared, snapshot(validated.read(input))]),
+      ),
+    );
   };
 }
 

@@ -139,6 +139,13 @@ pub(crate) struct Slot {
     pub(crate) variadic: bool,
 }
 
+/// One long spelling a plugin knows its renamed option by, and the one the Command's table holds.
+pub(crate) struct OwnSpelling {
+    pub(crate) identity: String,
+    pub(crate) declared: String,
+    pub(crate) public: String,
+}
+
 /// One Command as the parser reads it: its path, its one table, its children by canonical name and
 /// the routes their names and aliases open, its argument slots, and what routing and binding read
 /// about it.
@@ -148,6 +155,8 @@ pub(crate) struct GrammarCommand {
     /// Each canonical name and alias, with the index of the child it routes to.
     pub(crate) routes: Vec<(String, usize)>,
     pub(crate) arguments: Vec<Slot>,
+    /// The declared spellings of each attached option an edit renamed.
+    pub(crate) own_spellings: Vec<OwnSpelling>,
     pub(crate) action: Option<ErasedAction>,
     pub(crate) hidden: bool,
     pub(crate) deprecated: bool,
@@ -156,6 +165,22 @@ pub(crate) struct GrammarCommand {
 }
 
 impl GrammarCommand {
+    /// A remap word of the plugin `identity` as the Command's table spells it: a spelling the plugin
+    /// declared an option under here means that option, whatever name an edit gave it.
+    fn own_word(&self, identity: &str, word: &OsStr) -> Option<OsString> {
+        let (name, inline) = long_parts(word);
+        let own = self
+            .own_spellings
+            .iter()
+            .find(|own| own.identity == identity && name == own.declared.as_str())?;
+        let mut public = OsString::from(&own.public);
+        if let Some(value) = inline {
+            public.push("=");
+            public.push(value);
+        }
+        Some(public)
+    }
+
     /// The child a word routes to, by canonical name or alias.
     pub(crate) fn route(&self, word: &str) -> Option<&(String, Arc<GrammarCommand>)> {
         self.routes
@@ -168,7 +193,8 @@ impl GrammarCommand {
 /// The grammar of one built graph: the global options' own table, and the root.
 pub(crate) struct Grammar {
     pub(crate) globals: SpellingTable,
-    pub(crate) unknown_options: Vec<UnknownOptionHook>,
+    /// Each installed `on_unknown_option` hook with its plugin's identity.
+    pub(crate) unknown_options: Vec<(String, UnknownOptionHook)>,
     pub(crate) settled: Vec<String>,
     pub(crate) root: Arc<GrammarCommand>,
 }
@@ -1243,10 +1269,10 @@ impl<'g> ReadState<'g> {
             attached: inline.is_some(),
             value,
         };
-        let answer = grammar
+        let (identity, answer) = grammar
             .unknown_options
             .iter()
-            .find_map(|hook| hook(option).transpose())?;
+            .find_map(|(identity, hook)| Some((identity, hook(option).transpose()?)))?;
         self.stamp();
         let claim = match answer {
             Ok(claim) => claim,
@@ -1279,7 +1305,8 @@ impl<'g> ReadState<'g> {
             return Some(0);
         }
         for replacement in claim.replacements {
-            self.apply_replacement(grammar, spelling, &replacement);
+            let own = self.command.own_word(identity, &replacement);
+            self.apply_replacement(grammar, spelling, own.as_ref().unwrap_or(&replacement));
         }
         Some(usize::from(claim.takes_value && inline.is_none()))
     }

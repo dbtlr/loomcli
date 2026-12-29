@@ -96,6 +96,7 @@ function middlewareContext<Options extends PluginOptions>(
     onShutdown: values.onShutdown ?? registersNothing,
     onSuspend: values.onSuspend ?? registersNothing,
     out: outWith(values.out, 'middlewareContext'),
+    ownOption: values.ownOption ?? (() => unstated('middlewareContext', 'ownOption')),
     routingOption: values.routingOption ?? (() => Promise.resolve(undefined)),
     signal: values.signal ?? neverAborts(),
     get transform(): ResultTransform | undefined {

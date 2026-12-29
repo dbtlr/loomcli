@@ -29,6 +29,7 @@ mod middleware;
 mod native_env;
 #[cfg(target_os = "linux")]
 mod native_folders;
+mod option_edits;
 mod output;
 mod parse;
 mod plugins;

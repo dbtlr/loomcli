@@ -150,26 +150,29 @@ export interface ArgumentNode {
 }
 
 // @public @sealed
-export interface AttachedCommand {
+export interface AttachedCommand<Added extends string = string> {
     readonly [attachedCommand]: true;
-    argument(name: string, config: ArgumentConfig): AttachedCommand;
+    readonly [attachedNames]: NameCarrier<Added>;
+    argument(name: string, config: ArgumentConfig): AttachedCommand<Added>;
     readonly arguments: readonly string[];
-    exclusive(...names: [string, string, ...string[]]): AttachedCommand;
-    extend(...values: readonly ExtensionValue<'command'>[]): AttachedCommand;
+    attachOptions<Configs extends Readonly<Record<string, OptionConfig>>, Names extends Readonly<Record<string, string>>>(set: OptionSet<Configs, Names>): AttachedCommand<Added | Extract<keyof Names, string>>;
+    exclusive(...names: [string, string, ...string[]]): AttachedCommand<Added>;
+    extend(...values: readonly ExtensionValue<'command'>[]): AttachedCommand<Added>;
     readonly extensions: Readonly<Record<string, unknown>>;
     readonly hasAction: boolean;
     readonly name: string | null;
-    oneRequired(...names: [string, string, ...string[]]): AttachedCommand;
-    option(name: string, config: OptionConfig & Unmarked): AttachedCommand;
+    oneRequired(...names: [string, string, ...string[]]): AttachedCommand<Added>;
+    option<const Name extends string>(name: Name, config: OptionConfig & Unmarked): AttachedCommand<Added | Name>;
     readonly options: readonly string[];
+    readonly otherPlugin: string | null;
     readonly path: readonly string[];
-    requiredTogether(...names: [string, string, ...string[]]): AttachedCommand;
-    requires(option: string, ...needed: [string, ...string[]]): AttachedCommand;
+    requiredTogether(...names: [string, string, ...string[]]): AttachedCommand<Added>;
+    requires(option: string, ...needed: [string, ...string[]]): AttachedCommand<Added>;
     readonly result: ResultNode | null;
     views<const Replacements extends Readonly<Record<string, ResultView>>>(replacements: Replacements, options?: {
         default?: keyof Replacements & string;
         piped?: string;
-    }): AttachedCommand;
+    }): AttachedCommand<Added>;
 }
 
 // @public
@@ -1250,6 +1253,7 @@ export interface MiddlewareContext<Options extends PluginOptions = PluginOptions
     readonly onSuspend: OnSuspend;
     readonly options: (PluginOptionValues<Options> & Readonly<Record<string, unknown>>) | null;
     readonly out: Out;
+    ownOption(name: string): OptionNode | null;
     readonly ownOptions: Partial<PluginOptionValues<Options>> & Readonly<Record<string, unknown>>;
     readonly request: Request_2 | null;
     routingOption<Name extends string>(name: Name): Promise<MiddlewareContext<Options>['ownOptions'][Name] | undefined>;
@@ -1336,6 +1340,11 @@ export interface OptionClaim {
 // @public
 export type OptionConfig = StringOption | BooleanOption | CountOption | ContentOption;
 
+// @public
+export interface OptionEdit {
+    readonly name: string;
+}
+
 // @public @sealed
 export type OptionGroup = {
     readonly kind: 'exclusive' | 'oneRequired' | 'requiredTogether';
@@ -1390,28 +1399,32 @@ export type OptionNode = StringOptionNode | (Omit<StringOptionNode, 'type' | 'ar
 };
 
 // @public @sealed
-export interface OptionSet<Configs extends Readonly<Record<string, OptionConfig>> = Readonly<Record<string, OptionConfig>>> {
+export interface OptionSet<Configs extends AnyConfigs = AnyConfigs, Names extends SetNames = SetNames> {
     readonly [optionSetConfigs]: Configs;
+    readonly [optionSetNames]: Names;
     exclusive(...names: [
     Extract<keyof Configs, string>,
     Extract<keyof Configs, string>,
     ...Extract<keyof Configs, string>[]
-    ]): OptionSet<Configs>;
+    ]): OptionSet<Configs, Names>;
     oneRequired(...names: [
     Extract<keyof Configs, string>,
     Extract<keyof Configs, string>,
     ...Extract<keyof Configs, string>[]
-    ]): OptionSet<Configs>;
+    ]): OptionSet<Configs, Names>;
     requiredTogether(...names: [
     Extract<keyof Configs, string>,
     Extract<keyof Configs, string>,
     ...Extract<keyof Configs, string>[]
-    ]): OptionSet<Configs>;
-    requires(option: Extract<keyof Configs, string>, ...needed: [Extract<keyof Configs, string>, ...Extract<keyof Configs, string>[]]): OptionSet<Configs>;
+    ]): OptionSet<Configs, Names>;
+    requires(option: Extract<keyof Configs, string>, ...needed: [Extract<keyof Configs, string>, ...Extract<keyof Configs, string>[]]): OptionSet<Configs, Names>;
+    withOptions<const Edits extends {
+        readonly [Declared in keyof Names]?: OptionEdit;
+    }>(edits: SetEdits<Names, Edits>): OptionSet<EditedConfigs<Configs, Names, Edits>, EditedNames<Names, Edits>>;
 }
 
 // @public
-export function optionSet<const Configs extends Readonly<Record<string, OptionConfig>>>(configs: Configs & NoInfer<OptionSetConstraint<Configs>>): OptionSet<Configs>;
+export function optionSet<const Configs extends Readonly<Record<string, OptionConfig>>>(configs: Configs & NoInfer<OptionSetConstraint<Configs>>): OptionSet<Configs, UneditedNames<Configs>>;
 
 // @public
 export type OptionsOf<Contributor> = Contributor extends Plugin_2<infer Options> ? Options : Contributor extends (...args: never[]) => Plugin_2<infer Options> ? Options : PluginOptions;
@@ -1510,24 +1523,25 @@ export type PhraseTuple<Values extends readonly unknown[]> = {
 export type PhraseValues<Sentence> = Sentence extends (...values: infer Values) => string ? PhraseTuple<Values> : [];
 
 // @public
-export function plugin<Options extends PluginOptions = {}, const Theme extends ThemeMapping = {}>(identity: string, definition: PluginDefinition<Options, Theme>): Plugin_2<NoInfer<Options>, NoInfer<Theme>>;
+export function plugin<Options extends PluginOptions = {}, const Theme extends ThemeMapping = {}, Names extends Readonly<Record<string, string>> = {}, Returned extends AttachedCommand = NoHook>(identity: string, definition: PluginDefinition<Options, Theme, Names, Returned>): Plugin_2<NoInfer<Options>, NoInfer<Theme>, NoInfer<AttachedNames<Extract<keyof Names, string>, Returned>>>;
 
 // @public @sealed
-type Plugin_2<Options extends PluginOptions = PluginOptions, Theme extends ThemeMapping = {}> = Pick<PluginDeclaration<Options, Theme>, typeof pluginOptions | typeof pluginTheme>;
+type Plugin_2<Options extends PluginOptions = PluginOptions, Theme extends ThemeMapping = {}, Attached extends string = string> = Pick<PluginDeclaration<Options, Theme, Attached>, typeof pluginOptions | typeof pluginTheme | 'withOptions'>;
 export { Plugin_2 as Plugin }
 
 // @public
-export interface PluginDefinition<Options extends PluginOptions = PluginOptions, Theme extends ThemeMapping = ThemeMapping> {
+export interface PluginDefinition<Options extends PluginOptions = PluginOptions, Theme extends ThemeMapping = ThemeMapping, Names extends Readonly<Record<string, string>> = Readonly<Record<string, string>>, Returned extends AttachedCommand = AttachedCommand> {
     commands?: readonly Command<unknown, unknown, NoInfer<PluginOptionValues<Options>>>[];
     extensions?: readonly AnyExtension[];
     failureEncoders?: readonly FailureEncoding[];
+    localOptions?: OptionSet<Readonly<Record<string, OptionConfig>>, Names>;
     middleware?: {
         activate: 'always' | readonly (keyof Options & string)[];
         load: () => Promise<{
             default: Middleware<Plugin_2<Options>>;
         }>;
     };
-    onCommandAttach?: CommandAttachHook;
+    onCommandAttach?: (command: AttachedCommand<never>) => Returned;
     onEnvironment?: EnvironmentHook;
     onFailure?: FailureHook;
     onGraphBuilt?: GraphBuiltHook;

@@ -15,7 +15,7 @@ export interface EncodingConfig<Data> {
 }
 
 // @public
-export function format(settings?: FormatSettings): Plugin_2<{}>;
+export function format(settings?: FormatSettings): Plugin_2<{}, {}, 'fields' | 'format'>;
 
 // @public
 export interface FormatSettings {

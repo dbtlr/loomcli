@@ -1605,6 +1605,69 @@ fn struct_settings(input: &DeriveInput) -> syn::Result<StructSettings> {
     Ok(settings)
 }
 
+/// The parts of a typed set that rename its options: the editor with one field per option, and the
+/// impls that lead from the set to it. `names` holds each option's declared name, in field order.
+fn option_editor(
+    input: &DeriveInput,
+    fields: &[&Field],
+    names: &[(String, String)],
+) -> TokenStream {
+    let (set, visibility) = (&input.ident, &input.vis);
+    let (impl_generics, type_generics, where_clause) = input.generics.split_for_impl();
+    let editor = quote::format_ident!("{set}Editor");
+    let idents: Vec<_> = fields.iter().map(|field| &field.ident).collect();
+    let declared: Vec<_> = names.iter().map(|(_, declared)| declared).collect();
+    let summary = format!("Renames the options of [`{set}`], one field per option.");
+    let docs = declared
+        .iter()
+        .map(|name| format!("The edit of the option declared as `{name}`."));
+    // The anonymous constant keeps the editor's name out of the author's module, where it could meet
+    // one of theirs. `<Set as EditOptions>::Editor` names it.
+    quote! {
+        const _: () = {
+            #[doc = #summary]
+            #[allow(unnameable_types)]
+            #[derive(Debug, Default)]
+            #visibility struct #editor {
+                #(#[doc = #docs] #visibility #idents: ::loomcli_core::OptionEdit,)*
+                #[doc(hidden)]
+                __others: ::loomcli_core::OptionEdits,
+            }
+
+            #[allow(dead_code)]
+            impl #editor {
+                /// The edit of the option its plugin or its set declares as `declared`.
+                #visibility fn named(&mut self, declared: &str) -> &mut ::loomcli_core::OptionEdit {
+                    match declared {
+                        #(#declared => &mut self.#idents,)*
+                        _ => self.__others.named(declared),
+                    }
+                }
+            }
+
+            impl ::loomcli_core::OptionEditor for #editor {
+                fn into_edits(self) -> ::loomcli_core::OptionEdits {
+                    #[allow(unused_mut)]
+                    let mut edits = self.__others;
+                    #(*edits.named(#declared) = self.#idents;)*
+                    edits
+                }
+            }
+
+            impl #impl_generics ::loomcli_core::EditOptions for #set #type_generics #where_clause {
+                type Editor = #editor;
+            }
+        };
+
+        impl #impl_generics ::loomcli_core::PluginShape<::loomcli_core::NoLocals>
+            for #set #type_generics #where_clause
+        {
+            type Globals = ::loomcli_core::NoOptions;
+            type Local = Self;
+        }
+    }
+}
+
 /// Emits the same group calls the builder takes. Only a set knows its complete scope here: a
 /// struct that flattens a set (`flattens`) may name one of that set's options, which only the call
 /// can check, so a name that is also one of the struct's own field names is not corrected.
@@ -1754,8 +1817,11 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     }
     let groups = struct_groups(&settings, &names, flattens)?;
     let (option_set_impl, body) = if settings.option_set.is_some() {
+        let editor = option_editor(input, &fields, &names);
         (
             quote! {
+                #editor
+
                 impl #impl_generics ::loomcli_core::OptionSetInputs for #name #type_generics #where_clause {
                     fn option_set() -> ::loomcli_core::OptionSet {
                         let declarations = ::loomcli_core::OptionSet::new();

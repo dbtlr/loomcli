@@ -1,11 +1,13 @@
-//! The lifecycle hooks of graph build: every `on_command_attach` hook over each Command, root first
-//! and depth first, the rules over what the hooks declared, and every `on_graph_built` judgment of
-//! the built graph.
+//! The lifecycle hooks of graph build: what each plugin attaches to each Command, by its
+//! `on_command_attach` hook or by the default placement of its local option set, root first and
+//! depth first, the rules over what the plugins attached, and every `on_graph_built` judgment of the
+//! built graph.
 
 use std::sync::Arc;
 
 use crate::__private::{AttachedState, PluginState};
 use crate::application::declaration::ApplicationDeclaration;
+use crate::commands::OptionSet;
 use crate::commands::declaration::{
     CommandDeclaration, GlobalTable, InputDeclaration, OptionOwner, check_local_options,
 };
@@ -16,7 +18,8 @@ use crate::inputs::table::{self, InputSite, Role, ScopeOption, Spelling, spellin
 use crate::plugins::AttachedCommand;
 use crate::plugins::extension::DescriptorRegistry;
 use crate::plugins::hooks::HookInput;
-use crate::plugins::plugin::plugin_receiver;
+use crate::plugins::plugin::{OWN_NAME_CORRECTION, plugin_receiver};
+use crate::plugins::wording::plugin_sentence;
 
 use super::CommandGraph;
 use super::build::result_node;
@@ -26,40 +29,65 @@ fn declarer_note(identity: &str) -> String {
     format!("declared by plugin {}", quoted(identity))
 }
 
-/// The application with every `on_command_attach` hook applied over its Commands, root first and
-/// depth first, and the rules over what the hooks declared; the same declaration when no installed
-/// plugin attaches a hook.
+/// The application with what every plugin attaches to its Commands, root first and depth first, and
+/// the rules over it; the same declaration when no installed plugin attaches or edits anything.
 pub(crate) fn attach_hooks(
     application: &Arc<ApplicationDeclaration>,
 ) -> Result<Arc<ApplicationDeclaration>, DeclarationError> {
-    if !application
-        .plugins
-        .iter()
-        .any(|plugin| plugin.on_command_attach.is_some())
-    {
+    if !application.plugins.iter().any(|plugin| {
+        plugin.on_command_attach.is_some() || plugin.local.is_some() || !plugin.edits.is_empty()
+    }) {
         return Ok(Arc::clone(application));
     }
     let mut declared = ApplicationDeclaration::clone(application);
     let mut root = std::mem::take(&mut declared.root);
     let mut registry = root.descriptors.clone();
-    attach_tree(&mut root, &[], &declared, &mut registry)?;
+    attach_tree(&mut root, &[], None, &declared, &mut registry)?;
     root.descriptors = registry;
+    check_edits(&root, &declared.plugins)?;
     declared.root = root;
     Ok(Arc::new(declared))
 }
 
+/// An option edit that renames nothing: the plugin neither declares its key in its local option set
+/// nor attached it to any Command below `root`.
+fn check_edits(
+    root: &CommandDeclaration,
+    plugins: &[Arc<PluginState>],
+) -> Result<(), DeclarationError> {
+    for plugin in plugins {
+        let identity = &plugin.identity;
+        for rename in plugin.edits.iter() {
+            if !plugin.declares_local(&rename.declared)
+                && !root.attaches(identity, &rename.declared)
+            {
+                return Err(rename.unmatched(
+                    &plugin_receiver(identity),
+                    &plugin_sentence(identity),
+                    "which no Command in this application received from it",
+                    "Name an option the plugin attaches, or remove the edit.",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// One Command's hooks, its rules over what they declared, and then each child's, in authoring
-/// order.
+/// order. `contributor` is the plugin whose `commands` list contributed a Command above this one.
 fn attach_tree(
     command: &mut CommandDeclaration,
     path: &[String],
+    contributor: Option<&Arc<str>>,
     application: &ApplicationDeclaration,
     registry: &mut DescriptorRegistry,
 ) -> Result<(), DeclarationError> {
     let children = std::mem::take(&mut command.children);
+    let contributor = command.contributed_by.as_ref().or(contributor).cloned();
     let (mut attached, hooked) = run_hooks(
         std::mem::take(command),
         path,
+        contributor.clone(),
         &application.plugins,
         registry,
     )?;
@@ -76,16 +104,33 @@ fn attach_tree(
     for child in &mut command.children {
         let mut child_path = path.to_vec();
         child_path.push(child.name.clone().unwrap_or_default());
-        attach_tree(child, &child_path, application, registry)?;
+        attach_tree(
+            child,
+            &child_path,
+            contributor.as_ref(),
+            application,
+            registry,
+        )?;
     }
     Ok(())
 }
 
-/// Every installed plugin's hook over one Command, in installation order, each editing what the
-/// previous left. The descriptors the Command's values registered join the build's registry.
+/// What a plugin with no hook of its own attaches: its local option set, on a Command that
+/// registers an action and that no other plugin contributed.
+fn place_local_set(attached: &mut AttachedCommand, set: &OptionSet) -> Result<(), Error> {
+    if attached.has_action() && attached.other_plugin().is_none() {
+        attached.attach_options(set)?;
+    }
+    Ok(())
+}
+
+/// Every installed plugin's hook over one Command, or the default placement of its local option
+/// set, in installation order, each editing what the previous left. The descriptors the Command's
+/// values registered join the build's registry.
 fn run_hooks(
     command: CommandDeclaration,
     path: &[String],
+    contributor: Option<Arc<str>>,
     plugins: &[Arc<PluginState>],
     registry: &mut DescriptorRegistry,
 ) -> Result<(CommandDeclaration, Vec<HookInput>), DeclarationError> {
@@ -96,6 +141,8 @@ fn run_hooks(
             command,
             path: path.to_vec(),
             identity: String::new(),
+            edits: Arc::default(),
+            contributor,
             hooked: Vec::new(),
             registry: registry.clone(),
             record,
@@ -104,11 +151,14 @@ fn run_hooks(
         }),
     };
     for plugin in plugins {
-        let Some(hook) = &plugin.on_command_attach else {
-            continue;
-        };
         attached.inner.identity.clone_from(&plugin.identity);
-        if let Err(error) = hook(&mut attached) {
+        attached.inner.edits = Arc::clone(&plugin.edits);
+        let settled = match (&plugin.on_command_attach, &plugin.local) {
+            (Some(hook), _) => hook(&mut attached),
+            (None, Some(set)) => place_local_set(&mut attached, set),
+            (None, None) => Ok(()),
+        };
+        if let Err(error) = settled {
             let subject = command_subject(attached.inner.command.name.as_deref());
             return Err(error
                 .into_declaration()
@@ -155,13 +205,90 @@ fn input_site(
     }
 }
 
-/// What one hook-declared name collides with: the clause naming the holder, the kind of input
-/// that holds it, the remedy, and the finding for the declaration that holds it.
+/// Which declaration holds a name an attached input wants.
+#[derive(Clone, Copy)]
+enum Holder {
+    Argument,
+    Global,
+    Local,
+    Plugin,
+}
+
+/// What one attached input's name collides with: the clause naming the holder, the kind of input
+/// that holds it, the scope that holds it, and the finding for the declaration.
 struct Collision {
     clause: String,
     argument: bool,
-    remedy: &'static str,
+    holder: Holder,
     held: Finding,
+}
+
+impl Collision {
+    /// The fix the pair earns. Two options offer the edit that renames the plugin's own option
+    /// first. The rest follows the declaration that holds the name: the author can rename their
+    /// own, and not another plugin's.
+    fn correction(&self, attached_argument: bool) -> &'static str {
+        let renames = !attached_argument && !self.argument;
+        match (self.holder, renames) {
+            (Holder::Argument, _) => "Rename the Command's argument or omit the plugin.",
+            (Holder::Global, false) => "Rename the global option or omit the plugin.",
+            (Holder::Global, true) => {
+                "Rename the option with with_options(), rename the global option, or omit the plugin."
+            }
+            (Holder::Local, false) => "Rename the Command's option or omit the plugin.",
+            (Holder::Local, true) => {
+                "Rename the option with with_options(), rename the Command's option, or omit the plugin."
+            }
+            (Holder::Plugin, false) => "Install one of them.",
+            (Holder::Plugin, true) => {
+                "Rename the option with with_options(), or install one of the two plugins."
+            }
+        }
+    }
+}
+
+/// One attached input as a sentence names it, with the name an edit gave it when one did.
+fn named_input(entry: &HookInput) -> String {
+    let kind = if entry.argument { "argument" } else { "option" };
+    let own = format!("{kind} {}", quoted(&entry.declared));
+    if entry.declared == entry.name {
+        own
+    } else {
+        format!("{own}, renamed {},", quoted(&entry.name))
+    }
+}
+
+/// A second option of one plugin's under a declared name it already uses, whatever their public
+/// names, because its middleware could not tell the two apart: what holds the name, and its finding.
+fn repeated_declaration(
+    entry: &HookInput,
+    earlier: (&[HookInput], &[InputDeclaration]),
+    command: &CommandDeclaration,
+    path: &[String],
+    globals: &GlobalTable,
+) -> Option<(&'static str, Finding)> {
+    if entry.argument {
+        return None;
+    }
+    let twin = earlier.0.iter().zip(earlier.1).find(|(other, _)| {
+        !other.argument && other.identity == entry.identity && other.declared == entry.declared
+    });
+    if let Some((_, input)) = twin {
+        let note = declarer_note(&entry.identity);
+        let finding = input_site(command, path, input).named(Some(&note));
+        return Some(("another option it attached", finding));
+    }
+    globals
+        .entry(&entry.declared)
+        .filter(|global| {
+            matches!(&global.owner, OptionOwner::Plugin(identity) if *identity == entry.identity)
+        })
+        .map(|global| {
+            (
+                "a global option of its own",
+                global.site.named(Some("its global option")),
+            )
+        })
 }
 
 /// The rule one name collision breaks: two options or two arguments break the rule the
@@ -261,22 +388,36 @@ fn check_attached_inputs(
     for (index, (entry, input)) in hooked.iter().zip(attached).enumerate() {
         let site = input_site(command, path, input);
         let note = declarer_note(&entry.identity);
-        if let Some(collision) =
-            collision_of(entry, (&hooked[..index], &attached[..index]), command, path)
-                .or_else(|| authored_collision(entry, command, path, globals, &authored))
+        let earlier = (&hooked[..index], &attached[..index]);
+        // A plugin's own repeated name comes first, because no rename resolves it.
+        if let Some((clause, held)) = repeated_declaration(entry, earlier, command, path, globals) {
+            return Err(DeclarationError::new(
+                rules::OPTION_DECLARED_TWICE,
+                DiagnosticParts::new(format!(
+                    "Plugin {} attaches option {} to {subject} and uses that name for {clause}.",
+                    quoted(&entry.identity),
+                    quoted(&entry.declared),
+                ))
+                .finding(site.named(Some(&note)))
+                .finding(held)
+                .correction(OWN_NAME_CORRECTION),
+            ));
+        }
+        if let Some(collision) = collision_of(entry, earlier, command, path)
+            .or_else(|| authored_collision(entry, command, path, globals, &authored))
         {
-            let kind = if entry.argument { "argument" } else { "option" };
+            let correction = collision.correction(entry.argument);
             return Err(DeclarationError::new(
                 collision_rule(entry.argument, collision.argument),
                 DiagnosticParts::new(format!(
-                    "Plugin {} declares {kind} {} on {subject}, which is already declared as {}.",
+                    "Plugin {} declares {} on {subject}, which is already declared as {}.",
                     quoted(&entry.identity),
-                    quoted(&entry.name),
+                    named_input(entry),
                     collision.clause
                 ))
                 .finding(site.named(Some(&note)))
                 .finding(collision.held)
-                .correction(collision.remedy),
+                .correction(correction),
             ));
         }
         let InputDeclaration::Option(option) = input else {
@@ -291,13 +432,16 @@ fn check_attached_inputs(
         for (spelling, spelled) in &compiled {
             if let Some(used) = claimed.iter().find(|known| &known.spelling == spelling) {
                 let mut parts = DiagnosticParts::new(format!(
-                    "Plugin {} declares option {} with spelling {} on {subject}, which {} already uses.",
+                    "Plugin {} declares {} with spelling {} on {subject}, which {} already uses.",
                     quoted(&entry.identity),
-                    quoted(&option.name),
+                    named_input(entry),
                     quoted(spelling),
                     quoted(&used.form)
                 ))
-                .finding(site.finding(&spelling_mark(spelled.role)).note(note.clone()));
+                .finding(
+                    site.finding(&spelling_mark(spelled.role))
+                        .note(note.clone()),
+                );
                 if let Some(finding) = &used.finding {
                     parts = parts.finding(finding.clone());
                 }
@@ -329,12 +473,9 @@ fn collision_of(
     let (held, input) = (hooked.get(position)?, inputs.get(position)?);
     let kind = if held.argument { "argument" } else { "option" };
     Some(Collision {
-        clause: format!(
-            "an {kind} plugin {} declared through onCommandAttach",
-            quoted(&held.identity)
-        ),
+        clause: format!("an {kind} plugin {} attached", quoted(&held.identity)),
         argument: held.argument,
-        remedy: "Install one of them.",
+        holder: Holder::Plugin,
         held: input_site(command, path, input).named(Some(&declarer_note(&held.identity))),
     })
 }
@@ -358,7 +499,7 @@ fn authored_collision(
         return Some(Collision {
             clause: "a local option".to_owned(),
             argument: false,
-            remedy: "Rename the Command's option or omit the plugin.",
+            holder: Holder::Local,
             held: input_site(command, path, local).named(Some("the local option")),
         });
     }
@@ -370,13 +511,13 @@ fn authored_collision(
                     held: global.site.named(Some(&clause)),
                     clause,
                     argument: false,
-                    remedy: "Install one of them.",
+                    holder: Holder::Plugin,
                 }
             }
             OptionOwner::Application => Collision {
                 clause: "a global option".to_owned(),
                 argument: false,
-                remedy: "Rename the global option or omit the plugin.",
+                holder: Holder::Global,
                 held: global.site.named(Some("the global option")),
             },
         });
@@ -385,7 +526,7 @@ fn authored_collision(
     Some(Collision {
         clause: "an argument".to_owned(),
         argument: true,
-        remedy: "Rename the Command's argument or omit the plugin.",
+        holder: Holder::Argument,
         held: input_site(command, path, argument).named(Some("the argument")),
     })
 }

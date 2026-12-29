@@ -230,6 +230,13 @@ pub(crate) const OPTION_DECLARED_TWICE: DiagnosticRule = diagnostic_rule(
     "An action reads the global options and its Command's own options from one options object, each under its declared name, and the global options, the application's and every installed plugin's, share every Command's one table of spellings. Two options with one name in either leave one of them unreadable.",
 );
 
+/// `@loomcli/core/option-edit-unmatched`: Option edit matches nothing.
+pub(crate) const OPTION_EDIT_UNMATCHED: DiagnosticRule = diagnostic_rule(
+    "@loomcli/core/option-edit-unmatched",
+    "Option edit matches nothing",
+    "An option edit names an option by the name its plugin or option set declares it under. An edit under any other name would rename nothing, and the option would keep the name the edit meant to change.",
+);
+
 /// `@loomcli/core/option-group`: Invalid option group.
 pub(crate) const OPTION_GROUP: DiagnosticRule = diagnostic_rule(
     "@loomcli/core/option-group",
@@ -417,8 +424,8 @@ pub(crate) const OPTION_CONFIG: DiagnosticRule = diagnostic_rule(
 /// `@loomcli/core/plugin-option-name`: A plugin names an option it does not declare.
 pub(crate) const PLUGIN_OPTION_NAME: DiagnosticRule = diagnostic_rule(
     "@loomcli/core/plugin-option-name",
-    "A plugin names an option it does not declare",
-    "A plugin's middleware activation and its short and env settings name the plugin's own options, declared before the call that names them. A name the plugin does not declare can never be present and has no declaration to adjust, so the middleware would never run or the setting would change nothing.",
+    "A plugin names a global option it does not declare",
+    "A plugin's middleware activation and its short and env settings name the plugin's own global options, declared before the call that names them. Any other name can never activate the middleware and has no declaration to adjust here, so the middleware would never run or the setting would change nothing.",
 );
 
 /// `@loomcli/core/handler-registered-twice`: Plugin handler registered twice.
@@ -513,6 +520,7 @@ pub(crate) const ALL: &[DiagnosticRule] = &[
     NEXT_MISUSE,
     OPTION_ARITY,
     OPTION_DECLARED_TWICE,
+    OPTION_EDIT_UNMATCHED,
     OPTION_GROUP,
     OPTIONAL_ARGUMENT_LAST,
     PHRASEBOOK_LANGUAGE,

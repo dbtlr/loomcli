@@ -23,6 +23,8 @@ export type AfterCommand<State> = State;
 
 export type AfterResult<State> = Exclude<State, 'result' | 'rows'>;
 
+type AnyConfigs = Readonly<Record<string, OptionConfig>>;
+
 declare class ApplicationBuilder<Args, Options, Globals, State extends ApplicationMethod = ApplicationMethod, Plugins extends readonly Plugin[] = readonly [
 ], Result = unknown, Stdin extends StdinContext = StdinContext, Provided = {}, Requires = {}, Paths = unknown> {
     #private;
@@ -164,6 +166,12 @@ type ArityString = (Presence | ConditionalPresence) & ArityBinding & {
     implied?: never;
     validateOmitted?: never;
 };
+
+type AttachedNames<Local extends string, Returned> = typeof noHook extends keyof Returned ? [
+    Local
+] extends [
+    never
+] ? string : Local : Local | NamesOf<Returned> | (string & {});
 
 export type AttachmentConstraint<Globals, Child> = Extract<keyof Globals, LocalKeys<Child>> extends never ? unknown : never;
 
@@ -374,6 +382,18 @@ interface Described {
 
 type DynamicPath<Path extends readonly string[]> = number extends Path['length'] ? true : string extends Path[number] ? true : IsUnion<Path>;
 
+type EditedConfigs<Configs extends AnyConfigs, Names extends SetNames, Edits> = string extends keyof Names ? AnyConfigs : {
+    readonly [Declared in keyof Names as EditedName<Names, Edits, Declared>]: Configs[Names[Declared]];
+};
+
+type EditedName<Names extends SetNames, Edits, Declared extends keyof Names> = Declared extends keyof Edits ? Edits[Declared] extends {
+    readonly name: infer Name extends string;
+} ? Name : Names[Declared] : Names[Declared];
+
+type EditedNames<Names extends SetNames, Edits> = string extends keyof Names ? SetNames : {
+    readonly [Declared in keyof Names]: EditedName<Names, Edits, Declared>;
+};
+
 interface EntryValues<Paths, Entry extends CommandPaths> {
     readonly args?: NamedValues<Entry['args'], ArgumentValue, {
         readonly 'The Command declares no arguments'?: never;
@@ -475,6 +495,14 @@ interface LiteralNameFault {
     'Declaration names must be one literal string': never;
 }
 
+type LiteralNames<Edits> = {
+    readonly [Declared in keyof Edits]: Edits[Declared] extends {
+        readonly name: infer Name extends string;
+    } ? {
+        readonly name: NameConstraint<Name>;
+    } : unknown;
+};
+
 type LocalKeys<Child> = Child extends {
     readonly [declaredTypes]: {
         options: infer Options;
@@ -497,11 +525,15 @@ type Multiplicity = ListBinding | ({
     multiple?: false;
 } & StringBinding & LastWins);
 
+export type NameCarrier<Names extends string> = (names: NameHints<Names>) => void;
+
 export type NameConstraint<Name extends string, Whole extends string = Name> = {} extends Record<Name, unknown> ? LiteralNameFault : Name extends Whole ? [
     Whole
 ] extends [
     Name
 ] ? unknown : LiteralNameFault : LiteralNameFault;
+
+type NameHints<Names extends string> = Readonly<Partial<Record<Names | '', true>>>;
 
 type NamedArgumentValue<Config extends ArgumentConfig> = Config extends {
     variadic: true;
@@ -532,6 +564,14 @@ type NamedValues<Values, Accepted, Empty> = [
 ] ? never : {
     readonly [Name in keyof Values]?: Extract<Values[Name], Accepted> | undefined;
 } : never;
+
+export type NamesOf<Returned> = Returned extends {
+    readonly [attachedNames]: (names: infer Hints) => void;
+} ? Exclude<Extract<keyof Hints, string>, ''> : never;
+
+type NoHook = AttachedCommand & {
+    readonly [noHook]?: never;
+};
 
 type NodeFor<Target extends ExtensionTarget> = Target extends 'command' ? CommandNode | AttachedCommand : Target extends 'option' ? OptionNode : ArgumentNode;
 
@@ -643,10 +683,16 @@ export type PerValueConstraint<Config> = Config extends {
 
 type PersistentProvider = Provider<string, unknown, never, 'persistent', readonly AnyProvider[]>;
 
-declare class PluginDeclaration<Options extends PluginOptions, Theme extends ThemeMapping> {
+declare class PluginDeclaration<Options extends PluginOptions, Theme extends ThemeMapping, Attached extends string = string> {
+    #private;
     readonly [pluginTheme]: Theme;
     readonly [pluginOptions]: () => Options;
+    withOptions(edits: PluginOptionEdits<Attached>): Plugin<Options, Theme, Attached>;
 }
+
+type PluginOptionEdits<Attached extends string> = Readonly<Partial<Record<Attached, OptionEdit>>> & {
+    readonly [anyEdit]?: never;
+};
 
 type Presence = {
     required: true;
@@ -737,6 +783,10 @@ type SchemaInput<Schema> = Schema extends StandardSchemaV1 ? StandardSchemaV1.In
 
 type SchemaOutput<Config, Schema, Raw> = Schema extends StandardSchemaV1 ? PerValue<Config, StandardSchemaV1.InferOutput<Schema>> : Raw;
 
+type SetEdits<Names extends SetNames, Edits> = Edits & Readonly<Record<Exclude<keyof Edits, keyof Names>, never>> & (string extends keyof Names ? unknown : LiteralNames<Edits>);
+
+type SetNames = Readonly<Record<string, string>>;
+
 type SharedNames<Closure extends AnyProvider> = {
     [Name in Closure['name']]: true extends IsUnion<Extract<Closure, {
         name: Name;
@@ -799,6 +849,10 @@ type TupleOfLength<Item, Count extends number, Built extends Item[] = [
     ...Built,
     Item
 ]> : Item[];
+
+type UneditedNames<Configs> = {
+    readonly [Name in Extract<keyof Configs, string>]: Name;
+};
 
 interface Unmarked {
     interaction?: never;
@@ -897,7 +951,11 @@ type WithOptions<Paths, Configs extends Readonly<Record<string, OptionConfig>>> 
 type WithProviderGlobals<Globals, Uses extends readonly AnyProvider[]> = Uses extends readonly [
 ] ? Globals : Globals & ProviderGlobals<Uses>;
 
+declare const anyEdit: unique symbol;
+
 declare const applicationEnvironment: unique symbol;
+
+export declare const attachedNames: unique symbol;
 
 declare const colors: {
     black: number;
@@ -1048,6 +1106,8 @@ declare const modifiers: readonly [
     'strikethrough',
     'overline'
 ];
+
+declare const noHook: unique symbol;
 
 declare function incompleteOutput(path: readonly string[], yielded: number, written: number): string;
 

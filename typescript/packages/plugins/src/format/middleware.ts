@@ -62,7 +62,7 @@ function keepFields(
  * acts only on a request core holds no fault for, so a held fault stays the one raised, and a
  * group, which renders no result, ignores it. A Command the formatter appended no view to has no
  * `--fields` of the formatter's, so an option of that name there is its author's and stays so.
- * Its sentences name the options as the run supplied them: by spelling, or by declared name in an
+ * Its sentences name the options as the run supplied them: by spelling, or by public name in an
  * invocation by name. Answers with the warnings the transform writes, a list that fills as the run
  * goes on.
  */
@@ -76,7 +76,7 @@ function selectFields(context: MiddlewareContext): readonly Promise<void>[] {
   if (result === null || appended.length === EMPTY) {
     return [];
   }
-  const spellings = spellingsOf(context.invokedBy);
+  const spellings = spellingsOf(context);
   requireAppendedView(context, appended, spellings);
   return keepFields(context, { fields, kind: result.kind, spelling: spellings.fields });
 }

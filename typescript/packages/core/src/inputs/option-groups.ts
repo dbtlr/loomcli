@@ -61,6 +61,11 @@ function groupOf(kind: OptionGroup['kind'], names: readonly string[]): OptionGro
   return Object.freeze({ kind, option, requires: Object.freeze(requires) });
 }
 
+/** The same group over its members' new names. A rename changes no rule, so none is judged again. */
+function renameGroup(group: OptionGroup, rename: (name: string) => string): OptionGroup {
+  return groupOf(group.kind, membersOf(group).map(rename));
+}
+
 const groupDeclaration = registerRule('@loomcli/core/option-group', {
   explanation:
     'An option group relates already-declared local options. Its members must be distinct and its rules must permit those options to be used.',
@@ -414,4 +419,5 @@ export {
   groupReports,
   losingMembers,
   membersOf,
+  renameGroup,
 };

@@ -80,8 +80,23 @@ pub(crate) fn spellings_of(table: &Table, name: &str) -> [Option<String>; 3] {
 pub(crate) enum OptionOrigin {
     #[default]
     Direct,
+    /// An entry of a set, judged within it.
     Set,
+    /// An entry of a set applied to the author's own Command.
     AppliedSet,
+    /// An entry of a set a plugin attached.
+    AttachedSet,
+}
+
+impl OptionOrigin {
+    /// The call that applies a whole set to a Command, for an entry that came with one.
+    fn applying_call(self) -> Option<&'static str> {
+        match self {
+            OptionOrigin::AppliedSet => Some("options"),
+            OptionOrigin::AttachedSet => Some("attach_options"),
+            OptionOrigin::Direct | OptionOrigin::Set => None,
+        }
+    }
 }
 
 /// Where one input's declaration sits in the author's code: the call, the Command's path, its name,
@@ -103,26 +118,25 @@ impl InputSite {
     /// The finding that marks `mark` in the call's arguments.
     pub(crate) fn finding(&self, mark: &str) -> Finding {
         let arguments = vec![self.name.as_str().into(), self.config.clone()];
-        let finding = match (self.origin, &self.receiver) {
-            (OptionOrigin::Set, _) => Finding::new("OptionSet::new().option", arguments),
-            (OptionOrigin::AppliedSet, _) => Finding::new(
-                "options",
+        let finding = if let Some(call) = self.origin.applying_call() {
+            Finding::new(
+                call,
                 vec![Literal::builder("&OptionSet::new()").call("option", arguments)],
             )
-            .path(self.path.clone()),
-            (OptionOrigin::Direct, Some(receiver)) => {
-                Finding::new(format!("{receiver}.{}", self.call), arguments)
-            }
-            (OptionOrigin::Direct, None) => {
-                Finding::new(self.call, arguments).path(self.path.clone())
-            }
+            .path(self.path.clone())
+        } else if self.origin == OptionOrigin::Set {
+            Finding::new("OptionSet::new().option", arguments)
+        } else if let Some(receiver) = &self.receiver {
+            Finding::new(format!("{receiver}.{}", self.call), arguments)
+        } else {
+            Finding::new(self.call, arguments).path(self.path.clone())
         };
         finding.mark(self.mark_path(mark))
     }
 
     /// The path of a direct option call's argument inside the call that declared this entry.
     pub(crate) fn mark_path(&self, mark: &str) -> String {
-        if self.origin == OptionOrigin::AppliedSet {
+        if self.origin.applying_call().is_some() {
             format!("0.option.{mark}")
         } else {
             mark.to_owned()
@@ -169,12 +183,17 @@ pub(crate) fn check_option_name(name: &str, site: &InputSite) -> Result<(), Decl
     if is_declared_name(name) {
         return Ok(());
     }
-    Err(DeclarationError::new(
+    Err(option_name_fault(name, site.unread().named(None)))
+}
+
+/// The fault for an option name that is not a declared name, at `finding`.
+pub(crate) fn option_name_fault(name: &str, finding: Finding) -> DeclarationError {
+    DeclarationError::new(
         rules::DECLARED_NAME,
         DiagnosticParts::new(format!("Option name {} is invalid.", quoted(name)))
-            .finding(site.unread().named(None))
+            .finding(finding)
             .correction(DECLARED_NAME_CORRECTION),
-    ))
+    )
 }
 
 /// Checks an arity count and the builder combinations the reference's types rule out.
@@ -211,6 +230,17 @@ fn long_forms(name: &str, polarity: Option<Polarity>) -> [Option<String>; 2] {
         matches!(polarity, Some(Polarity::Both | Polarity::Negative))
             .then(|| format!("--no-{name}")),
     ]
+}
+
+/// The long spellings an option of this declaration has under `name`, its aliases aside.
+pub(crate) fn long_spellings(name: &str, decl: &OptionDecl) -> Vec<String> {
+    if decl.facts().short_only {
+        return Vec::new();
+    }
+    long_forms(name, decl.polarity())
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 /// One alias retained for parsing and inspection, with its diagnostic origin.

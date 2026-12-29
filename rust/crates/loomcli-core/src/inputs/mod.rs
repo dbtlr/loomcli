@@ -10,6 +10,7 @@ pub(crate) mod declared;
 pub(crate) mod groups;
 pub(crate) mod interaction;
 pub(crate) mod messages;
+pub(crate) mod option_edits;
 mod options;
 pub(crate) mod pass;
 pub(crate) mod sources;
@@ -25,6 +26,7 @@ pub use content::{Content, ContentKind, Stdin};
 pub use interaction::{
     ValueLink, missing_input_error, question_validation_context, validate_linked_value,
 };
+pub use option_edits::{EditOptions, OptionEdit, OptionEditor, OptionEdits};
 pub use options::{
     BooleanOpt, ContentOpt, CountOpt, DefaultValue, GlobalOptionDecl, Opt, OptionDecl, Polarity,
     StringOpt,

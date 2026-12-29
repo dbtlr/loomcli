@@ -15,11 +15,15 @@ export const surfacePackages = [
           ActionInvoke:
             "Interface behind the action context's `invoke`, which defers the registration; the author calls `invoke`.",
           AfterAction: 'Default type-state parameter of the Command builder.',
+          AnyConfigs:
+            'Type machinery that computes the exported `OptionSet`; the author names `OptionSet`.',
           ApplicationBuilder:
             'Builder class behind the exported `Application`; the author names `Application`.',
           ApplicationConstructor: 'Constructor interface; the author writes `typeof Application`.',
           ArgumentExtensions:
             'Fragment of an exported option or argument configuration; the author names the whole configuration.',
+          AttachedNames:
+            'Type machinery that computes the exported `Plugin`; the author names `Plugin`.',
           BackgroundOption:
             'Fragment of an exported option or argument configuration; the author names the whole configuration.',
           BooleanFacts:
@@ -40,6 +44,10 @@ export const surfacePackages = [
             'Type machinery that computes a signature from type arguments; the author names the computed export.',
           Described:
             'Fragment of an exported option or argument configuration; the author names the whole configuration.',
+          EditedConfigs:
+            'Type machinery that computes the exported `OptionSet`; the author names `OptionSet`.',
+          EditedNames:
+            'Type machinery that computes the exported `OptionSet`; the author names `OptionSet`.',
           EnvironmentStyle:
             'Type machinery that computes a signature from type arguments; the author names the computed export.',
           ExtensionCarrier:
@@ -55,6 +63,9 @@ export const surfacePackages = [
           MetByRegistration:
             'Type machinery that computes a signature from type arguments; the author names the computed export.',
           MissingValueForm: 'Constructor parameter of a failure class only core constructs.',
+          NameCarrier:
+            'Type machinery behind the exported `AttachedCommand`; the author names `AttachedCommand`.',
+          NoHook: 'Type machinery that computes the exported `Plugin`; the author names `Plugin`.',
           NodeFor:
             'Type machinery that computes a signature from type arguments; the author names the computed export.',
           Omission:
@@ -90,12 +101,18 @@ export const surfacePackages = [
           RgbArguments:
             'Type machinery that computes a signature from type arguments; the author names the computed export.',
           RootStyle: 'Type of the exported `style`; the author writes `typeof style`.',
+          SetEdits:
+            'Type machinery that computes the exported `OptionSet`; the author names `OptionSet`.',
+          SetNames:
+            'Type machinery that computes the exported `OptionSet`; the author names `OptionSet`.',
           ShortAlias:
             'Fragment of an exported option or argument configuration; the author names the whole configuration.',
           StringOptionNode:
             'One variant of `OptionNode`; the author narrows `OptionNode` by its kind.',
           TranslationDeclaration:
             'Declaration class behind the exported `Translation`; the author names `Translation`.',
+          UneditedNames:
+            'Type machinery that computes the exported `OptionSet`; the author names `OptionSet`.',
           Unmarked:
             'Fragment of an exported option or argument configuration; the author names the whole configuration.',
           UnmarkedStringOption:

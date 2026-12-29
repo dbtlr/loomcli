@@ -82,13 +82,14 @@ The script uses the workspace's built applications and never rebuilds them. Repe
 
 ## Cases
 
-The shared set has 579 cases.
+The shared set has 599 cases.
 
 | Group file               | Cases | Covers |
 | ------------------------ | ----: | ------ |
 | `agent-hooks`            |    13 | The `hooks` group with neither coding agent installed: help for the group and each child, a bad `--agent`, `install` with no agent found and with a named one missing, `status` with no agent found, and `uninstall` with nothing recorded, in text and in JSON |
 | `agents-manifest`        |    16 | `--manifest` at the root, at a value, rows, deprecated, hidden, nested, group and plugin Command, through an alias, under forced color, `--format`, held faults, and an unknown command |
 | `agents-mcp`             |    72 | Scripted sessions on all three protocol revisions: the handshake, the tool listing, calls and their inputs, failures and `structuredContent`, protocol errors, request ids, a subscription, and the `mcp` Command's own usage failures |
+| `attached-options`       |    20 | The formatter's `--format` renamed `--output` beside an application's own `--format`: both together, a second Command, a group, an unknown command, held faults, `--fields`, help and the manifest; and a plugin's option set renamed and placed by default |
 | `group-options`          |    20 | An option a group declares, before and after a Command that does not take it, and before the group's own name: one and several Commands that do, a hidden Command, a hidden option, a group with an action, an option nobody on the path declares, a near miss, and the formatter's `--format` before the `agents` application's Commands |
 | `interrupted`            |     6 | A source yields one row and fails under piped output, list with and without forced color, table, JSON and JSON Lines |
 | `outcomes-usage`         |    95 | Every usage failure class, validation issues, option value forms, `--`, plain words such as `-5`, the layout set's range and exclusivity |
@@ -106,6 +107,8 @@ The shared set has 579 cases.
 `agent-hooks` declares two hooks, one with a matcher, and installs help and the formatter. Every case points `CLAUDE_CONFIG_DIR` and `CODEX_HOME` at folders under `{sandbox}` that do not exist, so no case adds a hook, whose command is the program's own path.
 
 The agents application serves a fixed roster of three agents, so its cases prove what the manifest and the MCP plugin produce and nothing about a document. `show` declares a value result and `list` a rows result, and each names the formatter's `json` view for its tool, so a completed call carries [`structuredContent`](../docs/plugins/mcp.md): an object and an array on `2026-07-28`, and on an initialize-era revision the object alone, while the array answers text alone.
+
+`attached-options` declares `shows`, whose own `--format` keeps one film format, `halls`, and the group `days`. It installs help, the manifest, the formatter with its option renamed `output`, a private plugin whose `localOptions` set has `stamp` renamed `label`, and a second private plugin that contributes the Command `doctor`.
 
 `group-options` declares the group `vault`, which hides the options it carries to its children, and the Command `note`, which has an action, children and a visible `--tag`. Its child `prune` hides `--trace`. It installs the suggestions plugin alone.
 

@@ -2,11 +2,12 @@ import type { Finding, DiagnosticRule } from '../diagnostics/diagnostic-text.js'
 import { declarerNote, siteFinding } from '../diagnostics/facts.js';
 import type { InputSite } from '../diagnostics/facts.js';
 import { DeclarationError, asSentence, reasonOf } from '../failures/errors.js';
-import { commandSubject, quoted } from '../failures/wording.js';
-import type { InputDeclaration, OptionInput } from '../inputs/declarations.js';
-import { configUnread } from '../inputs/declarations.js';
+import { commandSentence, commandSubject, quoted } from '../failures/wording.js';
+import type { ArgumentInput, InputDeclaration, OptionInput } from '../inputs/declarations.js';
+import { configUnread, markApplied } from '../inputs/declarations.js';
+import type { PublicNames } from '../inputs/option-edits.js';
 import type { OptionGroup } from '../inputs/option-groups.js';
-import { declareGroup } from '../inputs/option-groups.js';
+import { declareGroup, membersOf } from '../inputs/option-groups.js';
 import { checkOptionName, spellingMark, compileOptions } from '../inputs/options.js';
 import type { SpellingOrigin, OptionSpelling, CompileScope } from '../inputs/options.js';
 import { nameSharedAcrossKinds, optionDeclaredTwice, spellingTaken } from '../inputs/rules.js';
@@ -22,17 +23,25 @@ import type {
 } from '../plugins/extension.js';
 import { publishStore, validateLayer, extendStore } from '../plugins/extension.js';
 import type { BuiltPlugin } from '../plugins/plugin.js';
-import { brokenAttachHook } from '../plugins/rules.js';
-import type { AttachedCommand, attachedCommand, CommandAttachHook } from '../plugins/types.js';
+import { brokenAttachHook, foreignValue, foreignValueCorrection } from '../plugins/rules.js';
+import type {
+  AttachedCommand,
+  attachedCommand,
+  attachedNames,
+  NameCarrier,
+} from '../plugins/types.js';
 import { viewsCall } from './declaration.js';
 import type { BuiltGlobals, TableEntry } from './globals.js';
 import { checkArgumentName, inputSite, inputFinding, localScope } from './inputs.js';
+import { setFacts } from './option-sets.js';
+import type { OptionSet } from './option-sets.js';
 import { buildResult } from './results.js';
 import { argumentDeclaredTwice } from './rules.js';
 import type { ResultCall, Declared, CommandState } from './state.js';
+import type { BuiltCommand } from './types.js';
 /** One call a hook made, in the order it made it, which the declaration reads back afterwards. */
 type AttachCall =
-  | { identity: string; input: InputDeclaration; kind: 'input' }
+  | (AttachedInput & { kind: 'input' })
   | { call: ResultCall; kind: 'views' }
   | { group: OptionGroup; kind: 'optionGroup' };
 
@@ -49,7 +58,13 @@ interface AttachState {
    */
   registry: ReadonlyMap<string, AdmittedDescriptor>;
   hasAction: boolean;
+  /** The plugin that contributed the Command, or one above it, and nothing for an application's. */
+  contributor: string | undefined;
+  /** The names the application gave the plugin's options, by declared name. */
+  edits: PublicNames;
   identity: string;
+  /** The public name of each option the running hook declared, by declared name. */
+  own: PublicNames;
   path: readonly string[];
   /** The Command a diagnostic about one of its extension values names. */
   subject: ExtensionSubject;
@@ -80,6 +95,8 @@ function declaredNames(declared: Declared, kind: 'argument' | 'option'): readonl
  */
 class AttachedCommandValue implements AttachedCommand {
   declare readonly [attachedCommand]: true;
+  /** Type-only: it holds no runtime value. */
+  declare readonly [attachedNames]: NameCarrier<string>;
 
   readonly #state: AttachState;
   readonly #result: ResultNode | null;
@@ -97,6 +114,11 @@ class AttachedCommandValue implements AttachedCommand {
 
   get path(): readonly string[] {
     return this.#state.path;
+  }
+
+  get otherPlugin(): string | null {
+    const { contributor, identity } = this.#state;
+    return contributor === undefined || contributor === identity ? null : contributor;
   }
 
   get hasAction(): boolean {
@@ -120,31 +142,80 @@ class AttachedCommandValue implements AttachedCommand {
     return publishStore(this.#state.extensions);
   }
 
-  argument(name: string, config: ArgumentConfig): AttachedCommand {
-    return this.#declare({ config, kind: 'argument', name });
+  argument(name: string, config: ArgumentConfig): AttachedCommandValue {
+    const { declared, path } = this.#state;
+    const input: ArgumentInput = { config: { ...config }, kind: 'argument', name };
+    checkArgumentName(
+      { name: declared.name, path, subject: commandSubject(declared.name) },
+      [],
+      input,
+    );
+    return this.#declare(input, name);
   }
 
-  option(name: string, config: OptionConfig): AttachedCommand {
-    return this.#declare({ config, kind: 'option', name });
+  option(name: string, config: OptionConfig): AttachedCommandValue {
+    const input = this.#named({ config, kind: 'option', name }, name);
+    return this.#declare(input, name);
   }
 
-  exclusive(...names: [string, string, ...string[]]): AttachedCommand {
+  /** The value stays as it was when a call faults, so a set attaches whole or not at all. */
+  attachOptions(set: OptionSet): AttachedCommandValue {
+    const { declared, path } = this.#state;
+    const held = setFacts(set);
+    if (held === undefined) {
+      throw new DeclarationError(foreignValue, {
+        correction: foreignValueCorrection,
+        findings: [{ arguments: [set], call: 'attachOptions', mark: '0', path }],
+        sentence: `${commandSentence(declared.name)} receives an option set another installed copy of @loomcli/core built.`,
+      });
+    }
+    // The set lists its names in the order of its options, so each option takes the name beside it.
+    const names = [...held.names];
+    // oxlint-disable-next-line typescript/no-this-alias
+    let attached: AttachedCommandValue = this;
+    const moved = new Map<string, string>();
+    for (const [index, entry] of held.entries.entries()) {
+      const [own = entry.name] = names[index] ?? [];
+      const input = attached.#named(entry, own);
+      markApplied(input, 'attachOptions');
+      moved.set(entry.name, input.name);
+      attached = attached.#declare(input, own);
+    }
+    for (const group of held.groups) {
+      attached = attached.#declareGroup(
+        group.kind,
+        membersOf(group).map((name) => moved.get(name) ?? name),
+      );
+    }
+    return attached;
+  }
+
+  exclusive(...names: [string, string, ...string[]]): AttachedCommandValue {
     return this.#group('exclusive', names);
   }
 
-  oneRequired(...names: [string, string, ...string[]]): AttachedCommand {
+  oneRequired(...names: [string, string, ...string[]]): AttachedCommandValue {
     return this.#group('oneRequired', names);
   }
 
-  requiredTogether(...names: [string, string, ...string[]]): AttachedCommand {
+  requiredTogether(...names: [string, string, ...string[]]): AttachedCommandValue {
     return this.#group('requiredTogether', names);
   }
 
-  requires(option: string, ...needed: [string, ...string[]]): AttachedCommand {
+  requires(option: string, ...needed: [string, ...string[]]): AttachedCommandValue {
     return this.#group('requires', [option, ...needed]);
   }
 
-  #group(kind: OptionGroup['kind'], names: readonly string[]): AttachedCommand {
+  /** A hook names its own options as it declared them, and any other local option publicly. */
+  #group(kind: OptionGroup['kind'], names: readonly string[]): AttachedCommandValue {
+    const { own } = this.#state;
+    return this.#declareGroup(
+      kind,
+      names.map((name) => own.get(name) ?? name),
+    );
+  }
+
+  #declareGroup(kind: OptionGroup['kind'], names: readonly string[]): AttachedCommandValue {
     const { declared } = this.#state;
     const group = declareGroup({
       groups: declared.optionGroups,
@@ -162,7 +233,7 @@ class AttachedCommandValue implements AttachedCommand {
   views<const Replacements extends Readonly<Record<string, ResultView>>>(
     replacements: Replacements,
     options?: { default?: keyof Replacements & string; piped?: string },
-  ): AttachedCommand {
+  ): AttachedCommandValue {
     const call = viewsCall(replacements, options);
     const { declared } = this.#state;
     return this.#derive(
@@ -175,7 +246,7 @@ class AttachedCommandValue implements AttachedCommand {
    * The values are validated here, at the call, so the next read of `extensions` holds them and
    * build never validates them again. A rejected value throws from the call and adds nothing.
    */
-  extend(...values: readonly ExtensionValue<'command'>[]): AttachedCommand {
+  extend(...values: readonly ExtensionValue<'command'>[]): AttachedCommandValue {
     const state = this.#state;
     const registry = new Map(state.registry);
     const layer = validateLayer({
@@ -191,36 +262,39 @@ class AttachedCommandValue implements AttachedCommand {
     });
   }
 
-  /** One input the running hook declared, which the Command's own names now hold. */
-  #declare(raw: InputDeclaration): AttachedCommand {
-    const { declared, identity } = this.#state;
-    const { path } = this.#state;
-    // The name is judged before the config, as Command and Application judge it.
-    if (raw.kind === 'argument') {
-      const { name } = declared;
-      checkArgumentName({ name, path, subject: commandSubject(name) }, [], raw);
-    } else {
-      checkOptionName(raw.name, () => configUnread(inputSite(declared.name, path, raw)));
-    }
-    // Each kind copies its own config, so the input keeps the pairing its kind declares.
-    const input: InputDeclaration =
-      raw.kind === 'argument'
-        ? { ...raw, config: { ...raw.config } }
-        : { ...raw, config: { ...raw.config } };
-    return this.#derive(
-      { identity, input, kind: 'input' },
-      { ...declared, inputs: [...declared.inputs, input] },
-    );
+  /**
+   * One option under the name it has on the Command: the application's name for the option the hook
+   * declares as `own`, or else the name it came with. The name is judged before the config is read.
+   */
+  #named(raw: OptionInput, own: string): OptionInput {
+    const { declared, edits, path } = this.#state;
+    checkOptionName(raw.name, () => configUnread(inputSite(declared.name, path, raw)));
+    return { config: { ...raw.config }, kind: 'option', name: edits.get(own) ?? raw.name };
   }
 
-  #derive(call: AttachCall, declared: Declared): AttachedCommand {
+  /** One input the running hook declared as `own`, which the Command's own names now hold. */
+  #declare(input: InputDeclaration, own: string): AttachedCommandValue {
+    const state = this.#state;
+    const { declared, identity } = state;
+    return new AttachedCommandValue({
+      ...state,
+      calls: [...state.calls, { declared: own, identity, input, kind: 'input' }],
+      declared: { ...declared, inputs: [...declared.inputs, input] },
+      own: input.kind === 'option' ? new Map([...state.own, [own, input.name]]) : state.own,
+    });
+  }
+
+  #derive(call: AttachCall, declared: Declared): AttachedCommandValue {
     const state = this.#state;
     return new AttachedCommandValue({ ...state, calls: [...state.calls, call], declared });
   }
 }
 
+/** A plugin's `onCommandAttach` hook, or the default placement of its `localOptions`. */
+type AttachHook = NonNullable<BuiltPlugin['onCommandAttach']>;
+
 /** The finding for the hook one plugin declared, as `plugin(identity, { onCommandAttach })`. */
-function hookFinding(identity: string, hook: CommandAttachHook): Finding {
+function hookFinding(identity: string, hook: AttachHook): Finding {
   return {
     arguments: [identity, { onCommandAttach: hook }],
     call: 'plugin',
@@ -230,8 +304,8 @@ function hookFinding(identity: string, hook: CommandAttachHook): Finding {
 
 /** One hook's own call, whose failure is the plugin's, and whose own report is its own. */
 function callHook(
-  value: AttachedCommand,
-  hook: CommandAttachHook,
+  value: AttachedCommand<never>,
+  hook: AttachHook,
   named: { identity: string; subject: string },
 ): AttachedCommand {
   try {
@@ -260,8 +334,8 @@ function callHook(
  * rejects, so it meets the same `TypeError` a missing property would.
  */
 function attachOnce(
-  value: AttachedCommand,
-  hook: CommandAttachHook,
+  value: AttachedCommand<never>,
+  hook: AttachHook,
   named: { identity: string; subject: string },
 ): AttachState {
   const state = attachments.get(callHook(value, hook, named));
@@ -277,7 +351,7 @@ function attachOnce(
  */
 export function runAttachHooks(
   start: Pick<AttachState, 'declared' | 'extensions' | 'registry'> & { layer: ExtensionSubject },
-  facts: { hasAction: boolean; path: readonly string[] },
+  facts: Pick<AttachState, 'contributor' | 'hasAction' | 'path'>,
   plugins: readonly BuiltPlugin[],
 ): AttachProgress {
   const { declared, extensions, layer, registry } = start;
@@ -286,8 +360,15 @@ export function runAttachHooks(
   for (const installed of plugins) {
     const hook = installed.onCommandAttach;
     if (hook) {
-      const identity = installed.identity;
-      const value = new AttachedCommandValue({ ...progress, ...facts, identity, subject: layer });
+      const { edits, identity } = installed;
+      const value = new AttachedCommandValue({
+        ...progress,
+        ...facts,
+        edits,
+        identity,
+        own: new Map(),
+        subject: layer,
+      });
       const state = attachOnce(value, hook, { identity, subject });
       progress = {
         calls: state.calls,
@@ -340,10 +421,39 @@ export function applyAttachCalls<Args, Options, Globals>(
   return next;
 }
 
-/** One input a hook declared, with the plugin whose hook declared it. */
-interface AttachedInput {
+/**
+ * The option one plugin attached to a Command under a declared name, by its public name there, or
+ * nothing where the plugin attached no such option.
+ */
+export function attachedOption(
+  { attachedBy, inputs }: Pick<BuiltCommand, 'attachedBy' | 'inputs'>,
+  identity: string,
+  declared: string,
+): OptionInput | undefined {
+  return inputs.find((input): input is OptionInput => {
+    const entry = attachedBy.get(input);
+    return input.kind === 'option' && entry?.identity === identity && entry.declared === declared;
+  });
+}
+
+/** One input a plugin attached: the name it declared the input under, and the plugin. */
+export interface AttachedInput {
+  /** The plugin's own name for the input, which an application's edit leaves as it is. */
+  declared: string;
   identity: string;
+  /** The input under its public name. */
   input: InputDeclaration;
+}
+
+/** One attached input as a sentence names it, with the name an edit gave it when one did. */
+function namedInput({ declared, input }: AttachedInput): string {
+  const own = `${input.kind} ${quoted(declared)}`;
+  return declared === input.name ? own : `${own}, renamed ${quoted(input.name)},`;
+}
+
+/** The finding for one attached input, whose note names its plugin. */
+function attachedFinding(entry: AttachedInput, path: readonly string[]): Finding {
+  return inputFinding(path, entry.input, declarerNote(entry.identity));
 }
 
 /** The names one Command already holds, by the scope that holds each of them. */
@@ -357,14 +467,17 @@ interface HeldNames {
   path: readonly string[];
 }
 
+/** Which declaration holds a name an attached input wants. */
+type Holder = 'argument' | 'global' | 'local' | 'plugin';
+
 /**
- * What one collision reports: the scope that holds the name, the kind of input that holds it, the
- * remedy that pair earns, and the finding for the declaration that already holds the name.
+ * What one collision reports: the clause that names what holds the name, the kind of input and the
+ * scope that hold it, and the finding for the declaration that already holds the name.
  */
 interface Collision {
   clause: string;
   kind: InputDeclaration['kind'];
-  remedy: string;
+  holder: Holder;
   held: Finding;
 }
 
@@ -383,34 +496,65 @@ function nameCollisionRule(
   return declared === 'option' ? optionDeclaredTwice : argumentDeclaredTwice;
 }
 
-/** The clause and the remedy an input another plugin's hook already declared earns. */
+/** The collision with an input another plugin attached. */
 function hookClause(earlier: AttachedInput, path: readonly string[]): Collision {
   const { identity, input } = earlier;
   return {
-    clause: `an ${input.kind} plugin ${quoted(identity)} declared through onCommandAttach`,
-    held: inputFinding(path, input, declarerNote(identity)),
+    clause: `an ${input.kind} plugin ${quoted(identity)} attached`,
+    held: attachedFinding(earlier, path),
+    holder: 'plugin',
     kind: input.kind,
-    remedy: 'Install one of them.',
   };
 }
 
+/** What the author does about the declaration that holds the name, by the scope that holds it. */
+const heldRemedies: Readonly<Record<Holder, string>> = {
+  argument: "rename the Command's argument",
+  global: 'rename the global option',
+  local: "rename the Command's option",
+  plugin: 'install one of the two plugins',
+};
+
 /**
- * The remedy a collision against the Command's own declarations, the globals table, or another
- * plugin's option earns. The remedy follows the target alone, whichever kind the hook declared:
- * the author renames their own local option or argument, the author renames the colliding global
- * option, or, when the target is another plugin's option, the two plugins install one of them.
+ * The fix one collision earns. Two options offer the edit that renames the plugin's own option
+ * first. The rest follows the declaration that holds the name: the author renames their own, and
+ * cannot rename another plugin's, so there the two plugins install one of them.
  */
-function attachedRemedy(target: 'argument' | 'global' | 'local' | 'plugin'): string {
-  if (target === 'local') {
-    return "Rename the Command's option or omit the plugin.";
+function collisionCorrection(kind: InputDeclaration['kind'], held: Collision): string {
+  const remedy = heldRemedies[held.holder];
+  if (kind === 'option' && held.kind === 'option') {
+    return held.holder === 'plugin'
+      ? `Rename the option with withOptions(), or ${remedy}.`
+      : `Rename the option with withOptions(), ${remedy}, or omit the plugin.`;
   }
-  if (target === 'argument') {
-    return "Rename the Command's argument or omit the plugin.";
+  return held.holder === 'plugin'
+    ? 'Install one of them.'
+    : `${remedy.charAt(0).toUpperCase()}${remedy.slice(1)} or omit the plugin.`;
+}
+
+/** A second option of one plugin's under a declared name it already uses, or nothing. */
+function repeatedDeclaration(
+  entry: AttachedInput,
+  held: Pick<HeldNames, 'globals' | 'path'> & { earlier: readonly AttachedInput[] },
+): { clause: string; finding: Finding } | undefined {
+  const { declared, identity, input } = entry;
+  if (input.kind !== 'option') {
+    return undefined;
   }
-  if (target === 'global') {
-    return 'Rename the global option or omit the plugin.';
+  const twin = held.earlier.find(
+    (other) =>
+      other.identity === identity && other.declared === declared && other.input.kind === 'option',
+  );
+  if (twin !== undefined) {
+    return { clause: 'another option it attached', finding: attachedFinding(twin, held.path) };
   }
-  return 'Install one of them.';
+  const global = held.globals.names.get(declared);
+  return global?.owner.kind === 'plugin' && global.owner.identity === identity
+    ? {
+        clause: 'a global option of its own',
+        finding: siteFinding(global.site, global.site.named, 'its global option'),
+      }
+    : undefined;
 }
 
 /** The collision with one option the globals table holds, a global or a plugin's own option. */
@@ -421,23 +565,22 @@ function tableCollision(entry: TableEntry): Collision {
     return {
       clause,
       held: siteFinding(site, site.named, clause),
+      holder: 'plugin',
       kind: 'option',
-      remedy: attachedRemedy('plugin'),
     };
   }
   return {
     clause: 'a global option',
     held: siteFinding(site, site.named, 'the global option'),
+    holder: 'global',
     kind: 'option',
-    remedy: attachedRemedy('global'),
   };
 }
 
 /**
  * What one name a hook-declared input of either kind collides with, in the order the scopes are
  * reported: an earlier hook's option, an earlier hook's argument, a local option, a global or
- * plugin-owned option, or an argument the Command declares. The remedy follows the target alone,
- * not which kind the hook declared.
+ * plugin-owned option, or an argument the Command declares.
  */
 function attachedCollision(input: InputDeclaration, held: HeldNames): Collision | undefined {
   const { name } = input;
@@ -451,8 +594,8 @@ function attachedCollision(input: InputDeclaration, held: HeldNames): Collision 
     return {
       clause: 'a local option',
       held: inputFinding(path, local, 'the local option'),
+      holder: 'local',
       kind: 'option',
-      remedy: attachedRemedy('local'),
     };
   }
   const entry = held.globals.names.get(name);
@@ -465,8 +608,8 @@ function attachedCollision(input: InputDeclaration, held: HeldNames): Collision 
     : {
         clause: 'an argument',
         held: inputFinding(path, argument, 'the argument'),
+        holder: 'argument',
         kind: 'argument',
-        remedy: attachedRemedy('argument'),
       };
 }
 
@@ -515,7 +658,7 @@ function checkAttachedSpelling(
   named: { claimed: Map<string, ClaimedSpelling>; scope: CompileScope<OptionInput> },
 ): void {
   const { claimed, scope } = named;
-  const { identity, input } = declared;
+  const { input } = declared;
   const { subject } = scope;
   const site = scope.siteOf(input);
   const table = compileOptions([input], scope);
@@ -525,15 +668,15 @@ function checkAttachedSpelling(
       throw new DeclarationError(spellingTaken, {
         correction: 'Change one of the two spellings or omit the plugin.',
         findings: [
-          spellingPlace(site, option, declarerNote(identity)),
+          spellingPlace(site, option, declarerNote(declared.identity)),
           ...[used.finding()].filter((finding) => finding !== undefined),
         ],
-        sentence: `Plugin ${quoted(identity)} declares option ${quoted(input.name)} with spelling ${quoted(spelling)} on ${subject}, which ${quoted(used.form)} already uses.`,
+        sentence: `Plugin ${quoted(declared.identity)} declares ${namedInput(declared)} with spelling ${quoted(spelling)} on ${subject}, which ${quoted(used.form)} already uses.`,
       });
     }
   }
   readSpellings(table, claimed, (_name, origin) =>
-    spellingPlace(site, origin, declarerNote(identity)),
+    spellingPlace(site, origin, declarerNote(declared.identity)),
   );
 }
 
@@ -602,18 +745,31 @@ export function checkAttachedInputs(
       ? undefined
       : spellingPlace(scope.siteOf(local), origin, `the local option ${quoted(name)}`);
   });
-  for (const entry of attached) {
-    const { identity, input } = entry;
+  for (const [index, entry] of attached.entries()) {
+    const { declared: own, identity, input } = entry;
+    // A plugin's own repeated name comes first, because no rename resolves it.
+    const repeated = repeatedDeclaration(entry, {
+      earlier: attached.slice(0, index),
+      globals,
+      path,
+    });
+    if (repeated) {
+      throw new DeclarationError(optionDeclaredTwice, {
+        correction: 'Declare one of the two options under another name in the plugin.',
+        findings: [attachedFinding(entry, path), repeated.finding],
+        sentence: `Plugin ${quoted(identity)} attaches option ${quoted(own)} to ${subject} and uses that name for ${repeated.clause}.`,
+      });
+    }
     const collision = attachedCollision(input, held);
     if (collision) {
       throw new DeclarationError(nameCollisionRule(input.kind, collision.kind), {
-        correction: collision.remedy,
-        findings: [inputFinding(path, input, declarerNote(identity)), collision.held],
-        sentence: `Plugin ${quoted(identity)} declares ${input.kind} ${quoted(input.name)} on ${subject}, which is already declared as ${collision.clause}.`,
+        correction: collisionCorrection(input.kind, collision),
+        findings: [attachedFinding(entry, path), collision.held],
+        sentence: `Plugin ${quoted(identity)} declares ${namedInput(entry)} on ${subject}, which is already declared as ${collision.clause}.`,
       });
     }
     if (input.kind === 'option') {
-      checkAttachedSpelling({ identity, input }, { claimed, scope });
+      checkAttachedSpelling({ declared: own, identity, input }, { claimed, scope });
       held.hooks.set(input.name, entry);
     } else {
       held.hookArguments.set(input.name, entry);

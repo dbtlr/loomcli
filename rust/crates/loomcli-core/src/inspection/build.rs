@@ -13,7 +13,9 @@ use crate::commands::declaration::{
 use crate::failures::DeclarationError;
 use crate::inputs::table::{self, Table, distinct_aliases};
 use crate::inputs::{ArgumentDecl, OptionDecl};
-use crate::invocation::parse::{Grammar, GrammarCommand, Slot, SpellingTable, table_entries};
+use crate::invocation::parse::{
+    Grammar, GrammarCommand, OwnSpelling, Slot, SpellingTable, table_entries,
+};
 use crate::marks::RequiredWhen;
 use crate::shipping::ReleaseFacts;
 
@@ -129,7 +131,10 @@ fn build(application: &Arc<ApplicationDeclaration>) -> Result<Arc<CommandGraph>,
                 unknown_options: application
                     .plugins
                     .iter()
-                    .filter_map(|plugin| plugin.on_unknown_option.clone())
+                    .filter_map(|plugin| {
+                        let hook = plugin.on_unknown_option.clone()?;
+                        Some((plugin.identity.clone(), hook))
+                    })
                     .collect(),
                 settled: crate::marks::settled_names(application),
                 root: grammar,
@@ -175,6 +180,7 @@ fn command_node(
                 variadic: argument.decl.variadic(),
             })
             .collect(),
+        own_spellings: own_spellings(command),
         action: command.action.clone(),
         hidden: command.hidden,
         deprecated: command.deprecated.is_some(),
@@ -224,6 +230,32 @@ fn command_node(
     let node = Arc::new(node);
     let grammar = Arc::new(grammar(&node));
     Ok((node, grammar))
+}
+
+/// The long spellings each renamed option would have under its declared name, which its plugin's
+/// remap words can use.
+fn own_spellings(command: &CommandDeclaration) -> Vec<OwnSpelling> {
+    let mut spellings = Vec::new();
+    for input in &command.attached_by {
+        let Some(option) = command.options().find(|option| {
+            !input.argument && input.declared != input.name && option.name == input.name
+        }) else {
+            continue;
+        };
+        let declared = table::long_spellings(&input.declared, &option.decl);
+        let public = table::long_spellings(&input.name, &option.decl);
+        spellings.extend(
+            declared
+                .into_iter()
+                .zip(public)
+                .map(|(declared, public)| OwnSpelling {
+                    identity: input.identity.clone(),
+                    declared,
+                    public,
+                }),
+        );
+    }
+    spellings
 }
 
 pub(crate) fn result_node(command: &CommandDeclaration) -> Option<ResultNode> {

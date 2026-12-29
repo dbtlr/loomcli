@@ -14,6 +14,7 @@ import type { DescriptorRegistry, ExtensionRecords } from '../plugins/extension.
 import type { BuiltPlugin } from '../plugins/plugin.js';
 import type { BuiltValues, AnyProvider } from '../plugins/providers.js';
 import type { ContextualStyle } from '../style/style.js';
+import type { AttachedInput } from './attach-hooks.js';
 import type { BuiltGlobals } from './globals.js';
 import type { Declared } from './state.js';
 /** The named key states the rule, so a rejected declaration name reads as its own diagnostic. */
@@ -102,10 +103,10 @@ export interface BuiltCommand {
   visibleAliases: readonly string[];
   arguments: readonly ArgumentSlot[];
   /**
-   * The identity of the plugin whose `onCommandAttach` hook declared each of this Command's inputs
-   * a hook declared, which that plugin's middleware reads under `ownOptions`.
+   * The plugin that attached each of this Command's inputs a plugin attached, and the name it
+   * declared the input under, which its middleware reads the input by.
    */
-  attachedBy: ReadonlyMap<InputDeclaration, string>;
+  attachedBy: ReadonlyMap<InputDeclaration, AttachedInput>;
   children: ReadonlyMap<string, BuiltCommand>;
   /** The plugin whose lifecycle hook declared each input a hook declared, by its identity. */
   declarers: ReadonlyMap<InputDeclaration, string>;
@@ -163,6 +164,12 @@ export interface AttachedChild {
  * a depth-first walk in attachment order.
  */
 export interface BuildContext {
+  /** The declared names of the options each plugin has attached so far, by its identity. */
+  attached: Map<string, Set<string>>;
+  /** The plugin that contributed the Command being built, or nothing for an application's own. */
+  contributor: string | undefined;
+  /** The plugin whose `commands` list contributed each of the root's Commands, by its name. */
+  listedBy: ReadonlyMap<string, string>;
   descriptors: DescriptorRegistry;
   extensions: ExtensionRecords;
   globals: BuiltGlobals;

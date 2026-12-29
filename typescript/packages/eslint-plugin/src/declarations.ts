@@ -54,6 +54,7 @@ const authoringMethods: ReadonlySet<string> = new Set([
   'stdin',
   'views',
   'visibleAlias',
+  'withOptions',
 ]);
 
 /** The TypeScript syntax that changes the type of a value and leaves the value as it was. */

@@ -1,0 +1,17 @@
+attached-options shows · List the screenings.
+
+USAGE
+  attached-options shows [options]
+
+OPTIONS
+      --format <format>        Keep one film format.  (repeatable)
+      --output <output>        Select the output format, list by default. One of: list, json, jsonl.
+      --fields <fields>        Select top-level fields of json and jsonl output, as a comma list.  (repeatable)
+      --log-group <log-group>  Group related runs. One of: build, deploy.
+      --label <label>          Label this run.
+
+GLOBAL OPTIONS
+  -h, --help      Show this help.
+      --manifest  Print this command's manifest as JSON.
+
+  Use --log-group only with --label.

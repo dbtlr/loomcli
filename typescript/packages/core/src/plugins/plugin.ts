@@ -6,6 +6,8 @@ import { commandCode } from '../commands/declaration.js';
 import { boundOptions, pluginSites } from '../commands/globals.js';
 import type { InputRecords } from '../commands/globals.js';
 import { commandNode } from '../commands/nodes.js';
+import { setFacts } from '../commands/option-sets.js';
+import type { OptionSet } from '../commands/option-sets.js';
 import type { AttachedChild } from '../commands/types.js';
 import { elided, quoteString, spelled } from '../diagnostics/diagnostic-text.js';
 import type { Finding } from '../diagnostics/diagnostic-text.js';
@@ -21,9 +23,12 @@ import { quoted } from '../failures/wording.js';
 import type { Host } from '../host/types.js';
 import { claimVariables } from '../inputs/bindings.js';
 import type { InputDeclaration, OptionInput } from '../inputs/declarations.js';
+import { editFinding, readEdits, unmatchedEdit } from '../inputs/option-edits.js';
+import type { OptionEdit, OptionEdits, PublicNames } from '../inputs/option-edits.js';
 import { compileOptions } from '../inputs/options.js';
 import type { OptionValues } from '../inputs/options.js';
-import type { GlobalOptionConfig, OptionValue } from '../inputs/types.js';
+import { optionDeclaredTwice } from '../inputs/rules.js';
+import type { GlobalOptionConfig, OptionConfig, OptionValue } from '../inputs/types.js';
 import type { CommandGraph, OptionNode } from '../inspection/inspect.js';
 import type { MiddlewareContext } from '../invocation/chain.js';
 import { readPhrasebooks } from '../localization/phrasebook.js';
@@ -48,7 +53,7 @@ import {
   pluginInstalledTwice,
   slotTaken,
 } from './rules.js';
-import type { CommandAttachHook, GraphBuiltHook, UnknownOptionHook } from './types.js';
+import type { AttachedCommand, GraphBuiltHook, NamesOf, UnknownOptionHook } from './types.js';
 
 /**
  * The declaration record a plugin contributes its global options under, keyed by option name. Each
@@ -94,7 +99,8 @@ interface DeclaredPlugin {
   theme?: ThemeMapping | undefined;
   options?: PluginOptions | undefined;
   middleware?: { activate: 'always' | readonly string[]; load: () => unknown } | undefined;
-  onCommandAttach?: CommandAttachHook | undefined;
+  localOptions?: OptionSet | undefined;
+  onCommandAttach?: AttachHook | undefined;
   onGraphBuilt?: GraphBuiltHook | undefined;
   onUnknownOption?: UnknownOptionHook | undefined;
   onFailure?: FailureHook | undefined;
@@ -120,7 +126,11 @@ const nodes = new WeakMap<object, BuiltPlugin>();
  * covariant: a `plugins` list holds plugins with different options the way `views` holds
  * overrides for different keys, and `Middleware` and `load` accept a narrower plugin.
  */
-class PluginDeclaration<Options extends PluginOptions, Theme extends ThemeMapping> {
+class PluginDeclaration<
+  Options extends PluginOptions,
+  Theme extends ThemeMapping,
+  Attached extends string = string,
+> {
   /** Phantom key: it carries the plugin's theme type and holds no runtime value. */
   declare readonly [pluginTheme]: Theme;
   /**
@@ -129,22 +139,71 @@ class PluginDeclaration<Options extends PluginOptions, Theme extends ThemeMappin
    */
   declare readonly [pluginOptions]: () => Options;
 
+  readonly #node: BuiltPlugin;
+
   constructor(node: BuiltPlugin) {
+    this.#node = node;
     nodes.set(this, node);
     Object.freeze(this);
   }
+
+  /**
+   * Returns this plugin with some of the options it attaches to Commands under other names. Each
+   * key is the name the plugin declares the option under, which its own middleware and hook keep
+   * reading it by. The new name holds on every Command that receives the option, and the old one
+   * keeps no spelling. Every edit of one call applies at once, a later call's name wins, and the
+   * receiver stays as it was.
+   *
+   * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/plugin-contract.md#renaming-an-attached-option
+   */
+  withOptions(edits: PluginOptionEdits<Attached>): Plugin<Options, Theme, Attached> {
+    return new PluginDeclaration(editPlugin(this.#node, edits));
+  }
 }
+
+/** Phantom key every plugin's edits share, so plugins that attach other options relate. */
+declare const anyEdit: unique symbol;
+
+/** Edits keyed by the declared names of the options a plugin attaches. */
+type PluginOptionEdits<Attached extends string> = Readonly<
+  Partial<Record<Attached, OptionEdit>>
+> & { readonly [anyEdit]?: never };
+
+/** Phantom key that marks a definition with no attachment hook, or one whose hook was not inferred. */
+declare const noHook: unique symbol;
+
+/** What `plugin()` takes a hook to return until it infers one, which any hook's value fits. */
+type NoHook = AttachedCommand & { readonly [noHook]?: never };
+
+/**
+ * The names a plugin's `withOptions()` takes. Those of its `localOptions` are checked. Those its
+ * hook's returned value carries are offered beside any other key, because a hook that builds its
+ * value up in one variable returns the names of the first assignment alone. A `plugin()` call that
+ * states a type argument infers no names, so it accepts any key too. The build reports an edit that
+ * matches nothing.
+ */
+type AttachedNames<Local extends string, Returned> = typeof noHook extends keyof Returned
+  ? [Local] extends [never]
+    ? string
+    : Local
+  : Local | NamesOf<Returned> | (string & {});
 
 /**
  * One plugin, as the opaque value `plugin()` returns. The declarations behind it stay private to
- * this package, so no consumer can read or replace them.
+ * this package, so no consumer can read or replace them. `Attached` names the options the plugin
+ * attaches to Commands, by declared name, which `withOptions()` takes as keys. A plugin that states
+ * none accepts any key, and the build reports one that matches nothing.
  *
  * @public
  * @sealed
  */
-type Plugin<Options extends PluginOptions = PluginOptions, Theme extends ThemeMapping = {}> = Pick<
-  PluginDeclaration<Options, Theme>,
-  typeof pluginOptions | typeof pluginTheme
+type Plugin<
+  Options extends PluginOptions = PluginOptions,
+  Theme extends ThemeMapping = {},
+  Attached extends string = string,
+> = Pick<
+  PluginDeclaration<Options, Theme, Attached>,
+  typeof pluginOptions | typeof pluginTheme | 'withOptions'
 >;
 
 /**
@@ -272,6 +331,8 @@ type SourceResolver<Contributor extends Plugin | ((...args: never[]) => Plugin)>
 interface PluginDefinition<
   Options extends PluginOptions = PluginOptions,
   Theme extends ThemeMapping = ThemeMapping,
+  Names extends Readonly<Record<string, string>> = Readonly<Record<string, string>>,
+  Returned extends AttachedCommand = AttachedCommand,
 > {
   /**
    * The theme the plugin contributes, which claims the theme slot. Only one installed plugin may
@@ -290,10 +351,16 @@ interface PluginDefinition<
     load: () => Promise<{ default: Middleware<Plugin<Options>> }>;
   };
   /**
+   * The local options the plugin puts on Commands, as one option set. Without an `onCommandAttach`
+   * hook, core attaches the set to every Command that registers an action and that the application
+   * or this plugin contributed. With one, the hook alone decides, through `attachOptions()`.
+   */
+  localOptions?: OptionSet<Readonly<Record<string, OptionConfig>>, Names>;
+  /**
    * Called once per Command at graph build, in installation order, with the value the previous
    * plugin returned.
    */
-  onCommandAttach?: CommandAttachHook;
+  onCommandAttach?: (command: AttachedCommand<never>) => Returned;
   /**
    * Called once per graph build, after every `onCommandAttach` hook, with the frozen graph. It
    * rejects the graph by throwing a `DeclarationError`.
@@ -379,11 +446,62 @@ interface PluginDefinition<
  * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/plugin-contract.md
  * @public
  */
-function plugin<Options extends PluginOptions = {}, const Theme extends ThemeMapping = {}>(
+function plugin<
+  Options extends PluginOptions = {},
+  const Theme extends ThemeMapping = {},
+  Names extends Readonly<Record<string, string>> = {},
+  Returned extends AttachedCommand = NoHook,
+>(
   identity: string,
-  definition: PluginDefinition<Options, Theme>,
-): Plugin<NoInfer<Options>, NoInfer<Theme>> {
-  return new PluginDeclaration<Options, Theme>(readPlugin(identity, definition));
+  definition: PluginDefinition<Options, Theme, Names, Returned>,
+): Plugin<
+  NoInfer<Options>,
+  NoInfer<Theme>,
+  NoInfer<AttachedNames<Extract<keyof Names, string>, Returned>>
+> {
+  return new PluginDeclaration(readPlugin(identity, definition));
+}
+
+/** One plugin's value with one more call's edits, whose names win over the earlier calls'. */
+function editPlugin(node: BuiltPlugin, edits: OptionEdits): BuiltPlugin {
+  const call = `plugin(${quoteString(node.identity)}, ${elided}).withOptions`;
+  const renamed = readEdits(call, edits);
+  const given = new Map<string, string>();
+  for (const [declared, name] of renamed) {
+    const earlier = given.get(name);
+    if (earlier !== undefined) {
+      throw new DeclarationError(optionDeclaredTwice, {
+        correction: 'Give each option a name of its own.',
+        findings: [
+          editFinding(call, edits, `${earlier}.name`),
+          editFinding(call, edits, `${declared}.name`),
+        ],
+        sentence: `${pluginSentence(node.identity)} has edits that give two options the name ${quoted(name)}.`,
+      });
+    }
+    given.set(name, declared);
+  }
+  return { ...node, edits: new Map([...node.edits, ...renamed]) };
+}
+
+/**
+ * The fault for an edit whose key the plugin neither declares in `localOptions` nor attached to any
+ * Command, or nothing. `attached` holds the names of both kinds over the whole graph.
+ */
+function unmatchedPluginEdit(
+  { edits, identity }: BuiltPlugin,
+  attached: ReadonlySet<string>,
+): DeclarationError | undefined {
+  const unmatched = [...edits].find(([declared]) => !attached.has(declared));
+  if (unmatched === undefined) {
+    return undefined;
+  }
+  const [declared, name] = unmatched;
+  const call = `plugin(${quoteString(identity)}, ${elided}).withOptions`;
+  return unmatchedEdit(editFinding(call, { [declared]: { name } }, declared), {
+    correction: 'Name an option the plugin attaches, or remove the edit.',
+    sentence: `${pluginSentence(identity)} has an edit for option ${quoted(declared)}, which no Command in this application received from it.`,
+  });
 }
 
 /** How every plugin diagnostic names one plugin at the start of a sentence. */
@@ -697,11 +815,21 @@ function readSource(identity: string, declaration: DeclaredPlugin, build: Plugin
   return { binding: binding.identity, load, schema };
 }
 
+/** What core calls once per Command to let one plugin contribute to it. */
+type AttachHook = (command: AttachedCommand<never>) => AttachedCommand;
+
 /** One plugin's declarations, read once at its `plugin()` call. */
 interface BuiltPlugin {
   theme: BuiltTheme | undefined;
-  /** The hook core calls once per Command at graph build, or nothing where none is declared. */
-  onCommandAttach: CommandAttachHook | undefined;
+  /** The names the application gave the plugin's attached options, by declared name. */
+  edits: PublicNames;
+  /** The declared names of the options in the plugin's `localOptions`. */
+  localNames: ReadonlySet<string>;
+  /**
+   * The hook core calls once per Command at graph build: the declared one, else the default
+   * placement of the plugin's `localOptions`, or nothing where it declares neither.
+   */
+  onCommandAttach: AttachHook | undefined;
   /** The hook core calls once per graph build with the frozen graph, or nothing. */
   onGraphBuilt: GraphBuiltHook | undefined;
   /** The hook that can claim an unknown long option on the command line. */
@@ -781,15 +909,18 @@ function readPlugin(identity: string, declaration: DeclaredPlugin): BuiltPlugin 
     pluginSlot(identity, 'phrasebooks', declaration.phrasebooks),
     declaration.phrasebooks,
   );
+  const local = readLocalOptions(identity, declaration, inputs);
   const { middleware } = declaration;
   return {
     commands,
     descriptors: build.descriptors,
+    edits: new Map(),
     failureEncoders,
     identity,
     inputs,
+    localNames: local.names,
     middleware: middleware && { activate: middleware.activate, load: middleware.load },
-    onCommandAttach: declaration.onCommandAttach,
+    onCommandAttach: declaration.onCommandAttach ?? local.place,
     onEnvironment: declaration.onEnvironment,
     onFailure: declaration.onFailure,
     onGraphBuilt: declaration.onGraphBuilt,
@@ -802,6 +933,46 @@ function readPlugin(identity: string, declaration: DeclaredPlugin): BuiltPlugin 
     theme,
     translators,
     views: declaration.views,
+  };
+}
+
+/**
+ * A plugin's `localOptions`: the names it declares, and the default placement, which a declared
+ * `onCommandAttach` replaces. The set goes to every Command that registers an action, unless
+ * another plugin contributed the Command.
+ */
+function readLocalOptions(
+  identity: string,
+  { localOptions }: DeclaredPlugin,
+  globals: readonly OptionInput[],
+): { names: ReadonlySet<string>; place: AttachHook | undefined } {
+  if (localOptions === undefined) {
+    return { names: new Set(), place: undefined };
+  }
+  const site = pluginSlot(identity, 'localOptions', spelled(`optionSet({ ${elided} })`));
+  const held = setFacts(localOptions);
+  if (held === undefined) {
+    throw new DeclarationError(foreignValue, {
+      correction: foreignValueCorrection,
+      findings: [partFinding(site, [])],
+      sentence: `${pluginSentence(identity)} holds an option set another installed copy of @loomcli/core built.`,
+    });
+  }
+  const names = new Set(held.names.keys());
+  const shared = globals.find(({ name }) => names.has(name));
+  if (shared !== undefined) {
+    throw new DeclarationError(optionDeclaredTwice, {
+      correction: 'Declare one of the two options under another name in the plugin.',
+      findings: [partFinding(site, [])],
+      sentence: `${pluginSentence(identity)} declares option ${quoted(shared.name)} both as a global option and in its localOptions.`,
+    });
+  }
+  return {
+    names,
+    place: (command) =>
+      command.hasAction && command.otherPlugin === null
+        ? command.attachOptions(localOptions)
+        : command,
   };
 }
 
@@ -841,4 +1012,12 @@ export type {
   PluginOptionSpellings,
   PluginOptionValues,
 };
-export { installPlugins, loadDefault, plugin, pluginSentence, pluginSpellings, pluginViews };
+export {
+  installPlugins,
+  loadDefault,
+  plugin,
+  pluginSentence,
+  pluginSpellings,
+  pluginViews,
+  unmatchedPluginEdit,
+};

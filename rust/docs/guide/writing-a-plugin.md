@@ -31,7 +31,9 @@ The factory function returns the plugin, or a settings builder that converts int
 
 A plugin declares global options, with `options::<O>()` for a derived struct or `option(name, opt)` one at a time. They are global options in every respect: accepted anywhere on the command line, listed under GLOBAL OPTIONS in help, and published by the manifest. The application's own options cannot reuse their names or spellings. Mark an option `control` when it says how the run behaves rather than what the Command works on, as `--help`, `--format`, and `--explain` do; MCP tools leave control options out.
 
-A factory that lets the application choose a spelling applies it after the declaration with `Plugin::short(name, letter)` or `Plugin::env(name, variables)`, as `format().short('o')` does.
+A factory that lets the application choose a spelling applies it to one of the plugin's global options, after the declaration, with `Plugin::short(name, letter)` or `Plugin::env(name, variables)`. A local option has its settings where its option set or the hook declares it, so a factory applies the application's choice there, as `format().short('o')` does.
+
+An option that belongs to some Commands is a local option, which the plugin [attaches](#attaching-an-option-set). An application can rename an attached option, so a factory needs no setting for its long spelling.
 
 ## Middleware and activation
 
@@ -89,7 +91,7 @@ The middleware can also read the routed Command (`context.command`), the graph, 
 
 Install the formatter before an alias middleware that can fail. The formatter reads its own `--format` and sets `context.media_type()`. Return the alias failure through the ordinary failure path. The formatter writes one error line for JSON or JSONL.
 
-An always-active middleware can read any explicitly supplied global option, plus local options its own plugin attached to the last Command reached. For a string global such as `--scope`, use `context.routing_option::<Option<String>>("scope")?`. Read a repeated string as `Vec<String>`. The first read validates the option and caches the outcome for this invocation. Omitted, faulted and rejected options read as absent. Reading no option runs no invocation validator.
+An always-active middleware can read any explicitly supplied global option, plus local options its own plugin attached to the last Command reached. For a string global such as `--scope`, use `context.routing_option::<Option<String>>("scope")?`. Read a repeated string as `Vec<String>`. A name your plugin declares or attaches means its own option, even when the application has a global option of that name. The first read validates the option and caches the outcome for this invocation. Omitted, faulted and rejected options read as absent. Reading no option runs no invocation validator.
 
 The parser recognizes declared spellings before and after the unknown word up to the first bare `--`. The original words in `context.unknown_command` stay intact for forwarding. An invocation by name stops before lowering, so this operation returns no value there.
 
@@ -163,7 +165,7 @@ A plugin registers at most one handler per hook; a second registration panics at
 
 | Hook | Called | Returns |
 | --- | --- | --- |
-| `on_command_attach(Fn(&mut AttachedCommand))` | At graph build, once per Command, root first, depth first. | `Result<(), Error>`. The hook edits the Command in place: `option`, `argument`, the three group calls, `views`, and `extend`. |
+| `on_command_attach(Fn(&mut AttachedCommand))` | At graph build, once per Command, root first, depth first. | `Result<(), Error>`. The hook edits the Command in place: `option`, `attach_options`, `argument`, the group calls, `views`, and `extend`. |
 | `on_graph_built(Fn(&CommandGraph))` | Once the graph is built and frozen. | `Ok(())`, or a `DeclarationError` that rejects the graph. |
 | [`on_unknown_option(Fn(UnknownOption))`](#handling-an-unknown-long-option) | During parsing, for each otherwise unknown long option on the routed Command. | `Result<Option<OptionClaim>, Error>`. The first claim or failure ends the calls. |
 | `on_failure(Fn(&dyn Failure, &FailureHookContext))` | Once per rendered failure, before its view. | Hint lines: `()`, `Option<String>`, `String`, `Vec<String>`, or a `Result` of one. |
@@ -230,6 +232,76 @@ let app = Application::new("hello")
 let graph = app.inspect().unwrap();
 assert_eq!(graph.root.options[0].name(), "stamp");
 ```
+
+### Attaching an option set
+
+A plugin whose options belong to Commands declares them as a typed set, a struct marked `#[inputs(option_set)]`, and names it in the factory's return type. `Plugin::typed(identity)` reads the declaration from that type:
+
+```rust
+use loomcli_core::{
+    Activation, Application, Command, Context, Inputs, InvokedBy, MiddlewareContext, NoOptions,
+    Plugin, RunOptions, reported_spelling,
+};
+use loomcli_testing::{MockFields, mock_process};
+use loomcli_validators::one_of;
+
+/// The options the stamp plugin attaches.
+#[derive(Inputs)]
+#[inputs(option_set, requires("log-group", "stamp"))]
+pub struct StampOptions {
+    /// Label this run.
+    #[option]
+    pub stamp: Option<String>,
+    /// Group related runs.
+    #[option(validate = one_of(["build", "deploy"]))]
+    pub log_group: Option<String>,
+}
+
+/// The stamp plugin: it asks for a label on each run that has none.
+pub fn stamp() -> Plugin<StampOptions> {
+    Plugin::typed("@acme/stamp").middleware(
+        Activation::Always,
+        |context: MiddlewareContext<NoOptions>, next| async move {
+            next.run().await?;
+            // `None` on a Command that did not receive the option.
+            let Some(option) = context.own_option("stamp") else {
+                return Ok(());
+            };
+            if context.own_options.option::<Option<String>>("stamp")?.is_none() {
+                let name = match context.invoked_by {
+                    InvokedBy::Argv => reported_spelling(&option),
+                    InvokedBy::Name => option.name().to_owned(),
+                };
+                context.out.info(&format!("Supply {name} to label this run.")).await?;
+            }
+            Ok(())
+        },
+    )
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() {
+    let notes = Application::new("notes")
+        .plugins((stamp().with_options(|edits| edits.stamp.rename("label")),))
+        .description("Keep notes.")
+        .command(
+            Command::new("list")
+                .description("List the notes.")
+                .action(|context: Context| async move { context.out.print("No notes.").await }),
+        );
+    let process = mock_process(MockFields::new().argv(["list"]));
+    notes.run(RunOptions::new().process(process.clone())).await;
+    assert_eq!(process.stderr_text(), "ℹ Supply --label to label this run.\n");
+}
+```
+
+- **Where the set goes.** Core attaches it to every Command that registers an action and that the application or this plugin contributed. A group receives nothing, and neither does another plugin's Command.
+- **Choosing the Commands.** An `on_command_attach` hook replaces that placement: core then attaches nothing, and the hook calls `command.attach_options(&StampOptions::option_set())` where the set belongs, with the `OptionSetInputs` trait imported. `command.other_plugin()` is the identity of the plugin that contributed the Command, or `None` for a Command of the application or of your own plugin. A hook can also build an `OptionSet` for the Command it received, such as a validator over the result's views.
+- **Both kinds of option.** A plugin with global options and a local set returns `Plugin<Globals, Locals>`, and its middleware takes a `MiddlewareContext<Globals>`. A plugin with a local set alone takes a `MiddlewareContext<NoOptions>`.
+- **Your names stay yours.** The application can rename an attached option with `with_options`, as above. Your code keeps the declared name in `own_options`, `own_option`, and `routing_option`, in the hook's `option` and group calls, and in a remap word. Everything else holds the public name: `command.options()`, `request`, the graph, and the action.
+- **Name your option through its node.** `context.own_option(name)` returns the graph's node for your option, supplied or not. Print `reported_spelling(&node)` on argv and `node.name()` for an invocation by name, so a sentence names the option as this application spells it.
+
+The [shared contract](../../../docs/core/lifecycle-hooks.md#attaching-an-option-set) states each rule, and [renaming an attached option](../../../docs/core/plugin-contract.md#renaming-an-attached-option) states what an application can edit.
 
 ### Handling an unknown long option
 

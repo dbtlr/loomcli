@@ -1,0 +1,2 @@
+attached-options: Option "--log-group" requires option "--label". Supply it as well, or remove "--log-group".
+Run "attached-options days list --help" to see the usage.

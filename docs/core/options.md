@@ -480,8 +480,62 @@ export const show = new Command('show', { description: 'Show one entry.' })
 - **A value.** A set never changes. A group call returns a new set and leaves its receiver as it was, and one set applies to any number of Commands, in one Application or in several. A set holds options only, never an argument, stdin, or the passthrough mode, and an empty set declares nothing.
 - **What applying refuses.** A name the Command already declares as a local option, or one its global options hold, is a compile error at `options()`, which names it: `'This option name is already declared on this Command'` or `'This option name is already declared as a global option'`. At the call, `options()` raises every fault `option()` would raise for one of the set's options against the Command: a spelling or a variable the Command's own options hold, a second stdin claim, an extension descriptor that shares an identity with one the Command names, and on the root a key, spelling, or variable a global option holds. Attach and build judge a set's options as any local options. Every finding about a set's option, at `options()` or later, such as a default its validator rejects when `run()` starts, rebuilds the call that declared it, `.options(optionSet({ json: { … } }))`, with that entry alone and the part at fault marked. A set that another installed copy of `@loomcli/core` built is the [`@loomcli/core/foreign-value`](diagnostics.md#loomclicoreforeign-value) fault.
 - **Nothing inherits.** A parent that applies a set declares its options on the parent alone, and its children gain nothing. Each Command that shares the options applies the set itself. A set applied to a [group](commands.md#nested-commands-and-groups) gives the group its own options, which reach no action. When a parent and a child each apply one set, an operator may type such an option before the child's name, and it binds to the child's option, as [Global consumption and routing](commands.md#global-consumption-and-routing) states for any option both declare.
-- **Where.** `options()` exists on a Command and on the Application root, wherever `option()` does, and `action()` closes it. There is no set form for global options. The attached Command a [lifecycle hook](lifecycle-hooks.md) receives has no `options()`.
+- **Where.** `options()` exists on a Command and on the Application root, wherever `option()` does, and `action()` closes it. There is no set form for global options. A plugin attaches a set to Commands through [`localOptions` or `attachOptions(set)`](lifecycle-hooks.md#attaching-an-option-set).
 - **Projections.** [`inspect()`](graph-inspection.md), the [manifest](../plugins/manifest.md), help, the man page, completion, and MCP show nothing about a set. A Command built with a set is the same in every projection as one that declared the same options and groups one by one, in the same order.
+
+### Renaming a set's options
+
+`set.withOptions(edits)` returns a new set in which some options have another name. The rest of each option's settings, its validator and default included, stay as they were, and the set's groups name the renamed option.
+
+```ts
+// src/stamp-options.ts
+import { optionSet } from '@loomcli/core';
+import { oneOf } from '@loomcli/validators';
+
+export const stampOptions = optionSet({
+  stamp: { description: 'Label this run.', type: 'string' },
+  'log-group': {
+    description: 'Group related runs.',
+    type: 'string',
+    validate: oneOf(['build', 'deploy']),
+  },
+}).requires('log-group', 'stamp');
+
+// src/commands/list.ts
+import { Command } from '@loomcli/core';
+import { stampOptions } from '../stamp-options.js';
+
+const labels = stampOptions.withOptions({ stamp: { name: 'label' } });
+
+export const list = new Command('list', { description: 'List the runs.' })
+  .options(labels)
+  .action(({ options, out }) => out.print(options.label ?? 'No label.'));
+```
+
+```text
+$ notes list --label ci --log-group build
+ci
+$ notes list --log-group build
+notes: Option "--log-group" requires option "--label". Supply it as well, or remove "--log-group".
+```
+
+```ts sketch
+interface OptionEdit { readonly name: string }
+// `Names` maps each option's declared name to its name in this set, which `Configs` is keyed by.
+// `optionSet()` states it, and a set annotated without it accepts any key.
+interface OptionSet<Configs = AnyConfigs, Names = Readonly<Record<string, string>>> {
+  withOptions<const Edits extends { readonly [Declared in keyof Names]?: OptionEdit }>(
+    edits: Edits, // a key outside `Names`, or a name that is not one literal string, does not compile
+  ): OptionSet<Renamed<Configs, Names, Edits>, RenamedNames<Names, Edits>>;
+}
+```
+
+- **Keyed by the declared name.** An edit's key is the name the option has in `optionSet()`, after any number of renames, so `stampOptions.withOptions({ stamp: { name: 'tag' } }).withOptions({ stamp: { name: 'label' } })` names the option `label`. A key the set never declared fails to compile, and editors complete the declared names. On a set typed as the plain `OptionSet`, whose names no type holds, such a key is the [`@loomcli/core/option-edit-unmatched`](diagnostics.md#loomclicoreoption-edit-unmatched) fault at the call.
+- **The last name wins.** An option an edit leaves out keeps the name it had. Naming the option by its declared name restores it.
+- **A rename keeps no old spelling.** The old name is free for another option, and typing it is an unknown option.
+- **One batch.** Every edit of one call applies at once, so `{ from: { name: 'to' }, to: { name: 'from' } }` swaps two names. Two options left with one name are the [`@loomcli/core/option-declared-twice`](diagnostics.md#loomclicoreoption-declared-twice) fault at the call, and a spelling an alias of another option holds is [`@loomcli/core/spelling-taken`](diagnostics.md#loomclicorespelling-taken). A new name meets every rule an option's name meets.
+- **Groups follow the option.** A group call after an edit names the set's options by their names at that call, as `labels.requiredTogether('label', 'log-group')` does.
+- **Types.** The action reads the new name with the option's own type, and the old name is not on its `options`. So a new name is [one statically known name](application.md#authoring-order), as in `option()`: a widened `string` and a union such as `'label' | 'tag'` do not compile. A set typed as the plain `OptionSet` types no names and takes any.
 
 A settings constant stays the form for one option. A set is for several options a group of Commands shares, and for the groups over them, which a constant cannot carry. The jsonkit example's Commands that print a JSON value each apply its `jsonLayout` set, `--compact` and `--indent` with an exclusive group over them, and keep `--file` a settings constant.
 

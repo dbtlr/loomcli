@@ -305,8 +305,21 @@ as if they had been declared one at a time. [Typed option sets](#typed-option-se
 
 A set holds local options, including a content option that claims stdin. Arguments, standalone
 stdin, passthrough, and globals have their own declarations. `options(&set)` has the same
-authoring states as `option()`. Hooks on an attached Command still declare individual options
-and groups.
+authoring states as `option()`. A hook applies a set with `AttachedCommand::attach_options(&set)`.
+
+`set.with_options(|edits| …)` returns a set with options renamed, under
+[the shared rules](../../../docs/core/options.md#renaming-a-sets-options). The closure receives an
+`OptionEdits`, whose `named(declared_name)` returns the edit for one option and
+`rename(public_name)` sets its name:
+
+```rust
+let labels = stamp_options.with_options(|edits| {
+	edits.named("stamp").rename("label");
+});
+```
+
+A builder knows its names only at run time, so a name the set never declared is the
+[call-time `option-edit-unmatched` fault](../../../docs/core/declaration-faults.md#at-the-call).
 
 The set checks each entry as it is added, with the option name checked before its settings.
 Ordinary local option faults apply within the set, including duplicate names, spellings,
@@ -711,7 +724,7 @@ follows the ordinary lookup rules. [Reference strict setting](../../../docs/plug
 | A plugin installed twice; a slot claimed twice; two encoders for one media type | Call (`plugins()`, `failure_encoders()`) | `plugin-installed-twice`, `slot-taken`, `failure-encoder-taken` |
 | Two descriptors or declared views under one identity with different types | Call | `two-package-copies` |
 | An extension value its rules reject | Call: the `extend()` that carries it; in a hook, `AttachedCommand::extend` returns the fault | `invalid-extension-value` |
-| An activation, `short`, or `env` setting names an option the plugin has not declared | Call (`middleware()`, `Plugin::short`, `Plugin::env`) | `plugin-option-name` |
+| An activation, `short`, or `env` setting names no global option the plugin has declared | Call (`middleware()`, `Plugin::short`, `Plugin::env`) | `plugin-option-name` |
 | A plugin registers its middleware or one hook twice | Call: the second setter | `handler-registered-twice` |
 | A log redaction path has an empty key | Call (`log_redact`) | `invalid-redact-path` |
 | A shutdown budget out of range | Call | `invalid-shutdown-timeout` |
@@ -807,6 +820,18 @@ own groups follow all its fields and can relate a flattened option to another lo
 Extraction reads the set's fields from the same validated option table. `into_values()`
 merges them back by declared name. A set or a struct with a flattened set is local and the
 derive leaves it ineligible for `GlobalInputs`.
+
+The derive also implements `EditOptions` for a set struct. Its `with_options` gives the closure
+an editor with one field per option, named as the struct's fields are, so an editor completes
+the names and a misspelled one does not compile. It returns an `OptionSet`, because the struct's
+own fields still read the declared names. The action of a Command that applies a renamed set reads
+the option by its public name.
+
+```rust
+let labels: OptionSet = StampOptions::with_options(|edits| {
+	edits.stamp.rename("label");
+});
+```
 
 ### Field types
 
@@ -1561,10 +1586,42 @@ earlier words, before validation, input sources, or defaults.
 
 `Plugin::new(identity)` returns `Plugin<NoOptions>`; `.options::<O>()` types it `Plugin<O>`. A plugin converts into `AnyPlugin`, which `Application::plugins` takes. A first-party factory with settings returns a settings builder (`Help`, `Format`, `Version`, …) that converts into `AnyPlugin`, so `help().command(true)` sits in the same list as `suggestions()`.
 
+`Plugin<O, L = NoLocals>` names the option types a plugin declares, one or two of them. `Plugin::typed(identity)` reads them from the type the factory returns, so the signature is the whole declaration. A struct marked `#[inputs(option_set)]` is the plugin's local set, and any other is its global options, so a plugin with one kind names one type:
+
+| Return type | What `Plugin::typed` declares | `Globals` its middleware and source read |
+| --- | --- | --- |
+| `Plugin<LogOptions>`, `LogOptions: GlobalInputs` | the struct's global options, as `.options::<LogOptions>()` does | `LogOptions` |
+| `Plugin<StampOptions>`, `StampOptions` derived with `#[inputs(option_set)]`, which implements `OptionSetInputs`, `EditOptions`, and `PluginShape` | the struct as the plugin's local set | `NoOptions` |
+| `Plugin<LogOptions, StampOptions>` | both | `LogOptions` |
+
+The `PluginShape` trait maps the two parameters to the pair, as `<O as PluginShape<L>>::Globals` and `Local`. Core implements it for every `GlobalInputs` type, and the derive for each option set. `middleware` and `source` are bounded on it, because their handlers read `Globals`. A helper generic over `O: Inputs` that calls either one takes `O: GlobalInputs` instead.
+
+```rust
+pub fn stamp() -> Plugin<StampOptions> {
+	Plugin::typed("@acme/stamp")
+}
+```
+
+A local set meets the [default placement](../../../docs/core/lifecycle-hooks.md#attaching-an-option-set) of the reference's `localOptions`, and an `on_command_attach` hook replaces it. `Plugin::new` stays the constructor of a plugin whose type states nothing, and an existing `Plugin<O>` that names global options keeps its meaning. A set built with `OptionSet::new()` has no type to name, so a plugin places it with a hook.
+
+`with_options(|edits| …)` renames the local options a plugin attaches, under the [shared rules](../../../docs/core/plugin-contract.md#renaming-an-attached-option). On a plugin with a typed set, `edits` has the set's fields. Every editor also has `named(declared_name)`, for an option a hook attaches. The call returns the same `Plugin<O, L>`, so a second call has the typed fields too, and a factory can return a renamed plugin under its own type. The `WithOptions` trait gives the same call to every settings builder that converts into `AnyPlugin`, and to `AnyPlugin`, and returns an `AnyPlugin`:
+
+```rust
+use loomcli_core::{Application, WithOptions};
+
+let app = Application::new("reel").plugins((format().with_options(|edits| {
+	edits.named("format").rename("output");
+}),));
+```
+
+An edit whose name the typed set does not declare, and that no Command received once every hook has run, is the `option-edit-unmatched` build fault.
+
 | Capability | Method | Notes |
 | --- | --- | --- |
 | Global options | `.options::<O: GlobalInputs>()`, `.option(name, opt)` | global options in every respect |
-| Plugin settings | `.short(name, letter)`, `.env(name, variables)` | apply the application's settings to an option the plugin declared, typed or by name |
+| Local options | `Plugin::typed(identity)` under a signature that names an option set; `command.attach_options(&set)` in a hook | default placement, or the hook's |
+| Option edits | `.with_options(\|edits\| …)` | rename an attached option, by the set's field or by `named(declared_name)` |
+| Plugin settings | `.short(name, letter)`, `.env(name, variables)` | apply the application's settings to a global option the plugin declared, typed or by name; a local option has its settings where its set or the hook declares it |
 | Middleware | `.middleware(Activation, handler)` | `Activation::Always` or `Activation::options(["explain"])` |
 | Commands | `.commands(list)` | attach to the root first, in installation order |
 | `onCommandAttach` | `.on_command_attach(Fn(&mut AttachedCommand) -> Result<(), Error>)` | build; root first, depth first |
@@ -1578,12 +1635,12 @@ earlier words, before validation, input sources, or defaults.
 | Views and overrides | `.views(list of ViewContribution)` | |
 | Translators | `.translators(list)` | |
 | Failure encoders | `.failure_encoders(list)` | one per media type |
-| Configuration source | `.source(ConfigurationSource<O>)` | single slot |
+| Configuration source | `.source(ConfigurationSource<Globals>)` | single slot |
 | Theme | `.theme(ThemeMapping)` | single slot |
 
-**Plugin settings.** A factory that lets the application choose a spelling or a binding applies it with `Plugin::short(name, letter)` or `Plugin::env(name, variables)` after the declaration, so a plugin typed by a derived options struct keeps its typed options: `Plugin::new(id).options::<ManifestOptions>().short("manifest", 'M')`. The adjusted declaration meets every rule the declaring call meets; a hook-declared option takes its setting inside the hook. A name the plugin has not declared is `plugin-option-name` at the call.
+**Plugin settings.** A factory that lets the application choose a spelling or a binding applies it with `Plugin::short(name, letter)` or `Plugin::env(name, variables)` after the declaration, so a plugin typed by a derived options struct keeps its typed options: `Plugin::new(id).options::<ManifestOptions>().short("manifest", 'M')`. The adjusted declaration meets every rule the declaring call meets; a hook-declared option takes its setting inside the hook, and a typed local option in its set. A name that is no global option of the plugin is `plugin-option-name` at the call, whose sentence says so when the name is a local option.
 
-**Middleware.** `Fn(MiddlewareContext<O>, Next) -> impl Future<Output = Outcome> + Send`. `Next::run(self)` consumes the rest of the chain and resolves `ChainOutcome::{Dispatched, TakenOver, Cancelled}` or the failure the rest raised; dropping `Next` takes the invocation over. A second call does not compile. `Next::run` is live while the middleware's own future runs: a `Next` first polled after that future settled, such as one a spawned task or a shared slot kept, continues nothing and returns the `next-misuse` defect (`Plugin "…" called next() after its middleware returned.`). A `Next` a spawned task polled before the middleware returned holds the chain open until it settles, as an awaited one does. The rest of the chain runs on its own task, so dropping a `Next` future mid-flight (a timeout, a `select!` branch) never cancels the action: it runs to its end, its regions and provided values close, and the entry, once its middleware returns, reports what the rest settled with, its failure included, because no caller received it. `MiddlewareContext { options: Option<O>, own_options, spellings, graph, command, request: Option<Request>, unknown_command, invoked_by, host, out, signal, log }` with `view()`, `select_view(name)`, `option::<T>(name)`, `on_shutdown`, `on_suspend`, `on_resume`; `own_options.option::<T>(name)` reads as every by-name read does, over the plugin's own global options and the local options its `on_command_attach` hook declared on the routed Command, each absent unless a pass of the run validated it and none of its occurrences faulted; `own_options.validated(name)` says whether the record holds the option, which separates one that validated as omitted (reading its default or `None`) from one that is absent. `Spellings::get(name)` and `Spellings::iter()` read the spellings in name order. `Request { values, passthrough, stdin }` holds the routed Command's arguments and local options by name. Activation decides whether the middleware joins the chain; there is nothing to load. A `Next` a test's `middleware_context` builds resolves with the outcome the test stated instead of continuing a chain.
+**Middleware.** `Fn(MiddlewareContext<Globals>, Next) -> impl Future<Output = Outcome> + Send`, over the plugin's `Globals` above. `Next::run(self)` consumes the rest of the chain and resolves `ChainOutcome::{Dispatched, TakenOver, Cancelled}` or the failure the rest raised; dropping `Next` takes the invocation over. A second call does not compile. `Next::run` is live while the middleware's own future runs: a `Next` first polled after that future settled, such as one a spawned task or a shared slot kept, continues nothing and returns the `next-misuse` defect (`Plugin "…" called next() after its middleware returned.`). A `Next` a spawned task polled before the middleware returned holds the chain open until it settles, as an awaited one does. The rest of the chain runs on its own task, so dropping a `Next` future mid-flight (a timeout, a `select!` branch) never cancels the action: it runs to its end, its regions and provided values close, and the entry, once its middleware returns, reports what the rest settled with, its failure included, because no caller received it. `MiddlewareContext<Globals> { options: Option<Globals>, own_options, spellings, graph, command, request: Option<Request>, unknown_command, invoked_by, host, out, signal, log }` with `view()`, `select_view(name)`, `option::<T>(name)`, `on_shutdown`, `on_suspend`, `on_resume`; `own_options.option::<T>(name)` reads as every by-name read does, over the plugin's own global options and the local options it attached to the routed Command, by its hook or its typed set, each absent unless a pass of the run validated it and none of its occurrences faulted; `own_options.validated(name)` says whether the record holds the option, which separates one that validated as omitted (reading its default or `None`) from one that is absent. `own_option(name)` returns `Option<Arc<OptionNode>>`, the graph's node for one of the plugin's own options by declared name, supplied or not, so a plugin names its option by `reported_spelling(&node)` or `node.name()` after a rename. `Spellings::get(name)` and `Spellings::iter()` read the spellings in name order. `Request { values, passthrough, stdin }` holds the routed Command's arguments and local options by name. Activation decides whether the middleware joins the chain; there is nothing to load. A `Next` a test's `middleware_context` builds resolves with the outcome the test stated instead of continuing a chain.
 
 The chain is `invocation::chain`. A plugin's middleware joins it when its activation is `Always`, or when any option it lists is supplied after the input-source stage (a token in any spelling, a variable, or a configuration fill; a declared default never activates, nor does a configuration fill validation dropped). Entries run in installation order; the boundary past the last one raises the held fault, else resolves the view selection (`view-selection`: a name the result does not hold, or any name on a Command with no result, naming the plugin that selected it), builds the routed Command's providers, and dispatches the action. An entry reports `TakenOver` when its middleware returned without continuing, `Cancelled` in its place on a cancelled run, and, when its middleware handled the failure of `next` and returned, `Dispatched` if the action ran and `TakenOver` otherwise. Under a held fault other than an unknown command, core runs one more validation pass, for `own_options` alone, over the plugins' options whose tokens parsed, none of whose occurrences faulted, and that no earlier pass reached, including a hook's option on a group. The held fault stays the one raised. The run's view selection is `plugins::middleware::ViewSelection`, which the failure path reads for its view and media type.
 
@@ -1591,17 +1648,17 @@ The chain is `invocation::chain`. A plugin's middleware joins it when its activa
 
 **Transform selection.** `MiddlewareContext::set_transform(ResultTransform)` assigns the run's transform. `transform() -> Option<ResultTransform>` returns a clone of the assigned handle, or `None`. The last assignment before the dispatch boundary wins, and an assignment after the boundary has no effect. `MiddlewareContext::invoked_by` is `InvokedBy::Argv` or `InvokedBy::Name`, so a middleware can name inputs as the operator supplied them.
 
-**Options on groups.** A group can declare local options. Routing reads them from the same table as global options. The spelling binds at the Command where routing ends. Under the held missing-subcommand fault, a group option that a hook declared validates for that plugin's `own_options`. A group has no action or request.
+**Options on groups.** A group can declare local options. Routing reads them from the same table as global options. The spelling binds at the Command where routing ends. Under the held missing-subcommand fault, a group option that a plugin attached validates for that plugin's `own_options`. A group has no action or request.
 
 <a name="formatter-options"></a>
 
 **Formatter options.** The formatter adds the control option `--format` to every Command that declares a result. It adds `--fields` only when it supplies a missing `json` or `jsonl` view. A Command whose author declares both views can declare its own `fields` option. If that Command has no such option, supplying `--fields` gives the misplaced-option error, or the unknown-option error when there is no Command to name (exit 2). The formatter hides both control options on groups for routing. A group's `--format` accepts `json` and `jsonl`, with `ndjson` as an alias of `jsonl`, and sets the run's media type. Its `--fields` is parsed and validated for the formatter's own options. The group has no result to transform.
 
-On a result Command the formatter records the views it appended in the `@loomcli/plugins/format/provided-views` Command extension. For a valid request, `--fields` sets a JSON transform when one of those views is selected. If the operator requests field selection on another view, the formatter raises an `InputError` with exit 2 before it calls `next.run()`. A help middleware installed after the formatter therefore has no chance to take over the refusal. The refusal names the available formatter views and options. With a held fault, the formatter leaves the fault to the boundary. A refusal for an invocation by name uses `fields` and `format` in place of their CLI spellings.
+On a result Command the formatter records the views it appended in the `@loomcli/plugins/format/provided-views` Command extension. For a valid request, `--fields` sets a JSON transform when one of those views is selected. If the operator requests field selection on another view, the formatter raises an `InputError` with exit 2 before it calls `next.run()`. A help middleware installed after the formatter therefore has no chance to take over the refusal. The refusal names the available formatter views and options. With a held fault, the formatter leaves the fault to the boundary. A refusal for an invocation by name uses the two options' public names in place of their CLI spellings, `fields` and `format` unless the application renamed them.
 
 `--fields` is repeatable and each occurrence takes a comma list of literal top-level keys. An empty key is invalid. The transform keeps the named keys in request order, using the first occurrence of a repeated name and omitting keys absent from an individual object. It checks keys against the whole object, the union of keys in an array of objects, or the first row of a rows result. An empty collection stays empty. The action has run by then, so an unknown key and a value that is not an object never fail the run. The run prints the keys it holds, prints a value that is not an object unchanged, and warns on stderr, as [Selecting fields](../../../docs/plugins/format.md#selecting-fields) states. A transform is synchronous, so it polls each `Out::warn` once, which takes the warning's place in stderr's order ahead of what the action writes next. It sends a write that is still pending on a channel, and the middleware finishes it while the rest of the chain runs.
 
-**Hooks.** `AttachedCommand` exposes the facts (`name`, `path`, `has_action`, `arguments`, `options`, `result`, and `extensions()`, the record `inspect()` would publish at that hook, which `read_extension(&*command, &DESCRIPTOR)` reads typed) and the dynamic calls `argument`, `option`, `exclusive`, `one_required`, `required_together`, `requires(option, needed)`, `views(AttachedViews)`, and `extend`, each `&mut self -> Result<&mut Self, DeclarationError>`. A group call meets `option-group` at the call against the local options the Command declares at that point, the author's and every hook's so far, and its group joins the Command's groups, which `inspect()` publishes and validation judges. A call meets every declaration rule at the call; one that faults returns its `DeclarationError` and changes nothing, so `?` chains the calls, and a hook that handles the error continues without that declaration, the reference's catch-and-continue. The hook returns `Result<(), Error>`: a `DeclarationError` reports as itself, any other `Err` is `broken-attach-hook` naming the plugin and the Command, both build faults with exit 1 and the generic message in a distributed build. Calls are exempt from the author's authoring order. A hook edits the Command in place, so what a call added stays whether or not the hook later fails, and a descriptor a call admits joins the build's one registry at the call: a second descriptor under one identity is `two-package-copies` at the `extend` that carries it. Once every hook has run over a Command, core judges what the hooks declared, root first and depth first, before the Command's own table compiles: each hook-declared input against an earlier hook's input, a local option, a global or plugin option, then an argument (`option-declared-twice`, `argument-declared-twice`, `name-shared-across-kinds`), each spelling against every spelling the scope holds (`spelling-taken`), then one stdin target, the argument order, arguments beside children, and each variable once (`inspection::attach`). `on_graph_built` hooks receive the graph a run's action reads, at one address; the first fault ends `inspect()` and a run, and `check()` collects every hook's. `FailureHookContext { application, run, path, invoked_by, view, media_type, style, graph, command, log }`. A failure hook returns `impl IntoHints`: `()`, `Option<String>`, `String`, `Vec<String>`, `Hints`, or a `Result` of one; an `Err` ends the hooks for that failure and reports as `foreign-throw` after core writes the failure's default text. `EnvironmentContext { cwd, env, log }` with `warn()`. The hooks run in installation order after graph build and verbosity, before the declared values validate, with the cancellation checked before each hook and after its answer; a variable the environment defines, an empty one included, wins, the first hook that fills a missing one wins, and on an argv run each accepted addition passes to the handle's `publish_env` before the next hook runs; an invocation by name publishes nothing. Output and the log read the merged environment from each merge on, and the run's later steps read a host with it. A hook's failure class keeps its class; any other error is `foreign-throw`, which no translator is offered.
+**Hooks.** `AttachedCommand` exposes the facts (`name`, `path`, `other_plugin()`, the identity of another plugin that contributed the Command or `None`, `has_action`, `arguments`, `options`, `result`, and `extensions()`, the record `inspect()` would publish at that hook, which `read_extension(&*command, &DESCRIPTOR)` reads typed) and the dynamic calls `argument`, `option`, `exclusive`, `one_required`, `required_together`, `requires(option, needed)`, `attach_options(&OptionSet)`, `views(AttachedViews)`, and `extend`, each `&mut self -> Result<&mut Self, DeclarationError>`. A group call meets `option-group` at the call against the local options the Command declares at that point, the author's and every hook's so far, and its group joins the Command's groups, which `inspect()` publishes and validation judges. A call meets every declaration rule at the call; one that faults returns its `DeclarationError` and changes nothing, a faulting `attach_options` included, which adds none of its set, so `?` chains the calls, and a hook that handles the error continues without that declaration, the reference's catch-and-continue. The hook returns `Result<(), Error>`: a `DeclarationError` reports as itself, any other `Err` is `broken-attach-hook` naming the plugin and the Command, both build faults with exit 1 and the generic message in a distributed build. Calls are exempt from the author's authoring order. A hook edits the Command in place, so what a call added stays whether or not the hook later fails, and a descriptor a call admits joins the build's one registry at the call: a second descriptor under one identity is `two-package-copies` at the `extend` that carries it. Once every hook has run over a Command, core judges what the hooks declared, root first and depth first, before the Command's own table compiles: each hook-declared input against an earlier hook's input, a local option, a global or plugin option, then an argument (`option-declared-twice`, `argument-declared-twice`, `name-shared-across-kinds`), each spelling against every spelling the scope holds (`spelling-taken`), then one stdin target, the argument order, arguments beside children, and each variable once (`inspection::attach`). `on_graph_built` hooks receive the graph a run's action reads, at one address; the first fault ends `inspect()` and a run, and `check()` collects every hook's. `FailureHookContext { application, run, path, invoked_by, view, media_type, style, graph, command, log }`. A failure hook returns `impl IntoHints`: `()`, `Option<String>`, `String`, `Vec<String>`, `Hints`, or a `Result` of one; an `Err` ends the hooks for that failure and reports as `foreign-throw` after core writes the failure's default text. `EnvironmentContext { cwd, env, log }` with `warn()`. The hooks run in installation order after graph build and verbosity, before the declared values validate, with the cancellation checked before each hook and after its answer; a variable the environment defines, an empty one included, wins, the first hook that fills a missing one wins, and on an argv run each accepted addition passes to the handle's `publish_env` before the next hook runs; an invocation by name publishes nothing. Output and the log read the merged environment from each merge on, and the run's later steps read a host with it. A hook's failure class keeps its class; any other error is `foreign-throw`, which no translator is offered.
 
 **Unknown long options.** [`on_unknown_option`](../guide/writing-a-plugin.md#handling-an-unknown-long-option) receives the canonical path, the exact spelling, the attachment flag and the candidate value as `Option<&OsStr>`. `Ok(None)` declines. The first claim or error ends the calls. A claim handles a flag or one string occurrence and may supply complete option words to parse in place. The ordinary table reads them once, with no hook recursion. [The hook contract](../../../docs/core/lifecycle-hooks.md#handling-an-unknown-long-option) defines the precedence and the settings a remap cannot change.
 
@@ -1708,7 +1765,9 @@ validation.
 
 `MiddlewareContext::routing_option::<T>(name)` reads an explicitly supplied global option
 or a local option the reading plugin attached to the last Command reached. It uses the
-declared name and the same types as `option`. The first read validates just that option
+declared name and the same types as `option`. A name the plugin itself declared or attached
+anywhere in the graph means its own option alone. Any other name is a global option's public
+name. The first read validates just that option
 with interaction off. All readers in this invocation share the result, including rejection.
 A missing, inaccessible, faulted or rejected option reads as absent, as does every read
 outside an unknown command on argv. Read one value as `Option<T>` and repeated values

@@ -6,7 +6,9 @@ import { DeclarationError } from '../failures/errors.js';
 import { quoted } from '../failures/wording.js';
 import { claimsStdin, stdinClaimedTwice } from '../inputs/content-rules.js';
 import type { OptionInput } from '../inputs/declarations.js';
-import { declareSetGroup } from '../inputs/option-groups.js';
+import { editFinding, readEdits, unmatchedEdit } from '../inputs/option-edits.js';
+import type { OptionEdit, OptionEdits, PublicNames } from '../inputs/option-edits.js';
+import { declareSetGroup, renameGroup } from '../inputs/option-groups.js';
 import type { OptionGroup } from '../inputs/option-groups.js';
 import { compileNext } from '../inputs/options.js';
 import type { CompiledOptions, CompileScope } from '../inputs/options.js';
@@ -27,6 +29,65 @@ import type { NameConstraint } from './types.js';
 /** Phantom key. It carries a set's option configurations in a read position and holds no value. */
 declare const optionSetConfigs: unique symbol;
 
+/** Phantom key. It carries a set's public names by declared name and holds no value. */
+declare const optionSetNames: unique symbol;
+
+/** The record a set of any options is typed by. */
+type AnyConfigs = Readonly<Record<string, OptionConfig>>;
+
+/** A set's public names, by declared name. */
+type SetNames = Readonly<Record<string, string>>;
+
+/** The names of a set no edit has renamed: each option's declared name. */
+type UneditedNames<Configs> = { readonly [Name in Extract<keyof Configs, string>]: Name };
+
+/** The public name one declared option has once `Edits` have applied. */
+type EditedName<
+  Names extends SetNames,
+  Edits,
+  Declared extends keyof Names,
+> = Declared extends keyof Edits
+  ? Edits[Declared] extends { readonly name: infer Name extends string }
+    ? Name
+    : Names[Declared]
+  : Names[Declared];
+
+/** A set's public names once `Edits` have applied. */
+type EditedNames<Names extends SetNames, Edits> = string extends keyof Names
+  ? SetNames
+  : { readonly [Declared in keyof Names]: EditedName<Names, Edits, Declared> };
+
+/** A set's configurations, keyed by the public names it has once `Edits` have applied. */
+type EditedConfigs<
+  Configs extends AnyConfigs,
+  Names extends SetNames,
+  Edits,
+> = string extends keyof Names
+  ? AnyConfigs
+  : {
+      readonly [
+        Declared in keyof Names as EditedName<Names, Edits, Declared>
+      ]: Configs[Names[Declared]];
+    };
+
+/**
+ * Edits keyed by a set's declared names. It rejects a key the set does not declare, and a new name
+ * that is not one literal string, as `option()` does, because the action reads each name as a key.
+ * A set typed as the plain `OptionSet` types no keys, so it takes any name.
+ */
+type SetEdits<Names extends SetNames, Edits> = Edits &
+  Readonly<Record<Exclude<keyof Edits, keyof Names>, never>> &
+  (string extends keyof Names ? unknown : LiteralNames<Edits>);
+
+/** What `SetEdits` requires of each edit's name. */
+type LiteralNames<Edits> = {
+  readonly [Declared in keyof Edits]: Edits[Declared] extends {
+    readonly name: infer Name extends string;
+  }
+    ? { readonly name: NameConstraint<Name> }
+    : unknown;
+};
+
 /**
  * A typed set of options declared once and applied to each Command that shares them, through
  * `options(set)` on a Command or on the Application root. A set is a value: each group call returns
@@ -37,11 +98,22 @@ declare const optionSetConfigs: unique symbol;
  * @public
  * @sealed
  */
-interface OptionSet<
-  Configs extends Readonly<Record<string, OptionConfig>> = Readonly<Record<string, OptionConfig>>,
-> {
+interface OptionSet<Configs extends AnyConfigs = AnyConfigs, Names extends SetNames = SetNames> {
   /** Type-only: the configuration of each option the set holds, by name. It holds no runtime value. */
   readonly [optionSetConfigs]: Configs;
+  /** Type-only: each option's name in this set, by declared name. It holds no runtime value. */
+  readonly [optionSetNames]: Names;
+  /**
+   * Returns a new set in which some options have another name. Each key is the name `optionSet()`
+   * declared the option under, whatever earlier edits named it. The option's settings and the
+   * set's groups follow the new name, and the old one keeps no spelling. Every edit of one call
+   * applies at once, so two options can swap names.
+   *
+   * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/options.md#renaming-a-sets-options
+   */
+  withOptions<const Edits extends { readonly [Declared in keyof Names]?: OptionEdit }>(
+    edits: SetEdits<Names, Edits>,
+  ): OptionSet<EditedConfigs<Configs, Names, Edits>, EditedNames<Names, Edits>>;
   /**
    * Returns a new set that also declares that at most one of the named members may be supplied.
    *
@@ -53,7 +125,7 @@ interface OptionSet<
       Extract<keyof Configs, string>,
       ...Extract<keyof Configs, string>[],
     ]
-  ): OptionSet<Configs>;
+  ): OptionSet<Configs, Names>;
   /**
    * Returns a new set that also declares that at least one of the named members must be supplied.
    *
@@ -65,7 +137,7 @@ interface OptionSet<
       Extract<keyof Configs, string>,
       ...Extract<keyof Configs, string>[],
     ]
-  ): OptionSet<Configs>;
+  ): OptionSet<Configs, Names>;
   /**
    * Returns a new set that also declares that the named members are supplied all together or not
    * at all.
@@ -78,7 +150,7 @@ interface OptionSet<
       Extract<keyof Configs, string>,
       ...Extract<keyof Configs, string>[],
     ]
-  ): OptionSet<Configs>;
+  ): OptionSet<Configs, Names>;
   /**
    * Returns a new set that also declares that supplying the first named member requires each
    * further one, while a further member alone is accepted.
@@ -88,7 +160,7 @@ interface OptionSet<
   requires(
     option: Extract<keyof Configs, string>,
     ...needed: [Extract<keyof Configs, string>, ...Extract<keyof Configs, string>[]]
-  ): OptionSet<Configs>;
+  ): OptionSet<Configs, Names>;
 }
 
 /**
@@ -132,7 +204,10 @@ type OptionSetNameConstraint<Configs, Options, Globals> = ([
 
 /** What one set holds: its options in the record's order, each copied, and its groups in call order. */
 interface SetFacts {
+  /** Each option under its public name. */
   readonly entries: readonly OptionInput[];
+  /** The public name of each entry, by declared name, in the entries' order. */
+  readonly names: PublicNames;
   readonly groups: readonly OptionGroup[];
 }
 
@@ -187,6 +262,13 @@ const setScope: CompileScope<OptionInput> = { siteOf: entrySite, subject: setPhr
 
 /** The table a set's entries meet, which holds no option: a set has no globals of its own. */
 const noGlobals: GlobalTable = { names: new Map(), options: new Map(), variables: new Map() };
+
+/** The compile of a set that holds no option yet. */
+const noOptions: CompiledOptions<OptionInput> = {
+  claims: new Map(),
+  names: new Map(),
+  table: new Map(),
+};
 
 /** A set's stdin claims, of which at most one entry may make one, as on a Command. */
 function checkSetStdin(entries: readonly OptionInput[]): void {
@@ -244,6 +326,41 @@ function admitEntry(admitted: Admitted, input: OptionInput): Admitted {
 }
 
 /**
+ * What a set holds once one call's edits have applied, all at once. Only a name changes, so the
+ * rules about names and spellings judge the options again, and an extension value or a group, which
+ * its own call judged, is judged no more.
+ */
+function editSet({ entries, groups, names }: SetFacts, edits: OptionEdits): SetFacts {
+  const next = editNames(names, edits);
+  const moved = new Map([...names].map(([declared, name]) => [name, next.get(declared) ?? name]));
+  const rename = (name: string) => moved.get(name) ?? name;
+  const inputs = entries.map((entry) => ({ ...entry, name: rename(entry.name) }));
+  let compiled = noOptions;
+  for (const input of inputs) {
+    compiled = compileNext(compiled, input, setScope);
+  }
+  return {
+    entries: Object.freeze(inputs),
+    groups: groups.map((group) => renameGroup(group, rename)),
+    names: next,
+  };
+}
+
+/** A set's public names once one call's edits have applied. Each edit names an option it declares. */
+function editNames(names: PublicNames, edits: OptionEdits): PublicNames {
+  const call = `optionSet({ ${elided} }).withOptions`;
+  const renamed = readEdits(call, edits);
+  const unmatched = [...renamed.keys()].find((declared) => !names.has(declared));
+  if (unmatched !== undefined) {
+    throw unmatchedEdit(editFinding(call, edits, unmatched), {
+      correction: 'Name an option the set declares, or remove the edit.',
+      sentence: `${setSentence} has an edit for option ${quoted(unmatched)}, which it does not declare.`,
+    });
+  }
+  return new Map([...names].map(([declared, name]) => [declared, renamed.get(declared) ?? name]));
+}
+
+/**
  * The runtime set. Its facts sit in the registry, so the value publishes only its group calls, and
  * each call builds a new set from the facts it reads. It is the set of some record, because its
  * facts hold untyped inputs, so one runtime class serves every set: `optionSet()` types each value
@@ -251,12 +368,18 @@ function admitEntry(admitted: Admitted, input: OptionInput): Admitted {
  */
 class OptionSetValue implements OptionSet {
   /** Type-only: it holds no runtime value. */
-  declare readonly [optionSetConfigs]: Readonly<Record<string, OptionConfig>>;
+  declare readonly [optionSetConfigs]: AnyConfigs;
+  /** Type-only: it holds no runtime value. */
+  declare readonly [optionSetNames]: SetNames;
   readonly #facts: SetFacts;
 
   constructor(held: SetFacts) {
     this.#facts = held;
     facts.set(this, held);
+  }
+
+  withOptions(edits: OptionEdits): OptionSetValue {
+    return new OptionSetValue(editSet(this.#facts, edits));
   }
 
   exclusive(...names: [string, string, ...string[]]): OptionSetValue {
@@ -277,10 +400,10 @@ class OptionSetValue implements OptionSet {
 
   /** A new set that holds one more group, after the groups this set holds. */
   #group(kind: OptionGroup['kind'], names: readonly string[]): OptionSetValue {
-    const { entries, groups } = this.#facts;
+    const { entries, groups, names: held } = this.#facts;
     const finding: Finding = { arguments: names, call: `optionSet({ ${elided} }).${kind}` };
     const group = declareSetGroup({ groups, inputs: entries, kind, names }, finding);
-    return new OptionSetValue({ entries, groups: [...groups, group] });
+    return new OptionSetValue({ entries, groups: [...groups, group], names: held });
   }
 }
 
@@ -308,9 +431,9 @@ class OptionSetValue implements OptionSet {
  */
 function optionSet<const Configs extends Readonly<Record<string, OptionConfig>>>(
   configs: Configs & NoInfer<OptionSetConstraint<Configs>>,
-): OptionSet<Configs> {
+): OptionSet<Configs, UneditedNames<Configs>> {
   let admitted: Admitted = {
-    compiled: { claims: new Map(), names: new Map(), table: new Map() },
+    compiled: noOptions,
     descriptors: new Map(),
     entries: [],
   };
@@ -324,13 +447,17 @@ function optionSet<const Configs extends Readonly<Record<string, OptionConfig>>>
     admitted = admitEntry(admitted, input);
     inputs.push(input);
   }
-  const set: OptionSet = new OptionSetValue({ entries: Object.freeze(inputs), groups: [] });
+  const set: OptionSet = new OptionSetValue({
+    entries: Object.freeze(inputs),
+    groups: [],
+    names: new Map(inputs.map(({ name }) => [name, name])),
+  });
   // Last resort: no typed path exists. The facts hold each entry as an untyped input.
   // So the value types as the set of some record, and only a claim names `Configs`.
   // It holds because this call built the facts from `configs`, one entry per key in its order.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return set as OptionSet<Configs>;
+  return set as OptionSet<Configs, UneditedNames<Configs>>;
 }
 
-export type { AppliedSet, OptionSet, OptionSetNameConstraint, OptionSetValues };
+export type { AppliedSet, OptionSet, OptionSetNameConstraint, OptionSetValues, SetFacts };
 export { optionSet, setFacts };

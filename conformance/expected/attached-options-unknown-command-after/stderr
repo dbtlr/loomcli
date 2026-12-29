@@ -1,0 +1,1 @@
+{"error":{"code":"unknown-command","exitCode":2,"message":"Unknown command \"nope\". Use one of: doctor, shows, halls, days.","hints":["Run \"attached-options --help\" to see the usage."]}}
