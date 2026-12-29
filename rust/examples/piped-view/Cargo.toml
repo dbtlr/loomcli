@@ -1,0 +1,16 @@
+[package]
+name = "piped-view"
+description = "The Piped view lesson: a table at a terminal and JSON Lines in a pipe."
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+loomcli-core = { path = "../../crates/loomcli-core" }
+loomcli-plugins = { path = "../../crates/loomcli-plugins", features = ["format", "table"] }
+serde = { workspace = true }
