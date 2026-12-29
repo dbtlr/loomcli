@@ -136,13 +136,20 @@ test('the script records every line, whatever an earlier line does', async ({ pa
   const folder = testInfo.outputPath('recorder');
   const rail = await installRail(folder);
   await rail.use('after');
-  const calls = ['rail unknown || exit 7', 'set -e; false', 'cat', 'cd /', 'rail stations'];
+  const calls = [
+    'rail unknown || exit 7',
+    'set -e; false',
+    'cat',
+    'cd /',
+    String.raw`rail 'C:\code'`,
+    'rail stations',
+  ];
   await writeFile(join(folder, 'calls.txt'), calls.join('\n'));
   await page.goto(recipePath);
   await writeFile(join(folder, 'record.sh'), await shownFile(page, 'record.sh'));
   expect(await rail.run('sh record.sh saved')).toEqual({ status: 0, stderr: '', stdout: '' });
   const { stdout } = await rail.run('cat saved/*.status');
-  const statuses = [7, 1, 0, 0, 0];
+  const statuses = [7, 1, 0, 0, 2, 0];
   expect(stdout.trim().split('\n')).toEqual(
     calls.map((call, index) => `${call} | exit status ${statuses[index]}`),
   );
