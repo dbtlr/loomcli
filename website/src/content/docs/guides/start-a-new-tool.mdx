@@ -1,0 +1,85 @@
+---
+title: Start a new tool
+description: Describe a command-line tool to your coding agent, and check that what it built does the job.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import { loomVersion } from '../../../loom-release.ts';
+
+export const request =
+  'Use the project’s Loom skill to build a command-line tool named spend. It reads a CSV file of expenses and prints the total for each category, largest first. I give it the file name. I read the totals in a terminal, and a script will ask for the same totals as JSON. If a row has an amount that isn’t a number, print no totals. Say which line is wrong and how to fix it. If the file has no expenses, say so and finish successfully. Try it with the expenses.csv in this folder. Then show me the help page, a normal run, the JSON, and a run with a mistake in the file.';
+
+export const nextRequest =
+  'Let me limit spend to one month, such as 2026-11. Keep what it does today when I don’t name a month. Show me the updated help, a month with expenses, a month without any, and a month I typed wrong.';
+
+You decide what the tool does. Your agent writes the code, and Loom gives it tested parts for the routine work, such as reading options, printing help and writing JSON.
+
+This guide works for TypeScript and Rust, and describes Loom {loomVersion}. If your project doesn’t have Loom yet, [set it up](/getting-started/) first.
+
+## Decide four things
+
+Settle these before you ask. Your agent can’t find the answers in your code or in Loom.
+
+- **The job.** Who runs the tool, and what do they want to know or change?
+- **One real example.** Give a small input and the result you expect from it. Work out the result by hand, so that you can catch a wrong answer.
+- **The mistakes.** What happens when the input is wrong, and what happens when there is nothing to show?
+- **The readers.** Does a person read the result, or does a script or another agent read it too?
+
+You don’t need to choose file names, functions or plugins.
+
+## Ask your agent
+
+This request is for a tool that adds up expenses. Its real example is a small file, `expenses.csv`:
+
+```csv title="expenses.csv"
+date,category,amount
+2026-11-03,travel,42.50
+2026-11-09,books,18.00
+2026-12-02,travel,7.50
+```
+
+By hand, travel comes to 50.00 and books to 18.00. Describe your own tool in the same way:
+
+<Code code={request} lang="text" wrap />
+
+## Check the result
+
+1. **The help page explains the tool.** Read it as someone who has never seen the tool. You can tell what to type and what comes back.
+2. **A normal run matches your example.** Compare it with the result you worked out by hand.
+3. **The JSON has the same data.** The totals are the same as in the terminal, and nothing else is mixed in with them.
+4. **A mistake gets a useful answer.** Change `18.00` to `eighteen` and run the tool again. It prints no totals, and the message helps you fix the file.
+
+Then change the example. Add a row, work out the new totals and run the tool again. A tool that only repeats your first example fails this check.
+
+### What a useful error message says
+
+A good message says what went wrong and what to do next:
+
+| Instead of | Ask for |
+| --- | --- |
+| `Invalid input` | `Line 3 of expenses.csv: the amount isn’t a number. Use digits, such as 18.00.` |
+| `Path not found: a.b` | `Path not found: "a.b". Run jsonkit keys to list the keys at the root.` |
+
+The second message sends the reader to another command of the same tool, which works well when that command lists the valid choices.
+
+A message can repeat what the person typed, such as a file name. Ask your agent to keep passwords, tokens and other private values out of every message.
+
+## Ask for the next change
+
+Add one thing at a time, and say what must stay the same:
+
+<Code code={nextRequest} lang="text" wrap />
+
+You describe the new behavior and leave the conventions alone. The help, the JSON and the error messages should follow the pattern of the first version. If you have to explain that pattern again, ask your agent to write it down in `AGENTS.md`.
+
+## Let another agent try it
+
+A new agent shows whether the tool explains itself. Start a session that has the finished tool and a data file, but not the code or this conversation. Ask a question in your own words, and don’t mention a command or a flag:
+
+> Use the spend tool to find out what I spent most on in November. The expenses are in expenses.csv.
+
+With the example file, the answer is travel, at 42.50. Check the answer and the commands that the agent ran. If it had to guess, improve the help page and try again with another new session.
+
+## When a script depends on your tool
+
+From then on, a change to the output can break the script. To offer JSON from a command that already has readers, see [Add JSON output](/guides/add-json-output/). To bring Loom to a tool you already have, see [Move one command to Loom](/guides/move-one-command/).

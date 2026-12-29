@@ -85,8 +85,9 @@ test('each page names the release it uses and calls no other host', async ({ bas
     // The setup page also gives minimum runtime versions. CLI output prefixes Loom's with v.
     const matches = text.matchAll(/(?<!Bun |Node\.js )\bv?(\d+\.\d+\.\d+)\b/gu);
     const versions = new Set(Array.from(matches, (match) => match[1]));
-    const setup = path === '/' || path === '/getting-started/';
-    expect([...versions], path).toEqual([setup ? loomVersion : libraryVersion]);
+    // These pages cover both languages, so they name the release that setup installs.
+    const both = ['/', '/getting-started/', '/guides/start-a-new-tool/'].includes(path);
+    expect([...versions], path).toEqual([both ? loomVersion : libraryVersion]);
   }
   expect(outside).toEqual([]);
 });

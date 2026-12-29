@@ -1,0 +1,66 @@
+---
+title: Move one command to Loom
+description: Ask your coding agent to move a single command of an existing tool to Loom, and check that its callers still work.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import { libraryVersion } from '../../../loom-release.ts';
+
+export const request =
+  'Move the arrivals command of this tool to Loom, and let callers ask it for JSON. People and scripts already use it. Leave every other command on the code it uses now. Before you change anything, find the scripts that call arrivals, and save the output, errors and exit status of the calls they make. Include a call with no results, a repeated option and a mistake. Check the whole tool for options or arguments named format or fields. If there is a conflict, stop and tell me. After the change, make the same calls and show me every difference, with who would notice it. Keep the calls, the output and the exit statuses the same. You can improve the wording of help and errors, unless a script reads it. Tell me what you couldn’t check.';
+
+You can try Loom on a tool you already have without rewriting it. One command moves to Loom, and the others keep running the code they run today.
+
+This guide covers command-line tools written in TypeScript, with Loom {libraryVersion}. We haven’t tested a migration in Rust.
+
+## Choose the command
+
+Start with a command that:
+
+- prints data, such as a table or a list
+- only reads, so that your agent can run it many times without changing anything
+- has a reader who would benefit from JSON, such as a script or another agent
+
+You need the source code of the tool, and a project that is [set up for Loom](/getting-started/#typescript). The move adds Loom’s packages to the tool’s dependencies.
+
+## Ask your agent
+
+Replace `arrivals` with the name of your command, then send this request:
+
+<Code code={request} lang="text" wrap />
+
+Give your agent the recipe [Migrate a hand-written command](/cookbook/migrate-one-command/) too. It has a complete example and the commands for the comparison.
+
+## Decide what may change
+
+Your agent can find the differences. Whether a difference matters is your decision, because you know who uses the tool.
+
+- **Keep** the calls people make today, the output that scripts read, and the exit status. A script can use the exit status to decide whether to continue.
+- **Improve** the help page and the wording of errors. First check that no script looks for the old wording.
+- **Decide** about unusual calls. In our example, Loom accepts `-n=2`, which the old code rejected. The recipe lists [the differences we found](/cookbook/migrate-one-command/#differences-that-remain).
+
+## Check the result
+
+Ask to see the evidence, not a summary:
+
+1. **The comparison covers your real calls.** Look for the exact calls your scripts make, a call with no results and a call with a mistake.
+2. **Every difference has an explanation.** You recognize each one as something you agreed to.
+3. **Your script still works.** Run it yourself, without changing it.
+4. **The JSON has the same data as the table.** Pick a row and compare it.
+5. **The other commands are unchanged.** Try one.
+
+The tool’s main help page still comes from the old code. The command you moved has a new help page, so the two look different until you move more commands.
+
+## Let another agent try it
+
+Start a new session that has the finished tool, but not its code or this conversation. Ask for something the command can answer, and don’t mention a flag. For the example in the recipe:
+
+> Using rail, tell me which tracks the next two trains arrive on. Then give me one command that prints only those two track numbers as JSON.
+
+Check the answer, and run the command it gives you. An exit status of zero isn’t enough. If a caller asks for a field that doesn’t exist, the command prints a warning and empty objects, and still exits with zero.
+
+## Move the next command
+
+Stop here if the first command didn’t earn its place. If it did, move the next one with the same request. The commands you leave behind keep working, so you never have to move them all.
+
+If the command already uses Loom and only needs JSON, use [Add JSON output](/guides/add-json-output/) instead.

@@ -1,0 +1,13 @@
+arrivals
+arrivals --limit 2
+arrivals -n 2
+arrivals --limit 2.0
+arrivals -n 1 -n 2
+arrivals --from Chur
+arrivals --from Bern
+arrivals --limit 5
+arrivals --bad
+arrivals --help
+stations
+--help
+unknown
