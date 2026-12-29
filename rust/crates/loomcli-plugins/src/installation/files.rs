@@ -274,6 +274,11 @@ pub struct InstallRequest {
     /// on disk and in the record, one another run recorded since the plugin last read the file
     /// included.
     pub remove: Vec<PathBuf>,
+    /// The recorded folders dropped from the plugin's file, reading and writing nothing in them.
+    pub release_folders: Vec<PathBuf>,
+    /// Recorded folders with the files another of the plugin's records lists there, which this one
+    /// then records in place of its own. The install reads and writes nothing in them.
+    pub record_again: Vec<RecordedFolder>,
     /// The startup lines to hold.
     pub lines: Vec<InstalledLine>,
     /// The startup files whose recorded lines are dropped without reading or writing the file.
@@ -319,6 +324,22 @@ impl InstallRequest {
     pub fn remove(self, remove: impl IntoIterator<Item = PathBuf>) -> Self {
         Self {
             remove: remove.into_iter().collect(),
+            ..self
+        }
+    }
+
+    /// Names the recorded folders the plugin releases.
+    pub fn release_folders(self, release: impl IntoIterator<Item = PathBuf>) -> Self {
+        Self {
+            release_folders: release.into_iter().collect(),
+            ..self
+        }
+    }
+
+    /// Lists the recorded folders to record again, with the files another record lists there.
+    pub fn record_again(self, folders: impl IntoIterator<Item = RecordedFolder>) -> Self {
+        Self {
+            record_again: folders.into_iter().collect(),
             ..self
         }
     }
@@ -384,6 +405,8 @@ pub struct UninstallRequest {
     /// empty one included, every folder not on it stays, on disk and in the record, one another run
     /// recorded since the plugin last read the file included.
     pub remove: Option<Vec<PathBuf>>,
+    /// The recorded folders dropped from the plugin's file, reading and writing nothing in them.
+    pub release_folders: Vec<PathBuf>,
     /// The startup files whose recorded lines are dropped.
     pub release: Vec<PathBuf>,
     /// The recorded JSON entries that are dropped.
@@ -400,6 +423,14 @@ impl UninstallRequest {
     pub fn remove(self, remove: impl IntoIterator<Item = PathBuf>) -> Self {
         Self {
             remove: Some(remove.into_iter().collect()),
+            ..self
+        }
+    }
+
+    /// Names the recorded folders the plugin releases.
+    pub fn release_folders(self, release: impl IntoIterator<Item = PathBuf>) -> Self {
+        Self {
+            release_folders: release.into_iter().collect(),
             ..self
         }
     }
@@ -1098,6 +1129,34 @@ impl PluginRecord {
         })
     }
 
+    /// The folders the plugin's file lists, read without checking that any path in it can be reached,
+    /// so a plugin with a file for each target can ask which folders another target uses. A
+    /// committed file lists each folder as it records it, and a pending one every folder it names,
+    /// by its path alone, whatever a stopped run left on disk. The inner error is the refusal of a
+    /// file the module cannot read.
+    ///
+    /// # Errors
+    ///
+    /// The runtime's error for a read that fails.
+    #[cfg(feature = "skills")]
+    pub(crate) fn listed_folders(
+        &self,
+    ) -> Result<Result<Vec<RecordedFolder>, Refusal>, InstallationError> {
+        let path = self.path();
+        Ok(Ok(match read_plugin_file(&path)? {
+            PluginFileRead::Refused(problem) => {
+                return Ok(Err(Refusal::new(path, problem.into())));
+            }
+            PluginFileRead::Missing => Vec::new(),
+            PluginFileRead::Read(PluginFile::Committed(committed)) => committed.folders,
+            PluginFileRead::Read(PluginFile::Pending(pending)) => pending
+                .folders
+                .into_iter()
+                .map(|PendingFolder { path, .. }| RecordedFolder { path, files: None })
+                .collect(),
+        }))
+    }
+
     /// The directories the plugin's file records the module created, read without writing: for a
     /// pending file, those that exist, as recovery keeps them, and none for a missing, damaged, or
     /// unknown file. A plugin that keeps one file per shell or target reads them to hand a
@@ -1503,11 +1562,24 @@ fn plan_folders(request: &InstallRequest, recorded: &[RecordedFolder]) -> Folder
         removals: Vec::new(),
     };
     let written = |path: &Path| {
-        let folder = request.folders.iter().find(|folder| folder.path == path)?;
-        Some(folder_digests(&folder.files))
+        let folder = request.folders.iter().find(|folder| folder.path == path);
+        let again = || {
+            request
+                .record_again
+                .iter()
+                .find(|folder| folder.path == path)
+        };
+        folder.map_or_else(
+            || again().and_then(|folder| folder.files.clone()),
+            |folder| Some(folder_digests(&folder.files)),
+        )
     };
     for held in recorded {
         let intended = written(&held.path);
+        if intended.is_none() && request.release_folders.contains(&held.path) {
+            plan.pending.push(kept_folder(held));
+            continue;
+        }
         if intended.is_none() && !request.remove.contains(&held.path) {
             plan.pending.push(kept_folder(held));
             plan.committed.push(held.clone());
@@ -1651,7 +1723,7 @@ fn plan_install(
 }
 
 /// The plan of an uninstall: an install's that lists nothing, removing the folders the request names,
-/// or every recorded one when it names no list.
+/// or every one it does not release when it names no list.
 fn plan_uninstall(
     request: &UninstallRequest,
     committed: &Committed,
@@ -1668,7 +1740,10 @@ fn plan_uninstall(
         lines: unlisted_actions(&committed.lines, &released_files(&request.release))?,
         entries: entries.actions,
     };
-    plan_install(&InstallRequest::new().remove(removing), committed, targets)
+    let request = InstallRequest::new()
+        .remove(removing)
+        .release_folders(request.release_folders.iter().cloned());
+    plan_install(&request, committed, targets)
 }
 
 /// The writes of an install, which do not stop between targets once the pending file is written:

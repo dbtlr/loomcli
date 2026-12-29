@@ -22,6 +22,11 @@
  *   the skill there: `status`, `update`, and a forced install act on it at its recorded path, and it
  *   stays on disk and recorded once. A record a stopped run left with both paths loses neither the
  *   skill nor an entry. A folder recorded elsewhere is still removed.
+ * - One folder both targets record. A child deletes it only when it removes the skill for both: an
+ *   uninstall or an install for one target, and an install or update after `CLAUDE_CONFIG_DIR` moves,
+ *   leave it on disk and in the other target's record, and a plain uninstall clears both records. An
+ *   edit either record sees keeps it, an out-of-date record alone does not, and the printed step
+ *   removes it. A damaged file of the other target stops a child only where the two share a directory.
  * - Names. An unknown name fails `install`, `update`, and `status` with exit 2 before a loader runs,
  *   listing every skill. A skill that is not installed gets a line from `update` and `uninstall`.
  * - Refusing. A skill in the way stops only a child that acts on it, and the step that forces past it
@@ -655,5 +660,225 @@ describe('a skills folder', () => {
     expect(held(box)).toEqual({ notes: '# notes' });
     await invoke(['skills', 'install', 'digest', '--agent', 'claude']);
     expect(held(box)).toEqual({ digest: '# digest', notes: '# notes' });
+  });
+});
+
+/** A home whose `~/.claude/skills` links to `~/.agents/skills`. */
+function linkedSkills(): Box {
+  const box = sandbox();
+  mkdirSync(join(box.home, '.claude'));
+  mkdirSync(join(box.home, '.agents', 'skills'), { recursive: true });
+  symlinkSync(join(box.home, '.agents', 'skills'), join(box.home, '.claude', 'skills'));
+  return box;
+}
+
+/** The fixture's `notes` with the command references of one version, which differ between the two. */
+const referenced = (version: 1 | 2): readonly SkillEntry[] => [
+  skill('notes', { commands: version === 1 ? [['ping']] : [[]] }, version),
+];
+
+/** Links the two skills folders and installs `notes` there for each target. */
+async function shared(entries: readonly SkillEntry[] = [skill('notes')]): Promise<Box> {
+  const box = linkedSkills();
+  await child(box, 'install notes --agent claude', entries);
+  await child(box, 'install notes --agent agents --force', entries);
+  return box;
+}
+
+const notesReference = (box: Box) =>
+  join(folderOf(box, 'agents'), 'references', 'commands', 'index.md');
+
+const stillUsed =
+  'HOME/.claude/skills/notes was left in place, because it is the same folder as the skill installed for agents. Run notes skills uninstall notes --agent agents to remove it.';
+const stillUsedEdited =
+  'HOME/.claude/skills/notes was left in place, because it is the same folder as the skill installed for agents, and command references in it changed since notes skills install wrote them. Copy what you want to keep, then run notes skills uninstall notes --agent agents.';
+const sameFolder =
+  'HOME/.agents/skills is the same folder as HOME/.claude/skills, so notes acts on it once, for claude.';
+
+describe('one folder both targets record', () => {
+  it('stays when an uninstall names one target, and the printed step removes it', async () => {
+    const box = await shared();
+    const first = await child(box, 'uninstall --agent claude');
+    expect(first).toMatchObject({ lines: [stillUsed], status: 0 });
+    expect(held(box, 'agents')).toEqual({ notes: '# notes v1' });
+    expect(existsSync(recordPath(box, 'claude'))).toBe(false);
+    expect(listed(box, 'agents')).toEqual(['notes']);
+    const step = await child(box, 'uninstall notes --agent agents');
+    expect(step.lines).toEqual(['Removed HOME/.agents/skills/notes.']);
+    expect(existsSync(folderOf(box, 'agents'))).toBe(false);
+  });
+
+  it('stays for claude when an uninstall names agents', async () => {
+    const box = await shared();
+    const result = await child(box, 'uninstall --agent agents');
+    expect(result.lines).toEqual([
+      'HOME/.agents/skills/notes was left in place, because it is the same folder as the skill installed for claude. Run notes skills uninstall notes --agent claude to remove it.',
+    ]);
+    expect(held(box)).toEqual({ notes: '# notes v1' });
+  });
+
+  it('is deleted by a plain uninstall, which clears both records', async () => {
+    const box = await shared();
+    const result = await child(box, 'uninstall');
+    expect(result.status).toBe(0);
+    expect(result.lines).toEqual([sameFolder, 'Removed HOME/.claude/skills/notes.']);
+    expect(existsSync(folderOf(box, 'agents'))).toBe(false);
+    expect(existsSync(recordPath(box, 'claude'))).toBe(false);
+    expect(existsSync(recordPath(box, 'agents'))).toBe(false);
+  });
+
+  it('is deleted by a plain uninstall when only the agents record lists it', async () => {
+    const box = linkedSkills();
+    await child(box, 'install notes --agent agents');
+    const result = await child(box, 'uninstall notes');
+    expect(result.lines).toEqual([sameFolder, 'Removed HOME/.agents/skills/notes.']);
+    expect(existsSync(recordPath(box, 'agents'))).toBe(false);
+  });
+
+  it.each([
+    ['install notes --agent claude', 'Installed', []],
+    ['install notes', 'Installed', ['HOME/.agents/skills/notes is unchanged.']],
+    ['update', 'Updated', ['HOME/.agents/skills/notes is unchanged.']],
+  ])('stays after CLAUDE_CONFIG_DIR moves and %s runs', async (words, verb, after) => {
+    const box = await shared();
+    const moved = join(box.home, 'moved');
+    const result = await child(box, words, [skill('notes')], { CLAUDE_CONFIG_DIR: moved });
+    expect(result.status).toBe(0);
+    expect(result.lines).toEqual([
+      `${verb} notes for claude in HOME/moved/skills/notes.`,
+      stillUsed,
+      ...after,
+    ]);
+    expect(held(box, 'agents')).toEqual({ notes: '# notes v1' });
+    expect(recorded(box, 'claude').folders).toEqual([join(moved, 'skills', 'notes')]);
+    expect(listed(box, 'agents')).toEqual(['notes']);
+  });
+
+  it.each(['install', 'update'])(
+    'is deleted for both by a plain %s that finds the skill no longer declared',
+    async (words) => {
+      const box = await shared();
+      const result = await child(box, words, [skill('review', { optional: true })]);
+      expect(result.status).toBe(0);
+      expect(result.lines).toContain('Removed HOME/.claude/skills/notes.');
+      expect(existsSync(folderOf(box, 'agents'))).toBe(false);
+      expect(existsSync(recordPath(box, 'claude'))).toBe(false);
+      expect(existsSync(recordPath(box, 'agents'))).toBe(false);
+    },
+  );
+
+  it('says a folder already gone is gone, once, for one target or both', async () => {
+    const box = await shared();
+    rmSync(folderOf(box, 'agents'), { recursive: true });
+    const one = await child(box, 'uninstall --agent claude');
+    expect(one.lines).toEqual(['HOME/.claude/skills/notes was already gone.']);
+    expect(listed(box, 'agents')).toEqual(['notes']);
+    const both = await shared();
+    rmSync(folderOf(both, 'agents'), { recursive: true });
+    const plain = await child(both, 'uninstall');
+    expect(plain.lines).toEqual([sameFolder, 'HOME/.claude/skills/notes was already gone.']);
+    expect(existsSync(recordPath(both, 'agents'))).toBe(false);
+  });
+
+  it('says so when it leaves an edited folder to the other target', async () => {
+    const box = await shared(referenced(1));
+    writeFileSync(notesReference(box), 'mine');
+    const result = await child(box, 'uninstall --agent claude', referenced(1));
+    expect(result).toMatchObject({ lines: [stillUsedEdited], status: 0 });
+    expect(readFileSync(notesReference(box), 'utf8')).toBe('mine');
+    expect(listed(box, 'agents')).toEqual(['notes']);
+  });
+
+  it.each(['claude', 'agents'] as const)(
+    'keeps an edit when only the record of %s has digests',
+    async (marking) => {
+      const box = linkedSkills();
+      for (const target of ['claude', 'agents'] as const) {
+        const entries = target === marking ? referenced(1) : [skill('notes')];
+        await child(box, `install notes --agent ${target} --force`, entries);
+      }
+      // The second install replaced the folder, so the marking record's own files go back in.
+      await child(box, `install notes --agent ${marking} --force`, referenced(1));
+      writeFileSync(notesReference(box), 'mine');
+      const result = await child(box, 'uninstall', referenced(1));
+      expect(result.lines).toEqual([
+        sameFolder,
+        'HOME/.claude/skills/notes was left in place, because command references in it changed since notes skills install wrote them. Copy what you want to keep, then remove the folder.',
+      ]);
+      expect(readFileSync(notesReference(box), 'utf8')).toBe('mine');
+      expect(existsSync(recordPath(box, 'claude'))).toBe(false);
+      expect(existsSync(recordPath(box, 'agents'))).toBe(false);
+    },
+  );
+
+  it.each(['claude', 'agents'] as const)(
+    'is deleted by a plain uninstall when only the record of %s is current',
+    async (current) => {
+      const box = await shared(referenced(1));
+      await child(box, `install notes --agent ${current}`, referenced(2));
+      const result = await child(box, 'uninstall', referenced(2));
+      expect(result.lines).toEqual([sameFolder, 'Removed HOME/.claude/skills/notes.']);
+      expect(existsSync(folderOf(box, 'agents'))).toBe(false);
+      expect(existsSync(recordPath(box, 'agents'))).toBe(false);
+    },
+  );
+
+  it('leaves the other record current, so the printed step removes a folder nobody edited', async () => {
+    const box = await shared(referenced(1));
+    await child(box, 'update', referenced(2));
+    const first = await child(box, 'uninstall --agent claude', referenced(2));
+    expect(first.lines).toEqual([stillUsed]);
+    const step = await child(box, 'uninstall notes --agent agents', referenced(2));
+    expect(step.lines).toEqual(['Removed HOME/.agents/skills/notes.']);
+    expect(existsSync(folderOf(box, 'agents'))).toBe(false);
+  });
+
+  it('never replaces the digests that see an edit with a record that has none', async () => {
+    const box = linkedSkills();
+    await child(box, 'install notes --agent claude', [skill('notes')]);
+    await child(box, 'install notes --agent agents --force', referenced(1));
+    writeFileSync(notesReference(box), 'mine');
+    const before = readFileSync(recordPath(box, 'agents'), 'utf8');
+    const result = await child(box, 'uninstall --agent claude', referenced(1));
+    expect(result.lines).toEqual([stillUsedEdited]);
+    expect(readFileSync(recordPath(box, 'agents'), 'utf8')).toBe(before);
+  });
+
+  it('counts every folder a stopped run of the other target names', async () => {
+    const box = await shared();
+    const file = recordPath(box, 'agents');
+    const record = JSON.parse(readFileSync(file, 'utf8'));
+    const [{ files, path }] = record.folders;
+    const folders = [{ intended: files, path, prior: null }];
+    const pending = JSON.stringify({ ...record, folders, state: 'pending' });
+    writeFileSync(file, pending);
+    const result = await child(box, 'uninstall --agent claude');
+    expect(result.lines).toEqual([stillUsed]);
+    expect(held(box, 'agents')).toEqual({ notes: '# notes v1' });
+    expect(readFileSync(file, 'utf8')).toBe(pending);
+  });
+
+  it('fails unchanged when it cannot read whether the other target uses the folder', async () => {
+    const box = await shared();
+    writeFileSync(recordPath(box, 'agents'), 'damaged');
+    const before = tree(box.home);
+    const result = await child(box, 'uninstall --agent claude');
+    expect(result.status).toBe(1);
+    expect(result.lines.map((line) => line.replaceAll(box.state, 'STATE'))).toEqual([
+      'STATE/notes/installation/skills.agents.json cannot be read, so notes cannot tell whether agents uses HOME/.claude/skills/notes. Repair or remove that file, then run the command again.',
+    ]);
+    expect(tree(box.home)).toEqual(before);
+    expect(listed(box)).toEqual(['notes']);
+    const install = await child(box, 'install notes');
+    expect(install.status).toBe(0);
+  });
+
+  it('reads no damaged file of a target whose folders are elsewhere as a reason to stop', async () => {
+    const box = sandbox();
+    await child(box, 'install notes');
+    writeFileSync(recordPath(box, 'agents'), 'damaged');
+    const result = await child(box, 'uninstall --agent claude');
+    expect(result).toMatchObject({ lines: ['Removed HOME/.claude/skills/notes.'], status: 0 });
+    expect(held(box, 'agents')).toEqual({ notes: '# notes v1' });
   });
 });

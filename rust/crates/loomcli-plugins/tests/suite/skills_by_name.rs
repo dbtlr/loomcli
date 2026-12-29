@@ -933,3 +933,299 @@ async fn an_unchanged_skill_fails_when_another_recorded_one_is_below_a_link_whos
         );
     }
 }
+
+/// Links `~/.claude/skills` to `~/.agents/skills`, so both targets keep their skills in one folder.
+fn link_skills(sandbox: &Sandbox) {
+    fs::create_dir_all(sandbox.home.join(".claude")).unwrap();
+    fs::create_dir_all(sandbox.home.join(".agents/skills")).unwrap();
+    symlink(
+        sandbox.home.join(".agents/skills"),
+        sandbox.home.join(".claude/skills"),
+    )
+    .unwrap();
+}
+
+/// Links the two skills folders and installs `notes` there for each target.
+async fn shared(entries: fn() -> Vec<Entry>) -> Sandbox {
+    let sandbox = sandbox();
+    link_skills(&sandbox);
+    for words in [
+        "install notes --agent claude",
+        "install notes --agent agents --force",
+    ] {
+        assert_eq!(child(&sandbox, words, entries()).await.status, 0);
+    }
+    sandbox
+}
+
+/// Leaves a target's record with other digests for its references, as a write for the other target
+/// alone leaves it after an upgrade.
+fn outdate(sandbox: &Sandbox, target: &str) {
+    let file = record_path(sandbox, target);
+    let mut record: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    for held in record["folders"][0]["files"].as_array_mut().unwrap() {
+        if held["generated"] == true {
+            held["digest"] = format!("sha256:{}", "0".repeat(64)).into();
+        }
+    }
+    fs::write(file, format!("{record}\n")).unwrap();
+}
+
+const STILL_USED: &str = "HOME/.claude/skills/notes was left in place, because it is the same folder as the skill installed for agents. Run notes skills uninstall notes --agent agents to remove it.";
+const STILL_USED_EDITED: &str = "HOME/.claude/skills/notes was left in place, because it is the same folder as the skill installed for agents, and command references in it changed since notes skills install wrote them. Copy what you want to keep, then run notes skills uninstall notes --agent agents.";
+const EDITED: &str = "HOME/.claude/skills/notes was left in place, because command references in it changed since notes skills install wrote them. Copy what you want to keep, then remove the folder.";
+const SAME_FOLDER: &str = "HOME/.agents/skills is the same folder as HOME/.claude/skills, so notes acts on it once, for claude.";
+
+#[tokio::test]
+async fn an_uninstall_for_one_target_leaves_a_shared_folder_and_the_printed_step_removes_it() {
+    let sandbox = shared(shipped).await;
+    let ran = child(&sandbox, "uninstall --agent claude", shipped()).await;
+    assert_eq!(ran.status, 0);
+    assert_eq!(pinned(&sandbox, &ran.stderr), [STILL_USED]);
+    assert_eq!(held(&sandbox, AGENTS), holds(&[("notes", "# notes v1")]));
+    assert!(!record_path(&sandbox, CLAUDE).exists());
+    assert_eq!(listed(&sandbox, AGENTS), ["notes"]);
+    let step = child(&sandbox, "uninstall notes --agent agents", shipped()).await;
+    assert_eq!(
+        pinned(&sandbox, &step.stderr),
+        ["Removed HOME/.agents/skills/notes."]
+    );
+    assert!(!folder_of(&sandbox, AGENTS, "notes").exists());
+}
+
+#[tokio::test]
+async fn an_uninstall_for_agents_leaves_a_shared_folder_to_claude() {
+    let sandbox = shared(shipped).await;
+    let ran = child(&sandbox, "uninstall --agent agents", shipped()).await;
+    assert_eq!(
+        pinned(&sandbox, &ran.stderr),
+        [
+            "HOME/.agents/skills/notes was left in place, because it is the same folder as the skill installed for claude. Run notes skills uninstall notes --agent claude to remove it."
+        ]
+    );
+    assert_eq!(held(&sandbox, CLAUDE), holds(&[("notes", "# notes v1")]));
+}
+
+#[tokio::test]
+async fn a_plain_uninstall_deletes_a_shared_folder_and_clears_both_records() {
+    let sandbox = shared(shipped).await;
+    let ran = child(&sandbox, "uninstall", shipped()).await;
+    assert_eq!(ran.status, 0);
+    assert_eq!(
+        pinned(&sandbox, &ran.stderr),
+        [SAME_FOLDER, "Removed HOME/.claude/skills/notes."]
+    );
+    assert!(!folder_of(&sandbox, AGENTS, "notes").exists());
+    assert!(!record_path(&sandbox, CLAUDE).exists());
+    assert!(!record_path(&sandbox, AGENTS).exists());
+}
+
+#[tokio::test]
+async fn a_plain_uninstall_removes_a_shared_folder_only_the_agents_record_lists() {
+    let sandbox = sandbox();
+    link_skills(&sandbox);
+    child(&sandbox, "install notes --agent agents", shipped()).await;
+    let ran = child(&sandbox, "uninstall notes", shipped()).await;
+    assert_eq!(
+        pinned(&sandbox, &ran.stderr),
+        [SAME_FOLDER, "Removed HOME/.agents/skills/notes."]
+    );
+    assert!(!record_path(&sandbox, AGENTS).exists());
+}
+
+#[tokio::test]
+async fn a_shared_folder_stays_after_claude_config_dir_moves() {
+    let unchanged = "HOME/.agents/skills/notes is unchanged.";
+    for (words, verb, after) in [
+        ("install notes --agent claude", "Installed", None),
+        ("install notes", "Installed", Some(unchanged)),
+        ("update notes", "Updated", Some(unchanged)),
+    ] {
+        let sandbox = shared(shipped).await;
+        let moved = sandbox.home.join("moved");
+        let ran = child_at(&sandbox, words, shipped(), &moved).await;
+        assert_eq!(ran.status, 0, "{}", ran.stderr);
+        let written = format!("{verb} notes for claude in HOME/moved/skills/notes.");
+        let expected: Vec<&str> = [written.as_str(), STILL_USED]
+            .into_iter()
+            .chain(after)
+            .collect();
+        assert_eq!(pinned(&sandbox, &ran.stderr), expected, "{words}");
+        assert_eq!(held(&sandbox, AGENTS), holds(&[("notes", "# notes v1")]));
+        assert_eq!(
+            recorded(&sandbox, CLAUDE).folders,
+            [path_of(&moved.join("skills/notes"))]
+        );
+        assert_eq!(listed(&sandbox, AGENTS), ["notes"]);
+    }
+}
+
+#[tokio::test]
+async fn a_shared_folder_of_a_skill_no_longer_declared_is_deleted_for_both() {
+    for words in ["install", "update"] {
+        let sandbox = shared(shipped).await;
+        let ran = child(&sandbox, words, vec![optional(skill("review", 1))]).await;
+        assert_eq!(ran.status, 0, "{}", ran.stderr);
+        let lines = pinned(&sandbox, &ran.stderr);
+        assert!(lines.contains(&"Removed HOME/.claude/skills/notes.".to_owned()));
+        assert!(!folder_of(&sandbox, AGENTS, "notes").exists());
+        assert!(!record_path(&sandbox, CLAUDE).exists());
+        assert!(!record_path(&sandbox, AGENTS).exists());
+    }
+}
+
+#[tokio::test]
+async fn a_shared_folder_already_gone_is_said_to_be_gone_once() {
+    let gone = "HOME/.claude/skills/notes was already gone.";
+    let one = shared(shipped).await;
+    fs::remove_dir_all(folder_of(&one, AGENTS, "notes")).unwrap();
+    let ran = child(&one, "uninstall --agent claude", shipped()).await;
+    assert_eq!(pinned(&one, &ran.stderr), [gone]);
+    assert_eq!(listed(&one, AGENTS), ["notes"]);
+    let both = shared(shipped).await;
+    fs::remove_dir_all(folder_of(&both, AGENTS, "notes")).unwrap();
+    let ran = child(&both, "uninstall", shipped()).await;
+    assert_eq!(pinned(&both, &ran.stderr), [SAME_FOLDER, gone]);
+    assert!(!record_path(&both, AGENTS).exists());
+}
+
+#[tokio::test]
+async fn an_edited_shared_folder_is_left_to_the_other_target_with_a_warning() {
+    let sandbox = shared(referencing).await;
+    edit(&sandbox, AGENTS, "notes");
+    let ran = child(&sandbox, "uninstall --agent claude", referencing()).await;
+    assert_eq!(ran.status, 0);
+    assert_eq!(pinned(&sandbox, &ran.stderr), [STILL_USED_EDITED]);
+    assert_eq!(listed(&sandbox, AGENTS), ["notes"]);
+}
+
+#[tokio::test]
+async fn an_edit_only_one_record_can_see_keeps_a_shared_folder() {
+    for marking in [CLAUDE, AGENTS] {
+        let sandbox = sandbox();
+        link_skills(&sandbox);
+        for target in [CLAUDE, AGENTS] {
+            let entries = if target == marking {
+                referencing()
+            } else {
+                shipped()
+            };
+            let words = format!("install notes --agent {target} --force");
+            child(&sandbox, &words, entries).await;
+        }
+        // The second install replaced the folder, so the marking record's own files go back in.
+        let words = format!("install notes --agent {marking} --force");
+        child(&sandbox, &words, referencing()).await;
+        edit(&sandbox, AGENTS, "notes");
+        let ran = child(&sandbox, "uninstall", referencing()).await;
+        assert_eq!(
+            pinned(&sandbox, &ran.stderr),
+            [SAME_FOLDER, EDITED],
+            "{marking}"
+        );
+        assert!(folder_of(&sandbox, AGENTS, "notes").exists());
+        assert!(!record_path(&sandbox, CLAUDE).exists());
+        assert!(!record_path(&sandbox, AGENTS).exists());
+    }
+}
+
+#[tokio::test]
+async fn a_record_that_is_only_out_of_date_does_not_keep_a_shared_folder() {
+    for stale in [CLAUDE, AGENTS] {
+        let sandbox = shared(referencing).await;
+        outdate(&sandbox, stale);
+        let ran = child(&sandbox, "uninstall", referencing()).await;
+        assert_eq!(
+            pinned(&sandbox, &ran.stderr),
+            [SAME_FOLDER, "Removed HOME/.claude/skills/notes."],
+            "{stale}"
+        );
+        assert!(!folder_of(&sandbox, AGENTS, "notes").exists());
+        assert!(!record_path(&sandbox, AGENTS).exists());
+    }
+}
+
+#[tokio::test]
+async fn a_release_leaves_the_other_record_current_so_the_printed_step_removes_the_folder() {
+    let sandbox = shared(referencing).await;
+    outdate(&sandbox, AGENTS);
+    let first = child(&sandbox, "uninstall --agent claude", referencing()).await;
+    assert_eq!(pinned(&sandbox, &first.stderr), [STILL_USED]);
+    let step = child(&sandbox, "uninstall notes --agent agents", referencing()).await;
+    assert_eq!(
+        pinned(&sandbox, &step.stderr),
+        ["Removed HOME/.agents/skills/notes."]
+    );
+    assert!(!folder_of(&sandbox, AGENTS, "notes").exists());
+}
+
+#[tokio::test]
+async fn a_record_without_digests_never_replaces_the_ones_that_see_an_edit() {
+    let sandbox = sandbox();
+    link_skills(&sandbox);
+    child(&sandbox, "install notes --agent claude", shipped()).await;
+    let force = "install notes --agent agents --force";
+    child(&sandbox, force, referencing()).await;
+    edit(&sandbox, AGENTS, "notes");
+    let before = fs::read_to_string(record_path(&sandbox, AGENTS)).unwrap();
+    let ran = child(&sandbox, "uninstall --agent claude", referencing()).await;
+    assert_eq!(pinned(&sandbox, &ran.stderr), [STILL_USED_EDITED]);
+    assert_eq!(
+        fs::read_to_string(record_path(&sandbox, AGENTS)).unwrap(),
+        before
+    );
+}
+
+#[tokio::test]
+async fn every_folder_a_stopped_run_of_the_other_target_names_counts_as_used() {
+    let sandbox = shared(shipped).await;
+    let file = record_path(&sandbox, AGENTS);
+    let mut record: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    let folder = record["folders"][0].clone();
+    record["state"] = "pending".into();
+    record["folders"] = serde_json::json!([
+        { "path": folder["path"], "prior": null, "intended": folder["files"] }
+    ]);
+    let pending = format!("{record}\n");
+    fs::write(&file, &pending).unwrap();
+    let ran = child(&sandbox, "uninstall --agent claude", shipped()).await;
+    assert_eq!(pinned(&sandbox, &ran.stderr), [STILL_USED]);
+    assert_eq!(held(&sandbox, AGENTS), holds(&[("notes", "# notes v1")]));
+    assert_eq!(fs::read_to_string(&file).unwrap(), pending);
+}
+
+#[tokio::test]
+async fn a_damaged_record_of_the_other_target_stops_only_a_removal_from_its_own_folder() {
+    let sandbox = shared(shipped).await;
+    fs::write(record_path(&sandbox, AGENTS), "damaged").unwrap();
+    let before = tree(&sandbox.home);
+    let ran = child(&sandbox, "uninstall --agent claude", shipped()).await;
+    assert_eq!(ran.status, 1);
+    let state = sandbox.state.to_string_lossy().into_owned();
+    let lines: Vec<String> = pinned(&sandbox, &ran.stderr)
+        .iter()
+        .map(|line| line.replace(&state, "STATE"))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "STATE/notes/installation/skills.agents.json cannot be read, so notes cannot tell whether agents uses HOME/.claude/skills/notes. Repair or remove that file, then run the command again."
+        ]
+    );
+    assert_eq!(tree(&sandbox.home), before);
+    assert_eq!(listed(&sandbox, CLAUDE), ["notes"]);
+    let install = child(&sandbox, "install notes", shipped()).await;
+    assert_eq!(install.status, 0, "{}", install.stderr);
+
+    let apart = self::sandbox();
+    child(&apart, "install notes", shipped()).await;
+    fs::write(record_path(&apart, AGENTS), "damaged").unwrap();
+    let ran = child(&apart, "uninstall --agent claude", shipped()).await;
+    assert_eq!(ran.status, 0);
+    assert_eq!(
+        pinned(&apart, &ran.stderr),
+        ["Removed HOME/.claude/skills/notes."]
+    );
+}

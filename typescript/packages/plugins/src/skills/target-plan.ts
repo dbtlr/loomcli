@@ -9,6 +9,7 @@ import type { FolderRefusal, InstalledFolder } from '../installation/files.js';
 import { changedReferences, staleFiles } from '../installation/folders.js';
 import type { RecordedFolder } from '../installation/record.js';
 import { skillOf } from './choice.js';
+import type { ChildRun } from './global.js';
 import { realFolder } from './targets.js';
 import type { Place } from './targets.js';
 import type { RefusedSkills } from './wording.js';
@@ -28,14 +29,26 @@ interface Recorded {
   readonly pending: boolean;
 }
 
+/** A recorded folder a child removes, and the path its line names when both targets record it. */
+interface Removing extends RecordedFolder {
+  readonly shown?: string;
+}
+
+/** A recorded folder a child drops from a target's record, with the line it states, if any. */
+interface Releasing {
+  readonly path: string;
+  readonly say?: (run: ChildRun) => Promise<void>;
+}
+
 /**
- * A recorded target with what a child does there: the folders it writes and the recorded folders it
- * removes. The module keeps every other recorded folder, one another run records after this plan
- * included.
+ * A recorded target with what a child does there: the folders it writes, and the recorded folders it
+ * removes and releases. The module keeps every other recorded folder, one another run records after
+ * this plan included.
  */
 interface Wanted extends Recorded {
   readonly wanted: readonly NamedFolder[];
-  readonly removing: readonly RecordedFolder[];
+  readonly removing: readonly Removing[];
+  readonly releasing: readonly Releasing[];
 }
 
 /**
@@ -72,6 +85,7 @@ function wantedAt(
 ): Wanted {
   return {
     ...entry,
+    releasing: [],
     removing: entry.recorded.filter((folder) => removes(folder) && !isWritten(folder, wanted)),
     wanted,
   };
@@ -107,14 +121,14 @@ function unrecorded(entries: readonly Wanted[]): readonly Refused[] {
 
 /**
  * Whether every wanted folder is recorded with digests, unchanged references and current files, and
- * the child removes no folder. A `pending` file is never unchanged: the module's install resolves
+ * the child removes and releases no folder. A `pending` file is never unchanged: the module's install resolves
  * it and removes its leftovers.
  */
-function isUnchanged({ pending, recorded, removing, wanted }: Wanted): boolean {
+function isUnchanged({ pending, recorded, releasing, removing, wanted }: Wanted): boolean {
   const priors = new Map(recorded.map((folder) => [folder.path, folder]));
   return (
     !pending &&
-    removing.length === none &&
+    removing.length + releasing.length === none &&
     wanted.every(({ files, path }) => {
       const prior = priors.get(path);
       return (
@@ -127,12 +141,17 @@ function isUnchanged({ pending, recorded, removing, wanted }: Wanted): boolean {
 }
 
 /**
- * Whether a child only removes folders at a target, which the module's uninstall does. One that
- * neither writes nor removes a folder goes to the module's install, which recovers a `pending` file.
+ * Whether a child only removes and releases folders at a target, which the module's uninstall does.
+ * One that does nothing there goes to the module's install, which recovers a `pending` file.
  */
-function onlyRemoves({ removing, wanted }: Wanted): boolean {
-  return wanted.length === none && removing.length > none;
+function onlyRemoves({ releasing, removing, wanted }: Wanted): boolean {
+  return wanted.length === none && removing.length + releasing.length > none;
 }
 
-export type { NamedFolder, Recorded, Wanted };
-export { folderPath, isUnchanged, onlyRemoves, records, unrecorded, wantedAt };
+/** Whether a child writes, removes, and releases no folder at a target. */
+function isIdle({ releasing, removing, wanted }: Wanted): boolean {
+  return wanted.length + removing.length + releasing.length === none;
+}
+
+export type { NamedFolder, Recorded, Releasing, Removing, Wanted };
+export { folderPath, isIdle, isUnchanged, onlyRemoves, records, unrecorded, wantedAt };

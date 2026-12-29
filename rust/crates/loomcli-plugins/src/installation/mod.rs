@@ -36,6 +36,10 @@
 //! - **Uninstall removes only what is unchanged.** A recorded file whose digest changed is kept
 //!   and reported. A folder with an edited generated reference is kept whole and its ownership is
 //!   dropped. Recorded directories are removed once empty, deepest first.
+//! - **Folders of two targets.** A plugin with a file for each target can release a recorded folder,
+//!   which drops it from the file and touches nothing in it, and record one again with the files
+//!   another of its records lists there. `PluginRecord::listed_folders` answers which folders a file
+//!   lists without checking that any path in it can be reached.
 //! - **Startup lines.** A startup file is the operator's: the module appends one line in place,
 //!   replaces or removes only lines equal to the recorded text, keeps every other byte, its
 //!   encoding (UTF-8 with or without a byte order mark), its line endings, and its mode, and never

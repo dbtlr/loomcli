@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use loomcli_core::Error;
 
 use super::choice::skill_of;
-use super::targets::{Place, real_folder};
+use super::targets::{Place, SkillTarget, real_folder};
 use super::wording::RefusedSkills;
 use crate::installation::{
     InstallationError, InstalledFolder, RecordedFolder, Refusal, changed_references,
@@ -81,13 +81,48 @@ fn is_written(recorded: &Path, wanted: &[NamedFolder]) -> Result<bool, Error> {
     Ok(false)
 }
 
-/// A recorded target with what a child does there: the folders it writes and the recorded folders it
-/// removes. The module keeps every other recorded folder, one another run records after this plan
+/// A recorded folder a child removes, and the path its line names, which is the first target's when
+/// both targets record it.
+pub(super) struct Removing {
+    pub(super) folder: RecordedFolder,
+    pub(super) shown: Option<PathBuf>,
+}
+
+impl Removing {
+    /// The path the folder's line names.
+    pub(super) fn shown(&self) -> &Path {
+        self.shown.as_deref().unwrap_or(&self.folder.path)
+    }
+}
+
+/// The line a child states about a folder it released.
+pub(super) enum Said {
+    /// None, because the other target's plan states it.
+    Nothing,
+    /// Nothing was at the path.
+    Gone,
+    /// It was left to the other target.
+    Kept(SkillTarget),
+    /// It was left to the other target, and its command references changed.
+    ModifiedKept(SkillTarget),
+    /// It was removed for both and left in place, because its command references changed.
+    Modified,
+}
+
+/// A recorded folder a child drops from a target's record, and the line it states.
+pub(super) struct Releasing {
+    pub(super) path: PathBuf,
+    pub(super) said: Said,
+}
+
+/// A recorded target with what a child does there: the folders it writes, and the recorded folders it
+/// removes and releases. The module keeps every other recorded folder, one another run records after this plan
 /// included.
 pub(super) struct Wanted {
     pub(super) recorded: Recorded,
     pub(super) wanted: Vec<NamedFolder>,
-    pub(super) removing: Vec<PathBuf>,
+    pub(super) removing: Vec<Removing>,
+    pub(super) releasing: Vec<Releasing>,
 }
 
 impl Wanted {
@@ -98,35 +133,57 @@ impl Wanted {
         removes: impl Fn(&str) -> bool,
     ) -> Result<Self, Error> {
         let mut removing = Vec::new();
-        for RecordedFolder { path, .. } in &recorded.folders {
-            if removes(&skill_of(path)) && !is_written(path, &wanted)? {
-                removing.push(path.clone());
+        for folder in &recorded.folders {
+            if removes(&skill_of(&folder.path)) && !is_written(&folder.path, &wanted)? {
+                removing.push(Removing {
+                    folder: folder.clone(),
+                    shown: None,
+                });
             }
         }
         Ok(Self {
             recorded,
             wanted,
             removing,
+            releasing: Vec::new(),
         })
     }
 
     /// Whether the child has nothing to do here at all.
     pub(super) fn is_idle(&self) -> bool {
-        self.wanted.is_empty() && self.removing.is_empty()
+        self.wanted.is_empty() && !self.takes_out()
     }
 
-    /// Whether the child only removes folders here, which the module's uninstall does. One that
-    /// neither writes nor removes a folder goes to the module's install, which recovers a `pending`
-    /// file.
+    /// Whether the child removes or releases a folder here.
+    fn takes_out(&self) -> bool {
+        !self.removing.is_empty() || !self.releasing.is_empty()
+    }
+
+    /// The paths of the folders the child removes.
+    pub(super) fn removed_paths(&self) -> impl Iterator<Item = PathBuf> {
+        self.removing
+            .iter()
+            .map(|removing| removing.folder.path.clone())
+    }
+
+    /// The paths of the folders the child releases.
+    pub(super) fn released_paths(&self) -> impl Iterator<Item = PathBuf> {
+        self.releasing
+            .iter()
+            .map(|releasing| releasing.path.clone())
+    }
+
+    /// Whether the child only removes and releases folders here, which the module's uninstall does.
+    /// One that does nothing here goes to the module's install, which recovers a `pending` file.
     pub(super) fn only_removes(&self) -> bool {
-        self.wanted.is_empty() && !self.removing.is_empty()
+        self.wanted.is_empty() && self.takes_out()
     }
 
     /// Whether every wanted folder is recorded with digests, unchanged references and current files,
-    /// and the child removes no folder. A `pending` file is never unchanged: the module's install
+    /// and the child removes and releases no folder. A `pending` file is never unchanged: the module's install
     /// resolves it and removes its leftovers.
     pub(super) fn is_unchanged(&self) -> Result<bool, Error> {
-        if self.recorded.pending || !self.removing.is_empty() {
+        if self.recorded.pending || self.takes_out() {
             return Ok(false);
         }
         for NamedFolder { folder, .. } in &self.wanted {

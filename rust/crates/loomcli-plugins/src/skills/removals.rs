@@ -6,14 +6,45 @@ use std::path::Path;
 
 use loomcli_core::{Error, FatalError};
 
+use super::choice::skill_of;
 use super::global::{ChildRun, record_name};
 use super::messages;
-use super::target_plan::Wanted;
+use super::target_plan::{Releasing, Said, Wanted};
+use super::wording::uninstall_step;
 use crate::installation::{PluginRecord, UninstallOutcome, UninstallRequest};
 
-/// The uninstall that names the folders the child removes.
+/// The uninstall that names the folders the child removes and those it releases.
 fn removal_of(entry: &Wanted) -> UninstallRequest {
-    UninstallRequest::new().remove(entry.removing.iter().cloned())
+    UninstallRequest::new()
+        .remove(entry.removed_paths())
+        .release_folders(entry.released_paths())
+}
+
+/// States each folder a child released, after the module dropped it from the target's record.
+pub(super) async fn state_released(run: &ChildRun<'_>, entry: &Wanted) -> Result<(), Error> {
+    for Releasing { path, said } in &entry.releasing {
+        let step = |target| uninstall_step(run.name, &skill_of(path), target);
+        match said {
+            Said::Nothing => {}
+            Said::Gone => run.out.info(&messages::gone(path)).await?,
+            Said::Kept(target) => {
+                let line = messages::shared_kept(path, target.as_str(), step(*target));
+                run.out.info(&line).await?;
+            }
+            Said::ModifiedKept(target) => {
+                let target_name = target.as_str();
+                let line =
+                    messages::shared_modified_kept(run.name, path, target_name, step(*target));
+                run.out.warn(&line).await?;
+            }
+            Said::Modified => {
+                run.out
+                    .warn(&messages::modified_kept(run.name, path))
+                    .await?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The module's reads and checks of a removal, before the child changes any target.
@@ -23,7 +54,7 @@ pub(super) fn check_removal(record: &Path, entry: &Wanted) -> Result<(), Error> 
     Ok(())
 }
 
-/// Removes the target's folders the child acts on through the module, and states each.
+/// Removes and releases the target's folders the child acts on through the module, and states each.
 pub(super) async fn remove_folders(
     run: &ChildRun<'_>,
     record: &Path,
@@ -38,16 +69,17 @@ pub(super) async fn remove_folders(
             return Err(FatalError::new(messages::record(run.name, path, "uninstall")).into());
         }
     };
-    for path in &entry.removing {
+    for removing in &entry.removing {
+        let (path, shown) = (&removing.folder.path, removing.shown());
         if done.kept.contains(path) {
             run.out
-                .warn(&messages::modified_kept(run.name, path))
+                .warn(&messages::modified_kept(run.name, shown))
                 .await?;
         } else if done.removed.contains(path) {
-            run.out.info(&messages::removed(path)).await?;
+            run.out.info(&messages::removed(shown)).await?;
         } else {
-            run.out.info(&messages::gone(path)).await?;
+            run.out.info(&messages::gone(shown)).await?;
         }
     }
-    Ok(())
+    state_released(run, entry).await
 }

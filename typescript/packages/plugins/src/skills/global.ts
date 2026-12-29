@@ -19,10 +19,13 @@ import type { Choice } from './choice.js';
 import { isOwned, loadSkills, withModes } from './load.js';
 import type { LoadedSkill } from './load.js';
 import { skillsPhrase } from './phrases.js';
-import { checkRemoval, removeFolders } from './removals.js';
+import { checkRemoval, removeFolders, stateReleased } from './removals.js';
 import type { Declared } from './settings.js';
+import { checkAgain, recordAgain, sharePlans } from './shared-folders.js';
+import type { Shared } from './shared-folders.js';
 import {
   folderPath,
+  isIdle,
   isUnchanged,
   onlyRemoves,
   records,
@@ -202,6 +205,22 @@ interface Writing extends Where {
   readonly force: boolean;
 }
 
+/** States the folders an install left in place, removed, and released. */
+async function reportRemovals(
+  run: ChildRun,
+  entry: Wanted,
+  { kept, removed }: Extract<InstallOutcome, { status: 'installed' }>,
+): Promise<void> {
+  const shown = new Map(entry.removing.map((folder) => [folder.path, folder.shown]));
+  for (const folder of kept) {
+    await run.warn(skillsPhrase('modifiedKept', run.name, shown.get(folder) ?? folder));
+  }
+  for (const folder of removed) {
+    await run.info(skillsPhrase('removedFolder', shown.get(folder) ?? folder));
+  }
+  await stateReleased(run, entry);
+}
+
 /** States the folders the install replaced, wrote, and removed. */
 async function reportInstall(
   writing: Writing,
@@ -223,12 +242,7 @@ async function reportInstall(
         : skillsPhrase('installedSkill', name, entry.place.target, path),
     );
   }
-  for (const folder of outcome.kept) {
-    await run.warn(skillsPhrase('modifiedKept', run.name, folder));
-  }
-  for (const folder of outcome.removed) {
-    await run.info(skillsPhrase('removedFolder', folder));
-  }
+  await reportRemovals(run, entry, outcome);
 }
 
 /** What the module's install of one target is asked to write, which its check reads too. */
@@ -239,6 +253,7 @@ function installRequestOf(writing: Writing, entry: Wanted) {
     force: writing.force,
     plugin: recordName(entry.place.target),
     record: writing.record,
+    releaseFolders: entry.releasing.map(({ path }) => path),
     remove: entry.removing.map(({ path }) => path),
   };
 }
@@ -278,8 +293,7 @@ async function writeTarget(writing: Writing, entry: Wanted): Promise<void> {
 }
 
 /** What an install or update does: the targets it acts on, and what it loaded for them. */
-interface Chosen {
-  readonly targets: readonly Wanted[];
+interface Chosen extends Shared {
   readonly loaded: RunSkills;
 }
 
@@ -305,12 +319,11 @@ async function chosenTargets(
       verb === 'update' ? loaded.skills.filter(({ name }) => records(entry, name)) : loaded.skills;
     return wantedAt(entry, foldersAt(entry, skills), removes);
   });
+  const shared = sharePlans(where, targets, acting.length < places.length);
   return {
+    ...shared,
     loaded,
-    targets:
-      verb === 'update'
-        ? targets.filter(({ removing, wanted }) => wanted.length + removing.length > none)
-        : targets,
+    targets: verb === 'update' ? shared.targets.filter((entry) => !isIdle(entry)) : shared.targets,
   };
 }
 
@@ -347,15 +360,14 @@ function checkTargets(writing: Writing, chosen: readonly Wanted[]): void {
 }
 
 /** Writes every target, once each refusal and the module's checks of every target are past. */
-async function writeTargets(
-  where: Where,
-  request: InstallRequest,
-  targets: readonly Wanted[],
-): Promise<void> {
+async function writeTargets(where: Where, request: InstallRequest, shared: Shared): Promise<void> {
+  const { beside, targets } = shared;
   await refuseUnrecorded(where.run, request, targets);
   const writing = { ...where, force: request.force, verb: request.verb };
-  checkTargets(writing, targets);
-  for (const entry of targets) {
+  checkTargets(writing, [...targets, ...beside]);
+  checkAgain(where.record, shared);
+  recordAgain(where, shared);
+  for (const entry of [...targets, ...beside]) {
     await writeTarget(writing, entry);
   }
 }
@@ -424,7 +436,7 @@ async function installGlobal(run: ChildRun, request: InstallRequest): Promise<vo
     await run.success(skillsPhrase('noSkillsToUpdate', run.name));
     return;
   }
-  await writeTargets(where, request, chosen.targets);
+  await writeTargets(where, request, chosen);
   const { declared, skills: loaded } = chosen.loaded;
   await (verb === 'update'
     ? reportNotInstalled(run, request, chosen)
@@ -432,10 +444,13 @@ async function installGlobal(run: ChildRun, request: InstallRequest): Promise<vo
 }
 
 /** Removes what the child acts on at every target, once the module has checked them all. */
-async function removeTargets({ record, run }: Where, targets: readonly Wanted[]): Promise<void> {
+async function removeTargets({ record, run }: Where, shared: Shared): Promise<void> {
+  const { targets } = shared;
   for (const entry of targets) {
     checkRemoval({ entry, record });
   }
+  checkAgain(record, shared);
+  recordAgain({ record, run }, shared);
   for (const entry of targets) {
     await removeFolders({ entry, record, run });
   }
@@ -447,6 +462,15 @@ interface UninstallRequest {
   readonly agent: Target | undefined;
 }
 
+/** What an uninstall does at each target that records a skill it acts on. */
+function removalPlan(where: Where, places: readonly Place[], choice: Choice): Shared {
+  const planned = recordedBy(where, places, 'uninstall').map((entry) =>
+    wantedAt(entry, [], (folder) => choice.acts(skillOf(folder))),
+  );
+  const shared = sharePlans(where, planned, false);
+  return { ...shared, targets: shared.targets.filter((entry) => !isIdle(entry)) };
+}
+
 /**
  * `uninstall`: the module reads and checks every target first, so a folder one target cannot
  * remove fails the run with nothing removed, then removes the recorded folders the child acts on at
@@ -454,16 +478,16 @@ interface UninstallRequest {
  */
 async function uninstallGlobal(run: ChildRun, { agent, choice }: UninstallRequest): Promise<void> {
   const { places, ...where } = prepare(run, agent);
-  const acting = await actingPlaces(run, places);
-  const recording = recordedBy(where, acting, 'uninstall')
-    .map((entry) => wantedAt(entry, [], (folder) => choice.acts(skillOf(folder))))
-    .filter(({ removing }) => removing.length > none);
-  if (recording.length === none && choice.named.length === none) {
+  await actingPlaces(run, places);
+  const shared = removalPlan(where, places, choice);
+  if (shared.targets.length === none && choice.named.length === none) {
     await run.success(skillsPhrase('noSkillsToRemove', run.name, agent));
     return;
   }
-  await removeTargets(where, recording);
-  const absent = choice.named.filter((name) => !recording.some((entry) => records(entry, name)));
+  await removeTargets(where, shared);
+  const absent = choice.named.filter(
+    (name) => !shared.targets.some((entry) => records(entry, name)),
+  );
   for (const name of absent) {
     await run.success(skillsPhrase('skillNotRemoved', run.name, name, agent));
   }

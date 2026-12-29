@@ -59,6 +59,7 @@ pub(super) fn skills_directory(target: SkillTarget, host: &Host) -> Option<PathB
 }
 
 /// One target's global skills directory.
+#[derive(Clone)]
 pub(super) struct Place {
     pub(super) target: SkillTarget,
     pub(super) directory: PathBuf,
