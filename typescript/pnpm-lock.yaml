@@ -406,6 +406,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/core
 
+  examples/shared-options:
+    dependencies:
+      '@loomcli/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@loomcli/plugins':
+        specifier: workspace:*
+        version: link:../../packages/plugins
+
   examples/structured-result:
     dependencies:
       '@loomcli/core':

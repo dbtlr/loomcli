@@ -1,0 +1,10 @@
+{
+  "name": "@loom/shared-options",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@loomcli/core": "workspace:*",
+    "@loomcli/plugins": "workspace:*"
+  }
+}

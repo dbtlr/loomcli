@@ -1,0 +1,15 @@
+[package]
+name = "shared-options"
+description = "The Shared options lesson: give two Commands the same options with an option set."
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+loomcli-core = { path = "../../crates/loomcli-core" }
+loomcli-plugins = { path = "../../crates/loomcli-plugins", features = ["help"] }
