@@ -21,15 +21,15 @@ pnpm check
 
 In an empty directory nothing is installed yet, so the first run goes through the package runner. Inside a package that already depends on `@loomcli/loom`, the bin is `loom`.
 
-- **Paths.** Each path below is a convention. A `loom.config.json` beside `package.json` moves any of them through its `paths` key, such as `"source": "lib"` or `"installer": "../../install.sh"`, and holds the installer's `postInstall` step. See [the configuration file](https://github.com/dbtlr/loomcli/blob/loom/v0.23.0/docs/toolchain/build.md#the-configuration-file).
+- **Paths.** Each path below is a convention. A `loom.config.json` beside `package.json` moves any of them through its `paths` key, such as `"source": "lib"` or `"installer": "../../install.sh"`, and holds the installer's `postInstall` step. See [the configuration file](https://github.com/dbtlr/loomcli/blob/main/docs/toolchain/build.md#the-configuration-file).
 - **Scaffold files.** `src/application.ts`, `src/main.ts`, `tsconfig.json`, `src/application.test.ts`, the lint file (`.oxlintrc.json` or `eslint.config.js`), and the `package.json` keys `bin`, `scripts.build`, `scripts.check`, the Loom dependencies, and the tool packages at the ranges `@loomcli/loom` declares are written once, only when missing. Init never overwrites them, because they are your code from then on.
 - **Managed files.** `.changes/README.md`, the fragment guide, `.agents/skills/loom-changelog/SKILL.md`, the changelog skill, `.agents/skills/loom-typescript/`, the authoring skill that teaches a coding agent to write a TypeScript Loom application, and `install.sh`, the installer script, carry a header with a checksum. Init re-renders an unedited one, so it follows the installed toolchain, and the authoring skill's links name the documentation of the library release in its `metadata.version`. An edited one draws a warning and is left alone, and `--force` restores it. A skill file that the installed `loom` no longer ships is removed when it is unedited, and `--force` removes an edited one. Delete the header to keep a file as your own.
-- **The skill root.** The two skills go under the skill root, `paths.skillRoot` in `loom.config.json`, each at `.agents/skills/<name>/` with a relative link at `.claude/skills/<name>` for Claude Code. Without the key, init finds the repository root above a package in a monorepo, asks at a terminal whether to write the skills there, and writes the answer as the key; off a terminal the skills stay in the package directory. See [The skill root](https://github.com/dbtlr/loomcli/blob/loom/v0.23.0/docs/toolchain/init.md#the-skill-root).
-- **The installer script.** When `package.json` `repository` names a GitHub repository, such as `owner/name`, init writes `install.sh`, executable. Under POSIX `sh` on Linux and macOS it downloads the platform's binary from the repository's GitHub Release, verifies it against the release's `SHA256SUMS`, installs it into `~/.local/bin` or the `--dir` it is given, and records the installation. A package whose `loom.config.json` declares `postInstall` gets a script that then runs its post-install command, which `--skip-post-install` skips, and prints its post-install message. Without a GitHub repository, init writes no script and prints a warning. See [the installer script](https://github.com/dbtlr/loomcli/blob/loom/v0.23.0/docs/toolchain/install.md) for its arguments and the release shape your release workflow publishes.
+- **The skill root.** The two skills go under the skill root, `paths.skillRoot` in `loom.config.json`, each at `.agents/skills/<name>/` with a relative link at `.claude/skills/<name>` for Claude Code. Without the key, init finds the repository root above a package in a monorepo, asks at a terminal whether to write the skills there, and writes the answer as the key; off a terminal the skills stay in the package directory. See [The skill root](https://github.com/dbtlr/loomcli/blob/main/docs/toolchain/init.md#the-skill-root).
+- **The installer script.** When `package.json` `repository` names a GitHub repository, such as `owner/name`, init writes `install.sh`, executable. Under POSIX `sh` on Linux and macOS it downloads the platform's binary from the repository's GitHub Release, verifies it against the release's `SHA256SUMS`, installs it into `~/.local/bin` or the `--dir` it is given, and records the installation. A package whose `loom.config.json` declares `postInstall` gets a script that then runs its post-install command, which `--skip-post-install` skips, and prints its post-install message. Without a GitHub repository, init writes no script and prints a warning. See [the installer script](https://github.com/dbtlr/loomcli/blob/main/docs/toolchain/install.md) for its arguments and the release shape your release workflow publishes.
 - **The check script.** `scripts.check` runs `tsc --noEmit`, the linter, and the test runner. The test passes the Application to the assembly check of `@loomcli/testing`, so a fault only the assembled application reveals fails there.
 - **Options.** `--only <piece>` limits init to `application`, `entry`, `tsconfig`, `test`, `lint`, `package`, `changes`, `skill`, or `install`, and may repeat. `--linter oxlint|eslint` and `--test-runner bun|vitest` choose the tools, by default oxlint and Bun. A lint configuration or a `vitest` dependency the package holds selects its tool, and at a terminal init asks when nothing does. Init installs nothing, so run your package manager afterward.
 
-See [loom init](https://github.com/dbtlr/loomcli/blob/loom/v0.23.0/docs/toolchain/init.md) for the contract.
+See [loom init](https://github.com/dbtlr/loomcli/blob/main/docs/toolchain/init.md) for the contract.
 
 ## Changelog
 
@@ -56,7 +56,7 @@ loom changelog write                       # finalizes 2.0.0 and consumes them
 - **`sharedVersion`** in `loom.config.json` lists `package.json` files that carry the package's version, such as `["../hub/package.json"]`, which the same cut sets. A value that is not a list of nonempty strings, or a listed file that is missing or holds another version, fails the cut before any file changes.
 - **`loom changelog notes <version>`** prints a cut version's changelog section, or the pending fragments when the version is the package's current prerelease, and changes nothing. A version with no section fails.
 
-`write` refreshes no lockfile; run your package manager after the cut. See [The package changelog](https://github.com/dbtlr/loomcli/blob/loom/v0.23.0/docs/toolchain/changelog.md) for the contract.
+`write` refreshes no lockfile; run your package manager after the cut. See [The package changelog](https://github.com/dbtlr/loomcli/blob/main/docs/toolchain/changelog.md) for the contract.
 
 ## Build
 
@@ -79,7 +79,7 @@ A custom build composes the same facts into its own bundler call:
 bun build src/main.ts --outdir dist --target node --define "$(loom build --target node --define)"
 ```
 
-`--facts` prints the facts JSON instead, for a bundler's `define` option. See [loom build](https://github.com/dbtlr/loomcli/blob/loom/v0.23.0/docs/toolchain/build.md#loom-build) and [Release facts](https://github.com/dbtlr/loomcli/blob/loom/v0.23.0/docs/core/release-facts.md) for the contracts.
+`--facts` prints the facts JSON instead, for a bundler's `define` option. See [loom build](https://github.com/dbtlr/loomcli/blob/main/docs/toolchain/build.md#loom-build) and [Release facts](https://github.com/dbtlr/loomcli/blob/main/docs/core/release-facts.md) for the contracts.
 
 ## Skills export
 
@@ -90,7 +90,7 @@ loom skills export .claude/skills                 # every declared skill
 loom skills export .claude/skills --skill notes   # one skill
 ```
 
-It replaces each skill's folder whole, and refuses a path that is not a skill folder and a directory that is the application's own skills folder. `assertSkillsMatch` from `@loomcli/testing` fails a test when the committed copy is stale. See [loom skills export](https://github.com/dbtlr/loomcli/blob/loom/v0.23.0/docs/toolchain/skills.md) for the contract.
+It replaces each skill's folder whole, and refuses a path that is not a skill folder and a directory that is the application's own skills folder. `assertSkillsMatch` from `@loomcli/testing` fails a test when the committed copy is stale. See [loom skills export](https://github.com/dbtlr/loomcli/blob/main/docs/toolchain/skills.md) for the contract.
 
 ## Docs
 
@@ -100,4 +100,4 @@ It replaces each skill's folder whole, and refuses a path that is not a skill fo
 loom docs docs/reference
 ```
 
-Each file ends with a marker line that says `loom docs` generated it. A later run overwrites those files, removes the file of a Command that is gone, and never touches a file without the marker. See [loom docs](https://github.com/dbtlr/loomcli/blob/loom/v0.23.0/docs/toolchain/docs.md) for the contract.
+Each file ends with a marker line that says `loom docs` generated it. A later run overwrites those files, removes the file of a Command that is gone, and never touches a file without the marker. See [loom docs](https://github.com/dbtlr/loomcli/blob/main/docs/toolchain/docs.md) for the contract.
