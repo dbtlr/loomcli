@@ -70,9 +70,23 @@ The `website` job in [`ci.yml`](../.github/workflows/ci.yml) runs the checks abo
 
 A pull request that changes only `website/` skips the Linux TypeScript and Rust build and test jobs in `ci.yml`. The separate [PR guard](../.github/workflows/pr.yml) still builds the Loom CLI. The macOS checks still apply.
 
-When every check has passed, the job uploads `packed/` as the artifact `loom-website`. The job has no Cloudflare credentials and never publishes the site. Publishing it involves no CLI or library release, and a release doesn't publish the site.
+When every check has passed, the job uploads `packed/` as the artifact `loom-website`. The job has no Cloudflare credentials and never publishes the site. The website publishes independently of CLI and library releases.
 
-### Preview a pull request
+### Public previews and temporary main
+
+After a successful CI run, [Publish website](../.github/workflows/website.yml) uses the checked `loom-website` artifact for that run. A pull request from this repository to `main` gets its own public [Worker Preview](https://developers.cloudflare.com/workers/previews/), named `pr-<number>`. A GitHub Actions comment links to it and identifies the revision. The next successful site build for that PR updates the same preview and comment. A failed build leaves the previous preview intact. Forks get the downloadable artifact only. A PR without a site build needs no preview.
+
+A successful push build of the current `main` publishes to the temporary address `https://loom-website.<account-subdomain>.workers.dev/`. Wrangler reports the address in the Actions log. The site has no custom route or canonical hostname yet. Previews never promote their assets to the main address.
+
+The publisher runs from the default branch. Its tools and settings come from that trusted checkout. It checks the artifact revision and file checksums and publishes only the static files in `dist/`. Never run a PR's scripts or use its Wrangler configuration to publish. Preview pages can contain arbitrary JavaScript. Use a separate browser profile for review and keep sensitive data out of previews.
+
+### Configure publishing
+
+Provision a dedicated `loom-website` Worker with a registered workers.dev subdomain, no bindings and no custom routes. Use the GitHub environment `loom-website`, restricted to the `main` branch, with the variable `CLOUDFLARE_ACCOUNT_ID` and secret `CLOUDFLARE_API_TOKEN`. Use an account token restricted to editing that Worker. Keep credentials out of repository-wide settings and the CI build. Only the deployment step gets the Cloudflare token.
+
+The workflow must be on `main` before it can receive completed CI events. Check a subsequent same-repository PR and another push to its branch. Verify the comment, changed preview content, unchanged main address and the Markdown content type. Check main after merge. Disable the Publish website workflow to pause uploads. Existing URLs stay public. To retire a preview, run `pnpm exec wrangler preview delete --name pr-<number>` from a trusted checkout in `website/` with the appropriate account access.
+
+### Preview a pull request locally
 
 Use GitHub CLI and Python 3.7 or later from a trusted directory. Replace `<run-id>` with the number after `/actions/runs/` in the CI run URL. You don't need to check out the pull request or install its dependencies.
 
@@ -88,7 +102,7 @@ Create a fresh temporary browser profile for each preview. Open `http://127.0.0.
 
 ## Publish the site
 
-The site is a set of static files on [Cloudflare Workers](https://developers.cloudflare.com/workers/static-assets/), with no Worker code. A maintainer publishes it by hand from a build that CI checked. The artifact holds everything that gets published, so nothing is built again.
+The site is a set of static files on [Cloudflare Workers](https://developers.cloudflare.com/workers/static-assets/), with no Worker code. The automated publisher uses the build that CI checked. For manual recovery, use a trusted main build as follows. The artifact holds everything that gets published, so nothing is built again.
 
 | Path in the artifact | What it holds |
 | --- | --- |
@@ -99,7 +113,7 @@ The site is a set of static files on [Cloudflare Workers](https://developers.clo
 
 ### Set the production domain
 
-No production domain is set yet. `workers_dev` and `preview_urls` are off, so until there is one, publishing uploads the site without giving it a public address.
+The temporary deployment enables `workers_dev` and `preview_urls`. Keep `routes` empty until the production cutover is approved. Before that change, pause automatic publishing, review the temporary URL settings and update the publisher’s no-custom-route guard as part of the cutover.
 
 Set the domain in `wrangler.json` through a pull request. It must belong to a zone in the Cloudflare account that publishes the site.
 
