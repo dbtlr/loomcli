@@ -166,7 +166,7 @@ Then open the homepage, Getting started and `/plugins/format.md` at the address 
 
 ### Roll back
 
-Disable **Publish website** and let any running uploads finish before rolling back. Keep it disabled until `main` has the fix. After you re-enable publishing, rerun CI for the current `main` to publish that commit.
+Disable **Publish website**. Existing runs can still deploy. Cancel queued or waiting runs, or let them finish. Before restoring a build, wait for every in-progress run to finish, including runs still setting up. Keep the workflow disabled until `main` has the fix. After you re-enable publishing, rerun CI for the current `main` to publish that commit.
 
 To restore an earlier build, publish its directory again with the same commands. This needs no new build, and it restores that build's Cloudflare settings too.
 
