@@ -18,6 +18,7 @@
     { "path": "manifest-and-mcp" },
     { "path": "option-from-environment" },
     { "path": "shared-options" },
-    { "path": "configuration-file" }
+    { "path": "configuration-file" },
+    { "path": "custom-validator" }
   ]
 }

@@ -31,3 +31,4 @@ Each lesson runs from `rust/` with the command its README gives. [Read a setting
 
 - [How do I add a command from a plugin?](plugin-command/README.md) Add a command through a plugin.
 - [How do I run code around an action when an option is set?](middleware-option/README.md) Activate middleware with an option.
+- [How do I write my own validator?](custom-validator/README.md) Write a custom validator.
