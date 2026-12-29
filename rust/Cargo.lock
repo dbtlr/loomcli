@@ -1124,6 +1124,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "option-from-environment"
+version = "0.0.0"
+dependencies = [
+ "loomcli-core",
+]
+
+[[package]]
 name = "outcomes"
 version = "0.0.0"
 dependencies = [
