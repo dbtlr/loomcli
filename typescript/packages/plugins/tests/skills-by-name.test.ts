@@ -504,9 +504,7 @@ describe('a skills folder', () => {
     }
     const notes = () =>
       new Application('notes', {
-        plugins: [
-          skills({ folder, skills: [{ install: 'carried', name: 'digest', optional: true }] }),
-        ],
+        plugins: [skills({ folder, skills: [{ name: 'digest', optional: true }] })],
       }).command(new Command('ping').action(({ out }) => out.print('pong')));
     const invoke = (argv: string[]) =>
       runOnMock(notes(), {

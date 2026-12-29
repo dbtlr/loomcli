@@ -23,18 +23,14 @@ export interface Skill {
   readonly files: () => Promise<readonly SkillFile[]> | readonly SkillFile[];
   /** The Commands whose command references the plugin generates, each by its path from the root; the path [] selects the whole application. */
   readonly commands?: readonly (readonly string[])[];
-  readonly install?: SkillInstall; // how the skill is installed, carried by default
   readonly optional?: boolean; // whether an install that names no skill leaves this one out, false by default
 }
-/** How a skill is installed: carried, the whole skill as the application holds it. */
-export type SkillInstall = 'carried';
 export interface FolderSkillCommands {
   /** The name of a skill the skills folder holds, which supplies its files. */
   readonly name: string;
   readonly files?: never;
   /** The Commands whose command references the plugin generates for that skill. */
   readonly commands?: readonly (readonly string[])[];
-  readonly install?: SkillInstall; // as a Skill's
   readonly optional?: boolean; // as a Skill's
 }
 export interface SkillsSettings {
@@ -148,14 +144,14 @@ The folder's `notes/` subfolder is the skill `notes`. A source run and a test re
 
 `skills()` is the skills plugin. It installs the application's agent skills where coding agents read them, keeps them current with the binary, and removes them. Its identity is `@loomcli/plugins/skills`, and its contribution is one [plugin Command](../core/plugin-contract.md#plugin-commands) group, the `skillCommand` extension, and one `onGraphBuilt` hook that judges the Commands each skill selects and records which `skills()` call built the graph.
 
-- **Settings.** The settings type bounds `folder`, the list, and each entry's `files`, `commands`, `install`, and `optional`. `skills()` judges the settings at the call and throws a `DeclarationError` for the first fault, in this order, with the finding marked on the setting at fault:
+- **Settings.** The settings type bounds `folder`, the list, and each entry's `files`, `commands`, and `optional`. `skills()` judges the settings at the call and throws a `DeclarationError` for the first fault, in this order, with the finding marked on the setting at fault:
   - **Some setting.** The settings hold a `folder` or a `skills` list, which may be empty: [`@loomcli/plugins/skills/settings`](../core/diagnostics.md#loomclipluginsskillssettings).
   - **A file folder.** A `folder` URL uses the `file:` scheme, and a `folder` string is not empty: [`@loomcli/plugins/skills/settings`](../core/diagnostics.md#loomclipluginsskillssettings).
   - **Skill name.** Each entry's `name` is a skill name: [`@loomcli/plugins/skills/settings`](../core/diagnostics.md#loomclipluginsskillssettings).
   - **Unique names.** No two entries repeat one name: [`@loomcli/plugins/skills/settings`](../core/diagnostics.md#loomclipluginsskillssettings).
 
   A skill name is one or more runs of lowercase ASCII letters and digits joined by single `-`, 64 characters at most, the Agent Skills grammar, so it is safe as one path segment. A name the diagnostic repeats passes through [`escapeControlCharacters`](../core/styles.md#strings-and-composition). A `commands` path is judged when the graph builds, under [Command references](#command-references), because only the graph knows it. A `FolderSkillCommands` name is judged when the folder is read, under [The skills folder](#the-skills-folder), because only the folder knows it.
-- **Entries.** A `Skill` is a listed skill, whose `files` loader supplies its files, and it may declare `commands`, `install`, and `optional`. A `FolderSkillCommands` entry, with no `files`, names the skills folder's skill of its `name`, which supplies the files, and adds only the Commands it selects and its `install` and `optional` settings, each of which it may leave out; it takes no place in the install order. `skills()` takes `SkillsSettings` or `FolderSkillsSettings`, and only the second, whose `folder` is required, lists a `FolderSkillCommands` entry, so the list takes one only in settings that name a `folder`: `skills({ skills: [{ name: 'notes', commands: [['note']] }] })` is a compile error, and a value that bypasses the types gets no rule.
+- **Entries.** A `Skill` is a listed skill, whose `files` loader supplies its files, and it may declare `commands` and `optional`. A `FolderSkillCommands` entry, with no `files`, names the skills folder's skill of its `name`, which supplies the files, and adds only the Commands it selects and its `optional` setting, each of which it may leave out; it takes no place in the install order. `skills()` takes `SkillsSettings` or `FolderSkillsSettings`, and only the second, whose `folder` is required, lists a `FolderSkillCommands` entry, so the list takes one only in settings that name a `folder`: `skills({ skills: [{ name: 'notes', commands: [['note']] }] })` is a compile error, and a value that bypasses the types gets no rule.
 - **Loading the files.** `install`, `update`, `status`, and [`skillFolders`](#reading-skills-outside-an-install) read the skills folder, under [The skills folder](#the-skills-folder), then call the `files` of each listed skill they load once, in declaration order, after every check under Global installs or Project installs that comes before loading, and before they read the record or write anything, and await each; `uninstall` calls no loader, so a broken loader never blocks a removal. A child that names skills loads those alone, an `install` that names none loads the default skills, and `update`, `status`, and `skillFolders` otherwise load every declared skill. The folder is read and judged whole whichever skills load. A loader that throws or rejects takes the ordinary failure path, as [When author code fails](#when-author-code-fails) states. Each result is judged as its loader answers, before the next loader is called and before anything is written, and the first fault throws a `DeclarationError`, which fails the run through the same path:
   - **Inside the folder.** A file's path is relative and stays inside the skill's folder, so it neither starts with `/` nor has a `..` segment: [`@loomcli/plugins/skills/files`](../core/diagnostics.md#loomclipluginsskillsfiles).
   - **A SKILL.md.** The list holds an entry whose path is `SKILL.md`: [`@loomcli/plugins/skills/files`](../core/diagnostics.md#loomclipluginsskillsfiles).
@@ -212,7 +208,6 @@ notes also has the skill review, which is not installed. Run notes skills instal
 An application may ship more skills than every operator wants. The author sets which skills an install that names none writes, and an operator names any skill to install, update, remove, or report on it alone.
 
 - **`optional`.** A skill whose entry sets `optional: true` is an optional skill, and every other declared skill is a default skill. An application that sets it nowhere installs every skill, and its operators name none.
-- **`install`.** It sets how the skill is installed. `carried`, the only value and the default, writes the whole skill as the application holds it: the files its folder or its loader supplies, and its command references.
 - **The skills a child acts on.** A child acts on these skills at each target it selects, in install order, whatever order the operator named them in, and a name given twice counts once. `uninstall`, which reads no skills folder, follows the record's order instead. It leaves every other installed skill as it is, on disk and in the record, so a skill it does not act on never refuses it. When the target's plugin's file is committed, only a recorded path that cannot be reached stops it whichever skill the folder holds, as [A path that cannot be reached](../core/installation-record.md#installed-files) states.
 
   | Child | With no name | With names |
@@ -625,7 +620,7 @@ notes for claude: missing
 
 - **Composing.** An application that runs more after a replace calls `refreshSkills(context)` from its own `afterReplace` and awaits it. With nothing recorded, the refresh starts no child and prints nothing at the default verbosity, under [At -v and in the log](#at--v-and-in-the-log).
 - **Output.** The per-skill `Installed` and `Updated` lines and the nothing-to lines go through `out.success`; the `is unchanged`, `Replaced`, `Removed`, `already gone`, same-folder, no-longer-declared, not-installed default skill, and no-default-skill lines through `out.info`; and the refused-folder, changed-file, and left-in-place lines through `out.warn`, so stdout stays empty for every child but `status`, whose rows are its stdout. The examples above omit the glyph each lane view adds. Every path, folder, and name that a line sent to an `out` method or a `FatalError` repeats passes through `escapeControlCharacters` and then `style.escape`. An option error, the failure of an unknown skill name, a status note, and the refresh line on stderr pass the first alone, because none of them is marked text. Every refusal and check failure above is a `FatalError` that exits 1, and the option conflicts and the unknown skill names are the `InputError`s above.
-- **Names.** `skills`, `refreshSkills`, `commandReferences`, `skillFolders`, `SkillsSettings`, `FolderSkillsSettings`, `Skill`, `FolderSkillCommands`, `SkillInstall`, `SkillFile`, `RefreshContext`, `CommandReferenceSettings`, `CommandReferenceFile`, `SkillFolder`, `SkillFoldersOptions`, `SkillState`, and `SkillStatus` are exported from `@loomcli/plugins/skills`, and `skillCommand` and `SkillCommandFacts` from `@loomcli/plugins/skills/extension`. `skillStatus`, `SkillStatus`, and `SkillState` are exported from `@loomcli/plugins/skills/views`, so a replacement view imports its data types beside the view. Each is public API.
+- **Names.** `skills`, `refreshSkills`, `commandReferences`, `skillFolders`, `SkillsSettings`, `FolderSkillsSettings`, `Skill`, `FolderSkillCommands`, `SkillFile`, `RefreshContext`, `CommandReferenceSettings`, `CommandReferenceFile`, `SkillFolder`, `SkillFoldersOptions`, `SkillState`, and `SkillStatus` are exported from `@loomcli/plugins/skills`, and `skillCommand` and `SkillCommandFacts` from `@loomcli/plugins/skills/extension`. `skillStatus`, `SkillStatus`, and `SkillState` are exported from `@loomcli/plugins/skills/views`, so a replacement view imports its data types beside the view. Each is public API.
 
 ## At -v and in the log
 

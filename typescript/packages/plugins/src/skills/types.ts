@@ -27,18 +27,9 @@ export interface Skill {
    * the path [] selects the whole application.
    */
   readonly commands?: readonly (readonly string[])[];
-  /** How the skill is installed, `carried` when left out. */
-  readonly install?: SkillInstall;
   /** Whether `skills install` leaves the skill out until an operator names it, false when left out. */
   readonly optional?: boolean;
 }
-
-/**
- * How a skill is installed: `carried`, the whole skill as the application holds it.
- *
- * @public
- */
-export type SkillInstall = 'carried';
 
 /**
  * An entry that names a skill the skills folder holds, which supplies its files, and adds the
@@ -53,8 +44,6 @@ export interface FolderSkillCommands {
   readonly files?: never;
   /** The Commands whose command references the plugin generates for that skill. */
   readonly commands?: readonly (readonly string[])[];
-  /** How the skill is installed, `carried` when left out. */
-  readonly install?: SkillInstall;
   /** Whether `skills install` leaves the skill out until an operator names it, false when left out. */
   readonly optional?: boolean;
 }
