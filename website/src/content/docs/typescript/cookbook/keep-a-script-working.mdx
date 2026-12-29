@@ -4,8 +4,8 @@ description: Add optional JSON to a command, and prove that an existing script g
 ---
 
 import { Code } from '@astrojs/starlight/components';
-import program from '../../../../examples/formatter/after.ts?raw';
-import { libraryVersion } from '../../../loom-release.ts';
+import program from '../../../../../examples/formatter/after.ts?raw';
+import { libraryVersion } from '../../../../loom-release.ts';
 
 Use this recipe when a script already reads a command’s table and something else needs the same data as JSON. The script stays as it is.
 
@@ -14,7 +14,7 @@ The recipe is for TypeScript apps that use Loom {libraryVersion}. We haven’t t
 ## Before you start
 
 - The command declares its output with `rows` or `result`. If it prints the text itself, this recipe doesn’t apply yet.
-- Check the whole app for options or positional arguments named `format` or `fields`, including global options, command groups and other commands. Resolve any [name conflicts](/plugins/format/#what-formatter-adds) before installing the plugin.
+- Check the whole app for options or positional arguments named `format` or `fields`, including global options, command groups and other commands. Resolve any [name conflicts](/typescript/plugins/format/#what-formatter-adds) before installing the plugin.
 - The app has `@loomcli/plugins` installed, at the same version as `@loomcli/core`.
 - You can run the command more than once safely. If it changes anything, use test data.
 
@@ -43,7 +43,7 @@ Import the plugin and add it to the application. The two marked lines are the wh
   ins={["import { format } from '@loomcli/plugins/format';", '  plugins: [format()],']}
 />
 
-Leave the command’s views and its action alone. [Formatter](/plugins/format/#what-formatter-adds) adds `--format` to every command that declares a result. Which commands get `--fields` depends on the views they already have.
+Leave the command’s views and its action alone. [Formatter](/typescript/plugins/format/#what-formatter-adds) adds `--format` to every command that declares a result. Which commands get `--fields` depends on the views they already have.
 
 ## Compare the output
 
@@ -73,6 +73,6 @@ When the rows match, run the script itself. Then delete the files that these ste
 
 ## Leave the piped view alone
 
-Don’t make JSON the default for pipes as part of this change. The Formatter page explains why in [Will adding JSON break my script?](/plugins/format/#will-adding-json-break-my-script)
+Don’t make JSON the default for pipes as part of this change. The Formatter page explains why in [Will adding JSON break my script?](/typescript/plugins/format/#will-adding-json-break-my-script)
 
-For Markdown, fetch [just the answer](/plugins/format/will-adding-json-break-my-script.md) or [the full Formatter page](/plugins/format.md).
+For Markdown, fetch [just the answer](/typescript/plugins/format/will-adding-json-break-my-script.md) or [the full Formatter page](/typescript/plugins/format.md).

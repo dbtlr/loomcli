@@ -3,10 +3,10 @@ title: Formatter
 description: Let people and scripts ask a command for JSON, and keep the output it already has.
 head:
   - tag: link
-    attrs: { rel: alternate, type: text/markdown, href: /plugins/format.md }
+    attrs: { rel: alternate, type: text/markdown, href: /typescript/plugins/format.md }
 ---
 
-import { libraryVersion } from '../../../loom-release.ts';
+import { libraryVersion } from '../../../../loom-release.ts';
 
 Formatter is a Loom plugin that lets each call choose how a command shows its result. The command does the same work and returns the same data. Only the presentation changes.
 
@@ -14,7 +14,7 @@ Formatter is a Loom plugin that lets each call choose how a command shows its re
 
 **Adding Formatter keeps your existing output views and defaults.** If your script reads a table today, it still gets that table. A caller can ask for JSON with `--format json`.
 
-Check the whole app first. A command that prints its own text instead of declaring a result doesn't get JSON from Formatter. Look for options and positional arguments named `format` or `fields` on other commands and command groups too, and check global options. If [Formatter adds an option](/plugins/format/#what-formatter-adds) where that name is already in use, the whole app stops running.
+Check the whole app first. A command that prints its own text instead of declaring a result doesn't get JSON from Formatter. Look for options and positional arguments named `format` or `fields` on other commands and command groups too, and check global options. If [Formatter adds an option](/typescript/plugins/format/#what-formatter-adds) where that name is already in use, the whole app stops running.
 
 We tested this with Loom's TypeScript packages, version {libraryVersion}. We haven't tested this example in Rust.
 
@@ -59,7 +59,7 @@ None of these calls writes anything to standard error.
 
 > **Warning:** Offering JSON is different from making it the default for a pipe. If you change the piped view to JSON, every call that doesn't name a format sends JSON to pipes, file redirects and captured runs, such as a CI job that saves the output. A script that reads the table there can break, even though a person at a terminal still sees the table.
 
-To try this in your app, [ask your agent](/guides/add-json-output/) or give it [the recipe](/cookbook/keep-a-script-working/). To change the default on purpose, see [how to make JSON the default for a pipe](/plugins/format/#make-json-the-default-for-a-pipe).
+To try this in your app, [ask your agent](/typescript/guides/add-json-output/) or give it [the recipe](/typescript/cookbook/keep-a-script-working/). To change the default on purpose, see [how to make JSON the default for a pipe](/typescript/plugins/format/#make-json-the-default-for-a-pipe).
 
 ## What Formatter adds
 

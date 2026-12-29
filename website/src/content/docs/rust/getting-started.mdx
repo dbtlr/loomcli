@@ -1,0 +1,101 @@
+---
+title: Getting started
+description: Set up Loom through your coding agent, check the result, and ask for your first command.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import RequestBox from '../../../components/RequestBox.astro';
+import { loomVersion } from '../../../loom-release.ts';
+import { setupRequests } from '../../../setup-requests.ts';
+
+Set up Loom for a Rust project. Your coding agent pins the CLI in `Cargo.toml` and installs the Loom skills.
+
+## What you need
+
+- A coding agent that can edit files and run commands in your project.
+- Rust 1.95 or later, with Cargo.
+- macOS or Linux on x86-64 (`x86_64`) or ARM64 (`aarch64`), with `curl`.
+- Git, so that you can review the changes and share them.
+
+You don’t need Node.js or Bun. If your computer already has a different command named `loom`, read [how to keep it](#keep-another-loom-command) first.
+
+## Ask your agent
+
+If the repository already has commits, note the current revision and any local edits before setup.
+
+<RequestBox text={setupRequests.rust} />
+
+To review the changes before a commit, add “Don’t commit yet” to the request.
+
+## What to expect
+
+Your agent may ask for permission to install a package and run commands. The default installation provides `loom` and `cargo loom`. Both start the version of Loom that your project pins. If you kept another program named `loom`, use `cargo loom` to start the pinned version.
+
+Setup adds the following to your project.
+
+- **A pinned tool.** `Cargo.toml` names one exact version of the Loom CLI:
+
+  <Code code={`[package.metadata.loom]\ncli-version = "${loomVersion}"`} lang="toml" />
+
+- **Two skills.** `loom-rust` teaches your agent to build with Loom, and `loom-changelog` teaches it to keep a changelog. They are in `.agents/skills/`, with links in `.claude/skills/` for Claude Code.
+- **A note for the next agent.** `AGENTS.md` names the `loom-rust` skill and `cargo loom`.
+
+Your application code stays as it was. The pin selects the tool, and it is separate from the version of `loomcli-core`, the library your app uses.
+
+## Check the result
+
+Check the CLI version in the project folder.
+
+```sh
+cargo loom --version
+```
+
+1. The version is <code>loom v{loomVersion}</code>. The first run downloads that release and verifies it, so it needs a network connection. Later runs use the saved copy.
+2. `Cargo.toml` contains the pin.
+3. The file `.agents/skills/loom-rust/SKILL.md` exists.
+
+For an existing project, review the diff from the starting revision, including any commits the agent made. Account for earlier edits and check `git status --short` for new files. For a new project, review the files setup created.
+
+Some agents load skills only at startup. Start a new session if yours does.
+
+## After a teammate clones
+
+The pin, skills and `AGENTS.md` arrive with the checkout. If another program uses the name `loom`, [install only the Cargo command](#keep-another-loom-command). Otherwise install the launcher with `cargo install loomcli`. Run the following command from the project folder.
+
+```sh
+cargo loom --version
+```
+
+The first run downloads the pinned release. Run it before you work offline.
+
+## Keep another loom command
+
+Another program may already use the name `loom`. If it is in Cargo’s own folder, `cargo install loomcli` stops and suggests `--force`. Don’t use `--force`, because it replaces the other program. Ask your agent to install only the Cargo command:
+
+```sh
+cargo install loomcli --bin cargo-loom
+```
+
+If the other program is somewhere else, the install succeeds, but `loom` may still start the other program. In both cases, use `cargo loom`, as the setup request does. If `cargo loom` starts something else, remove the Cargo alias named `loom`.
+
+## Workspaces and monorepos
+
+**The Rust pin goes in one place.** In a Cargo workspace, put `cli-version` under `[workspace.metadata.loom]` in the root `Cargo.toml`. Every member uses it. If a member has its own pin instead, `cargo loom` stops and tells you to move it to the root.
+
+**Skills go where setup runs.** When your agent sets up a package inside a larger repository, the skills land in that package’s folder. An agent working from the repository root may not find them. To move them, ask your agent to create `loom.config.json` beside the package’s `Cargo.toml`, with this content:
+
+```json
+{ "paths": { "skillRoot": "<repository>" } }
+```
+
+Keep `<repository>` exactly as written. Then ask your agent to run the same `init` command again. It writes the skills at the repository root and removes unedited copies from the package. If you edited a copy, `init` keeps it in the package and warns you. Review your edits before removing it.
+
+## Skills only, or a full init
+
+The setup request runs `loom init` with `--only skill`. It adds the skills and leaves everything else to you. A full `loom init`, without `--only`, also adds the files and dependencies of a starter app where they are missing. It keeps the files you already have.
+
+A full init adds `cli-version` if it is missing, and keeps one that is already there. With `--only skill`, init never writes it, so the setup request asks your agent to add it.
+
+## Ask for your first command
+
+[Build with an agent](/rust/guides/build-with-an-agent/) shows how to describe a command and refine its behavior.

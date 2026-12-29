@@ -1,4 +1,5 @@
 ---
+import { languageIds, languages } from '../../project-language.ts';
 import { setupRequests } from '../../setup-requests.ts';
 import CodeText from '../CodeText.astro';
 ---
@@ -10,28 +11,33 @@ import CodeText from '../CodeText.astro';
   </p>
   <fieldset>
     <legend class="visually-hidden">Project language</legend>
-    <label>
-      <input class="visually-hidden" type="radio" name="language" value="typescript" checked />
-      <span>TypeScript</span>
-    </label>
-    <label>
-      <input class="visually-hidden" type="radio" name="language" value="rust" />
-      <span>Rust</span>
-    </label>
+    {languageIds.map((id) => (
+      <label>
+        <input
+          class="visually-hidden"
+          type="radio"
+          name="language"
+          value={id}
+          checked={id === 'typescript'}
+        />
+        <span>{languages[id]}</span>
+      </label>
+    ))}
   </fieldset>
   <div aria-live="polite">
-    <div class="request" data-language="typescript">
-      <strong>TypeScript</strong>
-      <p data-request>
-        <CodeText text={setupRequests.typescript} />
-      </p>
-    </div>
-    <div class="request" data-language="rust">
-      <strong>Rust</strong>
-      <p data-request>
-        <CodeText text={setupRequests.rust} />
-      </p>
-    </div>
+    {languageIds.map((id) => (
+      <div class="request" data-language={id}>
+        <strong>{languages[id]}</strong>
+        <p data-request>
+          <CodeText text={setupRequests[id]} />
+        </p>
+        <noscript>
+          <p class="next">
+            <a href={`/${id}/getting-started/`}>Getting started with {languages[id]}</a>
+          </p>
+        </noscript>
+      </div>
+    ))}
   </div>
   <button type="button" data-copy>
     <svg class="idle" viewBox="0 0 24 24" aria-hidden="true">
@@ -44,7 +50,11 @@ import CodeText from '../CodeText.astro';
   </button>
   <p class="visually-hidden" role="status"></p>
   <p class="next">
-    After setup, continue with <a href="/getting-started/">Getting started</a>.
+    After setup, continue with{' '}
+    <a data-setup-link href="/typescript/getting-started/">
+      Getting started
+    </a>
+    .
   </p>
 </div>
 
@@ -214,7 +224,7 @@ import CodeText from '../CodeText.astro';
   }
 
   /* The script adds the class. Without it, both requests show under their language names. */
-  :global(html:not(.js)) :is(fieldset, button),
+  :global(html:not(.js)) :is(fieldset, button, .panel > .next),
   :global(.js) .request strong,
   :global(.js) .panel:has([value='typescript']:checked) [data-language='rust'],
   :global(.js) .panel:has([value='rust']:checked) [data-language='typescript'] {

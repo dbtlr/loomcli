@@ -1,0 +1,10 @@
+---
+import PageTitle from '@astrojs/starlight/components/PageTitle.astro';
+
+import { pathLanguage } from '../project-language.ts';
+const language = pathLanguage(Astro.url.pathname);
+---
+
+<div data-pagefind-filter={language && `project:${language}`}>
+  <PageTitle />
+</div>

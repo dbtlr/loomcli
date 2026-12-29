@@ -1,0 +1,20 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+
+import { Content, getHeadings } from '../../../components/BuildWithAgent.mdx';
+import { languageIds } from '../../../project-language.ts';
+
+export function getStaticPaths() {
+  return languageIds.map((language) => ({ params: { language } }));
+}
+---
+
+<StarlightPage
+  frontmatter={{
+    title: 'Build with an agent',
+    description: 'Describe a command, refine its behavior and make it available to other agents.',
+  }}
+  headings={getHeadings()}
+>
+  <Content language={Astro.params.language} />
+</StarlightPage>

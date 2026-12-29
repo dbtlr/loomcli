@@ -13,10 +13,10 @@ import { libraryVersion } from '../src/loom-release.ts';
 import { runItems } from './formatter.ts';
 
 const question = 'Will adding JSON break my script?';
-const pagePath = '/plugins/format/';
-const markdownPath = '/plugins/format.md';
-const answerPath = '/plugins/format/will-adding-json-break-my-script.md';
-const recipePath = '/cookbook/keep-a-script-working/';
+const pagePath = '/typescript/plugins/format/';
+const markdownPath = '/typescript/plugins/format.md';
+const answerPath = '/typescript/plugins/format/will-adding-json-break-my-script.md';
+const recipePath = '/typescript/cookbook/keep-a-script-working/';
 
 function source(name: string) {
   return readFile(new URL(`../examples/formatter/${name}.ts`, import.meta.url), 'utf8');
@@ -69,17 +69,17 @@ async function replay(transcript: string, application: Parameters<typeof runItem
 }
 
 test('a reader goes from setup to the Guide, the recipe and the answer', async ({ page }) => {
-  await page.goto('/getting-started/');
+  await page.goto('/typescript/getting-started/');
   const main = page.locator('main');
   await main.getByRole('link', { name: 'Add JSON output' }).first().click();
-  await expect(page).toHaveURL('/guides/add-json-output/');
+  await expect(page).toHaveURL('/typescript/guides/add-json-output/');
   await main.getByRole('link', { name: 'Keep a script working' }).first().click();
   await expect(page).toHaveURL(recipePath);
   for (const path of [markdownPath, answerPath]) {
     await expect(main.locator(`a[href="${path}"]`)).toBeVisible();
   }
   await main.getByRole('link', { name: question }).first().click();
-  await expect(page).toHaveURL('/plugins/format/#will-adding-json-break-my-script');
+  await expect(page).toHaveURL('/typescript/plugins/format/#will-adding-json-break-my-script');
   await expect(page.getByRole('heading', { name: question })).toBeInViewport();
 
   const sidebar = page.getByRole('navigation', { name: 'Main' });

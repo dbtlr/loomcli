@@ -2,6 +2,7 @@ import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
 
 import { wholeCodeWords } from './src/code-words.ts';
+import { languageIds, languages } from './src/project-language.ts';
 import wrangler from './wrangler.json' with { type: 'json' };
 
 // The production domain has one setting, the custom domain in wrangler.json. Without it Astro skips
@@ -14,20 +15,44 @@ export default defineConfig({
   integrations: [
     starlight({
       customCss: ['./src/styles/docs.css'],
+      // The shared Guide is imported by both language routes outside the docs collection.
+      markdown: { processedDirs: ['./src/components'] },
+      components: {
+        PageTitle: './src/components/DocsTitle.astro',
+        Search: './src/components/DocsSearch.astro',
+        Sidebar: './src/components/DocsSidebar.astro',
+        MobileTableOfContents: './src/components/DocsOutline.astro',
+      },
       favicon: '/favicon.svg',
       logo: { alt: '', src: '../brand/app.svg' },
-      sidebar: [
-        'getting-started',
-        {
-          items: ['guides/start-a-new-tool', 'guides/move-one-command', 'guides/add-json-output'],
-          label: 'Guides',
-        },
-        {
-          items: ['cookbook/migrate-one-command', 'cookbook/keep-a-script-working'],
-          label: 'Cookbook',
-        },
-        { items: ['plugins/format'], label: 'Plugins' },
-      ],
+      routeMiddleware: './src/docs-navigation.ts',
+      sidebar: languageIds.map((id) => ({
+        label: languages[id],
+        items: [
+          `${id}/getting-started`,
+          {
+            label: 'Guides',
+            items: [
+              { label: 'Build with an agent', link: `/${id}/guides/build-with-an-agent/` },
+              ...(id === 'typescript'
+                ? ['typescript/guides/move-one-command', 'typescript/guides/add-json-output']
+                : []),
+            ],
+          },
+          ...(id === 'typescript'
+            ? [
+                {
+                  label: 'Cookbook',
+                  items: [
+                    'typescript/cookbook/migrate-one-command',
+                    'typescript/cookbook/keep-a-script-working',
+                  ],
+                },
+                { label: 'Plugins', items: ['typescript/plugins/format'] },
+              ]
+            : []),
+        ],
+      })),
       title: 'Loom',
     }),
     wholeCodeWords(),

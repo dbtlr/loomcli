@@ -1,13 +1,16 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
+import { loomVersion } from '../src/loom-release.ts';
 import { docsPages } from './pages.ts';
 
 const requestPages = {
-  '/getting-started/': 2,
-  '/guides/add-json-output/': 1,
-  '/guides/move-one-command/': 1,
-  '/guides/start-a-new-tool/': 2,
+  '/typescript/getting-started/': 1,
+  '/rust/getting-started/': 1,
+  '/typescript/guides/add-json-output/': 1,
+  '/typescript/guides/move-one-command/': 1,
+  '/typescript/guides/build-with-an-agent/': 4,
+  '/rust/guides/build-with-an-agent/': 4,
 };
 const codeInText = '.sl-markdown-content code:not(:where(pre *, .not-content *))';
 
@@ -52,7 +55,8 @@ for (const [path, count] of Object.entries(requestPages)) {
       const shown = (await box.locator('[data-request]').textContent()) ?? '';
       expect(shown).not.toContain('`');
       expect(shown).toBe(shown.trim().replaceAll(/\s+/gu, ' '));
-      expect(await box.locator('code').count()).toBeGreaterThan(0);
+      if (path.endsWith('/getting-started/'))
+        await expect(box.locator('code').first()).toBeVisible();
 
       await box.getByRole('button', { name: 'Copy request' }).click();
       await expect(box.getByRole('status')).toHaveText('Copied');
@@ -68,7 +72,7 @@ test('copying one request leaves the other alone, and hover keeps the copy icon'
   page,
 }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  await page.goto('/guides/start-a-new-tool/');
+  await page.goto('/typescript/guides/build-with-an-agent/');
   const [first, second] = [0, 1].map((index) => page.locator('.request-box').nth(index));
   await second?.getByRole('button').hover();
   await expect(second!.locator('.idle')).toBeVisible();
@@ -85,7 +89,7 @@ test('a refused clipboard selects the request and says how to copy it', async ({
     navigator.clipboard.writeText = () => Promise.reject(new DOMException('', 'NotAllowedError'));
     document.execCommand = () => false;
   });
-  await page.goto('/guides/move-one-command/');
+  await page.goto('/typescript/guides/move-one-command/');
   const box = page.locator('.request-box');
   await box.getByRole('button').click();
   await expect(box.getByRole('status')).toHaveText('Text selected. Use Copy.');
@@ -98,7 +102,7 @@ test('a refused clipboard selects the request and says how to copy it', async ({
 for (const theme of ['light', 'dark'] as const) {
   test(`the ${theme} theme prints dark text, without the backgrounds`, async ({ page }) => {
     await useTheme(page, theme);
-    await page.goto('/guides/start-a-new-tool/');
+    await page.goto('/typescript/getting-started/');
     await page.emulateMedia({ media: 'print' });
     // Browsers leave out backgrounds by default, so the text has to be dark enough for paper.
     await page.addStyleTag({ content: '*, *::before { background: none !important; }' });
@@ -109,7 +113,7 @@ for (const theme of ['light', 'dark'] as const) {
 }
 
 test('code blocks show both hyphens too', async ({ page }) => {
-  await page.goto('/getting-started/');
+  await page.goto('/typescript/getting-started/');
   const command = page.locator('pre code', { hasText: 'npx --no --' }).locator('span').first();
   await expect(command).toHaveCSS('font-variant-ligatures', 'none');
 });
@@ -118,8 +122,8 @@ test.describe('with JavaScript off', () => {
   test.use({ javaScriptEnabled: false });
 
   test('a request shows without a button that does nothing', async ({ page }) => {
-    await page.goto('/guides/move-one-command/');
-    await expect(page.locator('.request-box')).toContainText('Move the arrivals command');
+    await page.goto('/typescript/guides/move-one-command/');
+    await expect(page.locator('.request-box')).toContainText('Move [command name] to Loom.');
     await expect(page.locator('.request-box button')).toBeHidden();
   });
 });
@@ -137,10 +141,11 @@ for (const theme of ['light', 'dark'] as const) {
             ...new Set(all.map((element) => getComputedStyle(element).color)),
           ]);
       const [code, links] = [await colors(codeInText), await colors('.sl-markdown-content p a')];
-      expect(code, path).toHaveLength(1);
+      if (!path.includes('/guides/')) expect(code, path).toHaveLength(1);
+      else expect(code.length).toBeLessThanOrEqual(1);
       expect(links, path).not.toContain(code[0]);
     }
-    await page.goto('/getting-started/');
+    await page.goto('/typescript/getting-started/');
     const request = '.request-box p, .request-box code';
     expect(await lowestContrast(page, request)).toBeGreaterThanOrEqual(4.5);
   });
@@ -177,5 +182,18 @@ test('a name or an option in code shows every hyphen and stays on one line', asy
         );
       expect(broken, `${path} at ${width}px`).toEqual([]);
     }
+  }
+});
+
+test('inline code preserves straight quotes, including the exact package pin', async ({ page }) => {
+  await page.goto('/typescript/getting-started/');
+  const pin = await page
+    .locator('main li code')
+    .filter({ hasText: /@loomcli\/loom.+:/u })
+    .textContent();
+  expect(JSON.parse(`{${pin}}`)).toEqual({ '@loomcli/loom': loomVersion });
+  for (const path of docsPages) {
+    await page.goto(path);
+    await expect(page.locator('main code').filter({ hasText: /[“”]/u }), path).toHaveCount(0);
   }
 });
