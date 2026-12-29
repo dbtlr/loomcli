@@ -22,13 +22,15 @@ A new hook earns its place when it reaches a point no `'always'` middleware reac
 ## Contributing to a Command
 
 ```ts sketch
-interface PluginDefinition<Options extends PluginOptions, Theme extends ThemeMapping = ThemeMapping> {
-  onCommandAttach?: CommandAttachHook;
+interface PluginDefinition<Options extends PluginOptions, Theme extends ThemeMapping = ThemeMapping, Local extends OptionSet = OptionSet, Added extends string = string> {
+  localOptions?: Local; // see Attaching an option set
+  onCommandAttach?: (command: AttachedCommand<never>) => AttachedCommand<Added>; // a CommandAttachHook is one
   // ...
 }
-// `Added` names the options the hook has attached so far, by declared name. It types `withOptions` alone.
-type CommandAttachHook<Added extends string = string> = (command: AttachedCommand<never>) => AttachedCommand<Added>;
+type CommandAttachHook = (command: AttachedCommand) => AttachedCommand;
 
+// `Added` holds the declared name of each option the calls attached so far. It types the keys of
+// the plugin's `withOptions()` and nothing else.
 interface AttachedCommand<Added extends string = string> {
   readonly [attachedCommand]: true; // an unexported unique symbol, the brand a Command carries under another name
   readonly name: string | null; // null for the root
@@ -36,18 +38,18 @@ interface AttachedCommand<Added extends string = string> {
   readonly otherPlugin: string | null; // the identity of another plugin that contributed the Command
   readonly hasAction: boolean;
   readonly arguments: readonly string[]; // declared names, in order
-  readonly options: readonly string[]; // declared local option names, in order
+  readonly options: readonly string[]; // the local options' public names, in order
   readonly result: ResultNode | null; // as inspect() publishes it
   readonly extensions: Readonly<Record<string, unknown>>; // as inspect() would publish it at this hook
-  argument(name: string, config: ArgumentConfig): AttachedCommand;
-  option(name: string, config: OptionConfig): AttachedCommand;
-  attachOptions(set: OptionSet): AttachedCommand; // the set's options, then its groups
-  exclusive(...names: [string, string, ...string[]]): AttachedCommand; // the option-group calls, over local options
-  oneRequired(...names: [string, string, ...string[]]): AttachedCommand;
-  requiredTogether(...names: [string, string, ...string[]]): AttachedCommand;
-  requires(option: string, ...needed: [string, ...string[]]): AttachedCommand;
-  views<const R extends Readonly<Record<string, ResultView>>>(replacements: R, options?: { default?: keyof R & string; piped?: string }): AttachedCommand;
-  extend(...values: readonly ExtensionValue<'command'>[]): AttachedCommand;
+  argument(name: string, config: ArgumentConfig): AttachedCommand<Added>;
+  option<const Name extends string>(name: Name, config: OptionConfig): AttachedCommand<Added | Name>;
+  attachOptions<Configs, Names>(set: OptionSet<Configs, Names>): AttachedCommand<Added | (keyof Names & string)>; // the set's options, then its groups
+  exclusive(...names: [string, string, ...string[]]): AttachedCommand<Added>; // the option-group calls, over local options
+  oneRequired(...names: [string, string, ...string[]]): AttachedCommand<Added>;
+  requiredTogether(...names: [string, string, ...string[]]): AttachedCommand<Added>;
+  requires(option: string, ...needed: [string, ...string[]]): AttachedCommand<Added>;
+  views<const R extends Readonly<Record<string, ResultView>>>(replacements: R, options?: { default?: keyof R & string; piped?: string }): AttachedCommand<Added>;
+  extend(...values: readonly ExtensionValue<'command'>[]): AttachedCommand<Added>;
 }
 type ResultView = View<never> | RowView<never>; // the erased view a result names
 ```
@@ -108,7 +110,7 @@ The hook includes the declared default in its description, and the [piped view](
 - **What it receives.** The `AttachedCommand` above exposes a subset of the graph facts and the calls a hook can make. The author’s input types are erased. Each call returns a new value whose facts include what the call added, so `result.views` inside the hook lists the names the hook's own earlier calls appended. `extensions` is the record `inspect()` would publish for the Command at that hook: the author's layers, then every value an earlier hook or this hook's earlier `extend()` calls added, each validated and frozen. `readExtension` reads it through a Command-target descriptor, as it reads a `CommandNode`. The author's layers were validated at the calls that declared them, so a hook never reads an unvalidated value, and an invalid value the author declared has thrown before any hook runs. A value passed to `extend()` is validated at the call: every rule under [Plugin declaration errors](plugin-contract.md#plugin-declaration-errors) that applies to a declaration's `extensions` applies there too, and it throws its `DeclarationError` from the call, which reports as itself. A hook that catches the throw continues, and the rejected value is not added. Only the value a hook returns carries its `extend()` values into the build, so a descriptor used in a call that threw, or in a value the hook discarded, registers nothing. Build stores the output validated at the call and runs no schema twice. The root arrives through the same surface with `name` `null`; `option()` on it declares a root-local option, and nothing declares a global. On a group, `option()` declares an option that reaches the plugin's own middleware alone, under [Nested Commands and groups](commands.md#nested-commands-and-groups), as the formatter's hidden `--format` on a group does. `result()`, `rows()`, `alias()`, `command()`, and `action()` are not published, because each changes what the action was compiled against or the graph's shape; a plugin attaches a Command to the root through its definition's [`commands`](plugin-contract.md#plugin-commands) instead.
 - **What it returns.** The value it received or one derived from it by those calls. A hook that throws is a build fault, under [When author code fails](#when-author-code-fails). A returned value the hook's type rejects gets no rule.
 - **Types.** Nothing a hook adds reaches the action's types: a hook-declared option is in `options` at run time and absent from the typed `options`, and a middleware reads it through `request`, which is untyped for that reason. A rule the types reject for an author is reached by a hook's erased call and reported at build; a JavaScript author's value that bypasses the types gets no rule.
-- **Rules.** A hook may add arguments and options after the author has registered an action. The normal input and collision checks still apply. An input a hook declares whose key or spelling the Command, the Application's globals, another plugin's options, or another plugin's hook already use is the hook-collision error, naming the plugin and the Command; the rule reads across kinds, so a hook-declared argument collides with an option and a hook-declared option collides with an argument. `arguments` and `options` show the Command's own names, so a hook sees that case before it causes it, and the other three surface at build. Hooks compose in sequence, not first-in-wins: a later hook sees and can replace what an earlier one added, `views()` by name included, except that a value of a [collecting extension](extensions.md#collecting-extensions) joins the values before it and replaces none of them.
+- **Rules.** A hook may add arguments and options after the author has registered an action. The normal input and collision checks still apply. An input a hook declares whose key or spelling the Command, the Application's globals, another plugin's options, or another plugin's hook already use is the hook-collision error, naming the plugin and the Command; the rule reads across kinds, so a hook-declared argument collides with an option and a hook-declared option collides with an argument. Every collision surfaces at build. A hook attaches its option without looking for the name in `options` first: the application can have [renamed the option](#names-in-a-hook), so its declared name being taken says nothing about a collision. Hooks compose in sequence, not first-in-wins: a later hook sees and can replace what an earlier one added, `views()` by name included, except that a value of a [collecting extension](extensions.md#collecting-extensions) joins the values before it and replaces none of them.
 - **Names.** `AttachedCommand`, `CommandAttachHook`, and `ResultView` are exported.
 
 ### Attaching an option set
@@ -164,7 +166,8 @@ export const stampOptions = optionSet({
 An application can [rename an option a plugin attaches](plugin-contract.md#renaming-an-attached-option). A hook is written against its own names and does not change:
 
 - **Its own options.** A name the hook passes to `option()` is the declared name. A group call names the hook's own options by their declared names, and any other local option by its public name. When both exist under one name, the hook's own option is meant.
-- **`command.options`** lists public names, as `inspect()` publishes them, so a name in it is taken.
+- **`command.options`** lists public names, as `inspect()` publishes them, the hook's own options included. It answers which options the Command has, and not whether the hook's own option would collide.
+- **A [remap word](#handling-an-unknown-long-option).** A long spelling of an option the plugin attached to the routed Command, written with its declared name, means that option. Any other word reads against the Command's table.
 
 ## Handling an unknown long option
 
@@ -185,7 +188,7 @@ Core calls the hooks synchronously in installation order during the local parse 
 
 - **Decline.** Return `undefined` to try the next hook. If all decline, core holds the usual unknown-option or [misplaced-option](commands.md#an-option-the-routed-command-does-not-take) error and leaves the next word alone.
 - **Claim.** Return `{ takesValue: true }` to handle a string occurrence or `{ takesValue: false }` to handle a flag. Only the first claim counts. Core holds the ordinary missing-value or unexpected-value error against the original spelling before applying any replacement. A flag leaves a separate word alone.
-- **Remap.** Include `remap`, a list of complete option words. Attach values to their spellings, as in `--eq=type:note`. Core reads each word in order against the routed Command's table, without calling the hook again or borrowing any more words. Normal repetition, validation, activation and source precedence apply. A replacement that needs a missing value fails at that occurrence. A replacement that targets a marked color, plain, background, verbose or quiet option fails as an unknown option under the original spelling. The run has already settled those choices.
+- **Remap.** Include `remap`, a list of complete option words. Attach values to their spellings, as in `--eq=type:note`. Core reads each word in order against the routed Command's table, the plugin's [own declared names](#names-in-a-hook) first, without calling the hook again or borrowing any more words. Normal repetition, validation, activation and source precedence apply. A replacement that needs a missing value fails at that occurrence. A replacement that targets a marked color, plain, background, verbose or quiet option fails as an unknown option under the original spelling. The run has already settled those choices.
 - **Fail.** Return a Loom failure to hold it at this position. As with any structural fault, parsing continues and middleware can still take over. A thrown exception follows the ordinary author failure path.
 
 Declared spellings always win, including hidden options, aliases, negative forms and options contributed by plugins. A malformed occurrence of a declared option stays its own error. The name between `--` and the first `=` must follow the [declared-name rule](options.md). The hook never receives invalid spellings such as `---type` or `--bad key`. In Rust the spelling must also be valid UTF-8, while the value keeps its native bytes. The hook never receives short options, an option a visible Command below the routed one declares, a parent's own option that routing already read, words after `--`, an invocation by name or an unknown command's tail. It cannot reopen routing. Installation adds no names to help, the manifest or completion. An application can explain its syntax in its own help. Partial reads never call the hook, so an unresolved option in earlier words leaves completion with no position.

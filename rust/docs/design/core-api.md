@@ -318,8 +318,8 @@ let labels = stamp_options.with_options(|edits| {
 });
 ```
 
-A builder knows its names only at run time, so a name the set never declared panics with the
-`option-edit-unmatched` diagnostic at the call.
+A builder knows its names only at run time, so a name the set never declared is the
+[call-time `option-edit-unmatched` fault](../../../docs/core/declaration-faults.md#at-the-call).
 
 The set checks each entry as it is added, with the option name checked before its settings.
 Ordinary local option faults apply within the set, including duplicate names, spellings,
@@ -1586,13 +1586,15 @@ earlier words, before validation, input sources, or defaults.
 
 `Plugin::new(identity)` returns `Plugin<NoOptions>`; `.options::<O>()` types it `Plugin<O>`. A plugin converts into `AnyPlugin`, which `Application::plugins` takes. A first-party factory with settings returns a settings builder (`Help`, `Format`, `Version`, …) that converts into `AnyPlugin`, so `help().command(true)` sits in the same list as `suggestions()`.
 
-`Plugin<O, L = NoLocals>` carries two types: the plugin's own options and its typed local option set. `Plugin::typed(identity)` reads both from the type the factory returns, so the signature is the whole declaration:
+`Plugin<O, L = NoLocals>` names the option types a plugin declares, one or two of them. `Plugin::typed(identity)` reads them from the type the factory returns, so the signature is the whole declaration. A struct marked `#[inputs(option_set)]` is the plugin's local set, and any other is its global options, so a plugin with one kind names one type:
 
-| Return type | What `Plugin::typed` declares |
-| --- | --- |
-| `Plugin<Globals>`, `Globals: GlobalInputs` | the struct's global options, as `.options::<Globals>()` does |
-| `Plugin<StampOptions>`, a struct marked `#[inputs(option_set)]` | the struct as the plugin's local set; the middleware reads `NoOptions` |
-| `Plugin<Globals, StampOptions>` | both |
+| Return type | What `Plugin::typed` declares | `Globals` its middleware and source read |
+| --- | --- | --- |
+| `Plugin<LogOptions>`, `LogOptions: GlobalInputs` | the struct's global options, as `.options::<LogOptions>()` does | `LogOptions` |
+| `Plugin<StampOptions>`, `StampOptions: OptionSetInputs` | the struct as the plugin's local set | `NoOptions` |
+| `Plugin<LogOptions, StampOptions>` | both | `LogOptions` |
+
+The `PluginShape` trait maps the two parameters to the pair, as `<O as PluginShape<L>>::Globals` and `Local`. Core implements it for every `GlobalInputs` type, and the derive for each option set. `middleware` and `source` are bounded on it, because their handlers read `Globals`. A helper generic over `O: Inputs` that calls either one takes `O: GlobalInputs` instead.
 
 ```rust
 pub fn stamp() -> Plugin<StampOptions> {
@@ -1600,9 +1602,9 @@ pub fn stamp() -> Plugin<StampOptions> {
 }
 ```
 
-A local set meets the [default placement](../../../docs/core/lifecycle-hooks.md#attaching-an-option-set) of the reference's `localOptions`, and an `on_command_attach` hook replaces it. `Plugin::new` stays the constructor of a plugin whose type states nothing, and existing `Plugin<O>` signatures keep their meaning.
+A local set meets the [default placement](../../../docs/core/lifecycle-hooks.md#attaching-an-option-set) of the reference's `localOptions`, and an `on_command_attach` hook replaces it. `Plugin::new` stays the constructor of a plugin whose type states nothing, and an existing `Plugin<O>` that names global options keeps its meaning. A set built with `OptionSet::new()` has no type to name, so a plugin places it with a hook.
 
-`with_options(|edits| …)` renames the local options a plugin attaches, under the [shared rules](../../../docs/core/plugin-contract.md#renaming-an-attached-option). On a plugin with a typed set, `edits` has the set's fields. Every editor also has `named(declared_name)`, for an option a hook attaches. The `WithOptions` trait gives the same call to every settings builder that converts into `AnyPlugin`, and to `AnyPlugin`, and returns an `AnyPlugin`:
+`with_options(|edits| …)` renames the local options a plugin attaches, under the [shared rules](../../../docs/core/plugin-contract.md#renaming-an-attached-option). On a plugin with a typed set, `edits` has the set's fields. Every editor also has `named(declared_name)`, for an option a hook attaches. The call returns the same `Plugin<O, L>`, so a second call has the typed fields too, and a factory can return a renamed plugin under its own type. The `WithOptions` trait gives the same call to every settings builder that converts into `AnyPlugin`, and to `AnyPlugin`, and returns an `AnyPlugin`:
 
 ```rust
 use loomcli_core::{Application, WithOptions};
@@ -1612,11 +1614,13 @@ let app = Application::new("reel").plugins((format().with_options(|edits| {
 }),));
 ```
 
-An edit by name that matches nothing once every hook has run is the `option-edit-unmatched` build fault.
+An edit whose name the typed set does not declare, and that no Command received once every hook has run, is the `option-edit-unmatched` build fault.
 
 | Capability | Method | Notes |
 | --- | --- | --- |
 | Global options | `.options::<O: GlobalInputs>()`, `.option(name, opt)` | global options in every respect |
+| Local options | `Plugin::typed(identity)` under a signature that names an option set; `command.attach_options(&set)` in a hook | default placement, or the hook's |
+| Option edits | `.with_options(\|edits\| …)` | rename an attached option, by the set's field or by `named(declared_name)` |
 | Plugin settings | `.short(name, letter)`, `.env(name, variables)` | apply the application's settings to an option the plugin declared, typed or by name |
 | Middleware | `.middleware(Activation, handler)` | `Activation::Always` or `Activation::options(["explain"])` |
 | Commands | `.commands(list)` | attach to the root first, in installation order |
@@ -1631,12 +1635,12 @@ An edit by name that matches nothing once every hook has run is the `option-edit
 | Views and overrides | `.views(list of ViewContribution)` | |
 | Translators | `.translators(list)` | |
 | Failure encoders | `.failure_encoders(list)` | one per media type |
-| Configuration source | `.source(ConfigurationSource<O>)` | single slot |
+| Configuration source | `.source(ConfigurationSource<Globals>)` | single slot |
 | Theme | `.theme(ThemeMapping)` | single slot |
 
 **Plugin settings.** A factory that lets the application choose a spelling or a binding applies it with `Plugin::short(name, letter)` or `Plugin::env(name, variables)` after the declaration, so a plugin typed by a derived options struct keeps its typed options: `Plugin::new(id).options::<ManifestOptions>().short("manifest", 'M')`. The adjusted declaration meets every rule the declaring call meets; a hook-declared option takes its setting inside the hook. A name the plugin has not declared is `plugin-option-name` at the call.
 
-**Middleware.** `Fn(MiddlewareContext<O>, Next) -> impl Future<Output = Outcome> + Send`. `Next::run(self)` consumes the rest of the chain and resolves `ChainOutcome::{Dispatched, TakenOver, Cancelled}` or the failure the rest raised; dropping `Next` takes the invocation over. A second call does not compile. `Next::run` is live while the middleware's own future runs: a `Next` first polled after that future settled, such as one a spawned task or a shared slot kept, continues nothing and returns the `next-misuse` defect (`Plugin "…" called next() after its middleware returned.`). A `Next` a spawned task polled before the middleware returned holds the chain open until it settles, as an awaited one does. The rest of the chain runs on its own task, so dropping a `Next` future mid-flight (a timeout, a `select!` branch) never cancels the action: it runs to its end, its regions and provided values close, and the entry, once its middleware returns, reports what the rest settled with, its failure included, because no caller received it. `MiddlewareContext { options: Option<O>, own_options, spellings, graph, command, request: Option<Request>, unknown_command, invoked_by, host, out, signal, log }` with `view()`, `select_view(name)`, `option::<T>(name)`, `on_shutdown`, `on_suspend`, `on_resume`; `own_options.option::<T>(name)` reads as every by-name read does, over the plugin's own global options and the local options its `on_command_attach` hook declared on the routed Command, each absent unless a pass of the run validated it and none of its occurrences faulted; `own_options.validated(name)` says whether the record holds the option, which separates one that validated as omitted (reading its default or `None`) from one that is absent. `own_option(name)` returns `Option<Arc<OptionNode>>`, the graph's node for one of the plugin's own options by declared name, supplied or not, so a plugin names its option by `reported_spelling(&node)` or `node.name()` after a rename. `Spellings::get(name)` and `Spellings::iter()` read the spellings in name order. `Request { values, passthrough, stdin }` holds the routed Command's arguments and local options by name. Activation decides whether the middleware joins the chain; there is nothing to load. A `Next` a test's `middleware_context` builds resolves with the outcome the test stated instead of continuing a chain.
+**Middleware.** `Fn(MiddlewareContext<Globals>, Next) -> impl Future<Output = Outcome> + Send`, over the plugin's `Globals` above. `Next::run(self)` consumes the rest of the chain and resolves `ChainOutcome::{Dispatched, TakenOver, Cancelled}` or the failure the rest raised; dropping `Next` takes the invocation over. A second call does not compile. `Next::run` is live while the middleware's own future runs: a `Next` first polled after that future settled, such as one a spawned task or a shared slot kept, continues nothing and returns the `next-misuse` defect (`Plugin "…" called next() after its middleware returned.`). A `Next` a spawned task polled before the middleware returned holds the chain open until it settles, as an awaited one does. The rest of the chain runs on its own task, so dropping a `Next` future mid-flight (a timeout, a `select!` branch) never cancels the action: it runs to its end, its regions and provided values close, and the entry, once its middleware returns, reports what the rest settled with, its failure included, because no caller received it. `MiddlewareContext<Globals> { options: Option<Globals>, own_options, spellings, graph, command, request: Option<Request>, unknown_command, invoked_by, host, out, signal, log }` with `view()`, `select_view(name)`, `option::<T>(name)`, `on_shutdown`, `on_suspend`, `on_resume`; `own_options.option::<T>(name)` reads as every by-name read does, over the plugin's own global options and the local options it attached to the routed Command, by its hook or its typed set, each absent unless a pass of the run validated it and none of its occurrences faulted; `own_options.validated(name)` says whether the record holds the option, which separates one that validated as omitted (reading its default or `None`) from one that is absent. `own_option(name)` returns `Option<Arc<OptionNode>>`, the graph's node for one of the plugin's own options by declared name, supplied or not, so a plugin names its option by `reported_spelling(&node)` or `node.name()` after a rename. `Spellings::get(name)` and `Spellings::iter()` read the spellings in name order. `Request { values, passthrough, stdin }` holds the routed Command's arguments and local options by name. Activation decides whether the middleware joins the chain; there is nothing to load. A `Next` a test's `middleware_context` builds resolves with the outcome the test stated instead of continuing a chain.
 
 The chain is `invocation::chain`. A plugin's middleware joins it when its activation is `Always`, or when any option it lists is supplied after the input-source stage (a token in any spelling, a variable, or a configuration fill; a declared default never activates, nor does a configuration fill validation dropped). Entries run in installation order; the boundary past the last one raises the held fault, else resolves the view selection (`view-selection`: a name the result does not hold, or any name on a Command with no result, naming the plugin that selected it), builds the routed Command's providers, and dispatches the action. An entry reports `TakenOver` when its middleware returned without continuing, `Cancelled` in its place on a cancelled run, and, when its middleware handled the failure of `next` and returned, `Dispatched` if the action ran and `TakenOver` otherwise. Under a held fault other than an unknown command, core runs one more validation pass, for `own_options` alone, over the plugins' options whose tokens parsed, none of whose occurrences faulted, and that no earlier pass reached, including a hook's option on a group. The held fault stays the one raised. The run's view selection is `plugins::middleware::ViewSelection`, which the failure path reads for its view and media type.
 
@@ -1644,13 +1648,13 @@ The chain is `invocation::chain`. A plugin's middleware joins it when its activa
 
 **Transform selection.** `MiddlewareContext::set_transform(ResultTransform)` assigns the run's transform. `transform() -> Option<ResultTransform>` returns a clone of the assigned handle, or `None`. The last assignment before the dispatch boundary wins, and an assignment after the boundary has no effect. `MiddlewareContext::invoked_by` is `InvokedBy::Argv` or `InvokedBy::Name`, so a middleware can name inputs as the operator supplied them.
 
-**Options on groups.** A group can declare local options. Routing reads them from the same table as global options. The spelling binds at the Command where routing ends. Under the held missing-subcommand fault, a group option that a hook declared validates for that plugin's `own_options`. A group has no action or request.
+**Options on groups.** A group can declare local options. Routing reads them from the same table as global options. The spelling binds at the Command where routing ends. Under the held missing-subcommand fault, a group option that a plugin attached validates for that plugin's `own_options`. A group has no action or request.
 
 <a name="formatter-options"></a>
 
 **Formatter options.** The formatter adds the control option `--format` to every Command that declares a result. It adds `--fields` only when it supplies a missing `json` or `jsonl` view. A Command whose author declares both views can declare its own `fields` option. If that Command has no such option, supplying `--fields` gives the misplaced-option error, or the unknown-option error when there is no Command to name (exit 2). The formatter hides both control options on groups for routing. A group's `--format` accepts `json` and `jsonl`, with `ndjson` as an alias of `jsonl`, and sets the run's media type. Its `--fields` is parsed and validated for the formatter's own options. The group has no result to transform.
 
-On a result Command the formatter records the views it appended in the `@loomcli/plugins/format/provided-views` Command extension. For a valid request, `--fields` sets a JSON transform when one of those views is selected. If the operator requests field selection on another view, the formatter raises an `InputError` with exit 2 before it calls `next.run()`. A help middleware installed after the formatter therefore has no chance to take over the refusal. The refusal names the available formatter views and options. With a held fault, the formatter leaves the fault to the boundary. A refusal for an invocation by name uses `fields` and `format` in place of their CLI spellings.
+On a result Command the formatter records the views it appended in the `@loomcli/plugins/format/provided-views` Command extension. For a valid request, `--fields` sets a JSON transform when one of those views is selected. If the operator requests field selection on another view, the formatter raises an `InputError` with exit 2 before it calls `next.run()`. A help middleware installed after the formatter therefore has no chance to take over the refusal. The refusal names the available formatter views and options. With a held fault, the formatter leaves the fault to the boundary. A refusal for an invocation by name uses the two options' public names in place of their CLI spellings, `fields` and `format` unless the application renamed them.
 
 `--fields` is repeatable and each occurrence takes a comma list of literal top-level keys. An empty key is invalid. The transform keeps the named keys in request order, using the first occurrence of a repeated name and omitting keys absent from an individual object. It checks keys against the whole object, the union of keys in an array of objects, or the first row of a rows result. An empty collection stays empty. The action has run by then, so an unknown key and a value that is not an object never fail the run. The run prints the keys it holds, prints a value that is not an object unchanged, and warns on stderr, as [Selecting fields](../../../docs/plugins/format.md#selecting-fields) states. A transform is synchronous, so it polls each `Out::warn` once, which takes the warning's place in stderr's order ahead of what the action writes next. It sends a write that is still pending on a channel, and the middleware finishes it while the rest of the chain runs.
 

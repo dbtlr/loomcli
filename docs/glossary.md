@@ -54,7 +54,7 @@ The immutable value an authoring call returns. Each authoring call returns a new
 _Avoid_: Builder, definition object, config
 
 **Authoring call**:
-One of the calls that produce a new declaration: `argument()`, `option()`, `options()`, `globalOption()`, `exclusive()`, `oneRequired()`, `requiredTogether()`, `requires()`, `stdin()`, `alias()`, `visibleAlias()`, `result()`, `rows()`, `views()`, `command()`, `action()`, and `extend()`. The set a declaration still offers is part of its type, so the calling order is a compile-time rule for an author; a plugin's lifecycle hook makes the same calls but `options()`, with their types erased, and the closures `action()` applies do not bind it. A hook declares its options one by one.
+One of the calls that produce a new declaration: `argument()`, `option()`, `options()`, `globalOption()`, `exclusive()`, `oneRequired()`, `requiredTogether()`, `requires()`, `stdin()`, `alias()`, `visibleAlias()`, `result()`, `rows()`, `views()`, `command()`, `action()`, and `extend()`. The set a declaration still offers is part of its type, so the calling order is a compile-time rule for an author; a plugin's lifecycle hook makes the same calls, with `attachOptions()` in place of `options()` and their types erased, and the closures `action()` applies do not bind it.
 _Avoid_: Builder method, chain step
 
 **Action**:
@@ -108,11 +108,15 @@ A Command input declared through `stdin()` that consumes no command-line word an
 _Avoid_: Stdin argument, stdin option, stream parameter
 
 **Local option**:
-An option declared on one Command, by its author or by a plugin's lifecycle hook, whose value reaches that Command's action and the request a middleware reads. An author's option is in the action's types; a hook's is present in the value at run time and absent from those types, and a middleware reads either untyped. Local options never inherit along a path, so an author's option on a group reaches no action, and routing reads it there as a parent's own option; a lifecycle hook's option on a group reaches its plugin's middleware alone.
+An option declared on one Command, by its author or by a plugin, whose value reaches that Command's action and the request a middleware reads. A plugin's local option is an attached option. An author's option is in the action's types; an attached option is present in the value at run time and absent from those types, and a middleware reads either untyped. Local options never inherit along a path, so an author's option on a group reaches no action, and routing reads it there as a parent's own option; an attached option on a group reaches its plugin's middleware alone.
 _Avoid_: Command option, scoped option
 
+**Attached option**:
+A local option a plugin puts on a Command, through its `onCommandAttach` hook or its `localOptions`. It is the plugin's own option, as its global options are: its middleware reads it under `ownOptions`, and every rule for a hook-declared option holds for it whichever way it was attached.
+_Avoid_: Injected option, plugin option (for an attached option)
+
 **Declared name**:
-The exact string an argument or option is declared under, which is the key its action reads. An option's own long spelling, when it has one, is the declared name verbatim; each of its aliases adds another long spelling. An [option edit](#authoring) can give an option of a set or a plugin another name on the Commands that receive it, its public name.
+The exact string an argument or option is declared under, which is the key its action reads. An option's own long spelling, when it has one, is the declared name verbatim; each of its aliases adds another long spelling. An [option edit](#inputs) can give an option of a set, or one a plugin attaches, another name, its public name, which is then its key and its long spelling.
 _Avoid_: Key (when the spelling is meant), label
 
 **Public name**:
@@ -124,7 +128,7 @@ A change an application or a set's user makes to an option someone else declared
 _Avoid_: Override (a view's replacement), option setting, remap (an unknown-option hook's claim)
 
 **Spelling**:
-A token form the parser accepts for an option: the long form, the short form, an alias's long form, or a generated negative form. Diagnostics about supplied input name the spelling; diagnostics about a declaration name the declared name.
+A token form the parser accepts for an option: the long form, the short form, an alias's long form, or a generated negative form. Diagnostics about supplied input name the spelling; diagnostics about a declaration name the option by its public name.
 _Avoid_: Flag name, syntax, alias (for the long form the declared name derives)
 
 **Reported spelling**:

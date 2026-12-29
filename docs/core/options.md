@@ -521,11 +521,15 @@ notes: Option "--log-group" requires option "--label". Supply it as well, or rem
 
 ```ts sketch
 interface OptionEdit { readonly name: string }
-// Keys: the declared name of each option in the set.
-withOptions(edits: { readonly [declared: string]: OptionEdit }): OptionSet;
+// `Names` maps each option's declared name to its name in this set, which `Configs` is keyed by.
+interface OptionSet<Configs, Names = { readonly [Name in keyof Configs]: Name }> {
+  withOptions<const Edits extends { readonly [Declared in keyof Names]?: OptionEdit }>(
+    edits: Edits, // a key outside `Names` does not compile
+  ): OptionSet<Renamed<Configs, Names, Edits>, RenamedNames<Names, Edits>>;
+}
 ```
 
-- **Keyed by the declared name.** An edit's key is the name the option has in `optionSet()`, after any number of renames, so `stampOptions.withOptions({ stamp: { name: 'tag' } }).withOptions({ stamp: { name: 'label' } })` names the option `label`. A key the set never declared fails to compile. Editors complete the declared names.
+- **Keyed by the declared name.** An edit's key is the name the option has in `optionSet()`, after any number of renames, so `stampOptions.withOptions({ stamp: { name: 'tag' } }).withOptions({ stamp: { name: 'label' } })` names the option `label`. A key the set never declared fails to compile, and editors complete the declared names. On a set typed as the plain `OptionSet`, whose names no type holds, such a key is the [`@loomcli/core/option-edit-unmatched`](diagnostics.md#loomclicoreoption-edit-unmatched) fault at the call.
 - **The last name wins.** An option an edit leaves out keeps the name it had. Naming the option by its declared name restores it.
 - **A rename keeps no old spelling.** The old name is free for another option, and typing it is an unknown option.
 - **One batch.** Every edit of one call applies at once, so `{ from: { name: 'to' }, to: { name: 'from' } }` swaps two names. Two options left with one name are the [`@loomcli/core/option-declared-twice`](diagnostics.md#loomclicoreoption-declared-twice) fault at the call, and a spelling an alias of another option holds is [`@loomcli/core/spelling-taken`](diagnostics.md#loomclicorespelling-taken). A new name meets every rule an option's name meets.
