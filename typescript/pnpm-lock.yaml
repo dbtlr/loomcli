@@ -364,6 +364,18 @@ importers:
         specifier: workspace:*
         version: link:../../packages/core
 
+  examples/configuration-file:
+    dependencies:
+      '@loomcli/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@loomcli/plugins':
+        specifier: workspace:*
+        version: link:../../packages/plugins
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
   examples/file-or-stdin:
     dependencies:
       '@loomcli/core':

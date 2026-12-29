@@ -6,7 +6,7 @@ Each lesson is a small application that teaches one technique. Read its source, 
 
 Install [rustup](https://rustup.rs). Cargo then installs the toolchain that `rust/rust-toolchain.toml` pins the first time it runs in `rust/`, so a lesson needs no other setup.
 
-Each lesson runs from `rust/` with the command its README gives.
+Each lesson runs from `rust/` with the command its README gives. [Read a setting from a configuration file](configuration-file/README.md) runs from its own folder.
 
 ## Basics
 
@@ -20,6 +20,7 @@ Each lesson runs from `rust/` with the command its README gives.
 ## Capabilities
 
 - [How do I read the same input from a file or from stdin?](file-or-stdin/README.md) Read a file or stdin.
+- [How do I read a setting from a configuration file?](configuration-file/README.md) Read a setting from a configuration file.
 - [How do I print one result in several formats?](structured-result/README.md) Render a structured result.
 - [How do I choose a table's columns and alignment?](table-columns/README.md) Choose columns and alignment for a table.
 - [How do I let an agent call my command?](manifest-and-mcp/README.md) Expose a command through the manifest and MCP.

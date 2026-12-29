@@ -1,0 +1,11 @@
+{
+  "name": "@loom/configuration-file",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@loomcli/core": "workspace:*",
+    "@loomcli/plugins": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}
