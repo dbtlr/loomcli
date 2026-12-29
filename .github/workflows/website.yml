@@ -1,0 +1,166 @@
+name: Publish website
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+# The build runs PR code without credentials. This workflow runs from main,
+# downloads only the triggering run's artifact and treats it as static data.
+permissions: {}
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'dbtlr/loomcli' &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure') &&
+      ((github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main') ||
+       (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.pull_requests[0].number))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: loom-website
+      deployment: false
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: loom-website-${{ github.event.workflow_run.event == 'push' && 'main' || format('pr-{0}', github.event.workflow_run.pull_requests[0].number) }}
+      # An old CI rerun must not displace a newer pending upload.
+      queue: max
+    env:
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      PR: ${{ github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.pull_requests[0].number || '' }}
+    steps:
+      # A build of another implementation can fail independently of the website.
+      - name: Require the website job to have passed
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100")
+          status=$(jq -er '[.jobs[] | select(.name == "website / ubuntu-latest")] | if length == 1 then .[0].conclusion else error("Missing or ambiguous website job") end' <<< "$jobs")
+          echo "Website job: $status"
+          if [[ "$status" == success ]]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check out the publisher on main
+        if: steps.gate.outputs.publish == 'true'
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        if: steps.gate.outputs.publish == 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.21.0
+
+      - name: Set up Node.js
+        if: steps.gate.outputs.publish == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+
+      - name: Install the pinned Wrangler from main
+        if: steps.gate.outputs.publish == 'true'
+        working-directory: website
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Download this run's site outside the checkout
+        if: steps.gate.outputs.publish == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: loom-website
+          path: ${{ runner.temp }}/site
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+          digest-mismatch: error
+
+      - name: Verify the package and stage only static files
+        if: steps.gate.outputs.publish == 'true'
+        id: stage
+        working-directory: website
+        run: |
+          jq -e '.name == "loom-website" and .routes == [] and (has("route") | not)
+            and .workers_dev and .preview_urls and .previews == {} and .assets.directory == "./dist"' wrangler.json
+          node --input-type=module <<'JS' >> "$GITHUB_OUTPUT"
+          import { stageSite } from './scripts/site-artifact.ts';
+          const sha = stageSite(process.env.RUNNER_TEMP + '/site', 'dist');
+          console.log('built=' + sha);
+          JS
+
+      - name: Check the current target inside the deployment slot
+        if: steps.gate.outputs.publish == 'true'
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILT_SHA: ${{ steps.stage.outputs.built }}
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          if [[ -n "$PR" ]]; then
+            # CI checks out refs/pull/N/merge. Its second parent is the PR head,
+            # even if GitHub has since rebuilt that ref against a newer main.
+            parent=$(gh api "$repo/git/commits/$BUILT_SHA" --jq '.parents[1].sha')
+            [[ "$parent" == "$HEAD_SHA" ]] || { echo "::error::Wrong merge parent"; exit 1; }
+            pull=$(gh api "$repo/pulls/$PR")
+            if ! jq -e '.state == "open" and .base.ref == "main" and .head.repo.full_name == env.GITHUB_REPOSITORY and .head.sha == env.HEAD_SHA' <<< "$pull"; then
+              echo "Skipping a superseded, closed or retargeted pull request."
+              exit 0
+            fi
+          else
+            [[ "$BUILT_SHA" == "$HEAD_SHA" ]] || { echo "::error::Wrong main revision"; exit 1; }
+            current=$(gh api "$repo/git/ref/heads/main" --jq '.object.sha')
+            if [[ "$current" != "$HEAD_SHA" ]]; then
+              echo "Skipping a superseded main build."
+              exit 0
+            fi
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+      - name: Publish to workers.dev
+        if: steps.current.outputs.publish == 'true'
+        id: upload
+        working-directory: website
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          : "${CLOUDFLARE_API_TOKEN:?Configure the loom-website environment}"
+          : "${CLOUDFLARE_ACCOUNT_ID:?Configure the loom-website environment}"
+          wrangler=node_modules/wrangler/bin/wrangler.js
+          if [[ -z "$PR" ]]; then
+            node "$wrangler" deploy --config wrangler.json --message "$HEAD_SHA"
+          else
+            result=$(node "$wrangler" preview --name "pr-$PR" --config wrangler.json --ignore-base-config --json)
+            url=$(jq -er '.preview.urls[] | select(test("^https://[a-z0-9-]+[.][a-z0-9-]+[.]workers[.]dev/?$"))' <<< "$result")
+            echo "url=$url" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Link the preview on the pull request
+        if: steps.upload.outputs.url != ''
+        id: comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW_URL: ${{ steps.upload.outputs.url }}
+          BUILT_SHA: ${{ steps.stage.outputs.built }}
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          marker='<!-- loom-website-preview -->'
+          body="$marker
+          [Open the website preview]($PREVIEW_URL) for PR head $HEAD_SHA.
+          [CI built merge commit $BUILT_SHA](https://github.com/$GITHUB_REPOSITORY/actions/runs/$RUN_ID)."
+          comments=$(gh api --paginate "$repo/issues/$PR/comments?per_page=100")
+          id=$(jq -sr --arg marker "$marker" '[.[].[] | select(.user.login == "github-actions[bot]" and (.body | startswith($marker)))][0].id // empty' <<< "$comments")
+          if [[ -n "$id" ]]; then
+            gh api -X PATCH "$repo/issues/comments/$id" -f body="$body" --silent
+          else
+            gh api -X POST "$repo/issues/$PR/comments" -f body="$body" --silent
+          fi

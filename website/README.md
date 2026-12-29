@@ -25,10 +25,10 @@ pnpm fix       # apply lint and formatting fixes
 pnpm test      # build, then test the built pages in Chromium
 ```
 
-Three more checks cover the parts that publish the site. Run them after `pnpm test`, because the last two read its build.
+Three more checks cover the parts that publish the site. The workflow tests use Bash and jq, with local stand-ins for GitHub and Wrangler. Run them after `pnpm test`, because the last two read its build.
 
 ```sh
-pnpm test:ci        # how CI decides which jobs a change needs
+pnpm test:ci        # CI routing and website publishing checks
 pnpm pack:site      # collect the build and its Cloudflare settings in packed/
 pnpm check:packed   # serve packed/ with Wrangler and check every file
 ```
