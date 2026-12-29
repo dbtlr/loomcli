@@ -39,6 +39,14 @@ pnpm check:packed   # serve packed/ with Wrangler and check every file
 
 The first time, install the test browser with `pnpm exec playwright install chromium`. The tests serve the site on `127.0.0.1:4327`. Set `LOOM_WEBSITE_TEST_PORT` to use another port.
 
+## Project language
+
+The URL determines the project language. TypeScript keeps the existing paths. Rust adds `/rust/` before the same topic path. Both languages have Getting started and Build with an agent, which keeps the `guides/start-a-new-tool/` path. The other two Guides, both Cookbook recipes and Formatter are currently TypeScript only. The [Formatter Markdown links](#read-the-formatter-answer-as-markdown) keep their existing paths and scope.
+
+The homepage defaults to TypeScript and remembers the last explicit language choice on this browser when storage is available. Opening a shared link shows the language in the URL regardless of that preference. Switching languages opens the matching topic and keeps a shared section when possible. If the topic is unavailable, the selector opens Getting started in the chosen language. Back returns to the previous page.
+
+Older links to `/getting-started/#rust`, the numbered Rust subsections and the section about keeping another `loom` command take readers to the Rust setup page. With scripts disabled, the old Rust anchors offer a direct link there. Both language paths, their navigation and the selector work without storage or JavaScript. The homepage then shows both setup requests with their own links. Search, copying and remembering a preference require JavaScript.
+
 ## Where things are
 
 | Path | What it holds |
