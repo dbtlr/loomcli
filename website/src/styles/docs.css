@@ -17,3 +17,47 @@
   --sl-color-white: #242043;
   --sl-color-black: #f9f8f3;
 }
+
+/* Code in the text is amber, as DESIGN.md says. Code blocks keep Starlight's own colors. */
+:root {
+  --code-text: #ffda95;
+  --code-chip: #362c1c;
+  --request-border: #7166b5;
+}
+
+:root[data-theme='light'] {
+  --code-text: #744000;
+  --code-chip: #fbeccd;
+  --request-border: #3d3768;
+}
+
+.sl-markdown-content code:not(:where(pre *, .not-content *)) {
+  padding: 0.125rem 0.25rem;
+  border-radius: 3px;
+  background: var(--code-chip);
+  box-decoration-break: clone;
+  color: var(--code-text);
+  font-variant-ligatures: none;
+}
+
+.sl-markdown-content pre code {
+  font-variant-ligatures: none;
+}
+
+.sl-markdown-content code .whole {
+  white-space: nowrap;
+}
+
+/* A long piece of code can fill the last column, and the table would cut off its edge. */
+.sl-markdown-content :is(th, td):last-child:not(:where(.not-content *)) {
+  padding-inline-end: 0.375rem;
+}
+
+/* Browsers leave out backgrounds when they print, so the text has to be dark in both themes. */
+@media print {
+  :root:root {
+    --code-text: #744000;
+    --code-chip: #fbeccd;
+    --request-border: #3d3768;
+  }
+}

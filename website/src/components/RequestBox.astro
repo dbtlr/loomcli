@@ -1,0 +1,163 @@
+---
+import CodeText from './CodeText.astro';
+
+/** A request the reader copies and sends to their coding agent. Backticks in the text mark code. */
+interface Props {
+  text: string;
+}
+
+const { text } = Astro.props;
+---
+
+<div class="request-box not-content">
+  {/* The script shows the button, which does nothing without it. */}
+  <button type="button" aria-label="Copy request" hidden>
+    <svg class="idle" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M8 8H20V21H8ZM4 16H3V3H15V4"></path>
+    </svg>
+    <svg class="done" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M5 12.5l4.5 4.5L19 7.5"></path>
+    </svg>
+  </button>
+  <p data-request>
+    <CodeText text={text} />
+  </p>
+  <p class="sr-only" role="status"></p>
+</div>
+
+<script>
+  import { startRequestBoxes } from './request-box.ts';
+
+  startRequestBoxes();
+</script>
+
+<style>
+  .request-box {
+    position: relative;
+    margin-block: 1rem;
+    padding: 1rem 4.25rem 1.1rem 1.25rem;
+    border: 1px solid var(--request-border);
+    border-radius: 10px;
+    background: #242043;
+    color: #fffef9;
+    line-height: 1.55;
+  }
+
+  p {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .request-box :global(code) {
+    color: #ffda95;
+    font-family: var(--__sl-font-mono);
+    font-size: 0.88em;
+    font-variant-ligatures: none;
+  }
+
+  /* The script shows the status only when the reader has to finish the copy themselves. */
+  [role='status']:not(.sr-only) {
+    margin-top: 0.75rem;
+    font-weight: 600;
+  }
+
+  button {
+    position: absolute;
+    top: 0.75rem;
+    right: 0.75rem;
+    display: grid;
+    place-items: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    padding: 0;
+    border: 1px solid #aaa4cc;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+  }
+
+  button[hidden],
+  .done,
+  [data-copied] .idle {
+    display: none;
+  }
+
+  [data-copied] .done {
+    display: block;
+  }
+
+  /* Extends the target to 44px around the drawn button. */
+  button::after {
+    position: absolute;
+    inset: -5px;
+    content: '';
+  }
+
+  button:hover,
+  button[data-copied] {
+    border-color: #a8ecd8;
+    background: #a8ecd8;
+    color: #242043;
+  }
+
+  button:focus-visible {
+    outline: 3px solid #ffbc56;
+    outline-offset: 2px;
+  }
+
+  svg {
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentcolor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 1.8;
+  }
+
+  /* The text flows under the button, so that a long request uses the whole width of a phone. */
+  @media (width <= 33.125em) {
+    .request-box {
+      display: flow-root;
+      padding: 1rem;
+      font-size: 0.9375rem;
+    }
+
+    .request-box :global(code) {
+      font-size: 0.8125rem;
+    }
+
+    button {
+      position: relative;
+      top: auto;
+      right: auto;
+      float: right;
+      margin: 0 0 0.5rem 0.75rem;
+    }
+  }
+
+  @media print {
+    .request-box {
+      padding: 1rem 1.25rem;
+      background: none;
+      color: #242043;
+    }
+
+    .request-box :global(code) {
+      color: var(--code-text);
+    }
+
+    button {
+      display: none;
+    }
+  }
+
+  /* Forced colors drop the fill, so the edges need the system's own. */
+  @media (forced-colors: active) {
+    .request-box,
+    button {
+      border-color: CanvasText;
+    }
+  }
+</style>

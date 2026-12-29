@@ -18,7 +18,7 @@ test('a reader finds each language and copies its setup request', async ({ conte
   await expect(page.getByText(`The version is loom v${loomVersion}.`)).toHaveCount(2);
 
   for (const request of homepageRequests) {
-    const block = page.locator('figure').filter({ hasText: request });
+    const block = page.locator('.request-box').filter({ hasText: request });
     await expect(block).toHaveCount(1);
     await block.getByRole('button').click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(request);

@@ -4,6 +4,8 @@ The Loom website includes the homepage, Getting started, Guides, Cookbook recipe
 
 This directory is its own pnpm workspace with its own lockfile. It builds without the packages in `typescript/` or `rust/`, and they don't depend on it. It reads the logo and icon from [`brand/`](../brand).
 
+[The design guide](DESIGN.md) says how the pages look and why. Read it before you change a style or add a component.
+
 ## Run it
 
 You need Node.js 24 or later and pnpm 12.21.0. Run every command from `website/`.
@@ -48,6 +50,8 @@ The first time, install the test browser with `pnpm exec playwright install chro
 | `src/formatter-markdown.ts` | The Markdown files built from the Formatter page |
 | `examples/formatter/` | The example app before and after Formatter, and with JSON as the piped view |
 | `examples/migration/` | The hand-written `rail` tool before and after one command moves to Loom, and the script that compares them |
+| `src/components/RequestBox.astro` | A request that readers copy and send to their coding agent |
+| `src/code-words.ts` | The Markdown step that keeps options such as `--limit` on one line |
 | `src/styles/` | Shared homepage rules, and Loom's fonts and colors for Starlight |
 | `wrangler.json` | The Cloudflare settings, including the production domain |
 | `scripts/` | Packing the site, and the checks of the packed site and of CI |
