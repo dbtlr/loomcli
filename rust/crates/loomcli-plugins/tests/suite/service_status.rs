@@ -1082,3 +1082,24 @@ async fn the_installed_formatter_selects_json_and_jsonl_for_status() {
         )
     );
 }
+
+#[tokio::test]
+async fn status_fails_below_a_link_whose_folder_is_gone_naming_the_unit() {
+    let box_ = installed_linux().await;
+    let unit = box_.unit_path("linux");
+    let folder = unit.parent().unwrap();
+    fs::remove_dir_all(folder).unwrap();
+    std::os::unix::fs::symlink(box_.root.join("gone"), folder).unwrap();
+    let result = run(&box_, &["service", "status"], &Scenario::default()).await;
+    assert_eq!(
+        result,
+        ran(
+            1,
+            "",
+            &format!(
+                "Cannot reach {} because one of its folders is a link to a folder that does not exist. Create that folder or remove the link, then run the command again.\n",
+                unit.display()
+            )
+        )
+    );
+}

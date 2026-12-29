@@ -11,7 +11,7 @@ use super::paths::{dirname, join_path};
 use super::scripts::{
     bash_script, fish_script, nu_script, powershell_script, zsh_installed_script,
 };
-use crate::installation::{absolute_variable, exists, required_home};
+use crate::installation::{InstallationError, absolute_variable, exists, required_home};
 use crate::shell_quoting::{identifier, posix_quoted, powershell_quoted};
 
 /// The shells completion installs for on Linux and macOS, in the order `uninstall` with no shell
@@ -180,7 +180,7 @@ pub(super) fn script_content(shell: Shell, name: &str) -> String {
 fn darwin_bash_startup(home: &Path) -> Result<PathBuf, Error> {
     for file in [".bash_profile", ".bash_login", ".profile"] {
         let candidate = under(home, &[file]);
-        if exists(&candidate)? {
+        if exists(&candidate).map_err(InstallationError::from)? {
             return Ok(candidate);
         }
     }

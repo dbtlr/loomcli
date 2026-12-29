@@ -6,25 +6,13 @@ use std::path::{Path, PathBuf};
 use rustix::fs::{Access, access};
 use rustix::io::Errno;
 
-use super::disk::{self, Observed};
+use super::disk;
 use super::folders::folder_leftovers;
 use super::reach::{
     changed_meanwhile, dangling, has_dangling_link, lstat_if_present, write_failure,
 };
 use super::record::Pending;
 use super::startup::real_path_of;
-
-pub(super) fn exists(path: &Path) -> io::Result<bool> {
-    Ok(lstat_if_present(path, path)?.is_some())
-}
-
-pub(super) fn observe(path: &Path) -> io::Result<Observed> {
-    let observed = disk::observe(path)?;
-    if observed == Observed::Absent && has_dangling_link(&disk::parent_of(path))? {
-        return Err(dangling(path));
-    }
-    Ok(observed)
-}
 
 /// Checks access to `folder`. A refusal the write mapping knows (permission, read-only, a blocked
 /// path) and a dangling link name `named`; another error passes through as it came. Returns false
@@ -44,7 +32,7 @@ fn accessible(named: &Path, folder: &Path, mode: Access) -> io::Result<bool> {
 /// Returns the parents to create, outermost first. Fails if another run removed the folder
 /// the operation needs to write to.
 pub(super) fn check_writable(path: &Path) -> io::Result<Vec<PathBuf>> {
-    let missing = disk::missing_parents_using(path, exists)?;
+    let missing = disk::missing_parents(path)?;
     let named = missing.first().map_or(path, PathBuf::as_path);
     if !accessible(named, &disk::parent_of(named), Access::WRITE_OK)? {
         return Err(changed_meanwhile(named));

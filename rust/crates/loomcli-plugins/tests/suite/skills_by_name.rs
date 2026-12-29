@@ -875,3 +875,61 @@ async fn a_setting_that_names_no_skill_of_the_folder_fails_when_the_folder_is_re
 fn optional_judges_the_name_at_the_call() {
     let _ = skills(Vec::new()).optional("Digest");
 }
+
+/// The sentence of a path below a link whose folder is gone.
+fn dangling(folder: &str) -> String {
+    format!(
+        "Cannot reach {folder} because one of its folders is a link to a folder that does not exist. Create that folder or remove the link, then run the command again."
+    )
+}
+
+#[tokio::test]
+async fn status_fails_below_a_link_whose_folder_is_gone_whether_or_not_the_skill_is_recorded() {
+    for recorded in [false, true] {
+        let sandbox = sandbox();
+        let gone = sandbox.elsewhere.join("gone");
+        fs::create_dir(&gone).unwrap();
+        fs::create_dir_all(sandbox.home.join(".claude")).unwrap();
+        symlink(&gone, sandbox.home.join(".claude/skills")).unwrap();
+        if recorded {
+            child(&sandbox, "install notes --agent claude", shipped()).await;
+        }
+        fs::remove_dir_all(&gone).unwrap();
+        let ran = child(&sandbox, "status --agent claude", shipped()).await;
+        assert_eq!(ran.status, 1, "{}", ran.stdout);
+        assert_eq!(ran.stdout, "");
+        assert_eq!(
+            pinned(&sandbox, &ran.stderr),
+            [dangling("HOME/.claude/skills/notes")]
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_unchanged_skill_fails_when_another_recorded_one_is_below_a_link_whose_folder_is_gone() {
+    for words in [
+        "install review --agent claude",
+        "update review",
+        "status review",
+    ] {
+        let sandbox = sandbox();
+        let gone = sandbox.elsewhere.join("gone");
+        fs::create_dir(&gone).unwrap();
+        symlink(&gone, sandbox.home.join(".claude")).unwrap();
+        child(&sandbox, "install notes --agent claude", shipped()).await;
+        let current = sandbox.elsewhere.join("current");
+        let named = "install review --agent claude";
+        assert_eq!(
+            child_at(&sandbox, named, shipped(), &current).await.status,
+            0
+        );
+        fs::remove_dir_all(&gone).unwrap();
+        let ran = child_at(&sandbox, words, shipped(), &current).await;
+        assert_eq!(ran.status, 1, "{words}: {}{}", ran.stdout, ran.stderr);
+        assert_eq!(
+            pinned(&sandbox, &ran.stderr),
+            [dangling("HOME/.claude/skills/notes")],
+            "{words}"
+        );
+    }
+}

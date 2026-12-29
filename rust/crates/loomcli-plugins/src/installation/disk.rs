@@ -24,7 +24,7 @@ use crate::change_events::record_leftovers;
 
 use sha2::{Digest, Sha256};
 
-use super::reach::read_failure;
+use super::reach::{lstat_if_present, read_failure};
 use super::{Cancellation, InstallationError, read_signal};
 
 /// The permission bits of a file mode, without its file type.
@@ -122,7 +122,9 @@ pub(super) fn is_missing(error: &io::Error) -> bool {
     )
 }
 
-/// The path's own metadata, without following a symbolic link, or `None` when nothing is there.
+/// The path's own metadata, without following a symbolic link, or `None` when nothing is there. A
+/// path below a link whose folder is gone reads as missing, so a caller that would act on that uses
+/// [`exists`], [`observe`], or [`lstat_if_present`].
 pub(crate) fn lstat(path: &Path) -> io::Result<Option<Metadata>> {
     match fs::symlink_metadata(path) {
         Ok(metadata) => Ok(Some(metadata)),
@@ -131,9 +133,11 @@ pub(crate) fn lstat(path: &Path) -> io::Result<Option<Metadata>> {
     }
 }
 
-/// What `path` holds, read without following a symbolic link.
+/// What `path` holds, read without following a symbolic link. A path below a link whose folder is
+/// gone fails naming the path, because it may still hold what the record says once the folder is
+/// back.
 pub fn observe(path: &Path) -> io::Result<Observed> {
-    let Some(metadata) = lstat(path)? else {
+    let Some(metadata) = lstat_if_present(path, path)? else {
         return Ok(Observed::Absent);
     };
     let kind = metadata.file_type();
@@ -152,9 +156,10 @@ pub fn observe(path: &Path) -> io::Result<Observed> {
     Ok(Observed::Special)
 }
 
-/// Whether anything is at `path`, a symbolic link included, without reading it.
+/// Whether anything is at `path`, a symbolic link included, without reading it. A path below a link
+/// whose folder is gone fails, as [`observe`] does.
 pub fn exists(path: &Path) -> io::Result<bool> {
-    Ok(lstat(path)?.is_some())
+    Ok(lstat_if_present(path, path)?.is_some())
 }
 
 /// The suffix that marks a staging file or folder, which recovery removes when a run leaves one.
@@ -471,7 +476,7 @@ pub fn create_directory(path: &Path, mode: Option<u32>) -> io::Result<()> {
 
 /// Removes a directory when it is empty; one that holds anything, or is gone, stays as it is.
 pub fn remove_empty_directory(path: &Path) -> io::Result<()> {
-    if !lstat(path)?.is_some_and(|metadata| metadata.is_dir()) {
+    if !lstat_if_present(path, path)?.is_some_and(|metadata| metadata.is_dir()) {
         return Ok(());
     }
     match fs::remove_dir(path) {
@@ -516,13 +521,6 @@ pub fn real_path(path: &Path) -> io::Result<PathBuf> {
 
 /// The missing directories above `path`, outermost first, which writing it needs created.
 pub fn missing_parents(path: &Path) -> io::Result<Vec<PathBuf>> {
-    missing_parents_using(path, exists)
-}
-
-pub(super) fn missing_parents_using(
-    path: &Path,
-    exists: impl Fn(&Path) -> io::Result<bool>,
-) -> io::Result<Vec<PathBuf>> {
     let mut missing = Vec::new();
     let mut directory = parent_of(path);
     while !exists(&directory)? {

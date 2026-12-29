@@ -9,9 +9,9 @@ use loomcli_core::{Error, FatalError, Host, Log, Out, RunSignal, escape};
 use super::shells::Shell;
 use super::{Verb, messages};
 use crate::installation::{
-    CommittedFile, InstallOutcome, Installed, InstalledFile, PluginRecord, RecordedRead, Refusal,
-    RefusalReason, StartupLine, StartupLinesOutcome, UninstalledLines, digest_of, exists,
-    plugin_file_path, target_refusals,
+    CommittedFile, InstallOutcome, InstallationError, Installed, InstalledFile, PluginRecord,
+    RecordedRead, Refusal, RefusalReason, StartupLine, StartupLinesOutcome, UninstalledLines,
+    digest_of, exists, plugin_file_path, target_refusals,
 };
 
 /// What a child reads from its action: the application, the run, and the lanes it writes.
@@ -82,7 +82,7 @@ pub(super) fn shell_record(record: &Path, shell: Shell) -> PluginRecord {
 
 /// Whether a shell's plugin's file exists in the record's directory.
 pub(super) fn has_plugin_file(record: &Path, shell: Shell) -> Result<bool, Error> {
-    Ok(exists(&plugin_file_path(record, &record_name(shell)))?)
+    Ok(exists(&plugin_file_path(record, &record_name(shell))).map_err(InstallationError::from)?)
 }
 
 /// What a shell's plugin's file records, or the refusal of one that is damaged or holds an unknown
@@ -144,7 +144,7 @@ pub(super) fn script_state(
         .files
         .iter()
         .any(|file| file.path == script && file.digest == digest);
-    if !same || !exists(script)? {
+    if !same || !exists(script).map_err(InstallationError::from)? {
         return Ok(ScriptState::Changed);
     }
     Ok(if recorded.pending || recorded.files.len() != 1 {
