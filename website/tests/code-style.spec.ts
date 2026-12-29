@@ -95,6 +95,25 @@ test('a refused clipboard selects the request and says how to copy it', async ({
   expect(await page.evaluate(() => getSelection()?.toString())).toBe(shown);
 });
 
+for (const theme of ['light', 'dark'] as const) {
+  test(`the ${theme} theme prints dark text, without the backgrounds`, async ({ page }) => {
+    await useTheme(page, theme);
+    await page.goto('/guides/start-a-new-tool/');
+    await page.emulateMedia({ media: 'print' });
+    // Browsers leave out backgrounds by default, so the text has to be dark enough for paper.
+    await page.addStyleTag({ content: '*, *::before { background: none !important; }' });
+    const printed = `.request-box p, .request-box code, ${codeInText}`;
+    expect(await lowestContrast(page, printed)).toBeGreaterThanOrEqual(4.5);
+    await expect(page.locator('.request-box button').first()).toBeHidden();
+  });
+}
+
+test('code blocks show both hyphens too', async ({ page }) => {
+  await page.goto('/getting-started/');
+  const command = page.locator('pre code', { hasText: 'npx --no --' }).locator('span').first();
+  await expect(command).toHaveCSS('font-variant-ligatures', 'none');
+});
+
 test.describe('with JavaScript off', () => {
   test.use({ javaScriptEnabled: false });
 
@@ -127,7 +146,7 @@ for (const theme of ['light', 'dark'] as const) {
   });
 }
 
-test('an option in code shows both hyphens and stays on one line', async ({ page }) => {
+test('a name or an option in code shows every hyphen and stays on one line', async ({ page }) => {
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ height: 900, width });
     for (const path of docsPages) {
@@ -141,10 +160,11 @@ test('an option in code shows both hyphens and stays on one line', async ({ page
             while (words.nextNode()) {
               const text = words.currentNode.textContent ?? '';
               const range = document.createRange();
-              for (const { 0: option, index } of text.matchAll(/(?<![\w./-])-{1,2}[a-z][\w-]*/gu)) {
+              for (const { 0: option, index } of text.matchAll(/[^\s-]*-\S*/gu)) {
                 range.setStart(words.currentNode, index);
                 range.setEnd(words.currentNode, index + option.length);
-                if (range.getClientRects().length > 1) {
+                // Only a longer word, such as a path, may break.
+                if (option.length <= 28 && range.getClientRects().length > 1) {
                   split.push(option);
                 }
               }

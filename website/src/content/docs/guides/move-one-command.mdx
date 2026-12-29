@@ -55,7 +55,7 @@ The tool’s main help page still comes from the old code. The command you moved
 
 Start a new agent session that has the finished tool, but not its code or this conversation. Ask for something the command can answer, and don’t mention an option. For the example in the recipe:
 
-> Using rail, tell me which tracks the next two trains arrive on. Then give me one command that prints only those two track numbers as JSON.
+> Using `rail`, tell me which tracks the next two trains arrive on. Then give me one command that prints only those two track numbers as JSON.
 
 The tracks are 7 and 12. Run the command that the agent gives you, and check that it prints only those two tracks. Each number can have a label, as in `{"track":"7"}`. Look for warnings too. If the agent asks for a field that doesn’t exist, the tool leaves the field out and prints a warning, but the exit status is still zero.
 

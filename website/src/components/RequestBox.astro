@@ -137,6 +137,22 @@ const { text } = Astro.props;
     }
   }
 
+  @media print {
+    .request-box {
+      padding: 1rem 1.25rem;
+      background: none;
+      color: #242043;
+    }
+
+    .request-box :global(code) {
+      color: var(--code-text);
+    }
+
+    button {
+      display: none;
+    }
+  }
+
   /* Forced colors drop the fill, so the edges need the system's own. */
   @media (forced-colors: active) {
     .request-box,
