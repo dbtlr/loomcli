@@ -1,5 +1,3 @@
-import { join } from 'node:path';
-
 import { FatalError, phrasedData } from '@loomcli/core';
 import type { Phrase } from '@loomcli/core';
 
@@ -22,6 +20,7 @@ import {
 } from './project.js';
 import type { Declared } from './settings.js';
 import { statusNote } from './status-notes.js';
+import { folderPath } from './target-plan.js';
 import { recordName, selectedTargets } from './targets.js';
 import type { Place, Target } from './targets.js';
 import type { SkillState, SkillStatus } from './types.js';
@@ -143,7 +142,7 @@ function targetReport(
     throw new FatalError(skillsPhrase('statusRecordUnreadable', run.name, read.refused.path));
   }
   const rows = loaded.map((skill) => {
-    const folder = join(place.directory, skill.name);
+    const folder = folderPath(place.directory, skill.name, read.folders ?? []);
     return rowFor(run, skill, {
       folder,
       held: read.folders?.find((entry) => entry.path === folder),

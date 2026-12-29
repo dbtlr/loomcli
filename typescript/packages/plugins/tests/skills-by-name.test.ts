@@ -13,10 +13,14 @@
  *   skill keeps them all when a version makes one optional. A renamed skill's old folder goes and its
  *   new name is mentioned. A named update acts on that skill alone, where it is recorded.
  * - Uninstalling. A named uninstall removes that skill alone, a skill the application no longer
- *   declares included, and the last one takes the record and the created directories with it.
+ *   declares included, and the last one takes the record and the created directories with it. With
+ *   none to remove, the line speaks for the home folder, or for the one target `--agent` gave.
  * - Overlapping. A run that plans before another commits removes only the folders its own plan named:
  *   an install, an update, and an uninstall of the only skill it read each leave the skill another
  *   run installed since, on disk and in the record.
+ * - One folder by two paths. A skill recorded through a link to the folder `CLAUDE_CONFIG_DIR` names is
+ *   the skill there: `status`, `update`, and a forced install act on it at its recorded path, and it
+ *   stays on disk and recorded once. A folder recorded elsewhere is still removed.
  * - Names. An unknown name fails `install`, `update`, and `status` with exit 2 before a loader runs,
  *   listing every skill. A skill that is not installed gets a line from `update` and `uninstall`.
  * - Refusing. A skill in the way stops only a child that acts on it, and the step that forces past it
@@ -25,7 +29,15 @@
  * - Projects. `--project` installs and reports the same skills.
  * - A folder's skills. Entries without files make a folder's skill optional.
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 
 import { Application, Command } from '@loomcli/core';
@@ -61,8 +73,13 @@ const revised = [
 ];
 
 /** Runs a `skills` child with the shipped skills, or the ones given, and pins the home folder. */
-async function child(box: Box, words: string, entries: readonly SkillEntry[] = shipped) {
-  const result = await run(box, ['skills', ...words.split(' ')], { skills: entries });
+async function child(
+  box: Box,
+  words: string,
+  entries: readonly SkillEntry[] = shipped,
+  env: Record<string, string> = {},
+) {
+  const result = await run(box, ['skills', ...words.split(' ')], { env, skills: entries });
   return { lines: result.stderr === '' ? [] : pinned(box, result.stderr), ...result };
 }
 
@@ -252,6 +269,22 @@ describe('uninstalling', () => {
     expect(held(box, 'agents')).toEqual({ review: '# review v1' });
   });
 
+  it('speaks for the home folder, or for the one target --agent gave, with none to remove', async () => {
+    const box = sandbox();
+    await child(box, 'install --agent agents');
+    const one = await child(box, 'uninstall --agent claude');
+    expect(one.status).toBe(0);
+    expect(one.lines).toEqual([
+      'notes has no skills installed for claude, so there is nothing to remove.',
+    ]);
+    expect(held(box, 'agents')).toEqual({ notes: '# notes v1', review: '# review v1' });
+    await child(box, 'uninstall');
+    const both = await child(box, 'uninstall');
+    expect(both.lines).toEqual([
+      'notes has no skills installed in your home folder, so there is nothing to remove.',
+    ]);
+  });
+
   it('removes the record and the created directories with the last skill', async () => {
     const box = sandbox();
     await child(box, 'install notes review --agent claude');
@@ -301,6 +334,69 @@ describe('overlapping another run', () => {
     expect(result.status).toBe(0);
     expect(Object.keys(held(box))).toEqual(['notes', 'digest']);
     expect(listed(box)).toEqual(['notes', 'digest']);
+  });
+});
+
+/** Installs through a `~/.claude` that links to a folder, which `CLAUDE_CONFIG_DIR` then names. */
+async function linked(words = 'install notes review --agent claude') {
+  const box = sandbox();
+  const real = join(box.elsewhere, 'claude');
+  mkdirSync(real);
+  symlinkSync(real, join(box.home, '.claude'));
+  await child(box, words);
+  return { box, env: { CLAUDE_CONFIG_DIR: real }, real };
+}
+
+describe('one folder by two paths', () => {
+  it('reports and updates the skill at its recorded path', async () => {
+    const { box, env } = await linked();
+    const before = await child(box, 'status notes --agent claude', shipped, env);
+    expect(pinned(box, before.stdout)).toEqual([
+      'notes for claude: current',
+      '  folder  HOME/.claude/skills/notes',
+    ]);
+    const result = await child(box, 'update', revised, env);
+    expect(result.status).toBe(0);
+    expect(result.lines).toEqual([
+      'Updated notes for claude in HOME/.claude/skills/notes.',
+      'Updated review for claude in HOME/.claude/skills/review.',
+    ]);
+    expect(held(box)).toEqual({ notes: '# notes v2', review: '# review v2' });
+    expect(recorded(box, 'claude').folders).toEqual([
+      folderOf(box, 'claude', 'notes'),
+      folderOf(box, 'claude', 'review'),
+    ]);
+  });
+
+  it('leaves the skill a forced install wrote on disk and recorded once', async () => {
+    const { box, env } = await linked();
+    const result = await child(box, 'install notes --agent claude --force', revised, env);
+    expect(result.status).toBe(0);
+    expect(result.lines).toEqual(['Installed notes for claude in HOME/.claude/skills/notes.']);
+    expect(held(box)).toEqual({ notes: '# notes v2', review: '# review v1' });
+    expect(listed(box)).toEqual(['notes', 'review']);
+  });
+
+  it('refuses a folder whose link is gone, and a forced install then records it', async () => {
+    const { box, env, real } = await linked('install notes --agent claude');
+    unlinkSync(join(box.home, '.claude'));
+    const refused = await child(box, 'update', revised, env);
+    expect(refused.status).toBe(1);
+    const result = await child(box, 'install notes --agent claude --force', revised, env);
+    expect(result.status).toBe(0);
+    expect(recorded(box, 'claude').folders).toEqual([join(real, 'skills', 'notes')]);
+    expect(readFileSync(join(real, 'skills', 'notes', 'SKILL.md'), 'utf8')).toBe('# notes v2\n');
+  });
+
+  it('removes a folder recorded at another place', async () => {
+    const { box, real } = await linked('install notes --agent claude');
+    const other = join(box.elsewhere, 'other');
+    const env = { CLAUDE_CONFIG_DIR: other };
+    const result = await child(box, 'update', revised, env);
+    expect(result.status).toBe(0);
+    expect(existsSync(join(real, 'skills', 'notes'))).toBe(false);
+    expect(existsSync(join(other, 'skills', 'notes'))).toBe(true);
+    expect(recorded(box, 'claude').folders).toEqual([join(other, 'skills', 'notes')]);
   });
 });
 

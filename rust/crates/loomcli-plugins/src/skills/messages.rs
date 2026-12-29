@@ -61,10 +61,14 @@ mod sentences {
         )
     }
 
-    /// The line of an uninstall with nothing recorded.
-    pub(super) fn none_to_remove(name: &str) -> String {
+    /// The line of an uninstall with nothing recorded, at the one target `--agent` gave or at both.
+    pub(super) fn none_to_remove(name: &str, target: Option<&str>) -> String {
+        let place = target.map_or_else(
+            || "in your home folder".to_owned(),
+            |target| format!("for {}", shown(target)),
+        );
         format!(
-            "{} has no skills installed in your home folder, so there is nothing to remove.",
+            "{} has no skills installed {place}, so there is nothing to remove.",
             shown(name)
         )
     }

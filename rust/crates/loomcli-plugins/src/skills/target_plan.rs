@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use loomcli_core::Error;
 
 use super::choice::skill_of;
-use super::targets::Place;
+use super::targets::{Place, real_folder};
 use super::wording::RefusedSkills;
 use crate::installation::{
     InstallationError, InstalledFolder, RecordedFolder, Refusal, changed_references,
@@ -39,6 +39,32 @@ impl Recorded {
     fn at(&self, path: &Path) -> Option<&RecordedFolder> {
         self.folders.iter().find(|folder| folder.path == path)
     }
+}
+
+/// The path of a skill's folder at a target: the recorded one when the record lists the same folder
+/// by another path, as through a link, so no child takes the one folder for two and removes what it
+/// wrote; else the one under the skills directory. Links are read only when the paths differ.
+pub(super) fn folder_path(
+    directory: &Path,
+    name: &str,
+    recorded: &[RecordedFolder],
+) -> Result<PathBuf, Error> {
+    let current = directory.join(name);
+    let named = || {
+        recorded
+            .iter()
+            .map(|folder| &folder.path)
+            .filter(|path| skill_of(path) == name)
+    };
+    if named().any(|path| *path == current) {
+        return Ok(current);
+    }
+    for path in named() {
+        if real_folder(path)? == real_folder(&current)? {
+            return Ok(path.clone());
+        }
+    }
+    Ok(current)
 }
 
 /// A recorded target with what a child does there: the folders it writes and the recorded folders it

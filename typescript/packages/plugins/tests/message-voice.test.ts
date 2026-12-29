@@ -129,7 +129,7 @@ const exceptions: VoiceExceptions = {
       },
       '${where}': {
         reason: 'Fixed words, or the target passed through shown.',
-        sites: 1,
+        sites: 2,
       },
     },
     'skills/wording.ts': {

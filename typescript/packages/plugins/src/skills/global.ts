@@ -21,7 +21,14 @@ import type { LoadedSkill } from './load.js';
 import { skillsPhrase } from './phrases.js';
 import { checkRemoval, removeFolders } from './removals.js';
 import type { Declared } from './settings.js';
-import { isUnchanged, onlyRemoves, records, unrecorded, wantedAt } from './target-plan.js';
+import {
+  folderPath,
+  isUnchanged,
+  onlyRemoves,
+  records,
+  unrecorded,
+  wantedAt,
+} from './target-plan.js';
 import type { NamedFolder, Recorded, Wanted } from './target-plan.js';
 import { globalPlaces, recordName, selectedTargets } from './targets.js';
 import type { Place, Target } from './targets.js';
@@ -47,9 +54,13 @@ const none = 0;
 /** The Commands that write the skills of a target. */
 type WritingVerb = 'install' | 'update';
 
-/** The folders of the loaded skills under a skills directory. */
-function foldersIn(directory: string, loaded: readonly LoadedSkill[]): NamedFolder[] {
-  return loaded.map(({ files, name }) => ({ files, name, path: join(directory, name) }));
+/** The folders of the loaded skills at a target, each at its path there. */
+function foldersAt({ place, recorded }: Recorded, loaded: readonly LoadedSkill[]): NamedFolder[] {
+  return loaded.map(({ files, name }) => ({
+    files,
+    name,
+    path: folderPath(place.directory, name, recorded),
+  }));
 }
 
 /** The skills a child acts on, with their files, and the name of every declared skill, in install order. */
@@ -292,7 +303,7 @@ async function chosenTargets(
   const targets = recordedBy(where, acting, 'install').map((entry) => {
     const skills =
       verb === 'update' ? loaded.skills.filter(({ name }) => records(entry, name)) : loaded.skills;
-    return wantedAt(entry, foldersIn(entry.place.directory, skills), removes);
+    return wantedAt(entry, foldersAt(entry, skills), removes);
   });
   return {
     loaded,
@@ -448,7 +459,7 @@ async function uninstallGlobal(run: ChildRun, { agent, choice }: UninstallReques
     .map((entry) => wantedAt(entry, [], (folder) => choice.acts(skillOf(folder))))
     .filter(({ removing }) => removing.length > none);
   if (recording.length === none && choice.named.length === none) {
-    await run.success(skillsPhrase('noSkillsToRemove', run.name));
+    await run.success(skillsPhrase('noSkillsToRemove', run.name, agent));
     return;
   }
   await removeTargets(where, recording);

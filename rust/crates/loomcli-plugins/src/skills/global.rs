@@ -11,7 +11,7 @@ use super::Declared;
 use super::choice::Choice;
 use super::load::{LoadedSkill, RunSkills, load_for_run};
 use super::removals::{check_removal, remove_folders};
-use super::target_plan::{NamedFolder, Recorded, Wanted};
+use super::target_plan::{NamedFolder, Recorded, Wanted, folder_path};
 use super::targets::{Place, SkillTarget, global_places, selected_targets};
 use super::wording::{RefusedSkills, force_steps, install_step};
 use super::{WritingVerb, messages};
@@ -35,15 +35,18 @@ pub(super) fn record_name(target: SkillTarget) -> String {
     format!("skills.{}", target.as_str())
 }
 
-/// The folders of the loaded skills under a skills directory.
-fn folders_in<'a>(
-    directory: &Path,
+/// The folders of the loaded skills at a target, each at its path there.
+fn folders_at<'a>(
+    Recorded { place, folders, .. }: &Recorded,
     loaded: impl Iterator<Item = &'a LoadedSkill>,
-) -> Vec<NamedFolder> {
+) -> Result<Vec<NamedFolder>, Error> {
     loaded
-        .map(|skill| NamedFolder {
-            name: skill.name.clone(),
-            folder: InstalledFolder::new(directory.join(&skill.name), skill.files.clone()),
+        .map(|skill| {
+            let path = folder_path(&place.directory, &skill.name, folders)?;
+            Ok(NamedFolder {
+                name: skill.name.clone(),
+                folder: InstalledFolder::new(path, skill.files.clone()),
+            })
         })
         .collect()
 }
@@ -271,11 +274,11 @@ async fn chosen_targets(
                 .skills
                 .iter()
                 .filter(|skill| !updating || recorded.records(&skill.name));
-            let wanted = folders_in(&recorded.place.directory, skills);
-            Wanted::new(recorded, wanted, removes)
+            let wanted = folders_at(&recorded, skills)?;
+            Ok(Wanted::new(recorded, wanted, removes))
         })
-        .filter(|entry| !updating || !entry.is_idle())
-        .collect();
+        .filter(|entry| !updating || !entry.as_ref().is_ok_and(Wanted::is_idle))
+        .collect::<Result<_, Error>>()?;
     Ok(Chosen { targets, loaded })
 }
 
@@ -393,7 +396,8 @@ pub(super) async fn uninstall_global(
         .filter(|entry| !entry.is_idle())
         .collect();
     if recording.is_empty() && choice.is_plain() {
-        return run.out.success(&messages::none_to_remove(run.name)).await;
+        let line = messages::none_to_remove(run.name, agent.map(SkillTarget::as_str));
+        return run.out.success(&line).await;
     }
     for entry in &recording {
         check_removal(&record, entry)?;

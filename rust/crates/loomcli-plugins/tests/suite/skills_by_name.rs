@@ -6,7 +6,8 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use loomcli_core::Build;
@@ -311,6 +312,133 @@ async fn an_uninstall_names_the_one_target_agent_gave_when_the_other_has_the_ski
         ["notes has not installed the skill review for claude, so there is nothing to remove."]
     );
     assert_eq!(held(&sandbox, AGENTS), holds(&[("review", "# review v1")]));
+}
+
+#[tokio::test]
+async fn an_uninstall_with_none_to_remove_speaks_for_the_home_folder_or_the_one_target() {
+    let sandbox = sandbox();
+    child(&sandbox, "install --agent agents", shipped()).await;
+    let one = child(&sandbox, "uninstall --agent claude", shipped()).await;
+    assert_eq!(one.status, 0);
+    assert_eq!(
+        pinned(&sandbox, &one.stderr),
+        ["notes has no skills installed for claude, so there is nothing to remove."]
+    );
+    assert_eq!(
+        held(&sandbox, AGENTS),
+        holds(&[("notes", "# notes v1"), ("review", "# review v1")])
+    );
+    child(&sandbox, "uninstall", shipped()).await;
+    let both = child(&sandbox, "uninstall", shipped()).await;
+    assert_eq!(
+        pinned(&sandbox, &both.stderr),
+        ["notes has no skills installed in your home folder, so there is nothing to remove."]
+    );
+}
+
+/// Installs through a `~/.claude` that links to a folder, and answers that folder.
+async fn linked(sandbox: &Sandbox, words: &str) -> PathBuf {
+    let real = sandbox.elsewhere.join("claude");
+    fs::create_dir(&real).unwrap();
+    symlink(&real, sandbox.home.join(".claude")).unwrap();
+    child(sandbox, words, shipped()).await;
+    real
+}
+
+/// Runs a child with these skills and `CLAUDE_CONFIG_DIR`.
+async fn child_at(sandbox: &Sandbox, words: &str, entries: Vec<Entry>, claude: &Path) -> Ran {
+    let scenario = Scenario::default()
+        .skills(entries)
+        .env("CLAUDE_CONFIG_DIR", claude.to_str().unwrap());
+    child_in(sandbox, words, scenario).await
+}
+
+/// The path a target records its skill at.
+fn path_of(folder: &Path) -> String {
+    folder.to_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn a_skill_recorded_through_a_link_is_reported_and_updated_at_that_path() {
+    let sandbox = sandbox();
+    let real = linked(&sandbox, "install notes review --agent claude").await;
+    let before = child_at(&sandbox, "status notes --agent claude", shipped(), &real).await;
+    assert_eq!(
+        pinned(&sandbox, &before.stdout),
+        [
+            "notes for claude: current",
+            "  folder  HOME/.claude/skills/notes",
+        ]
+    );
+    let ran = child_at(&sandbox, "update", revised(), &real).await;
+    assert_eq!(ran.status, 0);
+    assert_eq!(
+        pinned(&sandbox, &ran.stderr),
+        [
+            "Updated notes for claude in HOME/.claude/skills/notes.",
+            "Updated review for claude in HOME/.claude/skills/review.",
+        ]
+    );
+    assert_eq!(
+        held(&sandbox, CLAUDE),
+        holds(&[("notes", "# notes v2"), ("review", "# review v2")])
+    );
+    assert_eq!(
+        recorded(&sandbox, CLAUDE).folders,
+        [
+            path_of(&folder_of(&sandbox, CLAUDE, "notes")),
+            path_of(&folder_of(&sandbox, CLAUDE, "review")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_forced_install_keeps_the_skill_it_wrote_through_another_path() {
+    let sandbox = sandbox();
+    let real = linked(&sandbox, "install notes review --agent claude").await;
+    let spelled = sandbox.home.join("..").join("elsewhere").join("claude");
+    for claude in [real, spelled] {
+        let words = "install notes --agent claude --force";
+        let ran = child_at(&sandbox, words, revised(), &claude).await;
+        assert_eq!(ran.status, 0);
+        assert!(!ran.stderr.contains("Removed"), "{}", ran.stderr);
+        assert_eq!(
+            held(&sandbox, CLAUDE),
+            holds(&[("notes", "# notes v2"), ("review", "# review v1")])
+        );
+        assert_eq!(listed(&sandbox, CLAUDE), ["notes", "review"]);
+    }
+}
+
+#[tokio::test]
+async fn a_folder_whose_link_is_gone_refuses_and_a_forced_install_then_records_it() {
+    let sandbox = sandbox();
+    let real = linked(&sandbox, "install notes --agent claude").await;
+    fs::remove_file(sandbox.home.join(".claude")).unwrap();
+    let refused = child_at(&sandbox, "update", revised(), &real).await;
+    assert_eq!(refused.status, 1);
+    let words = "install notes --agent claude --force";
+    let ran = child_at(&sandbox, words, revised(), &real).await;
+    assert_eq!(ran.status, 0);
+    let notes = real.join("skills/notes");
+    assert_eq!(recorded(&sandbox, CLAUDE).folders, [path_of(&notes)]);
+    assert_eq!(
+        fs::read_to_string(notes.join("SKILL.md")).unwrap(),
+        "# notes v2\n"
+    );
+}
+
+#[tokio::test]
+async fn a_folder_recorded_at_another_place_is_removed() {
+    let sandbox = sandbox();
+    let real = linked(&sandbox, "install notes --agent claude").await;
+    let other = sandbox.elsewhere.join("other");
+    let ran = child_at(&sandbox, "update", revised(), &other).await;
+    assert_eq!(ran.status, 0);
+    assert!(!real.join("skills/notes").exists());
+    let notes = other.join("skills/notes");
+    assert!(notes.exists());
+    assert_eq!(recorded(&sandbox, CLAUDE).folders, [path_of(&notes)]);
 }
 
 #[tokio::test]
