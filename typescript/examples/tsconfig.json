@@ -16,6 +16,7 @@
     { "path": "middleware-option" },
     { "path": "manifest-and-mcp" },
     { "path": "option-from-environment" },
-    { "path": "shared-options" }
+    { "path": "shared-options" },
+    { "path": "configuration-file" }
   ]
 }

@@ -1,0 +1,16 @@
+[package]
+name = "configuration-file"
+description = "The Read a setting from a configuration file lesson: hello.json supplies --greeting."
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+loomcli-core = { path = "../../crates/loomcli-core" }
+loomcli-plugins = { path = "../../crates/loomcli-plugins", features = ["config"] }
+serde = { workspace = true }

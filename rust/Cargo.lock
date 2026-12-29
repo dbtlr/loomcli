@@ -179,6 +179,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "configuration-file"
+version = "0.0.0"
+dependencies = [
+ "loomcli-core",
+ "loomcli-plugins",
+ "serde",
+]
+
+[[package]]
 name = "conformance-harness"
 version = "0.23.0"
 dependencies = [
