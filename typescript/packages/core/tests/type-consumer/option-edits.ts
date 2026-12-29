@@ -5,6 +5,7 @@ import type {
   CommandAttachHook,
   Middleware,
   MiddlewareContext,
+  OptionEdit,
   OptionNode,
   OptionSet,
   OptionsOf,
@@ -368,6 +369,40 @@ new Application('kit', { plugins: [tracing()] }).action(({ options }) => {
   const trace: boolean = options.trace;
   return trace;
 });
+
+// An edit of the letter or the alias lists keeps the key, after a rename too.
+const lettered = labels.withOptions({ stamp: { aliases: ['tag'], short: 'l' } });
+new Command('list').options(lettered).action(({ options, out }) => out.print(options.label ?? ''));
+stampOptions.withOptions({ stamp: { short: false, visibleAliases: [] } });
+new Command('list')
+  .options(stampOptions.withOptions({ stamp: { short: 'x' } }))
+  .action(({ options, out }) => out.print(options.stamp ?? ''));
+// @ts-expect-error TS2322: A short spelling is one ASCII letter.
+stampOptions.withOptions({ stamp: { short: 'xy' } });
+// An edit typed to hold a name it may not state names no key.
+declare const optional: { readonly name?: 'tag' };
+// @ts-expect-error TS2375: The option may keep its name or take another.
+stampOptions.withOptions({ stamp: optional });
+
+// A plugin's global option keeps its earlier name through an edit of its letter.
+const global = plugin('@acme/global', {
+  options: { detail: { short: 'd', type: 'boolean' } },
+})
+  .withOptions({ detail: { name: 'verbose' } })
+  .withOptions({ detail: { short: 'v' } });
+new Application('notes', { plugins: [global] }).action(({ options, out }) => {
+  const verbose: boolean = options.verbose;
+  return out.print(String(verbose));
+});
+
+// An edit held in a variable keeps its literal name under `as const satisfies`.
+const toTag = { name: 'tag', short: 'x' } as const satisfies OptionEdit;
+new Command('list')
+  .options(stampOptions.withOptions({ stamp: toTag }))
+  .action(({ options, out }) => out.print(options.tag ?? ''));
+declare const anyEdit: OptionEdit;
+// @ts-expect-error TS2375: An edit typed `OptionEdit` may state any name, or none.
+stampOptions.withOptions({ stamp: anyEdit });
 
 export type { PoolOptions };
 export {

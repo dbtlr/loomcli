@@ -219,11 +219,7 @@ type BooleanFacts = Described & Listed & Controlled & OptionExtensions & {
 };
 
 type CheckedEdits<Options extends PluginOptions, Attached extends string, Edits> = Edits & Readonly<Record<Exclude<keyof Edits, keyof Options | Attached>, never>> & (string extends keyof Options ? unknown : {
-    readonly [Declared in keyof Edits & keyof Options]: Edits[Declared] extends {
-        readonly name: infer Name extends string;
-    } ? {
-        readonly name: NameConstraint<Name>;
-    } : unknown;
+    readonly [Declared in keyof Edits & keyof Options]: NameRule<Edits[Declared]>;
 });
 
 export declare class CommandBuilder<Args, Options, Globals, State extends CommandMethod = CommandMethod, Result = unknown, Stdin extends StdinContext = StdinContext, Provided = {}, CommandName extends string = string, Paths = unknown> {
@@ -396,9 +392,7 @@ type EditedConfigs<Configs extends AnyConfigs, Names extends SetNames, Edits> = 
     readonly [Declared in keyof Names as EditedName<Names, Edits, Declared>]: Configs[Names[Declared]];
 };
 
-type EditedName<Names extends SetNames, Edits, Declared extends keyof Names> = Declared extends keyof Edits ? Edits[Declared] extends {
-    readonly name: infer Name extends string;
-} ? Name : Names[Declared] : Names[Declared];
+type EditedName<Names extends SetNames, Edits, Declared extends keyof Names> = Declared extends keyof Edits ? StatedName<Edits[Declared], Names[Declared]> : Names[Declared];
 
 type EditedNames<Names extends SetNames, Edits> = string extends keyof Names ? SetNames : {
     readonly [Declared in keyof Names]: EditedName<Names, Edits, Declared>;
@@ -525,11 +519,7 @@ interface LiteralNameFault {
 }
 
 type LiteralNames<Edits> = {
-    readonly [Declared in keyof Edits]: Edits[Declared] extends {
-        readonly name: infer Name extends string;
-    } ? {
-        readonly name: NameConstraint<Name>;
-    } : unknown;
+    readonly [Declared in keyof Edits]: NameRule<Edits[Declared]>;
 };
 
 type LocalKeys<Child> = Child extends {
@@ -539,6 +529,8 @@ type LocalKeys<Child> = Child extends {
 } ? keyof Options : never;
 
 type LowercaseLetter = 'a' | 'b' | 'c' | 'd' | 'e' | 'f' | 'g' | 'h' | 'i' | 'j' | 'k' | 'l' | 'm' | 'n' | 'o' | 'p' | 'q' | 'r' | 's' | 't' | 'u' | 'v' | 'w' | 'x' | 'y' | 'z';
+
+export type MayStateNone<Edit> = 'name' extends keyof Edit ? {} extends Pick<Edit, 'name'> ? true : undefined extends Edit['name'] ? true : false : true;
 
 type MetByRegistration<Uses extends readonly AnyProvider[], List> = RegistrationVisible extends true ? Answers<RegisteredEnvironment, ProviderGlobals<Uses>> extends true ? List : List & {
     readonly 'The registered Application declares no global option these providers read': ProviderGlobals<Uses>;
@@ -559,6 +551,14 @@ export type NameConstraint<Name extends string, Whole extends string = Name> = {
 ] ? unknown : LiteralNameFault : LiteralNameFault;
 
 type NameHints<Names extends string> = Readonly<Partial<Record<Names | '', true>>>;
+
+export type NameRule<Edit> = 'name' extends keyof Edit ? [
+    Extract<Edit['name'], string>
+] extends [
+    never
+] ? unknown : {
+    readonly name?: MayStateNone<Edit> extends true ? LiteralNameFault : NameConstraint<Extract<Edit['name'], string>>;
+} : unknown;
 
 type NamedArgumentValue<Config extends ArgumentConfig> = Config extends {
     variadic: true;
@@ -753,6 +753,8 @@ interface PresenceRuleFaults {
 
 type PresenceRuleKey = 'required' | 'validateOmitted';
 
+type PriorName<Names, Declared> = Declared extends keyof Names ? Names[Declared] : Declared;
+
 type ProviderClosure<Uses extends readonly AnyProvider[]> = Uses[number] extends infer Member ? Member extends AnyProvider ? AnyProvider extends Member ? Member : Member | ProviderClosure<Member['uses']> : never : never;
 
 type ProviderGlobals<Uses extends readonly AnyProvider[]> = [
@@ -789,9 +791,7 @@ type RegistrationVisible = Register extends {
 } ? true : false;
 
 type RenamedGlobals<Options extends PluginOptions, Names, Edits> = string extends keyof Options ? {} : {
-    readonly [Declared in keyof Options & (keyof Edits | keyof Names)]: Edits extends Readonly<Record<Declared, {
-        readonly name: infer Name extends string;
-    }>> ? Name : Declared extends keyof Names ? Names[Declared] : Declared;
+    readonly [Declared in keyof Options & (keyof Edits | keyof Names)]: Declared extends keyof Edits ? StatedName<Edits[Declared], PriorName<Names, Declared>> : PriorName<Names, Declared>;
 };
 
 type RequirementOf<Child> = Child extends {
@@ -855,6 +855,8 @@ type SingleWordString = ((Presence & Multiplicity & Omission) | (ConditionalPres
     arity?: never;
     implied?: string;
 };
+
+export type StatedName<Edit, Kept> = 'name' extends keyof Edit ? Extract<Edit['name'], string> | (MayStateNone<Edit> extends true ? Kept : never) : Kept;
 
 interface StatedOptionValues<Options extends PluginOptions> {
     readonly [ownOptionValues]: PluginOptionValues<Options>;

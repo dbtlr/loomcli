@@ -12,7 +12,7 @@ use crate::diagnostics::{DiagnosticParts, Finding, Literal, rules};
 use crate::failures::wording::{command_sentence, command_subject, quoted};
 use crate::failures::{DeclarationError, FailureFacts};
 use crate::inputs::collisions::{Party, name_taken, own_name_taken, spelling_taken};
-use crate::inputs::option_edits::{Rename, public_name};
+use crate::inputs::option_edits::{DeclaredEdit, apply_edit};
 use crate::inputs::table::{
     self, BoundVariable, InputSite, OptionOrigin, ScopeOption, Table, check_option_config,
     check_option_name,
@@ -72,6 +72,12 @@ pub(crate) struct OptionInput {
     /// Whether another option of the plugin's on this Command holds the declared name, so the
     /// plugin's code knows this one by the name it was given.
     pub(crate) parted: bool,
+    /// Set when an application's edit replaced a spelling of the option: the short letter it had
+    /// before.
+    pub(crate) respelled: Option<Option<char>>,
+    /// Each name and alias an application's edit took from the option, which the plugin's remap
+    /// words still use.
+    pub(crate) taken: Vec<String>,
 }
 
 impl OptionInput {
@@ -102,12 +108,37 @@ impl OptionInput {
                 .map(|contributor| &*contributor.identity),
             decl: &self.decl,
             site,
+            respelled: self.respelled.is_some(),
         }
     }
 
-    /// Gives the option the name `edits` state for its declared one.
-    pub(crate) fn edit(&mut self, edits: &[Rename]) {
-        self.name = public_name(edits, &self.declared, &self.name).to_owned();
+    /// Applies the edit `edits` hold for the option's declared name, on the `with_options` call of
+    /// the plugin `identity`, and judges the declaration it leaves. A global option is one.
+    pub(crate) fn edit(
+        &mut self,
+        edits: &[DeclaredEdit],
+        identity: &str,
+        global: bool,
+    ) -> Result<(), DeclarationError> {
+        let edited = apply_edit(
+            edits,
+            Some(identity),
+            &self.declared,
+            &self.name,
+            &mut self.decl,
+        )?;
+        self.name = edited.name;
+        self.respelled = edited.respelled;
+        self.taken = edited.taken;
+        if self.respelled.is_some() {
+            let site = if global {
+                plugin_option_site(identity, self)
+            } else {
+                option_site(None, &[], &self.name, &self.decl, self.origin)
+            };
+            check_option_config(&ScopeOption::new(&self.name, &self.decl, site), global)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn site(&self, command: Option<&str>, path: &[String]) -> InputSite {
@@ -712,6 +743,8 @@ impl CommandDeclaration {
             extensions,
             contributor: None,
             parted: false,
+            respelled: None,
+            taken: Vec::new(),
         };
         {
             let mut scope = self.scope_options(&path);
@@ -1019,7 +1052,7 @@ impl CommandDeclaration {
     pub(crate) fn contribute(
         &mut self,
         contributor: &Contributor,
-        edits: &[Rename],
+        edits: &[DeclaredEdit],
         path: &[String],
         globals: &[OptionInput],
     ) -> Result<(), DeclarationError> {
@@ -1033,7 +1066,7 @@ impl CommandDeclaration {
         for input in &mut self.inputs {
             if let InputDeclaration::Option(option) = input {
                 let before = option.name.clone();
-                option.edit(edits);
+                option.edit(edits, &contributor.identity, false)?;
                 moved.push((before, option.name.clone()));
             }
         }

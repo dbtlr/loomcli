@@ -82,7 +82,7 @@ The script uses the workspace's built applications and never rebuilds them. Repe
 
 ## Cases
 
-The shared set has 617 cases.
+The shared set has 627 cases.
 
 | Group file               | Cases | Covers |
 | ------------------------ | ----: | ------ |
@@ -92,7 +92,7 @@ The shared set has 617 cases.
 | `attached-options`       |    20 | The formatter's `--format` renamed `--output` beside an application's own `--format`: both together, a second Command, a group, an unknown command, held faults, `--fields`, help and the manifest; and a plugin's option set renamed and placed by default |
 | `group-options`          |    20 | An option a group declares, before and after a Command that does not take it, and before the group's own name: one and several Commands that do, a hidden Command, a hidden option, a group with an action, an option nobody on the path declares, a near miss, and the formatter's `--format` before the `agents` application's Commands |
 | `interrupted`            |     6 | A source yields one row and fails under piped output, list with and without forced color, table, JSON and JSON Lines |
-| `option-edits`           |    18 | A plugin's global options and the options its Command and child Command declare, renamed beside the application's own `--audit` and `--config`: both names together, the released names, a short spelling, activation from the environment and not from a default, held faults, an unknown option and command, help and the manifest |
+| `option-edits`           |    28 | A plugin's global options and the options its Command and child Command declare, renamed beside the application's own `--audit` and `--config`: both names together, the released names, letters replaced, removed and reused in short groups, replaced alias lists, repeats across spellings, activation from the environment and not from a default, held faults, an unknown option and command, help and the manifest |
 | `outcomes-usage`         |    95 | Every usage failure class, validation issues, option value forms, `--`, plain words such as `-5`, the layout set's range and exclusivity |
 | `outcomes-actions`       |    34 | Results over fixtures and stdin, `--compact` and `--indent`, exit 1 and exit 65 failures, the translator, `-v`, `-vv`, `-q` |
 | `outcomes-formats`       |    27 | `json`, `jsonl`, `ndjson`, `records`, `list`, `table`, a field the rows do not hold, failures under a format, a piped view and a failed piped run |

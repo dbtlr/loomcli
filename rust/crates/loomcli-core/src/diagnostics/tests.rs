@@ -53,9 +53,9 @@ fn every_rule_core_declares_has_one_declaration_a_one_line_headline_and_an_expla
 }
 
 #[test]
-fn the_registry_holds_fifty_five_shared_rules_and_eight_rust_rules() {
-    assert_eq!(rules::ALL.len(), 63);
-    let ports: Vec<&str> = rules::ALL[55..]
+fn the_registry_holds_fifty_six_shared_rules_and_eight_rust_rules() {
+    assert_eq!(rules::ALL.len(), 64);
+    let ports: Vec<&str> = rules::ALL[56..]
         .iter()
         .map(|rule| rule.identity())
         .collect();
@@ -114,7 +114,7 @@ fn reference_rules() -> Vec<(String, String, String)> {
 #[test]
 fn shared_rules_keep_their_pinned_headlines_and_explanations() {
     let reference = reference_rules();
-    assert_eq!(reference.len(), 55);
+    assert_eq!(reference.len(), 56);
     // Explanations adapted under a recorded deviation (docs/deviations.md, Plugins and Providers).
     let adapted = [
         (

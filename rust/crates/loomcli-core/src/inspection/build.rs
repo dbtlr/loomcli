@@ -232,31 +232,46 @@ fn command_node(
     Ok((node, grammar))
 }
 
-/// The long spellings each renamed option would have under its declared name, which its plugin's
-/// remap words can use.
+/// The spellings a plugin's remap words can use for its own options beside the ones the Command's
+/// table holds: the long spellings each renamed option would have under its declared name, and then
+/// each letter, name, and alias an edit took. The first match wins, so a declared name is meant
+/// before a spelling another of the plugin's options lost.
 fn own_spellings(command: &CommandDeclaration, globals: &[OptionInput]) -> Vec<OwnSpelling> {
-    let mut spellings = Vec::new();
+    let mut declared = Vec::new();
+    let mut taken = Vec::new();
     for option in command.options().chain(globals) {
         let Some(contributor) = &option.contributor else {
             continue;
         };
-        if option.own_name() == option.name {
-            continue;
-        }
-        let declared = table::long_spellings(option.own_name(), &option.decl);
+        let own = |declared: String, public: String| OwnSpelling {
+            identity: contributor.identity.to_string(),
+            declared,
+            public,
+        };
         let public = table::long_spellings(&option.name, &option.decl);
-        spellings.extend(
-            declared
+        let under = |name: &str| {
+            table::long_spellings(name, &option.decl)
                 .into_iter()
-                .zip(public)
-                .map(|(declared, public)| OwnSpelling {
-                    identity: contributor.identity.to_string(),
-                    declared,
-                    public,
-                }),
-        );
+                .zip(public.iter().cloned())
+                .map(|(old, public)| own(old, public))
+                .collect::<Vec<_>>()
+        };
+        if option.own_name() != option.name {
+            declared.extend(under(option.own_name()));
+        }
+        let short = option.decl.facts().short;
+        if let Some(Some(letter)) = option.respelled
+            && short != Some(letter)
+            && let Some(spelled) = short
+                .map(|current| format!("-{current}"))
+                .or_else(|| public.first().cloned())
+        {
+            taken.push(own(format!("-{letter}"), spelled));
+        }
+        taken.extend(option.taken.iter().flat_map(|name| under(name)));
     }
-    spellings
+    declared.append(&mut taken);
+    declared
 }
 
 pub(crate) fn result_node(command: &CommandDeclaration) -> Option<ResultNode> {

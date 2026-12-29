@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::failures::DeclarationError;
-use crate::inputs::option_edits::{public_name, read_edits};
+use crate::inputs::option_edits::{SET_RECEIVER, SET_SENTENCE, apply_edit, read_edits};
 use crate::inputs::{OptionDecl, OptionEdits, groups::requirement_members, table::OptionOrigin};
 use crate::inspection::{OptionGroup, OptionGroupKind};
 
@@ -94,14 +94,16 @@ impl OptionSet {
         self
     }
 
-    /// This set with options renamed, each edit keyed by the name `option()` declared the option
-    /// under, whatever earlier edits named it. The option keeps its other settings, the set's
-    /// groups follow it, and its old name is free for another option of a Command. Within the set
+    /// This set with options edited: another name, another short spelling, or other aliases, each
+    /// edit keyed by the name `option()` declared the option under, whatever earlier edits named
+    /// it. The option keeps its other settings, the set's groups follow it, and a name or a letter
+    /// it gives up is free for another option of a Command. Within the set
     /// the old name stays the option's key, so `option()` declares no second option under it.
     ///
-    /// Every edit of one call applies at once, so two options can swap names. A name two options
-    /// would share is `option-declared-twice`, a spelling another option's alias holds is
-    /// `spelling-taken`, and an edit of an option the set never declared is
+    /// Every edit of one call applies at once, so two options can swap names or letters. A name
+    /// two options would share is `option-declared-twice`, a spelling two options are left with is
+    /// `spelling-taken`, a short-only option left without its letter or with an alias is
+    /// `option-edit-spelling`, and an edit of an option the set never declared is
     /// `option-edit-unmatched`, each a fault at this call.
     ///
     /// ```
@@ -141,27 +143,24 @@ impl OptionSet {
     /// Declares each option again under its new name, so every rule about names and spellings
     /// judges the set the edits leave.
     fn renamed(&self, edits: OptionEdits) -> Result<Self, DeclarationError> {
-        const RECEIVER: &str = "OptionSet::new()";
-        let renames = read_edits(RECEIVER, edits)?;
-        if let Some(rename) = renames
-            .iter()
-            .find(|rename| !self.declares(&rename.declared))
-        {
-            return Err(rename.unmatched(
-                RECEIVER,
-                "An option set",
+        let edits = read_edits(SET_RECEIVER, edits)?;
+        if let Some(edit) = edits.iter().find(|edit| !self.declares(&edit.declared)) {
+            return Err(edit.unmatched(
+                SET_RECEIVER,
+                SET_SENTENCE,
                 "which it does not declare",
                 "Name an option the set declares, or remove the edit.",
             ));
         }
         let mut declaration = CommandDeclaration::default();
-        let mut moved: Vec<(&str, &str)> = Vec::new();
+        let mut moved: Vec<(&str, String)> = Vec::new();
         for option in self.declaration.options() {
-            let name = public_name(&renames, &option.declared, &option.name);
+            let mut decl = option.decl.clone();
+            let name = apply_edit(&edits, None, &option.declared, &option.name, &mut decl)?.name;
             declaration.declare_option_in(
                 &option.declared,
-                name,
-                option.decl.clone(),
+                &name,
+                decl,
                 &GlobalTable::default(),
                 OptionOrigin::Set,
             )?;
@@ -176,7 +175,7 @@ impl OptionSet {
                     moved
                         .iter()
                         .find(|(name, _)| *name == member)
-                        .map(|(_, name)| (*name).to_owned())
+                        .map(|(_, name)| name.clone())
                 },
                 true,
             )?;

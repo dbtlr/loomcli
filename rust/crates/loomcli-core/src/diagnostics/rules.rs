@@ -230,6 +230,13 @@ pub(crate) const OPTION_DECLARED_TWICE: DiagnosticRule = diagnostic_rule(
     "An action reads the global options and its Command's own options from one options object, each under its declared name, and the global options, the application's and every installed plugin's, share every Command's one table of spellings. Two options with one name in either leave one of them unreadable.",
 );
 
+/// `@loomcli/core/option-edit-spelling`: Option edit does not fit the option.
+pub(crate) const OPTION_EDIT_SPELLING: DiagnosticRule = diagnostic_rule(
+    "@loomcli/core/option-edit-spelling",
+    "Option edit does not fit the option",
+    "A short-only option has no long spelling, so its letter is the one way to supply it on a command line, and an alias would add the long spelling the option declares it does not have. An edit may replace the letter. It may not remove it or add an alias. An option marked for color, the background, or plain output has long spellings alone, because core reads them from argv before it parses, so an edit may not give it a letter.",
+);
+
 /// `@loomcli/core/option-edit-unmatched`: Option edit matches nothing.
 pub(crate) const OPTION_EDIT_UNMATCHED: DiagnosticRule = diagnostic_rule(
     "@loomcli/core/option-edit-unmatched",
@@ -527,6 +534,7 @@ pub(crate) const ALL: &[DiagnosticRule] = &[
     NEXT_MISUSE,
     OPTION_ARITY,
     OPTION_DECLARED_TWICE,
+    OPTION_EDIT_SPELLING,
     OPTION_EDIT_UNMATCHED,
     OPTION_GROUP,
     OPTIONAL_ARGUMENT_LAST,

@@ -1619,7 +1619,7 @@ fn option_editor(
     let editor = quote::format_ident!("{set}Editor");
     let idents: Vec<_> = fields.iter().map(|field| &field.ident).collect();
     let declared: Vec<_> = names.iter().map(|(_, declared)| declared).collect();
-    let summary = format!("Renames the options of [`{set}`], one field per option.");
+    let summary = format!("Edits the options of [`{set}`], one field per option.");
     let docs = declared
         .iter()
         .map(|name| format!("The edit of the option declared as `{name}`."));

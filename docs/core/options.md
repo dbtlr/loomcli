@@ -546,7 +546,7 @@ interface OptionSet<Configs = AnyConfigs, Names = Readonly<Record<string, string
 
 An edit states any of four properties. These rules hold for a set's edits and for [a plugin's](plugin-contract.md#editing-a-plugins-options).
 
-```ts sketch
+```ts
 import { optionSet } from '@loomcli/core';
 
 const limits = optionSet({
@@ -566,8 +566,8 @@ export const longOnly = limits.withOptions({ 'min-bytes': { short: false } });
 - **`short`.** A letter replaces the short spelling, or adds one to an option that has none. `false` removes it, and changes nothing on an option without one. The name and the aliases stay, so a change of letter alone changes no key.
 - **`aliases` and `visibleAliases`.** Each list replaces the list of that kind whole, and leaves the other as it was. An empty list clears its own. The rules of [option aliases](#option-aliases) then apply to the lists that result: a name both hold is visible, and an alias that repeats the option's public name adds nothing. The option keeps its lists as stated, so an alias that a new name repeats counts again after a later rename. An alias is a spelling and never a key.
 - **One option still.** Every spelling the edit leaves binds the one option, under [Option aliases](#option-aliases): a count adds up across them, a list collects across them, a last-wins option takes the last, and any other option reports the second occurrence.
-- **A marked option.** An option marked [`color`](color.md), [`background`](background.md), or [`plain`](output.md) takes no short spelling, because core reads its long spellings from argv before it parses. An edit that gives it a letter is a declaration error: `@loomcli/core/option-edit-spelling`. A new name or alias is read as the declared ones are.
-- **A short-only option.** `shortOnly` stays as declared, so such an option has its letter alone. An edit can replace the letter and the key. An edit that removes the letter, or that leaves an alias in either list, is a declaration error: `@loomcli/core/option-edit-spelling`. A set raises it at the call, and a plugin's edit raises it where core [judges the edit](plugin-contract.md#editing-a-plugins-options).
+- **A marked option.** An option marked [`color`](color.md), [`background`](background.md), or [`plain`](output.md) takes no short spelling, because core reads its long spellings from argv before it parses. An edit that gives it a letter is a declaration error: [`@loomcli/core/option-edit-spelling`](diagnostics.md#loomclicoreoption-edit-spelling). A new name or alias is read as the declared ones are.
+- **A short-only option.** `shortOnly` stays as declared, so such an option has its letter alone. An edit can replace the letter and the key. An edit that removes the letter, or that leaves an alias in either list, is a declaration error: [`@loomcli/core/option-edit-spelling`](diagnostics.md#loomclicoreoption-edit-spelling). A set raises it at the call, and a plugin's edit raises it where core [judges the edit](plugin-contract.md#editing-a-plugins-options).
 
 A settings constant stays the form for one option. A set is for several options a group of Commands shares, and for the groups over them, which a constant cannot carry. The jsonkit example's Commands that print a JSON value each apply its `jsonLayout` set, `--compact` and `--indent` with an exclusive group over them, and keep `--file` a settings constant.
 

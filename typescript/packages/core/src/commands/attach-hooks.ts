@@ -8,9 +8,10 @@ import {
   authoredNameOf,
   configUnread,
   declaredNameOf,
+  editedOption,
   markApplied,
 } from '../inputs/declarations.js';
-import type { PublicNames } from '../inputs/option-edits.js';
+import type { EditTable } from '../inputs/option-edits.js';
 import type { OptionGroup } from '../inputs/option-groups.js';
 import { declareGroup, membersOf } from '../inputs/option-groups.js';
 import { checkOptionName, spellingMark, compileOptions } from '../inputs/options.js';
@@ -66,8 +67,8 @@ interface AttachState {
   hasAction: boolean;
   /** The plugin that contributed the Command, or one above it, and nothing for an application's. */
   contributor: string | undefined;
-  /** The names the application gave the plugin's options, by declared name. */
-  edits: PublicNames;
+  /** The application's edits of the plugin's options, by declared name. */
+  edits: EditTable;
   identity: string;
   /** The global options of the running hook's plugin. */
   globals: readonly OptionInput[];
@@ -289,18 +290,16 @@ class AttachedCommandValue implements AttachedCommand {
   }
 
   /**
-   * One option under the name it has on the Command: the application's name for the option the hook
-   * declares as `own`, or else the name it came with. The name is judged before the config is read.
+   * One option as it stands on the Command: with the application's edits of the option the hook
+   * declares as `own`, or else as it came. The name is judged before the config is read.
    */
   #named(raw: OptionInput, own: string): OptionInput {
     const { declared, edits, path } = this.#state;
     checkOptionName(raw.name, () => configUnread(inputSite(declared.name, path, raw)));
-    return {
-      config: { ...raw.config },
-      declared: own,
-      kind: 'option',
-      name: edits.get(own) ?? raw.name,
-    };
+    return editedOption(
+      { config: { ...raw.config }, declared: own, kind: 'option', name: raw.name },
+      edits,
+    );
   }
 
   /**

@@ -18,7 +18,7 @@ interface Mark {
 }
 
 /** Whether one option carries a mark: the key, on an option of the mark's type, holding `true`. */
-function isMarked(config: OptionConfig, mark: Mark): boolean {
+function isMarked(config: OptionConfig, mark: Pick<Mark, 'fact' | 'type'>): boolean {
   return config.type === mark.type && config[mark.fact] === true;
 }
 

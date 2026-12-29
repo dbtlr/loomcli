@@ -20,6 +20,7 @@ use loomcli_core::{
     WithOptions,
 };
 use loomcli_plugins::format::format;
+use loomcli_plugins::help::help;
 use loomcli_testing::{MockFields, mock_process};
 use serde_json::{Value, json};
 
@@ -276,4 +277,59 @@ async fn a_renamed_formatter_writes_what_an_untouched_one_writes() {
             "{words:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn an_edit_replaces_the_factorys_short_letter_and_the_refusal_still_names_the_formatter() {
+    let app = reel(format().short('f').with_options(|edits| {
+        edits.named("format").rename("output").short('o');
+    }));
+    let ran = run(&app, &["halls", "-o", "jsonl"]).await;
+    assert_eq!((ran.status, ran.stdout.as_str()), (0, "{\"halls\":3}\n"));
+    let released = run(&app, &["halls", "-f", "jsonl"]).await;
+    assert!(
+        released.stderr.starts_with("reel: Unknown option \"-f\""),
+        "{}",
+        released.stderr
+    );
+}
+
+#[test]
+fn aliasing_the_renamed_formatter_back_to_the_occupied_name_fails_with_both_owners() {
+    let formatter = format().with_options(|edits| {
+        edits.named("format").rename("output").aliases(["format"]);
+    });
+    let fault = reel(formatter).inspect().unwrap_err();
+    assert_eq!(
+        fault.sentence(),
+        "Plugin \"@loomcli/plugins/format\" declares option \"format\", renamed \"output\", with spelling \"--format\" on Command \"shows\", which \"--format\" already uses."
+    );
+}
+
+#[tokio::test]
+async fn an_edit_replaces_or_removes_a_first_party_fixed_letter() {
+    let app = |letter: Option<char>| {
+        Application::new("reel")
+            .plugins([help().with_options(|edits| {
+                let help = edits.named("help");
+                match letter {
+                    Some(letter) => help.short(letter),
+                    None => help.remove_short(),
+                };
+            })])
+            .command(Command::new("shows").rows(list()).action(
+                |ctx: Context<NoInputs, RowsResult<Value>>| async move {
+                    ctx.out.results(programme()).await
+                },
+            ))
+    };
+    let moved = run(&app(Some('H')), &["shows", "-H"]).await;
+    assert_eq!(moved.status, 0, "{}", moved.stderr);
+    let gone = run(&app(None), &["shows", "-h"]).await;
+    assert!(
+        gone.stderr.starts_with("reel: Unknown option \"-h\""),
+        "{}",
+        gone.stderr
+    );
+    assert_eq!(run(&app(None), &["shows", "--help"]).await.status, 0);
 }

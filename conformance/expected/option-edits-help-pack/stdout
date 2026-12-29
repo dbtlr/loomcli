@@ -5,8 +5,12 @@ USAGE
 
 GLOBAL OPTIONS
       --audit <audit>    Name the auditor.
-      --config <config>  Choose a build profile.  (env: KIT_CONFIG)
+  -a, --config <config>  Choose a build profile.  (env: KIT_CONFIG)
   -h, --help             Show this help.
       --manifest         Print this command's manifest as JSON.
-  -a, --trace            Record what the run did.  (env: KIT_AUDIT)
+  -r, --trace            Record what the run did.  (env: KIT_AUDIT)
       --detail <detail>  Choose how much to record. One of: info, debug.  (default: info)
+  -t, --style <style>    Choose how to write the record.
+      --[no-]sign        Sign the record.
+      --tag <tag>        Tag the record.  (repeatable)
+  -y, --tally...         Count the passes.  (alias: --passes)

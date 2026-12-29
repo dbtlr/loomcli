@@ -9,7 +9,7 @@ import type { InputRecords } from '../commands/globals.js';
 import { commandNode } from '../commands/nodes.js';
 import { setFacts } from '../commands/option-sets.js';
 import type { OptionSet } from '../commands/option-sets.js';
-import type { AttachedChild, NameConstraint } from '../commands/types.js';
+import type { AttachedChild, NameRule, StatedName } from '../commands/types.js';
 import { elided, quoteString, spelled } from '../diagnostics/diagnostic-text.js';
 import type { Finding } from '../diagnostics/diagnostic-text.js';
 import { partFinding, pluginOptionSite, slotSite } from '../diagnostics/facts.js';
@@ -26,7 +26,7 @@ import { claimVariables } from '../inputs/bindings.js';
 import { declaredNameOf, editedOption } from '../inputs/declarations.js';
 import type { InputDeclaration, OptionInput } from '../inputs/declarations.js';
 import { editFinding, readEdits, unmatchedEdit } from '../inputs/option-edits.js';
-import type { OptionEdit, OptionEdits, PublicNames } from '../inputs/option-edits.js';
+import type { EditTable, OptionEdit, OptionEdits } from '../inputs/option-edits.js';
 import { compileOptions } from '../inputs/options.js';
 import type { OptionValues } from '../inputs/options.js';
 import { optionDeclaredTwice } from '../inputs/rules.js';
@@ -201,12 +201,12 @@ class PluginDeclaration<
   }
 
   /**
-   * Returns this plugin with some of the options it contributes under other names: its global
-   * options, the options it attaches to Commands, and the options its own Commands declare. Each key
-   * is the name the plugin declares the option under, which the plugin's own code keeps reading it
-   * by. The new name holds wherever the plugin contributes the option, and the old one keeps no
-   * spelling. Every edit of one call applies at once, a later call's name wins, and the receiver
-   * stays as it was.
+   * Returns this plugin with another name, another short spelling, or other aliases for some of the
+   * options it contributes: its global options, the options it attaches to Commands, and the options
+   * its own Commands declare. Each key is the name the plugin declares the option under, which the
+   * plugin's own code keeps reading it by. An edit holds wherever the plugin contributes the option,
+   * and a replaced name keeps no spelling. Every edit of one call applies at once, the last value
+   * stated for each property wins, and the receiver stays as it was.
    *
    * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/plugin-contract.md#editing-a-plugins-options
    */
@@ -232,25 +232,22 @@ type CheckedEdits<Options extends PluginOptions, Attached extends string, Edits>
   (string extends keyof Options
     ? unknown
     : {
-        readonly [Declared in keyof Edits & keyof Options]: Edits[Declared] extends {
-          readonly name: infer Name extends string;
-        }
-          ? { readonly name: NameConstraint<Name> }
-          : unknown;
+        readonly [Declared in keyof Edits & keyof Options]: NameRule<Edits[Declared]>;
       });
 
 /** The public name of each of a plugin's global options an edit renamed, by declared name. */
 type RenamedGlobals<Options extends PluginOptions, Names, Edits> = string extends keyof Options
   ? {}
   : {
-      readonly [Declared in keyof Options & (keyof Edits | keyof Names)]: Edits extends Readonly<
-        Record<Declared, { readonly name: infer Name extends string }>
-      >
-        ? Name
-        : Declared extends keyof Names
-          ? Names[Declared]
-          : Declared;
+      readonly [
+        Declared in keyof Options & (keyof Edits | keyof Names)
+      ]: Declared extends keyof Edits
+        ? StatedName<Edits[Declared], PriorName<Names, Declared>>
+        : PriorName<Names, Declared>;
     };
+
+/** The public name the earlier calls left one global option, which is its declared name without one. */
+type PriorName<Names, Declared> = Declared extends keyof Names ? Names[Declared] : Declared;
 
 /** The public name of one of a plugin's global options. */
 type PublicNameOf<Contributor, Declared extends string> = Contributor extends {
@@ -633,19 +630,19 @@ function plugin<
 }
 
 /**
- * One plugin's value with one more call's edits, whose names win over the earlier calls'. The call
- * judges each name alone, because options on separate Commands may share one and a later call may
- * change it.
+ * One plugin's value with one more call's edits, each property of which wins over the earlier calls'.
+ * The call judges each name and alias alone, because options on separate Commands may share one and a
+ * later call may change it.
  */
 function editPlugin(node: BuiltPlugin, edits: OptionEdits): BuiltPlugin {
   const call = `plugin(${quoteString(node.identity)}, ${elided}).withOptions`;
-  return { ...node, edits: new Map([...node.edits, ...readEdits(call, edits)]) };
+  const owner = pluginSentence(node.identity);
+  return { ...node, edits: readEdits({ call, owner }, edits, node.edits) };
 }
 
 /**
  * One plugin as an Application installs it: its global options and the options its Commands declare
- * under the names the edits give them. An attached option takes its name where it meets its
- * Command.
+ * as the edits leave them. An attached option takes its edit where it meets its Command.
  */
 function editedPlugin(node: BuiltPlugin): BuiltPlugin {
   const { edits, identity } = node;
@@ -678,9 +675,8 @@ function unmatchedPluginEdit(
   if (unmatched === undefined) {
     return undefined;
   }
-  const [declared, name] = unmatched;
-  const call = `plugin(${quoteString(identity)}, ${elided}).withOptions`;
-  return unmatchedEdit(editFinding(call, { [declared]: { name } }, declared), {
+  const [declared, { call, edit }] = unmatched;
+  return unmatchedEdit(editFinding(call, { [declared]: edit }, declared), {
     correction: 'Name an option the plugin contributes, or remove the edit.',
     sentence: `${pluginSentence(identity)} has an edit for option ${quoted(declared)}, which it adds nowhere in this application.`,
   });
@@ -1003,8 +999,8 @@ type AttachHook = (command: AttachedCommand<never>) => AttachedCommand;
 /** One plugin's declarations, read once at its `plugin()` call. */
 interface BuiltPlugin {
   theme: BuiltTheme | undefined;
-  /** The names the application gave the plugin's options, by declared name. */
-  edits: PublicNames;
+  /** What the application's edits state for the plugin's options, by declared name. */
+  edits: EditTable;
   /** The declared names of the options in the plugin's `localOptions`. */
   localNames: ReadonlySet<string>;
   /**

@@ -5,7 +5,7 @@ import { commandSentence, quoted } from '../failures/wording.js';
 import { editedOption } from '../inputs/declarations.js';
 import type { InputDeclaration } from '../inputs/declarations.js';
 import type { ValidatedInputs } from '../inputs/ledger.js';
-import type { PublicNames } from '../inputs/option-edits.js';
+import type { EditTable } from '../inputs/option-edits.js';
 import { renameGroup } from '../inputs/option-groups.js';
 import type { OptionGroup } from '../inputs/option-groups.js';
 import type { StdinConfig } from '../inputs/types.js';
@@ -204,7 +204,7 @@ export function namedState<Globals>(
  */
 function editedState<Args, Options, Globals>(
   state: CommandState<Args, Options, Globals>,
-  edits: PublicNames,
+  edits: EditTable,
 ): CommandState<Args, Options, Globals> {
   const edited = new Map<InputDeclaration, InputDeclaration>();
   const names = new Map<string, string>();
@@ -247,7 +247,7 @@ export function nodeHandle<Args, Options, Globals>(
   return Object.freeze({
     build: (context: BuildContext) => buildCommand(state, context),
     declared: state,
-    edited: (edits: PublicNames) => nodeHandle(name, editedState(state, edits), origin),
+    edited: (edits: EditTable) => nodeHandle(name, editedState(state, edits), origin),
     hasAction: state.action !== undefined,
     name,
     origin,

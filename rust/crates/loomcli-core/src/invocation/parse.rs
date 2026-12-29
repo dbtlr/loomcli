@@ -139,7 +139,7 @@ pub(crate) struct Slot {
     pub(crate) variadic: bool,
 }
 
-/// One long spelling a plugin knows its renamed option by, and the one the Command's table holds.
+/// One spelling a plugin knows its edited option by, and the one the Command's table holds.
 pub(crate) struct OwnSpelling {
     pub(crate) identity: String,
     pub(crate) declared: String,
@@ -155,7 +155,7 @@ pub(crate) struct GrammarCommand {
     /// Each canonical name and alias, with the index of the child it routes to.
     pub(crate) routes: Vec<(String, usize)>,
     pub(crate) arguments: Vec<Slot>,
-    /// The declared spellings of each option of a plugin's that has another name here.
+    /// The declared spellings of each option of a plugin's that has other spellings here.
     pub(crate) own_spellings: Vec<OwnSpelling>,
     pub(crate) action: Option<ErasedAction>,
     pub(crate) hidden: bool,
@@ -166,19 +166,53 @@ pub(crate) struct GrammarCommand {
 
 impl GrammarCommand {
     /// A remap word of the plugin `identity` as the Command's table spells it: a spelling the plugin
-    /// declared an option under here means that option, whatever name an edit gave it.
-    fn own_word(&self, identity: &str, word: &OsStr) -> Option<OsString> {
-        let (name, inline) = long_parts(word);
-        let own = self
-            .own_spellings
-            .iter()
-            .find(|own| own.identity == identity && name == own.declared.as_str())?;
-        let mut public = OsString::from(&own.public);
-        if let Some(value) = inline {
-            public.push("=");
-            public.push(value);
+    /// declared an option under here means that option, whatever an edit named or spelled it. A
+    /// short group becomes one word per letter, because a letter may now be a long spelling.
+    fn own_words(&self, identity: &str, word: &OsStr) -> Vec<OsString> {
+        let own = |spelling: &[u8]| {
+            self.own_spellings
+                .iter()
+                .find(|own| own.identity == identity && own.declared.as_bytes() == spelling)
+                .map(|own| own.public.as_str())
+        };
+        if word.as_bytes().starts_with(b"--") {
+            let (name, inline) = long_parts(word);
+            return vec![match own(name.as_bytes()) {
+                Some(public) => attached(public, inline.map(OsStrExt::as_bytes)),
+                None => word.to_owned(),
+            }];
         }
-        Some(public)
+        let bytes = word.as_bytes();
+        let mut words = Vec::new();
+        let mut moved = false;
+        for index in 1..bytes.len() {
+            let letter = [b'-', bytes[index]];
+            let spelled = own(&letter);
+            moved |= spelled.is_some();
+            let spelling = spelled
+                .map(str::to_owned)
+                .unwrap_or_else(|| String::from_utf8_lossy(&letter).into_owned());
+            let Some(entry) = lookup(&self.table, &spelling) else {
+                let mut unread = OsString::from("-");
+                unread.push(OsStr::from_bytes(&bytes[index..]));
+                words.push(unread);
+                break;
+            };
+            let rest = &bytes[index + 1..];
+            if entry.is_string() || rest.first() == Some(&b'=') {
+                words.push(if spelling.starts_with("--") {
+                    let value = rest.strip_prefix(b"=").unwrap_or(rest);
+                    attached(&spelling, (!rest.is_empty()).then_some(value))
+                } else {
+                    let mut short = OsString::from(&spelling);
+                    short.push(OsStr::from_bytes(rest));
+                    short
+                });
+                break;
+            }
+            words.push(OsString::from(&spelling));
+        }
+        if moved { words } else { vec![word.to_owned()] }
     }
 
     /// The child a word routes to, by canonical name or alias.
@@ -601,6 +635,16 @@ fn separate_value<'g>(
         occurrences: vec![occurrence],
         takes,
     }
+}
+
+/// A long spelling with its value attached after `=`.
+fn attached(spelling: &str, value: Option<&[u8]>) -> OsString {
+    let mut word = OsString::from(spelling);
+    if let Some(value) = value {
+        word.push("=");
+        word.push(OsStr::from_bytes(value));
+    }
+    word
 }
 
 /// Split at the first `=` without converting the spelling or the value to display text.
@@ -1305,8 +1349,9 @@ impl<'g> ReadState<'g> {
             return Some(0);
         }
         for replacement in claim.replacements {
-            let own = self.command.own_word(identity, &replacement);
-            self.apply_replacement(grammar, spelling, own.as_ref().unwrap_or(&replacement));
+            for word in self.command.own_words(identity, &replacement) {
+                self.apply_replacement(grammar, spelling, &word);
+            }
         }
         Some(usize::from(claim.takes_value && inline.is_none()))
     }

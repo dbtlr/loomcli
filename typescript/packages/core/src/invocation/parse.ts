@@ -11,8 +11,8 @@ import {
   UnknownOptionError,
   unknownOptionBeforeArguments,
 } from '../failures/errors.js';
-import type { InputDeclaration } from '../inputs/declarations.js';
-import { emptyValues, isDeclaredName, isSupplied } from '../inputs/options.js';
+import type { InputDeclaration, OptionInput } from '../inputs/declarations.js';
+import { emptyValues, isDeclaredName, isSupplied, longSpellingsOf } from '../inputs/options.js';
 import type { OptionValues, SpellingTable, TableSpelling } from '../inputs/options.js';
 import { ownOption } from '../inputs/own-names.js';
 import type { Phrase } from '../localization/phrase.js';
@@ -1039,31 +1039,82 @@ function applyClaim(
   } else if (!claim.takesValue && attached) {
     hold(state, new UnexpectedValueError(spelling, value ?? ''), false);
   } else {
-    for (const replacement of claim.remap ?? []) {
-      applyReplacement(state, spelling, publicWord(state, source.identity, replacement));
-    }
+    applyRemap(state, source, claim.remap ?? []);
     return claim.takesValue && !attached ? 1 : 0;
   }
   return 0;
 }
 
 /**
- * A remap word as the routed Command's table reads it. A long spelling the claiming plugin wrote
- * with the declared name of an option it contributed there, a global option included, means that
- * option, whatever the application calls it. Every other word reads as it stands.
+ * A remap word as the routed Command's table reads it. A spelling the claiming plugin declared for
+ * an option it contributed there, a global option included, means that option, whatever name or
+ * letter the application gave it. Every other word reads as it stands.
  */
-function publicWord(state: ReadState, identity: string, word: string): string {
+function publicWords(state: ReadState, identity: string, word: string): readonly string[] {
+  return word.startsWith('--')
+    ? [publicLong(state, identity, word)]
+    : publicGroup(state, identity, word);
+}
+
+/**
+ * A long remap word under the public name of the plugin's option it names: the option declared by
+ * that name, or else the one an edit took that name from.
+ */
+function publicLong(state: ReadState, identity: string, word: string): string {
   const [spelling = '', ...rest] = word.split('=');
-  for (const prefix of ['--no-', '--']) {
-    const own = spelling.startsWith(prefix)
-      ? contributed(state, identity, spelling.slice(prefix.length))
-      : undefined;
-    const spelled = own && `${prefix}${own.name}`;
-    if (own && spelled && state.command.table.get(spelled)?.name === own.name) {
-      return [spelled, ...rest].join('=');
+  const readings = [
+    (name: string) => contributed(state, identity, name),
+    (name: string) => robbed(state, identity, ({ names }) => names.includes(name)),
+  ];
+  for (const read of readings) {
+    for (const prefix of ['--no-', '--']) {
+      const own = spelling.startsWith(prefix) ? read(spelling.slice(prefix.length)) : undefined;
+      const spelled = own && `${prefix}${own.name}`;
+      if (own && spelled && state.command.table.get(spelled)?.name === own.name) {
+        return [spelled, ...rest].join('=');
+      }
     }
   }
   return word;
+}
+
+/**
+ * A short remap word with each letter an edit took from the plugin's own option replaced by a
+ * spelling the option has now. The group becomes one word per letter, because a letter may now be a
+ * long spelling. It ends where `readGroup` ends its walk, at a value or an unknown letter.
+ */
+function publicGroup(state: ReadState, identity: string, word: string): readonly string[] {
+  const letters = word.slice(1).match(/./gsu) ?? [];
+  const spellings = letters.map(
+    (letter) => releasedSpelling(state, identity, letter) ?? `-${letter}`,
+  );
+  if (spellings.join('') === letters.map((letter) => `-${letter}`).join('')) {
+    return [word];
+  }
+  const end = spellings.findIndex((spelling, index) => {
+    const option = state.command.table.get(spelling);
+    return option === undefined || option.type === 'string' || letters[index + 1] === '=';
+  });
+  const last = spellings[end];
+  const rest = letters.slice(end + 1).join('');
+  return last === undefined
+    ? spellings
+    : [...spellings.slice(0, end), `${last}${last.startsWith('--') ? attachedToLong(rest) : rest}`];
+}
+
+/** What follows a value letter of a group, as a long spelling carries it. */
+function attachedToLong(rest: string): string {
+  return rest === '' || rest.startsWith('=') ? rest : `=${rest}`;
+}
+
+/** What spells the plugin's own option now that an edit took this letter from it, or nothing. */
+function releasedSpelling(state: ReadState, identity: string, letter: string): string | undefined {
+  const own = robbed(state, identity, ({ short }) => short === letter);
+  if (own === undefined) {
+    return undefined;
+  }
+  const { config, name } = own;
+  return config.short === undefined ? longSpellingsOf(name, config)[0] : `-${config.short}`;
 }
 
 /** The option one plugin contributed to the routed Command, or globally, by its declared name. */
@@ -1079,6 +1130,33 @@ function contributed(
       reader: { identity, names: 'declared' },
     })
   );
+}
+
+/** The option one plugin contributed here, or globally, from which an edit took a spelling. */
+function robbed(
+  { command, hooks }: ReadState,
+  identity: string,
+  took: (taken: NonNullable<OptionInput['taken']>) => boolean,
+): OptionInput | undefined {
+  return [...(hooks?.globals.inputs ?? []), ...command.inputs]
+    .filter((input) => input.kind === 'option')
+    .find(
+      (input) =>
+        input.taken !== undefined &&
+        took(input.taken) &&
+        hooks?.owners.get(input)?.identity === identity,
+    );
+}
+
+/** Applies the words one claim remaps an occurrence to, each under the spellings its options have. */
+function applyRemap(
+  state: ReadState,
+  { identity, option }: { identity: string; option: UnknownOption },
+  remap: readonly string[],
+): void {
+  for (const word of remap.flatMap((own) => publicWords(state, identity, own))) {
+    applyReplacement(state, option.spelling, word);
+  }
 }
 
 /** A replacement is a self-contained option word. Never borrow the operator's next word. */

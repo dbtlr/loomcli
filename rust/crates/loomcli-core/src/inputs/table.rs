@@ -182,6 +182,8 @@ pub(crate) struct ScopeOption<'a> {
     pub(crate) owner: Option<&'a str>,
     pub(crate) decl: &'a OptionDecl,
     pub(crate) site: InputSite,
+    /// Whether an application's edit replaced a spelling of the option.
+    pub(crate) respelled: bool,
 }
 
 impl<'a> ScopeOption<'a> {
@@ -193,6 +195,7 @@ impl<'a> ScopeOption<'a> {
             owner: None,
             decl,
             site,
+            respelled: false,
         }
     }
 
@@ -208,8 +211,13 @@ impl<'a> ScopeOption<'a> {
     }
 
     /// Whether an application's edit gave a plugin's option its name.
-    fn edited(&self) -> bool {
+    fn renamed(&self) -> bool {
         self.owner.is_some() && self.name != self.declared
+    }
+
+    /// Whether an application's edit gave a plugin's option its name or one of its spellings.
+    fn edited(&self) -> bool {
+        self.renamed() || self.owner.is_some() && self.respelled
     }
 
     /// The option as a sentence about its variables names it, after `lead`.
@@ -469,7 +477,7 @@ impl<'a, 'b> Compiling<'a, 'b> {
             ));
         }
         if let Some(first) = self.names.iter().find(|known| known.name == name) {
-            if first.edited() || option.edited() {
+            if first.renamed() || option.renamed() {
                 return Err(name_taken(
                     first.party(Some(self.subject)),
                     option.party(Some(self.subject)),
