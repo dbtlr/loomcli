@@ -1297,15 +1297,26 @@ async fn a_folder_removed_for_both_leaves_no_entry_of_a_stopped_run() {
 }
 
 #[tokio::test]
-async fn a_removed_folder_the_claude_record_lists_by_two_paths_is_never_said_to_stay() {
+async fn a_folder_the_claude_record_lists_by_two_paths_is_never_said_to_stay_for_agents() {
+    for edited in [false, true] {
+        two_paths(edited).await;
+    }
+}
+
+/// Uninstalls a shared folder the claude record lists by two paths, as a stopped run leaves it.
+async fn two_paths(edited: bool) {
     let sandbox = sandbox();
     let real = sandbox.home.join("dotfiles/claude");
     fs::create_dir_all(&real).unwrap();
     fs::create_dir_all(sandbox.home.join(".agents/skills")).unwrap();
     symlink(&real, sandbox.home.join(".claude")).unwrap();
     symlink(sandbox.home.join(".agents/skills"), real.join("skills")).unwrap();
-    child(&sandbox, "install notes --agent claude", shipped()).await;
-    child(&sandbox, "install notes --agent agents --force", shipped()).await;
+    child(&sandbox, "install notes --agent claude", referencing()).await;
+    let force = "install notes --agent agents --force";
+    child(&sandbox, force, referencing()).await;
+    if edited {
+        edit(&sandbox, AGENTS, "notes");
+    }
     let file = record_path(&sandbox, CLAUDE);
     let mut record: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
@@ -1315,8 +1326,12 @@ async fn a_removed_folder_the_claude_record_lists_by_two_paths_is_never_said_to_
     fs::write(&file, format!("{record}\n")).unwrap();
     let ran = child(&sandbox, "uninstall", shipped()).await;
     assert_eq!(ran.status, 0);
-    assert!(!ran.stderr.contains("left in place"), "{}", ran.stderr);
-    assert!(!folder_of(&sandbox, AGENTS, "notes").exists());
+    assert!(
+        !ran.stderr.contains("installed for agents"),
+        "{}",
+        ran.stderr
+    );
+    assert_eq!(folder_of(&sandbox, AGENTS, "notes").exists(), edited);
     assert!(!file.exists());
     assert!(!record_path(&sandbox, AGENTS).exists());
 }
@@ -1361,6 +1376,18 @@ async fn a_target_elsewhere_that_cannot_be_read_stops_no_removal() {
     if is_root {
         return;
     }
+    let moving = self::sandbox();
+    child(&moving, "install notes", shipped()).await;
+    let moved = moving.home.join("moved");
+    let install = child_at(&moving, "install notes --agent claude", shipped(), &moved);
+    let ran = closed(&moving.home.join(".agents"), install).await;
+    assert_eq!(
+        pinned(&moving, &ran.stderr),
+        [
+            "Installed notes for claude in HOME/moved/skills/notes.",
+            "Removed HOME/.claude/skills/notes.",
+        ]
+    );
     let sandbox = shared(shipped).await;
     let record = record_path(&sandbox, AGENTS);
     let ran = closed(&record, child(&sandbox, words, shipped())).await;

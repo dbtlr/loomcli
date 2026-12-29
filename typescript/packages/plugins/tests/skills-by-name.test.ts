@@ -932,27 +932,33 @@ describe('one folder both targets record', () => {
     expect(existsSync(recordPath(box, 'agents'))).toBe(false);
   });
 
-  it('is never said to stay when the claude record lists it by two paths', async () => {
-    const box = sandbox();
-    const real = join(box.home, 'dotfiles', 'claude');
-    mkdirSync(real, { recursive: true });
-    mkdirSync(join(box.home, '.agents', 'skills'), { recursive: true });
-    symlinkSync(real, join(box.home, '.claude'));
-    symlinkSync(join(box.home, '.agents', 'skills'), join(real, 'skills'));
-    await child(box, 'install notes --agent claude');
-    await child(box, 'install notes --agent agents --force');
-    const file = recordPath(box, 'claude');
-    const record = JSON.parse(readFileSync(file, 'utf8'));
-    const [folder] = record.folders;
-    const twice = [folder, { ...folder, path: join(real, 'skills', 'notes') }];
-    writeFileSync(file, `${JSON.stringify({ ...record, folders: twice })}\n`);
-    const result = await child(box, 'uninstall');
-    expect(result.status).toBe(0);
-    expect(result.stderr).not.toContain('left in place');
-    expect(existsSync(folderOf(box, 'agents'))).toBe(false);
-    expect(existsSync(file)).toBe(false);
-    expect(existsSync(recordPath(box, 'agents'))).toBe(false);
-  });
+  it.each([false, true])(
+    'is never said to stay for agents by a second path, edited: %s',
+    async (edited) => {
+      const box = sandbox();
+      const real = join(box.home, 'dotfiles', 'claude');
+      mkdirSync(real, { recursive: true });
+      mkdirSync(join(box.home, '.agents', 'skills'), { recursive: true });
+      symlinkSync(real, join(box.home, '.claude'));
+      symlinkSync(join(box.home, '.agents', 'skills'), join(real, 'skills'));
+      await child(box, 'install notes --agent claude', referenced(1));
+      await child(box, 'install notes --agent agents --force', referenced(1));
+      if (edited) {
+        writeFileSync(notesReference(box), 'mine');
+      }
+      const file = recordPath(box, 'claude');
+      const record = JSON.parse(readFileSync(file, 'utf8'));
+      const [folder] = record.folders;
+      const twice = [folder, { ...folder, path: join(real, 'skills', 'notes') }];
+      writeFileSync(file, `${JSON.stringify({ ...record, folders: twice })}\n`);
+      const result = await child(box, 'uninstall');
+      expect(result.status).toBe(0);
+      expect(result.stderr).not.toContain('installed for agents');
+      expect(existsSync(folderOf(box, 'agents'))).toBe(edited);
+      expect(existsSync(file)).toBe(false);
+      expect(existsSync(recordPath(box, 'agents'))).toBe(false);
+    },
+  );
 
   it.skipIf(process.getuid?.() === 0).each(['folder', 'record'] as const)(
     'reads a %s of a target elsewhere that it may not read as no reason to stop',
@@ -969,6 +975,27 @@ describe('one folder both targets record', () => {
         chmodSync(closed, mode);
       }
       expect(held(box, 'agents')).toEqual({ notes: '# notes v1' });
+    },
+  );
+
+  it.skipIf(process.getuid?.() === 0)(
+    'moves the claude skills while the agents folder may not be read',
+    async () => {
+      const box = sandbox();
+      await child(box, 'install notes');
+      const agents = join(box.home, '.agents');
+      const env = { CLAUDE_CONFIG_DIR: join(box.home, 'moved') };
+      const mode = modeOf(agents);
+      chmodSync(agents, 0o000);
+      try {
+        const result = await child(box, 'install notes --agent claude', shipped, env);
+        expect(result.lines).toEqual([
+          'Installed notes for claude in HOME/moved/skills/notes.',
+          'Removed HOME/.claude/skills/notes.',
+        ]);
+      } finally {
+        chmodSync(agents, mode);
+      }
     },
   );
 
