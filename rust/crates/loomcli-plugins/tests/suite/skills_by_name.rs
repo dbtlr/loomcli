@@ -429,6 +429,64 @@ async fn a_folder_whose_link_is_gone_refuses_and_a_forced_install_then_records_i
 }
 
 #[tokio::test]
+async fn a_skill_a_stopped_run_left_recorded_by_both_paths_is_kept() {
+    for words in ["update", "install notes --agent claude --force"] {
+        let sandbox = sandbox();
+        let real = linked(&sandbox, "install notes --agent claude").await;
+        let current = real.join("skills/notes");
+        let file = record_path(&sandbox, CLAUDE);
+        let mut record: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        let folder = record["folders"][0].clone();
+        record["state"] = "pending".into();
+        record["folders"] = serde_json::json!([
+            { "path": folder["path"], "prior": folder["files"], "intended": null },
+            { "path": path_of(&current), "prior": null, "intended": folder["files"] },
+        ]);
+        fs::write(&file, record.to_string()).unwrap();
+        let ran = child_at(&sandbox, words, revised(), &real).await;
+        assert_eq!(ran.status, 0);
+        assert!(!ran.stderr.contains("Removed"), "{}", ran.stderr);
+        assert_eq!(
+            fs::read_to_string(current.join("SKILL.md")).unwrap(),
+            "# notes v2\n"
+        );
+        let after = recorded(&sandbox, CLAUDE);
+        assert_eq!(after.state, "committed");
+        assert_eq!(
+            after.folders,
+            [
+                path_of(&folder_of(&sandbox, CLAUDE, "notes")),
+                path_of(&current)
+            ]
+        );
+        let status = child_at(&sandbox, "status notes --agent claude", revised(), &real).await;
+        assert!(status.stdout.contains("notes for claude: current"));
+    }
+}
+
+#[tokio::test]
+async fn dots_after_a_folder_that_does_not_exist_name_the_folder_they_spell() {
+    let sandbox = sandbox();
+    child(&sandbox, "install notes --agent claude", shipped()).await;
+    let config = sandbox.home.join(".config");
+    let spelled = config.join("..").join(".claude");
+    let status = child_at(&sandbox, "status notes --agent claude", shipped(), &spelled).await;
+    assert!(status.stdout.contains("notes for claude: current"));
+    let ran = child_at(&sandbox, "update notes", revised(), &spelled).await;
+    assert_eq!(
+        pinned(&sandbox, &ran.stderr),
+        ["Updated notes for claude in HOME/.claude/skills/notes."]
+    );
+    assert_eq!(held(&sandbox, CLAUDE), holds(&[("notes", "# notes v2")]));
+    assert_eq!(
+        recorded(&sandbox, CLAUDE).folders,
+        [path_of(&folder_of(&sandbox, CLAUDE, "notes"))]
+    );
+    assert!(!config.exists());
+}
+
+#[tokio::test]
 async fn a_folder_recorded_at_another_place_is_removed() {
     let sandbox = sandbox();
     let real = linked(&sandbox, "install notes --agent claude").await;

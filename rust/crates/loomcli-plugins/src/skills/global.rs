@@ -275,7 +275,7 @@ async fn chosen_targets(
                 .iter()
                 .filter(|skill| !updating || recorded.records(&skill.name));
             let wanted = folders_at(&recorded, skills)?;
-            Ok(Wanted::new(recorded, wanted, removes))
+            Wanted::new(recorded, wanted, removes)
         })
         .filter(|entry| !updating || !entry.as_ref().is_ok_and(Wanted::is_idle))
         .collect::<Result<_, Error>>()?;
@@ -390,11 +390,11 @@ pub(super) async fn uninstall_global(
 ) -> Result<(), Error> {
     let (places, record) = prepare(run, agent)?;
     let acting = acting_places(run, places, false).await?;
-    let recording: Vec<Wanted> = recorded_by(run, &record, acting, "uninstall")?
+    let mut recording = recorded_by(run, &record, acting, "uninstall")?
         .into_iter()
         .map(|recorded| Wanted::new(recorded, Vec::new(), |name| choice.acts(name)))
-        .filter(|entry| !entry.is_idle())
-        .collect();
+        .collect::<Result<Vec<_>, Error>>()?;
+    recording.retain(|entry| !entry.is_idle());
     if recording.is_empty() && choice.is_plain() {
         let line = messages::none_to_remove(run.name, agent.map(SkillTarget::as_str));
         return run.out.success(&line).await;

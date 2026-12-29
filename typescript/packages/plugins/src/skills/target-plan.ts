@@ -51,16 +51,28 @@ function folderPath(directory: string, name: string, recorded: readonly Recorded
     : (paths.find((path) => realFolder(path) === realFolder(current)) ?? current);
 }
 
+/**
+ * Whether a recorded path reaches a folder the child writes, by the same path or another. A stopped
+ * run can leave one folder recorded by two paths. Links are read only for a skill the child writes
+ * at another path.
+ */
+function isWritten(folder: RecordedFolder, wanted: readonly NamedFolder[]): boolean {
+  return wanted.some(
+    ({ name, path }) =>
+      path === folder.path ||
+      (name === skillOf(folder) && realFolder(path) === realFolder(folder.path)),
+  );
+}
+
 /** A recorded target with the folders it writes, and the recorded ones among the rest it removes. */
 function wantedAt(
   entry: Recorded,
   wanted: readonly NamedFolder[],
   removes: (folder: RecordedFolder) => boolean,
 ): Wanted {
-  const written = new Set(wanted.map(({ path }) => path));
   return {
     ...entry,
-    removing: entry.recorded.filter((folder) => !written.has(folder.path) && removes(folder)),
+    removing: entry.recorded.filter((folder) => removes(folder) && !isWritten(folder, wanted)),
     wanted,
   };
 }

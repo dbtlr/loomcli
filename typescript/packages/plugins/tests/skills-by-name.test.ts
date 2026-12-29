@@ -20,7 +20,8 @@
  *   run installed since, on disk and in the record.
  * - One folder by two paths. A skill recorded through a link to the folder `CLAUDE_CONFIG_DIR` names is
  *   the skill there: `status`, `update`, and a forced install act on it at its recorded path, and it
- *   stays on disk and recorded once. A folder recorded elsewhere is still removed.
+ *   stays on disk and recorded once. A record a stopped run left with both paths loses neither the
+ *   skill nor an entry. A folder recorded elsewhere is still removed.
  * - Names. An unknown name fails `install`, `update`, and `status` with exit 2 before a loader runs,
  *   listing every skill. A skill that is not installed gets a line from `update` and `uninstall`.
  * - Refusing. A skill in the way stops only a child that acts on it, and the step that forces past it
@@ -377,6 +378,19 @@ describe('one folder by two paths', () => {
     expect(listed(box)).toEqual(['notes', 'review']);
   });
 
+  it('takes a `..` after a folder that does not exist as the folder it names', async () => {
+    const box = sandbox();
+    await child(box, 'install notes --agent claude');
+    const env = { CLAUDE_CONFIG_DIR: `${box.home}/.config/../.claude` };
+    const status = await child(box, 'status notes --agent claude', shipped, env);
+    expect(status.stdout).toContain('notes for claude: current');
+    const result = await child(box, 'update notes', revised, env);
+    expect(result.lines).toEqual(['Updated notes for claude in HOME/.claude/skills/notes.']);
+    expect(held(box)).toEqual({ notes: '# notes v2' });
+    expect(recorded(box, 'claude').folders).toEqual([folderOf(box, 'claude', 'notes')]);
+    expect(existsSync(join(box.home, '.config'))).toBe(false);
+  });
+
   it('refuses a folder whose link is gone, and a forced install then records it', async () => {
     const { box, env, real } = await linked('install notes --agent claude');
     unlinkSync(join(box.home, '.claude'));
@@ -387,6 +401,32 @@ describe('one folder by two paths', () => {
     expect(recorded(box, 'claude').folders).toEqual([join(real, 'skills', 'notes')]);
     expect(readFileSync(join(real, 'skills', 'notes', 'SKILL.md'), 'utf8')).toBe('# notes v2\n');
   });
+
+  it.each(['update', 'install notes --agent claude --force'])(
+    '%s keeps the skill a stopped run left recorded by both paths',
+    async (words) => {
+      const { box, env, real } = await linked('install notes --agent claude');
+      const file = recordPath(box, 'claude');
+      const record = JSON.parse(readFileSync(file, 'utf8'));
+      const [{ files, path }] = record.folders;
+      const current = join(real, 'skills', 'notes');
+      const folders = [
+        { intended: null, path, prior: files },
+        { intended: files, path: current, prior: null },
+      ];
+      writeFileSync(file, JSON.stringify({ ...record, folders, state: 'pending' }));
+      const result = await child(box, words, revised, env);
+      expect(result.status).toBe(0);
+      expect(result.stderr).not.toContain('Removed');
+      expect(readFileSync(join(current, 'SKILL.md'), 'utf8')).toBe('# notes v2\n');
+      expect(recorded(box, 'claude')).toMatchObject({
+        folders: [path, current],
+        state: 'committed',
+      });
+      const status = await child(box, 'status notes --agent claude', revised, env);
+      expect(status.stdout).toContain('notes for claude: current');
+    },
+  );
 
   it('removes a folder recorded at another place', async () => {
     const { box, real } = await linked('install notes --agent claude');
