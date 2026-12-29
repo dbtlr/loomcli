@@ -22,7 +22,7 @@ The example keeps the habits of `rail`. Your tool has its own. Answer these ques
 
 - **Which words reach the command?** Find where the tool chooses a command. Loom reads the original arguments, including the command name. If the old code accepts global options before the command name, declare them in Loom too.
 - **What does each reader get?** Compare a terminal with a pipe, with results and without. If a pipe gets tab-separated rows today, for example, declare a second view named `tsv` and add `.views({}, { piped: 'tsv' })` after the result.
-- **What does a repeated option mean?** Loom rejects a repeated option by default. Use `lastWins: true` if the last value wins today, or `multiple: true` if the values add up.
+- **What does a repeated option mean?** Loom rejects a repeated option by default. For an option that takes a value, use `lastWins: true` if the last value wins today, or `multiple: true` if the values add up. For a flag that callers may repeat, use `type: 'count'` and treat any count above zero as on.
 - **Which values are valid?** Reuse the old check instead of writing a new one. In `rail`, `--limit 2.0` works, and a stricter check would break it.
 - **Does any script read an error message?** If one does, keep that text exactly.
 - **Are the names free?** Formatter adds `--format` and `--fields`. If the command already uses one of those names, stop and [read about conflicts](/plugins/format/#what-formatter-adds).
@@ -67,7 +67,7 @@ Declare the command in a new file. It uses the old lookup, table and check:
 <Code code={arrivals} lang="ts" title="arrivals.ts" />
 
 - `console.log` added a newline after the table, so the view adds it now.
-- `style.escape` prints the table as it is. Without it, Loom could read special characters in the data as styling.
+- `style.escape` stops Loom from reading characters in the data as its own styling. If your table has color codes, compare it in a terminal and through a pipe.
 - Help keeps `--help` and `-h` working, and shows an example that another agent can copy.
 - Formatter adds JSON. The table is still the default, in a terminal and through a pipe.
 
@@ -85,8 +85,7 @@ Then send only `arrivals` to Loom. The import is inside the `case`, so the other
 If the tool has a build step, build it. Then make the same calls again and compare the two folders:
 
 ```sh
-sh record.sh after
-diff -r before after
+sh record.sh after && diff -r before after
 ```
 
 `diff` prints each file that changed. To see the call behind a number, such as `8.err`, open `8.status`. For `rail`, three files differ, and each one is a change in wording:
@@ -97,7 +96,7 @@ diff -r before after
 | `rail arrivals --bad` | The error names the unknown option. |
 | `rail arrivals --help` | The help page is new. |
 
-If anything else differs, find the cause before you continue. The script saves output to files, so it doesn’t show what a terminal gets. If your command checks for a terminal, compare those calls there too. On macOS and Linux, the `script` command can save them.
+If anything else differs, find the cause before you continue. Delete the `after` folder before you compare again. If you add a call to the list, record `before` again too, with the old version of the tool. The script saves output to files, so it doesn’t show what a terminal gets. If your command checks for a terminal, compare those calls there too. On macOS and Linux, the `script` command can save them.
 
 ## Check the new output
 
@@ -115,7 +114,7 @@ $ rail arrivals --from Bern --format json
 []
 ```
 
-An exit status of zero doesn’t prove that the fields are right. A misspelled field prints a warning on standard error and empty objects on standard output:
+An exit status of zero doesn’t prove that the fields are right. Loom leaves out a field that doesn’t exist and prints a warning on standard error. If none of the requested fields exists, the objects are empty:
 
 ```console
 $ rail arrivals --limit 1 --format jsonl --fields trakc
@@ -140,4 +139,4 @@ Loom reads some unusual calls differently from the old code. Tell the owner of t
 
 The last one matters to a script that uses `pipefail`, because the whole pipeline then fails. The old status depends on the code and the runtime, so check your own tool.
 
-If a caller relies on the old behavior, handle that case before the call reaches Loom, and add it to `calls.txt`.
+If a caller relies on the old behavior, handle that case before the call reaches Loom, and compare that call too.

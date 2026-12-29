@@ -54,7 +54,7 @@ The first time, install the test browser with `pnpm exec playwright install chro
 
 ## Read the Formatter answer as Markdown
 
-The Guide and Cookbook link to the same answer about adding JSON without changing what an existing script reads. The Formatter page owns that explanation.
+The Add JSON output guide and the Keep a script working recipe link to the same answer about adding JSON without changing what an existing script reads. The Formatter page owns that explanation.
 
 | What to read | Path in the built site |
 | --- | --- |

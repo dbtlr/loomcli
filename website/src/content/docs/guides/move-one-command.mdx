@@ -57,7 +57,7 @@ Start a new session that has the finished tool, but not its code or this convers
 
 > Using rail, tell me which tracks the next two trains arrive on. Then give me one command that prints only those two track numbers as JSON.
 
-Check the answer, and run the command it gives you. An exit status of zero isn’t enough. If a caller asks for a field that doesn’t exist, the command prints a warning and empty objects, and still exits with zero.
+Check the answer, and run the command it gives you. An exit status of zero isn’t enough. If a caller asks for a field that doesn’t exist, the command leaves it out, prints a warning and still exits with zero.
 
 ## Move the next command
 

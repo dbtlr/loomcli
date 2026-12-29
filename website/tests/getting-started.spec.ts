@@ -73,6 +73,8 @@ test('every link leads to a page and a heading that exist, starting from the hom
 });
 
 test('each page names the release it uses and calls no other host', async ({ baseURL, page }) => {
+  // It waits for the network to go quiet on every page the site publishes.
+  test.slow();
   const outside: string[] = [];
   page.on('request', (request) => {
     if (!request.url().startsWith(`${baseURL}/`) && !request.url().startsWith('data:')) {

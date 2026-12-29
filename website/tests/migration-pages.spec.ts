@@ -39,13 +39,14 @@ async function installRail(folder: string) {
   };
 }
 
-/** The lines of a code block. The site renders an empty line as a line break of its own. */
+/** The text a reader copies from a code block, which has no final newline. */
 async function shownFile(page: Page, title: string) {
   const caption = page.locator('figcaption').getByText(title, { exact: true });
   const figure = page.locator('figure').filter({ has: caption });
   await expect(figure, title).toHaveCount(1);
   const lines = await figure.locator('.ec-line .code').allTextContents();
-  return `${lines.map((line) => line.replace(/^\n$/u, '')).join('\n')}\n`;
+  // The site renders an empty line as a line break of its own.
+  return lines.map((line) => line.replace(/^\n$/u, '')).join('\n');
 }
 
 test('a reader goes from setup to each guide and the migration recipe', async ({ page }) => {
@@ -63,7 +64,8 @@ test('the recipe shows the files these checks run', async ({ page }) => {
   await page.goto(recipePath);
   const names = ['calls.txt', 'record.sh', 'before.ts', 'trains.ts', 'arrivals.ts', 'after.ts'];
   for (const name of names) {
-    expect(await shownFile(page, name), name).toBe(await readFile(new URL(name, example), 'utf8'));
+    const source = await readFile(new URL(name, example), 'utf8');
+    expect(`${await shownFile(page, name)}\n`, name).toBe(source);
   }
   await expect(page.locator('main ins')).toHaveCount(2);
 });
@@ -71,6 +73,8 @@ test('the recipe shows the files these checks run', async ({ page }) => {
 test('the recipe’s comparison finds only the changes the page lists', async ({
   page,
 }, testInfo) => {
+  // Each call starts a process of its own, one after another.
+  test.slow();
   const folder = testInfo.outputPath('comparison');
   const rail = await installRail(folder);
   await page.goto(recipePath);
@@ -86,6 +90,11 @@ test('the recipe’s comparison finds only the changes the page lists', async ({
   await rail.use('after');
   const { status, stdout } = await rail.run(compare);
   expect(status).toBe(1);
+  const recorded = await rail.run('cat before/*.status | wc -l; cat after/8.err after/9.err');
+  const [count, ...errors] = recorded.stdout.trim().split('\n');
+  expect(Number(count)).toBe((await shownFile(page, 'calls.txt')).split('\n').length);
+  // The page says that one error names the option and its range, and the other the unknown option.
+  expect(errors.join('\n')).toMatch(/"--limit".* 1 to 4\b[^]*"--bad"/u);
 
   const changed = Array.from(
     stdout.matchAll(/^diff -r before\/(\d+)\.(\w+) /gmu),
@@ -123,30 +132,64 @@ test('every transcript is what the migrated command prints', async ({ page }, te
   }
 });
 
+test('the script records every line, whatever an earlier line does', async ({ page }, testInfo) => {
+  const folder = testInfo.outputPath('recorder');
+  const rail = await installRail(folder);
+  await rail.use('after');
+  const calls = ['rail unknown || exit 7', 'set -e; false', 'cat', 'cd /', 'rail stations'];
+  await writeFile(join(folder, 'calls.txt'), calls.join('\n'));
+  await page.goto(recipePath);
+  await writeFile(join(folder, 'record.sh'), await shownFile(page, 'record.sh'));
+  expect(await rail.run('sh record.sh saved')).toEqual({ status: 0, stderr: '', stdout: '' });
+  const { stdout } = await rail.run('cat saved/*.status');
+  const statuses = [7, 1, 0, 0, 0];
+  expect(stdout.trim().split('\n')).toEqual(
+    calls.map((call, index) => `${call} | exit status ${statuses[index]}`),
+  );
+  // A second run must not look like a fresh comparison.
+  expect((await rail.run('sh record.sh saved')).status).toBe(1);
+});
+
+/** What the page's table says about a call, from what the call really did. */
+function describeCall({ status, stdout }: { status: number; stdout: string }) {
+  const rows = stdout.trimEnd().split('\n').length - 1;
+  let seen = 'Error';
+  if (stdout.startsWith('TIME')) {
+    seen = `Shows ${['no', 'one', 'two', 'three', 'four'][rows]} trains`;
+  } else if (/usage/iu.test(stdout)) {
+    seen = 'Shows help';
+  }
+  return `${seen}, exit status ${status}`;
+}
+
 test('the remaining differences are the ones the page lists', async ({ page }, testInfo) => {
+  // Each call starts a process of its own, one after another.
+  test.slow();
   const rail = await installRail(testInfo.outputPath('differences'));
-  const statuses = async (version: Version) => {
+  await page.goto(recipePath);
+  const rows = page.locator('table').last().locator('tbody tr');
+  await expect(rows).toHaveCount(4);
+  const cells = await Promise.all(
+    (await rows.all()).map((row) => row.locator('td').allInnerTexts()),
+  );
+  const calls = cells
+    .map(([situation = '']) => situation)
+    .filter((text) => text.startsWith('rail '));
+  expect(calls).toHaveLength(3);
+  for (const [column, version] of (['before', 'after'] as const).entries()) {
     await rail.use(version);
-    const attached = await rail.run('rail arrivals -n=2');
-    const grouped = await rail.run('rail arrivals -hn2');
-    const terminated = await rail.run('rail arrivals -- --help');
+    const seen: string[] = [];
+    for (const call of calls) {
+      seen.push(describeCall(await rail.run(call)));
+    }
     // The reader is gone long before the command starts to write.
     const closed = await rail.run(
       '{ sleep 0.5; rail arrivals; echo $? > closed; } | :; cat closed',
     );
-    return [attached, grouped, terminated]
-      .map(({ status }) => status)
-      .concat(Number(closed.stdout));
-  };
-  const before = await statuses('before');
-  const after = await statuses('after');
-  expect({ after, before }).toEqual({ after: [0, 0, 2, 141], before: [2, 2, 0, 0] });
-
-  await page.goto(recipePath);
-  const rows = page.locator('table').last().locator('tbody tr');
-  await expect(rows).toHaveCount(4);
-  for (const [index, row] of (await rows.all()).entries()) {
-    await expect(row.locator('td').nth(1)).toContainText(`status ${before[index]}`);
-    await expect(row.locator('td').nth(2)).toContainText(`status ${after[index]}`);
+    seen.push(`Exit status ${closed.stdout.trim()}`);
+    expect(
+      cells.map((row) => row[column + 1]),
+      version,
+    ).toEqual(seen);
   }
 });
