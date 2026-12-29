@@ -156,22 +156,32 @@ GitHub keeps a build of `main` for 90 days. Keep the directory of each build you
 
 ### Publish a build
 
-Run these commands from `website/`, after `pnpm install --frozen-lockfile`. Sign in with `pnpm exec wrangler login`, and never add Cloudflare credentials to the CI workflow.
+Use a clean, up-to-date checkout of `main`. From `website/`, run `pnpm install --frozen-lockfile` and sign in with `pnpm exec wrangler login`. Never add Cloudflare credentials to the CI build.
+
+Replace `<run-id>` with the verified build's run ID. Stage a temporary copy so the saved build stays unchanged.
 
 ```sh
-site=~/loom-website/<run-id>
-cp _headers "$site/dist/_headers"
-pnpm exec wrangler deploy --dry-run --config "$site/wrangler.json"
-pnpm exec wrangler deploy --config "$site/wrangler.json" --message "$(cat "$site/COMMIT")"
+site="$HOME/loom-website/<run-id>" &&
+  stage=$(mktemp -d) &&
+  cp -R "$site/." "$stage/" &&
+  cp _headers "$stage/dist/_headers" &&
+  commit=$(cat "$stage/COMMIT") &&
+  pnpm exec wrangler deploy --dry-run --config "$stage/wrangler.json" &&
+  pnpm exec wrangler deploy --config "$stage/wrangler.json" --message "$commit"
 ```
 
-Then open the homepage, Getting started and `/plugins/format.md` at the address Wrangler printed. Record the run ID and the commit you published.
+Then open the homepage, Getting started and `/plugins/format.md` at the address Wrangler printed. On the temporary hostname, check that both responses below include `X-Robots-Tag: noindex`. Record the run ID and the commit you published.
+
+```sh
+curl -fsSI https://loom-website.dbs-account.workers.dev/
+curl -fsSI https://loom-website.dbs-account.workers.dev/plugins/format.md
+```
 
 ### Roll back
 
 Disable **Publish website**. Existing runs can still deploy. Cancel queued or waiting runs, or let them finish. Before restoring a build, wait for every in-progress run to finish, including runs still setting up. Keep the workflow disabled until `main` has the fix. After you re-enable publishing, rerun CI for the current `main` to publish that commit.
 
-To restore an earlier build, publish its directory again with the same commands. This needs no new build, and it restores that build's Cloudflare settings too.
+To restore an earlier build, publish its directory again with the same commands. This restores the saved build's `wrangler.json` settings and applies the header rule from current `main`.
 
 Wrangler lists the ten most recent deployable versions. A direct rollback restores that version's headers. If it predates the temporary hostname's `noindex` rule, republish the saved build with the current rule instead. Otherwise, you can roll back directly to the version ID.
 
