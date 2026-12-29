@@ -41,7 +41,7 @@ function run(t: TestContext, id: string, env: Record<string, string> = {}) {
   );
   stub(
     'node',
-    `echo "$@" >> "$CALLS"
+    `echo "$GITHUB_SHA $@" >> "$CALLS"
  if [[ "$2" == preview ]]; then echo "$RESULT"; fi`,
   );
   const result = spawnSync('bash', ['-eo', 'pipefail', '-c', script], {
@@ -50,6 +50,7 @@ function run(t: TestContext, id: string, env: Record<string, string> = {}) {
       PATH: dir + ':' + process.env.PATH,
       GITHUB_OUTPUT: out,
       GITHUB_REPOSITORY: repo,
+      GITHUB_SHA: 'c'.repeat(40),
       CALLS: calls,
       RUN_ID: '412',
       PR: '37',
@@ -130,6 +131,9 @@ test('publish a named isolated preview and return the reusable URL', (t) => {
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.out, 'url=' + url + '\n');
+  assert.equal(result.calls.split(' ')[0], head);
+  assert.ok(result.calls.includes('--message ' + head));
+  assert.ok(result.calls.includes('--tag pr-37'));
   assert.match(result.calls, /wrangler.js preview --name pr-37 --config wrangler.json/);
   assert.notEqual(run(t, 'upload', { RESULT: '{"preview":{"urls":[]}}' }).status, 0);
   assert.notEqual(run(t, 'upload', { CLOUDFLARE_API_TOKEN: '' }).status, 0);

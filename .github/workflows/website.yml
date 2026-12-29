@@ -139,7 +139,9 @@ jobs:
           if [[ -z "$PR" ]]; then
             node "$wrangler" deploy --config wrangler.json --message "$HEAD_SHA"
           else
-            result=$(node "$wrangler" preview --name "pr-$PR" --config wrangler.json --ignore-base-config --json)
+            # workflow_run checks out main. Attribute the preview to the PR instead.
+            result=$(GITHUB_SHA="$HEAD_SHA" node "$wrangler" preview --name "pr-$PR" --config wrangler.json \
+              --ignore-base-config --json --message "$HEAD_SHA" --tag "pr-$PR")
             url=$(jq -er '.preview.urls[] | select(test("^https://[a-z0-9-]+[.][a-z0-9-]+[.]workers[.]dev/?$"))' <<< "$result")
             echo "url=$url" >> "$GITHUB_OUTPUT"
           fi
