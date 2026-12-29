@@ -15,6 +15,8 @@ export default defineConfig({
   integrations: [
     starlight({
       customCss: ['./src/styles/docs.css'],
+      // The shared Guide is imported by both language routes outside the docs collection.
+      markdown: { processedDirs: ['./src/components'] },
       components: {
         PageTitle: './src/components/DocsTitle.astro',
         Search: './src/components/DocsSearch.astro',

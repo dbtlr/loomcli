@@ -31,6 +31,13 @@ test('the shared guide links only to pages in the current language', async ({ pa
       'href',
       `/${language}/getting-started/`,
     );
+    for (const section of [
+      'describe-your-command',
+      'refine-the-behavior',
+      'make-commands-available-to-other-agents',
+    ]) {
+      await expect(page.locator(`main a[href="#${section}"]`)).toHaveCount(1);
+    }
     if (language === 'rust') {
       await expect(page.locator('a[rel=next]')).toHaveCount(0);
       await expect(page.locator('nav.sidebar')).not.toContainText('Cookbook');
@@ -117,6 +124,7 @@ test('404 search prefers a URL prefix, then the explicit choice', async ({ page 
   for (const [path, language] of [
     ['/missing/', 'Rust'],
     ['/typescript/missing/', 'TypeScript'],
+    ['/typescript', 'TypeScript'],
   ] as const) {
     await page.goto(path);
     await page.getByRole('button', { name: 'Search', exact: true }).click();
@@ -165,3 +173,35 @@ test('a shared section stays in view after scrolling and changing language', asy
   await page.getByRole('link', { name: 'TypeScript', exact: true }).click();
   await expect(page).toHaveURL('/typescript/getting-started/#check-the-result');
 });
+
+for (const [initial, chosen] of [
+  ['rust', 'typescript'],
+  ['typescript', 'rust'],
+] as const) {
+  test(`Back to the homepage keeps the ${chosen} request, clipboard and setup link together`, async ({
+    context,
+    page,
+  }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.goto('/');
+    await page.locator(`input[value="${initial}"]`).press('Space');
+    const next = page.getByRole('link', { name: 'Getting started', exact: true });
+    await next.click();
+    await expect(page).toHaveURL(`/${initial}/getting-started/`);
+    await page.locator('details[data-project-language]:visible summary').click();
+    await page
+      .locator(`details[data-project-language]:visible a[data-language="${chosen}"]`)
+      .click();
+    await expect(page).toHaveURL(`/${chosen}/getting-started/`);
+    await page.goBack();
+    await page.goBack();
+    await expect(page.locator(`input[value="${chosen}"]`)).toBeChecked();
+    await expect(next).toHaveAttribute('href', `/${chosen}/getting-started/`);
+    const request = page.locator(`[data-language="${chosen}"] [data-request]`);
+    await expect(request).toBeVisible();
+    await page.getByRole('button', { name: 'Copy setup request' }).click();
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toBe(await request.innerText());
+  });
+}

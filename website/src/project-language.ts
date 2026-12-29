@@ -3,7 +3,8 @@ export type Language = keyof typeof languages;
 export const languageIds = Object.keys(languages) as Language[];
 
 export function pathLanguage(pathname: string) {
-  return languageIds.find((id) => pathname.startsWith(`/${id}/`));
+  const prefix = pathname.split('/')[1];
+  return languageIds.find((id) => id === prefix);
 }
 
 const preference = 'loom-project-language';

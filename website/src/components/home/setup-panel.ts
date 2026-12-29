@@ -58,9 +58,8 @@ export function startSetupPanel() {
     select(preferredLanguage());
   }
   restore();
-  window.addEventListener('pageshow', (event) => {
-    if (event.persisted) restore();
-  });
+  // Back can restore a stale radio after load, even without the back-forward cache.
+  window.addEventListener('pageshow', restore);
 
   panel.addEventListener('change', () => {
     const radio = find(panel, '[name=language]:checked', HTMLInputElement);
