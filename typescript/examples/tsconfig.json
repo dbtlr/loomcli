@@ -10,6 +10,7 @@
     { "path": "subcommands" },
     { "path": "file-or-stdin" },
     { "path": "structured-result" },
+    { "path": "table-columns" },
     { "path": "test-a-command" },
     { "path": "plugin-command" },
     { "path": "middleware-option" },

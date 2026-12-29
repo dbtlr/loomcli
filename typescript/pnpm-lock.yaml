@@ -430,6 +430,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/core
 
+  examples/table-columns:
+    dependencies:
+      '@loomcli/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@loomcli/plugins':
+        specifier: workspace:*
+        version: link:../../packages/plugins
+
   examples/test-a-command:
     dependencies:
       '@loomcli/core':
