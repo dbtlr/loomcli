@@ -13,6 +13,7 @@
     { "path": "test-a-command" },
     { "path": "plugin-command" },
     { "path": "middleware-option" },
-    { "path": "manifest-and-mcp" }
+    { "path": "manifest-and-mcp" },
+    { "path": "option-from-environment" }
   ]
 }

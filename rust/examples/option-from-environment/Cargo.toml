@@ -1,0 +1,14 @@
+[package]
+name = "option-from-environment"
+description = "The Supply an option from the environment lesson: HELLO_GREETING supplies --greeting."
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+loomcli-core = { path = "../../crates/loomcli-core" }
