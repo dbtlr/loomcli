@@ -1,6 +1,6 @@
 # Loom website
 
-The Loom website includes the homepage, Getting started, a Guide, a Cookbook recipe and the Formatter reference. [Astro](https://astro.build) and [Starlight](https://starlight.astro.build) build the static site in `dist/`.
+The Loom website includes the homepage, Getting started, Guides, Cookbook recipes and the Formatter reference. [Astro](https://astro.build) and [Starlight](https://starlight.astro.build) build the static site in `dist/`.
 
 This directory is its own pnpm workspace with its own lockfile. It builds without the packages in `typescript/` or `rust/`, and they don't depend on it. It reads the logo and icon from [`brand/`](../brand).
 
@@ -47,6 +47,7 @@ The first time, install the test browser with `pnpm exec playwright install chro
 | `src/content/docs/` | The documentation pages, on Starlight's own layout |
 | `src/formatter-markdown.ts` | The Markdown files built from the Formatter page |
 | `examples/formatter/` | The example app before and after Formatter, and with JSON as the piped view |
+| `examples/migration/` | The hand-written `rail` tool before and after one command moves to Loom, and the script that compares them |
 | `src/styles/` | Shared homepage rules, and Loom's fonts and colors for Starlight |
 | `wrangler.json` | The Cloudflare settings, including the production domain |
 | `scripts/` | Packing the site, and the checks of the packed site and of CI |
@@ -196,9 +197,9 @@ The [CLI and TypeScript libraries release independently](../docs/maintaining/rel
 
 1. For a CLI release, wait for the npm package, Cargo launcher and GitHub release. Change `loomVersion` in `src/loom-release.ts`.
 2. Follow both updated setup requests in empty projects. Check `loom --version`, the pin and the installed skills, and restore each project from a fresh clone.
-3. For a TypeScript library release, install the published packages with `pnpm add --save-dev --save-exact @loomcli/core@<version> @loomcli/plugins@<version> @loomcli/testing@<version>`. The Guide, Cookbook and Formatter pages read `libraryVersion` from the exact `@loomcli/core` pin. In `pnpm-workspace.yaml`, remove the previous version from `minimumReleaseAgeExclude`.
+3. For a TypeScript library release, install the published packages with `pnpm add --save-dev --save-exact @loomcli/core@<version> @loomcli/plugins@<version> @loomcli/testing@<version> @loomcli/validators@<version>`. The pages about TypeScript read `libraryVersion` from the exact `@loomcli/core` pin. Start a new tool covers both languages and reads `loomVersion`. In `pnpm-workspace.yaml`, remove the previous version from `minimumReleaseAgeExclude`.
 4. Correct any claim that the release changed. Check the setup instructions and prerequisites against [install](../docs/toolchain/install.md), [init](../docs/toolchain/init.md) and [build](../docs/toolchain/build.md). Compare the output examples with [Formatter](../docs/plugins/format.md) and [results](../docs/core/results.md).
-5. Run `pnpm check` and `pnpm test`. The browser tests check the Loom versions visible on every page, including the CLI's `v` prefix. They also run the example on the installed packages and compare each transcript on the Formatter page with the result. If a transcript changed, correct it in `src/content/docs/plugins/format.mdx` and check the text around it.
+5. Run `pnpm check` and `pnpm test`. The browser tests check the Loom versions visible on every page, including the CLI's `v` prefix. They also run the example on the installed packages and compare each transcript on the Formatter page with the result. If a transcript changed, correct it in `src/content/docs/plugins/format.mdx` and check the text around it. The tests also run both versions of `rail` and compare the results with the transcripts and tables in `src/content/docs/cookbook/migrate-one-command.mdx`.
 
 ## Fonts
 

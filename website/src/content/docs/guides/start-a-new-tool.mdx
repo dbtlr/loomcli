@@ -46,7 +46,7 @@ By hand, travel comes to 50.00 and books to 18.00. Describe your own tool in the
 
 1. **The help page explains the tool.** Read it as someone who has never seen the tool. You can tell what to type and what comes back.
 2. **A normal run matches your example.** Compare it with the result you worked out by hand.
-3. **The JSON has the same data.** The totals are the same as in the terminal, and nothing else is mixed in with them.
+3. **The JSON has the same data.** The totals are the same as in the terminal, and nothing else is mixed in with them. JSON drops trailing zeros from a number, so `50.00` can appear as `50`.
 4. **A mistake gets a useful answer.** Change `18.00` to `eighteen` and run the tool again. It prints no totals, and the message helps you fix the file.
 
 Then change the example. Add a row, work out the new totals and run the tool again. A tool that only repeats your first example fails this check.
@@ -74,11 +74,11 @@ You describe the new behavior and leave the conventions alone. The help, the JSO
 
 ## Let another agent try it
 
-A new agent shows whether the tool explains itself. Start a session that has the finished tool and a data file, but not the code or this conversation. Ask a question in your own words, and don’t mention a command or a flag:
+A new agent shows whether the tool explains itself. Start a session that has the finished tool and a data file, but not the code or this conversation. Ask a question that the tool can answer, in your own words, and don’t mention a flag. With the month in place, you could ask:
 
 > Use the spend tool to find out what I spent most on in November. The expenses are in expenses.csv.
 
-With the example file, the answer is travel, at 42.50. Check the answer and the commands that the agent ran. If it had to guess, improve the help page and try again with another new session.
+With the example file, the answer is travel, at 42.50. Check the answer and the commands that the agent ran. If it had to guess, or did part of the work without the tool, improve the tool and try again with another new session.
 
 ## When a script depends on your tool
 

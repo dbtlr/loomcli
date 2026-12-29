@@ -21,7 +21,7 @@ The example is `rail`, a station timetable with two commands, `arrivals` and `st
 The example keeps the habits of `rail`. Your tool has its own. Answer these questions from its code and its callers:
 
 - **Which words reach the command?** Find where the tool chooses a command. Loom reads the original arguments, including the command name. If the old code accepts global options before the command name, declare them in Loom too.
-- **What does each reader get?** Compare a terminal with a pipe, with results and without. If they differ, declare a view for each one and [name the piped view](/plugins/format/#make-json-the-default-for-a-pipe).
+- **What does each reader get?** Compare a terminal with a pipe, with results and without. If a pipe gets tab-separated rows today, for example, declare a second view named `tsv` and add `.views({}, { piped: 'tsv' })` after the result.
 - **What does a repeated option mean?** Loom rejects a repeated option by default. Use `lastWins: true` if the last value wins today, or `multiple: true` if the values add up.
 - **Which values are valid?** Reuse the old check instead of writing a new one. In `rail`, `--limit 2.0` works, and a stricter check would break it.
 - **Does any script read an error message?** If one does, keep that text exactly.
@@ -30,15 +30,15 @@ The example keeps the habits of `rail`. Your tool has its own. Answer these ques
 
 ## Save what callers get today
 
-Work in a fresh folder. List the calls that people and scripts make, one on each line. Include a call without results, a repeated option, some mistakes, the help page and the commands that stay behind:
+List the calls that people and scripts make, one on each line, exactly as they type them. A line can also be a script that uses the tool. Include a call without results, a repeated option, some mistakes, the help page and the commands that stay behind:
 
 <Code code={calls} lang="text" title="calls.txt" />
 
-This script runs each call and saves its output, errors and exit status. Replace `rail` with the name of your tool. If the command changes anything, use test data.
+This script runs each line and saves its output, errors and exit status. If the command changes anything, use test data.
 
 <Code code={record} lang="sh" title="record.sh" />
 
-Run it before you change the code:
+Put both files in the folder where callers run the tool, and keep them and the saved results out of Git. Run the script before you change the code:
 
 ```sh
 sh record.sh before
@@ -46,7 +46,13 @@ sh record.sh before
 
 ## Move the command
 
-Install `@loomcli/core`, `@loomcli/plugins` and `@loomcli/validators`, all at the same version.
+Add Loom’s packages to the tool’s regular dependencies, all at the same exact version. With npm:
+
+<Code
+  code={`npm install --save-exact @loomcli/core@${libraryVersion} @loomcli/plugins@${libraryVersion} @loomcli/validators@${libraryVersion}`}
+  lang="sh"
+  wrap
+/>
 
 The old entry file reads the options itself:
 
@@ -61,6 +67,7 @@ Declare the command in a new file. It uses the old lookup, table and check:
 <Code code={arrivals} lang="ts" title="arrivals.ts" />
 
 - `console.log` added a newline after the table, so the view adds it now.
+- `style.escape` prints the table as it is. Without it, Loom could read special characters in the data as styling.
 - Help keeps `--help` and `-h` working, and shows an example that another agent can copy.
 - Formatter adds JSON. The table is still the default, in a terminal and through a pipe.
 
@@ -75,7 +82,7 @@ Then send only `arrivals` to Loom. The import is inside the `case`, so the other
 
 ## Compare every call
 
-Build the tool the way its callers run it. Then make the same calls again and compare the two folders:
+If the tool has a build step, build it. Then make the same calls again and compare the two folders:
 
 ```sh
 sh record.sh after
@@ -90,7 +97,7 @@ diff -r before after
 | `rail arrivals --bad` | The error names the unknown option. |
 | `rail arrivals --help` | The help page is new. |
 
-If anything else differs, find the cause before you continue. The script saves output to files. If your command behaves differently in a terminal, compare those calls in a terminal too. Then run the scripts that use the command.
+If anything else differs, find the cause before you continue. The script saves output to files, so it doesn’t show what a terminal gets. If your command checks for a terminal, compare those calls there too. On macOS and Linux, the `script` command can save them.
 
 ## Check the new output
 
@@ -127,7 +134,10 @@ Loom reads some unusual calls differently from the old code. Tell the owner of t
 | Situation | Old `rail` | With Loom |
 | --- | --- | --- |
 | `rail arrivals -n=2` | Error, exit status 2 | Shows two trains, exit status 0 |
+| `rail arrivals -hn2` | Error, exit status 2 | Shows help, exit status 0 |
 | `rail arrivals -- --help` | Shows help, exit status 0 | Error, exit status 2 |
 | The reader closes the pipe before the output arrives | Exit status 0 | Exit status 141 |
 
-The last one matters to a script that uses `pipefail`, because the whole pipeline then fails.
+The last one matters to a script that uses `pipefail`, because the whole pipeline then fails. The old status depends on the code and the runtime, so check your own tool.
+
+If a caller relies on the old behavior, handle that case before the call reaches Loom, and add it to `calls.txt`.

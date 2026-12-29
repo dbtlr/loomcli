@@ -128,20 +128,23 @@ test('the remaining differences are the ones the page lists', async ({ page }, t
   const statuses = async (version: Version) => {
     await rail.use(version);
     const attached = await rail.run('rail arrivals -n=2');
+    const grouped = await rail.run('rail arrivals -hn2');
     const terminated = await rail.run('rail arrivals -- --help');
     // The reader is gone long before the command starts to write.
     const closed = await rail.run(
       '{ sleep 0.5; rail arrivals; echo $? > closed; } | :; cat closed',
     );
-    return [attached.status, terminated.status, Number(closed.stdout)];
+    return [attached, grouped, terminated]
+      .map(({ status }) => status)
+      .concat(Number(closed.stdout));
   };
   const before = await statuses('before');
   const after = await statuses('after');
-  expect({ after, before }).toEqual({ after: [0, 2, 141], before: [2, 0, 0] });
+  expect({ after, before }).toEqual({ after: [0, 0, 2, 141], before: [2, 2, 0, 0] });
 
   await page.goto(recipePath);
   const rows = page.locator('table').last().locator('tbody tr');
-  await expect(rows).toHaveCount(3);
+  await expect(rows).toHaveCount(4);
   for (const [index, row] of (await rows.all()).entries()) {
     await expect(row.locator('td').nth(1)).toContainText(`status ${before[index]}`);
     await expect(row.locator('td').nth(2)).toContainText(`status ${after[index]}`);

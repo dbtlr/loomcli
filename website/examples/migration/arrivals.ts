@@ -43,7 +43,9 @@ const command = new Command('arrivals', {
     lastWins: true,
     type: 'string',
   })
-  .rows<Train>({ views: { table: { render: (rows) => `${table(rows)}\n` } } })
+  .rows<Train>({
+    views: { table: { render: (rows, { style }) => style.escape(`${table(rows)}\n`) } },
+  })
   .action(({ options, out }) => out.results(arrivals(options.limit, options.from)));
 
 export const rail = new Application('rail', {
