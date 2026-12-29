@@ -28,7 +28,6 @@ export interface CommandReferenceSettings {
 export interface FolderSkillCommands {
     readonly commands?: readonly (readonly string[])[];
     readonly files?: never;
-    readonly install?: SkillInstall;
     readonly name: string;
     readonly optional?: boolean;
 }
@@ -55,7 +54,6 @@ export function refreshSkills(context: RefreshContext): Promise<void>;
 export interface Skill {
     readonly commands?: readonly (readonly string[])[];
     readonly files: () => Promise<readonly SkillFile[]> | readonly SkillFile[];
-    readonly install?: SkillInstall;
     readonly name: string;
     readonly optional?: boolean;
 }
@@ -80,9 +78,6 @@ export function skillFolders(graph: CommandGraph, options?: SkillFoldersOptions)
 export interface SkillFoldersOptions {
     readonly moduleDirectory?: string;
 }
-
-// @public
-export type SkillInstall = 'carried';
 
 // @public
 export function skills(settings: SkillsSettings | FolderSkillsSettings): Plugin_2;

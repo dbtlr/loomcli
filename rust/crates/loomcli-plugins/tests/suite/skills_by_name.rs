@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use loomcli_core::Build;
-use loomcli_plugins::skills::{SkillInstall, skills};
+use loomcli_plugins::skills::skills;
 
 use crate::skills_support::{
     AGENTS, CLAUDE, Entry, Ran, Sandbox, Scenario, application_with, entry, file, folder_of,
@@ -658,12 +658,7 @@ async fn the_settings_name_a_skill_of_the_folder() {
     let sandbox = sandbox();
     let folder = sandbox.root.join("source");
     source(&folder, &["digest", "notes"]);
-    let application = application_with(
-        skills(Vec::new())
-            .folder(&folder)
-            .install_as("digest", SkillInstall::Carried)
-            .optional("digest"),
-    );
+    let application = application_with(skills(Vec::new()).folder(&folder).optional("digest"));
     let scenario = Scenario::default().build(Build::Source);
     let plain = ["skills", "install", "--agent", "claude"];
     run_application(&application, &sandbox, &plain, &scenario).await;
@@ -682,18 +677,11 @@ async fn a_setting_that_names_no_skill_of_the_folder_fails_when_the_folder_is_re
     let folder = sandbox.root.join("source");
     source(&folder, &["notes"]);
     let missing = "The skills setting lists the skill digest without files";
-    for settings in [
-        skills(Vec::new()).folder(&folder).optional("digest"),
-        skills(Vec::new())
-            .folder(&folder)
-            .install_as("digest", SkillInstall::Carried),
-    ] {
-        let application = application_with(settings);
-        let scenario = Scenario::default().build(Build::Source);
-        let ran = run_application(&application, &sandbox, &["skills", "install"], &scenario).await;
-        assert_eq!(ran.status, 1);
-        assert!(ran.stderr.contains(missing), "{}", ran.stderr);
-    }
+    let application = application_with(skills(Vec::new()).folder(&folder).optional("digest"));
+    let scenario = Scenario::default().build(Build::Source);
+    let ran = run_application(&application, &sandbox, &["skills", "install"], &scenario).await;
+    assert_eq!(ran.status, 1);
+    assert!(ran.stderr.contains(missing), "{}", ran.stderr);
 }
 
 #[test]

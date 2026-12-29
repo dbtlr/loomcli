@@ -1,5 +1,4 @@
 - Let an application ship skills that an operator chooses. `Skills::optional(name)` leaves a skill out of a `skills install` that names no skill, and `install`, `update`, `uninstall`, and `status` each take skill names and then act on those alone. An application that marks no skill optional installs every skill, as before. See [Choosing skills](../docs/plugins/skills.md#choosing-skills).
-  - `Skills::install_as(name, SkillInstall)` sets how a skill is installed. `SkillInstall::Carried`, the whole skill as the application holds it, is the default and the only way.
   - `skills status` reports an optional skill nobody installed as `available`, the new `SkillState::Available`. Each step its notes suggest names the skill, and acts on no other.
 - Change `skills update` to update the skills an operator has and add none. It prints a line for each default skill that is not installed, with the command that installs it. An earlier version installed every skill the new version declared.
 - Stop a skill with a changed command reference, or a folder in its way, from blocking `skills install` and `skills update` for the other skills when the operator names those.

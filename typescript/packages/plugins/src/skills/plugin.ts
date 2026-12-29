@@ -337,7 +337,6 @@ export type {
   SkillFile,
   SkillFolder,
   SkillFoldersOptions,
-  SkillInstall,
   FolderSkillsSettings,
   SkillsSettings,
 } from './types.js';

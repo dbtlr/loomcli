@@ -320,15 +320,6 @@ pub(crate) struct Declared {
     optional: BTreeSet<String>,
 }
 
-/// How a skill is installed.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum SkillInstall {
-    /// The whole skill, as the application holds it.
-    #[default]
-    Carried,
-}
-
 /// The skills plugin's settings builder.
 #[must_use]
 pub struct Skills {
@@ -445,22 +436,6 @@ impl Skills {
         self.name("Skills::optional", &skill);
         self.declared.optional.insert(skill);
         self
-    }
-
-    /// Sets how the named skill is installed. [`SkillInstall::Carried`] is the default and the only
-    /// way.
-    ///
-    /// # Panics
-    ///
-    /// With the `@loomcli/plugins/skills/settings` diagnostic when the name is outside the skill
-    /// name grammar.
-    #[track_caller]
-    pub fn install_as(mut self, skill: impl Into<String>, install: SkillInstall) -> Self {
-        let skill = skill.into();
-        self.name("Skills::install_as", &skill);
-        match install {
-            SkillInstall::Carried => self,
-        }
     }
 
     /// Judges the name a builder call takes and remembers that the call names a skill.
