@@ -14,6 +14,7 @@
     { "path": "plugin-command" },
     { "path": "middleware-option" },
     { "path": "manifest-and-mcp" },
-    { "path": "option-from-environment" }
+    { "path": "option-from-environment" },
+    { "path": "shared-options" }
   ]
 }

@@ -15,6 +15,7 @@ Each lesson runs from `rust/` with the command its README gives.
 - [How do I reject a bad value before my action runs?](validate-a-value/README.md) Validate a repeat count.
 - [How do I give an application several commands?](subcommands/README.md) Route hello and goodbye as subcommands.
 - [How do I let an environment variable supply an option?](option-from-environment/README.md) Supply an option from the environment.
+- [How do I give several commands the same options?](shared-options/README.md) Share options across selected commands.
 
 ## Capabilities
 
