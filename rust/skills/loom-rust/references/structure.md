@@ -8,13 +8,14 @@ This reference covers how to lay out a Rust Loom application across files: the l
 
 - `src/application.rs` holds `pub fn application()`, which builds the Application and returns it.
 - `src/lib.rs` declares the modules and re-exports `application`.
-- `src/main.rs` runs it with `<crate>::application().main()` and holds nothing else.
+- `src/main.rs` runs it and holds only `fn main() -> std::process::ExitCode { <crate>::application().main() }`.
 
 Keep that split:
 
 - **Build the Application in `application()`, and run it only in `src/main.rs`.** The assembly test in `tests/application.rs`, every other test, and `loom` call `application()` through the library target. `loom docs` and `loom skills export` build a throwaway crate that depends on the library and calls `application()`, so a package with no library target, or a library that does not export `application()`, cannot use them.
 - **Name the return type the declaration ends in.** The scaffold's `application()` returns `Application`, which ends in `action()`. A root with children and no action is a `GroupApplication`, and a root that ends in `action()` after `inputs::<I>()` or a result is `Application<I, R>`, such as `Application<DocumentInputs, RowsResult<Member>>`. A Command function's type follows the same rule: `Command<I, R>`, or `GroupCommand` for a group.
-- **Use `main()` unless the binary owns a tokio runtime.** `main()` builds a current-thread runtime and panics with the `@loomcli/core/entry-point` diagnostic on a thread that already drives one. A binary with `#[tokio::main]` awaits `application().main_async()` instead. Both call the process's exit listeners after the run, so an `on_shutdown` handler runs at a normal end. `run(RunOptions)` calls none, which is what a test wants.
+- **Return the exit code from `main`.** `application().main()` returns the `ExitCode` of the run, so make it the last expression, with no semicolon. A `main` that returns nothing and ends the call with a semicolon compiles with only a warning, and then a failed run exits 0.
+- **Use `main()` unless the binary owns a tokio runtime.** `main()` builds a current-thread runtime and panics with the `@loomcli/core/entry-point` diagnostic on a thread that already drives one. A binary with `#[tokio::main]` awaits `application().main_async()` instead and returns its `ExitCode` the same way, as [running](../../../docs/guide/application.md#running) shows. Both call the process's exit listeners after the run, so an `on_shutdown` handler runs at a normal end. `run(RunOptions)` calls none, which is what a test wants.
 - **Set the version from the manifest.** `.version(env!("CARGO_PKG_VERSION"))` makes `--version` print the version `loom changelog write` sets in `Cargo.toml`. Without it the Application reads `0.0.0`.
 
 ## The order of a declaration

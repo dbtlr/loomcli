@@ -1,0 +1,1 @@
+- Show the whole `src/main.rs` in the Rust authoring skill. Its `main` returns `std::process::ExitCode`, so an agent that follows the skill gets a file that compiles, and a failed run exits with its own code.
