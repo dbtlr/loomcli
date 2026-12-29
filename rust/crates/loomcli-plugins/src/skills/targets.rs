@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use loomcli_core::{Error, Host};
 use serde::Serialize;
 
+use super::load::normalized;
 use crate::installation::{InstallationError, absolute_variable, home_of, home_refusal, real_path};
 
 /// An agent the plugin installs skills for.
@@ -44,14 +45,17 @@ pub(super) fn selected_targets(agent: Option<SkillTarget>) -> Vec<SkillTarget> {
     agent.map_or_else(|| TARGETS.to_vec(), |target| vec![target])
 }
 
-/// The skills directory of a target under the operator's home, or none when no home names it.
+/// The skills directory of a target under the operator's home, or none when no home names it. It is
+/// normalized as the reference's join does, so a `..` after a folder an install would create names
+/// the same folder before and after.
 pub(super) fn skills_directory(target: SkillTarget, host: &Host) -> Option<PathBuf> {
     if target == SkillTarget::Claude
         && let Some(configured) = absolute_variable(host, "CLAUDE_CONFIG_DIR")
     {
-        return Some(configured.join("skills"));
+        return Some(normalized(&configured.join("skills")));
     }
-    home_of(&host.home).map(|home| home.join(format!(".{}", target.as_str())).join("skills"))
+    home_of(&host.home)
+        .map(|home| normalized(&home.join(format!(".{}", target.as_str())).join("skills")))
 }
 
 /// One target's global skills directory.

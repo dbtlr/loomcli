@@ -1,0 +1,1 @@
+- Fix `skills install --force` removing the skill it had just written, while reporting success, when `CLAUDE_CONFIG_DIR` names the recorded folder by another path, such as the folder that `~/.claude` links to, or one spelled with `..`. `install`, `update`, and `status` now act on that folder at its recorded path. See [Choosing skills](../docs/plugins/skills.md#choosing-skills).

@@ -935,7 +935,7 @@ declare function installedSkillOver(name: string, target: string, folder: string
 
 declare function modifiedKept(name: string, folder: string): string;
 
-declare function noSkillsToRemove(name: string): string;
+declare function noSkillsToRemove(name: string, target?: string): string;
 
 declare function noSkillsToUpdate(name: string): string;
 

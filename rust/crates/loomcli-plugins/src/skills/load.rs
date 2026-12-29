@@ -46,7 +46,7 @@ fn with_modes(files: Vec<SkillFile>) -> Vec<FolderFile> {
 
 /// A path normalized by its words alone, as Node's `path.resolve` does: a `.` part goes, a `..`
 /// part removes the part before it, and a trailing separator goes.
-fn normalized(path: &Path) -> PathBuf {
+pub(super) fn normalized(path: &Path) -> PathBuf {
     let mut resolved = PathBuf::new();
     for component in path.components() {
         match component {

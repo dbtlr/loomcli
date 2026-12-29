@@ -13,6 +13,7 @@ use super::global::{ChildRun, acting_places, prepare, record_name};
 use super::load::{LoadedSkill, RunSkills, load_for_run};
 use super::messages;
 use super::project::{ProjectRequest, directory_needs_project, project_folder, project_skills};
+use super::target_plan::folder_path;
 use super::targets::{SkillTarget, selected_targets};
 use super::wording::{install_step, uninstall_step};
 use crate::aligned_rows::aligned_rows;
@@ -225,7 +226,7 @@ async fn global_report<R>(
             }
         };
         for skill in &loaded {
-            let folder = place.directory.join(&skill.name);
+            let folder = folder_path(&place.directory, &skill.name, &folders)?;
             let held = folders.iter().find(|held| held.path == folder);
             let recorded = folders
                 .iter()

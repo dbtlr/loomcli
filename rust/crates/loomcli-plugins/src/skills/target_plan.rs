@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use loomcli_core::Error;
 
 use super::choice::skill_of;
-use super::targets::Place;
+use super::targets::{Place, real_folder};
 use super::wording::RefusedSkills;
 use crate::installation::{
     InstallationError, InstalledFolder, RecordedFolder, Refusal, changed_references,
@@ -41,6 +41,46 @@ impl Recorded {
     }
 }
 
+/// The path of a skill's folder at a target: the recorded one when the record lists the same folder
+/// by another path, as through a link, so no child takes the one folder for two and removes what it
+/// wrote; else the one under the skills directory. Links are read only when the paths differ.
+pub(super) fn folder_path(
+    directory: &Path,
+    name: &str,
+    recorded: &[RecordedFolder],
+) -> Result<PathBuf, Error> {
+    let current = directory.join(name);
+    let named = || {
+        recorded
+            .iter()
+            .map(|folder| &folder.path)
+            .filter(|path| skill_of(path) == name)
+    };
+    if named().any(|path| *path == current) {
+        return Ok(current);
+    }
+    for path in named() {
+        if real_folder(path)? == real_folder(&current)? {
+            return Ok(path.clone());
+        }
+    }
+    Ok(current)
+}
+
+/// Whether a recorded path reaches a folder the child writes, by the same path or another. A stopped
+/// run can leave one folder recorded by two paths. Links are read only for a skill the child writes
+/// at another path.
+fn is_written(recorded: &Path, wanted: &[NamedFolder]) -> Result<bool, Error> {
+    for NamedFolder { name, folder } in wanted {
+        if folder.path == recorded
+            || (*name == skill_of(recorded) && real_folder(&folder.path)? == real_folder(recorded)?)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// A recorded target with what a child does there: the folders it writes and the recorded folders it
 /// removes. The module keeps every other recorded folder, one another run records after this plan
 /// included.
@@ -56,19 +96,18 @@ impl Wanted {
         recorded: Recorded,
         wanted: Vec<NamedFolder>,
         removes: impl Fn(&str) -> bool,
-    ) -> Self {
-        let removing = recorded
-            .folders
-            .iter()
-            .map(|folder| folder.path.clone())
-            .filter(|path| !wanted.iter().any(|named| named.folder.path == *path))
-            .filter(|path| removes(&skill_of(path)))
-            .collect();
-        Self {
+    ) -> Result<Self, Error> {
+        let mut removing = Vec::new();
+        for RecordedFolder { path, .. } in &recorded.folders {
+            if removes(&skill_of(path)) && !is_written(path, &wanted)? {
+                removing.push(path.clone());
+            }
+        }
+        Ok(Self {
             recorded,
             wanted,
             removing,
-        }
+        })
     }
 
     /// Whether the child has nothing to do here at all.

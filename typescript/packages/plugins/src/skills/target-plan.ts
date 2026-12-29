@@ -2,11 +2,14 @@
  * What a global child does at one target: the skill folders it writes and the recorded ones it removes,
  * planned from the record before anything changes.
  */
+import { join } from 'node:path';
+
 import { folderRefusals } from '../installation/files.js';
 import type { FolderRefusal, InstalledFolder } from '../installation/files.js';
 import { changedReferences, staleFiles } from '../installation/folders.js';
 import type { RecordedFolder } from '../installation/record.js';
 import { skillOf } from './choice.js';
+import { realFolder } from './targets.js';
 import type { Place } from './targets.js';
 import type { RefusedSkills } from './wording.js';
 
@@ -35,16 +38,41 @@ interface Wanted extends Recorded {
   readonly removing: readonly RecordedFolder[];
 }
 
+/**
+ * The path of a skill's folder at a target: the recorded one when the record lists the same folder
+ * by another path, as through a link, so no child takes the one folder for two and removes what it
+ * wrote; else the one under the skills directory. Links are read only when the paths differ.
+ */
+function folderPath(directory: string, name: string, recorded: readonly RecordedFolder[]): string {
+  const current = join(directory, name);
+  const paths = recorded.filter((folder) => skillOf(folder) === name).map(({ path }) => path);
+  return paths.includes(current)
+    ? current
+    : (paths.find((path) => realFolder(path) === realFolder(current)) ?? current);
+}
+
+/**
+ * Whether a recorded path reaches a folder the child writes, by the same path or another. A stopped
+ * run can leave one folder recorded by two paths. Links are read only for a skill the child writes
+ * at another path.
+ */
+function isWritten(folder: RecordedFolder, wanted: readonly NamedFolder[]): boolean {
+  return wanted.some(
+    ({ name, path }) =>
+      path === folder.path ||
+      (name === skillOf(folder) && realFolder(path) === realFolder(folder.path)),
+  );
+}
+
 /** A recorded target with the folders it writes, and the recorded ones among the rest it removes. */
 function wantedAt(
   entry: Recorded,
   wanted: readonly NamedFolder[],
   removes: (folder: RecordedFolder) => boolean,
 ): Wanted {
-  const written = new Set(wanted.map(({ path }) => path));
   return {
     ...entry,
-    removing: entry.recorded.filter((folder) => !written.has(folder.path) && removes(folder)),
+    removing: entry.recorded.filter((folder) => removes(folder) && !isWritten(folder, wanted)),
     wanted,
   };
 }
@@ -107,4 +135,4 @@ function onlyRemoves({ removing, wanted }: Wanted): boolean {
 }
 
 export type { NamedFolder, Recorded, Wanted };
-export { isUnchanged, onlyRemoves, records, unrecorded, wantedAt };
+export { folderPath, isUnchanged, onlyRemoves, records, unrecorded, wantedAt };

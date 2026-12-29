@@ -45,8 +45,10 @@ function installedSkillOver(name: string, target: string, folder: string): strin
   return `Installed ${shown(name)} for ${shown(target)} in ${shownPath(folder)}, replacing the copy that was there.`;
 }
 
-function noSkillsToRemove(name: string): string {
-  return `${shown(name)} has no skills installed in your home folder, so there is nothing to remove.`;
+/** The line of an uninstall with none to remove, at the one target `--agent` gave or at both. */
+function noSkillsToRemove(name: string, target?: string): string {
+  const where = target === undefined ? 'in your home folder' : `for ${shown(target)}`;
+  return `${shown(name)} has no skills installed ${where}, so there is nothing to remove.`;
 }
 
 function noSkillsToUpdate(name: string): string {
