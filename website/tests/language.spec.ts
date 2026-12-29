@@ -31,6 +31,11 @@ test('the shared guide links only to pages in the current language', async ({ pa
       'href',
       `/${language}/getting-started/`,
     );
+    const reference = language === 'rust' ? 'rust/docs/guide/agents.md#mcp' : 'docs/plugins/mcp.md';
+    await expect(page.getByRole('link', { name: 'MCP plugin', exact: true })).toHaveAttribute(
+      'href',
+      `https://github.com/dbtlr/loomcli/blob/main/${reference}`,
+    );
     for (const section of [
       'describe-your-command',
       'refine-the-behavior',
@@ -205,3 +210,14 @@ for (const [initial, chosen] of [
       .toBe(await request.innerText());
   });
 }
+
+test('switching at the top ignores the fragment from an earlier section', async ({ page }) => {
+  await page.goto('/rust/getting-started/#check-the-result');
+  await expect(page.locator('#check-the-result')).toBeInViewport();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(page.locator('starlight-toc a[aria-current=true]')).toHaveAttribute('href', '#_top');
+  await page.locator('details[data-project-language]:visible summary').click();
+  await page.getByRole('link', { name: 'TypeScript', exact: true }).click();
+  await expect(page).toHaveURL('/typescript/getting-started/');
+  await expect(page.getByRole('heading', { level: 1 })).toBeInViewport();
+});

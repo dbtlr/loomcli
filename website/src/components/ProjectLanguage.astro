@@ -80,7 +80,8 @@ const icons = { rust: 'seti:rust', typescript: 'seti:typescript' } as const;
       const active = document.querySelector<HTMLAnchorElement>(
         'starlight-toc a[aria-current=true], mobile-starlight-toc a[aria-current=true]',
       );
-      const hash = active && active.hash !== '#_top' ? active.hash : location.hash;
+      // At the top, the URL may still name a section the reader scrolled away from.
+      const hash = active?.hash ?? location.hash;
       for (const option of options) {
         const headings = option.dataset.headings?.split(' ');
         option.hash = headings?.includes(hash.slice(1)) ? hash : '';
