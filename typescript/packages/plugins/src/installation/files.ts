@@ -203,7 +203,8 @@ interface UninstallRequest extends RecordChange {
   /**
    * The recorded folders the run removes. Every other one stays, on disk and in the record, one
    * another run recorded since the plugin last read the file included. An install that leaves the
-   * list out removes none, and an uninstall that leaves it out removes every one.
+   * list out removes none, and an uninstall that leaves it out removes every one it does not
+   * release.
    */
   readonly remove?: readonly string[];
   /** The recorded folders the run drops from the plugin's file, reading and writing nothing in them. */
@@ -1218,34 +1219,54 @@ function readRecorded(request: RecordRequest): RecordedRead {
   };
 }
 
-/** The folders a plugin's file lists, or the refusal of its file. */
+/** The folders a plugin's file lists of those asked about, or the refusal of its file. */
 type FoldersRead =
   | { readonly status: 'refused'; readonly refused: Refusal<RecordRefusalReason> }
-  | { readonly status: 'read'; readonly folders: readonly RecordedFolder[] };
+  | {
+      readonly status: 'read';
+      /** Each one recorded, a pending one as recovery would resolve it. */
+      readonly folders: readonly RecordedFolder[];
+      /** The path of each one the file names, whatever recovery makes of it. */
+      readonly named: readonly string[];
+    };
 
 /**
- * The folders a plugin's file lists, read without checking that any path in it can be reached, so a
- * plugin with a file for each target can ask which folders another target uses. A committed file
- * lists each folder as it records it, and a pending one every folder it names, by its path alone,
- * whatever a stopped run left on disk.
+ * The folders a plugin's file lists of those `concerns` answers for, read without checking that any
+ * other path in it can be reached, so a plugin with a file for each target can ask whether another
+ * target uses a folder. A pending file's entry is resolved as recovery would, so the answer is the
+ * one that target's own run would find.
  */
-function listedFolders(request: RecordRequest): FoldersRead {
+function listedFolders(request: RecordRequest, concerns: (path: string) => boolean): FoldersRead {
   const path = pluginFilePath(request.record, request.plugin);
   const read = readPluginFile(path);
   if (read.kind === 'refused') {
     return { refused: { path, reason: read.reason }, status: 'refused' };
   }
   if (read.kind === 'missing') {
-    return { folders: [], status: 'read' };
+    return { folders: [], named: [], status: 'read' };
   }
   const { file } = read;
+  const concerned = ({ path: folder }: { readonly path: string }) => concerns(folder);
   return {
     folders:
       file.state === 'pending'
-        ? file.folders.map(({ path: folder }) => ({ path: folder }))
-        : file.folders,
+        ? file.folders.filter(concerned).flatMap(recoveredFolder)
+        : file.folders.filter(concerned),
+    named: file.folders.filter(concerned).map(({ path: folder }) => folder),
     status: 'read',
   };
+}
+
+/**
+ * The path of every folder a pending plugin's file names, whatever recovery makes of it, and none
+ * for a file that is not pending. A run that deletes a folder drops each such entry of it, which
+ * recovery would take for the stopped run's own once nothing is at the path.
+ */
+function pendingFolders(request: RecordRequest): readonly string[] {
+  const read = readPluginFile(pluginFilePath(request.record, request.plugin));
+  return read.kind === 'read' && read.file.state === 'pending'
+    ? read.file.folders.map(({ path }) => path)
+    : [];
 }
 
 /**
@@ -1441,6 +1462,7 @@ export {
   hasPendingRecord,
   install,
   listedFolders,
+  pendingFolders,
   readRecorded,
   readRegistration,
   recordedDirectories,

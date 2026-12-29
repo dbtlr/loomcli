@@ -19,12 +19,13 @@ pub(super) struct NamedFolder {
     pub(super) folder: InstalledFolder,
 }
 
-/// A target's place with the folders its plugin's file records, and whether that file is still
-/// `pending`.
+/// A target's place with the folders its plugin's file records, whether that file is still `pending`,
+/// and every folder a pending one names, whatever recovery makes of it.
 pub(super) struct Recorded {
     pub(super) place: Place,
     pub(super) folders: Vec<RecordedFolder>,
     pub(super) pending: bool,
+    pub(super) named: Vec<PathBuf>,
 }
 
 impl Recorded {

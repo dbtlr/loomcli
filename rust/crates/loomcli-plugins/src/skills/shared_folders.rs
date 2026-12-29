@@ -13,8 +13,8 @@ use super::messages;
 use super::target_plan::{Recorded, Releasing, Removing, Said, Wanted};
 use super::targets::{Place, SkillTarget, TARGETS, real_folder, skills_directory};
 use crate::installation::{
-    InstallRequest, InstallationError, PluginRecord, RecordedFolder, changed_references, exists,
-    real_path,
+    InstallRequest, InstallationError, ListedFolders, PluginRecord, RecordedFolder,
+    changed_references, exists, real_path,
 };
 
 /// What a child does about the folders both targets record.
@@ -110,31 +110,28 @@ impl Pair {
     }
 }
 
-/// The entry a target's record holds of a folder another record lists, by the same path or another.
-fn same_folder<'a>(
-    folder: &Path,
-    recorded: impl IntoIterator<Item = &'a RecordedFolder>,
-) -> Result<Option<&'a RecordedFolder>, Error> {
-    for held in recorded {
-        if held.path == folder
-            || (skill_of(&held.path) == skill_of(folder)
-                && real_folder(&held.path)? == real_folder(folder)?)
-        {
-            return Ok(Some(held));
-        }
+/// Whether two recorded paths are one folder: one path, or one name in one real directory. A path that
+/// cannot be resolved, as below a folder the run's user may not search or a link that leads to
+/// itself, reaches no folder the two targets share.
+fn is_same(first: &Path, second: &Path) -> bool {
+    if first == second {
+        return true;
     }
-    Ok(None)
+    skill_of(first) == skill_of(second)
+        && matches!((real_folder(first), real_folder(second)), (Ok(one), Ok(other)) if one == other)
+}
+
+/// The entry a target's record holds of a folder another record lists, by the same path or another.
+fn same_folder<'a>(folder: &Path, recorded: &'a [RecordedFolder]) -> Option<&'a RecordedFolder> {
+    recorded.iter().find(|held| is_same(&held.path, folder))
 }
 
 /// Each folder a target's child removes that the other target's record lists too, with both entries,
 /// and the rest of the removals.
-fn pairs_of(
-    removing: Vec<Removing>,
-    recorded: &[RecordedFolder],
-) -> Result<(Vec<Pair>, Vec<Removing>), Error> {
+fn pairs_of(removing: Vec<Removing>, recorded: &[RecordedFolder]) -> (Vec<Pair>, Vec<Removing>) {
     let (mut pairs, mut rest) = (Vec::new(), Vec::new());
     for removal in removing {
-        match same_folder(&removal.folder.path, recorded)? {
+        match same_folder(&removal.folder.path, recorded) {
             Some(other) => pairs.push(Pair {
                 own: removal.folder,
                 other: other.clone(),
@@ -142,7 +139,7 @@ fn pairs_of(
             None => rest.push(removal),
         }
     }
-    Ok((pairs, rest))
+    (pairs, rest)
 }
 
 /// What each target does with a folder the child removes for both. One of them deletes it, the first
@@ -172,98 +169,143 @@ fn remove_for_both(pair: Pair, first: &mut Wanted, second: &mut Wanted) -> Resul
     Ok(())
 }
 
+/// Drops from a target's file each entry a stopped run left there of a folder the other target's plan
+/// deletes. Recovery finds such a folder unrecorded while the other target's files are in it, and
+/// would record it once it is gone.
+fn clear_named(entry: &mut Wanted, other: &Wanted) {
+    let recorded = entry.recorded.folders.iter().map(|folder| &folder.path);
+    let released = entry.releasing.iter().map(|releasing| &releasing.path);
+    let settled: Vec<&PathBuf> = recorded.chain(released).collect();
+    let left: Vec<Releasing> = entry
+        .recorded
+        .named
+        .iter()
+        .filter(|path| !settled.contains(path))
+        .filter(|path| other.removed_paths().any(|removed| is_same(path, &removed)))
+        .map(|path| Releasing {
+            path: path.clone(),
+            said: Said::Nothing,
+        })
+        .collect();
+    entry.releasing.extend(left);
+}
+
 /// Settles the folders both targets record, for a child that acts for both, or for one and removes
 /// at the other beside it.
 fn share_both(first: &mut Wanted, second: &mut Wanted) -> Result<(), Error> {
     let removed_first: Vec<PathBuf> = first.removed_paths().collect();
+    let removed_second: Vec<PathBuf> = second.removed_paths().collect();
     let (pairs, rest) = pairs_of(
         std::mem::take(&mut first.removing),
         &second.recorded.folders,
-    )?;
+    );
     first.removing = rest;
-    let mut left = Vec::new();
-    for pair in pairs {
-        let beside = second
-            .removing
+    // Both plans are settled from the removals as they were, because one record can list the folder by
+    // two paths, as a stopped run leaves it.
+    let (both, left): (Vec<Pair>, Vec<Pair>) = pairs
+        .into_iter()
+        .partition(|pair| removed_second.contains(&pair.other.path));
+    let mut kept = Vec::new();
+    for removal in std::mem::take(&mut second.removing) {
+        if both
             .iter()
-            .position(|held| held.folder.path == pair.other.path);
-        if let Some(at) = beside {
-            second.removing.remove(at);
-            remove_for_both(pair, first, second)?;
-        } else {
-            left.push(pair.left_to(second.recorded.place.target)?);
+            .any(|pair| pair.other.path == removal.folder.path)
+        {
+            continue;
         }
-    }
-    first.releasing.append(&mut left);
-    // A removal of the second target alone leaves the folder to the first, unless the first removes
-    // it too, as when a stopped run left one folder recorded by two paths.
-    let removals = std::mem::take(&mut second.removing);
-    for removal in removals {
-        let held = same_folder(&removal.folder.path, &first.recorded.folders)?;
-        match held {
-            Some(other) if removal.shown.is_none() && !removed_first.contains(&other.path) => {
-                let pair = Pair {
-                    own: removal.folder,
-                    other: other.clone(),
-                };
-                let released = pair.left_to(first.recorded.place.target)?;
-                second.releasing.push(released);
-            }
+        match same_folder(&removal.folder.path, &first.recorded.folders) {
+            Some(other) if !removed_first.contains(&other.path) => kept.push(Pair {
+                own: removal.folder,
+                other: other.clone(),
+            }),
             _ => second.removing.push(removal),
         }
     }
+    for pair in both {
+        remove_for_both(pair, first, second)?;
+    }
+    for pair in left {
+        let released = pair.left_to(second.recorded.place.target)?;
+        first.releasing.push(released);
+    }
+    for pair in kept {
+        let released = pair.left_to(first.recorded.place.target)?;
+        second.releasing.push(released);
+    }
+    clear_named(first, second);
+    clear_named(second, first);
     Ok(())
 }
 
-/// The folders the other target's file lists, for a child that acts for one target alone. A file it
-/// cannot read fails the run when the child would remove a folder from that target's own skills
-/// directory, because the target may use it, and lists nothing otherwise.
+/// The folder a child would remove from the other target's own skills directory, if any.
+fn in_own_directory<'a>(
+    run: &ChildRun<'_>,
+    target: SkillTarget,
+    removing: &'a [Removing],
+) -> Option<&'a Path> {
+    let directory = real_path(&skills_directory(target, run.host)?).ok()?;
+    let paths = removing.iter().map(|removal| removal.folder.path.as_path());
+    let mut held = paths.filter(|path| {
+        let parent = path.parent().unwrap_or(path);
+        real_path(parent).is_ok_and(|real| real == directory)
+    });
+    held.next()
+}
+
+/// What the other target's file lists of the folders a child removes, for a child that acts for one
+/// target alone. A file it cannot read fails the run when the child would remove a folder from that
+/// target's own skills directory, because the target may use it, and lists nothing otherwise.
 fn folders_of(
     run: &ChildRun<'_>,
     record: &Path,
     target: SkillTarget,
     removing: &[Removing],
-) -> Result<Vec<RecordedFolder>, Error> {
-    let refused = match PluginRecord::new(record, record_name(target)).listed_folders()? {
-        Ok(folders) => return Ok(folders),
-        Err(refused) => refused,
+) -> Result<ListedFolders, Error> {
+    let concerns = |path: &Path| {
+        let mut own = removing.iter().map(|removal| &removal.folder.path);
+        own.any(|removed| is_same(path, removed))
     };
-    let Some(directory) = skills_directory(target, run.host) else {
-        return Ok(Vec::new());
-    };
-    let directory = real_path(&directory).map_err(InstallationError::from)?;
-    for Removing { folder, .. } in removing {
-        let held_in = folder.path.parent().unwrap_or(&folder.path);
-        if real_path(held_in).map_err(InstallationError::from)? == directory {
-            return Err(FatalError::new(messages::shared_record_unreadable(
-                run.name,
-                &refused.path,
-                target.as_str(),
-                &folder.path,
-            ))
-            .into());
-        }
+    let read = PluginRecord::new(record, record_name(target)).listed_folders(concerns);
+    if let Ok(Ok(listed)) = read {
+        return Ok(listed);
     }
-    Ok(Vec::new())
+    let Some(folder) = in_own_directory(run, target, removing) else {
+        return Ok(ListedFolders::default());
+    };
+    match read? {
+        Ok(listed) => Ok(listed),
+        Err(refused) => Err(FatalError::new(messages::shared_record_unreadable(
+            run.name,
+            &refused.path,
+            target.as_str(),
+            folder,
+        ))
+        .into()),
+    }
 }
 
 /// What a child that acts once for a folder both targets reach does: it removes each folder at the
-/// other target too, when its record lists it.
+/// other target too, when its record names it.
 fn removed_beside(
     mut entry: Wanted,
     target: SkillTarget,
-    recorded: Vec<RecordedFolder>,
+    listed: ListedFolders,
 ) -> Result<Shared, Error> {
-    let mut removing = Vec::new();
-    for held in &recorded {
-        let own = entry.removing.iter().map(|removal| &removal.folder);
-        if same_folder(&held.path, own)?.is_some() {
-            removing.push(Removing {
-                folder: held.clone(),
-                shown: None,
-            });
-        }
-    }
+    let ListedFolders { folders, named } = listed;
+    let recorded: Vec<RecordedFolder> = named
+        .into_iter()
+        .map(|path| {
+            let held = folders.iter().find(|folder| folder.path == path).cloned();
+            held.unwrap_or(RecordedFolder { path, files: None })
+        })
+        .collect();
+    let removing = recorded
+        .iter()
+        .map(|held| Removing {
+            folder: held.clone(),
+            shown: None,
+        })
+        .collect();
     let mut beside = Wanted {
         recorded: Recorded {
             place: Place {
@@ -272,6 +314,7 @@ fn removed_beside(
             },
             folders: recorded,
             pending: false,
+            named: Vec::new(),
         },
         wanted: Vec::new(),
         removing,
@@ -293,7 +336,7 @@ fn released_by_one(
     target: SkillTarget,
     recorded: &[RecordedFolder],
 ) -> Result<Shared, Error> {
-    let (pairs, rest) = pairs_of(std::mem::take(&mut entry.removing), recorded)?;
+    let (pairs, rest) = pairs_of(std::mem::take(&mut entry.removing), recorded);
     entry.removing = rest;
     let mut again = Vec::new();
     for pair in pairs {
@@ -331,10 +374,10 @@ pub(super) fn share_plans(
     let Some(target) = TARGETS.into_iter().find(|target| *target != own) else {
         return Ok(Shared::of(vec![entry]));
     };
-    let recorded = folders_of(run, record, target, &entry.removing)?;
+    let listed = folders_of(run, record, target, &entry.removing)?;
     if acts_once {
-        removed_beside(entry, target, recorded)
+        removed_beside(entry, target, listed)
     } else {
-        released_by_one(entry, target, &recorded)
+        released_by_one(entry, target, &listed.folders)
     }
 }

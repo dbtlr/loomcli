@@ -22,11 +22,15 @@ interface NamedFolder extends InstalledFolder {
   readonly name: string;
 }
 
-/** A target's place with the folders its plugin's file records, and whether that file is still `pending`. */
+/**
+ * A target's place with the folders its plugin's file records, whether that file is still `pending`,
+ * and every folder a pending one names, whatever recovery makes of it.
+ */
 interface Recorded {
   readonly place: Place;
   readonly recorded: readonly RecordedFolder[];
   readonly pending: boolean;
+  readonly named: readonly string[];
 }
 
 /** A recorded folder a child removes, and the path its line names when both targets record it. */

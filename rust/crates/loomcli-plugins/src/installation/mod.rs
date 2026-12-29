@@ -38,8 +38,8 @@
 //!   dropped. Recorded directories are removed once empty, deepest first.
 //! - **Folders of two targets.** A plugin with a file for each target can release a recorded folder,
 //!   which drops it from the file and touches nothing in it, and record one again with the files
-//!   another of its records lists there. `PluginRecord::listed_folders` answers which folders a file
-//!   lists without checking that any path in it can be reached.
+//!   another of its records lists there. `PluginRecord::listed_folders` answers whether a file lists
+//!   a folder without checking that any other path in it can be reached.
 //! - **Startup lines.** A startup file is the operator's: the module appends one line in place,
 //!   replaces or removes only lines equal to the recorded text, keeps every other byte, its
 //!   encoding (UTF-8 with or without a byte order mark), its line endings, and its mode, and never
@@ -196,13 +196,13 @@ pub(crate) use disk::{create_exclusively, lstat};
 pub use entries::{EntryChange, EntryOutcome, InstalledEntry};
 #[cfg(feature = "agent-hooks")]
 pub(crate) use entries::{JsonFileRead, read_json_file, same_entry};
-#[cfg(feature = "skills")]
-pub(crate) use files::prepare_unrecorded_folders;
 pub use files::{
     InstallOutcome, InstallRequest, Installed, InstalledFile, InstalledFolder, PluginRecord,
     RecordedRead, Refusal, RefusalReason, RegistrationRead, UninstallOutcome, UninstallRequest,
     Uninstalled, UninstalledLines, folder_refusals, target_refusals,
 };
+#[cfg(feature = "skills")]
+pub(crate) use files::{ListedFolders, prepare_unrecorded_folders};
 pub use folders::{FolderFile, fill_folder, remove_folder_leftovers, remove_whole, write_folder};
 #[cfg(feature = "skills")]
 pub(crate) use folders::{changed_references, stale_files};

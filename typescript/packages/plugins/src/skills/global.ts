@@ -10,7 +10,13 @@ import type { CommandGraph, Host, Log, Phrase } from '@loomcli/core';
 
 import { recordDirectory } from '../application-folders.js';
 import { realPath } from '../installation/disk.js';
-import { checkInstall, hasPendingRecord, install, readRecorded } from '../installation/files.js';
+import {
+  checkInstall,
+  hasPendingRecord,
+  install,
+  pendingFolders,
+  readRecorded,
+} from '../installation/files.js';
 import type { InstallOutcome, Refusal } from '../installation/files.js';
 import { changedReferences } from '../installation/folders.js';
 import type { RecordedFolder } from '../installation/record.js';
@@ -161,6 +167,7 @@ function recordedBy(
       );
     }
     return {
+      named: pendingFolders(request),
       pending: hasPendingRecord(request),
       place,
       recorded: read.folders ?? [],

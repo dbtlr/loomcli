@@ -54,16 +54,36 @@ function isModified({ other, own }: Pair): boolean {
   return marking.length > none && marking.every(isChanged);
 }
 
+/**
+ * What a path resolves to, or none when it cannot be resolved, as below a folder the run's user may
+ * not search or a link that leads to itself. Such a path reaches no folder the two targets share.
+ */
+function resolved(resolve: () => string): string | undefined {
+  try {
+    return resolve();
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether two recorded paths are one folder: one path, or one name in one real directory. */
+function isSame(first: string, second: string): boolean {
+  if (first === second) {
+    return true;
+  }
+  if (skillOf({ path: first }) !== skillOf({ path: second })) {
+    return false;
+  }
+  const real = resolved(() => realFolder(first));
+  return real !== undefined && real === resolved(() => realFolder(second));
+}
+
 /** The entry a target's record holds of a folder another record lists, by the same path or another. */
 function sameFolder(
   folder: RecordedFolder,
   recorded: readonly RecordedFolder[],
 ): RecordedFolder | undefined {
-  return recorded.find(
-    (held) =>
-      held.path === folder.path ||
-      (skillOf(held) === skillOf(folder) && realFolder(held.path) === realFolder(folder.path)),
-  );
+  return recorded.find((held) => isSame(held.path, folder.path));
 }
 
 const otherOf = (target: Target): Target => targets.find((other) => other !== target) ?? target;
@@ -140,61 +160,123 @@ function leaving(entry: Wanted, target: Target, pairs: readonly Pair[]): Wanted 
   };
 }
 
+/**
+ * A target's plan that also drops each entry a stopped run left in its file of a folder the other
+ * target's plan deletes. Recovery finds such a folder unrecorded while the other target's files are
+ * in it, and would record it once it is gone.
+ */
+function clearing(entry: Wanted, other: Wanted): Wanted {
+  const settled = new Set([...entry.recorded, ...entry.releasing].map(({ path }) => path));
+  const left = entry.named.filter(
+    (path) => !settled.has(path) && other.removing.some((folder) => isSame(path, folder.path)),
+  );
+  return { ...entry, releasing: [...entry.releasing, ...left.map((path) => ({ path }))] };
+}
+
+/** A target's plan with the folders removed for both taken from its removals and put as each says. */
+function settling(
+  entry: Wanted,
+  removing: readonly Removing[],
+  removed: readonly { readonly remove?: Removing; readonly release?: Releasing }[],
+): Wanted {
+  return {
+    ...entry,
+    releasing: present(removed.map(({ release }) => release)),
+    removing: [...removing, ...present(removed.map(({ remove }) => remove))],
+  };
+}
+
 /** The targets of a child that acts for both, or for one and removes at the other beside it. */
 function sharedByBoth(first: Wanted, second: Wanted): readonly [Wanted, Wanted] {
   const pairs = pairsOf(first.removing, second.recorded);
   const both = pairs.filter(({ other }) => isIn(other, second.removing));
   const removed = both.map(removedForBoth);
-  const own: Wanted = {
-    ...first,
-    releasing: present(removed.map((pair) => pair.own.release)),
-    removing: [
-      ...unpaired(
-        first.removing,
-        both.map((pair) => pair.own),
-      ),
-      ...present(removed.map((pair) => pair.own.remove)),
-    ],
-  };
-  const left = pairs.filter((pair) => !both.includes(pair));
+  const own = unpaired(
+    first.removing,
+    both.map((pair) => pair.own),
+  );
   const others = unpaired(
     second.removing,
     both.map(({ other }) => other),
   );
+  const left = pairs.filter((pair) => !both.includes(pair));
   const kept = pairsOf(others, first.recorded).filter(({ other }) => !isIn(other, first.removing));
-  const beside: Wanted = {
-    ...second,
-    releasing: present(removed.map((pair) => pair.other.release)),
-    removing: [...others, ...present(removed.map((pair) => pair.other.remove))],
-  };
-  return [leaving(own, second.place.target, left), leaving(beside, first.place.target, kept)];
+  const ours = settling(
+    first,
+    own,
+    removed.map((pair) => pair.own),
+  );
+  const theirs = settling(
+    second,
+    others,
+    removed.map((pair) => pair.other),
+  );
+  return cleared(
+    leaving(ours, second.place.target, left),
+    leaving(theirs, first.place.target, kept),
+  );
+}
+
+/** Two targets' plans, each clearing what a stopped run left of the folders the other deletes. */
+const cleared = (first: Wanted, second: Wanted): readonly [Wanted, Wanted] => [
+  clearing(first, second),
+  clearing(second, first),
+];
+
+/** What the other target's file lists of the folders a child removes. */
+type Listed = Pick<
+  Extract<ReturnType<typeof listedFolders>, { status: 'read' }>,
+  'folders' | 'named'
+>;
+
+/** The folder a child would remove from the other target's own skills directory, if any. */
+function inOwnDirectory(
+  { run }: Where,
+  target: Target,
+  removing: readonly RecordedFolder[],
+): RecordedFolder | undefined {
+  const directory = skillsDirectory(target, run.host);
+  const real = directory === undefined ? undefined : resolved(() => realPath(directory));
+  return real === undefined
+    ? undefined
+    : removing.find(({ path }) => resolved(() => realPath(dirname(path))) === real);
 }
 
 /**
- * The folders the other target's file lists, for a child that acts for one target alone. A file it
- * cannot read fails the run when the child would remove a folder from that target's own skills
- * directory, because the target may use it, and lists nothing otherwise.
+ * What the other target's file lists of the folders a child removes, for a child that acts for one
+ * target alone. A file it cannot read fails the run when the child would remove a folder from that
+ * target's own skills directory, because the target may use it, and lists nothing otherwise.
  */
-function foldersOf(
-  { record, run }: Where,
-  target: Target,
-  removing: readonly RecordedFolder[],
-): readonly RecordedFolder[] {
-  const read = listedFolders({ plugin: recordName(target), record });
-  if (read.status === 'read') {
-    return read.folders;
+function foldersOf(where: Where, target: Target, removing: readonly RecordedFolder[]): Listed {
+  const { record, run } = where;
+  const doubted = () => inOwnDirectory(where, target, removing);
+  const concerns = (path: string) => removing.some((folder) => isSame(path, folder.path));
+  const read = readOr(
+    () => listedFolders({ plugin: recordName(target), record }, concerns),
+    () => doubted() === undefined,
+  );
+  if (read?.status === 'read') {
+    return read;
   }
-  const directory = skillsDirectory(target, run.host);
-  const doubted =
-    directory === undefined
-      ? undefined
-      : removing.find(({ path }) => realPath(dirname(path)) === realPath(directory));
-  if (doubted !== undefined) {
+  const folder = read === undefined ? undefined : doubted();
+  if (read !== undefined && folder !== undefined) {
     throw new FatalError(
-      skillsPhrase('sharedRecordUnreadable', run.name, read.refused.path, target, doubted.path),
+      skillsPhrase('sharedRecordUnreadable', run.name, read.refused.path, target, folder.path),
     );
   }
-  return [];
+  return { folders: [], named: [] };
+}
+
+/** What a read answers, or none when it fails and the failure may be passed over. */
+function readOr<Value>(read: () => Value, passes: () => boolean): Value | undefined {
+  try {
+    return read();
+  } catch (error) {
+    if (passes()) {
+      return undefined;
+    }
+    throw error;
+  }
 }
 
 /** Where a child runs: the record's directory and the run. */
@@ -207,13 +289,17 @@ interface Where {
  * What a child that acts once for a folder both targets reach does: it removes each folder at the
  * other target too, when its record lists it.
  */
-function removedBeside(entry: Wanted, target: Target, recorded: readonly RecordedFolder[]): Shared {
+function removedBeside(entry: Wanted, target: Target, { folders, named }: Listed): Shared {
+  const recorded = named.map(
+    (path): RecordedFolder => folders.find((folder) => folder.path === path) ?? { path },
+  );
   const [own, beside] = sharedByBoth(entry, {
+    named: [],
     pending: false,
     place: { directory: entry.place.directory, target },
     recorded,
     releasing: [],
-    removing: recorded.filter((held) => sameFolder(held, entry.removing) !== undefined),
+    removing: recorded,
     wanted: [],
   });
   return { again: [], beside: isIdle(beside) ? [] : [beside], targets: [own] };
@@ -248,8 +334,10 @@ function sharePlans(where: Where, acting: readonly Wanted[], actsOnce: boolean):
     return { again: [], beside: [], targets: acting };
   }
   const target = otherOf(first.place.target);
-  const recorded = foldersOf(where, target, first.removing);
-  return actsOnce ? removedBeside(first, target, recorded) : releasedByOne(first, target, recorded);
+  const listed = foldersOf(where, target, first.removing);
+  return actsOnce
+    ? removedBeside(first, target, listed)
+    : releasedByOne(first, target, listed.folders);
 }
 
 /** The install that records folders again in the other target's record, and writes none. */

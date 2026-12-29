@@ -36,6 +36,7 @@
  * - A folder's skills. Entries without files make a folder's skill optional.
  */
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -54,6 +55,7 @@ import { runOnMock } from './fixtures/in-process.js';
 import {
   folderOf,
   loaded,
+  modeOf,
   pinned,
   projectFolder,
   recordPath,
@@ -685,6 +687,22 @@ async function shared(entries: readonly SkillEntry[] = [skill('notes')]): Promis
   return box;
 }
 
+/** Rewrites a target's record as a stopped run left it, its one folder's entry as given. */
+function stopped(
+  box: Box,
+  target: 'claude' | 'agents',
+  entry: (files: readonly { digest: string }[]) => object,
+): void {
+  const file = recordPath(box, target);
+  const record = JSON.parse(readFileSync(file, 'utf8'));
+  const [{ files, path }] = record.folders;
+  const folders = [{ path, ...entry(files) }];
+  writeFileSync(file, `${JSON.stringify({ ...record, folders, state: 'pending' })}\n`);
+}
+const never = `sha256:${'0'.repeat(64)}`;
+const otherwise = (files: readonly { digest: string }[]) =>
+  files.map((file) => ({ ...file, digest: never }));
+
 const notesReference = (box: Box) =>
   join(folderOf(box, 'agents'), 'references', 'commands', 'index.md');
 
@@ -880,5 +898,98 @@ describe('one folder both targets record', () => {
     const result = await child(box, 'uninstall --agent claude');
     expect(result).toMatchObject({ lines: ['Removed HOME/.claude/skills/notes.'], status: 0 });
     expect(held(box, 'agents')).toEqual({ notes: '# notes v1' });
+  });
+
+  it('is removed for one target when a stopped install never recorded it for the other', async () => {
+    const box = await shared();
+    stopped(box, 'agents', (files) => ({ intended: otherwise(files), prior: null }));
+    const result = await child(box, 'uninstall --agent claude');
+    expect(result.lines).toEqual(['Removed HOME/.claude/skills/notes.']);
+    expect(existsSync(folderOf(box, 'agents'))).toBe(false);
+  });
+
+  it('leaves a record a stopped run left out of date current for the printed step', async () => {
+    const box = await shared(referenced(1));
+    stopped(box, 'agents', (files) => ({ intended: files, prior: files }));
+    await child(box, 'install notes --agent claude', referenced(2));
+    const first = await child(box, 'uninstall --agent claude', referenced(2));
+    expect(first.lines).toEqual([stillUsed]);
+    const step = await child(box, 'uninstall notes --agent agents', referenced(2));
+    expect(step.lines).toEqual(['Removed HOME/.agents/skills/notes.']);
+  });
+
+  it.each([
+    ['uninstall', [skill('notes')]],
+    ['install', [skill('review', { optional: true })]],
+    ['update', [skill('review', { optional: true })]],
+  ])('%s clears a stopped run’s entry of a folder it removes for both', async (words, entries) => {
+    const box = await shared();
+    stopped(box, 'agents', (files) => ({ intended: otherwise(files), prior: null }));
+    const result = await child(box, words, entries);
+    expect(result.status).toBe(0);
+    expect(result.lines).toContain('Removed HOME/.claude/skills/notes.');
+    expect(existsSync(folderOf(box, 'agents'))).toBe(false);
+    expect(existsSync(recordPath(box, 'agents'))).toBe(false);
+  });
+
+  it('is never said to stay when the claude record lists it by two paths', async () => {
+    const box = sandbox();
+    const real = join(box.home, 'dotfiles', 'claude');
+    mkdirSync(real, { recursive: true });
+    mkdirSync(join(box.home, '.agents', 'skills'), { recursive: true });
+    symlinkSync(real, join(box.home, '.claude'));
+    symlinkSync(join(box.home, '.agents', 'skills'), join(real, 'skills'));
+    await child(box, 'install notes --agent claude');
+    await child(box, 'install notes --agent agents --force');
+    const file = recordPath(box, 'claude');
+    const record = JSON.parse(readFileSync(file, 'utf8'));
+    const [folder] = record.folders;
+    const twice = [folder, { ...folder, path: join(real, 'skills', 'notes') }];
+    writeFileSync(file, `${JSON.stringify({ ...record, folders: twice })}\n`);
+    const result = await child(box, 'uninstall');
+    expect(result.status).toBe(0);
+    expect(result.stderr).not.toContain('left in place');
+    expect(existsSync(folderOf(box, 'agents'))).toBe(false);
+    expect(existsSync(file)).toBe(false);
+    expect(existsSync(recordPath(box, 'agents'))).toBe(false);
+  });
+
+  it.skipIf(process.getuid?.() === 0).each(['folder', 'record'] as const)(
+    'reads a %s of a target elsewhere that it may not read as no reason to stop',
+    async (which) => {
+      const box = sandbox();
+      await child(box, 'install notes');
+      const closed = which === 'folder' ? join(box.home, '.agents') : recordPath(box, 'agents');
+      const mode = modeOf(closed);
+      chmodSync(closed, 0o000);
+      try {
+        const result = await child(box, 'uninstall --agent claude');
+        expect(result).toMatchObject({ lines: ['Removed HOME/.claude/skills/notes.'], status: 0 });
+      } finally {
+        chmodSync(closed, mode);
+      }
+      expect(held(box, 'agents')).toEqual({ notes: '# notes v1' });
+    },
+  );
+
+  it.skipIf(process.getuid?.() === 0)(
+    'stops before a folder in the other target’s own when it may not read that record',
+    async () => {
+      const box = await shared();
+      chmodSync(recordPath(box, 'agents'), 0o000);
+      const result = await child(box, 'uninstall --agent claude');
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('skills.agents.json because you do not have permission');
+      expect(held(box)).toEqual({ notes: '# notes v1' });
+    },
+  );
+
+  it('reads a skills folder of the other target that links to itself as no reason to stop', async () => {
+    const box = sandbox();
+    await child(box, 'install notes');
+    rmSync(join(box.home, '.agents', 'skills'), { recursive: true });
+    symlinkSync('skills', join(box.home, '.agents', 'skills'));
+    const result = await child(box, 'uninstall --agent claude');
+    expect(result).toMatchObject({ lines: ['Removed HOME/.claude/skills/notes.'], status: 0 });
   });
 });

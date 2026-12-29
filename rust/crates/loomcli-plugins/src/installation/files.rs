@@ -401,7 +401,7 @@ impl InstallRequest {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[must_use]
 pub struct UninstallRequest {
-    /// The recorded folders the uninstall removes, or `None` to remove every one. With a list, an
+    /// The recorded folders the uninstall removes, or `None` to remove every one it does not release. With a list, an
     /// empty one included, every folder not on it stays, on disk and in the record, one another run
     /// recorded since the plugin last read the file included.
     pub remove: Option<Vec<PathBuf>>,
@@ -469,6 +469,16 @@ pub enum RecordedRead {
         /// Each recorded JSON entry.
         entries: Vec<JsonEntry>,
     },
+}
+
+/// The folders a plugin's file lists of those a run asks about.
+#[cfg(feature = "skills")]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ListedFolders {
+    /// Each one recorded, a pending one as recovery would resolve it.
+    pub(crate) folders: Vec<RecordedFolder>,
+    /// The path of each one the file names, whatever recovery makes of it.
+    pub(crate) named: Vec<PathBuf>,
 }
 
 /// What a plugin's file lists as registered, or the refusal of its file.
@@ -1129,11 +1139,11 @@ impl PluginRecord {
         })
     }
 
-    /// The folders the plugin's file lists, read without checking that any path in it can be reached,
-    /// so a plugin with a file for each target can ask which folders another target uses. A
-    /// committed file lists each folder as it records it, and a pending one every folder it names,
-    /// by its path alone, whatever a stopped run left on disk. The inner error is the refusal of a
-    /// file the module cannot read.
+    /// The folders the plugin's file lists of those `concerns` answers for, read without checking that
+    /// any other path in it can be reached, so a plugin with a file for each target can ask whether
+    /// another target uses a folder. A pending file's entry is resolved as recovery would, so the
+    /// answer is the one that target's own run would find. The inner error is the refusal of a file
+    /// the module cannot read.
     ///
     /// # Errors
     ///
@@ -1141,20 +1151,52 @@ impl PluginRecord {
     #[cfg(feature = "skills")]
     pub(crate) fn listed_folders(
         &self,
-    ) -> Result<Result<Vec<RecordedFolder>, Refusal>, InstallationError> {
+        concerns: impl Fn(&Path) -> bool,
+    ) -> Result<Result<ListedFolders, Refusal>, InstallationError> {
         let path = self.path();
-        Ok(Ok(match read_plugin_file(&path)? {
+        let mut listed = ListedFolders::default();
+        match read_plugin_file(&path)? {
             PluginFileRead::Refused(problem) => {
                 return Ok(Err(Refusal::new(path, problem.into())));
             }
-            PluginFileRead::Missing => Vec::new(),
-            PluginFileRead::Read(PluginFile::Committed(committed)) => committed.folders,
+            PluginFileRead::Missing => {}
+            PluginFileRead::Read(PluginFile::Committed(committed)) => {
+                for folder in committed.folders {
+                    if concerns(&folder.path) {
+                        listed.named.push(folder.path.clone());
+                        listed.folders.push(folder);
+                    }
+                }
+            }
+            PluginFileRead::Read(PluginFile::Pending(pending)) => {
+                for folder in &pending.folders {
+                    if concerns(&folder.path) {
+                        listed.named.push(folder.path.clone());
+                        listed.folders.extend(recovered_folder(folder)?);
+                    }
+                }
+            }
+        }
+        Ok(Ok(listed))
+    }
+
+    /// The path of every folder a pending plugin's file names, whatever recovery makes of it, and
+    /// none for a file that is not pending. A run that deletes a folder drops each such entry of it,
+    /// which recovery would take for the stopped run's own once nothing is at the path.
+    ///
+    /// # Errors
+    ///
+    /// The runtime's error for a read that fails.
+    #[cfg(feature = "skills")]
+    pub(crate) fn pending_folders(&self) -> Result<Vec<PathBuf>, InstallationError> {
+        Ok(match read_plugin_file(&self.path())? {
             PluginFileRead::Read(PluginFile::Pending(pending)) => pending
                 .folders
                 .into_iter()
-                .map(|PendingFolder { path, .. }| RecordedFolder { path, files: None })
+                .map(|folder| folder.path)
                 .collect(),
-        }))
+            _ => Vec::new(),
+        })
     }
 
     /// The directories the plugin's file records the module created, read without writing: for a

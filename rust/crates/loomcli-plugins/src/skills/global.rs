@@ -106,6 +106,7 @@ fn recorded_by(
                 RecordedRead::Read { folders, .. } => Ok(Recorded {
                     folders,
                     pending: file.has_pending()?,
+                    named: file.pending_folders()?,
                     place,
                 }),
             }

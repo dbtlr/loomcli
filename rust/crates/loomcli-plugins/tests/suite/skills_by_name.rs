@@ -1229,3 +1229,145 @@ async fn a_damaged_record_of_the_other_target_stops_only_a_removal_from_its_own_
         ["Removed HOME/.claude/skills/notes."]
     );
 }
+
+/// Rewrites a target's record as a stopped run left it, its one folder's entry as given.
+fn stop(sandbox: &Sandbox, target: &str, entry: impl Fn(&serde_json::Value) -> serde_json::Value) {
+    let file = record_path(sandbox, target);
+    let mut record: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    let folder = record["folders"][0].clone();
+    let mut stopped = entry(&folder["files"]);
+    stopped["path"] = folder["path"].clone();
+    record["state"] = "pending".into();
+    record["folders"] = serde_json::json!([stopped]);
+    fs::write(file, format!("{record}\n")).unwrap();
+}
+
+/// The entry of a first install that stopped before its files were in place.
+fn never_written(files: &serde_json::Value) -> serde_json::Value {
+    let mut intended = files.clone();
+    for file in intended.as_array_mut().unwrap() {
+        file["digest"] = format!("sha256:{}", "0".repeat(64)).into();
+    }
+    serde_json::json!({ "prior": null, "intended": intended })
+}
+
+#[tokio::test]
+async fn a_stopped_install_that_never_recorded_a_shared_folder_does_not_keep_it() {
+    let sandbox = shared(shipped).await;
+    stop(&sandbox, AGENTS, never_written);
+    let ran = child(&sandbox, "uninstall --agent claude", shipped()).await;
+    assert_eq!(
+        pinned(&sandbox, &ran.stderr),
+        ["Removed HOME/.claude/skills/notes."]
+    );
+    assert!(!folder_of(&sandbox, AGENTS, "notes").exists());
+}
+
+#[tokio::test]
+async fn a_release_brings_an_out_of_date_record_a_stopped_run_left_up_to_date() {
+    let sandbox = shared(referencing).await;
+    outdate(&sandbox, AGENTS);
+    stop(
+        &sandbox,
+        AGENTS,
+        |files| serde_json::json!({ "prior": files, "intended": files }),
+    );
+    let first = child(&sandbox, "uninstall --agent claude", referencing()).await;
+    assert_eq!(pinned(&sandbox, &first.stderr), [STILL_USED]);
+    let step = child(&sandbox, "uninstall notes --agent agents", referencing()).await;
+    assert_eq!(
+        pinned(&sandbox, &step.stderr),
+        ["Removed HOME/.agents/skills/notes."]
+    );
+}
+
+#[tokio::test]
+async fn a_folder_removed_for_both_leaves_no_entry_of_a_stopped_run() {
+    for words in ["uninstall", "install", "update"] {
+        let sandbox = shared(shipped).await;
+        stop(&sandbox, AGENTS, never_written);
+        let ran = child(&sandbox, words, vec![optional(skill("review", 1))]).await;
+        assert_eq!(ran.status, 0, "{words}: {}", ran.stderr);
+        let lines = pinned(&sandbox, &ran.stderr);
+        assert!(lines.contains(&"Removed HOME/.claude/skills/notes.".to_owned()));
+        assert!(!folder_of(&sandbox, AGENTS, "notes").exists());
+        assert!(!record_path(&sandbox, AGENTS).exists(), "{words}");
+    }
+}
+
+#[tokio::test]
+async fn a_removed_folder_the_claude_record_lists_by_two_paths_is_never_said_to_stay() {
+    let sandbox = sandbox();
+    let real = sandbox.home.join("dotfiles/claude");
+    fs::create_dir_all(&real).unwrap();
+    fs::create_dir_all(sandbox.home.join(".agents/skills")).unwrap();
+    symlink(&real, sandbox.home.join(".claude")).unwrap();
+    symlink(sandbox.home.join(".agents/skills"), real.join("skills")).unwrap();
+    child(&sandbox, "install notes --agent claude", shipped()).await;
+    child(&sandbox, "install notes --agent agents --force", shipped()).await;
+    let file = record_path(&sandbox, CLAUDE);
+    let mut record: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    let mut second = record["folders"][0].clone();
+    second["path"] = path_of(&real.join("skills/notes")).into();
+    record["folders"].as_array_mut().unwrap().push(second);
+    fs::write(&file, format!("{record}\n")).unwrap();
+    let ran = child(&sandbox, "uninstall", shipped()).await;
+    assert_eq!(ran.status, 0);
+    assert!(!ran.stderr.contains("left in place"), "{}", ran.stderr);
+    assert!(!folder_of(&sandbox, AGENTS, "notes").exists());
+    assert!(!file.exists());
+    assert!(!record_path(&sandbox, AGENTS).exists());
+}
+
+/// Runs one check while a path takes no access, and gives its mode back.
+async fn closed<T>(path: &Path, check: impl Future<Output = T>) -> T {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = fs::metadata(path).unwrap().permissions();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+    let checked = check.await;
+    fs::set_permissions(path, mode).unwrap();
+    checked
+}
+
+#[tokio::test]
+async fn a_target_elsewhere_that_cannot_be_read_stops_no_removal() {
+    let words = "uninstall --agent claude";
+    let removed = ["Removed HOME/.claude/skills/notes."];
+    let is_root = rustix::process::getuid().is_root();
+    for which in ["folder", "record", "loop"] {
+        if is_root && which != "loop" {
+            continue; // Root reads what no mode opens.
+        }
+        let sandbox = sandbox();
+        child(&sandbox, "install notes", shipped()).await;
+        let agents = sandbox.home.join(".agents");
+        let ran = match which {
+            "folder" => closed(&agents, child(&sandbox, words, shipped())).await,
+            "record" => {
+                let record = record_path(&sandbox, AGENTS);
+                closed(&record, child(&sandbox, words, shipped())).await
+            }
+            _ => {
+                fs::remove_dir_all(agents.join("skills")).unwrap();
+                symlink("skills", agents.join("skills")).unwrap();
+                child(&sandbox, words, shipped()).await
+            }
+        };
+        assert_eq!(ran.status, 0, "{which}: {}", ran.stderr);
+        assert_eq!(pinned(&sandbox, &ran.stderr), removed, "{which}");
+    }
+    if is_root {
+        return;
+    }
+    let sandbox = shared(shipped).await;
+    let record = record_path(&sandbox, AGENTS);
+    let ran = closed(&record, child(&sandbox, words, shipped())).await;
+    assert_eq!(ran.status, 1);
+    assert!(
+        ran.stderr
+            .contains("skills.agents.json because you do not have permission")
+    );
+    assert_eq!(held(&sandbox, CLAUDE), holds(&[("notes", "# notes v1")]));
+}
