@@ -17,8 +17,14 @@ export default defineConfig({
       logo: { alt: '', src: '../brand/app.svg' },
       sidebar: [
         'getting-started',
-        { items: ['guides/add-json-output'], label: 'Guides' },
-        { items: ['cookbook/keep-a-script-working'], label: 'Cookbook' },
+        {
+          items: ['guides/start-a-new-tool', 'guides/move-one-command', 'guides/add-json-output'],
+          label: 'Guides',
+        },
+        {
+          items: ['cookbook/migrate-one-command', 'cookbook/keep-a-script-working'],
+          label: 'Cookbook',
+        },
         { items: ['plugins/format'], label: 'Plugins' },
       ],
       title: 'Loom',

@@ -1,0 +1,146 @@
+---
+title: Migrate a hand-written command
+description: Route one command of an existing TypeScript tool to Loom, and compare every call with the old version.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import after from '../../../../examples/migration/after.ts?raw';
+import arrivals from '../../../../examples/migration/arrivals.ts?raw';
+import before from '../../../../examples/migration/before.ts?raw';
+import calls from '../../../../examples/migration/calls.txt?raw';
+import record from '../../../../examples/migration/record.sh?raw';
+import trains from '../../../../examples/migration/trains.ts?raw';
+import { libraryVersion } from '../../../loom-release.ts';
+
+Use this recipe when a TypeScript tool chooses its commands by hand, such as with a `switch` on the first word, and one command needs JSON or better help. That command moves to Loom. The others stay on the old code.
+
+The example is `rail`, a station timetable with two commands, `arrivals` and `stations`. We tested it with Loom {libraryVersion} on Node.js. We haven’t tested a migration in Rust. The commands are for a macOS or Linux shell.
+
+## Before you copy the example
+
+The example keeps the habits of `rail`. Your tool has its own. Answer these questions from its code and its callers:
+
+- **Which words reach the command?** Find where the tool chooses a command. Loom reads the original arguments, including the command name. If the old code accepts global options before the command name, declare them in Loom too.
+- **What does each reader get?** Compare a terminal with a pipe, with results and without. If a pipe gets tab-separated rows today, for example, declare a second view named `tsv` and add `.views({}, { piped: 'tsv' })` after the result.
+- **What does a repeated option mean?** Loom rejects a repeated option by default. For an option that takes a value, use `lastWins: true` if only the last value counts today, or `multiple: true` if the command keeps every value. For a Boolean option that callers may repeat, use `type: 'count'` and treat any count above zero as on. A count doesn’t accept a `--no-` form, so if callers use one, tell the owner of the tool before you continue.
+- **Which values are valid?** Reuse the old check instead of writing a new one. In `rail`, `--limit 2.0` works, and a stricter check would break it.
+- **Does any script read an error message?** If one does, keep that text exactly.
+- **Are the names free?** Formatter adds `--format` and `--fields`. If the command, or a global option that you declare in Loom, already uses one of those names for an option or argument, stop and [read about conflicts](/plugins/format/#what-formatter-adds).
+- **What version does the tool report?** If it has one, pass it to `Application` as `version`. Don’t copy a version from an example.
+
+## Save what callers get today
+
+List the calls that people and scripts make, one on each line, exactly as they type them. A line can also be a script that uses the tool. Include a call without results, a repeated option, some mistakes, the help page and the commands that stay behind:
+
+<Code code={calls} lang="text" title="calls.txt" />
+
+This script runs each line and saves its output, errors and exit status. If the command changes anything, use test data.
+
+<Code code={record} lang="sh" title="record.sh" />
+
+Put both files in the folder where callers run the tool, and keep them and the saved results out of Git. Run the script before you change the code:
+
+```sh
+sh record.sh before
+```
+
+## Move the command
+
+Add Loom’s packages to the tool’s regular dependencies, all at the same exact version. With npm:
+
+<Code
+  code={`npm install --save-exact @loomcli/core@${libraryVersion} @loomcli/plugins@${libraryVersion} @loomcli/validators@${libraryVersion}`}
+  lang="sh"
+  wrap
+/>
+
+The old entry file reads the options itself:
+
+<Code code={before} lang="ts" title="before.ts" />
+
+The timetable data, the table layout and the check for the count are in their own file. That file doesn’t change:
+
+<Code code={trains} lang="ts" title="trains.ts" />
+
+Declare the command in a new file. It uses the old lookup, table and check:
+
+<Code code={arrivals} lang="ts" title="arrivals.ts" />
+
+- `console.log` added a newline after the table, so the view adds it now.
+- `style.escape` stops Loom from reading characters in the data as its own styling. If your table has color codes, compare it in a terminal and through a pipe.
+- Help keeps `--help` and `-h` working, and shows an example that another agent can copy.
+- Formatter adds JSON. The table is still the default, in a terminal and through a pipe.
+
+Then send only `arrivals` to Loom. The import is inside the `case`, so the other commands never load Loom:
+
+<Code
+  code={after}
+  lang="ts"
+  title="after.ts"
+  ins={["    const { rail } = await import('./arrivals.ts');", '    await rail.run();']}
+/>
+
+## Compare every call
+
+If the tool has a build step, build it. Check that the calls in `calls.txt` now run the new version. For the example, `rail` must run `after.ts` instead of `before.ts`. Then make the same calls again and compare the two folders:
+
+```sh
+sh record.sh after && diff -r before after
+```
+
+`diff` prints each file that changed. To see the call behind a number, such as `8.err`, open `8.status`. For `rail`, three files differ, and each one is a change in wording:
+
+| Call | What changed |
+| --- | --- |
+| `rail arrivals --limit 5` | The error names the option and the valid range. |
+| `rail arrivals --bad` | The error names the unknown option. |
+| `rail arrivals --help` | The help page is new. |
+
+If anything else differs, find the cause before you continue. Before you compare again, delete the `after` folder. If you changed `calls.txt`, delete `before` too, and record it again with the old version of the tool.
+
+`record.sh` saves output to files, so it doesn’t show what a terminal gets. If your command checks for a terminal, compare its calls in a terminal too. The `script` command can save terminal output.
+
+Finally, run the scripts that use the command.
+
+## Check the new output
+
+Compare the fields, values and number of rows with the table:
+
+```console
+$ rail arrivals --limit 2
+TIME   TRAIN  FROM    TRACK
+09:05  IR 13  Chur    7
+09:11  IC 1   Geneva  12
+$ rail arrivals --limit 2 --format jsonl --fields time,track
+{"time":"09:05","track":"7"}
+{"time":"09:11","track":"12"}
+$ rail arrivals --from Bern --format json
+[]
+```
+
+An exit status of zero doesn’t prove that the fields are right. Loom leaves out a field that doesn’t exist and prints a warning on standard error. If none of the requested fields exists, the objects are empty:
+
+```console
+$ rail arrivals --limit 1 --format jsonl --fields trakc
+⚠ Option "--fields" names "trakc", which the first row does not hold. The first row holds from, time, track, train.
+{}
+$ echo $?
+0
+```
+
+When there are no rows, a misspelled field gives no warning. Test each call that a script will use with data that returns rows, and check that standard error is empty.
+
+## Differences that remain
+
+Loom handles some unusual situations differently from the old code. Tell the owner of the tool about each one that applies:
+
+| Situation | Old `rail` | With Loom |
+| --- | --- | --- |
+| `rail arrivals -n=2` | Error, exit status 2 | Shows two trains, exit status 0 |
+| `rail arrivals -hn2` | Error, exit status 2 | Shows help, exit status 0 |
+| `rail arrivals -- --help` | Shows help, exit status 0 | Error, exit status 2 |
+| The reader closes the pipe before the output arrives | Exit status 0 | Exit status 141 |
+
+The last one matters to a script that uses `pipefail`, because the whole pipeline then fails. The old status depends on the code and the runtime, so check your own tool.
+
+If a caller relies on the old behavior, handle that case before the call reaches Loom, and compare that call too.

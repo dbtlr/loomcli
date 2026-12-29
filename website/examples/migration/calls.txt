@@ -1,0 +1,13 @@
+rail arrivals
+rail arrivals --limit 2
+rail arrivals -n 2
+rail arrivals --limit 2.0
+rail arrivals -n 1 -n 2
+rail arrivals --from Chur
+rail arrivals --from Bern
+rail arrivals --limit 5
+rail arrivals --bad
+rail arrivals --help
+rail stations
+rail --help
+rail unknown
