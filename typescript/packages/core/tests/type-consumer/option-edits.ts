@@ -37,6 +37,16 @@ stampOptions.withOptions({ stmap: { name: 'label' } });
 // @ts-expect-error TS2353: The edit key is the declared name, never an intermediate one.
 labels.withOptions({ label: { name: 'mark' } });
 
+// A new name is one literal string, as an option's own name is.
+declare const either: 'label' | 'tag';
+declare const wide: string;
+// @ts-expect-error TS2322: A union names one option, not both possible keys.
+stampOptions.withOptions({ stamp: { name: either } });
+// @ts-expect-error TS2322: A widened name cannot define a known option key.
+stampOptions.withOptions({ stamp: { name: wide } });
+const plain: OptionSet = stampOptions;
+plain.withOptions({ stamp: { name: wide } });
+
 // A rename meets the receiver's own names as any set does.
 new Command('list')
   .option('label', { type: 'string' })

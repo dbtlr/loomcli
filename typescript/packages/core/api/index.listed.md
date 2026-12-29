@@ -495,6 +495,14 @@ interface LiteralNameFault {
     'Declaration names must be one literal string': never;
 }
 
+type LiteralNames<Edits> = {
+    readonly [Declared in keyof Edits]: Edits[Declared] extends {
+        readonly name: infer Name extends string;
+    } ? {
+        readonly name: NameConstraint<Name>;
+    } : unknown;
+};
+
 type LocalKeys<Child> = Child extends {
     readonly [declaredTypes]: {
         options: infer Options;
@@ -775,7 +783,7 @@ type SchemaInput<Schema> = Schema extends StandardSchemaV1 ? StandardSchemaV1.In
 
 type SchemaOutput<Config, Schema, Raw> = Schema extends StandardSchemaV1 ? PerValue<Config, StandardSchemaV1.InferOutput<Schema>> : Raw;
 
-type SetEdits<Names extends SetNames, Edits> = Edits & Readonly<Record<Exclude<keyof Edits, keyof Names>, never>>;
+type SetEdits<Names extends SetNames, Edits> = Edits & Readonly<Record<Exclude<keyof Edits, keyof Names>, never>> & (string extends keyof Names ? unknown : LiteralNames<Edits>);
 
 type SetNames = Readonly<Record<string, string>>;
 

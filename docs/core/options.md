@@ -525,7 +525,7 @@ interface OptionEdit { readonly name: string }
 // `optionSet()` states it, and a set annotated without it accepts any key.
 interface OptionSet<Configs = AnyConfigs, Names = Readonly<Record<string, string>>> {
   withOptions<const Edits extends { readonly [Declared in keyof Names]?: OptionEdit }>(
-    edits: Edits, // a key outside `Names` does not compile
+    edits: Edits, // a key outside `Names`, or a name that is not one literal string, does not compile
   ): OptionSet<Renamed<Configs, Names, Edits>, RenamedNames<Names, Edits>>;
 }
 ```
@@ -535,7 +535,7 @@ interface OptionSet<Configs = AnyConfigs, Names = Readonly<Record<string, string
 - **A rename keeps no old spelling.** The old name is free for another option, and typing it is an unknown option.
 - **One batch.** Every edit of one call applies at once, so `{ from: { name: 'to' }, to: { name: 'from' } }` swaps two names. Two options left with one name are the [`@loomcli/core/option-declared-twice`](diagnostics.md#loomclicoreoption-declared-twice) fault at the call, and a spelling an alias of another option holds is [`@loomcli/core/spelling-taken`](diagnostics.md#loomclicorespelling-taken). A new name meets every rule an option's name meets.
 - **Groups follow the option.** A group call after an edit names the set's options by their names at that call, as `labels.requiredTogether('label', 'log-group')` does.
-- **Types.** The action reads the new name with the option's own type, and the old name is not on its `options`.
+- **Types.** The action reads the new name with the option's own type, and the old name is not on its `options`. So a new name is [one statically known name](application.md#authoring-order), as in `option()`: a widened `string` and a union such as `'label' | 'tag'` do not compile. A set typed as the plain `OptionSet` types no names and takes any.
 
 A settings constant stays the form for one option. A set is for several options a group of Commands shares, and for the groups over them, which a constant cannot carry. The jsonkit example's Commands that print a JSON value each apply its `jsonLayout` set, `--compact` and `--indent` with an exclusive group over them, and keep `--file` a settings constant.
 

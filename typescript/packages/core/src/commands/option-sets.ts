@@ -70,9 +70,23 @@ type EditedConfigs<
       ]: Configs[Names[Declared]];
     };
 
-/** Edits keyed by a set's declared names, which rejects a key the set does not declare. */
+/**
+ * Edits keyed by a set's declared names. It rejects a key the set does not declare, and a new name
+ * that is not one literal string, as `option()` does, because the action reads each name as a key.
+ * A set typed as the plain `OptionSet` types no keys, so it takes any name.
+ */
 type SetEdits<Names extends SetNames, Edits> = Edits &
-  Readonly<Record<Exclude<keyof Edits, keyof Names>, never>>;
+  Readonly<Record<Exclude<keyof Edits, keyof Names>, never>> &
+  (string extends keyof Names ? unknown : LiteralNames<Edits>);
+
+/** What `SetEdits` requires of each edit's name. */
+type LiteralNames<Edits> = {
+  readonly [Declared in keyof Edits]: Edits[Declared] extends {
+    readonly name: infer Name extends string;
+  }
+    ? { readonly name: NameConstraint<Name> }
+    : unknown;
+};
 
 /**
  * A typed set of options declared once and applied to each Command that shares them, through
