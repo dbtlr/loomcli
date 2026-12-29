@@ -4,4 +4,3 @@
 - Let a plugin attach an option set. `localOptions` puts the set on every command that has an action and that the application or the plugin contributed, and `command.attachOptions(set)` does it from an `onCommandAttach` hook, where `command.otherPlugin` names the plugin a command came from. See [Attaching an option set](../docs/core/lifecycle-hooks.md#attaching-an-option-set).
 - Add `ownOption(name)` to the middleware context. It returns the graph's node for one of the plugin's own options, so a plugin can print the name the application gave the option. The formatter's `--fields` messages use it.
 - Offer `withOptions()` in the diagnostic for a plugin option whose name another option holds.
-- Fix `routingOption()` for a plugin that attached an option under the name it asks for. It never answers with an application's global option of that name.

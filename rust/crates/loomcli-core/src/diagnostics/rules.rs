@@ -424,8 +424,8 @@ pub(crate) const OPTION_CONFIG: DiagnosticRule = diagnostic_rule(
 /// `@loomcli/core/plugin-option-name`: A plugin names an option it does not declare.
 pub(crate) const PLUGIN_OPTION_NAME: DiagnosticRule = diagnostic_rule(
     "@loomcli/core/plugin-option-name",
-    "A plugin names an option it does not declare",
-    "A plugin's middleware activation and its short and env settings name the plugin's own options, declared before the call that names them. A name the plugin does not declare can never be present and has no declaration to adjust, so the middleware would never run or the setting would change nothing.",
+    "A plugin names a global option it does not declare",
+    "A plugin's middleware activation and its short and env settings name the plugin's own global options, declared before the call that names them. Any other name can never activate the middleware and has no declaration to adjust here, so the middleware would never run or the setting would change nothing.",
 );
 
 /// `@loomcli/core/handler-registered-twice`: Plugin handler registered twice.

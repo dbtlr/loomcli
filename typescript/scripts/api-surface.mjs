@@ -22,6 +22,8 @@ export const surfacePackages = [
           ApplicationConstructor: 'Constructor interface; the author writes `typeof Application`.',
           ArgumentExtensions:
             'Fragment of an exported option or argument configuration; the author names the whole configuration.',
+          AttachedNames:
+            'Type machinery that computes the exported `Plugin`; the author names `Plugin`.',
           BackgroundOption:
             'Fragment of an exported option or argument configuration; the author names the whole configuration.',
           BooleanFacts:
@@ -61,6 +63,9 @@ export const surfacePackages = [
           MetByRegistration:
             'Type machinery that computes a signature from type arguments; the author names the computed export.',
           MissingValueForm: 'Constructor parameter of a failure class only core constructs.',
+          NameCarrier:
+            'Type machinery behind the exported `AttachedCommand`; the author names `AttachedCommand`.',
+          NoHook: 'Type machinery that computes the exported `Plugin`; the author names `Plugin`.',
           NodeFor:
             'Type machinery that computes a signature from type arguments; the author names the computed export.',
           Omission:

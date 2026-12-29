@@ -167,6 +167,12 @@ type ArityString = (Presence | ConditionalPresence) & ArityBinding & {
     validateOmitted?: never;
 };
 
+type AttachedNames<Local extends string, Returned> = typeof noHook extends keyof Returned ? [
+    Local
+] extends [
+    never
+] ? string : Local : Local | NamesOf<Returned> | (string & {});
+
 export type AttachmentConstraint<Globals, Child> = Extract<keyof Globals, LocalKeys<Child>> extends never ? unknown : never;
 
 export type BackgroundOption = Described & Listed & Controlled & OptionExtensions & LastWins & {
@@ -511,11 +517,15 @@ type Multiplicity = ListBinding | ({
     multiple?: false;
 } & StringBinding & LastWins);
 
+export type NameCarrier<Names extends string> = (names: NameHints<Names>) => void;
+
 export type NameConstraint<Name extends string, Whole extends string = Name> = {} extends Record<Name, unknown> ? LiteralNameFault : Name extends Whole ? [
     Whole
 ] extends [
     Name
 ] ? unknown : LiteralNameFault : LiteralNameFault;
+
+type NameHints<Names extends string> = Readonly<Partial<Record<Names | '', true>>>;
 
 type NamedArgumentValue<Config extends ArgumentConfig> = Config extends {
     variadic: true;
@@ -546,6 +556,14 @@ type NamedValues<Values, Accepted, Empty> = [
 ] ? never : {
     readonly [Name in keyof Values]?: Extract<Values[Name], Accepted> | undefined;
 } : never;
+
+export type NamesOf<Returned> = Returned extends {
+    readonly [attachedNames]: (names: infer Hints) => void;
+} ? Exclude<Extract<keyof Hints, string>, ''> : never;
+
+type NoHook = AttachedCommand & {
+    readonly [noHook]?: never;
+};
 
 type NodeFor<Target extends ExtensionTarget> = Target extends 'command' ? CommandNode | AttachedCommand : Target extends 'option' ? OptionNode : ArgumentNode;
 
@@ -664,11 +682,9 @@ declare class PluginDeclaration<Options extends PluginOptions, Theme extends The
     withOptions(edits: PluginOptionEdits<Attached>): Plugin<Options, Theme, Attached>;
 }
 
-type PluginOptionEdits<Attached extends string> = [
-    Attached
-] extends [
-    never
-] ? Readonly<Record<string, never>> : Readonly<Partial<Record<Attached, OptionEdit>>>;
+type PluginOptionEdits<Attached extends string> = Readonly<Partial<Record<Attached, OptionEdit>>> & {
+    readonly [anyEdit]?: never;
+};
 
 type Presence = {
     required: true;
@@ -927,7 +943,11 @@ type WithOptions<Paths, Configs extends Readonly<Record<string, OptionConfig>>> 
 type WithProviderGlobals<Globals, Uses extends readonly AnyProvider[]> = Uses extends readonly [
 ] ? Globals : Globals & ProviderGlobals<Uses>;
 
+declare const anyEdit: unique symbol;
+
 declare const applicationEnvironment: unique symbol;
+
+export declare const attachedNames: unique symbol;
 
 declare const colors: {
     black: number;
@@ -1078,6 +1098,8 @@ declare const modifiers: readonly [
     'strikethrough',
     'overline'
 ];
+
+declare const noHook: unique symbol;
 
 declare function incompleteOutput(path: readonly string[], yielded: number, written: number): string;
 

@@ -16,7 +16,7 @@ const stampOptions = optionSet({
 const labels = stampOptions
   .withOptions({ stamp: { name: 'tag' } })
   .withOptions({ stamp: { name: 'label' } });
-const list = new Command('list').options(labels).action(({ options, out }) => {
+const listing = new Command('list').options(labels).action(({ options, out }) => {
   const label: string | undefined = options.label;
   const group: 'build' | 'deploy' | undefined = options['log-group'];
   return out.print(`${String(label)} ${String(group)}`);
@@ -43,7 +43,7 @@ new Command('list')
   // @ts-expect-error TS2345: The Command already declares label.
   .options(labels);
 
-// A plugin offers the names of its local set, and those its hook's returned value carries.
+// A plugin with a local set and no hook takes the names of that set.
 const stamp = () => plugin('@acme/stamp', { localOptions: stampOptions });
 const installed = stamp().withOptions({ stamp: { name: 'label' } });
 installed.withOptions({ 'log-group': { name: 'group' } });
@@ -62,12 +62,49 @@ const tagging = () =>
     },
   });
 tagging().withOptions({ stamp: { name: 'label' }, tag: { name: 'mark' } });
-// @ts-expect-error TS2353: No branch of the hook attaches tga.
+// A hook's names are offered, not checked: the build reports a key that matches nothing.
 tagging().withOptions({ tga: { name: 'mark' } });
 
-// A plugin that attaches nothing has nothing to edit.
-// @ts-expect-error TS2322: The plugin attaches no option.
+// Where no name is known, any key is accepted, and the build reports one that matches nothing.
 plugin('@acme/quiet', {}).withOptions({ tag: { name: 'mark' } });
+
+// A stated type argument stops inference, and a hook that attaches options still fits.
+interface TimeOptions extends Record<string, { type: 'boolean' }> {
+  time: { type: 'boolean' };
+}
+const stated = plugin<TimeOptions>('@acme/stated', {
+  localOptions: stampOptions,
+  onCommandAttach: (command) => command.option('tag', { type: 'string' }),
+  options: { time: { type: 'boolean' } },
+});
+stated.withOptions({ stamp: { name: 'label' }, tag: { name: 'mark' } });
+
+// A hook can build its value up in one variable, whatever each step attached.
+const names = ['team', 'owner'] as const;
+const loop = plugin('@acme/loop', {
+  onCommandAttach: (command) => {
+    let next = command;
+    for (const name of names) {
+      next = next.option(name, { type: 'string' });
+    }
+    return next;
+  },
+});
+const reduced = plugin('@acme/reduced', {
+  onCommandAttach: (command) =>
+    names.reduce((next, name) => next.option(name, { type: 'string' }), command),
+});
+const conditional = plugin('@acme/conditional', {
+  onCommandAttach: (command) => {
+    let next = command.option('trace', { type: 'boolean' });
+    if (command.result !== null) {
+      next = next.option('trace-rows', { type: 'boolean' });
+    } else if (command.hasAction) {
+      next = command.option('quiet', { type: 'boolean' });
+    }
+    return next;
+  },
+});
 
 // A stated third argument publishes the names, and an annotation without one accepts any key.
 format().withOptions({ fields: { name: 'select' }, format: { name: 'output' } });
@@ -75,6 +112,24 @@ format().withOptions({ fields: { name: 'select' }, format: { name: 'output' } })
 format().withOptions({ output: { name: 'format' } });
 const annotated = (): Plugin<{}> => stamp();
 annotated().withOptions({ anything: { name: 'label' } });
+
+// A key a later step attached is accepted, though the variable's type holds the first step's names.
+conditional.withOptions({ quiet: { name: 'silent' }, trace: { name: 'spans' } });
+loop.withOptions({ owner: { name: 'by' } });
+plugin('@acme/both', {
+  localOptions: stampOptions,
+  onCommandAttach: (command) => {
+    let next = command;
+    next = next.attachOptions(stampOptions).option('extra', { type: 'boolean' });
+    return next;
+  },
+}).withOptions({ extra: { name: 'more' }, stamp: { name: 'label' } });
+
+// An inferred list takes plugins that attach other options, and stays a list of plugins.
+const list = [format()];
+list.push(tagging(), stamp(), plugin('@acme/none', {}), annotated());
+const tags = [tagging()];
+tags.push(format(), loop, reduced, conditional);
 
 // The existing hook type composes, annotates a hook, and installs as it did.
 const first: CommandAttachHook = (command) => command.option('one', { type: 'string' });
@@ -89,7 +144,7 @@ const applies = (set: OptionSet): OptionSet => set;
 applies(labels);
 const app = new Application('notes', {
   plugins: [installed, tagging(), composed, format()],
-}).command(list);
+}).command(listing);
 
 // Nothing a plugin attaches is a key of a literal path's values.
 void app.invoke(['list'], { options: { label: 'ci' } });
@@ -98,4 +153,18 @@ void app.invoke(['list'], { options: { format: 'json' } });
 const path: readonly string[] = ['list'];
 void app.invoke(path, { options: { format: 'json' } });
 
-export { stampOptions, list, stamp, installed, tagging, composed, app };
+export {
+  conditional,
+  listing,
+  loop,
+  reduced,
+  stated,
+  tags,
+  stampOptions,
+  list,
+  stamp,
+  installed,
+  tagging,
+  composed,
+  app,
+};

@@ -255,7 +255,10 @@ export function buildCommand<Args, Options, Globals>(
 
 /** One built graph: the shared globals table, the root Command, and the facts each node carries. */
 export interface BuiltGraph {
-  /** The declared name of every option each plugin attached, by the plugin's identity. */
+  /**
+   * The declared name of every option each plugin holds in `localOptions` or attached to a Command,
+   * by the plugin's identity.
+   */
   attached: ReadonlyMap<string, ReadonlySet<string>>;
   extensions: ExtensionRecords;
   globals: BuiltGlobals;
@@ -284,7 +287,9 @@ export function buildGraph<Args, Options, Globals>(
   const listedBy = new Map(
     plugins.flatMap(({ commands, identity }) => commands.map(({ name }) => [name, identity])),
   );
-  const attached = new Map<string, Set<string>>();
+  const attached = new Map(
+    plugins.map(({ identity, localNames }) => [identity, new Set(localNames)]),
+  );
   const context: BuildContext = {
     attached,
     contributor: undefined,

@@ -152,7 +152,7 @@ export interface ArgumentNode {
 // @public @sealed
 export interface AttachedCommand<Added extends string = string> {
     readonly [attachedCommand]: true;
-    readonly [attachedNames]: Added;
+    readonly [attachedNames]: NameCarrier<Added>;
     argument(name: string, config: ArgumentConfig): AttachedCommand<Added>;
     readonly arguments: readonly string[];
     attachOptions<Configs extends Readonly<Record<string, OptionConfig>>, Names extends Readonly<Record<string, string>>>(set: OptionSet<Configs, Names>): AttachedCommand<Added | Extract<keyof Names, string>>;
@@ -1523,14 +1523,14 @@ export type PhraseTuple<Values extends readonly unknown[]> = {
 export type PhraseValues<Sentence> = Sentence extends (...values: infer Values) => string ? PhraseTuple<Values> : [];
 
 // @public
-export function plugin<Options extends PluginOptions = {}, const Theme extends ThemeMapping = {}, Names extends Readonly<Record<string, string>> = {}, Added extends string = never>(identity: string, definition: PluginDefinition<Options, Theme, Names, Added>): Plugin_2<NoInfer<Options>, NoInfer<Theme>, NoInfer<Added | Extract<keyof Names, string>>>;
+export function plugin<Options extends PluginOptions = {}, const Theme extends ThemeMapping = {}, Names extends Readonly<Record<string, string>> = {}, Returned extends AttachedCommand = NoHook>(identity: string, definition: PluginDefinition<Options, Theme, Names, Returned>): Plugin_2<NoInfer<Options>, NoInfer<Theme>, NoInfer<AttachedNames<Extract<keyof Names, string>, Returned>>>;
 
 // @public @sealed
 type Plugin_2<Options extends PluginOptions = PluginOptions, Theme extends ThemeMapping = {}, Attached extends string = string> = Pick<PluginDeclaration<Options, Theme, Attached>, typeof pluginOptions | typeof pluginTheme | 'withOptions'>;
 export { Plugin_2 as Plugin }
 
 // @public
-export interface PluginDefinition<Options extends PluginOptions = PluginOptions, Theme extends ThemeMapping = ThemeMapping, Names extends Readonly<Record<string, string>> = Readonly<Record<string, string>>, Added extends string = string> {
+export interface PluginDefinition<Options extends PluginOptions = PluginOptions, Theme extends ThemeMapping = ThemeMapping, Names extends Readonly<Record<string, string>> = Readonly<Record<string, string>>, Returned extends AttachedCommand = AttachedCommand> {
     commands?: readonly Command<unknown, unknown, NoInfer<PluginOptionValues<Options>>>[];
     extensions?: readonly AnyExtension[];
     failureEncoders?: readonly FailureEncoding[];
@@ -1541,7 +1541,7 @@ export interface PluginDefinition<Options extends PluginOptions = PluginOptions,
             default: Middleware<Plugin_2<Options>>;
         }>;
     };
-    onCommandAttach?: (command: AttachedCommand<never>) => AttachedCommand<Added>;
+    onCommandAttach?: (command: AttachedCommand<never>) => Returned;
     onEnvironment?: EnvironmentHook;
     onFailure?: FailureHook;
     onGraphBuilt?: GraphBuiltHook;

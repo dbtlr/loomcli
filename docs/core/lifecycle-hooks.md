@@ -22,15 +22,16 @@ A new hook earns its place when it reaches a point no `'always'` middleware reac
 ## Contributing to a Command
 
 ```ts sketch
-interface PluginDefinition<Options extends PluginOptions, Theme extends ThemeMapping = ThemeMapping, Local extends OptionSet = OptionSet, Added extends string = string> {
-  localOptions?: Local; // see Attaching an option set
-  onCommandAttach?: (command: AttachedCommand<never>) => AttachedCommand<Added>; // a CommandAttachHook is one
+interface PluginDefinition<Options extends PluginOptions, Theme extends ThemeMapping = ThemeMapping, Names extends Readonly<Record<string, string>> = Readonly<Record<string, string>>, Returned extends AttachedCommand = AttachedCommand> {
+  localOptions?: OptionSet<Readonly<Record<string, OptionConfig>>, Names>; // see Attaching an option set
+  onCommandAttach?: (command: AttachedCommand<never>) => Returned; // a CommandAttachHook is one
   // ...
 }
 type CommandAttachHook = (command: AttachedCommand) => AttachedCommand;
 
-// `Added` holds the declared name of each option the calls attached so far. It types the keys of
-// the plugin's `withOptions()` and nothing else.
+// `Added` holds the declared name of each option the calls attached so far. Editors complete them
+// as keys of the plugin's `withOptions()`, and they affect nothing else: values with different
+// names are assignable to each other.
 interface AttachedCommand<Added extends string = string> {
   readonly [attachedCommand]: true; // an unexported unique symbol, the brand a Command carries under another name
   readonly name: string | null; // null for the root

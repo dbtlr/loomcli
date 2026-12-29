@@ -389,6 +389,20 @@ fn check_attached_inputs(
         let site = input_site(command, path, input);
         let note = declarer_note(&entry.identity);
         let earlier = (&hooked[..index], &attached[..index]);
+        // A plugin's own repeated name comes first, because no rename resolves it.
+        if let Some((clause, held)) = repeated_declaration(entry, earlier, command, path, globals) {
+            return Err(DeclarationError::new(
+                rules::OPTION_DECLARED_TWICE,
+                DiagnosticParts::new(format!(
+                    "Plugin {} attaches option {} to {subject} and uses that name for {clause}.",
+                    quoted(&entry.identity),
+                    quoted(&entry.declared),
+                ))
+                .finding(site.named(Some(&note)))
+                .finding(held)
+                .correction(OWN_NAME_CORRECTION),
+            ));
+        }
         if let Some(collision) = collision_of(entry, earlier, command, path)
             .or_else(|| authored_collision(entry, command, path, globals, &authored))
         {
@@ -404,19 +418,6 @@ fn check_attached_inputs(
                 .finding(site.named(Some(&note)))
                 .finding(collision.held)
                 .correction(correction),
-            ));
-        }
-        if let Some((clause, held)) = repeated_declaration(entry, earlier, command, path, globals) {
-            return Err(DeclarationError::new(
-                rules::OPTION_DECLARED_TWICE,
-                DiagnosticParts::new(format!(
-                    "Plugin {} attaches option {} to {subject} and uses that name for {clause}.",
-                    quoted(&entry.identity),
-                    quoted(&entry.declared),
-                ))
-                .finding(site.named(Some(&note)))
-                .finding(held)
-                .correction(OWN_NAME_CORRECTION),
             ));
         }
         let InputDeclaration::Option(option) = input else {

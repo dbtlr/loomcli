@@ -18,7 +18,7 @@ const fieldsIssue = 'Supply field names separated by commas, such as name,size.'
 
 /**
  * An option as a sentence names it, quoted and escaped: `spelling` is its spelling, such as
- * `--fields`, or its declared name in an invocation by name, which types no spelling.
+ * `--fields`, or its public name in an invocation by name, which types no spelling.
  */
 function shownOption(spelling: string): string {
   return `"${escapeControlCharacters(spelling)}"`;
@@ -38,7 +38,7 @@ function viewsOr(views: readonly string[]): string {
  * `--fields` under a view the formatter did not append. The sentence names the formatter's views
  * this Command has, `views`, at least one, because the formatter declares `--fields` only where it
  * appended one, and corrects with them alone, so it never offers a view the Command lacks.
- * `format` names the option that selects a view, by spelling or by declared name as `spelling`
+ * `format` names the option that selects a view, by spelling or by public name as `spelling`
  * names `--fields`.
  */
 function fieldsNeedEncoding(spelling: string, format: string, views: readonly string[]): string {

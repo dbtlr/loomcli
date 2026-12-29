@@ -24,7 +24,12 @@ import type {
 import { publishStore, validateLayer, extendStore } from '../plugins/extension.js';
 import type { BuiltPlugin } from '../plugins/plugin.js';
 import { brokenAttachHook, foreignValue, foreignValueCorrection } from '../plugins/rules.js';
-import type { AttachedCommand, attachedCommand, attachedNames } from '../plugins/types.js';
+import type {
+  AttachedCommand,
+  attachedCommand,
+  attachedNames,
+  NameCarrier,
+} from '../plugins/types.js';
 import { viewsCall } from './declaration.js';
 import type { BuiltGlobals, TableEntry } from './globals.js';
 import { checkArgumentName, inputSite, inputFinding, localScope } from './inputs.js';
@@ -91,7 +96,7 @@ function declaredNames(declared: Declared, kind: 'argument' | 'option'): readonl
 class AttachedCommandValue implements AttachedCommand {
   declare readonly [attachedCommand]: true;
   /** Type-only: it holds no runtime value. */
-  declare readonly [attachedNames]: never;
+  declare readonly [attachedNames]: NameCarrier<string>;
 
   readonly #state: AttachState;
   readonly #result: ResultNode | null;
@@ -742,14 +747,7 @@ export function checkAttachedInputs(
   });
   for (const [index, entry] of attached.entries()) {
     const { declared: own, identity, input } = entry;
-    const collision = attachedCollision(input, held);
-    if (collision) {
-      throw new DeclarationError(nameCollisionRule(input.kind, collision.kind), {
-        correction: collisionCorrection(input.kind, collision),
-        findings: [attachedFinding(entry, path), collision.held],
-        sentence: `Plugin ${quoted(identity)} declares ${namedInput(entry)} on ${subject}, which is already declared as ${collision.clause}.`,
-      });
-    }
+    // A plugin's own repeated name comes first, because no rename resolves it.
     const repeated = repeatedDeclaration(entry, {
       earlier: attached.slice(0, index),
       globals,
@@ -760,6 +758,14 @@ export function checkAttachedInputs(
         correction: 'Declare one of the two options under another name in the plugin.',
         findings: [attachedFinding(entry, path), repeated.finding],
         sentence: `Plugin ${quoted(identity)} attaches option ${quoted(own)} to ${subject} and uses that name for ${repeated.clause}.`,
+      });
+    }
+    const collision = attachedCollision(input, held);
+    if (collision) {
+      throw new DeclarationError(nameCollisionRule(input.kind, collision.kind), {
+        correction: collisionCorrection(input.kind, collision),
+        findings: [attachedFinding(entry, path), collision.held],
+        sentence: `Plugin ${quoted(identity)} declares ${namedInput(entry)} on ${subject}, which is already declared as ${collision.clause}.`,
       });
     }
     if (input.kind === 'option') {

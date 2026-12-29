@@ -5,19 +5,39 @@ import type { CommandGraph, ResultNode } from '../inspection/inspect.js';
 import type { ResultView } from '../output/types.js';
 import type { ExtensionValue } from './extension.js';
 
+/**
+ * The names a hook's calls attached, as optional keys, so the values two calls return stay
+ * assignable to each other whatever each attached. Every record has the empty key, which no option
+ * can have, because TypeScript relates no two records of optional keys that share none. A value
+ * holds the record as a parameter, so a hook whose branches attach different options returns a
+ * union that keeps every branch's names.
+ */
+type NameHints<Names extends string> = Readonly<Partial<Record<Names | '', true>>>;
+
 /** Phantom key. It brands the surface a lifecycle hook receives, so a forged value is not one. */
 export declare const attachedCommand: unique symbol;
 
 /** Phantom key. It carries the declared names a hook's calls attached and holds no value. */
 export declare const attachedNames: unique symbol;
 
+/** The marker an attached Command carries its hook's names in. */
+export type NameCarrier<Names extends string> = (names: NameHints<Names>) => void;
+
+/** The declared names the value a hook returned carries, or nothing where none is known. */
+export type NamesOf<Returned> = Returned extends {
+  readonly [attachedNames]: (names: infer Hints) => void;
+}
+  ? Exclude<Extract<keyof Hints, string>, ''>
+  : never;
+
 /**
  * One Command as `onCommandAttach` receives it: the facts `inspect()` publishes, with their types
  * erased, and the authoring calls a hook may make. Each call returns a new value whose facts hold
  * what the call added, so a hook reads its own earlier calls back. The calls a hook cannot make are
  * absent, because each of them changes what the action was compiled against or the graph's shape.
- * `Added` holds the declared name of each option the calls attached so far, which types the keys of
- * the plugin's `withOptions()` and nothing else.
+ * `Added` holds the declared name of each option the calls attached so far. Editors complete them
+ * as keys of the plugin's `withOptions()`, and values with different names stay assignable to each
+ * other.
  *
  * @public
  * @sealed
@@ -26,7 +46,7 @@ export interface AttachedCommand<Added extends string = string> {
   /** Brand that marks a value as the surface core handed the hook, so a forged value is not one. */
   readonly [attachedCommand]: true;
   /** Type-only: the declared names of the options attached so far. It holds no runtime value. */
-  readonly [attachedNames]: Added;
+  readonly [attachedNames]: NameCarrier<Added>;
   /** The Command's own name, and `null` for the root. */
   readonly name: string | null;
   /** The Command's route from the root, which is empty for the root. */

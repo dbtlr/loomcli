@@ -534,7 +534,7 @@ interface OptionSet<Configs = AnyConfigs, Names = Readonly<Record<string, string
 - **The last name wins.** An option an edit leaves out keeps the name it had. Naming the option by its declared name restores it.
 - **A rename keeps no old spelling.** The old name is free for another option, and typing it is an unknown option.
 - **One batch.** Every edit of one call applies at once, so `{ from: { name: 'to' }, to: { name: 'from' } }` swaps two names. Two options left with one name are the [`@loomcli/core/option-declared-twice`](diagnostics.md#loomclicoreoption-declared-twice) fault at the call, and a spelling an alias of another option holds is [`@loomcli/core/spelling-taken`](diagnostics.md#loomclicorespelling-taken). A new name meets every rule an option's name meets.
-- **Groups follow the option.** A group call after an edit names the set's options by their names at that call, as `labels.exclusive('label', 'log-group')` would.
+- **Groups follow the option.** A group call after an edit names the set's options by their names at that call, as `labels.requiredTogether('label', 'log-group')` does.
 - **Types.** The action reads the new name with the option's own type, and the old name is not on its `options`.
 
 A settings constant stays the form for one option. A set is for several options a group of Commands shares, and for the groups over them, which a constant cannot carry. The jsonkit example's Commands that print a JSON value each apply its `jsonLayout` set, `--compact` and `--indent` with an exclusive group over them, and keep `--file` a settings constant.

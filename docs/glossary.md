@@ -120,7 +120,7 @@ The exact string an argument or option is declared under, which is the key its a
 _Avoid_: Key (when the spelling is meant), label
 
 **Public name**:
-The name an option has on a Command once every option edit has applied: its declared name unless an edit renamed it. The action, `inspect()`, every projection, an invocation by name, and every sentence about the option use the public name, and its long spelling follows it. The plugin that attached the option still reads it by its declared name, so an application's rename never changes the plugin's code. A reference that says an application's code or a caller names an option by its declared name means the public name wherever the two differ.
+The name an option has on a Command once every option edit has applied: its declared name unless an edit renamed it. The action, `inspect()`, every projection, an invocation by name, and what an operator reads use the public name, and its long spelling follows it. A declaration fault about an attached option names the declared name too. The plugin that attached the option still reads it by its declared name, so an application's rename never changes the plugin's code. A reference that says an application's code or a caller names an option by its declared name means the public name wherever the two differ.
 _Avoid_: Effective name, final name, alias (a rename keeps no old spelling)
 
 **Option edit**:

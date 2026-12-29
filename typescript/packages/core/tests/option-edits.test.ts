@@ -480,6 +480,29 @@ describe("a plugin's own names", () => {
     expect(seen).toEqual([undefined, null]);
   });
 
+  it('a declared local option is its own even where its hook attached the set nowhere', async () => {
+    const seen: unknown[] = [];
+    const installed = plugin('@acme/scope', {
+      localOptions: optionSet({ scope: { type: 'string' } }),
+      middleware: {
+        activate: 'always',
+        load: () =>
+          Promise.resolve({
+            default: async (context: MiddlewareContext) => {
+              seen.push(await context.routingOption('scope'));
+              await context.next();
+            },
+          }),
+      },
+      onCommandAttach: (command) => command,
+    });
+    const app = new Application('notes', { plugins: [installed] })
+      .globalOption('scope', { type: 'string' })
+      .command(printing('list'));
+    await run(app, ['--scope', 'all', 'nope']);
+    expect(seen).toEqual([undefined]);
+  });
+
   it("a group call names its own option by the declared name, and the author's by the public one", async () => {
     const guard = plugin('@acme/guard', {
       onCommandAttach: (command) =>
@@ -583,6 +606,26 @@ describe('faults', () => {
         }),
       ),
     ).toContain('@loomcli/core/option-declared-twice');
+  });
+
+  it.each([
+    ['a global option of its own', { stamp: { type: 'string' } }],
+    ['another option it attached', {}],
+  ] as const)('one name used twice by a plugin is its own fault: %s', (clause, options) => {
+    const repeated = plugin('@acme/repeated', {
+      onCommandAttach: (command) =>
+        command.hasAction
+          ? command.option('stamp', { type: 'string' }).attachOptions(stampOptions)
+          : command,
+      options,
+    });
+    const [fault] = faultOf(
+      new Application('notes', { plugins: [repeated] }).command(printing('list')),
+    );
+    expect(fault).toContain(
+      `Plugin "@acme/repeated" attaches option "stamp" to Command "list" and uses that name for ${clause}.`,
+    );
+    expect(fault).toContain('Declare one of the two options under another name in the plugin.');
   });
 
   it('an edit no Command received is a fault, and another owner never satisfies it', () => {

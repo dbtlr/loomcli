@@ -1063,6 +1063,52 @@ fn an_attached_option_never_has_the_declared_name_of_the_plugins_own_global() {
 }
 
 #[test]
+fn an_unrenamed_option_that_repeats_the_plugins_own_name_reports_the_plugin_alone() {
+    let twice = Plugin::new("@acme/twice").on_command_attach(|command| {
+        if command.has_action() {
+            command
+                .attach_options(&StampOptions::option_set())?
+                .option("stamp", Opt::string())?;
+        }
+        Ok(())
+    });
+    assert_eq!(
+        fault_of(&installed(twice)).1,
+        "Plugin \"@acme/twice\" attaches option \"stamp\" to Command \"list\" and uses that name for another option it attached. Declare one of the two options under another name in the plugin."
+    );
+    let global = attaching("@acme/both", "stamp").option("stamp", Opt::string());
+    assert_eq!(
+        fault_of(&installed(global)).1,
+        "Plugin \"@acme/both\" attaches option \"stamp\" to Command \"list\" and uses that name for a global option of its own. Declare one of the two options under another name in the plugin."
+    );
+}
+
+#[test]
+fn a_setting_for_a_global_option_names_a_local_one_as_what_it_is() {
+    let short = || drop(stamp().short("stamp", 's'));
+    assert_eq!(panic_rule(&panic_message(short)), "plugin-option-name");
+    assert_eq!(
+        thrown(short),
+        "Plugin \"@acme/stamp\" sets a short spelling on option \"stamp\", which is a local option of the plugin. Give the option this setting where the local option set declares it."
+    );
+    assert_eq!(
+        thrown(|| drop(stamp().env("stamp", ["STAMP"]))),
+        "Plugin \"@acme/stamp\" binds environment variables to option \"stamp\", which is a local option of the plugin. Give the option this setting where the local option set declares it."
+    );
+    assert_eq!(
+        thrown(|| {
+            drop(
+                stamp().middleware(Activation::options(["stamp"]), async |_context, next| {
+                    next.run().await?;
+                    Ok(())
+                }),
+            );
+        }),
+        "Plugin \"@acme/stamp\" activates its middleware on option \"stamp\", which is a local option of the plugin. Use Activation::Always, and read the option inside the middleware."
+    );
+}
+
+#[test]
 fn an_edit_no_command_received_is_a_fault_another_owner_never_satisfies() {
     let misspelled = attaching("@acme/tag", "tag").with_options(|edits| {
         edits.named("stamp").rename("label");

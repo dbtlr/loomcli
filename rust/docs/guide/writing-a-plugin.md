@@ -31,7 +31,7 @@ The factory function returns the plugin, or a settings builder that converts int
 
 A plugin declares global options, with `options::<O>()` for a derived struct or `option(name, opt)` one at a time. They are global options in every respect: accepted anywhere on the command line, listed under GLOBAL OPTIONS in help, and published by the manifest. The application's own options cannot reuse their names or spellings. Mark an option `control` when it says how the run behaves rather than what the Command works on, as `--help`, `--format`, and `--explain` do; MCP tools leave control options out.
 
-A factory that lets the application choose a spelling applies it after the declaration with `Plugin::short(name, letter)` or `Plugin::env(name, variables)`, as `format().short('o')` does.
+A factory that lets the application choose a spelling applies it to one of the plugin's global options, after the declaration, with `Plugin::short(name, letter)` or `Plugin::env(name, variables)`. A local option has its settings where its option set or the hook declares it, so a factory applies the application's choice there, as `format().short('o')` does.
 
 An option that belongs to some Commands is a local option, which the plugin [attaches](#attaching-an-option-set). An application can rename an attached option, so a factory needs no setting for its long spelling.
 
@@ -296,7 +296,7 @@ async fn main() {
 ```
 
 - **Where the set goes.** Core attaches it to every Command that registers an action and that the application or this plugin contributed. A group receives nothing, and neither does another plugin's Command.
-- **Choosing the Commands.** An `on_command_attach` hook replaces that placement: core then attaches nothing, and the hook calls `command.attach_options(&StampOptions::option_set())` where the set belongs. `command.other_plugin()` is the identity of the plugin that contributed the Command, or `None` for a Command of the application or of your own plugin. A hook can also build an `OptionSet` for the Command it received, such as a validator over the result's views.
+- **Choosing the Commands.** An `on_command_attach` hook replaces that placement: core then attaches nothing, and the hook calls `command.attach_options(&StampOptions::option_set())` where the set belongs, with the `OptionSetInputs` trait imported. `command.other_plugin()` is the identity of the plugin that contributed the Command, or `None` for a Command of the application or of your own plugin. A hook can also build an `OptionSet` for the Command it received, such as a validator over the result's views.
 - **Both kinds of option.** A plugin with global options and a local set returns `Plugin<Globals, Locals>`, and its middleware takes a `MiddlewareContext<Globals>`. A plugin with a local set alone takes a `MiddlewareContext<NoOptions>`.
 - **Your names stay yours.** The application can rename an attached option with `with_options`, as above. Your code keeps the declared name in `own_options`, `own_option`, and `routing_option`, in the hook's `option` and group calls, and in a remap word. Everything else holds the public name: `command.options()`, `request`, the graph, and the action.
 - **Name your option through its node.** `context.own_option(name)` returns the graph's node for your option, supplied or not. Print `reported_spelling(&node)` on argv and `node.name()` for an invocation by name, so a sentence names the option as this application spells it.

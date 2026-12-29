@@ -267,20 +267,6 @@ fn entry_finding(identity: &str, call: &str, count: usize, index: usize) -> Find
     .mark(format!("0.{index}"))
 }
 
-/// The `plugin-option-name` fault of a call that names an option the plugin has not declared.
-fn unknown_option(identity: &str, finding: Finding, clause: &str, name: &str) -> DeclarationError {
-    DeclarationError::new(
-        rules::PLUGIN_OPTION_NAME,
-        DiagnosticParts::new(format!(
-            "{} {clause} option {}, which the plugin does not declare.",
-            plugin_sentence(identity),
-            quoted(name)
-        ))
-        .finding(finding)
-        .correction("Declare the option on the plugin before the call that names it."),
-    )
-}
-
 impl crate::__private::PluginState {
     fn new(identity: String) -> Self {
         Self {
@@ -357,6 +343,35 @@ impl crate::__private::PluginState {
         self.local
             .as_ref()
             .is_some_and(|set| set.declares(declared))
+    }
+
+    /// The `plugin-option-name` fault of a call that takes the plugin's global options and names
+    /// another. `local_correction` is what a call that names a local option should do instead.
+    fn no_global_option(
+        &self,
+        finding: Finding,
+        clause: &str,
+        name: &str,
+        local_correction: &str,
+    ) -> DeclarationError {
+        let (fact, correction) = if self.declares_local(name) {
+            ("is a local option of the plugin", local_correction)
+        } else {
+            (
+                "the plugin does not declare",
+                "Declare the option on the plugin before the call that names it.",
+            )
+        };
+        DeclarationError::new(
+            rules::PLUGIN_OPTION_NAME,
+            DiagnosticParts::new(format!(
+                "{} {clause} option {}, which {fact}.",
+                plugin_sentence(&self.identity),
+                quoted(name)
+            ))
+            .finding(finding)
+            .correction(correction),
+        )
     }
 
     /// The edits of one `with_options` call. A later name for one declared option replaces the
@@ -459,7 +474,12 @@ impl crate::__private::PluginState {
         adjust: impl FnOnce(&mut OptionDecl),
     ) -> Result<(), DeclarationError> {
         let Some(index) = self.options.iter().position(|option| option.name == name) else {
-            return Err(unknown_option(&self.identity, finding, clause, name));
+            return Err(self.no_global_option(
+                finding,
+                clause,
+                name,
+                "Give the option this setting where the local option set declares it.",
+            ));
         };
         let mut options = self.options.clone();
         if let Some(option) = options.get_mut(index) {
@@ -517,11 +537,11 @@ impl crate::__private::PluginState {
                 )
                 .mark("0")
                 .note(format!("entry {index} names {}", quoted(name)));
-                return Err(unknown_option(
-                    &self.identity,
+                return Err(self.no_global_option(
                     finding,
                     "activates its middleware on",
                     name,
+                    "Use Activation::Always, and read the option inside the middleware.",
                 ));
             }
         }
@@ -721,10 +741,10 @@ impl<O: Inputs, L> Plugin<O, L> {
         plugin
     }
 
-    /// Gives the plugin's option `name` the short spelling `letter`: how a factory applies the
+    /// Gives the plugin's global option `name` the short spelling `letter`: how a factory applies the
     /// application's `short` setting to an option it declared, typed or by name. The adjusted
-    /// declaration meets every rule the declaring call meets. A name the plugin has not declared is
-    /// a fault at this call, under `plugin-option-name`.
+    /// declaration meets every rule the declaring call meets. A name that is
+    /// no global option of the plugin is a fault at this call, under `plugin-option-name`.
     #[track_caller]
     pub fn short(self, name: &str, letter: char) -> Self {
         let mut plugin = self;
@@ -743,9 +763,9 @@ impl<O: Inputs, L> Plugin<O, L> {
         plugin
     }
 
-    /// Binds the plugin's option `name` to these environment variables: how a factory applies the
-    /// application's `env` setting. The rules are the declaring call's, and a name the plugin has
-    /// not declared is a fault at this call, under `plugin-option-name`.
+    /// Binds the plugin's global option `name` to these environment variables: how a factory applies the
+    /// application's `env` setting. The rules are the declaring call's, and a name that
+    /// is no global option of the plugin is a fault at this call, under `plugin-option-name`.
     #[track_caller]
     pub fn env(self, name: &str, variables: impl IntoIterator<Item = impl Into<String>>) -> Self {
         let mut plugin = self;

@@ -53,7 +53,7 @@ import {
   pluginInstalledTwice,
   slotTaken,
 } from './rules.js';
-import type { AttachedCommand, GraphBuiltHook, UnknownOptionHook } from './types.js';
+import type { AttachedCommand, GraphBuiltHook, NamesOf, UnknownOptionHook } from './types.js';
 
 /**
  * The declaration record a plugin contributes its global options under, keyed by option name. Each
@@ -161,10 +161,32 @@ class PluginDeclaration<
   }
 }
 
-/** Edits keyed by the declared names of the options a plugin attaches, or none where it has none. */
-type PluginOptionEdits<Attached extends string> = [Attached] extends [never]
-  ? Readonly<Record<string, never>>
-  : Readonly<Partial<Record<Attached, OptionEdit>>>;
+/** Phantom key every plugin's edits share, so plugins that attach other options relate. */
+declare const anyEdit: unique symbol;
+
+/** Edits keyed by the declared names of the options a plugin attaches. */
+type PluginOptionEdits<Attached extends string> = Readonly<
+  Partial<Record<Attached, OptionEdit>>
+> & { readonly [anyEdit]?: never };
+
+/** Phantom key that marks a definition with no attachment hook, or one whose hook was not inferred. */
+declare const noHook: unique symbol;
+
+/** What `plugin()` takes a hook to return until it infers one, which any hook's value fits. */
+type NoHook = AttachedCommand & { readonly [noHook]?: never };
+
+/**
+ * The names a plugin's `withOptions()` takes. Those of its `localOptions` are checked. Those its
+ * hook's returned value carries are offered beside any other key, because a hook that builds its
+ * value up in one variable returns the names of the first assignment alone. A `plugin()` call that
+ * states a type argument infers no names, so it accepts any key too. The build reports an edit that
+ * matches nothing.
+ */
+type AttachedNames<Local extends string, Returned> = typeof noHook extends keyof Returned
+  ? [Local] extends [never]
+    ? string
+    : Local
+  : Local | NamesOf<Returned> | (string & {});
 
 /**
  * One plugin, as the opaque value `plugin()` returns. The declarations behind it stay private to
@@ -310,7 +332,7 @@ interface PluginDefinition<
   Options extends PluginOptions = PluginOptions,
   Theme extends ThemeMapping = ThemeMapping,
   Names extends Readonly<Record<string, string>> = Readonly<Record<string, string>>,
-  Added extends string = string,
+  Returned extends AttachedCommand = AttachedCommand,
 > {
   /**
    * The theme the plugin contributes, which claims the theme slot. Only one installed plugin may
@@ -338,7 +360,7 @@ interface PluginDefinition<
    * Called once per Command at graph build, in installation order, with the value the previous
    * plugin returned.
    */
-  onCommandAttach?: (command: AttachedCommand<never>) => AttachedCommand<Added>;
+  onCommandAttach?: (command: AttachedCommand<never>) => Returned;
   /**
    * Called once per graph build, after every `onCommandAttach` hook, with the frozen graph. It
    * rejects the graph by throwing a `DeclarationError`.
@@ -428,11 +450,15 @@ function plugin<
   Options extends PluginOptions = {},
   const Theme extends ThemeMapping = {},
   Names extends Readonly<Record<string, string>> = {},
-  Added extends string = never,
+  Returned extends AttachedCommand = NoHook,
 >(
   identity: string,
-  definition: PluginDefinition<Options, Theme, Names, Added>,
-): Plugin<NoInfer<Options>, NoInfer<Theme>, NoInfer<Added | Extract<keyof Names, string>>> {
+  definition: PluginDefinition<Options, Theme, Names, Returned>,
+): Plugin<
+  NoInfer<Options>,
+  NoInfer<Theme>,
+  NoInfer<AttachedNames<Extract<keyof Names, string>, Returned>>
+> {
   return new PluginDeclaration(readPlugin(identity, definition));
 }
 
@@ -460,15 +486,13 @@ function editPlugin(node: BuiltPlugin, edits: OptionEdits): BuiltPlugin {
 
 /**
  * The fault for an edit whose key the plugin neither declares in `localOptions` nor attached to any
- * Command, or nothing. `attached` holds the declared names its hook attached over the whole graph.
+ * Command, or nothing. `attached` holds the names of both kinds over the whole graph.
  */
 function unmatchedPluginEdit(
-  { edits, identity, localNames }: BuiltPlugin,
+  { edits, identity }: BuiltPlugin,
   attached: ReadonlySet<string>,
 ): DeclarationError | undefined {
-  const unmatched = [...edits].find(
-    ([declared]) => !localNames.has(declared) && !attached.has(declared),
-  );
+  const unmatched = [...edits].find(([declared]) => !attached.has(declared));
   if (unmatched === undefined) {
     return undefined;
   }
