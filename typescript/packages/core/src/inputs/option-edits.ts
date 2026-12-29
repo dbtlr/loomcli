@@ -7,7 +7,7 @@ import { optionEditUnmatched } from './rules.js';
  * One change to an option someone else declared, which `withOptions()` on an option set or a plugin
  * takes under the option's declared name.
  *
- * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/options.md#renaming-a-sets-options
+ * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/options.md#editing-a-sets-options
  * @public
  */
 interface OptionEdit {

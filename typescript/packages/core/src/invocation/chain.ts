@@ -129,7 +129,7 @@ interface MiddlewareContext<Options extends PluginOptions = PluginOptions> {
    * has no such option, and present whether or not the run supplied it. An application can rename an
    * attached option, so a plugin names its option in a sentence through this node.
    *
-   * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/plugin-contract.md#renaming-an-attached-option
+   * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/plugin-contract.md#editing-a-plugins-options
    */
   ownOption(name: string): OptionNode | null;
   /** How the run received its inputs: `'argv'` for `run()`, `'name'` for an invocation by name. */

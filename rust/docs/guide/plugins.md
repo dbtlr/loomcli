@@ -163,7 +163,7 @@ async fn main() {
 }
 ```
 
-The new name holds on every Command and group, for the operator, the action, `invoke`, and each projection. `--fields` is renamed the same way, by `edits.named("fields")`, in an application where the formatter adds it to some Command. Every plugin that attaches options to Commands takes the same call, under [renaming an attached option](../../../docs/core/plugin-contract.md#renaming-an-attached-option). A plugin's global options and the options of its own Commands keep their names.
+The new name holds on every Command and group, for the operator, the action, `invoke`, and each projection. `--fields` is renamed the same way, by `edits.named("fields")`, in an application where the formatter adds it to some Command. Every plugin that attaches options to Commands takes the same call, under [renaming an attached option](../../../docs/core/plugin-contract.md#editing-a-plugins-options). A plugin's global options and the options of its own Commands keep their names.
 
 ### Pack views
 

@@ -1,8 +1,8 @@
 //! Option edits and attached sets: a set's `with_options`, a plugin's, the placement of a typed
 //! local set, and the names a plugin reads its own options by.
 //!
-//! Acceptance plan, over `docs/core/options.md#renaming-a-sets-options`,
-//! `docs/core/plugin-contract.md#renaming-an-attached-option`, and
+//! Acceptance plan, over `docs/core/options.md#editing-a-sets-options`,
+//! `docs/core/plugin-contract.md#editing-a-plugins-options`, and
 //! `docs/core/lifecycle-hooks.md#attaching-an-option-set`:
 //!
 //! - A set's edits. The option, its validator, and its groups follow the new name; the receiver is

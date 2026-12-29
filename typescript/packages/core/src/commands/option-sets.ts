@@ -109,7 +109,7 @@ interface OptionSet<Configs extends AnyConfigs = AnyConfigs, Names extends SetNa
    * set's groups follow the new name, and the old one keeps no spelling. Every edit of one call
    * applies at once, so two options can swap names.
    *
-   * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/options.md#renaming-a-sets-options
+   * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/options.md#editing-a-sets-options
    */
   withOptions<const Edits extends { readonly [Declared in keyof Names]?: OptionEdit }>(
     edits: SetEdits<Names, Edits>,

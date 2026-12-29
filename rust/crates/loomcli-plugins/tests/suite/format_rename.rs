@@ -1,5 +1,5 @@
 //! The stock formatter under another option name, over
-//! `docs/core/plugin-contract.md#renaming-an-attached-option` and `docs/plugins/format.md`.
+//! `docs/core/plugin-contract.md#editing-a-plugins-options` and `docs/plugins/format.md`.
 //!
 //! `reel` already uses `--format` for film stock, so it installs the formatter with the option
 //! renamed `output`. Its output, warnings, and failures are compared with an untouched

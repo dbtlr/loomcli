@@ -282,7 +282,7 @@ const clone = new Command('clone')
 
 `app clone https://example.com/repo.git` skips the question, `app clone` at a terminal asks it, and `app clone --no-input` fails before the action with `Argument "url" requires a value when input is not interactive. Supply a value for "url".`
 
-At the call, the library checks the declaration through `context.command` and throws a `DeclarationError` under the rule [`@loomcli/prompts/link`](../core/diagnostics.md#loomclipromptslink) for each of these, which a run reports with exit 1:
+`option` is the name the action reads the option by. At the call, the library finds the option through the context's [`ownOption`](../core/plugin-contract.md#a-plugins-own-names), so a question in a plugin Command's action keeps its link when the application renames the option. `ownOption` is optional in `PromptContext`, and a context built by hand without it finds the option by its public name in `context.command`. The library then checks the declaration and throws a `DeclarationError` under the rule [`@loomcli/prompts/link`](../core/diagnostics.md#loomclipromptslink) for each of these, which a run reports with exit 1:
 
 - **A declared input.** The linked key is a local option the routed Command declares, or the linked name is an argument it declares: `The question "Repository URL" links argument "url", which Command "clone" does not declare.`, corrected by `Link an argument of the routed Command.` An undeclared option keeps its sentence, `... links option "port", which Command "setup" does not declare.`, corrected by `Link a local option of the routed Command.`
 - **A local option.** The linked option is not a global option.
