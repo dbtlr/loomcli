@@ -13,7 +13,7 @@ Read the rustdoc of every item you use. It states the item's contract and links 
 
 ## Rules to apply first
 
-- **Declare in the library, run in the binary.** `src/application.rs` holds a public `application()` that returns the Application, `src/lib.rs` exports it, and `src/main.rs` calls `application().main()` and holds nothing else. Never run the Application from the library: tests and `loom` call `application()` through the library target.
+- **Declare in the library, run in the binary.** `src/application.rs` holds a public `application()` that returns the Application, `src/lib.rs` exports it, and `src/main.rs` holds only `fn main() -> std::process::ExitCode { <crate>::application().main() }`. Keep the return type: it carries the run's exit code to the shell. Never run the Application from the library: tests and `loom` call `application()` through the library target.
 - **One Command, one module, by convention.** Put each Command in `src/commands/<name>.rs` as a function that returns it, and attach it with `command()`. Nothing in Loom reads the file layout. A Command module never calls `application()`, because `application()` calls it.
 - **Choose the mechanism by its reach.** The work of one Command is its action. A step several actions repeat is a plain function. A typed value an action reads is a provider. Code around every invocation is a middleware, which belongs to a plugin.
 - **Derive the inputs.** Declare a Command's arguments and options as a struct with `#[derive(Inputs)]`, apply it with `inputs::<I>()`, and read `context.inputs`, so the compiler checks every read. The reads by name, such as `context.option::<T>(name)`, are for plugins that read inputs they did not declare.
