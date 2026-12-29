@@ -24,6 +24,7 @@ Each lesson runs from `rust/` with the command its README gives. [Read a setting
 - [How do I print one result in several formats?](structured-result/README.md) Render a structured result.
 - [How do I choose a table's columns and alignment?](table-columns/README.md) Choose columns and alignment for a table.
 - [How do I print one view at a terminal and another in a pipe?](piped-view/README.md) Switch views when output is piped.
+- [How do I print rows as they become available?](stream-rows/README.md) Stream rows as they become available.
 - [How do I let an agent call my command?](manifest-and-mcp/README.md) Expose a command through the manifest and MCP.
 - [How do I test a command?](test-a-command/README.md) Test a command in process.
 
