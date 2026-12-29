@@ -13,6 +13,7 @@
     { "path": "table-columns" },
     { "path": "piped-view" },
     { "path": "test-a-command" },
+    { "path": "test-an-action" },
     { "path": "plugin-command" },
     { "path": "middleware-option" },
     { "path": "manifest-and-mcp" },
