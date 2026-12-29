@@ -26,12 +26,14 @@ interface PluginDefinition<Options extends PluginOptions, Theme extends ThemeMap
   onCommandAttach?: CommandAttachHook;
   // ...
 }
-type CommandAttachHook = (command: AttachedCommand) => AttachedCommand;
+// `Added` names the options the hook has attached so far, by declared name. It types `withOptions` alone.
+type CommandAttachHook<Added extends string = string> = (command: AttachedCommand<never>) => AttachedCommand<Added>;
 
-interface AttachedCommand {
+interface AttachedCommand<Added extends string = string> {
   readonly [attachedCommand]: true; // an unexported unique symbol, the brand a Command carries under another name
   readonly name: string | null; // null for the root
   readonly path: readonly string[];
+  readonly otherPlugin: string | null; // the identity of another plugin that contributed the Command
   readonly hasAction: boolean;
   readonly arguments: readonly string[]; // declared names, in order
   readonly options: readonly string[]; // declared local option names, in order
@@ -39,6 +41,7 @@ interface AttachedCommand {
   readonly extensions: Readonly<Record<string, unknown>>; // as inspect() would publish it at this hook
   argument(name: string, config: ArgumentConfig): AttachedCommand;
   option(name: string, config: OptionConfig): AttachedCommand;
+  attachOptions(set: OptionSet): AttachedCommand; // the set's options, then its groups
   exclusive(...names: [string, string, ...string[]]): AttachedCommand; // the option-group calls, over local options
   oneRequired(...names: [string, string, ...string[]]): AttachedCommand;
   requiredTogether(...names: [string, string, ...string[]]): AttachedCommand;
@@ -107,6 +110,61 @@ The hook includes the declared default in its description, and the [piped view](
 - **Types.** Nothing a hook adds reaches the action's types: a hook-declared option is in `options` at run time and absent from the typed `options`, and a middleware reads it through `request`, which is untyped for that reason. A rule the types reject for an author is reached by a hook's erased call and reported at build; a JavaScript author's value that bypasses the types gets no rule.
 - **Rules.** A hook may add arguments and options after the author has registered an action. The normal input and collision checks still apply. An input a hook declares whose key or spelling the Command, the Application's globals, another plugin's options, or another plugin's hook already use is the hook-collision error, naming the plugin and the Command; the rule reads across kinds, so a hook-declared argument collides with an option and a hook-declared option collides with an argument. `arguments` and `options` show the Command's own names, so a hook sees that case before it causes it, and the other three surface at build. Hooks compose in sequence, not first-in-wins: a later hook sees and can replace what an earlier one added, `views()` by name included, except that a value of a [collecting extension](extensions.md#collecting-extensions) joins the values before it and replaces none of them.
 - **Names.** `AttachedCommand`, `CommandAttachHook`, and `ResultView` are exported.
+
+### Attaching an option set
+
+A plugin gives Commands an [option set](options.md#several-options-an-option-set) in one of two ways.
+
+With `localOptions` and no hook, core places the set:
+
+```ts
+import { plugin } from '@loomcli/core';
+import { stampOptions } from './stamp-options.js';
+
+export const stamp = () => plugin('@acme/stamp', { localOptions: stampOptions });
+
+// src/stamp-options.ts
+import { optionSet } from '@loomcli/core';
+
+export const stampOptions = optionSet({
+  stamp: { description: 'Label this run.', type: 'string' },
+});
+```
+
+- **Default placement.** Every Command that registers an action and that the application or this plugin contributed receives the set, the root and a Command with children included. A group receives nothing, and neither does any Command in a tree another plugin contributed.
+- **A hook replaces it.** When the plugin declares `onCommandAttach`, core places nothing, whatever the hook does. The hook attaches the set where it belongs with `command.attachOptions(set)`, and a Command it returns unchanged receives nothing. A hook visits the whole graph, so it can include another plugin's Commands.
+
+`command.otherPlugin` is the identity of the plugin whose [`commands`](plugin-contract.md#plugin-commands) list contributed the Command, or a Command above it, and `null` for a Command of the application or of the hook's own plugin. It does not depend on the Command's name, its aliases, or the installation order. The default placement, written as a hook, is:
+
+```ts
+import { plugin } from '@loomcli/core';
+import { stampOptions } from './stamp-options.js';
+
+export const stamp = () =>
+  plugin('@acme/stamp', {
+    localOptions: stampOptions,
+    onCommandAttach: (command) =>
+      command.hasAction && command.otherPlugin === null
+        ? command.attachOptions(stampOptions)
+        : command,
+  });
+
+// src/stamp-options.ts
+import { optionSet } from '@loomcli/core';
+
+export const stampOptions = optionSet({
+  stamp: { description: 'Label this run.', type: 'string' },
+});
+```
+
+`attachOptions(set)` declares each option in the set's order and then each group, as `options(set)` does on a Command. The options are the plugin's own, as options from `option()` are. A hook can build a set for the Command it received, for example with a validator over `command.result.views`.
+
+### Names in a hook
+
+An application can [rename an option a plugin attaches](plugin-contract.md#renaming-an-attached-option). A hook is written against its own names and does not change:
+
+- **Its own options.** A name the hook passes to `option()` is the declared name. A group call names the hook's own options by their declared names, and any other local option by its public name. When both exist under one name, the hook's own option is meant.
+- **`command.options`** lists public names, as `inspect()` publishes them, so a name in it is taken.
 
 ## Handling an unknown long option
 

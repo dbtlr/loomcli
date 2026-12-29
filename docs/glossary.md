@@ -112,8 +112,16 @@ An option declared on one Command, by its author or by a plugin's lifecycle hook
 _Avoid_: Command option, scoped option
 
 **Declared name**:
-The exact string an argument or option is declared under, which is the key its action reads. An option's own long spelling, when it has one, is the declared name verbatim; each of its aliases adds another long spelling.
+The exact string an argument or option is declared under, which is the key its action reads. An option's own long spelling, when it has one, is the declared name verbatim; each of its aliases adds another long spelling. An [option edit](#authoring) can give an option of a set or a plugin another name on the Commands that receive it, its public name.
 _Avoid_: Key (when the spelling is meant), label
+
+**Public name**:
+The name an option has on a Command once every option edit has applied: its declared name unless an edit renamed it. The action, `inspect()`, every projection, an invocation by name, and every sentence about the option use the public name, and its long spelling follows it. The plugin that attached the option still reads it by its declared name, so an application's rename never changes the plugin's code. A reference that says an application's code or a caller names an option by its declared name means the public name wherever the two differ.
+_Avoid_: Effective name, final name, alias (a rename keeps no old spelling)
+
+**Option edit**:
+A change an application or a set's user makes to an option someone else declared, through `withOptions()` on an Option set or an installed plugin, keyed by the option's declared name. It returns a new value and leaves the receiver as it was. A rename is the one edit Loom has.
+_Avoid_: Override (a view's replacement), option setting, remap (an unknown-option hook's claim)
 
 **Spelling**:
 A token form the parser accepts for an option: the long form, the short form, an alias's long form, or a generated negative form. Diagnostics about supplied input name the spelling; diagnostics about a declaration name the declared name.
@@ -152,7 +160,7 @@ A declared relationship among a Command's local options, or among an Option set'
 _Avoid_: Flag group, validation group, constraint, implication, dependency
 
 **Option set**:
-An immutable value `optionSet()` builds from a record of option name to option settings, each checked as `option()` checks it, and that may carry option groups over its own members. `options(set)` declares its options, then its groups, on a Command or the root exactly as one-by-one calls would, so no projection can tell the two apart. Applying a set to a parent gives its children nothing: each Command that shares the options applies the set itself. One option's shared settings are a Settings constant instead.
+An immutable value `optionSet()` builds from a record of option name to option settings, each checked as `option()` checks it, and that may carry option groups over its own members. `options(set)` declares its options, then its groups, on a Command or the root exactly as one-by-one calls would, so no projection can tell the two apart. Applying a set to a parent gives its children nothing: each Command that shares the options applies the set itself. A plugin can also attach a set to Commands it did not write, through `localOptions` or its `onCommandAttach` hook. One option's shared settings are a Settings constant instead.
 _Avoid_: Option bundle, mixin, shared options (for the value), persistent options, option preset
 
 **Settings constant**:
