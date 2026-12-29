@@ -71,7 +71,17 @@ test('Wrangler accepts the packed site without an account', () => {
 });
 
 describe('the packed site as Cloudflare serves it', () => {
-  const flags = ['--local', '--ip', '127.0.0.1', '--port', '0', '--inspector-port', '0'];
+  const flags = [
+    '--local',
+    // Keep each request's Host header even when a production route is configured.
+    '--infer-origin-from-routes=false',
+    '--ip',
+    '127.0.0.1',
+    '--port',
+    '0',
+    '--inspector-port',
+    '0',
+  ];
   const start = () =>
     spawn(
       process.execPath,
