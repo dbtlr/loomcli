@@ -41,18 +41,18 @@ The first time, install the test browser with `pnpm exec playwright install chro
 
 ## Project language
 
-The URL determines the project language. TypeScript pages start with `/typescript/` and Rust pages with `/rust/`. Both languages have Getting started and Build with an agent, which keeps the `guides/start-a-new-tool/` path. The other two Guides, both Cookbook recipes and Formatter are currently TypeScript only. The [Formatter Markdown links](#read-the-formatter-answer-as-markdown) use the TypeScript prefix. Both original Markdown URLs still serve the same Markdown directly.
+Each documentation URL starts with `/typescript/` or `/rust/`. Both languages have Getting started and Build with an agent. The other two Guides, both Cookbook recipes and Formatter are currently available in TypeScript. The [Formatter Markdown links](#read-the-formatter-answer-as-markdown) use the same language prefix.
 
-The homepage defaults to TypeScript and remembers the last explicit language choice on this browser when storage is available. Opening a shared link shows the language in the URL regardless of that preference. Switching languages opens the matching topic and keeps a shared section when possible. If the topic is unavailable, the selector opens Getting started in the chosen language. Back returns to the previous page.
+The homepage defaults to TypeScript. An explicit choice on the homepage or in the docs sets the homepage preference when browser storage is available. Opening a link always shows the language in its URL and leaves that preference alone. Switching languages opens the matching topic and keeps a shared section when possible. If the topic is unavailable, the selector opens Getting started in the chosen language. Back returns to the previous page.
 
-Old unprefixed page links lead to the corresponding TypeScript page by default. Old links to `/getting-started/#rust`, the numbered Rust subsections and the section about keeping another `loom` command take readers to the Rust setup page. With scripts disabled, the old Rust anchors offer a direct link there. Both language paths, their navigation and the selector work without storage or JavaScript. The homepage then shows both setup requests with their own links. Search, copying and remembering a preference require JavaScript.
+On the shared 404 page, search uses the requested URL’s language prefix, then the remembered preference, then TypeScript. Without JavaScript the homepage shows both setup requests with direct links. The docs, page links and language selector still work. Search, clipboard buttons and saving a preference require JavaScript.
 
 ## Where things are
 
 | Path | What it holds |
 | --- | --- |
 | `src/loom-release.ts` | The CLI version for setup and the TypeScript library version for the examples |
-| `src/setup-requests.ts` | The setup request for each language, which both pages show |
+| `src/setup-requests.ts` | Setup requests shared by the homepage and each language’s Getting started page |
 | `src/pages/index.astro`, `src/components/home/` | The homepage |
 | `src/content/docs/` | The documentation pages, on Starlight's own layout |
 | `src/formatter-markdown.ts` | The Markdown files built from the Formatter page |
@@ -192,6 +192,8 @@ curl -fsSI https://loom-website.dbs-account.workers.dev/typescript/plugins/forma
 
 ### Roll back
 
+When checking a build from before language prefixes, use `/plugins/format.md` for the Markdown check.
+
 Disable **Publish website**. Existing runs can still deploy. Cancel queued or waiting runs, or let them finish. Before restoring a build, wait for every in-progress run to finish, including runs still setting up. Keep the workflow disabled until `main` has the fix. After you re-enable publishing, rerun CI for the current `main` to publish that commit.
 
 To restore an earlier build, publish its directory again with the same commands. This restores the saved build's `wrangler.json` settings and applies the header rule from current `main`.
@@ -209,9 +211,9 @@ The [CLI and TypeScript libraries release independently](../docs/maintaining/rel
 
 1. For a CLI release, wait for the npm package, Cargo launcher and GitHub release. Change `loomVersion` in `src/loom-release.ts`.
 2. Follow both updated setup requests in empty projects. Check `loom --version`, the pin and the installed skills, and restore each project from a fresh clone.
-3. For a TypeScript library release, install the published packages with `pnpm add --save-dev --save-exact @loomcli/core@<version> @loomcli/plugins@<version> @loomcli/testing@<version> @loomcli/validators@<version>`. The pages about TypeScript read `libraryVersion` from the exact `@loomcli/core` pin. Build with an agent covers both languages and reads `loomVersion`. In `pnpm-workspace.yaml`, remove the previous version from `minimumReleaseAgeExclude`.
+3. For a TypeScript library release, install the published packages with `pnpm add --save-dev --save-exact @loomcli/core@<version> @loomcli/plugins@<version> @loomcli/testing@<version> @loomcli/validators@<version>`. The TypeScript-only Guides, recipes and Formatter read `libraryVersion` from the exact `@loomcli/core` pin. The homepage, both setup pages and Build with an agent use `loomVersion`. The Guides show the version below the article, outside the requests. In `pnpm-workspace.yaml`, remove the previous version from `minimumReleaseAgeExclude`.
 4. Correct any claim that the release changed. Check the setup instructions and prerequisites against [install](../docs/toolchain/install.md), [init](../docs/toolchain/init.md) and [build](../docs/toolchain/build.md). Compare the output examples with [Formatter](../docs/plugins/format.md) and [results](../docs/core/results.md).
-5. Run `pnpm check` and `pnpm test`. The browser tests check the Loom versions visible on every page, including the CLI's `v` prefix. They also run the example on the installed packages and compare each transcript on the Formatter page with the result. If a transcript changed, correct it in `src/content/docs/plugins/format.mdx` and check the text around it. The tests also run both versions of `rail` and compare the results with the transcripts and tables in `src/content/docs/cookbook/migrate-one-command.mdx`.
+5. Run `pnpm check` and `pnpm test`. The browser tests check the Loom versions visible on every page, including the CLI's `v` prefix. They also run the example on the installed packages and compare each transcript on the Formatter page with the result. If a transcript changed, correct it in `src/content/docs/plugins/format.mdx` and check the text around it. The tests also run both versions of `rail` and compare the results with the transcripts and tables in `src/content/docs/typescript/cookbook/migrate-one-command.mdx`.
 
 ## Fonts
 
