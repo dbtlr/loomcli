@@ -42,5 +42,5 @@ test('Getting started takes a tap above and below its text', async ({ page }) =>
   await link.scrollIntoViewIfNeeded();
   const box = await link.boundingBox();
   await page.mouse.click((box?.x ?? 0) + 40, (box?.y ?? 0) - 10);
-  await expect(page).toHaveURL('/getting-started/');
+  await expect(page).toHaveURL('/typescript/getting-started/');
 });

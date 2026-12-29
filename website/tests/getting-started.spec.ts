@@ -7,19 +7,14 @@ import { docsPages, pages } from './pages.ts';
 test('a reader finds each language and copies its setup request', async ({ context, page }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
-  const homepageRequests = await page.locator('[data-request]').allTextContents();
-  expect(homepageRequests).toHaveLength(2);
-
-  await page.goto('/getting-started/');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Getting started');
-  await expect(page.getByRole('heading', { level: 2, name: 'TypeScript' })).toBeVisible();
-  await expect(page.getByRole('heading', { level: 2, name: 'Rust' })).toBeVisible();
-
-  await expect(page.getByText(`The version is loom v${loomVersion}.`)).toHaveCount(2);
-
-  for (const request of homepageRequests) {
-    const block = page.locator('.request-box').filter({ hasText: request });
-    await expect(block).toHaveCount(1);
+  for (const language of ['typescript', 'rust']) {
+    await page.goto('/');
+    const request = await page.locator(`[data-language="${language}"] [data-request]`).innerText();
+    await page.goto(`/${language}/getting-started/`);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Getting started');
+    await expect(page.getByText(`The version is loom v${loomVersion}.`)).toBeVisible();
+    const block = page.locator('.request-box');
+    await expect(block.locator('[data-request]')).toHaveText(request);
     await block.getByRole('button').click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(request);
   }
@@ -88,7 +83,8 @@ test('each page names the release it uses and calls no other host', async ({ bas
     const matches = text.matchAll(/(?<!Bun |Node\.js )\bv?(\d+\.\d+\.\d+)\b/gu);
     const versions = new Set(Array.from(matches, (match) => match[1]));
     // These pages cover both languages, so they name the release that setup installs.
-    const both = ['/', '/getting-started/', '/guides/start-a-new-tool/'].includes(path);
+    const both =
+      path === '/' || path.endsWith('/getting-started/') || path.endsWith('/build-with-an-agent/');
     expect([...versions], path).toEqual([both ? loomVersion : libraryVersion]);
   }
   expect(outside).toEqual([]);

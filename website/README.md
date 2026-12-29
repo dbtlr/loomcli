@@ -54,7 +54,9 @@ On the shared 404 page, search uses the requested URL’s language prefix, then 
 | `src/loom-release.ts` | The CLI version for setup and the TypeScript library version for the examples |
 | `src/setup-requests.ts` | Setup requests shared by the homepage and each language’s Getting started page |
 | `src/pages/index.astro`, `src/components/home/` | The homepage |
-| `src/content/docs/` | The documentation pages, on Starlight's own layout |
+| `src/content/docs/` | Language-specific documentation on Starlight’s layout |
+| `src/components/BuildWithAgent.mdx`, `src/pages/[language]/guides/build-with-an-agent.astro` | One shared guide rendered at both language URLs |
+| `src/project-language.ts`, `src/docs-navigation.ts` | Browser preference and language-specific navigation |
 | `src/formatter-markdown.ts` | The Markdown files built from the Formatter page |
 | `examples/formatter/` | The example app before and after Formatter, and with JSON as the piped view |
 | `examples/migration/` | The hand-written `rail` tool before and after one command moves to Loom, and the script that compares them |

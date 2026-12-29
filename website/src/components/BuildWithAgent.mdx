@@ -1,0 +1,28 @@
+import RequestBox from './RequestBox.astro';
+import { loomVersion } from '../loom-release.ts';
+
+Describe what you want your command-line tool to do. Your agent can use Loom to handle arguments, validate inputs and format results.
+
+When you <a href={`/${props.language}/getting-started/`}>set up Loom</a>, it adds a skill to your project with instructions for your coding agent.
+
+## Describe your command
+
+<RequestBox text="Add a new command that [describe what the command does]. Once done, show me how to run the command myself." />
+
+Include details that matter to your app, such as where the data comes from, which options you need or what an existing script expects to read.
+
+## Refine the behavior
+
+You can describe a change in terms of how you want to use the command.
+
+<RequestBox text="Let me filter the results by date." />
+
+<RequestBox text="Add JSON output for scripts. Keep the default output the same." />
+
+<RequestBox text="Ask for confirmation before deleting anything." />
+
+## Make commands available to other agents
+
+With Loom’s [MCP plugin](https://github.com/dbtlr/loomcli/blob/main/docs/plugins/mcp.md), you choose which commands other agents can discover and call. Those calls use the same input validation as the CLI.
+
+<small>Loom CLI {loomVersion}</small>

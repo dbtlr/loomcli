@@ -123,7 +123,7 @@ describe('the packed site as Cloudflare serves it', () => {
   test('only the temporary hostname asks search engines to skip the site', async () => {
     const temporary = 'loom-website.dbs-account.workers.dev';
     for (const host of [temporary, 'example.com']) {
-      for (const path of ['/', '/plugins/format.md']) {
+      for (const path of ['/', '/typescript/plugins/format.md']) {
         // Send the public Host header to Wrangler without leaving loopback.
         const request = httpGet(origin + path, { headers: { Host: host } });
         const [response] = (await once(request, 'response')) as [IncomingMessage];
@@ -149,15 +149,15 @@ describe('the packed site as Cloudflare serves it', () => {
       const canonical = html.match(/rel="canonical" href="([^"]+)"/u)?.[1];
       assert.equal(canonical, domain ? `https://${domain}${path}` : undefined, path);
     }
-    const reference = await (await get('/plugins/format/')).text();
+    const reference = await (await get('/typescript/plugins/format/')).text();
     assert.match(reference, /<h2 id="will-adding-json-break-my-script">/u);
   });
 
   test('both Markdown files arrive as UTF-8 Markdown', async () => {
     for (const [path, heading] of [
-      ['/plugins/format.md', '# Formatter\n'],
+      ['/typescript/plugins/format.md', '# Formatter\n'],
       [
-        '/plugins/format/will-adding-json-break-my-script.md',
+        '/typescript/plugins/format/will-adding-json-break-my-script.md',
         '# Will adding JSON break my script?\n',
       ],
     ] as const) {

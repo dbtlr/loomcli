@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
-const recipePath = '/cookbook/migrate-one-command/';
+const recipePath = '/typescript/cookbook/migrate-one-command/';
 const example = new URL('../examples/migration/', import.meta.url);
 
 type Version = 'after' | 'before';
@@ -51,11 +51,11 @@ async function shownFile(page: Page, title: string) {
 
 test('a reader goes from setup to each guide and the migration recipe', async ({ page }) => {
   const main = page.locator('main');
-  await page.goto('/getting-started/');
-  await main.getByRole('link', { exact: true, name: 'Start a new tool' }).click();
-  await expect(page).toHaveURL('/guides/start-a-new-tool/');
-  await main.getByRole('link', { exact: true, name: 'Move one command to Loom' }).click();
-  await expect(page).toHaveURL('/guides/move-one-command/');
+  await page.goto('/typescript/getting-started/');
+  await main.getByRole('link', { exact: true, name: 'Build with an agent' }).click();
+  await expect(page).toHaveURL('/typescript/guides/build-with-an-agent/');
+  await main.locator('a[rel=next]').click();
+  await expect(page).toHaveURL('/typescript/guides/move-one-command/');
   await main.getByRole('link', { exact: true, name: 'Migrate a hand-written command' }).click();
   await expect(page).toHaveURL(recipePath);
 });

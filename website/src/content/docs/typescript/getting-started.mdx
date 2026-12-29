@@ -1,0 +1,80 @@
+---
+title: Getting started
+description: Set up Loom through your coding agent, check the result, and ask for your first command.
+---
+
+import RequestBox from '../../../components/RequestBox.astro';
+import { loomVersion } from '../../../loom-release.ts';
+import { setupRequests } from '../../../setup-requests.ts';
+
+Set up Loom for a TypeScript project. Your coding agent pins the CLI in `package.json` and installs the Loom skills.
+
+## What you need
+
+- A coding agent that can edit files and run commands in your project.
+- Node.js 22.23.2 or later.
+- Bun 1.4.4 or later to build your app, even if it runs on Node.js. You can run the setup request without Bun.
+- A package manager such as npm.
+- Git, so that you can review the changes and share them.
+
+## Ask your agent
+
+If the repository already has commits, note the current revision and any local edits before setup.
+
+<RequestBox text={setupRequests.typescript} />
+
+To review the changes before a commit, add “Don’t commit yet” to the request.
+
+## What to expect
+
+Setup adds the following to your project.
+
+- **A pinned tool.** `package.json` lists `@loomcli/loom` as a development dependency at one exact version, and the lockfile records it. Nothing is installed for the whole computer.
+- **Two skills.** `loom-typescript` teaches your agent to build with Loom, and `loom-changelog` teaches it to keep a changelog. They are in `.agents/skills/`, with links in `.claude/skills/` for Claude Code.
+- **A note for the next agent.** `AGENTS.md` names the `loom-typescript` skill and says how to run the project’s own `loom`.
+
+Your application code stays as it was.
+
+## Check the result
+
+Check the CLI version in the project folder.
+
+```sh
+npx --no -- loom --version
+```
+
+With pnpm, use `pnpm exec loom --version`.
+
+1. The version is <code>loom v{loomVersion}</code>. The `--no` flag stops npx from downloading a different package named `loom` when the project has none.
+2. `package.json` shows <code>{`"@loomcli/loom": "${loomVersion}"`}</code>, with no `^` before the number.
+3. The file `.agents/skills/loom-typescript/SKILL.md` exists.
+
+For an existing project, review the diff from the starting revision, including any commits the agent made. Account for earlier edits and check `git status --short` for new files. For a new project, review the files setup created.
+
+Some agents load skills only at startup. Start a new session if yours does.
+
+## After a teammate clones
+
+The skills and `AGENTS.md` arrive with the checkout. A normal install, such as `npm ci`, restores the same version of `loom` from the lockfile. An install that skips development dependencies leaves it out.
+
+## Workspaces and monorepos
+
+**Skills go where setup runs.** When your agent sets up a package inside a larger repository, the skills land in that package’s folder. An agent working from the repository root may not find them. To move them, ask your agent to create `loom.config.json` beside the package’s `package.json`, with this content:
+
+```json
+{ "paths": { "skillRoot": "<repository>" } }
+```
+
+Keep `<repository>` exactly as written. Then ask your agent to run the same `init` command again. It writes the skills at the repository root and removes unedited copies from the package. If you edited a copy, `init` keeps it in the package and warns you. Review your edits before removing it.
+
+## Skills only, or a full init
+
+The setup request runs `loom init` with `--only skill`. It adds the skills and leaves everything else to you. A full `loom init`, without `--only`, also adds the files and dependencies of a starter app where they are missing. It keeps the files you already have.
+
+Your package manager writes the pin when it installs `@loomcli/loom`. A full init adds the same exact version if `package.json` doesn’t list it. With `--only skill`, init leaves `package.json` alone.
+
+## Ask for your first command
+
+[Build with an agent](/typescript/guides/build-with-an-agent/) shows how to describe a command and refine its behavior.
+
+For an existing CLI, see [Move one command to Loom](/typescript/guides/move-one-command/) or [Add JSON output](/typescript/guides/add-json-output/).

@@ -1,3 +1,9 @@
+import {
+  languageIds,
+  preferredLanguage,
+  rememberLanguage,
+  type Language,
+} from '../../project-language.ts';
 import { find, writeClipboard } from '../clipboard.ts';
 
 const COPIED_MS = 2800;
@@ -41,5 +47,27 @@ export function startSetupPanel() {
   }
 
   button.addEventListener('click', () => void copy());
-  panel.addEventListener('change', reset);
+  const next = find(panel, '[data-setup-link]', HTMLAnchorElement);
+  function select(id: Language) {
+    find(panel, `[name=language][value=${id}]`, HTMLInputElement).checked = true;
+    next.href = `/${id}/getting-started/`;
+    reset();
+  }
+
+  function restore() {
+    select(preferredLanguage());
+  }
+  restore();
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) restore();
+  });
+
+  panel.addEventListener('change', () => {
+    const radio = find(panel, '[name=language]:checked', HTMLInputElement);
+    const id = languageIds.find((value) => value === radio.value);
+    if (id) {
+      select(id);
+      rememberLanguage(id);
+    }
+  });
 }

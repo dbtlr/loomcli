@@ -9,9 +9,11 @@ const question = 'Will adding JSON break my script?';
  * Loom version, so a component added there would reach these files as code.
  */
 export async function formatterPage() {
-  const entry = await getEntry('docs', 'plugins/format');
+  const entry = await getEntry('docs', 'typescript/plugins/format');
   if (entry?.body === undefined) {
-    throw new Error('The Formatter page is missing. Restore src/content/docs/plugins/format.mdx.');
+    throw new Error(
+      'The Formatter page is missing. Restore src/content/docs/typescript/plugins/format.mdx.',
+    );
   }
   const body = entry.body
     .trim()
