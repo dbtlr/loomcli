@@ -95,6 +95,8 @@ jobs:
           const sha = stageSite(process.env.RUNNER_TEMP + '/site', 'dist');
           console.log('built=' + sha);
           JS
+          # Only the trusted checkout may supply Cloudflare's response rules.
+          cp _headers dist/_headers
 
       - name: Check the current target inside the deployment slot
         if: steps.gate.outputs.publish == 'true'

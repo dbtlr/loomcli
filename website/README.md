@@ -33,7 +33,7 @@ pnpm pack:site      # collect the build and its Cloudflare settings in packed/
 pnpm check:packed   # serve packed/ with Wrangler and check every file
 ```
 
-`pnpm check:packed` needs no Cloudflare account. It checks the address and content type of each page and Markdown file, the 404 page and a Wrangler dry run.
+`pnpm check:packed` needs no Cloudflare account. It checks the address and content type of each page and Markdown file, the 404 page and a Wrangler dry run. It also serves a copy with the header rule and checks that `noindex` applies only to the temporary hostname.
 
 The first time, install the test browser with `pnpm exec playwright install chromium`. The tests serve the site on `127.0.0.1:4327`. Set `LOOM_WEBSITE_TEST_PORT` to use another port.
 
@@ -78,6 +78,8 @@ Once CI finishes with a successful `website` job, [Publish website](../.github/w
 
 On a push to the current `main`, the same successful `website` job publishes to the temporary address `https://loom-website.<account-subdomain>.workers.dev/`. Wrangler reports the address in the Actions log. The site has no custom route or canonical hostname yet. Previews never promote their assets to the main address.
 
+The temporary hostname sends `X-Robots-Tag: noindex` on HTML and Markdown responses. The rule in [`_headers`](./_headers) names that host so it leaves the eventual public domain alone. Cloudflare supplies its own `noindex` header on PR previews. Anyone with the URL can still read these pages.
+
 Uploads run one at a time per destination. Before uploading, the publisher checks that a push still matches the tip of `main`, or that the PR is still open, comes from this repository, targets `main` and has the head CI tested. For a push, the artifact’s `COMMIT` must match the pushed SHA. For a PR, CI builds GitHub’s temporary merge commit. The publisher checks that commit’s second parent against the PR head. A later advance of the base branch can change GitHub’s current merge commit.
 
 The publisher runs from the default branch. Its tools and settings come from that trusted checkout. It checks the artifact revision and file checksums and publishes only the static files in `dist/`. Never run a PR's scripts or use its Wrangler configuration to publish. Preview pages can contain arbitrary JavaScript. Use a separate browser profile for review and keep sensitive data out of previews.
@@ -104,7 +106,7 @@ Create a fresh temporary browser profile for each preview. Open `http://127.0.0.
 
 ## Publish the site
 
-The site is a set of static files on [Cloudflare Workers](https://developers.cloudflare.com/workers/static-assets/), with no Worker code. The automated publisher uses the build that CI checked. For manual recovery, use a trusted main build as follows. The artifact holds everything that gets published, so nothing is built again.
+The site is a set of static files on [Cloudflare Workers](https://developers.cloudflare.com/workers/static-assets/), with no Worker code. The automated publisher stages the checked files and adds `_headers` from the trusted checkout of `main`. It rejects Cloudflare control files in downloaded artifacts. For manual recovery, use a trusted main build and the current header rule from `main`. No rebuild is needed.
 
 | Path in the artifact | What it holds |
 | --- | --- |
@@ -154,23 +156,34 @@ GitHub keeps a build of `main` for 90 days. Keep the directory of each build you
 
 ### Publish a build
 
-Run these commands from `website/`, after `pnpm install --frozen-lockfile`. Sign in with `pnpm exec wrangler login`, and never add Cloudflare credentials to the CI workflow.
+Use a clean, up-to-date checkout of `main`. From `website/`, run `pnpm install --frozen-lockfile` and sign in with `pnpm exec wrangler login`. Never add Cloudflare credentials to the CI build.
+
+Replace `<run-id>` with the verified build's run ID. Stage a temporary copy so the saved build stays unchanged.
 
 ```sh
-site=~/loom-website/<run-id>
-pnpm exec wrangler deploy --dry-run --config "$site/wrangler.json"
-pnpm exec wrangler deploy --config "$site/wrangler.json" --message "$(cat "$site/COMMIT")"
+site="$HOME/loom-website/<run-id>" &&
+  stage=$(mktemp -d) &&
+  cp -R "$site/." "$stage/" &&
+  cp _headers "$stage/dist/_headers" &&
+  commit=$(cat "$stage/COMMIT") &&
+  pnpm exec wrangler deploy --dry-run --config "$stage/wrangler.json" &&
+  pnpm exec wrangler deploy --config "$stage/wrangler.json" --message "$commit"
 ```
 
-Then open the homepage, Getting started and `/plugins/format.md` at the address Wrangler printed. Record the run ID and the commit you published.
+Then open the homepage, Getting started and `/plugins/format.md` at the address Wrangler printed. On the temporary hostname, check that both responses below include `X-Robots-Tag: noindex`. Record the run ID and the commit you published.
+
+```sh
+curl -fsSI https://loom-website.dbs-account.workers.dev/
+curl -fsSI https://loom-website.dbs-account.workers.dev/plugins/format.md
+```
 
 ### Roll back
 
 Disable **Publish website**. Existing runs can still deploy. Cancel queued or waiting runs, or let them finish. Before restoring a build, wait for every in-progress run to finish, including runs still setting up. Keep the workflow disabled until `main` has the fix. After you re-enable publishing, rerun CI for the current `main` to publish that commit.
 
-To restore an earlier build, publish its directory again with the same commands. This needs no new build, and it restores that build's Cloudflare settings too.
+To restore an earlier build, publish its directory again with the same commands. This restores the saved build's `wrangler.json` settings and applies the header rule from current `main`.
 
-Wrangler lists the ten most recent deployable versions. If the commit you want appears in the list, you can roll back directly to its version ID. Otherwise, use the saved build above.
+Wrangler lists the ten most recent deployable versions. A direct rollback restores that version's headers. If it predates the temporary hostname's `noindex` rule, republish the saved build with the current rule instead. Otherwise, you can roll back directly to the version ID.
 
 ```sh
 pnpm exec wrangler versions list --name loom-website
