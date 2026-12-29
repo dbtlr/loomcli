@@ -4,8 +4,9 @@ description: Set up Loom through your coding agent, check the result, and ask fo
 ---
 
 import { Code } from '@astrojs/starlight/components';
+import RequestBox from '../../components/RequestBox.astro';
 import { loomVersion } from '../../loom-release.ts';
-import { plainText, setupRequests } from '../../setup-requests.ts';
+import { setupRequests } from '../../setup-requests.ts';
 
 Loom gives your coding agent tested parts for building a command-line app. One command can print a table for a person, return structured output to a script, and describe its inputs to another agent. You describe the app, and your agent writes the code.
 
@@ -25,7 +26,7 @@ Setup takes one request. Choose the language of your project, [TypeScript](#type
 
 Open your project folder in your coding agent and send this request:
 
-<Code code={plainText(setupRequests.typescript)} lang="text" wrap />
+<RequestBox text={setupRequests.typescript} />
 
 The request sets up tools only. You describe your app [after you check the result](#ask-for-your-first-command).
 
@@ -78,7 +79,7 @@ You don’t need Node.js or Bun. If your computer already has a different comman
 
 Open your project folder in your coding agent and send this request:
 
-<Code code={plainText(setupRequests.rust)} lang="text" wrap />
+<RequestBox text={setupRequests.rust} />
 
 The request sets up tools only. You describe your app [after you check the result](#ask-for-your-first-command).
 

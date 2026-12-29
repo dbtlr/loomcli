@@ -1,6 +1,7 @@
 import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
 
+import { wholeCodeWords } from './src/code-words.ts';
 import wrangler from './wrangler.json' with { type: 'json' };
 
 // The production domain has one setting, the custom domain in wrangler.json. Without it Astro skips
@@ -29,6 +30,7 @@ export default defineConfig({
       ],
       title: 'Loom',
     }),
+    wholeCodeWords(),
   ],
   // The pages read the logo and icon from the repository's brand/ directory.
   vite: {

@@ -1,20 +1,20 @@
 ---
+import { codeWords } from '../code-words.ts';
+
 /** Shows a sentence whose backticks mark code. Hyphenated names in the code stay on one line. */
 interface Props {
   text: string;
 }
 
 const { text } = Astro.props;
-const parts = text.split('`').map((part, index) => ({
-  isCode: index % 2 === 1,
-  words: part.split(/( )/),
-  part,
-}));
+const parts = text.split('`').map((part, index) => ({ isCode: index % 2 === 1, part }));
 ---
 
-{parts.map(({ isCode, part, words }) =>
+{parts.map(({ isCode, part }) =>
   isCode ? (
-    <code>{words.map((word) => (word.includes('-') ? <span>{word}</span> : word))}</code>
+    <code>
+      {codeWords(part).map(({ isWhole, word }) => (isWhole ? <span>{word}</span> : word))}
+    </code>
   ) : (
     part
   ),

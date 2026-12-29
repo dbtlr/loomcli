@@ -3,14 +3,14 @@ title: Start a new tool
 description: Describe a command-line tool to your coding agent, and check that what it built does the job.
 ---
 
-import { Code } from '@astrojs/starlight/components';
+import RequestBox from '../../../components/RequestBox.astro';
 import { loomVersion } from '../../../loom-release.ts';
 
 export const request =
-  'Use the project’s Loom skill to build a command-line tool named spend. It reads a CSV file of expenses and prints the total for each category, largest first. I give it the file name. I read the totals in a terminal, and a script will ask for the same totals as JSON. If a row has an amount that isn’t a number, print no totals. Say which line is wrong and how to fix it. If the file has no expenses, say so and finish successfully. Try it with the expenses.csv in this folder. Then show me the help page, a normal run, the JSON and a run with a mistake in the file.';
+  'Use the project’s Loom skill to build a command-line tool named `spend`. It reads a CSV file of expenses and prints the total for each category, largest first. I give it the file name. I read the totals in a terminal, and a script will ask for the same totals as JSON. If a row has an amount that isn’t a number, print no totals. Say which line is wrong and how to fix it. If the file has no expenses, say so and finish successfully. Try it with the `expenses.csv` in this folder. Then show me the help page, a normal run, the JSON and a run with a mistake in the file.';
 
 export const nextRequest =
-  'Let me limit spend to one month, such as 2026-11. Keep what it does today when I don’t name a month. Show me the updated help, a month with expenses, a month without any and a month I typed wrong.';
+  'Let me limit `spend` to one month, such as `2026-11`. Keep what it does today when I don’t name a month. Show me the updated help, a month with expenses, a month without any and a month I typed wrong.';
 
 You decide what the tool does. Your agent writes the code, and Loom gives it tested parts for the routine work, such as reading options, printing help and writing JSON.
 
@@ -40,7 +40,7 @@ date,category,amount
 
 By hand, travel comes to 50.00 and books to 18.00. Here is the request. Describe your own tool in the same way:
 
-<Code code={request} lang="text" wrap />
+<RequestBox text={request} />
 
 ## Check the result
 
@@ -69,7 +69,7 @@ A message can repeat what the person typed, such as a file name. Ask your agent 
 
 Add one thing at a time, and say what must stay the same:
 
-<Code code={nextRequest} lang="text" wrap />
+<RequestBox text={nextRequest} />
 
 You describe the new behavior and leave the conventions alone. The help, the JSON and the error messages should follow the pattern of the first version. If you have to explain that pattern again, ask your agent to write it down in `AGENTS.md`.
 

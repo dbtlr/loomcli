@@ -3,11 +3,11 @@ title: Add JSON output
 description: Ask your coding agent to offer JSON from a command, and keep what it prints today.
 ---
 
-import { Code } from '@astrojs/starlight/components';
+import RequestBox from '../../../components/RequestBox.astro';
 import { libraryVersion } from '../../../loom-release.ts';
 
 export const request =
-  'Add optional JSON to the items command in this Loom app with the Formatter plugin. A script already reads what the command prints. Save its output, errors and exit status before the change and show that all three stay the same through pipes and file redirects. Keep the default view and the piped view. First check that the command declares a result. Check the whole app, including global options and command groups, for options or positional arguments named format or fields. If the result is missing or a name conflicts, stop and tell me. Show me the comparison and one run with --format json.';
+  'Add optional JSON to the `items` command in this Loom app with the Formatter plugin. A script already reads what the command prints. Save its output, errors and exit status before the change and show that all three stay the same through pipes and file redirects. Keep the default view and the piped view. First check that the command declares a result. Check the whole app, including global options and command groups, for options or positional arguments named `format` or `fields`. If the result is missing or a name conflicts, stop and tell me. Show me the comparison and one run with `--format json`.';
 
 A table is easy for a person to read. A script or another agent often works better with JSON. Your command can offer both: it keeps printing the table, and a call that needs JSON adds `--format json`.
 
@@ -25,7 +25,7 @@ The command must declare its output as a Loom result, instead of printing the te
 
 Replace `items` with the name of your command, then send this request:
 
-<Code code={request} lang="text" wrap />
+<RequestBox text={request} />
 
 If your agent wants more detail, give it the recipe [Keep a script working](/cookbook/keep-a-script-working/). It has the code and the commands for the comparison.
 
