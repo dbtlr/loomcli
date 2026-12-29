@@ -212,18 +212,12 @@ pub(crate) async fn run_chain(run: ChainRun<'_>, prepared: Prepared) -> Result<E
         Boundary::Held(fault) => Reaching::Held(fault),
         Boundary::Ready(dispatch) => Reaching::Dispatch(dispatch),
     };
-    let command_plugin = run.path.first().and_then(|top| {
-        run.application
-            .plugins
-            .iter()
-            .find(|plugin| {
-                plugin
-                    .commands
-                    .iter()
-                    .any(|command| command.name.as_ref() == Some(top))
-            })
-            .map(|plugin| Arc::from(plugin.identity.as_str()))
-    });
+    // A plugin's Commands join the root, so the first Command of the path records its contributor.
+    let command_plugin = run
+        .path
+        .get(..1)
+        .and_then(|top| run.application.root.at(top))
+        .and_then(|command| command.contributed_by.clone());
     let shared = Arc::new(Chain {
         entries,
         options,
@@ -326,21 +320,22 @@ fn activated(
                         .map(|(name, spelling)| (name.clone(), spelling.clone()))
                 })
                 .collect();
+            // The run keeps each value under the public name, and the plugin reads its declared one.
             let hooked = attached
                 .iter()
                 .filter(|input| input.identity == plugin.identity && !input.argument)
-                .map(|input| input.name.as_str());
+                .map(|input| (false, input.declared.as_str(), input.name.as_str()));
             let mut validated = Vec::new();
             let values = names
                 .iter()
-                .map(|name| (true, *name))
-                .chain(hooked.map(|name| (false, name)))
-                .fold(InputValues::new(), |table, (global, name)| {
+                .map(|name| (true, *name, *name))
+                .chain(hooked)
+                .fold(InputValues::new(), |table, (global, declared, name)| {
                     let value = chain.own.value(global, name);
                     if value.is_some() {
-                        validated.push(name.to_owned());
+                        validated.push(declared.to_owned());
                     }
-                    table.with_raw_option(name, value.unwrap_or(RawValue::Absent))
+                    table.with_raw_option(declared, value.unwrap_or(RawValue::Absent))
                 });
             Some(Entry {
                 identity: Arc::from(plugin.identity.as_str()),

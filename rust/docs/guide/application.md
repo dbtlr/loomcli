@@ -337,6 +337,8 @@ async fn main() {
 }
 ```
 
+A Command that already uses one of the set's names applies the set with that option renamed. `set.with_options(|edits| edits.named("user").rename("account"))` returns a new set, and a derived set has the same call with one field per option, `Credentials::with_options(|edits| edits.user.rename("account"))`, with `EditOptions` imported. Both return an `OptionSet` for `.options(&set)`, and the action reads the option by its new name. The groups and validators follow the option, under [the shared rules](../../../docs/core/options.md#renaming-a-sets-options).
+
 ### Global options
 
 A global option belongs to the Application and is accepted before, between, or after Command names. Declare a struct of them with `globals::<G>()` and read it back anywhere with `context.globals::<G>()`. A global option declares no presence rule, so its fields are `bool`, counts, `Option<T>`, or `Vec<T>`:

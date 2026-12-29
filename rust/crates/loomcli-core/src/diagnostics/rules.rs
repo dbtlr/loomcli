@@ -230,6 +230,13 @@ pub(crate) const OPTION_DECLARED_TWICE: DiagnosticRule = diagnostic_rule(
     "An action reads the global options and its Command's own options from one options object, each under its declared name, and the global options, the application's and every installed plugin's, share every Command's one table of spellings. Two options with one name in either leave one of them unreadable.",
 );
 
+/// `@loomcli/core/option-edit-unmatched`: Option edit matches nothing.
+pub(crate) const OPTION_EDIT_UNMATCHED: DiagnosticRule = diagnostic_rule(
+    "@loomcli/core/option-edit-unmatched",
+    "Option edit matches nothing",
+    "An option edit names an option by the name its plugin or option set declares it under. An edit under any other name would rename nothing, and the option would keep the name the edit meant to change.",
+);
+
 /// `@loomcli/core/option-group`: Invalid option group.
 pub(crate) const OPTION_GROUP: DiagnosticRule = diagnostic_rule(
     "@loomcli/core/option-group",
@@ -513,6 +520,7 @@ pub(crate) const ALL: &[DiagnosticRule] = &[
     NEXT_MISUSE,
     OPTION_ARITY,
     OPTION_DECLARED_TWICE,
+    OPTION_EDIT_UNMATCHED,
     OPTION_GROUP,
     OPTIONAL_ARGUMENT_LAST,
     PHRASEBOOK_LANGUAGE,

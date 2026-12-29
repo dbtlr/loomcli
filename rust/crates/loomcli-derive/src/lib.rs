@@ -42,6 +42,11 @@ use proc_macro::TokenStream;
 /// options it declares, and its fields must use `#[option]`. A reusable set or a struct that
 /// flattens one cannot be used as global options.
 ///
+/// The derive also implements `EditOptions` for a set, whose `with_options` hands a closure an
+/// editor with the set's visibility and one `OptionEdit` field per option, named as the struct's
+/// fields are. `named(declared_name)` on the editor reaches an option by its declared name. A plugin
+/// typed by the set hands the same editor to its own `with_options`.
+///
 /// | Fact | Form | On |
 /// | --- | --- | --- |
 /// | `name` | `name = "min-bytes"`; default: the field name with `_` as `-` | both |

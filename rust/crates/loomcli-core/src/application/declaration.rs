@@ -383,6 +383,7 @@ impl ApplicationDeclaration {
         let mut own = self.own_globals.clone();
         own.push(OptionInput {
             origin: Default::default(),
+            declared: name.to_owned(),
             name: name.to_owned(),
             decl,
             extensions,
@@ -454,6 +455,14 @@ impl ApplicationDeclaration {
                 .finding(finding)
                 .correction("Declare it on the Command with inputs::<I>() instead."),
         ))
+    }
+
+    /// The installed plugin `identity`.
+    pub(crate) fn plugin(&self, identity: &str) -> Option<&PluginState> {
+        self.plugins
+            .iter()
+            .map(Arc::as_ref)
+            .find(|plugin| plugin.identity == identity)
     }
 
     /// Every global option in reading order: the application's own, then each plugin's.
@@ -606,7 +615,10 @@ impl ApplicationDeclaration {
         let plugins = self.plugins.clone();
         for plugin in &plugins {
             for command in &plugin.commands {
-                self.attach(command.clone())?;
+                self.attach(CommandDeclaration {
+                    contributed_by: Some(Arc::from(plugin.identity.as_str())),
+                    ..command.clone()
+                })?;
             }
             if let Some(claimed) = &plugin.source {
                 self.source = Some(crate::inputs::sources::SourceSlot {

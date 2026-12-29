@@ -233,6 +233,10 @@ pub struct PluginState {
     pub(crate) identity: String,
     /// The plugin's own global options, in declaration order.
     pub(crate) options: Vec<crate::commands::declaration::OptionInput>,
+    /// The local option set the plugin's type names, which core places unless a hook does.
+    pub(crate) local: Option<crate::commands::OptionSet>,
+    /// The application's names for the options the plugin attaches, one entry per declared name.
+    pub(crate) edits: std::sync::Arc<Vec<crate::inputs::option_edits::Rename>>,
     /// Every descriptor the plugin defines, its options' values name, or its source binds.
     pub(crate) descriptors: crate::plugins::extension::DescriptorRegistry,
     pub(crate) middleware: Option<crate::plugins::plugin::StoredMiddleware>,
@@ -258,10 +262,15 @@ pub struct PluginState {
 
 /// The Command an attach hook is editing: its declaration without its children, where it sits,
 /// the plugin whose hook is running, what the hooks declared so far, and its published extensions.
+#[derive(Clone)]
 pub struct AttachedState {
     pub(crate) command: crate::commands::declaration::CommandDeclaration,
     pub(crate) path: Vec<String>,
     pub(crate) identity: String,
+    /// The running plugin's option edits.
+    pub(crate) edits: std::sync::Arc<Vec<crate::inputs::option_edits::Rename>>,
+    /// The plugin whose `commands` list contributed the Command or one above it.
+    pub(crate) contributor: Option<std::sync::Arc<str>>,
     pub(crate) hooked: Vec<crate::plugins::hooks::HookInput>,
     pub(crate) registry: crate::plugins::extension::DescriptorRegistry,
     pub(crate) record: serde_json::Map<String, serde_json::Value>,

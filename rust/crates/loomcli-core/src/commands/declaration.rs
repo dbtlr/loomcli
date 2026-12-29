@@ -54,6 +54,9 @@ pub(crate) type ErasedAction =
 #[derive(Clone)]
 pub(crate) struct OptionInput {
     pub(crate) origin: OptionOrigin,
+    /// The name the declaring call gave the option, which an option edit is keyed by.
+    pub(crate) declared: String,
+    /// The public name: the declared name unless an option edit gave it another.
     pub(crate) name: String,
     pub(crate) decl: OptionDecl,
     pub(crate) extensions: ExtensionStore,
@@ -143,9 +146,12 @@ pub(crate) struct CommandDeclaration {
     pub(crate) extensions: ExtensionStore,
     pub(crate) descriptors: DescriptorRegistry,
     pub(crate) uses: Vec<AnyProvider>,
-    /// Each input a lifecycle hook declared on this Command, with the plugin whose hook declared
-    /// it, which that plugin's middleware reads under `own_options`.
+    /// Each input a plugin attached to this Command, with the plugin's identity, which that
+    /// plugin's middleware reads under `own_options`.
     pub(crate) attached_by: Vec<crate::plugins::hooks::HookInput>,
+    /// The plugin whose `commands` list contributed this Command, held on the listed Command and
+    /// not on the ones below it.
+    pub(crate) contributed_by: Option<Arc<str>>,
 }
 
 /// Who declared one option of the global table: the application, or an installed plugin.
@@ -584,12 +590,14 @@ impl CommandDeclaration {
         decl: OptionDecl,
         globals: &GlobalTable,
     ) -> Result<(), DeclarationError> {
-        self.declare_option_in(name, decl, globals, OptionOrigin::Direct)
+        self.declare_option_in(name, name, decl, globals, OptionOrigin::Direct)
     }
 
-    /// Uses the ordinary local option rules for entries declared in or applied from a set.
+    /// Uses the ordinary local option rules for entries declared in or applied from a set, whose
+    /// edits can give the option declared as `declared` another `name`.
     pub(super) fn declare_option_in(
         &mut self,
+        declared: &str,
         name: &str,
         decl: OptionDecl,
         globals: &GlobalTable,
@@ -604,6 +612,28 @@ impl CommandDeclaration {
         };
         let site = option_site(command, &path, name, &decl, origin);
         check_option_name(name, &site)?;
+        // An edit finds an option of a set by its declared name, so a name an edit released on the
+        // set declares no second option there.
+        if origin == OptionOrigin::Set
+            && let Some(first) = self
+                .options()
+                .find(|option| option.declared == declared && option.name != declared)
+        {
+            return Err(DeclarationError::new(
+                rules::OPTION_DECLARED_TWICE,
+                DiagnosticParts::new(format!(
+                    "Option {} is declared more than once on {subject}.",
+                    quoted(declared)
+                ))
+                .finding(
+                    first
+                        .site(command, &path)
+                        .named(Some("the first declaration")),
+                )
+                .finding(site.named(Some("the second declaration")))
+                .correction("Remove or rename the duplicate."),
+            ));
+        }
         let mut registry = self.descriptors.clone();
         let extensions = input_extensions(
             &decl.facts().extensions,
@@ -617,6 +647,7 @@ impl CommandDeclaration {
         )?;
         let candidate = OptionInput {
             origin,
+            declared: declared.to_owned(),
             name: name.to_owned(),
             decl,
             extensions,
@@ -722,14 +753,23 @@ impl CommandDeclaration {
         kind: OptionGroupKind,
         names: &[&str],
     ) -> Result<(), DeclarationError> {
-        self.declare_group_in(kind, names, false)
+        self.declare_group_in(kind, names, Self::public_member, false)
     }
 
-    /// Group calls on Commands and option sets share the same checks.
-    pub(super) fn declare_group_in(
+    /// The local option a group call names by its public name.
+    pub(crate) fn public_member(&self, name: &str) -> Option<String> {
+        self.options()
+            .any(|option| option.name == name)
+            .then(|| name.to_owned())
+    }
+
+    /// Group calls on Commands and option sets share the same checks. `resolve` answers the public
+    /// name of the option a member names, or `None` when the call can name no such option.
+    pub(crate) fn declare_group_in(
         &mut self,
         kind: OptionGroupKind,
         names: &[&str],
+        resolve: impl Fn(&Self, &str) -> Option<String>,
         in_set: bool,
     ) -> Result<(), DeclarationError> {
         let (call, word) = match kind {
@@ -769,15 +809,20 @@ impl CommandDeclaration {
                     .correction(correction),
             )
         };
-        let Some((first, rest)) = names.split_first().filter(|(_, rest)| !rest.is_empty()) else {
+        if names.len() < 2 {
             return Err(fail(
                 format!("{subject} declares {word} with fewer than two options."),
                 "Name at least two local options.",
             ));
-        };
-        let mut seen: Vec<&str> = Vec::new();
-        for (index, member) in names.iter().enumerate() {
-            if kind == OptionGroupKind::Requires && index > 0 && member == first {
+        }
+        let mut members: Vec<String> = Vec::new();
+        for member in names {
+            // A member that names no option still repeats under its own name.
+            let public = resolve(self, member);
+            let name = public.as_deref().unwrap_or(member);
+            if kind == OptionGroupKind::Requires
+                && members.first().is_some_and(|first| first == name)
+            {
                 return Err(fail(
                     format!(
                         "{subject} requires names option {} as its own requirement.",
@@ -786,14 +831,13 @@ impl CommandDeclaration {
                     "Name only other local options after the first.",
                 ));
             }
-            if seen.contains(member) {
+            if members.iter().any(|known| known == name) {
                 return Err(fail(
                     format!("{subject} {word} repeats option {}.", quoted(member)),
                     "Name each option once.",
                 ));
             }
-            seen.push(member);
-            if !self.options().any(|option| option.name == *member) {
+            let Some(public) = public else {
                 return Err(fail(
                     format!(
                         "{subject} {word} names undeclared local option {}.",
@@ -801,18 +845,16 @@ impl CommandDeclaration {
                     ),
                     "Declare the local option before naming it in a group.",
                 ));
-            }
+            };
+            members.push(public);
         }
-        let members = || names.iter().map(|name| (*name).to_owned()).collect();
         let group = match kind {
-            OptionGroupKind::Exclusive => OptionGroup::Exclusive { options: members() },
-            OptionGroupKind::OneRequired => OptionGroup::OneRequired { options: members() },
-            OptionGroupKind::RequiredTogether => {
-                OptionGroup::RequiredTogether { options: members() }
-            }
+            OptionGroupKind::Exclusive => OptionGroup::Exclusive { options: members },
+            OptionGroupKind::OneRequired => OptionGroup::OneRequired { options: members },
+            OptionGroupKind::RequiredTogether => OptionGroup::RequiredTogether { options: members },
             OptionGroupKind::Requires => OptionGroup::Requires {
-                option: (*first).to_owned(),
-                requires: rest.iter().map(|name| (*name).to_owned()).collect(),
+                option: members.remove(0),
+                requires: members,
             },
         };
         let asks_together = |group: &OptionGroup| {
@@ -892,6 +934,27 @@ impl CommandDeclaration {
         self.descriptors = registry;
         self.extensions.extend(layer);
         Ok(())
+    }
+
+    /// The option the plugin `identity` attached to this Command under `declared`.
+    pub(crate) fn attached_option(
+        &self,
+        identity: &str,
+        declared: &str,
+    ) -> Option<&crate::plugins::hooks::HookInput> {
+        self.attached_by.iter().find(|input| {
+            !input.argument && input.declared == declared && input.identity == identity
+        })
+    }
+
+    /// Whether the plugin `identity` attached an option under `declared` to this Command or to one
+    /// below it.
+    pub(crate) fn attaches(&self, identity: &str, declared: &str) -> bool {
+        self.attached_option(identity, declared).is_some()
+            || self
+                .children
+                .iter()
+                .any(|child| child.attaches(identity, declared))
     }
 
     /// Applies an inputs struct's collected calls through this declaration's own calls.

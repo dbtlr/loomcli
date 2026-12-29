@@ -27,7 +27,9 @@ pub use hooks::{
 pub use middleware::{
     ChainOutcome, MiddlewareContext, Next, OwnOptions, Request, Spellings, UnknownCommand,
 };
-pub use plugin::{Activation, AnyPlugin, NoOptions, Plugin};
+pub use plugin::{
+    Activation, AnyPlugin, LocalOptions, NoLocals, NoOptions, Plugin, PluginShape, WithOptions,
+};
 pub(crate) use provider::check_uses;
 pub use provider::{
     AnyProvider, Ephemeral, Lifetime, Persistent, PersistentProvider, Provider, ProviderContext,

@@ -9,7 +9,7 @@ use crate::failures::wording::{quoted, routed_subject};
 use crate::failures::{Error, ExitCode, InternalError};
 use crate::host::Host;
 use crate::inputs::{Content, FromInputValue, InputValues};
-use crate::inspection::{CommandGraph, CommandNode};
+use crate::inspection::{CommandGraph, CommandNode, OptionNode};
 use crate::invocation::InvokedBy;
 use crate::output::{Log, Out, ResultTransform};
 use crate::signals::{Registration, RunSignal, ShutdownEvent};
@@ -111,8 +111,8 @@ impl Spellings {
     }
 }
 
-/// The validated values of the plugin's own options, its hook-declared local options included,
-/// present whether or not core holds a fault for another input.
+/// The validated values of the plugin's own options, by declared name, the local options it attached
+/// included, present whether or not core holds a fault for another input.
 #[derive(Clone, Default)]
 pub struct OwnOptions {
     pub(crate) values: InputValues,
@@ -308,8 +308,34 @@ impl<O> MiddlewareContext<O> {
         self.globals.option(name)
     }
 
+    /// The graph's node for one of the plugin's own options, by declared name: a global option it
+    /// declares, or a local option it attached to [`command`](Self::command), whether or not the
+    /// invocation supplied it. `None` when the plugin has no such option there.
+    ///
+    /// An application can rename an attached option, so a plugin names its option in a sentence
+    /// through this node: by [`reported_spelling`](crate::reported_spelling) when
+    /// [`invoked_by`](Self::invoked_by) is `Argv`, and by [`OptionNode::name`] when it is `Name`.
+    #[must_use]
+    pub fn own_option(&self, name: &str) -> Option<Arc<OptionNode>> {
+        let application = &self.graph.link.application;
+        let named = |options: &[Arc<OptionNode>], name: &str| {
+            options.iter().find(|option| option.name() == name).cloned()
+        };
+        let plugin = application.plugin(&self.identity)?;
+        if plugin.options.iter().any(|option| option.name == name) {
+            return named(&self.graph.globals, name);
+        }
+        let attached = application
+            .root
+            .at(&self.command.path)?
+            .attached_option(&self.identity, name)?;
+        named(&self.command.options, &attached.name)
+    }
+
     /// On an unknown command in argv, read a supplied global or an option this plugin
-    /// attached to the last Command reached. The first read validates the option and caches
+    /// attached to the last Command reached. A name the plugin declares or attaches anywhere in the
+    /// graph means its own option, by declared name, and any other a global option's public name.
+    /// The first read validates the option and caches
     /// the result for this invocation. The original words remain available for takeover.
     ///
     /// Missing, inaccessible, faulted and rejected options read as absent, as does every read

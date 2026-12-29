@@ -1,1 +1,1 @@
-- Teach the TypeScript authoring skill to rename an option a plugin attaches, to attach an option set from a plugin, and to print a plugin's own option under the name the application gave it.
+- Teach both authoring skills to rename an option a plugin attaches, to attach an option set from a plugin, and to print a plugin's own option under the name the application gave it.

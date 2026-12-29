@@ -416,7 +416,8 @@ impl<O: Inputs> MiddlewareValues<O> {
     }
 
     /// Names the plugin whose middleware this is, which its log events and handlers name;
-    /// `@loom-test/plugin` unless stated.
+    /// `@loom-test/plugin` unless stated. `own_option` finds the options that the plugin of this
+    /// identity has in the graph [`MiddlewareValues::graph`] states.
     pub fn plugin(mut self, identity: &str) -> Self {
         identity.clone_into(&mut self.plugin);
         self

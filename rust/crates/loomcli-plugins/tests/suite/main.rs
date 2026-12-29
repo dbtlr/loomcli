@@ -87,6 +87,8 @@ mod external_commands;
 mod format_fields;
 #[cfg(feature = "format")]
 mod format_plugin;
+#[cfg(feature = "format")]
+mod format_rename;
 #[cfg(feature = "format-views")]
 mod format_views;
 #[cfg(feature = "help")]

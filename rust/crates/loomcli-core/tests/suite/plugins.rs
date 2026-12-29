@@ -241,7 +241,7 @@ fn hook_scenarios() -> Vec<(&'static str, App, &'static str, &'static str)> {
                     .into(),
             ),
             "option-declared-twice",
-            "Plugin \"@loomcli/plugins/format\" declares option \"format\" on Command \"count\", which is already declared as a local option. Rename the Command's option or omit the plugin.",
+            "Plugin \"@loomcli/plugins/format\" declares option \"format\" on Command \"count\", which is already declared as a local option. Rename the option with with_options(), rename the Command's option, or omit the plugin.",
         ),
         (
             "hook-global-collision",
@@ -251,7 +251,7 @@ fn hook_scenarios() -> Vec<(&'static str, App, &'static str, &'static str)> {
                 .command(counted())
                 .action(dispatch),
             "option-declared-twice",
-            "Plugin \"@loomcli/plugins/format\" declares option \"format\" on Command \"count\", which is already declared as a global option. Rename the global option or omit the plugin.",
+            "Plugin \"@loomcli/plugins/format\" declares option \"format\" on Command \"count\", which is already declared as a global option. Rename the option with with_options(), rename the global option, or omit the plugin.",
         ),
         (
             "hook-plugin-collision",
@@ -263,7 +263,7 @@ fn hook_scenarios() -> Vec<(&'static str, App, &'static str, &'static str)> {
                 counted().into(),
             ),
             "option-declared-twice",
-            "Plugin \"@loomcli/plugins/format\" declares option \"format\" on Command \"count\", which is already declared as an option of plugin \"@acme/out\". Install one of them.",
+            "Plugin \"@loomcli/plugins/format\" declares option \"format\" on Command \"count\", which is already declared as an option of plugin \"@acme/out\". Rename the option with with_options(), or install one of the two plugins.",
         ),
         (
             "hook-hook-collision",
@@ -275,7 +275,7 @@ fn hook_scenarios() -> Vec<(&'static str, App, &'static str, &'static str)> {
                 counted().into(),
             ),
             "option-declared-twice",
-            "Plugin \"@loomcli/plugins/format\" declares option \"format\" on Command \"count\", which is already declared as an option plugin \"@acme/out\" declared through onCommandAttach. Install one of them.",
+            "Plugin \"@loomcli/plugins/format\" declares option \"format\" on Command \"count\", which is already declared as an option plugin \"@acme/out\" attached. Rename the option with with_options(), or install one of the two plugins.",
         ),
         (
             "hook-argument-collision",
@@ -345,7 +345,7 @@ fn hook_scenarios() -> Vec<(&'static str, App, &'static str, &'static str)> {
                 counted().into(),
             ),
             "name-shared-across-kinds",
-            "Plugin \"@loomcli/plugins/format\" declares argument \"tag\" on Command \"count\", which is already declared as an option plugin \"@acme/out\" declared through onCommandAttach. Install one of them.",
+            "Plugin \"@loomcli/plugins/format\" declares argument \"tag\" on Command \"count\", which is already declared as an option plugin \"@acme/out\" attached. Install one of them.",
         ),
         (
             "hook-argument-hook-collision",
@@ -354,7 +354,7 @@ fn hook_scenarios() -> Vec<(&'static str, App, &'static str, &'static str)> {
                 counted().into(),
             ),
             "argument-declared-twice",
-            "Plugin \"@loomcli/plugins/format\" declares argument \"tag\" on Command \"count\", which is already declared as an argument plugin \"@acme/out\" declared through onCommandAttach. Install one of them.",
+            "Plugin \"@loomcli/plugins/format\" declares argument \"tag\" on Command \"count\", which is already declared as an argument plugin \"@acme/out\" attached. Install one of them.",
         ),
         (
             "hook-spelling-collision",
@@ -718,7 +718,7 @@ fn a_hook_option_under_a_local_options_key_is_option_declared_twice() {
     assert_eq!(rule_name(&fault), "option-declared-twice");
     assert_eq!(
         rule_text(&fault),
-        "Plugin \"@acme/format\" declares option \"format\" on Command \"count\", which is already declared as a local option. Rename the Command's option or omit the plugin."
+        "Plugin \"@acme/format\" declares option \"format\" on Command \"count\", which is already declared as a local option. Rename the option with with_options(), rename the Command's option, or omit the plugin."
     );
 }
 

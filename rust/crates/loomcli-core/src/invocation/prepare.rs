@@ -79,22 +79,24 @@ impl RoutingOptions {
     }
 
     pub(crate) fn read(&self, plugin: &str, name: &str, run: &Run<'_>) -> Option<&RawValue> {
-        let cell = self.cache.get(name)?;
-        let local = run.application.root.at(&self.path)?;
-        let global = run
-            .application
-            .globals
-            .iter()
-            .any(|option| option.name == name);
-        // Check visibility on every read, including an already cached local option.
-        if !global
-            && !local
-                .attached_by
-                .iter()
-                .any(|input| !input.argument && input.name == name && input.identity == plugin)
-        {
+        let application = run.application;
+        let local = application.root.at(&self.path)?;
+        // A name of the plugin's own means that option alone, so a global option that reuses the
+        // public name an application released never answers for it. Visibility is judged on every
+        // read, including an already cached local option.
+        let attached = application
+            .plugin(plugin)
+            .is_some_and(|plugin| plugin.declares_local(name))
+            || application.root.attaches(plugin, name);
+        let (global, name) = if attached {
+            (false, local.attached_option(plugin, name)?.name.as_str())
+        } else {
+            (true, name)
+        };
+        if global && !application.globals.iter().any(|option| option.name == name) {
             return None;
         }
+        let cell = self.cache.get(name)?;
         Some(cell.get_or_init(|| {
             let input = InputIdentity::new(global, InputKind::Option, name);
             self.validate(input, local, run)
@@ -490,7 +492,7 @@ impl OwnRun<'_, '_, '_> {
     }
 
     /// The pass over the options a held fault left unvalidated: each plugin's global options and
-    /// each local option a hook declared on the routed Command, whose tokens parsed, none of whose
+    /// each local option a plugin attached to the routed Command, whose tokens parsed, none of whose
     /// occurrences faulted, and that no earlier pass reached, including at a group.
     /// The held fault stays the one raised, so whatever the validators answer reports nothing.
     fn validate_own(&self, ledger: &mut Ledger) {
