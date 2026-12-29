@@ -70,7 +70,7 @@ fn a_plugin_option_and_a_global_option_under_one_key_fault_at_the_global_option(
                 .global_option("help", Opt::boolean())
                 .action(dispatch);
         }),
-        "Option \"help\" is declared by plugin \"@loomcli/help\" and as a global option. Rename one declaration."
+        "Option \"help\" is declared by plugin \"@loomcli/help\" and as a global option. Rename the option with with_options(), rename the global option, or omit the plugin."
     );
 }
 
@@ -85,7 +85,7 @@ fn a_plugin_option_and_a_local_option_under_one_key_fault_at_the_attach() {
                 .plugins([Plugin::new("@loomcli/help").option("help", Opt::boolean())])
                 .command(get);
         }),
-        "Option \"help\" is declared by plugin \"@loomcli/help\" and as a local option on Command \"get\". Rename the local option."
+        "Option \"help\" is declared by plugin \"@loomcli/help\" and as a local option on Command \"get\". Rename the option with with_options(), rename the Command's option, or omit the plugin."
     );
 }
 
@@ -100,7 +100,7 @@ fn two_plugins_that_declare_one_option_key_fault_at_installation() {
                 ])
                 .action(dispatch);
         }),
-        "Option \"verbose\" is declared by plugin \"@loomcli/log\" and plugin \"@acme/trace\". Install one of them or rename the option."
+        "Option \"verbose\" is declared by plugin \"@loomcli/log\" and plugin \"@acme/trace\". Rename the option with with_options(), or install one of the two plugins."
     );
 }
 
@@ -113,7 +113,7 @@ fn a_plugin_spelling_a_global_option_uses_faults_at_the_global_option() {
                 .global_option("host", Opt::string().short('h'))
                 .action(dispatch);
         }),
-        "Option spelling \"-h\" is used by plugin \"@loomcli/help\" option \"help\" and the global option \"host\". Change one declaration."
+        "Option spelling \"-h\" is used by plugin \"@loomcli/help\" option \"help\" and the global option \"host\". Edit the option with with_options(), change the global option's spelling, or omit the plugin."
     );
 }
 
@@ -367,7 +367,7 @@ fn hook_scenarios() -> Vec<(&'static str, App, &'static str, &'static str)> {
                 .command(counted())
                 .action(dispatch),
             "spelling-taken",
-            "Plugin \"@loomcli/plugins/format\" declares option \"format\" with spelling \"-f\" on Command \"count\", which \"--file\" already uses. Change one of the two spellings or omit the plugin.",
+            "Plugin \"@loomcli/plugins/format\" declares option \"format\" with spelling \"-f\" on Command \"count\", which \"--file\" already uses. Edit the option with with_options(), change the global option's spelling, or omit the plugin.",
         ),
     ]
 }
@@ -684,7 +684,7 @@ fn a_hook_options_alias_or_short_spelling_another_option_uses_is_spelling_taken(
     assert_eq!(rule_name(&alias), "spelling-taken");
     assert_eq!(
         rule_text(&alias),
-        "Plugin \"@acme/format\" declares option \"shape\" with spelling \"--file\" on Command \"count\", which \"--file\" already uses. Change one of the two spellings or omit the plugin."
+        "Plugin \"@acme/format\" declares option \"shape\" with spelling \"--file\" on Command \"count\", which \"--file\" already uses. Edit the option with with_options(), change the spelling of the Command's option, or omit the plugin."
     );
     let short = Application::new("probe")
         .plugins([on_count("@acme/format", |command| {
@@ -700,7 +700,7 @@ fn a_hook_options_alias_or_short_spelling_another_option_uses_is_spelling_taken(
         .unwrap_err();
     assert_eq!(
         rule_text(&short),
-        "Plugin \"@acme/format\" declares option \"shape\" with spelling \"-f\" on Command \"count\", which \"--file\" already uses. Change one of the two spellings or omit the plugin."
+        "Plugin \"@acme/format\" declares option \"shape\" with spelling \"-f\" on Command \"count\", which \"--file\" already uses. Edit the option with with_options(), change the spelling of the Command's option, or omit the plugin."
     );
 }
 
@@ -1092,7 +1092,7 @@ fn every_command_rule_rejects_a_plugin_command_where_the_root_attaches_it() {
                 )])
                 .global_option("quiet", Opt::boolean());
         }),
-        "Option \"quiet\" is declared as a global option and as a local option on Command \"doctor\". Rename the local option."
+        "Option \"quiet\" is declared by plugin \"@acme/doctor\" on Command \"doctor\" and as a global option. Rename the option with with_options(), rename the global option, or omit the plugin."
     );
     let root = Application::new("app")
         .plugins([doctor()])

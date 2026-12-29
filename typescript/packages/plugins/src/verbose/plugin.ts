@@ -45,7 +45,7 @@ export type VerboseOptions = typeof options;
  *
  * @public
  */
-export function verbose(): Plugin<VerboseOptions> {
+export function verbose(): Plugin<VerboseOptions, {}, never> {
   return plugin(identity, { options });
 }
 

@@ -9,7 +9,7 @@ import type { Log } from '@loomcli/core';
 import type { Plugin as Plugin_2 } from '@loomcli/core';
 
 // @public
-export function manpage(): Plugin_2;
+export function manpage(): Plugin_2<{}, {}, 'out'>;
 
 // @public
 export interface RefreshContext {

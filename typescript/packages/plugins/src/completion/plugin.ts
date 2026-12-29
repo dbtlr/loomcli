@@ -149,7 +149,7 @@ function completionCommand(settings: CompletionSettings) {
  *
  * @public
  */
-export function completion(settings: CompletionSettings = {}): Plugin {
+export function completion(settings: CompletionSettings = {}): Plugin<{}, {}, never> {
   return plugin(`${packageName}/completion`, {
     commands: [completionCommand(settings)],
     extensions: [completionInput, completionArgument],

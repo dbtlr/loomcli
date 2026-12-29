@@ -31,6 +31,8 @@ interface UpdateScenario {
   hookLog?: string | undefined;
   rules?: Record<string, string | number | { readonly hops: number }> | undefined;
   notices?: false | NoticeSettings | undefined;
+  /** The name the application gives the plugin's `refresh-notice` option. */
+  refreshName?: string | undefined;
   help?: 'before' | 'after' | undefined;
   restyle?: boolean | undefined;
   abortAfterRename?: boolean | undefined;
@@ -346,7 +348,12 @@ function selfUpdateApplication(
 
   /** `selfUpdate()`, with the help plugin before or after it when the scenario names where. */
   function plugins() {
-    const update = selfUpdate(settings());
+    const installed = selfUpdate(settings());
+    const { refreshName } = scenario;
+    const update =
+      refreshName === undefined
+        ? installed
+        : installed.withOptions({ 'refresh-notice': { name: refreshName } });
     if (scenario.help === 'before') {
       return [help(), update, ...extras()];
     }

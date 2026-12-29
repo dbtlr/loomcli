@@ -25,7 +25,7 @@ export interface InstalledContext {
 }
 
 // @public
-export function service(settings: ServiceSettings): Plugin_2;
+export function service(settings: ServiceSettings): Plugin_2<{}, {}, 'account' | 'check' | 'system'>;
 
 // @public @sealed
 export interface ServiceAccount {

@@ -8,6 +8,7 @@ import { homeOf } from '../application-folders.js';
 import { chooseParser } from './formats.js';
 import type { Problem } from './messages.js';
 import { splitExtension } from './names.js';
+import type { NamedOption } from './own-option.js';
 import { configPhrase } from './phrases.js';
 import type { Clause, ConfigurationReader, Reading, Unread } from './reading.js';
 import type { Reach } from './scopes.js';
@@ -56,11 +57,8 @@ interface Lookup {
   readonly named: string | undefined;
   /** Whether `--no-config` asked the run to read no file. */
   readonly ignored: boolean;
-  /**
-   * How a problem names the `config` option: by its spelling, `--config`, or, in an invocation by
-   * name, by its declared name, as core names an option there.
-   */
-  readonly invokedBy: 'argv' | 'name';
+  /** How a problem names one of the plugin's options, by the name the plugin declares. */
+  readonly namedBy: (declared: 'config' | 'no-config') => NamedOption;
   /** Whether any `strict` setting is on, so a discovered file that cannot be used fails the run. */
   readonly strict: boolean;
 }
@@ -217,17 +215,16 @@ async function read(
 
 /**
  * The failure a `--config` file that cannot be used raises: a usage failure on the option itself,
- * named by its spelling, or by its declared name in an invocation by name.
+ * named as the application spells it.
  */
 function namedFailure(
   file: ConfigFile,
   problem: Problem,
-  invokedBy: Lookup['invokedBy'],
+  { name, spelling }: NamedOption,
 ): InputError {
-  const spelling = invokedBy === 'name' ? 'config' : '--config';
   return new InputError(configPhrase('namedFileFailure', spelling, file.shown, problem), [
     {
-      input: { global: true, kind: 'option', name: 'config' },
+      input: { global: true, kind: 'option', name },
       issues: [phrasedIssue(configPhrase('namedFileIssue', file.shown, problem))],
       reason: 'invalid',
       spelling,
@@ -239,12 +236,12 @@ function namedFailure(
  * The failure `--config` and `--no-config` together raise: a usage failure in the form core gives
  * an exclusive option group, since the two cannot both hold.
  */
-function bothFailure(invokedBy: Lookup['invokedBy']): InputError {
-  const names = ['config', 'no-config'];
-  const spellings = names.map((name) => (invokedBy === 'name' ? name : `--${name}`));
+function bothFailure(namedBy: Lookup['namedBy']): InputError {
+  const named = [namedBy('config'), namedBy('no-config')];
+  const spellings = named.map(({ spelling }) => spelling);
   return new InputError(configPhrase('exclusiveFileOptions', spellings), [
     {
-      inputs: names.map((name) => ({ global: true, kind: 'option', name })),
+      inputs: named.map(({ name }) => ({ global: true, kind: 'option', name })),
       reason: 'exclusive',
       spellings,
       supplied: spellings,
@@ -255,7 +252,7 @@ function bothFailure(invokedBy: Lookup['invokedBy']): InputError {
 /** The run under `--no-config`, which reads no file, and fails when `--config` names one too. */
 function ignoredFile(lookup: Lookup): undefined {
   if (lookup.named !== undefined) {
-    throw bothFailure(lookup.invokedBy);
+    throw bothFailure(lookup.namedBy);
   }
   return undefined;
 }
@@ -265,7 +262,7 @@ async function namedFile(named: string, lookup: Lookup): Promise<UsableFile> {
   const file = configFile(resolve(lookup.host.cwd, named), named);
   const reading = await read(file, lookup.readers);
   if (reading.kind !== 'usable') {
-    throw namedFailure(file, reading, lookup.invokedBy);
+    throw namedFailure(file, reading, lookup.namedBy('config'));
   }
   return { file, object: reading.object };
 }
@@ -348,7 +345,7 @@ async function discoveredFile(
     throw strictFailure(
       [configPhrase('brokenFileLine', file.shown, reading)],
       [],
-      lookup.invokedBy,
+      lookup.namedBy('config'),
     );
   }
   await channels.out.warn(configPhrase('skippedUnusable', file.shown, reading, channels.style));

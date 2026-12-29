@@ -87,6 +87,9 @@ const outsideRun: ValidationContext = Object.freeze({
   get phase(): never {
     return unavailable();
   },
+  get publicName(): never {
+    return unavailable();
+  },
   get supplied(): never {
     return unavailable();
   },

@@ -80,7 +80,7 @@ export interface SkillFoldersOptions {
 }
 
 // @public
-export function skills(settings: SkillsSettings | FolderSkillsSettings): Plugin_2;
+export function skills(settings: SkillsSettings | FolderSkillsSettings): Plugin_2<{}, {}, 'agent' | 'directory' | 'force' | 'project'>;
 
 // @public
 export interface SkillsSettings {

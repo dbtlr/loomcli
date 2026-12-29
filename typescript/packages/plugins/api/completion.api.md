@@ -21,7 +21,7 @@ export interface CompleterContext {
 }
 
 // @public
-export function completion(settings?: CompletionSettings): Plugin_2;
+export function completion(settings?: CompletionSettings): Plugin_2<{}, {}, never>;
 
 // @public
 export interface CompletionSettings {

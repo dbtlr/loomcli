@@ -130,7 +130,7 @@ const onLiveRegions: LiveRegionsHook = (state, context) => {
  *
  * @public
  */
-export function patchConsole(): Plugin {
+export function patchConsole(): Plugin<{}, {}, never> {
   return plugin(identity, { onLiveRegions });
 }
 

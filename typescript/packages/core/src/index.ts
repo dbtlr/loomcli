@@ -178,6 +178,8 @@ export type {
   PluginDefinition,
   PluginOptions,
   PluginOptionSpellings,
+  OwnOptionValues,
+  ReadOptions,
   PluginOptionValues,
   SourceAnswer,
   SourceContext,

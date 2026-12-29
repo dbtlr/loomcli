@@ -24,6 +24,7 @@ import type {
 import { isRecord } from '../plain-data.js';
 import { configInput } from './extension.js';
 import type { UsableFile } from './lookup.js';
+import { namedOption } from './own-option.js';
 import { configPhrase } from './phrases.js';
 import type { ConfigOptions } from './plugin.js';
 import { loadOnce } from './shared.js';
@@ -256,7 +257,7 @@ function strictLines(
  * One request answered from the file when its path leads to a value. A request the file does not
  * answer comes to nothing, and a value the option cannot take comes to its `-v` lines and no answer,
  * which names the option as core does: by its reported spelling, or, in an invocation by name, by
- * its declared name. An answer for an option that `strict` covers is marked strict.
+ * its public name. An answer for an option that `strict` covers is marked strict.
  */
 function answer(
   request: OptionNode,
@@ -379,7 +380,7 @@ async function answerAll(
 export function configSource<Schema extends StandardSchemaV1, Directory extends string>(
   shared: Shared<Schema>,
 ): SourceResolver<Plugin<ConfigOptions<Directory>>> {
-  return async ({ graph, host, invokedBy, log, options, out, requests, style }) => {
+  return async ({ graph, host, invokedBy, log, options, out, ownOption, requests, style }) => {
     const { held, usable } = await loadOnce(shared, {
       graph,
       host,
@@ -387,13 +388,14 @@ export function configSource<Schema extends StandardSchemaV1, Directory extends 
       log,
       options,
       out,
+      ownOption,
       style,
     });
     const scene = { globals: graph.globals, invokedBy, log, strict: shared.strict, style };
     const { answers, linked } =
       usable === undefined ? { answers: {}, linked: [] } : await answerAll(requests, usable, scene);
     if (held.length > none || linked.length > none) {
-      throw strictFailure(held, linked, invokedBy);
+      throw strictFailure(held, linked, namedOption({ invokedBy, ownOption }, 'config'));
     }
     return answers;
   };

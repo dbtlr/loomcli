@@ -5,6 +5,7 @@ import type { InputSite } from '../diagnostics/facts.js';
 import { DeclarationError } from '../failures/errors.js';
 import { quoted } from '../failures/wording.js';
 import { claimsStdin, stdinClaimedTwice } from '../inputs/content-rules.js';
+import { declaredNameOf } from '../inputs/declarations.js';
 import type { OptionInput } from '../inputs/declarations.js';
 import { editFinding, readEdits, unmatchedEdit } from '../inputs/option-edits.js';
 import type { OptionEdit, OptionEdits, PublicNames } from '../inputs/option-edits.js';
@@ -334,7 +335,11 @@ function editSet({ entries, groups, names }: SetFacts, edits: OptionEdits): SetF
   const next = editNames(names, edits);
   const moved = new Map([...names].map(([declared, name]) => [name, next.get(declared) ?? name]));
   const rename = (name: string) => moved.get(name) ?? name;
-  const inputs = entries.map((entry) => ({ ...entry, name: rename(entry.name) }));
+  const inputs = entries.map((entry) => ({
+    ...entry,
+    declared: declaredNameOf(entry),
+    name: rename(entry.name),
+  }));
   let compiled = noOptions;
   for (const input of inputs) {
     compiled = compileNext(compiled, input, setScope);

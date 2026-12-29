@@ -271,7 +271,7 @@ async fn fails_with_exit_1_and_names_the_address_and_the_step_when_another_progr
 /// the declaration-fault deviation; the authoring order installs plugins before globals.
 #[test]
 #[should_panic(
-    expected = "Option \"http\" is declared as a global option and as a local option on Command \"mcp\"."
+    expected = "Option \"http\" is declared by plugin \"@loomcli/plugins/mcp\" on Command \"mcp\" and as a global option."
 )]
 fn a_global_option_named_http_fails_the_graph() {
     let _ = Application::new("served")

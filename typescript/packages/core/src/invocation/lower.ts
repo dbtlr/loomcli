@@ -23,14 +23,14 @@ import { invocationPhrase } from './phrases.js';
 
 /**
  * What an invocation by name names, read once where the call entered: the path from the root, the
- * values keyed by declared name in the caller's key order, and the passthrough tail. A key whose
+ * values keyed by public name in the caller's key order, and the passthrough tail. A key whose
  * value is `undefined` is left out, because it reads as an absent key.
  */
 interface NamedCall {
   path: readonly string[];
   args: readonly (readonly [string, unknown])[];
   options: readonly (readonly [string, unknown])[];
-  /** The declared names of the options the call leaves out of its run. */
+  /** The public names of the options the call leaves out of its run. */
   exclude: readonly string[];
   passthrough: readonly string[];
 }
@@ -321,7 +321,7 @@ function supplyArgument(read: Reading, slot: ArgumentSlot, value: unknown): void
 }
 
 /**
- * Each `options` key read against the routed Command's table by declared name. A key the table
+ * Each `options` key read against the routed Command's table by public name. A key the table
  * does not hold, or that names an excluded option, is the unknown option, held as argv holds one,
  * and the first held fault wins.
  */

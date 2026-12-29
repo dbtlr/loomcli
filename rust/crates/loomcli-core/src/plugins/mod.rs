@@ -9,6 +9,7 @@ pub(crate) mod extension;
 pub(crate) mod hooks;
 pub(crate) mod messages;
 pub(crate) mod middleware;
+pub(crate) mod own;
 pub(crate) mod plugin;
 pub(crate) mod provided;
 pub(crate) mod provider;
@@ -28,7 +29,8 @@ pub use middleware::{
     ChainOutcome, MiddlewareContext, Next, OwnOptions, Request, Spellings, UnknownCommand,
 };
 pub use plugin::{
-    Activation, AnyPlugin, LocalOptions, NoLocals, NoOptions, Plugin, PluginShape, WithOptions,
+    Activation, AnyPlugin, EditablePlugin, LocalOptions, NoLocals, NoOptions, Plugin, PluginShape,
+    WithOptions,
 };
 pub(crate) use provider::check_uses;
 pub use provider::{

@@ -1,6 +1,6 @@
 import type { LoomError } from '../failures/errors.js';
 import type { ArgumentConfig, OptionConfig } from '../inputs/types.js';
-import type { OptionsOf, Plugin } from '../plugins/plugin.js';
+import type { OptionsOf, Plugin, PublicNameOf } from '../plugins/plugin.js';
 import type { InvocationOutcome, InvocationValues, InvokeOptions } from './types.js';
 
 /**
@@ -12,7 +12,7 @@ declare const commandPaths: unique symbol;
 
 /**
  * The type-level entry of one Command in an Application's Command paths: the value an invocation by
- * name may supply for each of its arguments and local options, by declared name, its children's
+ * name may supply for each of its arguments and local options, by public name, its children's
  * entries, by canonical name, and, at the root, the value each global option takes. `invoke` reads
  * it to type a literal path's values.
  *
@@ -23,11 +23,11 @@ declare const commandPaths: unique symbol;
 interface CommandPaths<Args = {}, Options = {}, Commands = {}, Globals = {}> {
   /** The value each argument takes, by argument name. */
   readonly args: Args;
-  /** The value each local option takes, by declared name. */
+  /** The value each local option takes, by public name. */
   readonly options: Options;
   /** Each child's entry, by canonical name. */
   readonly commands: Commands;
-  /** The value each global option takes, by declared name, which the root's entry alone holds. */
+  /** The value each global option takes, by public name, which the root's entry alone holds. */
   readonly globals: Globals;
 }
 
@@ -125,11 +125,13 @@ type InstalledNamedOptionValues<Plugins extends readonly Plugin[]> = Plugins ext
 ]
   ? (string extends keyof OptionsOf<First>
       ? {}
-      : {
-          readonly [Name in keyof OptionsOf<First> & string]: NamedOptionValue<
-            OptionsOf<First>[Name]
-          >;
-        }) &
+      : [keyof OptionsOf<First>] extends [never]
+        ? {}
+        : {
+            readonly [
+              Name in keyof OptionsOf<First> & string as PublicNameOf<First, Name>
+            ]: NamedOptionValue<OptionsOf<First>[Name]>;
+          }) &
       InstalledNamedOptionValues<Rest>
   : {};
 
@@ -249,7 +251,7 @@ type OptionValue = NonNullable<InvocationValues['options']>[string];
 
 /**
  * The values one literal path takes: its Command's arguments and local options, and every global
- * option, each by declared name. A path no type fixes takes the dynamic `InvocationValues`.
+ * option, each by public name. A path no type fixes takes the dynamic `InvocationValues`.
  */
 type PathValues<Paths, Path extends readonly string[]> =
   DynamicPath<Path> extends true
@@ -274,7 +276,7 @@ interface EntryValues<Paths, Entry extends CommandPaths> {
     ArgumentValue,
     { readonly 'The Command declares no arguments'?: never }
   >;
-  /** The value of each local or global option, by declared name. */
+  /** The value of each local or global option, by public name. */
   readonly options?: NamedValues<
     Entry['options'] & (Paths extends CommandPaths ? Paths['globals'] : {}),
     OptionValue,

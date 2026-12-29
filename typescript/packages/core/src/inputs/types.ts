@@ -454,7 +454,8 @@ export interface InputIdentity {
 }
 
 /**
- * The raw tokens of one invocation, keyed by declared name, before any schema or default runs.
+ * The raw tokens of one invocation, before any schema or default runs, keyed by public name, or by
+ * declared name for a plugin's own option in that plugin's code.
  * Each schema call reads its own snapshot, so a collected value is read-only and writing to one
  * changes nothing the parser, a later schema, or the action reads.
  *
@@ -480,17 +481,20 @@ export interface SuppliedInputs {
  * What core knows when it calls one schema. A default validates before any token is read, so its
  * phase carries the host and the declaration alone. An invocation call adds the routed path, the
  * passthrough tail, and the tokens every declared input received. A question carries the same run
- * facts and identifies its link, or its own title when unlinked.
+ * facts and identifies its link, or its own title when unlinked. A validator of an input a plugin
+ * contributed reads the plugin's own options, `input.name` included, by the names the plugin
+ * declares, and `publicName` is the name an operator knows the input by, which a message uses.
  *
  * @public
  * @sealed
  */
 export type ValidationContext =
-  | { phase: 'default'; host: Host; input: InputIdentity }
+  | { phase: 'default'; host: Host; input: InputIdentity; publicName: string }
   | {
       phase: 'invocation';
       host: Host;
       input: InputIdentity;
+      publicName: string;
       command: readonly string[];
       passthrough: readonly string[];
       supplied: SuppliedInputs;
@@ -499,6 +503,7 @@ export type ValidationContext =
       phase: 'question';
       host: Host;
       input: InputIdentity | { kind: 'question'; name: string; global: false };
+      publicName: string;
       command: readonly string[];
       passthrough: readonly string[];
       supplied: SuppliedInputs;

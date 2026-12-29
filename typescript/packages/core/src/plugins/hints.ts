@@ -1,5 +1,6 @@
 import type { Writable } from 'node:stream';
 
+import type { BuiltGraph } from '../commands/build.js';
 import { developerPlainText, developerText } from '../diagnostics/developer.js';
 import type { DeveloperScene } from '../diagnostics/developer.js';
 import { brokenDestination, brokenFailureView, viewCorrection } from '../diagnostics/rules.js';
@@ -19,8 +20,9 @@ import { failureForm } from '../failures/form.js';
 import type { FailureForm } from '../failures/form.js';
 import { received } from '../inputs/received.js';
 import { nodeAt } from '../inspection/inspect.js';
-import type { CommandGraph, CommandNode } from '../inspection/inspect.js';
+import type { CommandGraph, CommandNode, OptionNode } from '../inspection/inspect.js';
 import type { FailureSelection } from '../invocation/chain.js';
+import { ownOptionReader } from '../invocation/own-options.js';
 import type { FailureLine } from '../localization/lines.js';
 import type { Phrase } from '../localization/phrase.js';
 import type { Log, RunLog } from '../output/log.js';
@@ -62,6 +64,15 @@ interface FailureHookContext {
   readonly graph: CommandGraph;
   /** The node at `path` inside `graph`, built on the first read. */
   readonly command: CommandNode;
+  /**
+   * The graph's node for one of the plugin's own options, by the name the plugin declares it under:
+   * a global option, or a local option it contributed to `command`, which is the Command at `path`
+   * unless the call names another. It is `null` where the plugin has no such option. A hint spells
+   * its option through this node, because an application can rename it.
+   *
+   * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/plugin-contract.md#a-plugins-own-names
+   */
+  readonly ownOption: (name: string, command?: CommandNode) => OptionNode | null;
   /** The run's identifier, which every log event of the run carries as `run`. */
   readonly run: string;
   /** The raw value an invalid problem received, kept off the failure to avoid exposing secrets. */
@@ -85,6 +96,7 @@ type FailureHook = (
 
 /** What the hooks can read once the graph has built: the installed plugins and the run's graph. */
 interface BuiltRun {
+  graph: BuiltGraph;
   plugins: readonly BuiltPlugin[];
   inspected: () => CommandGraph;
 }
@@ -164,7 +176,7 @@ function isHintList(
  */
 function hookContext(
   scene: FailureScene & { built: BuiltRun },
-  shared: { failure: LoomError; log: Log; run: string; style: ContextualStyle },
+  shared: { failure: LoomError; identity: string; log: Log; run: string; style: ContextualStyle },
 ): FailureHookContext {
   const { application, built, invokedBy, path, selection } = scene;
   const { log, style } = shared;
@@ -181,6 +193,10 @@ function hookContext(
     invokedBy,
     log,
     mediaType: selection.mediaType,
+    ownOption: ownOptionReader(
+      { graph: built.graph, inspected: built.inspected, path },
+      { identity: shared.identity, names: 'declared' },
+    ),
     path,
     received: (problem: InputProblem) =>
       shared.failure instanceof InputError && shared.failure.problems.includes(problem)
@@ -209,6 +225,7 @@ function callHook(
   }
   const context = hookContext(reading.scene, {
     failure,
+    identity,
     log: reading.logging.bind(identity),
     run: reading.logging.run,
     style: reading.style,

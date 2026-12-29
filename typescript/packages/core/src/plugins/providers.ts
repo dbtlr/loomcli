@@ -1,15 +1,22 @@
+import { quoteString } from '../diagnostics/diagnostic-text.js';
 import { partFinding } from '../diagnostics/facts.js';
 import type { FactSite } from '../diagnostics/facts.js';
-import { DeclarationError } from '../failures/errors.js';
+import { DeclarationError, InternalError } from '../failures/errors.js';
 import { quoted } from '../failures/wording.js';
 import type { Host } from '../host/types.js';
-import type { CommandGraph } from '../inspection/inspect.js';
+import type { CommandGraph, OptionNode } from '../inspection/inspect.js';
 import type { Log } from '../output/log.js';
 import type { Out } from '../output/types.js';
 import type { OnShutdown } from '../signals/signal-lane.js';
 import type { ContextualStyle } from '../style/style.js';
 import { pluginPhrase } from './phrases.js';
-import { foreignValue, foreignValueCorrection, providerNameTaken } from './rules.js';
+import type { OpenedGlobals, ReadsOwnOptions } from './plugin.js';
+import {
+  foreignValue,
+  foreignValueCorrection,
+  providerNameTaken,
+  providerPlugin,
+} from './rules.js';
 
 /** Phantom key. It carries a provider's value and globals types and holds no runtime value. */
 declare const providerTypes: unique symbol;
@@ -135,7 +142,10 @@ type WithProviderGlobals<Globals, Uses extends readonly AnyProvider[]> = Uses ex
  * @sealed
  */
 interface ProviderContext<Globals = {}, Provided = {}> {
-  /** The validated global option values, frozen to every depth. */
+  /**
+   * The validated global option values, frozen to every depth. A provider that states its `plugin`
+   * reads that plugin's options under their declared names, and every other under its public name.
+   */
   readonly options: Globals;
   /** The values of the providers this provider uses, each under its provider's name. */
   readonly provided: Provided;
@@ -151,9 +161,17 @@ interface ProviderContext<Globals = {}, Provided = {}> {
   readonly style: ContextualStyle;
   /**
    * How the run received its inputs. It reads `'name'` in a run `invoke()` started, where a problem
-   * names an option by its declared name, as core's own problems do there, and `'argv'` otherwise.
+   * names an option by its public name, as core's own problems do there, and `'argv'` otherwise.
    */
   readonly invokedBy: 'argv' | 'name';
+  /**
+   * The graph's node for a global option by the name the opener reads it by, or `null`: an option of
+   * the plugin the definition states, by its declared name, or, with no plugin stated, any global
+   * option by its public name. A failure names its option through this node.
+   *
+   * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/providers.md#a-plugins-provider
+   */
+  readonly ownOption: (name: string) => OptionNode | null;
   /** The run's signal. A persistent provider receives the outermost run's. */
   readonly signal: AbortSignal;
   /**
@@ -171,11 +189,13 @@ interface ProviderContext<Globals = {}, Provided = {}> {
  * @public
  */
 type Opener<Declared extends AnyProvider> = (
-  context: ProviderContext<GlobalsOf<Declared>, ProvidedValues<Declared['uses']>>,
+  context: ProviderContext<OpenedGlobals<GlobalsOf<Declared>>, ProvidedValues<Declared['uses']>>,
 ) => ValueOf<Declared> | Promise<ValueOf<Declared>>;
 
 /**
- * `lifetime` is required unless it is ephemeral, and `uses` unless the list is empty.
+ * `lifetime` is required unless it is ephemeral, and `uses` unless the list is empty. `plugin` is the
+ * identity of the plugin whose options the provider reads by their declared names, required when the
+ * annotation states them as `OwnOptionValues` and rejected otherwise.
  *
  * @public
  */
@@ -190,13 +210,15 @@ type ProviderDefinition<Declared extends AnyProvider> = ('ephemeral' extends Dec
       }) & {
     load: () => Promise<{ default: Opener<Declared> }>;
     close?: (value: ValueOf<Declared>) => void | PromiseLike<void>;
-  };
+  } & (ReadsOwnOptions<GlobalsOf<Declared>> extends true ? { plugin: string } : { plugin?: never });
 
 /** What core keeps of one provider's definition, read where it builds and closes the value. */
 interface DefinitionRecord {
   readonly load: () => unknown;
   /** The provider's `close`, a function by its type, read as one where core closes. */
   readonly close: unknown;
+  /** The plugin whose names the opener reads its options by, when the definition states one. */
+  readonly plugin: string | undefined;
 }
 
 /** Every provider value `provider()` returned, keyed to the parts of its definition core calls. */
@@ -300,7 +322,11 @@ function provider<const Declared extends AnyProvider>(
       definition.uses,
     ),
   });
-  definitions.set(value, { close: definition.close, load: definition.load });
+  definitions.set(value, {
+    close: definition.close,
+    load: definition.load,
+    plugin: definition.plugin,
+  });
   // Last resort: no typed path exists.
   // The annotation states the provider's type, and a type parameter is never provable from an object literal.
   // It holds because the value carries that type's name, lifetime, and uses, and its phantom key holds no runtime value.
@@ -334,9 +360,23 @@ function providedBinder<Uses extends readonly AnyProvider[]>(
   return (values) => providedRecord(listed, values) as ProvidedValues<Uses>;
 }
 
+/**
+ * The global options of one plugin the application renamed: each new name by the name the plugin
+ * declares, which a provider that states no plugin cannot read on that plugin's own Command.
+ */
+interface ReleasedNames {
+  readonly identity: string;
+  readonly names: ReadonlyMap<string, string>;
+}
+
 /** What one run's openers read: the run's validated globals and its graph, host, invokedBy, log, out, style, signal, and onShutdown. */
 interface OpenerScope {
-  readonly options: Readonly<Record<string, unknown>>;
+  /** Every global option's value under the names one plugin declares, or the public names. */
+  readonly options: (plugin: string | undefined) => Readonly<Record<string, unknown>>;
+  /** The node of one global option, by the name the plugin declares, or by its public name. */
+  readonly ownOption: (plugin: string | undefined, name: string) => OptionNode | null;
+  /** The names released from the plugin whose Command the run reached, or nothing for another's. */
+  readonly released: ReleasedNames | undefined;
   /** The run's graph, built on its first read, so a run whose openers never read it builds none. */
   readonly graph: () => CommandGraph;
   readonly host: Host;
@@ -378,6 +418,36 @@ function buildOrder(uses: readonly AnyProvider[]): readonly AnyProvider[] {
 }
 
 /**
+ * The options a provider that states no plugin reads: every global option under its public name. A
+ * read of a released name throws, also where another option holds the name now. Its getter is not
+ * enumerable, so a copy and a listing leave the name out and throw nothing.
+ */
+function publicOptions(
+  name: string,
+  options: Readonly<Record<string, unknown>>,
+  released: ReleasedNames | undefined,
+): Readonly<Record<string, unknown>> {
+  if (released === undefined) {
+    return options;
+  }
+  const { identity, names } = released;
+  const guarded = { ...options };
+  for (const [declared, renamed] of names) {
+    Object.defineProperty(guarded, declared, {
+      enumerable: false,
+      get: () => {
+        throw new InternalError(providerPlugin, {
+          cause: undefined,
+          correction: `State plugin: ${quoteString(identity)} on the provider, so it reads the plugin's options by the names the plugin declares.`,
+          sentence: `Provider ${quoted(name)} reads option ${quoted(declared)}, which this application renamed ${quoted(renamed)} for plugin ${quoted(identity)}.`,
+        });
+      },
+    });
+  }
+  return Object.freeze(guarded);
+}
+
+/**
  * Imports one provider's module and calls its default export with the context its opener reads.
  * A module whose default export is not a function bypassed the types, so its call throws.
  */
@@ -394,12 +464,18 @@ async function openValue(
   if (typeof opener !== 'function') {
     throw new TypeError(`Provider "${opened.name}" loaded a module with no default opener.`);
   }
-  const { graph, ...rest } = scope;
+  const { graph, options, ownOption, released, ...rest } = scope;
+  const plugin = definitions.get(opened)?.plugin;
   const context = Object.freeze({
     ...rest,
     get graph() {
       return graph();
     },
+    options:
+      plugin === undefined
+        ? publicOptions(opened.name, options(plugin), released)
+        : options(plugin),
+    ownOption: (name: string) => ownOption(plugin, name),
     provided: providedRecord(opened.uses, values),
   });
   const value: unknown = await Reflect.apply(opener, undefined, [context]);
@@ -490,13 +566,21 @@ class PersistentValues {
     this.#scope = scope;
   }
 
-  /** The value of one persistent provider, built now unless it is built or building. */
-  obtain(needed: AnyProvider, values: BuiltValues): Promise<unknown> {
+  /**
+   * The value of one persistent provider, built now unless it is built or building. `released`
+   * comes from the run that needs the value, whose Command may be another plugin's than the
+   * outermost run's.
+   */
+  obtain(
+    needed: AnyProvider,
+    values: BuiltValues,
+    released: ReleasedNames | undefined,
+  ): Promise<unknown> {
     const building = this.#building.get(needed);
     if (building !== undefined) {
       return building;
     }
-    const opening = openValue(needed, this.#scope, values)
+    const opening = openValue(needed, { ...this.#scope, released }, values)
       .then((value) => {
         this.#built.push({ provider: needed, value });
         return value;
@@ -593,7 +677,7 @@ class RunValues {
 
   async #open(needed: AnyProvider, values: BuiltValues): Promise<unknown> {
     if (needed.lifetime === 'persistent') {
-      return this.#persistent.obtain(needed, values);
+      return this.#persistent.obtain(needed, values, this.#scope.released);
     }
     const value = await openValue(needed, this.#scope, values);
     this.#ephemeral.push({ provider: needed, value });
@@ -614,6 +698,7 @@ export type {
   ProviderContext,
   ProviderDefinition,
   ProviderGlobals,
+  ReleasedNames,
   WithProviderGlobals,
   providerTypes,
 };

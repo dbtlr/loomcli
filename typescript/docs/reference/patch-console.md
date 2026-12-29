@@ -11,7 +11,7 @@ This page documents the patch-console plugin, which keeps a `console` write from
 // @loomcli/plugins/patch-console
 import type { Plugin } from '@loomcli/core';
 
-export declare function patchConsole(): Plugin;
+export declare function patchConsole(): Plugin<{}, {}, never>;
 ```
 
 ```ts

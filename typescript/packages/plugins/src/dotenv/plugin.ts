@@ -66,7 +66,7 @@ function leftOutBy(settings: DotenvSettings | undefined): ListedOut {
  *
  * @public
  */
-export function dotenv(settings?: DotenvSettings): Plugin {
+export function dotenv(settings?: DotenvSettings): Plugin<{}, {}, never> {
   const listedOut = leftOutBy(settings);
   return plugin(`${packageName}/dotenv`, {
     onEnvironment: (context) => readDotenv(context, listedOut),

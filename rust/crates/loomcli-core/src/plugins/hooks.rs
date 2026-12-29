@@ -20,13 +20,14 @@ use crate::inputs::table::{
 };
 use crate::inputs::{ArgumentDecl, InputProblem, OptionDecl, SuppliedValue};
 use crate::inspection::build::result_node;
-use crate::inspection::{CommandGraph, CommandNode, OptionGroupKind, ResultNode};
+use crate::inspection::{CommandGraph, CommandNode, OptionGroupKind, OptionNode, ResultNode};
 use crate::invocation::InvokedBy;
 use crate::output::{Log, Out, ResultView};
 use crate::style::ContextualStyle;
 use crate::support::is_declared_name;
 
 use super::extension::{ExtensionSite, ExtensionSubject, validate_layer, values_literal};
+use super::own::{Contributor, Reader};
 use super::{CommandTarget, ExtensionValue};
 
 /// One otherwise unknown long spelling during the routed Command's local parse.
@@ -91,16 +92,6 @@ impl OptionClaim {
 /// takes the declared name, and a group call finds the hook's own option by it.
 pub struct AttachedCommand {
     pub(crate) inner: Box<crate::__private::AttachedState>,
-}
-
-/// One input a plugin attached: the plugin, the name it declared the input under, the public name
-/// the Command holds it by, and its kind.
-#[derive(Clone, Debug)]
-pub(crate) struct HookInput {
-    pub(crate) identity: String,
-    pub(crate) declared: String,
-    pub(crate) name: String,
-    pub(crate) argument: bool,
 }
 
 impl AttachedCommand {
@@ -177,15 +168,12 @@ impl AttachedCommand {
         }
     }
 
-    /// Records one input the running hook declared as `declared` and the Command holds as `name`.
-    fn record(&mut self, declared: &str, name: &str, argument: bool) {
-        let identity = self.inner.identity.clone();
-        self.inner.hooked.push(HookInput {
-            identity,
-            declared: declared.to_owned(),
-            name: name.to_owned(),
-            argument,
-        });
+    /// The running plugin, as the contributor of an input it attaches.
+    fn contributor(&self) -> Option<Contributor> {
+        Some(Contributor {
+            identity: Arc::from(self.inner.identity.as_str()),
+            attached: true,
+        })
     }
 
     /// Declares an argument.
@@ -226,16 +214,17 @@ impl AttachedCommand {
             "1.extend.0",
             self.input_subject("argument", name),
         )?;
+        let contributor = self.contributor();
         self.inner.registry = registry;
         self.inner
             .command
             .inputs
-            .push(InputDeclaration::Argument(ArgumentInput {
+            .push(InputDeclaration::Argument(Box::new(ArgumentInput {
                 name: name.to_owned(),
                 decl,
                 extensions,
-            }));
-        self.record(name, name, true);
+                contributor,
+            })));
         Ok(self)
     }
 
@@ -287,7 +276,13 @@ impl AttachedCommand {
             )?;
             moved.push((&option.name, name));
         }
-        for group in set.groups() {
+        // Two options an edit left with one name are the collision the build reports, which a group
+        // over them would hide.
+        let distinct = moved
+            .iter()
+            .enumerate()
+            .all(|(index, (_, name))| moved[..index].iter().all(|(_, earlier)| earlier != name));
+        for group in set.groups().iter().filter(|_| distinct) {
             let names: Vec<&str> = group
                 .members()
                 .filter_map(|member| moved.iter().find(|(name, _)| *name == member))
@@ -320,17 +315,11 @@ impl AttachedCommand {
             )
         };
         check_option_name(name, &site_of(name))?;
-        let public = public_name(&state.edits, declared, name).to_owned();
+        let given = name;
+        let public = public_name(&state.edits, declared, given).to_owned();
         let name = public.as_str();
         let site = site_of(name);
-        check_option_config(
-            &ScopeOption {
-                name,
-                decl: &decl,
-                site: site.clone(),
-            },
-            false,
-        )?;
+        check_option_config(&ScopeOption::new(name, &decl, site.clone()), false)?;
         let mut registry = state.registry.clone();
         let extensions = option_extensions(
             &decl,
@@ -338,25 +327,33 @@ impl AttachedCommand {
             &site,
             self.input_subject("option", name),
         )?;
+        let contributor = self.contributor();
         self.inner.registry = registry;
         self.inner
             .command
             .inputs
-            .push(InputDeclaration::Option(OptionInput {
+            .push(InputDeclaration::Option(Box::new(OptionInput {
                 origin,
                 declared: declared.to_owned(),
+                given: given.to_owned(),
                 name: name.to_owned(),
                 decl,
                 extensions,
-            }));
-        self.record(declared, name, false);
+                contributor,
+                parted: false,
+            })));
+        let AttachedState {
+            command, identity, ..
+        } = &mut *self.inner;
+        command.part_last_own_name(identity);
         Ok(public)
     }
 
     /// Declares that at most one of these local options is supplied. The group meets the
     /// `option-group` rule at the call, as an author's `exclusive` does: it names two or more
     /// options, each once, each a local option the Command declares at this call, the author's
-    /// and every hook's so far. A name means the hook's own option declared under it, and else the
+    /// and every hook's so far. A name means the plugin's own option declared under it, by the hook
+    /// or by the plugin's Command, and else the
     /// local option with that public name. A call that faults returns its `DeclarationError` and adds no group.
     pub fn exclusive(&mut self, names: &[&str]) -> Result<&mut Self, DeclarationError> {
         self.group(OptionGroupKind::Exclusive, names)
@@ -392,23 +389,17 @@ impl AttachedCommand {
         names: &[&str],
     ) -> Result<&mut Self, DeclarationError> {
         let AttachedState {
-            command,
-            hooked,
-            identity,
-            ..
+            command, identity, ..
         } = &mut *self.inner;
-        let own = |name: &str| {
-            hooked
-                .iter()
-                .find(|input| {
-                    !input.argument && input.identity == *identity && input.declared == name
-                })
-                .map(|input| input.name.clone())
-        };
         command.declare_group_in(
             kind,
             names,
-            |command, name| own(name).or_else(|| command.public_member(name)),
+            |command, name| {
+                command
+                    .own_option(identity, name)
+                    .map(|option| option.name.clone())
+                    .or_else(|| command.public_member(name))
+            },
             false,
         )?;
         Ok(self)
@@ -602,6 +593,8 @@ pub struct FailureHookContext {
     /// The log, tagged with the hook's plugin.
     pub log: Log,
     pub(crate) read_received: Option<ReceivedReader>,
+    /// Whose names the hook reads options by: its plugin's.
+    pub(crate) reader: Reader,
 }
 
 impl FailureHookContext {
@@ -613,6 +606,20 @@ impl FailureHookContext {
     #[must_use]
     pub fn received(&self, problem: &InputProblem) -> Option<SuppliedValue> {
         self.read_received.as_ref()?(problem)
+    }
+
+    /// The graph's node for one of the plugin's own options, by declared name: a global option, or
+    /// an option it contributed to [`command`](Self::command). `None` when the plugin has no such
+    /// option there. A hint spells the option through it, as the application does.
+    #[must_use]
+    pub fn own_option(&self, name: &str) -> Option<Arc<OptionNode>> {
+        self.own_option_on(name, &self.command)
+    }
+
+    /// [`own_option`](Self::own_option) on another Command of [`graph`](Self::graph).
+    #[must_use]
+    pub fn own_option_on(&self, name: &str, command: &CommandNode) -> Option<Arc<OptionNode>> {
+        self.reader.node(&self.graph, command, name)
     }
 }
 

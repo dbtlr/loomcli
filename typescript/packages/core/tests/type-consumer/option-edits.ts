@@ -1,6 +1,20 @@
-import { Application, Command, optionSet, plugin } from '@loomcli/core';
-import type { AttachedCommand, CommandAttachHook, OptionSet, Plugin } from '@loomcli/core';
+import { Application, Command, optionSet, plugin, provider } from '@loomcli/core';
+import type {
+  ActionHandler,
+  AttachedCommand,
+  CommandAttachHook,
+  Middleware,
+  MiddlewareContext,
+  OptionNode,
+  OptionSet,
+  OptionsOf,
+  OwnOptionValues,
+  Plugin,
+  PluginOptions,
+  Provider,
+} from '@loomcli/core';
 import { format } from '@loomcli/plugins/format';
+import { help } from '@loomcli/plugins/help';
 import { oneOf } from '@loomcli/validators';
 
 const stampOptions = optionSet({
@@ -75,7 +89,8 @@ tagging().withOptions({ stamp: { name: 'label' }, tag: { name: 'mark' } });
 // A hook's names are offered, not checked: the build reports a key that matches nothing.
 tagging().withOptions({ tga: { name: 'mark' } });
 
-// Where no name is known, any key is accepted, and the build reports one that matches nothing.
+// A plugin with neither a hook nor Commands states every option it contributes.
+// @ts-expect-error TS2322: The plugin contributes no option at all.
 plugin('@acme/quiet', {}).withOptions({ tag: { name: 'mark' } });
 
 // A stated type argument stops inference, and a hook that attaches options still fits.
@@ -163,7 +178,210 @@ void app.invoke(['list'], { options: { format: 'json' } });
 const path: readonly string[] = ['list'];
 void app.invoke(path, { options: { format: 'json' } });
 
+// An action reads a renamed global option under its new name, with the option's own type.
+const audited = plugin('@acme/audit', {
+  options: {
+    audit: { type: 'boolean' },
+    level: { type: 'string', validate: oneOf(['info', 'debug']) },
+  },
+});
+const traced = audited
+  .withOptions({ audit: { name: 'verbose' } })
+  .withOptions({ audit: { name: 'trace' } });
+const kit = new Application('kit', {
+  plugins: [traced, help().withOptions({ help: { name: 'usage' } })],
+})
+  // The application may take the name the rename released.
+  .globalOption('audit', { type: 'string' })
+  .command(new Command('pack').action(() => undefined))
+  .action(({ options }) => {
+    const trace: boolean = options.trace;
+    const auditor: string | undefined = options.audit;
+    const level: 'debug' | 'info' | undefined = options.level;
+    const usage: boolean = options.usage;
+    // @ts-expect-error TS2339: An intermediate name is on no action's options.
+    void options.verbose;
+    // @ts-expect-error TS2339: The declared name of a renamed option is not on the options.
+    void options.help;
+    return [trace, auditor, level, usage];
+  });
+void kit.invoke([], { options: { audit: 'Ada', trace: true } });
+// @ts-expect-error TS2353: A literal path takes a plugin's global option by its public name.
+void kit.invoke([], { options: { help: true } });
+
+// The name a rename gives a global option meets the Application's own names.
+// @ts-expect-error TS2345: The plugin's option is already named trace.
+new Application('kit', { plugins: [traced] }).option('trace', { type: 'boolean' });
+
+// A plugin that states every option rejects a key outside them.
+// @ts-expect-error TS2353: Help contributes no hepl.
+help().withOptions({ hepl: { name: 'usage' } });
+// @ts-expect-error TS2322: Beside a known key, a typo is still rejected.
+audited.withOptions({ audit: { name: 'trace' }, levle: { name: 'detail' } });
+
+// A global option's new name is one literal string, as globalOption() takes one.
+// @ts-expect-error TS2322: A widened name cannot define a known option key.
+audited.withOptions({ audit: { name: wide } });
+// @ts-expect-error TS2322: A union names one option, not both possible keys.
+audited.withOptions({ audit: { name: either } });
+
+// A list of Commands states no option, so any key is accepted beside the global ones.
+const commanded = plugin('@acme/commanded', {
+  commands: [new Command('report').option('config', { type: 'string' }).action(() => undefined)],
+  options: { audit: { type: 'boolean' } },
+});
+commanded.withOptions({ audit: { name: 'trace' }, config: { name: 'layout' } });
+
+// The plugin's own code keeps its types: middleware, a generic helper, and a source.
+const factory = (): Plugin<OptionsOf<typeof audited>, {}, never> => audited;
+const middleware: Middleware<typeof factory> = async ({ next, options, ownOption, ownOptions }) => {
+  const own: boolean | undefined = ownOptions.audit;
+  const every: 'debug' | 'info' | undefined = options?.level;
+  const node: OptionNode | null = ownOption('audit');
+  void [own, every, node];
+  await next();
+};
+const wrapped =
+  <Options extends PluginOptions>(
+    read: (context: MiddlewareContext<Options>) => void,
+  ): Middleware<Plugin<Options>> =>
+  async (context) => {
+    read(context);
+    await context.next();
+  };
+const generic: Middleware<typeof factory> = wrapped(({ ownOptions }) => ownOptions);
+
+// An inferred list takes a plugin and its renamed value where the options agree.
+const globals: Plugin[] = [audited, traced, commanded, help()];
+globals.push(traced.withOptions({ level: { name: 'detail' } }));
+
+// A provider that states its plugin reads declared names, and a rename still meets it.
+interface PoolOptions extends PluginOptions {
+  url: { type: 'string' };
+}
+const poolOptions = { url: { type: 'string' } } as const;
+const pool: Provider<'pool', string, OwnOptionValues<typeof poolOptions>> = provider('pool', {
+  load: () => Promise.resolve({ default: ({ options }) => options.url ?? '' }),
+  plugin: '@acme/pool',
+});
+const publicUrl: Provider<'publicUrl', string, { url: string | undefined }> = provider(
+  'publicUrl',
+  {
+    load: () => Promise.resolve({ default: ({ options }) => options.url ?? '' }),
+  },
+);
+// @ts-expect-error TS2345: A provider that reads a plugin's own options states the plugin.
+const unstated: Provider<'pool', string, OwnOptionValues<typeof poolOptions>> = provider('pool', {
+  load: () => Promise.resolve({ default: () => '' }),
+});
+const overstated: Provider<'plain', string> = provider('plain', {
+  load: () => Promise.resolve({ default: () => '' }),
+  // @ts-expect-error TS2322: A provider that reads no plugin's own options states none.
+  plugin: '@acme/pool',
+});
+const database = plugin('@acme/pool', {
+  commands: [new Command('migrate', { uses: [pool] }).action(() => undefined)],
+  options: poolOptions,
+});
+const reading = new Command('get', { uses: [pool] }).action(({ provided }) => provided.pool);
+const renamedPool = database.withOptions({ url: { name: 'database-url' } });
+const connected = new Application('kit', { plugins: [renamedPool] }).command(reading);
+const connectedRoot = new Application('kit', { plugins: [renamedPool], uses: [pool] }).action(
+  ({ provided }) => provided.pool,
+);
+// @ts-expect-error TS2345: No installed plugin declares the options the provider reads.
+new Application('kit').command(reading);
+const readsPublic = new Command('get', { uses: [publicUrl] }).action(() => undefined);
+new Application('kit', { plugins: [database] }).command(readsPublic);
+// @ts-expect-error TS2345: The renamed option no longer answers a provider that reads public names.
+new Application('kit', { plugins: [renamedPool] }).command(readsPublic);
+
+// An action that opts in reads the provider's options by the names its annotation states.
+const connect = new Command('connect', { uses: [pool] })
+  .option('retries', { type: 'count' })
+  .action(({ options }) => {
+    const url: string | undefined = options.url;
+    const retries: number = options.retries;
+    // @ts-expect-error TS2339: The options hold the names the providers and the Command state alone.
+    void options.token;
+    return [url, retries];
+  });
+const connectLater: ActionHandler<typeof connect> = ({ options }) => {
+  const url: string | undefined = options.url;
+  return url;
+};
+// The Command may declare the name an application released, and its action then reads its own option.
+const fetching = new Command('fetch', { uses: [pool] })
+  .option('url', { multiple: true, type: 'string' })
+  .action(({ options }) => {
+    const urls: string[] = options.url;
+    return urls;
+  });
+new Application('kit', { plugins: [renamedPool] }).command(fetching);
+// A plugin's own Command reads them too.
+const inspecting = plugin('@acme/pool', {
+  commands: [
+    new Command('inspect', { uses: [pool] }).action(({ options }) => {
+      const url: string | undefined = options.url;
+      return url;
+    }),
+  ],
+  options: poolOptions,
+});
+
+// A `plugin()` call that states its options lists Commands, and takes any edit key.
+const statedCommands = plugin<TimeOptions>('@acme/time', {
+  commands: [new Command('report').action(() => undefined)],
+  options: { time: { type: 'boolean' } },
+});
+statedCommands.withOptions({ anything: { name: 'label' }, time: { name: 'timing' } });
+plugin<TimeOptions>(wide, { options: { time: { type: 'boolean' } } }).withOptions({
+  anything: { name: 'label' },
+});
+// @ts-expect-error TS2322: A stated plugin still takes a Command that reads no other option.
+plugin<TimeOptions>('@acme/time', { commands: [reading] });
+
+// An inferred plugin checks its keys whether its identity is one literal or any string.
+const identified = plugin(wide, { localOptions: stampOptions });
+identified.withOptions({ stamp: { name: 'label' } });
+// @ts-expect-error TS2561: The plugin attaches no stmap.
+identified.withOptions({ stmap: { name: 'label' } });
+// @ts-expect-error TS2322: The plugin contributes no option at all.
+plugin(wide, {}).withOptions({ tag: { name: 'mark' } });
+// @ts-expect-error TS2345: An identity is a string.
+plugin(5, {});
+// @ts-expect-error TS2345: An identity is a string where the options are stated too.
+plugin<TimeOptions>(5, {});
+
+// An annotation states the names an action reads, so it cannot hide a rename.
+const auditOptions = { audit: { type: 'boolean' } } as const;
+type AuditOptions = typeof auditOptions;
+const auditing = (): Plugin<AuditOptions, {}, never> =>
+  plugin('@acme/auditing', { options: auditOptions });
+// @ts-expect-error TS2322: The annotation names the option audit, and the edit named it trace.
+const hidden: Plugin<AuditOptions, {}, never> = auditing().withOptions({
+  audit: { name: 'trace' },
+});
+const tracing = (): Plugin<AuditOptions, {}, never, { audit: 'trace' }> =>
+  auditing().withOptions({ audit: { name: 'trace' } });
+new Application('kit', { plugins: [tracing()] }).action(({ options }) => {
+  const trace: boolean = options.trace;
+  return trace;
+});
+
+export type { PoolOptions };
 export {
+  connectLater,
+  hidden,
+  inspecting,
+  connected,
+  connectedRoot,
+  generic,
+  globals,
+  kit,
+  middleware,
+  overstated,
+  unstated,
   conditional,
   listing,
   loop,

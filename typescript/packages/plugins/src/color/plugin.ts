@@ -37,7 +37,7 @@ export type ColorOptions = typeof options;
  *
  * @public
  */
-export function color(): Plugin<ColorOptions> {
+export function color(): Plugin<ColorOptions, {}, never> {
   return plugin(identity, { options });
 }
 

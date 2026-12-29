@@ -7,7 +7,7 @@
 import type { Plugin as Plugin_2 } from '@loomcli/core';
 
 // @public
-export function interaction(settings?: InteractionSettings): Plugin_2<InteractionOptions>;
+export function interaction(settings?: InteractionSettings): Plugin_2<InteractionOptions, {}, never>;
 
 // @public @sealed
 export type InteractionOptions = typeof options;

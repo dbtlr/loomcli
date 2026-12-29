@@ -1,10 +1,12 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec';
 
+import { actionReader } from '../commands/build.js';
 import { foreignGraphCorrection } from '../diagnostics/rules.js';
 import type { CommandGraph, CommandNode } from '../inspection/inspect.js';
 import { graphMismatch, linkOf } from '../inspection/inspect.js';
 import type { ActionContext } from '../invocation/types.js';
 import { questionValidationOptions } from './context.js';
+import { namedFor } from './own-names.js';
 
 /**
  * One element of an input's value: the element of a collected input's list, or a single input's value.
@@ -101,11 +103,13 @@ async function validateLinkedValue<Args, Options>(
   value: string,
 ): Promise<StandardSchemaV1.Result<unknown>> {
   const command = linkedCommand(context.graph, context.command);
-  const input = command.inputs.find(
-    (entry) =>
-      entry.kind === (link.option === undefined ? 'argument' : 'option') &&
-      entry.name === (link.option ?? link.argument),
-  );
+  const { owners } = linkOf(context.graph, foreignGraphCorrection).graph;
+  const [, input] =
+    namedFor(command.inputs, actionReader(command), owners).find(
+      ([name, entry]) =>
+        entry.kind === (link.option === undefined ? 'argument' : 'option') &&
+        name === (link.option ?? link.argument),
+    ) ?? [];
   const validator = input && 'validate' in input.config ? input.config.validate : undefined;
   return validator === undefined
     ? { value }

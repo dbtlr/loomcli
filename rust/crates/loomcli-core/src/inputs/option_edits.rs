@@ -6,8 +6,8 @@ use crate::diagnostics::{DiagnosticParts, Finding, Literal, rules};
 use crate::failures::DeclarationError;
 use crate::failures::wording::quoted;
 
-use super::OptionSetInputs;
 use super::table::option_name_fault;
+use super::{GlobalInputs, NoInputs, OptionSetInputs};
 
 /// The edit of one option.
 #[derive(Clone, Debug, Default)]
@@ -18,8 +18,9 @@ pub struct OptionEdit {
 impl OptionEdit {
     /// Gives the option another name, `output` for the spelling `--output`. The old name keeps no
     /// spelling, and a later rename of the same option replaces this one.
-    pub fn rename(&mut self, name: impl Into<String>) {
+    pub fn rename(&mut self, name: impl Into<String>) -> &mut Self {
         self.name = Some(name.into());
+        self
     }
 }
 
@@ -46,6 +47,12 @@ impl OptionEdits {
         &mut self.entries[index].1
     }
 
+    /// These edits, then `others`, which name other options.
+    fn and(mut self, others: Self) -> Self {
+        self.entries.extend(others.entries);
+        self
+    }
+
     /// The renames, in the order the options were first named.
     fn renames(self) -> Vec<Rename> {
         self.entries
@@ -55,17 +62,85 @@ impl OptionEdits {
     }
 }
 
-/// What a `with_options` closure edits: [`OptionEdits`], or the editor `#[derive(Inputs)]` writes
-/// for a struct marked `#[inputs(option_set)]`.
+/// What a `with_options` closure edits: [`OptionEdits`], the editor `#[derive(Inputs)]` writes for
+/// a struct of global options or one marked `#[inputs(option_set)]`, or [`PluginEdits`] over both.
 pub trait OptionEditor: Default {
+    /// The edit of the option declared as `declared` that the editor has a field for, or `None`.
+    fn field(&mut self, declared: &str) -> Option<&mut OptionEdit>;
+
     /// The edits the closure made.
     fn into_edits(self) -> OptionEdits;
 }
 
 impl OptionEditor for OptionEdits {
+    fn field(&mut self, _declared: &str) -> Option<&mut OptionEdit> {
+        None
+    }
+
     fn into_edits(self) -> OptionEdits {
         self
     }
+}
+
+/// The editor of a plugin whose type names both global options and a local option set. Each has its
+/// own part, so two structs that share a field name stay apart.
+#[derive(Clone, Debug, Default)]
+pub struct PluginEdits<G, L> {
+    /// The edits of the global options, one field per option.
+    pub globals: G,
+    /// The edits of the local option set, one field per option.
+    pub locals: L,
+    others: OptionEdits,
+}
+
+impl<G: OptionEditor, L: OptionEditor> PluginEdits<G, L> {
+    /// The edit of the option the plugin declares as `declared`: the field of that name in either
+    /// part, or an option a hook attaches or one of the plugin's Commands declares.
+    pub fn named(&mut self, declared: &str) -> &mut OptionEdit {
+        let Self {
+            globals,
+            locals,
+            others,
+        } = self;
+        globals
+            .field(declared)
+            .or_else(|| locals.field(declared))
+            .unwrap_or_else(|| others.named(declared))
+    }
+}
+
+impl<G: OptionEditor, L: OptionEditor> OptionEditor for PluginEdits<G, L> {
+    fn field(&mut self, declared: &str) -> Option<&mut OptionEdit> {
+        self.globals
+            .field(declared)
+            .or_else(|| self.locals.field(declared))
+    }
+
+    fn into_edits(self) -> OptionEdits {
+        self.globals
+            .into_edits()
+            .and(self.locals.into_edits())
+            .and(self.others)
+    }
+}
+
+/// Global options a plugin's [`with_options`](crate::Plugin::with_options) can edit by field.
+/// `#[derive(Inputs)]` implements it for every struct that implements [`GlobalInputs`].
+///
+/// A struct that implements `GlobalInputs` by hand compiles without it. Its plugin takes edits
+/// through [`WithOptions`](crate::WithOptions), or implements this with [`OptionEdits`] as the
+/// editor, which has `named(declared_name)` and no fields.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no editor for its global options",
+    note = "import loomcli_core::WithOptions to edit by declared name, or implement EditGlobals with OptionEdits as its Editor"
+)]
+pub trait EditGlobals: GlobalInputs {
+    /// One field per option, named as the struct's fields are.
+    type Editor: OptionEditor;
+}
+
+impl EditGlobals for NoInputs {
+    type Editor = OptionEdits;
 }
 
 /// A typed option set whose options can be renamed by field. `#[derive(Inputs)]` implements it for
@@ -100,7 +175,7 @@ impl OptionEditor for OptionEdits {
 ///     stamp: Option<String>,
 /// }
 ///
-/// let _labels = StampOptions::with_options(|edits| edits.stmap.rename("label"));
+/// let _labels = StampOptions::with_options(|edits| { edits.stmap.rename("label"); });
 /// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a typed option set",

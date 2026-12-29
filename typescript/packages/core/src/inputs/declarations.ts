@@ -2,11 +2,13 @@ import { called, elided, spelled } from '../diagnostics/diagnostic-text.js';
 import type { Finding } from '../diagnostics/diagnostic-text.js';
 import { callSite } from '../diagnostics/facts.js';
 import type { InputSite } from '../diagnostics/facts.js';
+import { quoted } from '../failures/wording.js';
 import type { Host } from '../host/types.js';
 import type { Phrase } from '../localization/phrase.js';
 import type { ValidationLedger } from './ledger.js';
 import type { OptionGroup } from './option-groups.js';
 import type { OptionValues, SpellingTable } from './options.js';
+import type { Owners } from './own-names.js';
 import type { ArgumentConfig, InputIdentity, OptionConfig, StdinConfig } from './types.js';
 import { inputSubject } from './wording.js';
 
@@ -28,8 +30,16 @@ export interface OptionInput<
   Config extends OptionConfig = OptionConfig,
 > {
   readonly kind: 'option';
+  /** The option's public name, which an edit may have given it. */
   readonly name: Name;
   readonly config: Config;
+  /** The name a plugin or a set declared the option under, where an edit gave it another. */
+  readonly declared?: string;
+  /**
+   * The name the action of a plugin's Command was compiled against, where the application's edit
+   * gave the option another.
+   */
+  readonly authored?: string;
 }
 export type InputDeclaration<Name extends string = string> =
   | ArgumentInput<Name>
@@ -87,6 +97,26 @@ export interface SuppliedValues {
   options: OptionValues;
 }
 
+/** The name an option was declared under, whatever edits have named it since. */
+export function declaredNameOf({ declared, name }: OptionInput): string {
+  return declared ?? name;
+}
+
+/** The name an option's own call or set gave it, before an application's edit of its plugin. */
+export function authoredNameOf(input: InputDeclaration): string {
+  return input.kind === 'option' ? (input.authored ?? input.name) : input.name;
+}
+
+/**
+ * One input as a sentence names it: by its public name, or, where an application's edit renamed a
+ * plugin's option, by its declared name and then the public one.
+ */
+export function namedInput(input: Pick<OptionInput, 'authored' | 'declared' | 'name'>): string {
+  return input.authored === undefined
+    ? quoted(input.name)
+    : `${quoted(input.declared ?? input.authored)}, renamed ${quoted(input.name)}`;
+}
+
 /** Everything one invocation validates: its declarations, its tokens, and where they were read. */
 export interface Invocation {
   optionGroups: readonly OptionGroup[];
@@ -112,6 +142,13 @@ export interface Invocation {
   only?: ReadonlySet<InputDeclaration>;
   /** Where each declaration was declared, which a broken validator's finding rebuilds. */
   places: InputPlaces;
+  /** Who contributed each input, whose validator reads its plugin's names. */
+  owners: Owners;
+  /**
+   * The routed Command's own declarations, whether or not this pass reads them, whose plugins'
+   * names no other owner's value takes in a validator's `supplied` record.
+   */
+  routed: readonly InputDeclaration[];
   /**
    * What the run's earlier passes settled, such as the one over a configuration source's own
    * options, which this pass reads and adds to. This pass reads each value an earlier pass accepted
@@ -172,6 +209,25 @@ export function markApplied(input: OptionInput, call: ApplyingCall): void {
 }
 
 /**
+ * One option of a plugin under the name the application's edits give it, or the option itself when
+ * no edit names it. The option keeps the name it was declared under, the name its action reads, and
+ * the call that declared it.
+ */
+export function editedOption(input: OptionInput, edits: ReadonlyMap<string, string>): OptionInput {
+  const declared = declaredNameOf(input);
+  const name = edits.get(declared);
+  if (name === undefined || name === input.name) {
+    return input;
+  }
+  const edited: OptionInput = { ...input, authored: authoredNameOf(input), declared, name };
+  const applying = appliedOptions.get(input);
+  if (applying !== undefined) {
+    appliedOptions.set(edited, applying);
+  }
+  return edited;
+}
+
+/**
  * The site of the call that declared one input at `place`, rebuilt as `call(name, config)`. Every
  * finding for an input's own call starts from it, so each marks the call the same way. `subject`
  * is the sentence's name for the input. An option a set applied is rebuilt as the call that
@@ -185,9 +241,9 @@ export function declaringSite(
 ): InputSite {
   const applying = appliedOptions.get(input);
   if (applying !== undefined) {
-    const at = `0.0.${input.name}`;
+    const at = `0.0.${authoredNameOf(input)}`;
     // `Object.fromEntries` defines the key as an own property whatever its name.
-    const entry = Object.fromEntries([[input.name, input.config]]);
+    const entry = Object.fromEntries([[authoredNameOf(input), input.config]]);
     const declaration = { arguments: [called('optionSet', [entry])], call: applying };
     return {
       at,
@@ -196,7 +252,7 @@ export function declaringSite(
       subject,
     };
   }
-  return callSite(subject, { arguments: [input.name, input.config], ...place });
+  return callSite(subject, { arguments: [authoredNameOf(input), input.config], ...place });
 }
 
 /**

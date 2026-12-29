@@ -106,7 +106,7 @@ fn build(application: &Arc<ApplicationDeclaration>) -> Result<Arc<CommandGraph>,
         root,
         Vec::new(),
         Some(application.description.clone()),
-        &globals_entries,
+        (&globals_entries, &application.globals),
     )?;
     Ok(Arc::new_cyclic(|graph| CommandGraph {
         configuration: application
@@ -150,7 +150,7 @@ fn command_node(
     command: &CommandDeclaration,
     path: Vec<String>,
     description: Option<Option<String>>,
-    globals: &SpellingTable,
+    (globals, plugin_globals): (&SpellingTable, &[OptionInput]),
 ) -> Result<(Arc<CommandNode>, Arc<GrammarCommand>), DeclarationError> {
     let table = command.local_table(&path)?;
     let mut children = Vec::new();
@@ -160,7 +160,7 @@ fn command_node(
         let name = child.name.clone().unwrap_or_default();
         let mut child_path = path.clone();
         child_path.push(name.clone());
-        let (node, grammar) = command_node(child, child_path, None, globals)?;
+        let (node, grammar) = command_node(child, child_path, None, (globals, plugin_globals))?;
         let index = grammar_children.len();
         routes.push((name.clone(), index));
         routes.extend(child.aliases.iter().map(|alias| (alias.clone(), index)));
@@ -180,7 +180,7 @@ fn command_node(
                 variadic: argument.decl.variadic(),
             })
             .collect(),
-        own_spellings: own_spellings(command),
+        own_spellings: own_spellings(command, plugin_globals),
         action: command.action.clone(),
         hidden: command.hidden,
         deprecated: command.deprecated.is_some(),
@@ -234,22 +234,23 @@ fn command_node(
 
 /// The long spellings each renamed option would have under its declared name, which its plugin's
 /// remap words can use.
-fn own_spellings(command: &CommandDeclaration) -> Vec<OwnSpelling> {
+fn own_spellings(command: &CommandDeclaration, globals: &[OptionInput]) -> Vec<OwnSpelling> {
     let mut spellings = Vec::new();
-    for input in &command.attached_by {
-        let Some(option) = command.options().find(|option| {
-            !input.argument && input.declared != input.name && option.name == input.name
-        }) else {
+    for option in command.options().chain(globals) {
+        let Some(contributor) = &option.contributor else {
             continue;
         };
-        let declared = table::long_spellings(&input.declared, &option.decl);
-        let public = table::long_spellings(&input.name, &option.decl);
+        if option.own_name() == option.name {
+            continue;
+        }
+        let declared = table::long_spellings(option.own_name(), &option.decl);
+        let public = table::long_spellings(&option.name, &option.decl);
         spellings.extend(
             declared
                 .into_iter()
                 .zip(public)
                 .map(|(declared, public)| OwnSpelling {
-                    identity: input.identity.clone(),
+                    identity: contributor.identity.to_string(),
                     declared,
                     public,
                 }),

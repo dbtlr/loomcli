@@ -244,7 +244,7 @@ const progressStyleExtension = extension('@loomcli/prompts/progress-style', {
  * @see https://github.com/dbtlr/loomcli/blob/main/docs/libs/prompts.md#progress-style
  * @public
  */
-function progressStyle(settings?: ProgressStyleSettings): Plugin {
+function progressStyle(settings?: ProgressStyleSettings): Plugin<{}, {}, never> {
   const style: StoredStyle = {
     ...(settings?.spinner === undefined ? {} : { spinner: settings.spinner }),
     ...(settings?.bar === undefined ? {} : { bar: settings.bar }),

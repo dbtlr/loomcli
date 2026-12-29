@@ -7,7 +7,7 @@
 import type { Plugin as Plugin_2 } from '@loomcli/core';
 
 // @public
-export function dotenv(settings?: DotenvSettings): Plugin_2;
+export function dotenv(settings?: DotenvSettings): Plugin_2<{}, {}, never>;
 
 // @public
 export type DotenvSettings = {

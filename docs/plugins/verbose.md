@@ -28,7 +28,7 @@ const options = {
   },
 } satisfies PluginOptions;
 export type VerboseOptions = typeof options;
-export declare function verbose(): Plugin<VerboseOptions>;
+export declare function verbose(): Plugin<VerboseOptions, {}, never>;
 ```
 
 ```ts

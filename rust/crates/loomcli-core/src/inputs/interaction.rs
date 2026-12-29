@@ -10,6 +10,7 @@ use crate::failures::{DeclarationError, Error, InputError};
 use crate::host::{Env, Host};
 use crate::inspection::{OptionNode, reported_spelling};
 use crate::invocation::{Context, InvokedBy};
+use crate::plugins::own::Reader;
 
 use super::declared::Declared;
 use super::messages;
@@ -20,7 +21,7 @@ use super::{InputIdentity, InputKind, InputProblem, Issue, ValidationContext, Va
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ValueLink {
-    /// An option, by declared name.
+    /// An option, by the name the action reads it by.
     Option {
         /// The option.
         name: String,
@@ -112,7 +113,8 @@ fn missing_input_name(kind: &str, name: &str, command: Option<&str>) -> Error {
 
 /// The error to return for a required input the run could not ask for: core's `InputError` with one
 /// `missing` problem, in core's words, so the run exits 2. An option is named by its reported
-/// spelling from argv and by its declared name from an invocation by name. A link that names no
+/// spelling from argv and by its public name from an invocation by name. A link names an option as
+/// the action reads it, so the action of a plugin's Command names its own by declared name. One that names no
 /// local option, or no argument, of the routed Command is instead the `DeclarationError` of
 /// `@loomcli/core/missing-input-name`.
 pub fn missing_input_error<I, R>(context: &Context<I, R>, link: &ValueLink) -> Error {
@@ -121,13 +123,13 @@ pub fn missing_input_error<I, R>(context: &Context<I, R>, link: &ValueLink) -> E
     let conditional = !context.interactive;
     match link {
         ValueLink::Option { name, .. } => {
-            let Some(option) = command.options.iter().find(|option| option.name() == name) else {
+            let Some(option) = linked_option(context, name) else {
                 return missing_input_name("option", name, command.name.as_deref());
             };
             let spelling = if named {
-                name.clone()
+                option.name().to_owned()
             } else {
-                reported_spelling(option)
+                reported_spelling(&option)
             };
             let forms: Vec<&str> = match option.as_ref() {
                 OptionNode::Boolean(boolean) => {
@@ -162,7 +164,7 @@ pub fn missing_input_error<I, R>(context: &Context<I, R>, link: &ValueLink) -> E
                     &fix,
                 ),
                 vec![InputProblem::Missing {
-                    input: link.identity(),
+                    input: InputIdentity::new(false, InputKind::Option, option.name()),
                     spelling,
                 }],
             )
@@ -188,6 +190,20 @@ pub fn missing_input_error<I, R>(context: &Context<I, R>, link: &ValueLink) -> E
     }
 }
 
+/// The routed Command's local option the action reads as `name`.
+fn linked_option<I, R>(context: &Context<I, R>, name: &str) -> Option<Arc<OptionNode>> {
+    let application = &context.graph.link.application;
+    let option = context
+        .reader
+        .local(application, &context.command.path, name)?;
+    context
+        .command
+        .options
+        .iter()
+        .find(|node| node.name() == option.name)
+        .cloned()
+}
+
 /// The routed Command's declaration in the graph the context's run built.
 fn routed_declaration<I, R>(context: &Context<I, R>) -> Option<&CommandDeclaration> {
     context
@@ -209,22 +225,34 @@ pub fn validate_linked_value<T: Clone + Send + Sync + 'static, I, R>(
     value: &str,
 ) -> Result<Result<T, Vec<Issue>>, Error> {
     let identity = link.identity();
-    let declared = routed_declaration(context).and_then(|command| {
-        command
-            .inputs
-            .iter()
-            .map(Declared::of)
-            .find(|input| input.kind() == identity.kind && input.name() == identity.name)
-    });
-    let output = match declared.and_then(Declared::validator) {
-        Some(validator) => {
+    let command = routed_declaration(context);
+    let declared = match identity.kind {
+        InputKind::Option => context
+            .reader
+            .local(
+                &context.graph.link.application,
+                &context.command.path,
+                &identity.name,
+            )
+            .map(Declared::Option),
+        _ => command.and_then(|command| {
+            command
+                .arguments()
+                .find(|argument| argument.name == identity.name)
+                .map(Declared::Argument)
+        }),
+    };
+    let output = match declared.and_then(|input| Some((input, input.validator()?))) {
+        Some((declared, validator)) => {
             let message = match link {
                 ValueLink::Option { message, .. } | ValueLink::Argument { message, .. } => message,
             };
-            match validator.validate(
-                value,
-                &question_validation_context(context, Some(link), message),
-            ) {
+            let own = linked_context(
+                question_validation_context(context, Some(link), message),
+                context,
+                declared,
+            );
+            match validator.validate(value, &own) {
                 Ok(output) => output,
                 Err(issues) => return Ok(Err(super::declared::reported(issues))),
             }
@@ -243,10 +271,30 @@ pub fn validate_linked_value<T: Clone + Send + Sync + 'static, I, R>(
     })
 }
 
+/// `question`, under the names the code that contributed the linked `input` uses.
+fn linked_context<I, R>(
+    question: ValidationContext,
+    context: &Context<I, R>,
+    input: Declared<'_>,
+) -> ValidationContext {
+    let locals = routed_declaration(context)
+        .into_iter()
+        .flat_map(CommandDeclaration::options);
+    let options = locals.chain(&context.graph.link.application.globals);
+    ValidationContext {
+        input: input.own_identity(false),
+        supplied: Some(
+            Reader::validator_of(input.contributor())
+                .supplied(context.values.supplied.clone(), options),
+        ),
+        ..question
+    }
+}
+
 /// The validation context a question's own validator receives, in the question phase: the run's
 /// host, the routed path, the passthrough words, and a copy of what the invocation supplied. A
 /// linked question identifies its option or argument, and an unlinked one is the question named by
-/// its message.
+/// its message. The names are the ones the action reads, and `public_name` is the operator's.
 pub fn question_validation_context<I, R>(
     context: &Context<I, R>,
     link: Option<&ValueLink>,
@@ -263,6 +311,12 @@ pub fn question_validation_context<I, R>(
             },
             ValueLink::identity,
         ),
+        public_name: match link {
+            Some(ValueLink::Option { name, .. }) => linked_option(context, name)
+                .map_or_else(|| name.clone(), |option| option.name().to_owned()),
+            Some(ValueLink::Argument { name, .. }) => name.clone(),
+            None => message.to_owned(),
+        },
         command: Some(context.command.path.clone()),
         passthrough: Some(context.passthrough.clone()),
         supplied: Some(context.supplied.clone()),

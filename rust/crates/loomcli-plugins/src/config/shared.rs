@@ -7,15 +7,15 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, Weak};
 
 use loomcli_core::{
-    CommandGraph, DeclarationError, DiagnosticParts, DiagnosticRule, Error, Host, InvokedBy, Log,
-    Out, diagnostic_rule, escape_control_characters,
+    CommandGraph, DeclarationError, DiagnosticParts, DiagnosticRule, Error, Host, Log, Out,
+    diagnostic_rule, escape_control_characters,
 };
 use serde::de::DeserializeOwned;
 
 use super::document::{Step, Value};
 use super::drop::{Dropped, Removal, drop_until_passes, shown_path};
 use super::lookup::{Line, Lookup, LookupFault, Reach, UsableFile};
-use super::strict::RemovalCoverage;
+use super::strict::{FileOptions, RemovalCoverage};
 use super::{ConfigurationReader, Strict};
 use super::{links::published_schema, messages, unknown};
 
@@ -84,14 +84,14 @@ enum Fault {
 #[derive(Clone, Debug)]
 struct Read {
     loaded: Result<Loaded, Fault>,
-    invoked_by: InvokedBy,
+    options: FileOptions,
 }
 
 impl Read {
     fn result(&self) -> Result<Loaded, Error> {
         match &self.loaded {
             Ok(loaded) => Ok(loaded.clone()),
-            Err(Fault::Lookup(fault)) => Err(fault.error(self.invoked_by).into()),
+            Err(Fault::Lookup(fault)) => Err(fault.error(&self.options).into()),
             Err(Fault::EmptyFile(message)) => Err(empty_file_fault(message).into()),
         }
     }
@@ -134,7 +134,7 @@ pub(crate) struct Shared<T> {
 pub(crate) struct Scene<'a> {
     pub(crate) graph: &'a CommandGraph,
     pub(crate) host: &'a Arc<Host>,
-    pub(crate) invoked_by: InvokedBy,
+    pub(super) options: FileOptions,
     pub(crate) out: &'a Out,
     pub(crate) log: &'a Log,
     pub(crate) config: Option<&'a Path>,
@@ -187,7 +187,7 @@ impl<T: DeserializeOwned + Send + Sync + 'static> Shared<T> {
             Err(fault) => {
                 let read = Read {
                     loaded: Err(Fault::Lookup(fault)),
-                    invoked_by: scene.invoked_by,
+                    options: scene.options.clone(),
                 };
                 return (read, lines);
             }
@@ -268,7 +268,7 @@ impl<T: DeserializeOwned + Send + Sync + 'static> Shared<T> {
         };
         let read = Read {
             loaded,
-            invoked_by: scene.invoked_by,
+            options: scene.options.clone(),
         };
         (read, lines)
     }

@@ -241,7 +241,9 @@ function readerOf(declared: Declared): SkillsReader {
  *
  * @public
  */
-function skills(settings: SkillsSettings | FolderSkillsSettings): Plugin {
+function skills(
+  settings: SkillsSettings | FolderSkillsSettings,
+): Plugin<{}, {}, 'agent' | 'directory' | 'force' | 'project'> {
   const declared = judgeSettings(settings);
   recordCall(declared);
   const read = readerOf(declared);

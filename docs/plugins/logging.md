@@ -72,7 +72,7 @@ export declare class LoggingError extends Error {
   readonly variable?: string; // unresolved-directory: the unset variable, such as HOME
   readonly cause?: unknown; // the runtime's error for create-directory, append, and rotate; absent for unresolved-directory
 }
-export declare function logging(settings?: LoggingSettings): Plugin;
+export declare function logging(settings?: LoggingSettings): Plugin<{}, {}, never>;
 ```
 
 ```ts sketch

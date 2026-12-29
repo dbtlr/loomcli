@@ -1,7 +1,9 @@
 import { Application, Command } from '@loomcli/core';
+import type { ActionHandler, OptionsOf, PluginOptionValues, Provider } from '@loomcli/core';
 import { configuration } from '@loomcli/plugins/config';
 import { configInput } from '@loomcli/plugins/config/extension';
 import { toml } from '@loomcli/plugins/config/toml';
+import { actionContext } from '@loomcli/testing';
 import { z } from 'zod';
 
 // Every object key is optional outside an array item and a record's values.
@@ -46,6 +48,48 @@ const app = new Application('app', { plugins: [configPlugin] })
 // @ts-expect-error TS2345: The Application installs no plugin that declares --config.
 const uninstalled = new Application('app').command(sources);
 
+// Globals written out under the declared names annotate a Command that opts in, as they do without a rename.
+type ConfigGlobals = PluginOptionValues<OptionsOf<typeof looseConfig.plugin>>;
+interface WrittenGlobals {
+  readonly config: string | undefined;
+  readonly 'no-config': boolean;
+}
+type Loose = Record<string, unknown>;
+const opting = (name: string) =>
+  new Command(name, { uses: [looseConfig.values] }).action(() => undefined);
+const annotated: Command<unknown, unknown, ConfigGlobals> = opting('annotated');
+const written: Command<unknown, unknown, WrittenGlobals> = opting('written');
+const listed: readonly Command<unknown, unknown, ConfigGlobals>[] = [opting('listed')];
+const held: Provider<'config', Loose, ConfigGlobals> = looseConfig.values;
+const taking = (values: Provider<'config', Loose, WrittenGlobals>) =>
+  new Command('taking', { uses: [values] }).action(({ options }) => options.config);
+const taken = new Application('app', { plugins: [looseConfig.plugin] }).command(
+  taking(looseConfig.values),
+);
+const owned = new Application('app')
+  .globalOption('config', { type: 'string' })
+  .globalOption('no-config', { type: 'boolean' })
+  .command(opting('owned'));
+const mistyped = new Application('app')
+  .globalOption('config', { type: 'boolean' })
+  .globalOption('no-config', { type: 'boolean' })
+  // @ts-expect-error TS2345: The application's own --config has another type.
+  .command(opting('mistyped'));
+
+// A helper that returns the context of a Command that opts in has a type a declaration file can name.
+const shown = new Command('shown', { uses: [looseConfig.values] }).option('all', {
+  type: 'boolean',
+});
+const handler: ActionHandler<typeof shown> = ({ out, provided }) =>
+  out.print(String(provided.config.title));
+function contextFor(title: string) {
+  return actionContext(handler, {
+    args: {},
+    options: { all: false, config: undefined, 'no-config': false },
+    provided: { config: { title } },
+  });
+}
+
 // A required key outside an array item or a record value is a compile error.
 // @ts-expect-error TS2375: Make every key optional outside an array item or a record value.
 const required = configuration({ schema: z.object({ name: z.string() }) });
@@ -73,20 +117,28 @@ const spelled = configuration({ schema: optional, short: 'cc' });
 const schemaless = configuration({ file: '.app.json' });
 
 export {
+  annotated,
   anyConfig,
   app,
   claimed,
   config,
   configPlugin,
+  contextFor,
   handReader,
+  held,
+  listed,
   looseConfig,
   looseRequired,
+  mistyped,
   nested,
+  owned,
   recordConfig,
   required,
   schemaless,
   spelled,
+  taken,
   text,
   uninstalled,
   union,
+  written,
 };

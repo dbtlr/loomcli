@@ -75,6 +75,8 @@ mod config_formats;
 #[cfg(feature = "config")]
 mod config_lookup;
 #[cfg(feature = "config")]
+mod config_rename;
+#[cfg(feature = "config")]
 mod config_schema;
 #[cfg(all(feature = "color", feature = "theme"))]
 mod controls_color;

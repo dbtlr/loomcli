@@ -34,6 +34,7 @@ export interface ActionContext<Args, Options = {}, Result = unknown, Provided = 
     readonly onSuspend: OnSuspend;
     options: Options;
     out: Out<Result>;
+    readonly ownOption: (name: string, command?: CommandNode) => OptionNode | null;
     readonly provided: Provided;
     signal: AbortSignal;
     readonly stdin?: Content | undefined;
@@ -44,7 +45,7 @@ export interface ActionContext<Args, Options = {}, Result = unknown, Provided = 
 // @public
 export type ActionHandler<Declaration> = Declaration extends {
     [declaredTypes]: DeclaredTypes<infer Args, infer Options, infer Globals, infer Result, infer Stdin, infer Provided>;
-} ? Action<Args, Globals & Options, Result, Stdin, Provided> : never;
+} ? Action<Args, ReadOptions<Globals, Options>, Result, Stdin, Provided> : never;
 
 // @public @sealed
 export type ActionOptions<Declaration> = ActionArgument<Declaration> extends {
@@ -615,6 +616,7 @@ export interface FailureHookContext {
     readonly invokedBy: InvokedBy;
     readonly log: Log;
     readonly mediaType: string | undefined;
+    readonly ownOption: (name: string, command?: CommandNode) => OptionNode | null;
     readonly path: readonly string[];
     readonly received: (problem: InputProblem) => unknown;
     readonly run: string;
@@ -1255,7 +1257,7 @@ export interface MiddlewareContext<Options extends PluginOptions = PluginOptions
     readonly onSuspend: OnSuspend;
     readonly options: (PluginOptionValues<Options> & Readonly<Record<string, unknown>>) | null;
     readonly out: Out;
-    ownOption(name: string): OptionNode | null;
+    readonly ownOption: (name: string, command?: CommandNode) => OptionNode | null;
     readonly ownOptions: Partial<PluginOptionValues<Options>> & Readonly<Record<string, unknown>>;
     readonly request: Request_2 | null;
     routingOption<Name extends string>(name: Name): Promise<MiddlewareContext<Options>['ownOptions'][Name] | undefined>;
@@ -1285,7 +1287,7 @@ export interface MissingArity {
 }
 
 // @public
-export function missingInputError(context: Pick<ActionContext<unknown>, 'command' | 'host' | 'interactive'>, input: string | {
+export function missingInputError(context: Pick<ActionContext<unknown>, 'command' | 'host' | 'interactive'> & Partial<Pick<ActionContext<unknown>, 'ownOption'>>, input: string | {
     argument: string;
 }): InputError;
 
@@ -1331,7 +1333,7 @@ export type OnSuspend = <Returned>(handler: () => Synchronous<Returned>) => () =
 export const onSuspend: OnSuspend;
 
 // @public
-export type Opener<Declared extends AnyProvider> = (context: ProviderContext<GlobalsOf<Declared>, ProvidedValues<Declared['uses']>>) => ValueOf<Declared> | Promise<ValueOf<Declared>>;
+export type Opener<Declared extends AnyProvider> = (context: ProviderContext<OpenedGlobals<GlobalsOf<Declared>>, ProvidedValues<Declared['uses']>>) => ValueOf<Declared> | Promise<ValueOf<Declared>>;
 
 // @public
 export interface OptionClaim {
@@ -1429,7 +1431,11 @@ export interface OptionSet<Configs extends AnyConfigs = AnyConfigs, Names extend
 export function optionSet<const Configs extends Readonly<Record<string, OptionConfig>>>(configs: Configs & NoInfer<OptionSetConstraint<Configs>>): OptionSet<Configs, UneditedNames<Configs>>;
 
 // @public
-export type OptionsOf<Contributor> = Contributor extends Plugin_2<infer Options> ? Options : Contributor extends (...args: never[]) => Plugin_2<infer Options> ? Options : PluginOptions;
+export type OptionsOf<Contributor> = Contributor extends {
+    readonly [pluginOptions]: () => infer Options extends PluginOptions;
+} ? Options : Contributor extends (...args: never[]) => {
+    readonly [pluginOptions]: () => infer Options extends PluginOptions;
+} ? Options : PluginOptions;
 
 // @public @sealed
 export interface Out<Result = unknown> {
@@ -1460,6 +1466,11 @@ export interface OutputTerminal extends InputTerminal {
 
 // @public
 export function override<Key extends AnyOverrideKey>(key: Key, replacement: NoInfer<ReplacementView<Key>>): ViewOverride;
+
+// @public @sealed
+export type OwnOptionValues<Options extends PluginOptions> = StatedOptionValues<Options> | (PluginOptionValues<Options> & {
+    readonly [ownOptionValues]?: undefined;
+});
 
 // @public
 export function packageManagerInstallation(path: string, platform: string): ReleaseFacts['installation'];
@@ -1525,15 +1536,17 @@ export type PhraseTuple<Values extends readonly unknown[]> = {
 export type PhraseValues<Sentence> = Sentence extends (...values: infer Values) => string ? PhraseTuple<Values> : [];
 
 // @public
-export function plugin<Options extends PluginOptions = {}, const Theme extends ThemeMapping = {}, Names extends Readonly<Record<string, string>> = {}, Returned extends AttachedCommand = NoHook>(identity: string, definition: PluginDefinition<Options, Theme, Names, Returned>): Plugin_2<NoInfer<Options>, NoInfer<Theme>, NoInfer<AttachedNames<Extract<keyof Names, string>, Returned>>>;
+export function plugin<Options extends PluginOptions = {}, const Theme extends ThemeMapping = {}, Names extends Readonly<Record<string, string>> = {}, Returned extends AttachedCommand = NoHook, Identity extends string = NoIdentity, Listed = unknown>(identity: Identity, definition: PluginDefinition<Options, Theme, Names, Returned> & {
+    readonly commands?: Listed;
+}): Plugin_2<NoInfer<Options>, NoInfer<Theme>, NoInfer<AttachedNames<Identity, Extract<keyof Names, string>, Returned, Listed>>>;
 
 // @public @sealed
-type Plugin_2<Options extends PluginOptions = PluginOptions, Theme extends ThemeMapping = {}, Attached extends string = string> = Pick<PluginDeclaration<Options, Theme, Attached>, typeof pluginOptions | typeof pluginTheme | 'withOptions'>;
+type Plugin_2<Options extends PluginOptions = PluginOptions, Theme extends ThemeMapping = {}, Attached extends string = string, Names = {}> = Pick<PluginDeclaration<Options, Theme, Attached, Names>, typeof pluginNames | typeof pluginOptions | typeof pluginTheme | 'withOptions'>;
 export { Plugin_2 as Plugin }
 
 // @public
 export interface PluginDefinition<Options extends PluginOptions = PluginOptions, Theme extends ThemeMapping = ThemeMapping, Names extends Readonly<Record<string, string>> = Readonly<Record<string, string>>, Returned extends AttachedCommand = AttachedCommand> {
-    commands?: readonly Command<unknown, unknown, NoInfer<PluginOptionValues<Options>>>[];
+    commands?: readonly Command<unknown, unknown, NoInfer<PluginOptionValues<Options> & OwnOptionValues<Options>>>[];
     extensions?: readonly AnyExtension[];
     failureEncoders?: readonly FailureEncoding[];
     localOptions?: OptionSet<Readonly<Record<string, OptionConfig>>, Names>;
@@ -1678,6 +1691,7 @@ export interface ProviderContext<Globals = {}, Provided = {}> {
     readonly onShutdown: OnShutdown;
     readonly options: Globals;
     readonly out: Out;
+    readonly ownOption: (name: string) => OptionNode | null;
     readonly provided: Provided;
     readonly signal: AbortSignal;
     readonly style: ContextualStyle;
@@ -1697,7 +1711,11 @@ export type ProviderDefinition<Declared extends AnyProvider> = ('ephemeral' exte
         default: Opener<Declared>;
     }>;
     close?: (value: ValueOf<Declared>) => void | PromiseLike<void>;
-};
+} & (ReadsOwnOptions<GlobalsOf<Declared>> extends true ? {
+    plugin: string;
+} : {
+    plugin?: never;
+});
 
 // @public
 export function questionValidationOptions(context: Pick<ActionContext<unknown>, 'host' | 'command' | 'supplied'> & {
@@ -1720,6 +1738,11 @@ export function raiseInterruptKeys(context: {
 
 // @public
 export function readExtension<Target extends ExtensionTarget, Schema extends StandardSchemaV1, Collect extends boolean = false>(node: NodeFor<Target>, descriptor: Extension<Target, Schema, Collect>): ExtensionRead<Schema, Collect>;
+
+// @public
+export type ReadOptions<Globals, Options> = (Globals extends {
+    readonly [ownOptionValues]: infer Values;
+} ? Omit<Globals, typeof ownOptionValues> & ([RegistrationVisible, Globals] extends [true, RegisteredGlobals] ? unknown : Omit<Values, keyof Options>) : Globals) & Options;
 
 // @public @sealed
 export interface Region {
@@ -1921,6 +1944,7 @@ export interface SourceContext<Options extends PluginOptions = PluginOptions> {
     readonly log: Log;
     readonly options: PluginOptionValues<Options>;
     readonly out: Out;
+    readonly ownOption: (name: string, command?: CommandNode) => OptionNode | null;
     readonly requests: readonly OptionNode[];
     readonly style: ContextualStyle;
 }
@@ -2113,10 +2137,12 @@ export type ValidationContext = {
     phase: 'default';
     host: Host;
     input: InputIdentity;
+    publicName: string;
 } | {
     phase: 'invocation';
     host: Host;
     input: InputIdentity;
+    publicName: string;
     command: readonly string[];
     passthrough: readonly string[];
     supplied: SuppliedInputs;
@@ -2128,6 +2154,7 @@ export type ValidationContext = {
         name: string;
         global: false;
     };
+    publicName: string;
     command: readonly string[];
     passthrough: readonly string[];
     supplied: SuppliedInputs;
@@ -2146,9 +2173,11 @@ export function validationOptions(handle: ProcessHandle, context: ValidationOpti
 export type ValidationOptionsContext = {
     readonly phase: 'default';
     readonly input: InputIdentity;
+    readonly publicName?: string;
 } | {
     readonly phase: 'invocation';
     readonly input: InputIdentity;
+    readonly publicName?: string;
     readonly command?: readonly string[];
     readonly passthrough?: readonly string[];
     readonly supplied?: SuppliedInputs;

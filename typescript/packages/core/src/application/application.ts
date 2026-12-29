@@ -40,7 +40,7 @@ import { portableName } from '../commands/rules.js';
 import { freshState } from '../commands/state.js';
 import type { CommandState } from '../commands/state.js';
 import { layerOf } from '../commands/subjects.js';
-import type { CommandNodeHandle, GlobalNameConstraint, NameConstraint } from '../commands/types.js';
+import type { GlobalNameConstraint, NameConstraint } from '../commands/types.js';
 import { DeclarationError } from '../failures/errors.js';
 import { readTranslations } from '../failures/translators.js';
 import { quoted } from '../failures/wording.js';
@@ -89,7 +89,12 @@ import { storeCommandLayers } from '../plugins/extension.js';
 import type { ExtensionValue } from '../plugins/extension.js';
 import { judgeGraph, judgesGraph } from '../plugins/graph-hooks.js';
 import { installPlugins, pluginViews } from '../plugins/plugin.js';
-import type { InstalledOptionValues, Plugin } from '../plugins/plugin.js';
+import type {
+  InstalledOptionValues,
+  InstalledOwnOptions,
+  Plugin,
+  ReadOptions,
+} from '../plugins/plugin.js';
 import { providedBinder, readUses } from '../plugins/providers.js';
 import type {
   AnyProvider,
@@ -672,8 +677,8 @@ class ApplicationBuilder<
    * globals the root's own opt-ins read are checked here, once `globalOption()` has closed.
    */
   action(
-    handler: Action<Args, Globals & Options, Result, Stdin, Provided> &
-      RootRequirement<Globals, Requires>,
+    handler: Action<Args, ReadOptions<Globals, Options>, Result, Stdin, Provided> &
+      RootRequirement<Globals & InstalledOwnOptions<Plugins>, Requires>,
   ): Application<
     Args,
     Options,
@@ -693,7 +698,7 @@ class ApplicationBuilder<
   }
 
   /** A child arrives in any type state, because its own action is the call that finished it. */
-  command<const Child extends Command<unknown, unknown, Globals>>(
+  command<const Child extends Command<unknown, unknown, Globals & InstalledOwnOptions<Plugins>>>(
     child: Child & NoInfer<AttachmentConstraint<Globals, Child>>,
   ): Application<
     Args,
@@ -1063,7 +1068,7 @@ function declareApplication<Plugins extends readonly Plugin[]>(
     name: null,
     uses: readUses(optionSite(name, 'uses', slot?.uses), slot?.uses),
   });
-  const owners = new Map<CommandNodeHandle, ChildOwner>();
+  const owners = new Map<object, ChildOwner>();
   for (const command of plugins.flatMap((entry) => entry.commands)) {
     root = attachToRoot(root, command, {
       descriptors: new Map(root.descriptors),

@@ -233,20 +233,20 @@ export interface ChildOwner {
 /** What an Application holds while a subtree joins it, each register a copy the caller commits. */
 interface JoinScope {
   descriptors: DescriptorRegistry;
-  /** The first place that claimed each node the Application holds. */
-  owners: Map<CommandNodeHandle, ChildOwner>;
+  /** The first place that claimed each Command value the Application holds, by its `origin`. */
+  owners: Map<object, ChildOwner>;
   table: GlobalTable;
 }
 
 /**
  * Walks one subtree joining an Application, once, for the rules only the Application can judge: one
  * Command value reached through two paths, two distinct descriptors under one identity, and a local
- * option that meets a global option's key, spelling, or variable. A claim is by node identity, and
- * the name serves the diagnostic alone.
+ * option that meets a global option's key, spelling, or variable. A claim is by the Command
+ * value's identity, and the name serves the diagnostic alone.
  */
 function joinSubtree(scope: JoinScope, child: AttachedChild, parent: CommandPlace): void {
-  const { name, node, placement } = child;
-  const owner = scope.owners.get(node);
+  const { contributor, name, node, placement } = child;
+  const owner = scope.owners.get(node.origin);
   if (owner) {
     throw new DeclarationError(commandAttachedTwice, {
       correction: 'Attach a Command value at one point; create a new Command for each placement.',
@@ -257,14 +257,14 @@ function joinSubtree(scope: JoinScope, child: AttachedChild, parent: CommandPlac
       sentence: `${commandSentence(parent.name)} attaches child "${name}", which ${commandSubject(owner.name)} also attaches.`,
     });
   }
-  scope.owners.set(node, { name: parent.name, placement });
+  scope.owners.set(node.origin, { name: parent.name, placement });
   for (const [key, descriptor] of node.declared.descriptors) {
     registerDescriptor(scope.descriptors, descriptor, { identity: key });
   }
   const path = childPath(parent, name);
-  checkCompiledOptions(node.declared.inputs, scope.table, localScope(name, path));
+  checkCompiledOptions(node.declared.inputs, scope.table, localScope(name, path, contributor));
   for (const entry of node.declared.children) {
-    const rooted = { ...entry, placement: rootedPlacement({ name, path }, entry) };
+    const rooted = { ...entry, contributor, placement: rootedPlacement({ name, path }, entry) };
     joinSubtree(scope, rooted, { name, path });
   }
 }
@@ -275,25 +275,29 @@ function joinSubtree(scope: JoinScope, child: AttachedChild, parent: CommandPlac
  */
 export function attachToRoot<Args, Options, Globals>(
   state: CommandState<Args, Options, Globals>,
-  child: { node: CommandNodeHandle; placement: Finding },
+  child: Pick<AttachedChild, 'contributor' | 'node' | 'placement'>,
   scope: JoinScope,
 ): CommandState<Args, Options, Globals> {
   const parent = parentOf(state);
-  const attached = attach(parent, child.node, child.placement);
+  const { contributor, node, placement } = child;
+  const attached = { ...attach(parent, node, placement), contributor };
   joinSubtree(scope, attached, parent);
   return { ...state, children: [...state.children, attached], descriptors: scope.descriptors };
 }
 
-/** Every attached Command's local options against a globals table that has just grown. */
+/**
+ * Every attached Command's local options against a globals table that has just grown. A Command below
+ * a plugin's Command is that plugin's too.
+ */
 function checkAttachedOptions(
   table: GlobalTable,
-  parent: CommandPlace,
+  parent: CommandPlace & { contributor?: string | undefined },
   children: readonly AttachedChild[],
 ): void {
-  for (const { name, node } of children) {
+  for (const { contributor = parent.contributor, name, node } of children) {
     const path = childPath(parent, name);
-    checkCompiledOptions(node.declared.inputs, table, localScope(name, path));
-    checkAttachedOptions(table, { name, path }, node.declared.children);
+    checkCompiledOptions(node.declared.inputs, table, localScope(name, path, contributor));
+    checkAttachedOptions(table, { contributor, name, path }, node.declared.children);
   }
 }
 

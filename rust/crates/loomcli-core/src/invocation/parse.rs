@@ -155,7 +155,7 @@ pub(crate) struct GrammarCommand {
     /// Each canonical name and alias, with the index of the child it routes to.
     pub(crate) routes: Vec<(String, usize)>,
     pub(crate) arguments: Vec<Slot>,
-    /// The declared spellings of each attached option an edit renamed.
+    /// The declared spellings of each option of a plugin's that has another name here.
     pub(crate) own_spellings: Vec<OwnSpelling>,
     pub(crate) action: Option<ErasedAction>,
     pub(crate) hidden: bool,

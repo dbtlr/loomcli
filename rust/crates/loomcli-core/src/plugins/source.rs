@@ -9,13 +9,14 @@ use crate::failures::Error;
 use crate::host::Host;
 use crate::inputs::Inputs;
 use crate::inputs::sources::{Resolve, SourceCall};
-use crate::inspection::{CommandGraph, InputSchema, OptionNode};
+use crate::inspection::{CommandGraph, CommandNode, InputSchema, OptionNode};
 use crate::invocation::InvokedBy;
 use crate::output::emit::Channel;
 use crate::output::{Log, Out};
 use crate::style::ContextualStyle;
 use crate::support::BoxFuture;
 
+use super::own::Reader;
 use super::{Extension, OptionTarget};
 
 /// A value a source answers for one option.
@@ -105,6 +106,25 @@ pub struct SourceContext<O> {
     pub log: Log,
     /// How the run received its inputs.
     pub invoked_by: InvokedBy,
+    pub(crate) reader: Reader,
+    /// The routed node.
+    pub(crate) command: Arc<CommandNode>,
+}
+
+impl<O> SourceContext<O> {
+    /// The graph's node for one of the plugin's own options, by declared name: a global option, or
+    /// an option it contributed to the routed Command. `None` when the plugin has no such option
+    /// there. The resolver names its option in a sentence through it, as the application does.
+    #[must_use]
+    pub fn own_option(&self, name: &str) -> Option<Arc<OptionNode>> {
+        self.own_option_on(name, &self.command)
+    }
+
+    /// [`own_option`](Self::own_option) on another Command of [`graph`](Self::graph).
+    #[must_use]
+    pub fn own_option_on(&self, name: &str, command: &CommandNode) -> Option<Arc<OptionNode>> {
+        self.reader.node(&self.graph, command, name)
+    }
 }
 
 type ResolveFn<O> = Arc<
@@ -169,6 +189,8 @@ impl<O: Inputs> ConfigurationSource<O> {
                     graph: call.graph,
                     log: call.run.log.bind(Some(Arc::from(identity.as_str()))),
                     invoked_by: call.invoked_by,
+                    reader: call.reader,
+                    command: call.command,
                 });
                 Box::pin(async move { resolve(context?).await })
             }),

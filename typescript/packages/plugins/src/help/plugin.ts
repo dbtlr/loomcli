@@ -51,7 +51,7 @@ export interface HelpSettings {
  *
  * @public
  */
-export function help(settings?: HelpSettings): Plugin<HelpOptions> {
+export function help(settings?: HelpSettings): Plugin<HelpOptions, {}, never> {
   const paging = settings?.paging ?? false;
   return plugin(`${packageName}/help`, {
     commands: settings?.command === true ? [helpCommandFor(paging)] : [],

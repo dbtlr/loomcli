@@ -11,6 +11,8 @@ use std::sync::Arc;
 use crate::diagnostics::{DiagnosticParts, Finding, Literal, rules};
 use crate::failures::wording::{command_sentence, command_subject, quoted};
 use crate::failures::{DeclarationError, FailureFacts};
+use crate::inputs::collisions::{Party, name_taken, own_name_taken, spelling_taken};
+use crate::inputs::option_edits::{Rename, public_name};
 use crate::inputs::table::{
     self, BoundVariable, InputSite, OptionOrigin, ScopeOption, Table, check_option_config,
     check_option_name,
@@ -22,6 +24,8 @@ use crate::plugins::extension::{
     DescriptorRegistry, ExtensionSite, ExtensionStore, ExtensionSubject, admit_descriptor,
     validate_layer, values_literal,
 };
+use crate::plugins::own::Contributor;
+use crate::plugins::plugin::plugin_option_site;
 use crate::plugins::{AnyProvider, CommandTarget, ExtensionValue, OptionTarget};
 use crate::support::{BoxFuture, is_declared_name, is_portable_name};
 
@@ -56,13 +60,56 @@ pub(crate) struct OptionInput {
     pub(crate) origin: OptionOrigin,
     /// The name the declaring call gave the option, which an option edit is keyed by.
     pub(crate) declared: String,
-    /// The public name: the declared name unless an option edit gave it another.
+    /// The name the option came with where it was applied: the one its set's own edits left it,
+    /// which the action of the Command that applied it reads.
+    pub(crate) given: String,
+    /// The public name: the given name unless an application's edit gave it another.
     pub(crate) name: String,
     pub(crate) decl: OptionDecl,
     pub(crate) extensions: ExtensionStore,
+    /// The plugin that contributed the option, or `None` for the application's own.
+    pub(crate) contributor: Option<Contributor>,
+    /// Whether another option of the plugin's on this Command holds the declared name, so the
+    /// plugin's code knows this one by the name it was given.
+    pub(crate) parted: bool,
 }
 
 impl OptionInput {
+    /// The name the plugin's own code knows the option by.
+    pub(crate) fn own_name(&self) -> &str {
+        if self.parted {
+            &self.given
+        } else {
+            &self.declared
+        }
+    }
+
+    /// Whether the plugin `identity` contributed the option.
+    pub(crate) fn owned_by(&self, identity: &str) -> bool {
+        self.contributor
+            .as_ref()
+            .is_some_and(|contributor| *contributor.identity == *identity)
+    }
+
+    /// The option as its scope reads it, declared at `site`.
+    pub(crate) fn scoped(&self, site: InputSite) -> ScopeOption<'_> {
+        ScopeOption {
+            name: &self.name,
+            declared: &self.declared,
+            owner: self
+                .contributor
+                .as_ref()
+                .map(|contributor| &*contributor.identity),
+            decl: &self.decl,
+            site,
+        }
+    }
+
+    /// Gives the option the name `edits` state for its declared one.
+    pub(crate) fn edit(&mut self, edits: &[Rename]) {
+        self.name = public_name(edits, &self.declared, &self.name).to_owned();
+    }
+
     pub(crate) fn site(&self, command: Option<&str>, path: &[String]) -> InputSite {
         option_site(command, path, &self.name, &self.decl, self.origin)
     }
@@ -74,13 +121,59 @@ pub(crate) struct ArgumentInput {
     pub(crate) name: String,
     pub(crate) decl: ArgumentDecl,
     pub(crate) extensions: ExtensionStore,
+    /// The plugin that contributed the argument, or `None` for the application's own.
+    pub(crate) contributor: Option<Contributor>,
 }
 
 /// An input in authoring order.
 #[derive(Clone)]
 pub(crate) enum InputDeclaration {
-    Argument(ArgumentInput),
-    Option(OptionInput),
+    Argument(Box<ArgumentInput>),
+    Option(Box<OptionInput>),
+}
+
+impl InputDeclaration {
+    /// The input's public name.
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            InputDeclaration::Argument(argument) => &argument.name,
+            InputDeclaration::Option(option) => &option.name,
+        }
+    }
+
+    /// The name its owner's code gives it.
+    pub(crate) fn declared(&self) -> &str {
+        match self {
+            InputDeclaration::Argument(argument) => &argument.name,
+            InputDeclaration::Option(option) => &option.declared,
+        }
+    }
+
+    pub(crate) fn is_argument(&self) -> bool {
+        matches!(self, InputDeclaration::Argument(_))
+    }
+
+    /// The plugin that contributed the input, or `None` for the application's own.
+    pub(crate) fn contributor(&self) -> Option<&Contributor> {
+        match self {
+            InputDeclaration::Argument(argument) => argument.contributor.as_ref(),
+            InputDeclaration::Option(option) => option.contributor.as_ref(),
+        }
+    }
+
+    fn contributor_mut(&mut self) -> &mut Option<Contributor> {
+        match self {
+            InputDeclaration::Argument(argument) => &mut argument.contributor,
+            InputDeclaration::Option(option) => &mut option.contributor,
+        }
+    }
+
+    /// The plugin that attached the input to a Command.
+    pub(crate) fn attached_by(&self) -> Option<&str> {
+        self.contributor()
+            .filter(|contributor| contributor.attached)
+            .map(|contributor| &*contributor.identity)
+    }
 }
 
 /// One result call: the declaring `result()` or `rows()`, or a later `views()`.
@@ -146,9 +239,6 @@ pub(crate) struct CommandDeclaration {
     pub(crate) extensions: ExtensionStore,
     pub(crate) descriptors: DescriptorRegistry,
     pub(crate) uses: Vec<AnyProvider>,
-    /// Each input a plugin attached to this Command, with the plugin's identity, which that
-    /// plugin's middleware reads under `own_options`.
-    pub(crate) attached_by: Vec<crate::plugins::hooks::HookInput>,
     /// The plugin whose `commands` list contributed this Command, held on the listed Command and
     /// not on the ones below it.
     pub(crate) contributed_by: Option<Arc<str>>,
@@ -162,31 +252,36 @@ pub(crate) enum OptionOwner {
 }
 
 impl OptionOwner {
-    /// The note beside the finding of an option this owner declared.
-    pub(crate) fn note(&self) -> &'static str {
+    /// The plugin's identity, or `None` for the application.
+    pub(crate) fn plugin(&self) -> Option<&str> {
         match self {
-            OptionOwner::Application => "the global option",
-            OptionOwner::Plugin(_) => "the plugin's global option",
-        }
-    }
-
-    /// How a spelling collision names an option this owner declared.
-    pub(crate) fn used_by(&self, name: &str) -> String {
-        match self {
-            OptionOwner::Application => format!("the global option {}", quoted(name)),
-            OptionOwner::Plugin(identity) => {
-                format!("plugin {} option {}", quoted(identity), quoted(name))
-            }
+            OptionOwner::Application => None,
+            OptionOwner::Plugin(identity) => Some(identity),
         }
     }
 }
 
-/// One option the global table holds: its name, where it was declared, and who declared it.
+/// One option the global table holds: its public and declared names, where it was declared, and who
+/// declared it.
 #[derive(Clone)]
 pub(crate) struct TableName {
     pub(crate) name: String,
+    pub(crate) declared: String,
     pub(crate) site: InputSite,
     pub(crate) owner: OptionOwner,
+}
+
+impl TableName {
+    /// This option as one side of a collision.
+    pub(crate) fn party(&self) -> Party<'_> {
+        Party {
+            owner: self.owner.plugin(),
+            declared: &self.declared,
+            name: &self.name,
+            command: None,
+            site: &self.site,
+        }
+    }
 }
 
 /// The global options a local option must stay apart from: their names, their spellings, and the
@@ -198,20 +293,17 @@ pub(crate) struct GlobalTable {
     pub(crate) variables: Vec<BoundVariable>,
 }
 
-impl Clone for BoundVariable {
-    fn clone(&self) -> Self {
-        Self {
-            variable: self.variable.clone(),
-            phrase: self.phrase.clone(),
-            site: self.site.clone(),
-        }
-    }
-}
-
 impl GlobalTable {
     /// The table's entry for the option `name`.
     pub(crate) fn entry(&self, name: &str) -> Option<&TableName> {
         self.names.iter().find(|entry| entry.name == name)
+    }
+
+    /// The global option the plugin `identity` declared as `declared`.
+    pub(crate) fn plugins_own(&self, identity: &str, declared: &str) -> Option<&TableName> {
+        self.names
+            .iter()
+            .find(|entry| entry.owner.plugin() == Some(identity) && entry.declared == declared)
     }
 }
 
@@ -297,20 +389,7 @@ pub(crate) fn check_local_options(
 ) -> Result<Table, DeclarationError> {
     for option in options {
         if let Some(entry) = globals.entry(option.name) {
-            let declared = match &entry.owner {
-                OptionOwner::Application => "as a global option".to_owned(),
-                OptionOwner::Plugin(identity) => format!("by plugin {}", quoted(identity)),
-            };
-            return Err(DeclarationError::new(
-                rules::OPTION_DECLARED_TWICE,
-                DiagnosticParts::new(format!(
-                    "Option {} is declared {declared} and as a local option on {subject}.",
-                    quoted(option.name)
-                ))
-                .finding(entry.site.named(Some(entry.owner.note())))
-                .finding(option.site.named(Some("the local option")))
-                .correction("Rename the local option."),
-            ));
+            return Err(name_taken(entry.party(), option.party(Some(subject))));
         }
     }
     let compiled = table::compile(options, subject)?;
@@ -324,32 +403,13 @@ pub(crate) fn check_local_options(
         ) else {
             continue;
         };
-        return Err(DeclarationError::new(
-            rules::SPELLING_TAKEN,
-            DiagnosticParts::new(format!(
-                "Option spelling {} is used by {} and the local option {} on {subject}.",
-                quoted(spelling),
-                claimed.owner.used_by(&global.name),
-                quoted(&entry.name)
-            ))
-            .finding(
-                claimed
-                    .site
-                    .finding(&table::spelling_mark(global.role))
-                    .note(claimed.owner.note()),
-            )
-            .finding(
-                option
-                    .site
-                    .finding(&table::spelling_mark(entry.role))
-                    .note("the local option"),
-            )
-            .correction("Change one declaration."),
+        return Err(spelling_taken(
+            spelling,
+            (claimed.party(), global.role),
+            (option.party(Some(subject)), entry.role),
         ));
     }
-    let bound = table::bound_variables(options, |option| {
-        format!("{subject} option {}", quoted(option.name))
-    });
+    let bound = table::bound_variables(options, |option| option.phrase(subject));
     table::claim_variables(&globals.variables, bound)?;
     Ok(compiled)
 }
@@ -374,7 +434,7 @@ impl CommandDeclaration {
     /// The local options, in declaration order.
     pub(crate) fn options(&self) -> impl Iterator<Item = &OptionInput> {
         self.inputs.iter().filter_map(|input| match input {
-            InputDeclaration::Option(option) => Some(option),
+            InputDeclaration::Option(option) => Some(&**option),
             InputDeclaration::Argument(_) => None,
         })
     }
@@ -382,7 +442,7 @@ impl CommandDeclaration {
     /// The arguments, in declaration order.
     pub(crate) fn arguments(&self) -> impl Iterator<Item = &ArgumentInput> {
         self.inputs.iter().filter_map(|input| match input {
-            InputDeclaration::Argument(argument) => Some(argument),
+            InputDeclaration::Argument(argument) => Some(&**argument),
             InputDeclaration::Option(_) => None,
         })
     }
@@ -390,11 +450,7 @@ impl CommandDeclaration {
     /// The local options as one scope at `path`.
     pub(crate) fn scope_options<'a>(&'a self, path: &[String]) -> Vec<ScopeOption<'a>> {
         self.options()
-            .map(|option| ScopeOption {
-                name: &option.name,
-                decl: &option.decl,
-                site: option.site(self.name.as_deref(), path),
-            })
+            .map(|option| option.scoped(option.site(self.name.as_deref(), path)))
             .collect()
     }
 
@@ -524,9 +580,11 @@ impl CommandDeclaration {
             name: name.to_owned(),
             decl,
             extensions,
+            contributor: None,
         };
         self.descriptors = registry;
-        self.inputs.push(InputDeclaration::Argument(input));
+        self.inputs
+            .push(InputDeclaration::Argument(Box::new(input)));
         Ok(())
     }
 
@@ -648,17 +706,16 @@ impl CommandDeclaration {
         let candidate = OptionInput {
             origin,
             declared: declared.to_owned(),
+            given: name.to_owned(),
             name: name.to_owned(),
             decl,
             extensions,
+            contributor: None,
+            parted: false,
         };
         {
             let mut scope = self.scope_options(&path);
-            scope.push(ScopeOption {
-                name: &candidate.name,
-                decl: &candidate.decl,
-                site: site.clone(),
-            });
+            scope.push(candidate.scoped(site.clone()));
             // A key a global option holds reports before the builder's own faults.
             if globals.entry(name).is_some() {
                 check_local_options(&scope, globals, &subject)?;
@@ -672,7 +729,8 @@ impl CommandDeclaration {
             self.check_stdin_claims(&path, Some(&site))?;
         }
         self.descriptors = registry;
-        self.inputs.push(InputDeclaration::Option(candidate));
+        self.inputs
+            .push(InputDeclaration::Option(Box::new(candidate)));
         Ok(())
     }
 
@@ -936,25 +994,144 @@ impl CommandDeclaration {
         Ok(())
     }
 
-    /// The option the plugin `identity` attached to this Command under `declared`.
-    pub(crate) fn attached_option(
-        &self,
-        identity: &str,
-        declared: &str,
-    ) -> Option<&crate::plugins::hooks::HookInput> {
-        self.attached_by.iter().find(|input| {
-            !input.argument && input.declared == declared && input.identity == identity
-        })
+    /// The local option the plugin `identity` contributed to this Command and knows as `name`.
+    pub(crate) fn own_option(&self, identity: &str, name: &str) -> Option<&OptionInput> {
+        self.options()
+            .find(|option| option.own_name() == name && option.owned_by(identity))
     }
 
-    /// Whether the plugin `identity` attached an option under `declared` to this Command or to one
-    /// below it.
-    pub(crate) fn attaches(&self, identity: &str, declared: &str) -> bool {
-        self.attached_option(identity, declared).is_some()
-            || self
-                .children
-                .iter()
-                .any(|child| child.attaches(identity, declared))
+    /// Whether this Command or one below it holds a local option that passes `test`.
+    pub(crate) fn any_option(&self, test: &impl Fn(&OptionInput) -> bool) -> bool {
+        self.options().any(test) || self.children.iter().any(|child| child.any_option(test))
+    }
+
+    /// The plugin that contributed the Command at `path` below this root. A plugin's Commands join
+    /// the root, so the first Command of the path records it.
+    pub(crate) fn contributor_at(&self, path: &[String]) -> Option<Arc<str>> {
+        self.at(path.get(..1)?)?.contributed_by.clone()
+    }
+
+    /// Makes this Command, at `path`, and every one below it the plugin's own: each input records
+    /// its contributor, and each option takes the name the application's `edits` give it, its groups
+    /// following. `globals` are the plugin's own global options. An edit of a name that two of the
+    /// plugin's options share on one Command is a fault, because the plugin's code could not tell
+    /// the two apart.
+    pub(crate) fn contribute(
+        &mut self,
+        contributor: &Contributor,
+        edits: &[Rename],
+        path: &[String],
+        globals: &[OptionInput],
+    ) -> Result<(), DeclarationError> {
+        for input in &mut self.inputs {
+            *input.contributor_mut() = Some(contributor.clone());
+        }
+        for edit in edits {
+            self.check_one_own(contributor, &edit.declared, path, globals)?;
+        }
+        let mut moved: Vec<(String, String)> = Vec::new();
+        for input in &mut self.inputs {
+            if let InputDeclaration::Option(option) = input {
+                let before = option.name.clone();
+                option.edit(edits);
+                moved.push((before, option.name.clone()));
+            }
+        }
+        for group in &mut self.groups {
+            group.rename(|member| {
+                moved
+                    .iter()
+                    .find(|(name, _)| name == member)
+                    .map(|(_, to)| to)
+            });
+        }
+        self.part_own_names(&contributor.identity, globals);
+        for child in &mut self.children {
+            let mut child_path = path.to_vec();
+            child_path.push(child.name.clone().unwrap_or_default());
+            child.contribute(contributor, edits, &child_path, globals)?;
+        }
+        Ok(())
+    }
+
+    /// Two of the plugin's options on one Command can share a declared name that a set's edits keep
+    /// apart. The plugin's code then knows each by the name its set gave it. `globals` are the
+    /// plugin's own global options, which keep theirs.
+    pub(crate) fn part_own_names(&mut self, identity: &str, globals: &[OptionInput]) {
+        let declared: Vec<String> = globals
+            .iter()
+            .chain(self.options().filter(|option| option.owned_by(identity)))
+            .map(|option| option.declared.clone())
+            .collect();
+        for input in &mut self.inputs {
+            if let InputDeclaration::Option(option) = input
+                && option.owned_by(identity)
+                && declared
+                    .iter()
+                    .filter(|name| **name == option.declared)
+                    .count()
+                    > 1
+            {
+                option.parted = true;
+            }
+        }
+    }
+
+    /// [`part_own_names`](Self::part_own_names) for the option attached last, the one whose
+    /// declared name can have come to be shared.
+    pub(crate) fn part_last_own_name(&mut self, identity: &str) {
+        let Some(InputDeclaration::Option(last)) = self.inputs.last() else {
+            return;
+        };
+        let declared = last.declared.clone();
+        let shares =
+            |option: &OptionInput| option.declared == declared && option.owned_by(identity);
+        if self.options().filter(|option| shares(option)).count() > 1 {
+            for input in &mut self.inputs {
+                if let InputDeclaration::Option(option) = input
+                    && shares(option)
+                {
+                    option.parted = true;
+                }
+            }
+        }
+    }
+
+    /// Rejects a second option of the plugin's under `declared` that this Command reads.
+    fn check_one_own(
+        &self,
+        contributor: &Contributor,
+        declared: &str,
+        path: &[String],
+        globals: &[OptionInput],
+    ) -> Result<(), DeclarationError> {
+        let identity = &*contributor.identity;
+        let command = self.name.as_deref();
+        let mut own = self.options().filter(|option| option.declared == declared);
+        let Some(first) = own.next() else {
+            return Ok(());
+        };
+        let (option, clause, held) = if let Some(second) = own.next() {
+            let held = first.site(command, path).named(Some("the plugin's option"));
+            (second, "another option of that Command", held)
+        } else if let Some(global) = globals.iter().find(|global| global.declared == declared) {
+            let held =
+                plugin_option_site(identity, global).named(Some("the plugin's global option"));
+            (first, "a global option of its own", held)
+        } else {
+            return Ok(());
+        };
+        Err(own_name_taken(
+            identity,
+            &format!(
+                "declares option {} on {}",
+                quoted(declared),
+                command_subject(command)
+            ),
+            clause,
+            &option.site(command, path),
+            held,
+        ))
     }
 
     /// Applies an inputs struct's collected calls through this declaration's own calls.

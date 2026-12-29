@@ -1,19 +1,22 @@
 import { commandSubject } from '../failures/wording.js';
+import { declaredNameOf } from '../inputs/declarations.js';
 import type { InputDeclaration } from '../inputs/declarations.js';
 import type { SpellingTable } from '../inputs/options.js';
 import { tableEntries } from '../inputs/options.js';
+import { namedFor, ownInputs } from '../inputs/own-names.js';
+import type { NameReader, OwnInput, Owners } from '../inputs/own-names.js';
 import type { Action, StdinContext } from '../invocation/types.js';
 import type { OpenResult } from '../output/types.js';
 import { buildExtensions, publishStore } from '../plugins/extension.js';
 import type { ExtensionRecords } from '../plugins/extension.js';
 import { unmatchedPluginEdit } from '../plugins/plugin.js';
-import type { BuiltPlugin } from '../plugins/plugin.js';
+import type { BuiltPlugin, OpenedGlobals } from '../plugins/plugin.js';
 import type { BuiltValues } from '../plugins/providers.js';
 import { runAttachHooks, applyAttachCalls, checkAttachedInputs } from './attach-hooks.js';
 import type { CommandPlace } from './attach.js';
 import { checkFinished, rootedPlacement } from './attach.js';
 import type { BuiltGlobals, GlobalsState } from './globals.js';
-import { buildGlobals } from './globals.js';
+import { buildGlobals, optionValues } from './globals.js';
 import {
   checkArgumentName,
   slotOf,
@@ -22,6 +25,7 @@ import {
   checkStdinClaims,
   checkCompiledOptions,
   localScope,
+  optionsOf,
 } from './inputs.js';
 import type { Declared, CommandState } from './state.js';
 import { layerOf } from './subjects.js';
@@ -55,18 +59,28 @@ function collectArguments(state: Declared, command: CommandPlace): ArgumentSlot[
   return slots;
 }
 
-/** Binds one Command's declarations to its action, so an action reads only validated values. */
+/** Whose names the action of one Command reads: its plugin's, or nobody's for an application's. */
+export function actionReader({ contributor }: Pick<BuiltCommand, 'contributor'>): NameReader {
+  return contributor === undefined ? undefined : { identity: contributor, names: 'authored' };
+}
+
+/**
+ * Binds one Command's declarations to its action, so an action reads only validated values. The
+ * action's options are named for its reader: the public names, or a plugin's own names for its own.
+ */
 function bindDispatch<Args, Options, Globals>(
   state: CommandState<Args, Options, Globals>,
   action: Action<
     Args,
-    Globals & Options,
+    OpenedGlobals<Globals> & Options,
     OpenResult,
     StdinContext & { passthrough?: string[] },
     BuiltValues
   >,
-  globals: BuiltGlobals,
+  names: { globals: BuiltGlobals; contributor: string | undefined; owners: Owners },
 ) {
+  const { contributor, globals, owners } = names;
+  const options = [...globals.inputs, ...optionsOf(state.inputs)];
   return ({
     cancel,
     onResume,
@@ -80,6 +94,7 @@ function bindDispatch<Args, Options, Globals>(
     invoke,
     log,
     out,
+    ownOption,
     passthrough,
     provided,
     signal,
@@ -92,9 +107,13 @@ function bindDispatch<Args, Options, Globals>(
     // The graph erases the binder's generic relationship.
     // It holds because attachment checks the global output requirement.
     // The call or the attach that met both options rejected a collision between a global and a local.
-    // This binder returns the validated value of every global option, the plugins' included.
+    // The record holds the validated value of every global option, the plugins' included.
+    // A plugin's Command requires its own plugin's options alone, which it reads by their own names.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    const globalOptions = globals.bind(values) as Globals;
+    const everyOption = optionValues(
+      namedFor(options, actionReader({ contributor }), owners),
+      values,
+    ) as OpenedGlobals<Globals>;
     return action({
       args: bound.args,
       cancel,
@@ -111,8 +130,9 @@ function bindDispatch<Args, Options, Globals>(
       onResume,
       onShutdown,
       onSuspend,
-      options: { ...globalOptions, ...bound.options },
+      options: { ...everyOption, ...bound.options },
       out,
+      ownOption,
       passthrough,
       provided,
       signal,
@@ -145,6 +165,14 @@ function checkInputFacts(
         subject: { phrase: `on ${subject} ${input.kind} "${input.name}"`, sentence },
       }),
     );
+  }
+}
+
+/** Records one plugin's options as declared names its middleware can ask for anywhere in the graph. */
+function contribute(context: BuildContext, identity: string, names: readonly string[]): void {
+  const contributed = context.contributed.get(identity);
+  for (const name of names) {
+    contributed?.add(name);
   }
 }
 
@@ -184,9 +212,18 @@ export function buildCommand<Args, Options, Globals>(
   }
   const hooked = applyAttachCalls(state, calls);
   const hookInputs = calls.filter((call) => call.kind === 'input');
-  for (const { declared, identity } of hookInputs.filter(({ input }) => input.kind === 'option')) {
-    const names = context.attached.get(identity) ?? new Set();
-    context.attached.set(identity, names.add(declared));
+  const { contributor } = context;
+  const installed = globals.plugins.find(({ identity }) => identity === contributor);
+  for (const own of ownInputs(
+    state.inputs,
+    hookInputs,
+    installed && { globals: installed.inputs, identity: installed.identity },
+  )) {
+    const { declared, identity, input } = own;
+    context.owners.set(input, own);
+    if (input.kind === 'option') {
+      contribute(context, identity, [declared, declaredNameOf(input)]);
+    }
   }
   checkStdinClaims(
     hooked.inputs,
@@ -200,12 +237,21 @@ export function buildCommand<Args, Options, Globals>(
   );
   // The hook-declared names are checked first, so a collision reports in the plugin's voice.
   // A rule the author's own declaration voices never speaks for a name a hook declared.
-  checkAttachedInputs(hooked, hookInputs, { globals, path: context.path });
+  checkAttachedInputs(hooked, hookInputs, {
+    contributor: context.contributor,
+    globals,
+    path: context.path,
+  });
   // Every value was validated once, the author's at each call and each hook's at its `extend()`.
   const extensions = publishStore(progress.extensions);
   const slots = hookInputs.length > 0 ? collectArguments(hooked, place) : declaredSlots;
   const result = checkFinished(hooked, hasAction, { path: context.path });
-  const options = checkCompiledOptions(hooked.inputs, globals, localScope(name, context.path));
+  const byOthers = hookInputs.filter(({ identity }) => identity !== contributor);
+  const foreign = optionsOf(byOthers.map(({ input }) => input));
+  const options = checkCompiledOptions(hooked.inputs, globals, {
+    ...localScope(name, context.path, context.contributor),
+    foreign: new Set(foreign),
+  });
   const table: SpellingTable = new Map([...tableEntries(options, false), ...globals.table]);
   const children = new Map<string, BuiltCommand>();
   const routes = new Map<string, RoutedChild>();
@@ -230,12 +276,18 @@ export function buildCommand<Args, Options, Globals>(
   return {
     aliases: state.aliases,
     arguments: slots,
-    attachedBy: new Map(hookInputs.map((entry) => [entry.input, entry])),
+    attached: new Set(hookInputs.map(({ input }) => input)),
     children,
-    declarers: new Map(hookInputs.map(({ identity, input }) => [input, identity])),
+    contributor: context.contributor,
     deprecated: facts.deprecated,
     description: facts.description,
-    dispatch: action ? bindDispatch(hooked, action, globals) : undefined,
+    dispatch: action
+      ? bindDispatch(hooked, action, {
+          contributor: context.contributor,
+          globals,
+          owners: context.owners,
+        })
+      : undefined,
     extensions,
     hidden: facts.hidden,
     inputs: hooked.inputs,
@@ -256,12 +308,14 @@ export function buildCommand<Args, Options, Globals>(
 /** One built graph: the shared globals table, the root Command, and the facts each node carries. */
 export interface BuiltGraph {
   /**
-   * The declared name of every option each plugin holds in `localOptions` or attached to a Command,
-   * by the plugin's identity.
+   * The declared name of every option each plugin contributes, globally, in `localOptions`, on a
+   * Command its hook attached it to, or on a Command of its own, by the plugin's identity.
    */
-  attached: ReadonlyMap<string, ReadonlySet<string>>;
+  contributed: ReadonlyMap<string, ReadonlySet<string>>;
   extensions: ExtensionRecords;
   globals: BuiltGlobals;
+  /** The plugin that contributed each input, with its own names for it. */
+  owners: Owners;
   root: BuiltCommand;
   /**
    * The plugin whose `commands` list contributed each of the root's Commands, by the Command's
@@ -287,26 +341,40 @@ export function buildGraph<Args, Options, Globals>(
   const listedBy = new Map(
     plugins.flatMap(({ commands, identity }) => commands.map(({ name }) => [name, identity])),
   );
-  const attached = new Map(
-    plugins.map(({ identity, localNames }) => [identity, new Set(localNames)]),
+  const contributed = new Map(
+    plugins.map(({ identity, inputs, localNames }) => [
+      identity,
+      new Set([...localNames, ...inputs.map(declaredNameOf)]),
+    ]),
   );
+  const owners = new Map<InputDeclaration, OwnInput>();
+  for (const { identity, inputs } of plugins) {
+    for (const input of inputs) {
+      const declared = declaredNameOf(input);
+      owners.set(input, { authored: declared, declared, identity, input });
+    }
+  }
   const context: BuildContext = {
-    attached,
+    contributed,
     contributor: undefined,
     descriptors: new Map(root.descriptors),
     extensions,
     globals: buildGlobals(globals, plugins),
     listedBy,
+    owners,
     path: [],
     placement: undefined,
     plugins,
   };
   const built = buildCommand(root, context);
   for (const installed of plugins) {
-    const unmatched = unmatchedPluginEdit(installed, attached.get(installed.identity) ?? new Set());
+    const unmatched = unmatchedPluginEdit(
+      installed,
+      contributed.get(installed.identity) ?? new Set(),
+    );
     if (unmatched !== undefined) {
       throw unmatched;
     }
   }
-  return { attached, extensions, globals: context.globals, listedBy, root: built };
+  return { contributed, extensions, globals: context.globals, listedBy, owners, root: built };
 }

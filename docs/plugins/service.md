@@ -110,7 +110,7 @@ export interface ServiceSettings {
   /** Members status adds to its result, after Loom's own, once the unit is installed. */
   readonly status?: (context: StatusContext) => Promise<ServiceStatusExtras> | ServiceStatusExtras;
 }
-export declare function service(settings: ServiceSettings): Plugin;
+export declare function service(settings: ServiceSettings): Plugin<{}, {}, 'account' | 'check' | 'system'>;
 
 // @loomcli/plugins/service/views
 export declare const serviceInstall: DeclaredView<ServiceInstallResult>; // identity @loomcli/plugins/service/install

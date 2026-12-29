@@ -108,7 +108,7 @@ function suggestion(
     );
   }
   if (failure instanceof UnknownOptionError && typeof failure.spelling === 'string') {
-    // An invocation by name names an option by its declared name, so it is offered names alone.
+    // An invocation by name names an option by its public name, so it is offered names alone.
     const matches =
       invokedBy === 'name'
         ? nearest(failure.spelling, optionNames(graph, command), 'name')
@@ -313,7 +313,7 @@ const invalidInput: FailureView<InputError> = { render };
  *
  * @public
  */
-export function suggestions(): Plugin {
+export function suggestions(): Plugin<{}, {}, never> {
   return plugin(`${packageName}/suggestions`, {
     onFailure: suggest,
     views: [

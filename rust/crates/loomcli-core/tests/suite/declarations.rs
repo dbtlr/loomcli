@@ -1864,7 +1864,7 @@ fn each_input_declaration_fault_reads_its_rule_sentence_and_correction() {
 
 #[test]
 fn each_plugin_option_declaration_fault_reads_its_rule_sentence_and_correction() {
-    const CHANGE_ONE: &str = "Change one declaration.";
+    const RESPELL_LOCAL: &str = "Edit the option with with_options(), change the spelling of the Command's option, or omit the plugin.";
     let cases: Vec<(&str, Declare, Parts)> = vec![
         (
             "plugin-alias-spelling",
@@ -1881,7 +1881,7 @@ fn each_plugin_option_declaration_fault_reads_its_rule_sentence_and_correction()
             expected(
                 "spelling-taken",
                 "Option spelling \"--tail\" is used by plugin \"@acme/trace\" option \"trace\" and the local option \"tail\" on Command \"get\".",
-                CHANGE_ONE,
+                RESPELL_LOCAL,
             ),
         ),
         (
@@ -1894,7 +1894,7 @@ fn each_plugin_option_declaration_fault_reads_its_rule_sentence_and_correction()
             expected(
                 "option-declared-twice",
                 "Option \"verbose\" is declared by plugin \"@acme/trace\" and as a global option.",
-                "Rename one declaration.",
+                "Rename the option with with_options(), rename the global option, or omit the plugin.",
             ),
         ),
         (
@@ -1913,7 +1913,7 @@ fn each_plugin_option_declaration_fault_reads_its_rule_sentence_and_correction()
             expected(
                 "spelling-taken",
                 "Option spelling \"-t\" is used by plugin \"@acme/trace\" option \"trace\" and the local option \"tail\" on Command \"get\".",
-                CHANGE_ONE,
+                RESPELL_LOCAL,
             ),
         ),
         (
@@ -1927,7 +1927,7 @@ fn each_plugin_option_declaration_fault_reads_its_rule_sentence_and_correction()
             expected(
                 "spelling-taken",
                 "Option spelling \"--verbosity\" is used by plugin \"@acme/log\" option \"level\" and plugin \"@acme/trace\" option \"verbosity\".",
-                CHANGE_ONE,
+                "Edit the option with with_options(), or install one of the two plugins.",
             ),
         ),
         (
@@ -1942,7 +1942,7 @@ fn each_plugin_option_declaration_fault_reads_its_rule_sentence_and_correction()
             expected(
                 "option-declared-twice",
                 "Option \"verbose\" is declared by plugin \"@acme/log\" and plugin \"@acme/trace\".",
-                "Install one of them or rename the option.",
+                "Rename the option with with_options(), or install one of the two plugins.",
             ),
         ),
     ];

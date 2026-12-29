@@ -31,7 +31,7 @@ export interface NoticeSettings {
 }
 
 // @public
-export function selfUpdate(settings?: SelfUpdateSettings): Plugin_2;
+export function selfUpdate(settings?: SelfUpdateSettings): Plugin_2<{}, {}, 'channel' | 'check' | 'refresh-notice'>;
 
 // @public
 export interface SelfUpdateSettings {

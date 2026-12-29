@@ -16,9 +16,10 @@ use crate::diagnostics::{DiagnosticParts, rules};
 use crate::failures::wording::{as_sentence, quoted, reason_of};
 use crate::failures::{Error, InternalError};
 use crate::host::Host;
-use crate::inspection::{CommandGraph, OptionGroup, OptionNode};
+use crate::inspection::{CommandGraph, CommandNode, OptionGroup, OptionNode};
 use crate::invocation::InvokedBy;
 use crate::invocation::parse::{Fill, OptionValues};
+use crate::plugins::own::Reader;
 use crate::plugins::{SourceAnswer, SourceValue};
 use crate::support::{BoxFuture, is_prose_line};
 
@@ -28,8 +29,12 @@ use super::{InputIdentity, InputKind, InputValues, OptionDecl};
 
 /// What a configuration source's resolver receives, before its plugin's typed form wraps it.
 pub(crate) struct SourceCall {
-    /// The claiming plugin's own options, validated before the call.
+    /// The claiming plugin's own options by declared name, validated before the call.
     pub(crate) options: InputValues,
+    /// Whose names the resolver reads options by: its plugin's.
+    pub(crate) reader: Reader,
+    /// The routed node.
+    pub(crate) command: Arc<CommandNode>,
     /// The node of each option the source is asked to fill, the globals first.
     pub(crate) requests: Vec<OptionNode>,
     pub(crate) host: Arc<Host>,
@@ -53,7 +58,7 @@ pub(crate) struct SourceSlot {
     pub(crate) plugin: String,
     /// The identity of the option-target descriptor that marks an option configuration-bound.
     pub(crate) binding: &'static str,
-    /// The names of the plugin's own global options, which validate before the call.
+    /// The public names of the plugin's own global options, which validate before the call.
     pub(crate) own: Vec<String>,
     pub(crate) resolve: Resolve,
 }

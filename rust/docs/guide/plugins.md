@@ -163,7 +163,45 @@ async fn main() {
 }
 ```
 
-The new name holds on every Command and group, for the operator, the action, `invoke`, and each projection. `--fields` is renamed the same way, by `edits.named("fields")`, in an application where the formatter adds it to some Command. Every plugin that attaches options to Commands takes the same call, under [renaming an attached option](../../../docs/core/plugin-contract.md#editing-a-plugins-options). A plugin's global options and the options of its own Commands keep their names.
+The new name holds on every Command and group, for the operator, the action, `invoke`, and each projection. `--fields` is renamed the same way, by `edits.named("fields")`, in an application where the formatter adds it to some Command. Every plugin takes the same call, for its global options and the options of its own Commands too, under [editing a plugin's options](../../../docs/core/plugin-contract.md#editing-a-plugins-options). So an application with a `--config` of its own gives the configuration plugin's another name:
+
+```rust
+use loomcli_core::{Application, Context, Opt, RunOptions};
+use loomcli_plugins::config::{ConfigurationSettings, configuration};
+use loomcli_testing::{MockFields, mock_process};
+use serde::Deserialize;
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Settings {
+    title: Option<String>,
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() {
+    let config = configuration::<Settings>(ConfigurationSettings::new(None));
+    let provider = config.provider;
+    let kit = Application::new("kit")
+        .plugins([config.plugin.with_options(|edits| {
+            edits.named("config").rename("settings");
+        })])
+        .uses([&provider])
+        .global_option("config", Opt::string())
+        .action(move |ctx: Context| {
+            let provider = provider.clone();
+            async move {
+                let profile: Option<String> = ctx.option("config")?;
+                let settings = ctx.provided(&provider)?;
+                ctx.out.print(&format!("{profile:?} {:?}", settings.title)).await
+            }
+        });
+    let process = mock_process(MockFields::new().argv(["--config", "ci"]));
+    kit.run(RunOptions::new().process(process.clone())).await;
+    assert_eq!(process.stdout_text(), "Some(\"ci\") None\n");
+}
+```
+
+Each plugin's own code, its Commands' actions included, keeps reading the names it declares.
 
 ### Pack views
 

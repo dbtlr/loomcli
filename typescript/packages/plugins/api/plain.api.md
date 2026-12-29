@@ -7,7 +7,7 @@
 import type { Plugin as Plugin_2 } from '@loomcli/core';
 
 // @public
-export function plain(): Plugin_2<PlainOptions>;
+export function plain(): Plugin_2<PlainOptions, {}, never>;
 
 // @public @sealed
 export type PlainOptions = typeof options;

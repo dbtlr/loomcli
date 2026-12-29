@@ -3,10 +3,15 @@ import { siteFinding } from '../diagnostics/facts.js';
 import type { InputSite } from '../diagnostics/facts.js';
 import { DeclarationError } from '../failures/errors.js';
 import { quoted } from '../failures/wording.js';
+import { namedInput } from './declarations.js';
 import { envDelimiterEmpty, optionArity, optionDeclaredTwice, spellingTaken } from './rules.js';
 import type { OptionConfig } from './types.js';
 
 export interface OptionDeclaration {
+  /** The name an application's edit replaced, where it renamed a plugin's option. */
+  readonly authored?: string;
+  /** The name a plugin or a set declared the option under, where an edit gave it another. */
+  readonly declared?: string;
   name: string;
   config: OptionConfig;
 }
@@ -326,6 +331,10 @@ export function distinctAliases(name: string, config: OptionConfig): readonly Di
  * options was declared, which every fault's findings rebuild.
  */
 export interface CompileScope<Declaration extends OptionDeclaration> {
+  /** The plugin whose options an application may have edited, which a fault then names. */
+  readonly contributor?: string | undefined;
+  /** The options other plugins' hooks attached, whose names never meet the contributor's own. */
+  readonly foreign?: ReadonlySet<Declaration> | undefined;
   readonly subject: string;
   readonly siteOf: (declaration: Declaration) => InputSite;
 }
@@ -354,13 +363,22 @@ function addSpelling<Declaration extends OptionDeclaration>(
   const { claims, scope } = compiling;
   const existing = claims.get(spelling);
   if (existing) {
+    const { contributor } = scope;
+    const spelled = `Option spelling ${quoted(spelling)}`;
+    const both = `${namedInput(existing.declaration)} and ${namedInput(claim.declaration)}`;
     throw new DeclarationError(spellingTaken, {
-      correction: 'Change one declaration.',
+      correction:
+        contributor === undefined
+          ? 'Change one declaration.'
+          : 'Give each option a spelling of its own with withOptions().',
       findings: [existing, claim].map(({ declaration, option }) => {
         const site = scope.siteOf(declaration);
         return siteFinding(site, spellingMark(site, option));
       }),
-      sentence: `Option spelling ${quoted(spelling)} is used by both ${quoted(existing.option.name)} and ${quoted(claim.option.name)}.`,
+      sentence:
+        contributor === undefined
+          ? `${spelled} is used by both ${both}.`
+          : `${spelled} is used by both ${both}, options of plugin ${quoted(contributor)}.`,
     });
   }
   claims.set(spelling, claim);
@@ -469,6 +487,29 @@ export interface CompiledOptions<Declaration extends OptionDeclaration> {
 }
 
 /**
+ * What two of one plugin's options report when its edits leave both under one name. Two options
+ * under one declared name take one edit, so no edit tells them apart.
+ */
+function editedTwice(
+  contributor: string,
+  subject: string,
+  [first, second]: readonly [OptionDeclaration, OptionDeclaration],
+): { correction: string; sentence: string } {
+  const plugin = `Plugin ${quoted(contributor)}`;
+  const [one, other] = [first, second].map(({ declared, name }) => declared ?? name);
+  return one === other
+    ? {
+        correction:
+          'Remove the edit, or declare one of the two options under another name in the plugin.',
+        sentence: `${plugin} declares option ${quoted(one)} twice on ${subject}, so one edit gives both options the name ${quoted(first.name)}.`,
+      }
+    : {
+        correction: 'Give each option a name of its own with withOptions().',
+        sentence: `${plugin} gives option ${namedInput(first)}, and option ${namedInput(second)}, one name on ${subject}.`,
+      };
+}
+
+/**
  * One declaration added to a compile in progress, with every rule it answers alone and every rule it
  * answers with a declaration added before it. A fault names each declaration by its site in the
  * compile's scope, which is built only then.
@@ -488,13 +529,18 @@ function addOption<Declaration extends OptionDeclaration>(
   if (first) {
     const earlier = scope.siteOf(first);
     const site = siteOf();
+    const { contributor } = scope;
     throw new DeclarationError(optionDeclaredTwice, {
-      correction: 'Remove or rename the duplicate.',
+      ...(contributor === undefined
+        ? {
+            correction: 'Remove or rename the duplicate.',
+            sentence: `Option ${quoted(name)} is declared more than once on ${scope.subject}.`,
+          }
+        : editedTwice(contributor, scope.subject, [first, declaration])),
       findings: [
         siteFinding(earlier, earlier.named, 'the first declaration'),
         siteFinding(site, site.named, 'the second declaration'),
       ],
-      sentence: `Option ${quoted(name)} is declared more than once on ${scope.subject}.`,
     });
   }
   names.set(name, declaration);

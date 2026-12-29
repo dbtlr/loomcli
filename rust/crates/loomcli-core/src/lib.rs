@@ -82,14 +82,14 @@ pub use host::{
 };
 pub use inputs::{
     Arg, ArgumentDecl, BooleanOpt, Content, ContentArg, ContentKind, ContentOpt, CountOpt,
-    Declarations, DefaultValue, EditOptions, FromInputValue, GlobalInputs, GlobalOptionDecl,
-    GroupMembers, InputIdentity, InputKind, InputProblem, InputSubject, InputValues, Inputs,
-    IntoInputValue, IsType, Issue, NoInputs, OmissionValidator, Opt, OptionDecl, OptionEdit,
-    OptionEditor, OptionEdits, OptionFix, OptionSetInputs, PathSegment, Polarity, Required, Stdin,
-    StringArg, StringOpt, SuppliedInputs, SuppliedValue, ValidationContext, ValidationFacts,
-    ValidationPhase, Validator, ValueLink, assert_string_input, assert_validator_output,
-    issue_path, missing_input_error, question_validation_context, validate_linked_value,
-    validation_context,
+    Declarations, DefaultValue, EditGlobals, EditOptions, FromInputValue, GlobalInputs,
+    GlobalOptionDecl, GroupMembers, InputIdentity, InputKind, InputProblem, InputSubject,
+    InputValues, Inputs, IntoInputValue, IsType, Issue, NoInputs, OmissionValidator, Opt,
+    OptionDecl, OptionEdit, OptionEditor, OptionEdits, OptionFix, OptionSetInputs, PathSegment,
+    PluginEdits, Polarity, Required, Stdin, StringArg, StringOpt, SuppliedInputs, SuppliedValue,
+    ValidationContext, ValidationFacts, ValidationPhase, Validator, ValueLink, assert_string_input,
+    assert_validator_output, issue_path, missing_input_error, question_validation_context,
+    validate_linked_value, validation_context,
 };
 pub use inspection::{
     ArgumentNode, BooleanOptionNode, CommandGraph, CommandNode, ConfigurationNode,
@@ -116,12 +116,12 @@ pub use output::{
 pub use plugins::{
     Activation, AnyExtension, AnyPlugin, AnyProvider, ArgumentTarget, AttachedCommand,
     AttachedViews, ChainOutcome, Collect, Collecting, CommandTarget, ConfigurationSource,
-    EnvironmentAdditions, EnvironmentContext, Ephemeral, Extension, ExtensionCarrier,
-    ExtensionTarget, ExtensionValue, FailureHookContext, Hints, IntoHints, Lifetime, LocalOptions,
-    MiddlewareContext, Next, NoLocals, NoOptions, OptionClaim, OptionTarget, OwnOptions,
-    Persistent, PersistentProvider, Plugin, PluginShape, Provider, ProviderContext, Request,
-    Single, SourceAnswer, SourceContext, SourceValue, Spellings, UnknownCommand, UnknownOption,
-    WithOptions, read_extension,
+    EditablePlugin, EnvironmentAdditions, EnvironmentContext, Ephemeral, Extension,
+    ExtensionCarrier, ExtensionTarget, ExtensionValue, FailureHookContext, Hints, IntoHints,
+    Lifetime, LocalOptions, MiddlewareContext, Next, NoLocals, NoOptions, OptionClaim,
+    OptionTarget, OwnOptions, Persistent, PersistentProvider, Plugin, PluginShape, Provider,
+    ProviderContext, Request, Single, SourceAnswer, SourceContext, SourceValue, Spellings,
+    UnknownCommand, UnknownOption, WithOptions, read_extension,
 };
 pub use shipping::{
     ApplicationDirectory, Build, CargoPackage, DirectoryFacts, DirectoryLookup, Installation,

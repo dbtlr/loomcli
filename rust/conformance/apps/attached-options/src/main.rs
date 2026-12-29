@@ -118,8 +118,12 @@ fn main() -> std::process::ExitCode {
         .plugins((
             help(),
             manifest(),
-            format().with_options(|edits| edits.named("format").rename("output")),
-            stamp().with_options(|edits| edits.stamp.rename("label")),
+            format().with_options(|edits| {
+                edits.named("format").rename("output");
+            }),
+            stamp().with_options(|edits| {
+                edits.stamp.rename("label");
+            }),
             doctor(),
         ))
         .command(shows)

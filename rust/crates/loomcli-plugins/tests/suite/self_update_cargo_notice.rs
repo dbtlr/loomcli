@@ -10,12 +10,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use loomcli_core::{
-    Application, BoxFuture, Build, Command, Context, Installation, ProcessHandle, Release,
+    Application, BoxFuture, Build, Command, Context, Installation, Plugin, ProcessHandle, Release,
     ReleaseFacts, RunOptions,
 };
 use loomcli_plugins::self_update::{Transport, TransportResponse, self_update};
 use loomcli_plugins::verbose::verbose;
-use loomcli_testing::{MockFields, MockTerminal, ProgramAnswer, mock_process};
+use loomcli_testing::{MockFields, MockProcess, MockTerminal, ProgramAnswer, mock_process};
 use serde_json::{Value, json};
 
 use crate::self_update_support::{Ran, Sandbox, sandbox_with};
@@ -109,20 +109,26 @@ async fn run_at(
             .script("notice-refresh", |_| async { Ok(ProgramAnswer::new()) })
             .release(facts),
     );
+    let plugin = self_update().transport(index.clone()).plugin();
+    let ran = run_on(&process, plugin).await;
+    (ran, process.calls().len())
+}
+
+/// Runs `notes` on `process`, with `plugin` as its self-update.
+async fn run_on(process: &Arc<MockProcess>, plugin: Plugin) -> Ran {
     let code = Application::new("notes")
-        .plugins((verbose(), self_update().transport(index.clone()).plugin()))
+        .plugins((verbose(), plugin))
         .command(
             Command::new("add")
                 .action(|ctx: Context| async move { ctx.out.success("Added note 12.").await }),
         )
-        .run(RunOptions::new().process(Arc::clone(&process) as Arc<dyn ProcessHandle>))
+        .run(RunOptions::new().process(Arc::clone(process) as Arc<dyn ProcessHandle>))
         .await;
-    let ran = Ran {
+    Ran {
         status: code.get(),
         stdout: process.stdout_text(),
         stderr: process.stderr_text(),
-    };
-    (ran, process.calls().len())
+    }
 }
 
 async fn refresh(sandbox: &Sandbox, index: &Index, facts: ReleaseFacts) -> Ran {
@@ -301,4 +307,40 @@ async fn a_source_build_from_git_a_path_or_another_registry_makes_no_lookup() {
         assert!(index.requests().is_empty(), "{source}");
         assert!(!sandbox.file.exists(), "{source}");
     }
+}
+
+#[tokio::test]
+async fn the_refresh_starts_with_the_name_the_application_gave_its_option() {
+    let sandbox = sandbox_with("notes");
+    let index = Index::listing(&[("1.5.1", false)]);
+    let fields = |argv: &[&str]| {
+        MockFields::new()
+            .argv(argv.iter().copied())
+            .now(checked_at())
+            .platform("linux")
+            .home(sandbox.home.clone())
+            .env("XDG_CACHE_HOME", sandbox.cache_home.to_str().unwrap())
+            .env("NO_COLOR", "1")
+            .terminal(MockTerminal::new(400, 24))
+            .program(["notice-refresh"])
+            .script("notice-refresh", |_| async { Ok(ProgramAnswer::new()) })
+            .release(installed("1.5.0"))
+    };
+    let plugin = || {
+        let plugin = self_update().transport(index.clone()).plugin();
+        plugin.with_options(|edits| {
+            edits.named("refresh-notice").rename("look-again");
+        })
+    };
+    let started = mock_process(fields(&["add"]));
+    assert_eq!(run_on(&started, plugin()).await.status, 0);
+    let calls = started.calls();
+    assert_eq!(calls.len(), 1);
+    let words: Vec<&str> = calls[0].args.iter().map(String::as_str).collect();
+    assert_eq!(words, ["self-update", "--look-again"]);
+
+    // The words it starts with are ones the application accepts.
+    let child = mock_process(fields(&words));
+    assert_eq!(run_on(&child, plugin()).await, wrote(0, ""));
+    assert_eq!(cache(&sandbox)["latest"], "1.5.1");
 }

@@ -82,7 +82,7 @@ const schemaConverterFailed = registerRule('@loomcli/core/schema-converter-faile
 /** An option edit whose key names no option its set or its plugin has. */
 const optionEditUnmatched = registerRule('@loomcli/core/option-edit-unmatched', {
   explanation:
-    'An option edit names an option by the name its plugin or option set declares it under. An edit under any other name would rename nothing, and the option would keep the name the edit meant to change.',
+    'An option edit names an option by the name its plugin or option set declares it under. An edit under any other name would change nothing, and the option would keep the name and spellings the edit meant to replace.',
   headline: 'Option edit matches nothing',
 });
 

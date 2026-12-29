@@ -50,7 +50,7 @@ export interface ManifestSettings {
  *
  * @public
  */
-export function manifest(settings?: ManifestSettings): Plugin<ManifestOptions> {
+export function manifest(settings?: ManifestSettings): Plugin<ManifestOptions, {}, never> {
   const short = settings?.short;
   return plugin(identity, {
     extensions: [manifestCommand],

@@ -3,8 +3,10 @@ import type { Host } from '../host/types.js';
 import type { Content } from '../inputs/content.js';
 import type { InputDeclaration } from '../inputs/declarations.js';
 import type { ValidatedInputs } from '../inputs/ledger.js';
+import type { PublicNames } from '../inputs/option-edits.js';
 import type { OptionGroup } from '../inputs/option-groups.js';
 import type { SpellingTable } from '../inputs/options.js';
+import type { OwnInput } from '../inputs/own-names.js';
 import type { StdinConfig } from '../inputs/types.js';
 import type { CommandNode, CommandGraph } from '../inspection/inspect.js';
 import type { ActionContext } from '../invocation/types.js';
@@ -14,7 +16,6 @@ import type { DescriptorRegistry, ExtensionRecords } from '../plugins/extension.
 import type { BuiltPlugin } from '../plugins/plugin.js';
 import type { BuiltValues, AnyProvider } from '../plugins/providers.js';
 import type { ContextualStyle } from '../style/style.js';
-import type { AttachedInput } from './attach-hooks.js';
 import type { BuiltGlobals } from './globals.js';
 import type { Declared } from './state.js';
 /** The named key states the rule, so a rejected declaration name reads as its own diagnostic. */
@@ -63,6 +64,8 @@ export interface DispatchInput {
   stdin: Content | undefined;
   command: () => CommandNode;
   graph: () => CommandGraph;
+  /** The node of an option the action reads, by the name it reads the option by. */
+  ownOption: ActionContext<unknown>['ownOption'];
   style: ContextualStyle;
   host: Host;
   /** Runs another Command of this run's graph by name, which the action receives as `invoke`. */
@@ -102,14 +105,11 @@ export interface BuiltCommand {
   /** The visible aliases, in the order `aliases` holds them. */
   visibleAliases: readonly string[];
   arguments: readonly ArgumentSlot[];
-  /**
-   * The plugin that attached each of this Command's inputs a plugin attached, and the name it
-   * declared the input under, which its middleware reads the input by.
-   */
-  attachedBy: ReadonlyMap<InputDeclaration, AttachedInput>;
+  /** The inputs a plugin attached, which the Command's own declaration does not hold. */
+  attached: ReadonlySet<InputDeclaration>;
   children: ReadonlyMap<string, BuiltCommand>;
-  /** The plugin whose lifecycle hook declared each input a hook declared, by its identity. */
-  declarers: ReadonlyMap<InputDeclaration, string>;
+  /** The plugin that contributed the Command, or one above it, and nothing for an application's. */
+  contributor: string | undefined;
   deprecated: string | undefined;
   description: string | undefined;
   dispatch: ((input: DispatchInput) => unknown) | undefined;
@@ -146,7 +146,11 @@ export interface CommandNodeHandle {
   readonly declared: Declared;
   readonly hasAction: boolean;
   readonly name: string;
+  /** Stands for the Command value, whichever edits an application made of its options. */
+  readonly origin: object;
   build(context: BuildContext): BuiltCommand;
+  /** The same Command with its options, at every depth, under the names the edits give them. */
+  edited(edits: PublicNames): CommandNodeHandle;
 }
 
 /**
@@ -154,6 +158,8 @@ export interface CommandNodeHandle {
  * that attached it, which a diagnostic about the child as a whole marks.
  */
 export interface AttachedChild {
+  /** The plugin whose `commands` list contributed the child, or nothing for the application's. */
+  readonly contributor?: string | undefined;
   readonly name: string;
   readonly node: CommandNodeHandle;
   readonly placement: Finding;
@@ -164,8 +170,8 @@ export interface AttachedChild {
  * a depth-first walk in attachment order.
  */
 export interface BuildContext {
-  /** The declared names of the options each plugin has attached so far, by its identity. */
-  attached: Map<string, Set<string>>;
+  /** The declared name of every option each plugin has contributed so far, by its identity. */
+  contributed: ReadonlyMap<string, Set<string>>;
   /** The plugin that contributed the Command being built, or nothing for an application's own. */
   contributor: string | undefined;
   /** The plugin whose `commands` list contributed each of the root's Commands, by its name. */
@@ -173,6 +179,8 @@ export interface BuildContext {
   descriptors: DescriptorRegistry;
   extensions: ExtensionRecords;
   globals: BuiltGlobals;
+  /** The plugin that contributed each input built so far, with its own names for the input. */
+  owners: Map<InputDeclaration, OwnInput>;
   /** The route from the root to the Command being built, which a lifecycle hook reads. */
   path: readonly string[];
   /** The call that attached the Command being built, or nothing for the root. */

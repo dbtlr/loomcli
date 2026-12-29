@@ -5,6 +5,7 @@
 //! extraction from [`InputValues`], so an action reads typed fields while plugins read by name.
 
 mod arguments;
+pub(crate) mod collisions;
 pub(crate) mod content;
 pub(crate) mod declared;
 pub(crate) mod groups;
@@ -26,7 +27,9 @@ pub use content::{Content, ContentKind, Stdin};
 pub use interaction::{
     ValueLink, missing_input_error, question_validation_context, validate_linked_value,
 };
-pub use option_edits::{EditOptions, OptionEdit, OptionEditor, OptionEdits};
+pub use option_edits::{
+    EditGlobals, EditOptions, OptionEdit, OptionEditor, OptionEdits, PluginEdits,
+};
 pub use options::{
     BooleanOpt, ContentOpt, CountOpt, DefaultValue, GlobalOptionDecl, Opt, OptionDecl, Polarity,
     StringOpt,

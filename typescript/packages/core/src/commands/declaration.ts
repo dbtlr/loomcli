@@ -6,6 +6,7 @@ import type { Content } from '../inputs/content.js';
 import type { StdinContext, Action, ActionContext } from '../invocation/types.js';
 import type { Out, OpenResult, ResultView } from '../output/types.js';
 import { validateLayer, extendStore } from '../plugins/extension.js';
+import type { OpenedGlobals } from '../plugins/plugin.js';
 import type { BuiltValues } from '../plugins/providers.js';
 import { viewEntries } from './results.js';
 import { portableName } from './rules.js';
@@ -164,7 +165,7 @@ function declaredChannel<Result>(out: Out<OpenResult>): Out<Result> {
  */
 export function declareAction<Args, Options, Globals, Result, Stdin extends StdinContext, Provided>(
   state: CommandState<Args, Options, Globals>,
-  handler: Action<Args, Globals & Options, Result, Stdin, Provided>,
+  handler: Action<Args, OpenedGlobals<Globals> & Options, Result, Stdin, Provided>,
   binds: {
     stdin: (source: Content | undefined, passthrough: string[]) => Stdin;
     provided: (values: BuiltValues) => Provided;
@@ -172,7 +173,7 @@ export function declareAction<Args, Options, Globals, Result, Stdin extends Stdi
 ): CommandState<Args, Options, Globals> {
   // The graph and the routed node stay getters, because a spread would build the graph on every run.
   const stored = (
-    context: ActionContext<Args, Globals & Options, OpenResult, BuiltValues> & {
+    context: ActionContext<Args, OpenedGlobals<Globals> & Options, OpenResult, BuiltValues> & {
       passthrough?: string[];
     },
   ): unknown =>
@@ -194,6 +195,7 @@ export function declareAction<Args, Options, Globals, Result, Stdin extends Stdi
       onSuspend: context.onSuspend,
       options: context.options,
       out: declaredChannel(context.out),
+      ownOption: context.ownOption,
       provided: binds.provided(context.provided),
       signal: context.signal,
       ...binds.stdin(context.stdin, context.passthrough ?? []),

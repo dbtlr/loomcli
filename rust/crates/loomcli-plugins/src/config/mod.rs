@@ -96,14 +96,16 @@ mod plugin {
     use std::sync::Arc;
 
     use loomcli_core::{
-        ConfigurationSource, Declarations, Error, GlobalInputs, InputSchema, InputValues, Inputs,
-        Issue, Opt, Plugin, Provider, ProviderContext, SourceContext, ValidationContext, Validator,
+        ConfigurationSource, Declarations, EditGlobals, Error, GlobalInputs, InputSchema,
+        InputValues, Inputs, Issue, Opt, OptionEdits, Plugin, Provider, ProviderContext,
+        SourceContext, ValidationContext, Validator,
     };
     use serde::de::DeserializeOwned;
 
     use super::extension::CONFIG_INPUT;
     use super::lookup::Reach;
     use super::shared::{Scene, Shared};
+    use super::strict::FileOptions;
     use super::{
         ConfigurationReader, IDENTITY, Strict, drop, links, pointer, settings, source, strict,
     };
@@ -183,6 +185,10 @@ mod plugin {
     }
 
     impl GlobalInputs for ConfigOptions {}
+
+    impl EditGlobals for ConfigOptions {
+        type Editor = OptionEdits;
+    }
 
     /// Where a configuration file is looked up. The lookup reads the project scope before the user
     /// scope whatever order the list gives, and a scope listed twice counts once.
@@ -485,7 +491,10 @@ mod plugin {
                     let scene = Scene {
                         graph: &context.graph,
                         host: &context.host,
-                        invoked_by: context.invoked_by,
+                        options: FileOptions::read(
+                            |name| context.own_option(name),
+                            context.invoked_by,
+                        ),
                         out: &context.out,
                         log: &context.log,
                         config: context.options.config.as_deref(),
@@ -493,7 +502,7 @@ mod plugin {
                         directory: directory.as_deref(),
                     };
                     let loaded = shared.load_once(&scene).await?;
-                    source::answer_all(&context, loaded, &shared.strict)
+                    source::answer_all(&context, loaded, &shared.strict, &scene.options.config)
                 }
             },
         )
@@ -518,7 +527,7 @@ mod plugin {
                 let scene = Scene {
                     graph: &context.graph,
                     host: &context.host,
-                    invoked_by: context.invoked_by,
+                    options: FileOptions::read(|name| context.own_option(name), context.invoked_by),
                     out: &context.out,
                     log: &context.log,
                     config: config.as_deref(),
@@ -530,13 +539,14 @@ mod plugin {
                     return Err(strict::failure(
                         loaded.file_issues,
                         Vec::new(),
-                        context.invoked_by,
+                        &scene.options.config,
                     )
                     .into());
                 }
                 drop::deserialize_passed::<T>(&loaded.document()).map_err(Error::from)
             }
-        });
+        })
+        .plugin(IDENTITY);
         Configuration { plugin, provider }
     }
 }

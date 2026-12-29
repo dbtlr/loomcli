@@ -12,8 +12,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use loomcli_core::{
-    Host, InputError, InputIdentity, InputKind, InputProblem, InvokedBy, Issue, LogFields,
-    OptionGroupKind, Phrase, inputs::display_word,
+    Host, InputError, InputProblem, Issue, LogFields, OptionGroupKind, Phrase, inputs::display_word,
 };
 
 use super::document::Value;
@@ -22,7 +21,7 @@ use super::reading::{
     Clause, ConfigurationReader, ReaderFormat, Reading, choose_parser, has_reader, parse_text,
     split_extension,
 };
-use super::strict;
+use super::strict::{self, FileOptions, OwnName};
 
 /// One line the lookup or the drop writes, by its level.
 #[derive(Clone, Debug)]
@@ -241,40 +240,32 @@ pub(crate) enum LookupFault {
 }
 
 impl LookupFault {
-    /// The usage failure: on the `config` option itself, named by its spelling, or by its declared
-    /// name in an invocation by name; or the exclusive group's form for the two options together.
-    pub(crate) fn error(&self, invoked_by: InvokedBy) -> InputError {
-        let by_name = invoked_by == InvokedBy::Name;
-        let spelling = |name: &str| {
-            if by_name {
-                name.to_owned()
-            } else {
-                format!("--{name}")
-            }
-        };
-        let identity = |name: &str| InputIdentity::new(true, InputKind::Option, name);
+    /// The usage failure: on the plugin's `config` option itself, or the exclusive group's form for
+    /// the two options together.
+    pub(crate) fn error(&self, options: &FileOptions) -> InputError {
         match self {
             LookupFault::Broken(message) => {
-                strict::failure(vec![message.clone()], Vec::new(), invoked_by)
+                strict::failure(vec![message.clone()], Vec::new(), &options.config)
             }
             LookupFault::Named(message) => {
-                let spelling = spelling("config");
+                let OwnName { input, spelling } = options.config.clone();
                 InputError::new(
                     messages::named_file_failure(&spelling, message),
                     vec![InputProblem::Invalid {
-                        input: identity("config"),
+                        input,
                         spelling,
                         issues: vec![Issue::new(message.clone())],
                     }],
                 )
             }
             LookupFault::Both => {
-                let spellings = vec![spelling("config"), spelling("no-config")];
+                let FileOptions { config, no_config } = options.clone();
+                let spellings = vec![config.spelling, no_config.spelling];
                 InputError::new(
                     messages::exclusive_file_options(&spellings),
                     vec![InputProblem::Group {
                         reason: OptionGroupKind::Exclusive,
-                        inputs: vec![identity("config"), identity("no-config")],
+                        inputs: vec![config.input, no_config.input],
                         spellings: spellings.clone(),
                         supplied: spellings,
                     }],

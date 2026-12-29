@@ -135,10 +135,6 @@ A [Developer Diagnostic](declaration-faults.md#developer-diagnostics) ends its b
 
 **Option declared twice.** An action reads the global options and its Command's own options from one options object, each under its declared name, and the global options, the application's and every installed plugin's, share every Command's one table of spellings. Two options with one name in either leave one of them unreadable.
 
-### @loomcli/core/option-edit-spelling
-
-**Option edit does not fit the option.** A short-only option has no long spelling, so its letter is the one way to supply it on a command line, and an alias would add the long spelling the option declares it does not have. An edit may replace the letter. It may not remove it or add an alias. An option marked for color, the background, or plain output has long spellings alone, because core reads them from argv before it parses, so an edit may not give it a letter.
-
 ### @loomcli/core/option-edit-unmatched
 
 **Option edit matches nothing.** An option edit names an option by the name its plugin or option set declares it under. An edit under any other name would change nothing, and the option would keep the name and spellings the edit meant to replace.
@@ -174,6 +170,10 @@ A [Developer Diagnostic](declaration-faults.md#developer-diagnostics) ends its b
 ### @loomcli/core/provider-name-taken
 
 **Provider name taken.** An action reads each provided value under its provider's name, so two different providers with one name among the providers a uses list reaches would leave one name for two values. The types reject two such providers whose types differ; core rejects two that share one type, such as two values one generic factory returns, where the list is declared.
+
+### @loomcli/core/provider-plugin
+
+**Provider states no plugin.** A provider that ships beside a plugin reads the plugin's options by the names the plugin declares, once it states the plugin's identity. Without it the provider reads the application's names, so an option the application renamed is missing or belongs to another owner under the name the provider asks for.
 
 ### @loomcli/core/quiet-mark
 

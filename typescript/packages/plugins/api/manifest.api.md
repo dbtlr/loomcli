@@ -8,7 +8,7 @@ import type { BooleanOption } from '@loomcli/core';
 import type { Plugin as Plugin_2 } from '@loomcli/core';
 
 // @public
-export function manifest(settings?: ManifestSettings): Plugin_2<ManifestOptions>;
+export function manifest(settings?: ManifestSettings): Plugin_2<ManifestOptions, {}, never>;
 
 // @public @sealed
 export type ManifestOptions = typeof options;

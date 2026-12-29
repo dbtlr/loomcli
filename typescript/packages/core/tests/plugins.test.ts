@@ -26,19 +26,19 @@ const thrown = [
   ],
   [
     'option-global-key',
-    'Option "help" is declared by plugin "@loomcli/help" and as a global option. Rename one declaration.',
+    'Option "help" is declared by plugin "@loomcli/help" and as a global option. Rename the option with withOptions(), rename the global option, or omit the plugin.',
   ],
   [
     'local-key',
-    'Option "help" is declared by plugin "@loomcli/help" and as a local option on Command "get". Rename the local option.',
+    'Option "help" is declared by plugin "@loomcli/help" and as a local option on Command "get". Rename the option with withOptions(), rename the Command\'s option, or omit the plugin.',
   ],
   [
     'two-plugin-keys',
-    'Option "verbose" is declared by plugin "@loomcli/log" and plugin "@acme/trace". Install one of them or rename the option.',
+    'Option "verbose" is declared by plugin "@loomcli/log" and plugin "@acme/trace". Rename the option with withOptions(), or install one of the two plugins.',
   ],
   [
     'option-spelling',
-    'Option spelling "-h" is used by plugin "@loomcli/help" option "help" and the global option "host". Change one declaration.',
+    'Option spelling "-h" is used by plugin "@loomcli/help" option "help" and the global option "host". Change the option\'s spelling with withOptions(), change the global option, or omit the plugin.',
   ],
   [
     'twin-descriptors',
@@ -162,7 +162,7 @@ const rejected = [
   ],
   [
     'hook-spelling-collision',
-    'Plugin "@loomcli/plugins/format" declares option "format" with spelling "-f" on Command "count", which "--file" already uses. Change one of the two spellings or omit the plugin.',
+    'Plugin "@loomcli/plugins/format" declares option "format" with spelling "-f" on Command "count", which "--file" already uses. Change the option\'s spelling with withOptions(), change the other option\'s, or omit the plugin.',
   ],
 ] satisfies [string, string][];
 

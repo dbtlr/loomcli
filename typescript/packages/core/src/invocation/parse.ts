@@ -1,4 +1,3 @@
-import { attachedOption } from '../commands/attach-hooks.js';
 import type { BuiltGraph } from '../commands/build.js';
 import type { ArgumentSlot, BuiltCommand, RoutedChild } from '../commands/types.js';
 import {
@@ -15,6 +14,7 @@ import {
 import type { InputDeclaration } from '../inputs/declarations.js';
 import { emptyValues, isDeclaredName, isSupplied } from '../inputs/options.js';
 import type { OptionValues, SpellingTable, TableSpelling } from '../inputs/options.js';
+import { ownOption } from '../inputs/own-names.js';
 import type { Phrase } from '../localization/phrase.js';
 import type { OptionClaim, UnknownOption } from '../plugins/types.js';
 import type { UnknownCommand } from './types.js';
@@ -465,7 +465,7 @@ interface ReadState {
   /** The Commands routing passed through to reach `command`, the nearest first. */
   above: PlacedCommand[];
   /** Only a full local parse can ask plugins to handle an unknown option. */
-  hooks: BuiltGraph['globals'] | undefined;
+  hooks: BuiltGraph | undefined;
   at: number;
   awaiting: AwaitingValue | undefined;
   command: BuiltCommand;
@@ -1011,7 +1011,7 @@ function claimOption(
     return undefined;
   }
   const { option, next } = unknownOccurrence(state.path, spelling, source);
-  for (const installed of hooks.plugins) {
+  for (const installed of hooks.globals.plugins) {
     const claim = installed.onUnknownOption?.(option);
     if (claim !== undefined) {
       return applyClaim(state, { identity: installed.identity, next, option }, claim);
@@ -1040,7 +1040,7 @@ function applyClaim(
     hold(state, new UnexpectedValueError(spelling, value ?? ''), false);
   } else {
     for (const replacement of claim.remap ?? []) {
-      applyReplacement(state, spelling, publicWord(state.command, source.identity, replacement));
+      applyReplacement(state, spelling, publicWord(state, source.identity, replacement));
     }
     return claim.takesValue && !attached ? 1 : 0;
   }
@@ -1049,21 +1049,36 @@ function applyClaim(
 
 /**
  * A remap word as the routed Command's table reads it. A long spelling the claiming plugin wrote
- * with the declared name of an option it attached there means that option, whatever the application
- * calls it. Every other word reads as it stands.
+ * with the declared name of an option it contributed there, a global option included, means that
+ * option, whatever the application calls it. Every other word reads as it stands.
  */
-function publicWord(command: BuiltCommand, identity: string, word: string): string {
+function publicWord(state: ReadState, identity: string, word: string): string {
   const [spelling = '', ...rest] = word.split('=');
   for (const prefix of ['--no-', '--']) {
     const own = spelling.startsWith(prefix)
-      ? attachedOption(command, identity, spelling.slice(prefix.length))
+      ? contributed(state, identity, spelling.slice(prefix.length))
       : undefined;
     const spelled = own && `${prefix}${own.name}`;
-    if (own && spelled && command.table.get(spelled)?.name === own.name) {
+    if (own && spelled && state.command.table.get(spelled)?.name === own.name) {
       return [spelled, ...rest].join('=');
     }
   }
   return word;
+}
+
+/** The option one plugin contributed to the routed Command, or globally, by its declared name. */
+function contributed(
+  { command, hooks }: ReadState,
+  identity: string,
+  name: string,
+): InputDeclaration | undefined {
+  return (
+    hooks &&
+    ownOption([...hooks.globals.inputs, ...command.inputs], name, {
+      owners: hooks.owners,
+      reader: { identity, names: 'declared' },
+    })
+  );
 }
 
 /** A replacement is a self-contained option word. Never borrow the operator's next word. */
@@ -1077,7 +1092,9 @@ function applyReplacement(state: ReadState, spelling: string, word: string): voi
     if (!('option' in occurrence) || !occurrence.option.global) {
       return false;
     }
-    const config = state.hooks?.inputs.find(({ name }) => name === occurrence.option.name)?.config;
+    const config = state.hooks?.globals.inputs.find(
+      ({ name }) => name === occurrence.option.name,
+    )?.config;
     return config?.color || config?.plain || config?.verbose || config?.quiet || config?.background;
   });
   if (early || !isOptionWord(word)) {
@@ -1230,7 +1247,7 @@ function readWords(
     faulted: new Set(),
     globalFault: false,
     heldBooleans: new Map(),
-    hooks: partial ? undefined : graph.globals,
+    hooks: partial ? undefined : graph,
     path: [],
     pending: [],
     positionals: [],

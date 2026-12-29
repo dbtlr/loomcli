@@ -1,5 +1,6 @@
 import type { Opener, StandardSchemaV1 } from '@loomcli/core';
 
+import { namedOption } from './own-option.js';
 import type { ConfigProvider } from './plugin.js';
 import { loadOnce } from './shared.js';
 import type { Shared } from './shared.js';
@@ -16,7 +17,7 @@ const none = 0;
 export function configOpener<Schema extends StandardSchemaV1, Directory extends string>(
   shared: Shared<Schema>,
 ): Opener<ConfigProvider<Schema, Directory>> {
-  return async ({ graph, host, invokedBy, log, options, out, style }) => {
+  return async ({ graph, host, invokedBy, log, options, out, ownOption, style }) => {
     const { held, output } = await loadOnce(shared, {
       graph,
       host,
@@ -24,10 +25,11 @@ export function configOpener<Schema extends StandardSchemaV1, Directory extends 
       log,
       options,
       out,
+      ownOption,
       style,
     });
     if (held.length > none) {
-      throw strictFailure(held, [], invokedBy);
+      throw strictFailure(held, [], namedOption({ invokedBy, ownOption }, 'config'));
     }
     return output;
   };

@@ -1,0 +1,23 @@
+{
+  "description": "A plugin's global options and the options its Commands declare, which the application renames to take their names.",
+  "cases": [
+    {"id":"option-edits-both","app":"option-edits","argv":["pack","--audit","Ada","--config","release","--trace","--detail","debug"],"note":"Two owners of one name, each value its own."},
+    {"id":"option-edits-command","app":"option-edits","argv":["report","--layout","wide","--force"]},
+    {"id":"option-edits-command-both","app":"option-edits","argv":["report","--config","release","--layout","wide"],"note":"The plugin's action reads its own config, never the application's."},
+    {"id":"option-edits-child","app":"option-edits","argv":["report","send","--layout","ada.json"]},
+    {"id":"option-edits-old-name","app":"option-edits","argv":["report","--config","release"],"note":"The released name reaches the application's global option."},
+    {"id":"option-edits-old-global-name","app":"option-edits","argv":["pack","--level","debug"],"note":"A rename keeps no old spelling."},
+    {"id":"option-edits-short","app":"option-edits","argv":["report","-af"],"note":"A rename leaves the short spelling."},
+    {"id":"option-edits-environment","app":"option-edits","argv":["pack"],"env":{"KIT_AUDIT":"1","KIT_CONFIG":"nightly"},"note":"The variable the plugin declared still activates its middleware."},
+    {"id":"option-edits-default-alone","app":"option-edits","argv":["pack"],"note":"A declared default activates nothing."},
+    {"id":"option-edits-old-name-activates-nothing","app":"option-edits","argv":["pack","--audit","Ada"]},
+    {"id":"option-edits-held-fault","app":"option-edits","argv":["report","send","--layout","x","--trace"]},
+    {"id":"option-edits-rejected-global","app":"option-edits","argv":["pack","--detail","all","--config","release"]},
+    {"id":"option-edits-unknown-option","app":"option-edits","argv":["pack","--audit","Ada","--trace","--detail","debug","--bogus"]},
+    {"id":"option-edits-unknown-command","app":"option-edits","argv":["--audit","Ada","--trace","nope"]},
+    {"id":"option-edits-help-pack","app":"option-edits","argv":["pack","--help"]},
+    {"id":"option-edits-help-report","app":"option-edits","argv":["report","--help"]},
+    {"id":"option-edits-help-send","app":"option-edits","argv":["report","send","--help"]},
+    {"id":"option-edits-manifest","app":"option-edits","argv":["--manifest"]}
+  ]
+}

@@ -144,18 +144,25 @@ pub(crate) fn resolve_link<I, R: 'static>(
             )
         }
         Some(ValueLink::Option { name, .. }) => {
-            if context
-                .graph
-                .globals
-                .iter()
-                .any(|input| input.name() == name)
-            {
-                return Err(invalid(
-                    format!("The question \"{message}\" links global option \"{name}\"."),
-                    "Link a local option of the routed Command.",
-                ));
-            }
-            let Some(option) = command.options.iter().find(|input| input.name() == name) else {
+            // The action's name for the option, so a plugin's question keeps its link after a
+            // rename, and else the public name of another owner's option on the Command.
+            let node = context.own_option(name).or_else(|| {
+                let mut options = command.options.iter();
+                options.find(|option| option.name() == name).cloned()
+            });
+            let local = node.as_ref().filter(|node| {
+                command
+                    .options
+                    .iter()
+                    .any(|option| option.name() == node.name())
+            });
+            let Some(option) = local else {
+                if node.is_some() {
+                    return Err(invalid(
+                        format!("The question \"{message}\" links global option \"{name}\"."),
+                        "Link a local option of the routed Command.",
+                    ));
+                }
                 return Err(invalid(
                     format!(
                         "The question \"{message}\" links option \"{name}\", which {} does not declare.",
@@ -164,7 +171,7 @@ pub(crate) fn resolve_link<I, R: 'static>(
                     "Link a local option of the routed Command.",
                 ));
             };
-            check_kind(option, kind, message)?;
+            check_kind(option, name, kind, message)?;
             let declared = match option.as_ref() {
                 OptionNode::String(string) => string.default.as_ref().map(|d| d.value.clone()),
                 _ => None,
@@ -189,8 +196,7 @@ pub(crate) fn resolve_link<I, R: 'static>(
     })
 }
 
-fn check_kind(option: &OptionNode, kind: LinkKind, message: &str) -> Result<(), Error> {
-    let name = option.name();
+fn check_kind(option: &OptionNode, name: &str, kind: LinkKind, message: &str) -> Result<(), Error> {
     match kind {
         LinkKind::Multiselect => {
             if !matches!(option, OptionNode::String(string) if string.multiple && string.arity.is_none())

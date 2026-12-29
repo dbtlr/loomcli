@@ -9,17 +9,17 @@ use crate::__private::{AttachedState, PluginState};
 use crate::application::declaration::ApplicationDeclaration;
 use crate::commands::OptionSet;
 use crate::commands::declaration::{
-    CommandDeclaration, GlobalTable, InputDeclaration, OptionOwner, check_local_options,
+    CommandDeclaration, GlobalTable, InputDeclaration, check_local_options,
 };
 use crate::diagnostics::{DiagnosticParts, DiagnosticRule, Finding, Literal, rules};
 use crate::failures::wording::{as_sentence, command_subject, quoted, reason_of};
 use crate::failures::{DeclarationError, Error};
+use crate::inputs::collisions::own_name_taken;
 use crate::inputs::table::{self, InputSite, Role, ScopeOption, Spelling, spelling_mark};
 use crate::plugins::AttachedCommand;
 use crate::plugins::extension::DescriptorRegistry;
-use crate::plugins::hooks::HookInput;
-use crate::plugins::plugin::{OWN_NAME_CORRECTION, plugin_receiver};
-use crate::plugins::wording::plugin_sentence;
+use crate::plugins::plugin::plugin_receiver;
+use crate::plugins::wording::{Holder, OptionPhrase, plugin_sentence};
 
 use super::CommandGraph;
 use super::build::result_node;
@@ -49,8 +49,8 @@ pub(crate) fn attach_hooks(
     Ok(Arc::new(declared))
 }
 
-/// An option edit that renames nothing: the plugin neither declares its key in its local option set
-/// nor attached it to any Command below `root`.
+/// An option edit that renames nothing: the plugin contributed no option its key names, as a global
+/// option, in its local option set, or on any Command from `root` down.
 fn check_edits(
     root: &CommandDeclaration,
     plugins: &[Arc<PluginState>],
@@ -58,14 +58,17 @@ fn check_edits(
     for plugin in plugins {
         let identity = &plugin.identity;
         for rename in plugin.edits.iter() {
-            if !plugin.declares_local(&rename.declared)
-                && !root.attaches(identity, &rename.declared)
+            if !plugin.declares_global(&rename.declared)
+                && !plugin.declares_local(&rename.declared)
+                && !root.any_option(&|option| {
+                    option.declared == rename.declared && option.owned_by(identity)
+                })
             {
                 return Err(rename.unmatched(
                     &plugin_receiver(identity),
                     &plugin_sentence(identity),
-                    "which no Command in this application received from it",
-                    "Name an option the plugin attaches, or remove the edit.",
+                    "which it adds nowhere in this application",
+                    "Name an option the plugin adds, or remove the edit.",
                 ));
             }
         }
@@ -84,22 +87,25 @@ fn attach_tree(
 ) -> Result<(), DeclarationError> {
     let children = std::mem::take(&mut command.children);
     let contributor = command.contributed_by.as_ref().or(contributor).cloned();
-    let (mut attached, hooked) = run_hooks(
+    let mut attached = run_hooks(
         std::mem::take(command),
         path,
         contributor.clone(),
         &application.plugins,
         registry,
     )?;
-    if !hooked.is_empty() {
-        check_attached_inputs(&attached, &hooked, path, &application.global_table)?;
+    let hooked = attached
+        .inputs
+        .iter()
+        .any(|input| input.attached_by().is_some());
+    if hooked {
+        check_attached_inputs(&attached, path, &application.global_table)?;
         check_hooked_command(&attached, path, &application.global_table)?;
     }
     attached.children = children;
-    if !hooked.is_empty() && !path.is_empty() {
+    if hooked && !path.is_empty() {
         attached.check_finished(path, None)?;
     }
-    attached.attached_by = hooked;
     *command = attached;
     for child in &mut command.children {
         let mut child_path = path.to_vec();
@@ -133,7 +139,7 @@ fn run_hooks(
     contributor: Option<Arc<str>>,
     plugins: &[Arc<PluginState>],
     registry: &mut DescriptorRegistry,
-) -> Result<(CommandDeclaration, Vec<HookInput>), DeclarationError> {
+) -> Result<CommandDeclaration, DeclarationError> {
     let (record, owners) = command.extensions.publish();
     let result = result_node(&command);
     let mut attached = AttachedCommand {
@@ -143,7 +149,6 @@ fn run_hooks(
             identity: String::new(),
             edits: Arc::default(),
             contributor,
-            hooked: Vec::new(),
             registry: registry.clone(),
             record,
             owners,
@@ -167,7 +172,7 @@ fn run_hooks(
     }
     let state = attached.inner;
     *registry = state.registry;
-    Ok((state.command, state.hooked))
+    Ok(state.command)
 }
 
 /// The fault a hook that returned an error other than a `DeclarationError` is.
@@ -205,17 +210,8 @@ fn input_site(
     }
 }
 
-/// Which declaration holds a name an attached input wants.
-#[derive(Clone, Copy)]
-enum Holder {
-    Argument,
-    Global,
-    Local,
-    Plugin,
-}
-
 /// What one attached input's name collides with: the clause naming the holder, the kind of input
-/// that holds it, the scope that holds it, and the finding for the declaration.
+/// that holds it, whose it is, and the finding for the declaration.
 struct Collision {
     clause: String,
     argument: bool,
@@ -228,67 +224,114 @@ impl Collision {
     /// first. The rest follows the declaration that holds the name: the author can rename their
     /// own, and not another plugin's.
     fn correction(&self, attached_argument: bool) -> &'static str {
-        let renames = !attached_argument && !self.argument;
-        match (self.holder, renames) {
-            (Holder::Argument, _) => "Rename the Command's argument or omit the plugin.",
-            (Holder::Global, false) => "Rename the global option or omit the plugin.",
-            (Holder::Global, true) => {
-                "Rename the option with with_options(), rename the global option, or omit the plugin."
-            }
-            (Holder::Local, false) => "Rename the Command's option or omit the plugin.",
-            (Holder::Local, true) => {
-                "Rename the option with with_options(), rename the Command's option, or omit the plugin."
-            }
-            (Holder::Plugin, false) => "Install one of them.",
-            (Holder::Plugin, true) => {
-                "Rename the option with with_options(), or install one of the two plugins."
-            }
+        if !attached_argument && !self.argument {
+            return self.holder.rename_correction();
+        }
+        match self.holder {
+            Holder::Argument => Holder::Argument.rename_correction(),
+            Holder::Global => "Rename the global option or omit the plugin.",
+            Holder::Local => "Rename the Command's option or omit the plugin.",
+            Holder::Plugin => "Install one of them.",
+            Holder::Own => "Rename one of the two in the plugin.",
         }
     }
 }
 
-/// One attached input as a sentence names it, with the name an edit gave it when one did.
-fn named_input(entry: &HookInput) -> String {
-    let kind = if entry.argument { "argument" } else { "option" };
-    let own = format!("{kind} {}", quoted(&entry.declared));
-    if entry.declared == entry.name {
-        own
-    } else {
-        format!("{own}, renamed {},", quoted(&entry.name))
+/// An input a plugin attached to the Command a build visits.
+struct Attached<'a> {
+    identity: &'a str,
+    input: &'a InputDeclaration,
+}
+
+impl Attached<'_> {
+    /// The input as a sentence that goes on after it names it.
+    fn phrase(&self) -> String {
+        let kind = if self.input.is_argument() {
+            "argument"
+        } else {
+            "option"
+        };
+        OptionPhrase::named(kind, self.input.declared(), self.input.name()).inside()
+    }
+
+    /// Whose an input under one of this one's names is.
+    fn holder_of(&self, owner: Option<&str>, application: Holder) -> Holder {
+        match owner {
+            Some(identity) if identity == self.identity => Holder::Own,
+            Some(_) => Holder::Plugin,
+            None => application,
+        }
     }
 }
 
+/// How a sentence names the option of the plugin `identity` that holds a name: `unnamed`, or by the
+/// option's declared name where the two differ.
+fn plugin_clause(identity: &str, declared: &str, name: &str, unnamed: String) -> String {
+    if declared == name {
+        return unnamed;
+    }
+    format!(
+        "{} of plugin {}",
+        OptionPhrase::named("option", declared, name).inside(),
+        quoted(identity)
+    )
+}
+
 /// A second option of one plugin's under a declared name it already uses, whatever their public
-/// names, because its middleware could not tell the two apart: what holds the name, and its finding.
+/// names, because its own code could not tell the two apart: the name, what holds it, and its finding.
+/// An option its Command declares under that name stands beside it while a set's edits keep the two
+/// apart, which an application's edit of the shared key does not.
 fn repeated_declaration(
-    entry: &HookInput,
-    earlier: (&[HookInput], &[InputDeclaration]),
+    entry: &Attached<'_>,
+    earlier: &[Attached<'_>],
     command: &CommandDeclaration,
     path: &[String],
     globals: &GlobalTable,
-) -> Option<(&'static str, Finding)> {
-    if entry.argument {
+) -> Option<(String, &'static str, Finding)> {
+    let InputDeclaration::Option(option) = entry.input else {
         return None;
+    };
+    let declared = entry.input.declared();
+    let repeats = |input: &InputDeclaration| !input.is_argument() && input.declared() == declared;
+    let finding =
+        |input| input_site(command, path, input).named(Some(&declarer_note(entry.identity)));
+    if let Some(twin) = earlier
+        .iter()
+        .find(|other| other.identity == entry.identity && repeats(other.input))
+    {
+        return Some((
+            declared.to_owned(),
+            "another option it attached",
+            finding(twin.input),
+        ));
     }
-    let twin = earlier.0.iter().zip(earlier.1).find(|(other, _)| {
-        !other.argument && other.identity == entry.identity && other.declared == entry.declared
+    let own = command.inputs.iter().find(|input| {
+        let InputDeclaration::Option(held) = input else {
+            return false;
+        };
+        input.attached_by().is_none()
+            && held.owned_by(entry.identity)
+            && (held.given == option.given || (held.name == option.name && repeats(input)))
     });
-    if let Some((_, input)) = twin {
-        let note = declarer_note(&entry.identity);
-        let finding = input_site(command, path, input).named(Some(&note));
-        return Some(("another option it attached", finding));
+    if let Some(own) = own {
+        let shared = if repeats(own) {
+            declared
+        } else {
+            &option.given
+        };
+        return Some((
+            shared.to_owned(),
+            "an option it declares there",
+            finding(own),
+        ));
     }
-    globals
-        .entry(&entry.declared)
-        .filter(|global| {
-            matches!(&global.owner, OptionOwner::Plugin(identity) if *identity == entry.identity)
-        })
-        .map(|global| {
-            (
-                "a global option of its own",
-                global.site.named(Some("its global option")),
-            )
-        })
+    globals.plugins_own(entry.identity, declared).map(|global| {
+        (
+            declared.to_owned(),
+            "a global option of its own",
+            global.site.named(Some("its global option")),
+        )
+    })
 }
 
 /// The rule one name collision breaks: two options or two arguments break the rule the
@@ -302,20 +345,25 @@ fn collision_rule(declared_argument: bool, held_argument: bool) -> DiagnosticRul
     }
 }
 
-/// One spelling the scope already holds: the form its option is named by, and the place that
-/// declared it.
+/// One spelling the scope already holds: the form its option is named by, the plugin that
+/// contributed the option, what it is when the application did, and the place that declared it.
 struct Claimed {
     spelling: String,
     form: String,
-    finding: Option<Finding>,
+    owner: Option<String>,
+    application: Holder,
+    finding: Finding,
 }
+
+/// Who holds a spelling, and where its option was declared.
+type Place = (Option<String>, Holder, Finding);
 
 /// The spellings one compiled table holds, each with its option's long form, or the spelling itself
 /// where the option declares none.
 fn claim_spellings(
     claimed: &mut Vec<Claimed>,
     compiled: &[(String, Spelling)],
-    place: impl Fn(&str, Role) -> Option<Finding>,
+    place: impl Fn(&str, Role) -> Option<Place>,
 ) {
     for (spelling, entry) in compiled {
         if claimed.iter().any(|known| &known.spelling == spelling) {
@@ -325,10 +373,15 @@ fn claim_spellings(
             .iter()
             .find(|(_, other)| other.name == entry.name && other.role == Role::Long)
             .map_or_else(|| spelling.clone(), |(long, _)| long.clone());
+        let Some((owner, application, finding)) = place(&entry.name, entry.role) else {
+            continue;
+        };
         claimed.push(Claimed {
             spelling: spelling.clone(),
             form,
-            finding: place(&entry.name, entry.role),
+            owner,
+            application,
+            finding,
         });
     }
 }
@@ -339,80 +392,78 @@ fn claim_spellings(
 /// hook's input and one for the declaration that already holds the name or spelling.
 fn check_attached_inputs(
     command: &CommandDeclaration,
-    hooked: &[HookInput],
     path: &[String],
     globals: &GlobalTable,
 ) -> Result<(), DeclarationError> {
     let subject = command_subject(command.name.as_deref());
-    // The hook inputs sit after the author's, in the order the hooks declared them.
-    let first_hooked = command.inputs.len() - hooked.len();
-    let (authored, attached) = command.inputs.split_at(first_hooked);
+    let attached: Vec<Attached<'_>> = command
+        .inputs
+        .iter()
+        .filter_map(|input| {
+            let identity = input.attached_by()?;
+            Some(Attached { identity, input })
+        })
+        .collect();
+    let authored: Vec<&InputDeclaration> = command
+        .inputs
+        .iter()
+        .filter(|input| input.attached_by().is_none())
+        .collect();
+    let owned = |identity: &str| format!("an option of plugin {}", quoted(identity));
     let mut claimed: Vec<Claimed> = Vec::new();
     claim_spellings(&mut claimed, &globals.table, |name, role| {
         let entry = globals.entry(name)?;
-        let note = match &entry.owner {
-            OptionOwner::Plugin(identity) => format!("an option of plugin {}", quoted(identity)),
-            OptionOwner::Application => format!("the global option {}", quoted(name)),
-        };
-        Some(entry.site.finding(&spelling_mark(role)).note(note))
+        let owner = entry.owner.plugin();
+        let note = owner.map_or_else(|| format!("the global option {}", quoted(name)), owned);
+        let finding = entry.site.finding(&spelling_mark(role)).note(note);
+        Some((owner.map(str::to_owned), Holder::Global, finding))
     });
-    let locals: Vec<(String, InputSite, &crate::inputs::OptionDecl)> = authored
+    let scope: Vec<ScopeOption<'_>> = authored
         .iter()
         .filter_map(|input| match input {
-            InputDeclaration::Option(option) => Some((
-                option.name.clone(),
-                input_site(command, path, input),
-                &option.decl,
-            )),
+            InputDeclaration::Option(option) => {
+                Some(option.scoped(input_site(command, path, input)))
+            }
             InputDeclaration::Argument(_) => None,
-        })
-        .collect();
-    let scope: Vec<ScopeOption<'_>> = locals
-        .iter()
-        .map(|(name, site, decl)| ScopeOption {
-            name,
-            decl,
-            site: site.clone(),
         })
         .collect();
     if let Ok(compiled) = table::compile(&scope, &subject) {
         claim_spellings(&mut claimed, &compiled, |name, role| {
-            let (_, site, _) = locals.iter().find(|(known, _, _)| known == name)?;
-            Some(
-                site.finding(&spelling_mark(role))
-                    .note(format!("the local option {}", quoted(name))),
-            )
+            let option = scope.iter().find(|known| known.name == name)?;
+            let note = option
+                .owner
+                .map_or_else(|| format!("the local option {}", quoted(name)), owned);
+            let finding = option.site.finding(&spelling_mark(role)).note(note);
+            Some((option.owner.map(str::to_owned), Holder::Local, finding))
         });
     }
-    let authored: Vec<&InputDeclaration> = authored.iter().collect();
-    for (index, (entry, input)) in hooked.iter().zip(attached).enumerate() {
-        let site = input_site(command, path, input);
-        let note = declarer_note(&entry.identity);
-        let earlier = (&hooked[..index], &attached[..index]);
+    for (index, entry) in attached.iter().enumerate() {
+        let site = input_site(command, path, entry.input);
+        let note = declarer_note(entry.identity);
+        let earlier = &attached[..index];
         // A plugin's own repeated name comes first, because no rename resolves it.
-        if let Some((clause, held)) = repeated_declaration(entry, earlier, command, path, globals) {
-            return Err(DeclarationError::new(
-                rules::OPTION_DECLARED_TWICE,
-                DiagnosticParts::new(format!(
-                    "Plugin {} attaches option {} to {subject} and uses that name for {clause}.",
-                    quoted(&entry.identity),
-                    quoted(&entry.declared),
-                ))
-                .finding(site.named(Some(&note)))
-                .finding(held)
-                .correction(OWN_NAME_CORRECTION),
+        if let Some((name, clause, held)) =
+            repeated_declaration(entry, earlier, command, path, globals)
+        {
+            return Err(own_name_taken(
+                entry.identity,
+                &format!("attaches option {} to {subject}", quoted(&name)),
+                clause,
+                &site,
+                held,
             ));
         }
         if let Some(collision) = collision_of(entry, earlier, command, path)
             .or_else(|| authored_collision(entry, command, path, globals, &authored))
         {
-            let correction = collision.correction(entry.argument);
+            let argument = entry.input.is_argument();
+            let correction = collision.correction(argument);
             return Err(DeclarationError::new(
-                collision_rule(entry.argument, collision.argument),
+                collision_rule(argument, collision.argument),
                 DiagnosticParts::new(format!(
                     "Plugin {} declares {} on {subject}, which is already declared as {}.",
-                    quoted(&entry.identity),
-                    named_input(entry),
+                    quoted(entry.identity),
+                    entry.phrase(),
                     collision.clause
                 ))
                 .finding(site.named(Some(&note)))
@@ -420,39 +471,38 @@ fn check_attached_inputs(
                 .correction(correction),
             ));
         }
-        let InputDeclaration::Option(option) = input else {
+        let InputDeclaration::Option(option) = entry.input else {
             continue;
         };
-        let own = [ScopeOption {
-            name: &option.name,
-            decl: &option.decl,
-            site: site.clone(),
-        }];
+        let own = [option.scoped(site.clone())];
         let compiled = table::compile(&own, &subject)?;
         for (spelling, spelled) in &compiled {
             if let Some(used) = claimed.iter().find(|known| &known.spelling == spelling) {
-                let mut parts = DiagnosticParts::new(format!(
+                let parts = DiagnosticParts::new(format!(
                     "Plugin {} declares {} with spelling {} on {subject}, which {} already uses.",
-                    quoted(&entry.identity),
-                    named_input(entry),
+                    quoted(entry.identity),
+                    entry.phrase(),
                     quoted(spelling),
                     quoted(&used.form)
                 ))
                 .finding(
                     site.finding(&spelling_mark(spelled.role))
                         .note(note.clone()),
-                );
-                if let Some(finding) = &used.finding {
-                    parts = parts.finding(finding.clone());
-                }
+                )
+                .finding(used.finding.clone());
+                let holder = entry.holder_of(used.owner.as_deref(), used.application);
                 return Err(DeclarationError::new(
                     rules::SPELLING_TAKEN,
-                    parts.correction("Change one of the two spellings or omit the plugin."),
+                    parts.correction(holder.respell_correction()),
                 ));
             }
         }
         claim_spellings(&mut claimed, &compiled, |_, role| {
-            Some(site.finding(&spelling_mark(role)).note(note.clone()))
+            Some((
+                Some(entry.identity.to_owned()),
+                Holder::Plugin,
+                site.finding(&spelling_mark(role)).note(note.clone()),
+            ))
         });
     }
     Ok(())
@@ -460,65 +510,93 @@ fn check_attached_inputs(
 
 /// A collision with an input an earlier hook declared on the Command.
 fn collision_of(
-    entry: &HookInput,
-    earlier: (&[HookInput], &[InputDeclaration]),
+    entry: &Attached<'_>,
+    earlier: &[Attached<'_>],
     command: &CommandDeclaration,
     path: &[String],
 ) -> Option<Collision> {
-    let (hooked, inputs) = earlier;
-    let position = hooked
-        .iter()
-        .position(|known| known.name == entry.name && !known.argument)
-        .or_else(|| hooked.iter().position(|known| known.name == entry.name))?;
-    let (held, input) = (hooked.get(position)?, inputs.get(position)?);
-    let kind = if held.argument { "argument" } else { "option" };
+    let name = entry.input.name();
+    let mut under = earlier.iter().filter(|known| known.input.name() == name);
+    let first = under.next()?;
+    let held = if first.input.is_argument() {
+        under
+            .find(|known| !known.input.is_argument())
+            .unwrap_or(first)
+    } else {
+        first
+    };
+    let argument = held.input.is_argument();
+    let kind = if argument { "argument" } else { "option" };
+    let clause = plugin_clause(
+        held.identity,
+        held.input.declared(),
+        name,
+        format!("an {kind} plugin {} attached", quoted(held.identity)),
+    );
     Some(Collision {
-        clause: format!("an {kind} plugin {} attached", quoted(&held.identity)),
-        argument: held.argument,
-        holder: Holder::Plugin,
-        held: input_site(command, path, input).named(Some(&declarer_note(&held.identity))),
+        clause,
+        argument,
+        holder: entry.holder_of(Some(held.identity), Holder::Plugin),
+        held: input_site(command, path, held.input).named(Some(&declarer_note(held.identity))),
     })
 }
 
 /// A collision with what the Command's author, the global table, or another plugin's options hold:
 /// a local option, then a global or plugin option, then an argument.
 fn authored_collision(
-    entry: &HookInput,
+    entry: &Attached<'_>,
     command: &CommandDeclaration,
     path: &[String],
     globals: &GlobalTable,
     authored: &[&InputDeclaration],
 ) -> Option<Collision> {
+    let name = entry.input.name();
     let named = |argument: bool| {
-        authored.iter().copied().find(|input| match input {
-            InputDeclaration::Argument(held) => argument && held.name == entry.name,
-            InputDeclaration::Option(held) => !argument && held.name == entry.name,
-        })
+        authored
+            .iter()
+            .copied()
+            .find(|held| held.is_argument() == argument && held.name() == name)
+    };
+    let owned = |identity: &str, declared: &str| {
+        plugin_clause(
+            identity,
+            declared,
+            name,
+            format!("an option of plugin {}", quoted(identity)),
+        )
     };
     if let Some(local) = named(false) {
+        let owner = local
+            .contributor()
+            .map(|contributor| &*contributor.identity);
+        let site = input_site(command, path, local);
         return Some(Collision {
-            clause: "a local option".to_owned(),
+            clause: owner.map_or_else(
+                || "a local option".to_owned(),
+                |identity| owned(identity, local.declared()),
+            ),
             argument: false,
-            holder: Holder::Local,
-            held: input_site(command, path, local).named(Some("the local option")),
+            holder: entry.holder_of(owner, Holder::Local),
+            held: match owner {
+                Some(identity) => site.named(Some(&declarer_note(identity))),
+                None => site.named(Some("the local option")),
+            },
         });
     }
-    if let Some(global) = globals.entry(&entry.name) {
-        return Some(match &global.owner {
-            OptionOwner::Plugin(identity) => {
-                let clause = format!("an option of plugin {}", quoted(identity));
-                Collision {
-                    held: global.site.named(Some(&clause)),
-                    clause,
-                    argument: false,
-                    holder: Holder::Plugin,
-                }
-            }
-            OptionOwner::Application => Collision {
-                clause: "a global option".to_owned(),
-                argument: false,
-                holder: Holder::Global,
-                held: global.site.named(Some("the global option")),
+    if let Some(global) = globals.entry(name) {
+        let owner = global.owner.plugin();
+        return Some(Collision {
+            clause: owner.map_or_else(
+                || "a global option".to_owned(),
+                |identity| owned(identity, &global.declared),
+            ),
+            argument: false,
+            holder: entry.holder_of(owner, Holder::Global),
+            held: match owner {
+                Some(identity) => global
+                    .site
+                    .named(Some(&format!("an option of plugin {}", quoted(identity)))),
+                None => global.site.named(Some("the global option")),
             },
         });
     }

@@ -18,7 +18,7 @@ export type ManifestOptions = typeof options;
 export interface ManifestSettings {
   readonly short?: NonNullable<BooleanOption['short']>;
 }
-export declare function manifest(settings?: ManifestSettings): Plugin<ManifestOptions>;
+export declare function manifest(settings?: ManifestSettings): Plugin<ManifestOptions, {}, never>;
 
 // The document the option prints, as JSON. The package exports no type for it.
 interface ManifestDocument {

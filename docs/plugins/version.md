@@ -14,7 +14,7 @@ export interface VersionSettings {
   readonly extended?: boolean;
 }
 
-export declare function version(settings?: VersionSettings): Plugin<VersionOptions>;
+export declare function version(settings?: VersionSettings): Plugin<VersionOptions, {}, never>;
 
 // @loomcli/plugins/version/views
 import type { CommandGraph, DeclaredView, ReleaseFacts } from '@loomcli/core';

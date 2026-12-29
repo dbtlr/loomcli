@@ -1,6 +1,5 @@
-import { attachedOption } from '../commands/attach-hooks.js';
+import { actionReader } from '../commands/build.js';
 import type { BuiltGraph } from '../commands/build.js';
-import { frozenValues } from '../commands/globals.js';
 import { optionsOf } from '../commands/inputs.js';
 import type { DispatchInput, BuiltCommand } from '../commands/types.js';
 import type { InvokedBy, LoomError } from '../failures/errors.js';
@@ -13,12 +12,14 @@ import {
 import { underCI } from '../host/host.js';
 import type { Host } from '../host/types.js';
 import type { Content } from '../inputs/content.js';
+import { rememberReading } from '../inputs/context.js';
 import type {
   InputPlaces,
   DeclaredValues,
   OptionInput,
   InputDeclaration,
   Provenance,
+  SuppliedValues,
 } from '../inputs/declarations.js';
 import type { ValidatedInputs } from '../inputs/ledger.js';
 import { ValidationLedger } from '../inputs/ledger.js';
@@ -32,6 +33,8 @@ import {
   booleanValue,
   withdrawFill,
 } from '../inputs/options.js';
+import { namedFor, ownOption, validatorReader } from '../inputs/own-names.js';
+import type { NameReader } from '../inputs/own-names.js';
 import type { SourceOutcome } from '../inputs/sources.js';
 import { fillInputs } from '../inputs/sources.js';
 import { suppliedInputs } from '../inputs/supplied.js';
@@ -49,11 +52,18 @@ import type {
   DeclaredResult,
   ResultTransform,
 } from '../output/types.js';
-import type { OpenerScope, RunValues, AnyProvider, BuildOutcome } from '../plugins/providers.js';
+import type {
+  AnyProvider,
+  BuildOutcome,
+  OpenerScope,
+  ReleasedNames,
+  RunValues,
+} from '../plugins/providers.js';
 import type { LaneHandlers } from '../signals/signal-lane.js';
 import { echoesCancellation } from '../signals/signals.js';
 import type { ContextualStyle } from '../style/style.js';
 import { snapshot } from '../support/plain.js';
+import { ownGlobalNode, ownOptionReader } from './own-options.js';
 import type { ParsedInvocation } from './parse.js';
 import { candidatesOf } from './parse.js';
 import type { ActionChannel, Request, ActionContext } from './types.js';
@@ -101,24 +111,32 @@ export interface DispatchInvocation {
 /** Whether the boundary dispatched the action, or a cancellation during the build stopped it first. */
 export type DispatchOutcome = 'dispatched' | 'cancelled';
 
+/** Every global option's validated value under the names one plugin's code reads, or the public ones. */
+type GlobalValues = (identity: string | undefined) => Readonly<Record<string, unknown>>;
+
+/** The reader a plugin's code is, wherever it reads its options by declared names. */
+function declaredReader(identity: string | undefined): NameReader {
+  return identity === undefined ? undefined : { identity, names: 'declared' };
+}
+
 /**
  * One invocation prepared ahead of the middleware chain. `'ready'` carries the request a middleware
  * reads and the call that dispatches; `'held'` carries the fault this phase found, which core
  * raises at the dispatch boundary and never before, so a takeover swallows it. `result` is what the
  * routed Command declared, whose views a middleware selects among, on either shape. `globals` holds
  * the globals table's values after the input-source stage, which activation and each plugin's
- * spellings read on either shape. `options` is every global option's validated value, which every
- * middleware reads, or `null` when a global option has a structural fault or was rejected, or the
+ * spellings read on either shape. `options` answers every global option's validated value under the
+ * names one plugin reads, or, for no plugin, the public names, or is `null` when a global option has a structural fault or was rejected, or the
  * values could not be read. `own` answers one plugin's `ownOptions`: each option the plugin
- * declared, its own global options and the local options its hook declared on the routed Command,
+ * declared, its own global options and the local options it contributed to the routed Command,
  * that validated in this run, whatever fault is held for another input.
  */
 export type Prepared = {
   /** Lazy lookup for an unknown command, scoped to the plugin making the read. */
   routingOption?: (identity: string, name: string) => Promise<unknown>;
   globals: OptionValues;
-  options: Readonly<Record<string, unknown>> | null;
-  own: (identity: string, inputs: readonly OptionInput[]) => Readonly<Record<string, unknown>>;
+  options: GlobalValues | null;
+  own: (identity: string) => Readonly<Record<string, unknown>>;
   result: DeclaredResult | undefined;
 } & (
   | {
@@ -270,6 +288,11 @@ async function fillScope(
     log: invocation.logFor,
     offer: invocation.offer,
     out: invocation.out,
+    ownOption: (identity) =>
+      ownOptionReader(
+        { graph, inspected: invocation.inspected, path: routed.path },
+        declaredReader(identity),
+      ),
     plugins: graph.globals.plugins,
     request: (input, global) =>
       requestNode(invocation.inspected(), routed.path, { global, name: input.name }),
@@ -314,8 +337,10 @@ function validateInvocation(
     ledger,
     named: invocation.invokedBy === 'name' ? { unlowered: routed.unlowered } : undefined,
     optionGroups: local && only === undefined ? routed.command.optionGroups : [],
+    owners: graph.owners,
     passthrough: local?.passthrough ?? [],
     places: invocation.places,
+    routed: routed.command.inputs,
     signal: invocation.signal,
     sources,
     stdin: local ? routed.command.stdin : undefined,
@@ -330,8 +355,8 @@ function validateInvocation(
 
 /**
  * The options of the plugins that a held fault left unvalidated and that core still validates for
- * `ownOptions`: each plugin's global options, and each local option a hook declared on the routed
- * Command, a group included, whose tokens parsed, none of whose occurrences faulted, and that no
+ * `ownOptions`: each plugin's global options, each local option a plugin attached to the routed
+ * Command, a group included, and each option a plugin's Command that is no group declares, whose tokens parsed, none of whose occurrences faulted, and that no
  * earlier pass reached. An author's option on a group is never validated, because it reaches no
  * action. Under a validation problem the run's own pass
  * validated every one of them, so only a structural fault, an input-source fault, or a validator
@@ -345,11 +370,11 @@ function ownUnderFault({ graph, ledger, routed }: Preparation): ReadonlySet<Inpu
   const globals = graph.globals.plugins
     .flatMap(({ inputs }) => inputs)
     .filter((input) => parsed(input, values.globals));
-  const attached = command.inputs.filter(
-    (input) =>
-      input.kind === 'option' && command.attachedBy.has(input) && parsed(input, values.locals),
+  const declares = command.contributor !== undefined && command.dispatch !== undefined;
+  const locals = optionsOf(command.inputs).filter(
+    (input) => (declares || command.attached.has(input)) && parsed(input, values.locals),
   );
-  return new Set([...globals, ...attached]);
+  return new Set([...globals, ...locals]);
 }
 
 /**
@@ -380,8 +405,8 @@ async function validateHeldOptions(
 }
 
 /**
- * Reads a supplied option by name without filling an omitted one. A name the plugin declares or
- * attaches anywhere in the graph is its own option's declared name, so on a Command that lacks the
+ * Reads a supplied option by name without filling an omitted one. A name the plugin contributes an
+ * option under anywhere in the graph is its own option's declared name, so on a Command that lacks the
  * option it reads as absent. Any other name is a global option's public name.
  */
 export function routingReader(
@@ -398,12 +423,13 @@ export function routingReader(
   };
   const cache = new Map<InputDeclaration, Promise<unknown>>();
   return async (identity: string, name: string): Promise<unknown> => {
-    const own = attachedOption(routed.command, identity, name);
-    const global = graph.attached.get(identity)?.has(name)
-      ? undefined
+    const reading = { owners: graph.owners, reader: { identity, names: 'declared' } } as const;
+    const local = ownOption(optionsOf(routed.command.inputs), name, reading);
+    const global = graph.contributed.get(identity)?.has(name)
+      ? ownOption(graph.globals.inputs, name, reading)
       : graph.globals.inputs.find((entry) => entry.name === name);
-    const input = own ?? global;
-    const options = own ? routed.values.locals : routed.values.globals;
+    const input = global ?? local;
+    const options = global ? routed.values.globals : routed.values.locals;
     if (!input || routed.faulted.has(input.name) || !isSupplied(options, input.name)) {
       return undefined;
     }
@@ -429,17 +455,21 @@ async function validateRoutingOption(
 
 /**
  * The record one plugin's middleware reads under `ownOptions`: each of the plugin's own global
- * options, and each local option it attached to the routed Command, that a pass of the run
+ * options, and each local option it contributed to the routed Command, that a pass of the run
  * validated, keyed by the name the plugin declared it under. An option with an occurrence that faulted is absent, and so
  * is one no pass validated. Each value is a copy frozen to every depth, as under `options`.
  */
-function ownRecord(routed: ParsedInvocation, validated: ValidatedInputs): Prepared['own'] {
-  return (identity, inputs) => {
+function ownRecord(
+  graph: BuiltGraph,
+  routed: ParsedInvocation,
+  validated: ValidatedInputs,
+): Prepared['own'] {
+  return (identity) => {
     const { command, faulted } = routed;
-    const attached = [...command.attachedBy.values()].filter(
-      (entry) => entry.identity === identity && entry.input.kind === 'option',
-    );
-    const own = [...inputs.map((input) => ({ declared: input.name, input })), ...attached];
+    const own = [...graph.globals.inputs, ...optionsOf(command.inputs)].flatMap((input) => {
+      const owner = graph.owners.get(input);
+      return owner?.identity === identity ? [{ declared: owner.declared, input }] : [];
+    });
     // Entries become own keys even for a name such as `__proto__`, which assignment would not.
     return Object.freeze(
       Object.fromEntries(
@@ -449,6 +479,37 @@ function ownRecord(routed: ParsedInvocation, validated: ValidatedInputs): Prepar
       ),
     );
   };
+}
+
+/**
+ * Every global option's validated value, copied once and frozen, so each plugin reads one copy under
+ * its own names. Reading a validator's output can throw, which the run holds as a fault, so the
+ * copies are made here and not where a plugin reads them.
+ */
+function globalValues({ globals, owners }: BuiltGraph, values: ValidatedInputs): GlobalValues {
+  const copies = new Map(globals.inputs.map((input) => [input, snapshot(values.read(input))]));
+  return (identity) => {
+    const reader = declaredReader(identity);
+    const named = namedFor(globals.inputs, reader, owners);
+    return Object.freeze(
+      Object.fromEntries(named.map(([name, input]) => [name, copies.get(input)])),
+    );
+  };
+}
+
+/** The global options of one plugin an edit renamed, or nothing where there are none. */
+function releasedNames(
+  { globals, owners }: BuiltGraph,
+  identity: string | undefined,
+): ReleasedNames | undefined {
+  const names = new Map<string, string>();
+  for (const input of globals.inputs) {
+    const owner = owners.get(input);
+    if (owner !== undefined && owner.identity === identity && owner.declared !== input.name) {
+      names.set(owner.declared, input.name);
+    }
+  }
+  return identity === undefined || names.size === 0 ? undefined : { identity, names };
 }
 
 /**
@@ -465,7 +526,7 @@ function readyDispatch(
     stdin,
     supplied,
   }: Pick<Validation, 'values' | 'stdin'> & {
-    options: Readonly<Record<string, unknown>> | null;
+    options: GlobalValues | null;
     supplied: ActionContext<unknown>['supplied'];
   },
 ): {
@@ -489,8 +550,11 @@ function readyDispatch(
         invokedBy: invocation.invokedBy,
         log: invocation.logFor(null),
         onShutdown: invocation.laneHandlers(null).onShutdown,
-        options: options ?? Object.freeze({}),
+        options: (identity) => options?.(identity) ?? Object.freeze({}),
         out: invocation.out,
+        ownOption: (identity, name) =>
+          ownGlobalNode({ graph, inspected: invocation.inspected }, declaredReader(identity), name),
+        released: releasedNames(graph, command.contributor),
         signal,
         style: invocation.style,
       });
@@ -522,6 +586,10 @@ function readyDispatch(
           log: invocation.logFor(plugin),
           ...invocation.laneHandlers(null),
           out: channel.out,
+          ownOption: ownOptionReader(
+            { graph, inspected: invocation.inspected, path },
+            actionReader(command),
+          ),
           passthrough: local.passthrough,
           provided: built.values,
           signal: invocation.signal,
@@ -559,6 +627,36 @@ function readyDispatch(
     },
     request: requestOf(command, values, { passthrough: local.passthrough, stdin }),
   };
+}
+
+/**
+ * The raw values the action reads as `supplied`, under the names it reads each option by. A question
+ * its action links to an input reads the same values under its validator's names, which core
+ * remembers beside the record.
+ */
+function suppliedRecord(
+  { graph, routed }: Preparation,
+  values: SuppliedValues,
+): ActionContext<unknown>['supplied'] {
+  const { command } = routed;
+  const { owners } = graph;
+  const inputs = [...graph.globals.inputs, ...command.inputs];
+  const reader = actionReader(command);
+  const supplied = suppliedInputs(namedFor(inputs, reader, owners), values, true);
+  rememberReading(supplied, ({ kind, name }) => {
+    const [, input] =
+      namedFor(command.inputs, reader, owners).find(
+        ([own, entry]) => entry.kind === kind && own === name,
+      ) ?? [];
+    return (
+      input && {
+        name: owners.get(input)?.declared ?? input.name,
+        publicName: input.name,
+        supplied: suppliedInputs(namedFor(inputs, validatorReader(input, owners), owners), values),
+      }
+    );
+  });
+  return supplied;
 }
 
 /**
@@ -618,7 +716,7 @@ export async function prepareDispatch(
       globals,
       kind: 'held',
       options,
-      own: ownRecord(routed, ledger.values),
+      own: ownRecord(graph, routed, ledger.values),
       request: null,
       result,
     };
@@ -632,22 +730,19 @@ export async function prepareDispatch(
       sources,
       values: globals,
     });
-    const options =
+    const options: GlobalValues | null =
       routed.globalFault || rejectsGlobal(validation)
         ? null
-        : frozenValues(graph.globals.inputs, validation.values);
+        : globalValues(graph, validation.values);
     // The supplied record keeps every value a source filled, so it is taken before a drop.
     const supplied =
       local.kind === 'held' || validation.failure
         ? undefined
-        : suppliedInputs(
-            [...graph.globals.inputs, ...routed.command.inputs],
-            {
-              args: scope?.args ?? new Map(),
-              options: scope ? mergeValues(globals, scope.options) : globals,
-            },
-            true,
-          );
+        : suppliedRecord(preparation, {
+            args: scope?.args ?? new Map(),
+            // Dropping a fill writes to the run's values, which a question's record reads later.
+            options: copyValues(scope ? mergeValues(globals, scope.options) : globals),
+          });
     for (const [input, line] of validation.dropped) {
       withdrawFill(globals, input.name);
       if (scope) {
@@ -671,7 +766,7 @@ export async function prepareDispatch(
       globals,
       kind: 'ready',
       options,
-      own: ownRecord(routed, ledger.values),
+      own: ownRecord(graph, routed, ledger.values),
       result,
     };
   } catch (error) {

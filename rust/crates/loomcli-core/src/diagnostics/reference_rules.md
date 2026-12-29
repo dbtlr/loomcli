@@ -130,7 +130,7 @@ The rule wording test in diagnostics/tests.rs compares core's rule constants wit
 
 ### @loomcli/core/option-edit-unmatched
 
-**Option edit matches nothing.** An option edit names an option by the name its plugin or option set declares it under. An edit under any other name would rename nothing, and the option would keep the name the edit meant to change.
+**Option edit matches nothing.** An option edit names an option by the name its plugin or option set declares it under. An edit under any other name would change nothing, and the option would keep the name and spellings the edit meant to replace.
 
 ### @loomcli/core/option-group
 
@@ -163,6 +163,10 @@ The rule wording test in diagnostics/tests.rs compares core's rule constants wit
 ### @loomcli/core/provider-name-taken
 
 **Provider name taken.** An action reads each provided value under its provider's name, so two different providers with one name among the providers a uses list reaches would leave one name for two values. The types reject two such providers whose types differ; core rejects two that share one type, such as two values one generic factory returns, where the list is declared.
+
+### @loomcli/core/provider-plugin
+
+**Provider states no plugin.** A provider that ships beside a plugin reads the plugin's options by the names the plugin declares, once it states the plugin's identity. Without it the provider reads the application's names, so an option the application renamed is missing or belongs to another owner under the name the provider asks for.
 
 ### @loomcli/core/quiet-mark
 

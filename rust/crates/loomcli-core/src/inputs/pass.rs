@@ -13,11 +13,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::__private::RawValue;
-use crate::commands::declaration::{InputDeclaration, OptionInput};
+use crate::commands::declaration::{CommandDeclaration, InputDeclaration, OptionInput};
 use crate::failures::{Error, InputError};
 use crate::host::Host;
 use crate::inspection::OptionGroup;
 use crate::invocation::parse::OptionValues;
+use crate::plugins::own::Reader;
 
 use super::content::{ContentScope, ContentSettings, Prepared, PreparedContent, prepare_content};
 use super::declared::{
@@ -175,6 +176,9 @@ pub(crate) struct Invocation<'a> {
     pub(crate) globals: &'a [OptionInput],
     /// The routed Command's own declarations, or none while a local fault is held.
     pub(crate) locals: &'a [InputDeclaration],
+    /// The routed Command, whether or not the pass validates its declarations. The names its
+    /// plugin's code gives them are never another owner's to a validator.
+    pub(crate) routed: Option<&'a CommandDeclaration>,
     pub(crate) groups: &'a [OptionGroup],
     /// The standalone stdin with the number of inputs declared before it.
     pub(crate) stdin: Option<(&'a Stdin, usize)>,
@@ -264,7 +268,7 @@ pub(crate) fn absent_booleans(locals: &[InputDeclaration]) -> Vec<(String, bool)
         .collect()
 }
 
-/// The raw values of one invocation, keyed by declared name: every declared input of the routed
+/// The raw values of one invocation, keyed by public name: every declared input of the routed
 /// Command and every global option, so absence reads as the shape its declaration collects.
 pub(crate) fn supplied_inputs(
     declarations: &[Scoped<'_>],
@@ -430,14 +434,23 @@ impl Pass<'_, '_> {
         }
     }
 
+    /// What the validator of `entry` reads, under the names its contributor's code uses.
     fn context(&self, entry: Scoped<'_>) -> ValidationContext {
+        let invocation = self.invocation;
+        let options = invocation
+            .routed
+            .into_iter()
+            .flat_map(CommandDeclaration::options);
+        let supplied = Reader::validator_of(entry.input.contributor())
+            .supplied(self.supplied.clone(), options.chain(invocation.globals));
         ValidationContext {
             phase: ValidationPhase::Invocation,
             host: self.host_for(entry.input),
-            input: entry.identity(),
+            input: entry.input.own_identity(entry.global),
+            public_name: entry.input.name().to_owned(),
             command: Some(self.invocation.command.to_vec()),
             passthrough: Some(self.invocation.passthrough.to_vec()),
-            supplied: Some(self.supplied.clone()),
+            supplied: Some(supplied),
         }
     }
 

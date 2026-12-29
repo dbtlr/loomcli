@@ -73,7 +73,7 @@ export interface SkillStatus {
   readonly files: readonly string[]; // the relative paths that differ, for a modified or stale skill; none otherwise
   readonly notes: readonly string[]; // what to do next; none for a current skill
 }
-export declare function skills(settings: SkillsSettings | FolderSkillsSettings): Plugin;
+export declare function skills(settings: SkillsSettings | FolderSkillsSettings): Plugin<{}, {}, 'agent' | 'directory' | 'force' | 'project'>;
 export declare function refreshSkills(context: RefreshContext): Promise<void>;
 export declare function commandReferences(graph: CommandGraph, settings: CommandReferenceSettings): readonly CommandReferenceFile[];
 export declare function skillFolders(graph: CommandGraph, options?: SkillFoldersOptions): Promise<readonly SkillFolder[] | undefined>;

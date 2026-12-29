@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context as TaskContext, Poll};
 
-use crate::__private::{ActionCall, RawValue, RunState};
+use crate::__private::{ActionCall, PluginState, RawValue, RunState};
 use crate::application::declaration::ApplicationDeclaration;
 use crate::commands::declaration::{DeclaredResult, ErasedAction};
 use crate::diagnostics::{DiagnosticParts, rules};
@@ -27,6 +27,7 @@ use crate::output::{Out, RegionCloser};
 use crate::plugins::middleware::{
     ChainCall, ChainOutcome, Next, OwnOptions, Request, Spellings, ViewSelection, locked,
 };
+use crate::plugins::own::Reader;
 use crate::plugins::plugin::MiddlewareHandler;
 use crate::plugins::provided::{BuildOutcome, OpenerScope, PersistentValues, RunValues};
 use crate::plugins::provider::ProvidedValues;
@@ -37,7 +38,7 @@ use crate::support::BoxFuture;
 
 use super::parse::OptionValues;
 use super::prepare::{Boundary, ChainFacts, Prepared, Ready};
-use super::{Context, InvokedBy};
+use super::{Context, InvokedBy, RunInputs};
 
 /// One activated plugin in the chain: its handler, and what its middleware reads of its own.
 struct Entry {
@@ -164,7 +165,8 @@ pub(crate) struct Chain {
     globals: InputValues,
     request: Option<Request>,
     unknown_command: Option<Arc<UnknownCommand>>,
-    command_plugin: Option<Arc<str>>,
+    /// Whose names the routed Command's action reads options by.
+    action: Reader,
     graph: Arc<CommandGraph>,
     command: Arc<CommandNode>,
     state: Arc<RunState>,
@@ -212,19 +214,14 @@ pub(crate) async fn run_chain(run: ChainRun<'_>, prepared: Prepared) -> Result<E
         Boundary::Held(fault) => Reaching::Held(fault),
         Boundary::Ready(dispatch) => Reaching::Dispatch(dispatch),
     };
-    // A plugin's Commands join the root, so the first Command of the path records its contributor.
-    let command_plugin = run
-        .path
-        .get(..1)
-        .and_then(|top| run.application.root.at(top))
-        .and_then(|command| command.contributed_by.clone());
+    let action = Reader::action_at(run.application, &run.path);
     let shared = Arc::new(Chain {
         entries,
         options,
         globals,
         request: chain.request,
         unknown_command: chain.unknown_command,
-        command_plugin,
+        action,
         graph: Arc::clone(run.graph),
         command: run.command,
         state: run.state,
@@ -277,10 +274,13 @@ fn absent_globals(application: &ApplicationDeclaration) -> InputValues {
 
 /// Whether one plugin's declared activation matched: `Always`, or an option it lists that a tier
 /// above the declared default supplied, whatever value it holds.
-fn activates(activation: &Activation, globals: &OptionValues) -> bool {
+fn activates(plugin: &PluginState, activation: &Activation, globals: &OptionValues) -> bool {
     match activation {
         Activation::Always => true,
-        Activation::Options(names) => names.iter().any(|name| globals.is_supplied(name)),
+        Activation::Options(names) => plugin
+            .options
+            .iter()
+            .any(|option| names.contains(&option.declared) && globals.is_supplied(&option.name)),
     }
 }
 
@@ -291,51 +291,45 @@ fn activated(
     chain: &ChainFacts,
     path: &[String],
 ) -> Vec<Entry> {
-    let attached = application
-        .root
-        .at(path)
-        .map(|declaration| declaration.attached_by.clone())
-        .unwrap_or_default();
+    let routed = application.root.at(path);
     application
         .plugins
         .iter()
         .filter_map(|plugin| {
             let middleware = plugin.middleware.as_ref()?;
-            if !activates(&middleware.activation, &chain.globals) {
+            if !activates(plugin, &middleware.activation, &chain.globals) {
                 return None;
             }
-            let names: Vec<&str> = plugin
+            // The run keeps each value under the public name, and the plugin reads its declared one.
+            let spellings = plugin
                 .options
                 .iter()
-                .map(|option| option.name.as_str())
-                .collect();
-            let spellings = names
-                .iter()
-                .filter_map(|name| {
+                .filter_map(|option| {
                     chain
                         .globals
                         .spellings
                         .iter()
-                        .find(|(known, _)| known == name)
-                        .map(|(name, spelling)| (name.clone(), spelling.clone()))
+                        .find(|(known, _)| *known == option.name)
+                        .map(|(_, spelling)| (option.declared.clone(), spelling.clone()))
                 })
                 .collect();
-            // The run keeps each value under the public name, and the plugin reads its declared one.
-            let hooked = attached
-                .iter()
-                .filter(|input| input.identity == plugin.identity && !input.argument)
-                .map(|input| (false, input.declared.as_str(), input.name.as_str()));
+            let local = routed
+                .into_iter()
+                .flat_map(|command| command.options())
+                .filter(|option| option.owned_by(&plugin.identity))
+                .map(|option| (false, option));
             let mut validated = Vec::new();
-            let values = names
+            let values = plugin
+                .options
                 .iter()
-                .map(|name| (true, *name, *name))
-                .chain(hooked)
-                .fold(InputValues::new(), |table, (global, declared, name)| {
-                    let value = chain.own.value(global, name);
+                .map(|option| (true, option))
+                .chain(local)
+                .fold(InputValues::new(), |table, (global, option)| {
+                    let value = chain.own.value(global, &option.name);
                     if value.is_some() {
-                        validated.push(declared.to_owned());
+                        validated.push(option.own_name().to_owned());
                     }
-                    table.with_raw_option(declared, value.unwrap_or(RawValue::Absent))
+                    table.with_raw_option(option.own_name(), value.unwrap_or(RawValue::Absent))
                 });
             Some(Entry {
                 identity: Arc::from(plugin.identity.as_str()),
@@ -402,11 +396,17 @@ impl Chain {
         })
     }
 
-    /// The context one entry's middleware receives.
+    /// The context one entry's middleware receives, its plugin's own options under their declared
+    /// names.
     fn call(&self, entry: &Entry) -> ChainCall {
+        let reader = Reader::Plugin(Arc::clone(&entry.identity));
+        let globals = &self.graph.link.application.globals;
         ChainCall {
-            options: self.options.clone(),
-            globals: self.globals.clone(),
+            options: self
+                .options
+                .clone()
+                .map(|options| reader.values(options, globals)),
+            globals: reader.values(self.globals.clone(), globals),
             own_options: entry.own.clone(),
             spellings: entry.spellings.clone(),
             graph: Arc::clone(&self.graph),
@@ -513,8 +513,14 @@ impl Chain {
             result,
         } = dispatch;
         let run = &self.state;
+        let application = &self.graph.link.application;
+        let Ready {
+            values: public,
+            stdin,
+            interactive,
+        } = ready;
         let scope = OpenerScope {
-            options: ready.values.globals.clone(),
+            options: public.globals.clone(),
             host: Arc::clone(&run.host),
             graph: Arc::clone(&self.graph),
             signal: self.signal.clone(),
@@ -537,7 +543,13 @@ impl Chain {
                 (persistent, true)
             }
         };
-        let values = RunValues::new(scope, persistent, outermost, Arc::clone(&self.substitutes));
+        let values = RunValues::new(
+            scope,
+            self.action.identity(),
+            persistent,
+            outermost,
+            Arc::clone(&self.substitutes),
+        );
         let built = match values.build(&uses).await {
             Ok(BuildOutcome::Built(built)) => built,
             Ok(BuildOutcome::Cancelled(rejected)) => {
@@ -566,11 +578,20 @@ impl Chain {
             transform,
         });
         let channel = Arc::new(Channel::action(binding));
+        let (locals, globals) =
+            self.action
+                .inputs(application, &path, (public.locals, public.globals));
+        let named = application
+            .root
+            .at(&path)
+            .into_iter()
+            .flat_map(|command| command.options())
+            .chain(&application.globals);
         let context = Context {
             inputs: NoInputs,
             passthrough,
-            supplied: ready.supplied,
-            interactive: ready.interactive,
+            supplied: self.action.supplied(public.supplied.clone(), named),
+            interactive,
             graph: Arc::clone(&self.graph),
             command: node,
             out: Out {
@@ -581,17 +602,23 @@ impl Chain {
             host: Arc::clone(&run.host),
             signal: self.signal.clone(),
             style: crate::style::style(),
-            log: run.log.bind(self.command_plugin.clone()),
+            log: run.log.bind(self.action.identity()),
             // A derived `#[stdin]` field reads the standalone stdin instead.
-            stdin: if typed_stdin { None } else { ready.stdin },
+            stdin: if typed_stdin { None } else { stdin },
             run: Arc::clone(run),
             provided: Arc::new(ProvidedValues::of(&uses, &built, "The action".to_owned())),
-            values: Arc::new(ready.values.clone()),
+            values: Arc::new(RunInputs {
+                locals: locals.clone(),
+                globals,
+                supplied: public.supplied,
+                invoked_by: public.invoked_by,
+            }),
+            reader: self.action.clone(),
         };
         self.invoked.store(true, Ordering::SeqCst);
         let settled = action(ActionCall {
             context,
-            values: ready.values.locals,
+            values: locals,
         })
         .await;
         // The regions the action left open close as it settles, before its provided values.

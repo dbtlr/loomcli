@@ -1,0 +1,1 @@
+pack: audit=Ada config=release trace=true detail=debug

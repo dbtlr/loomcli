@@ -5,9 +5,10 @@ import type { FailureForm } from '../failures/form.js';
 import type { Host } from '../host/types.js';
 import type { Content } from '../inputs/content.js';
 import type { SuppliedInputs } from '../inputs/types.js';
-import type { CommandGraph, CommandNode } from '../inspection/inspect.js';
+import type { CommandGraph, CommandNode, OptionNode } from '../inspection/inspect.js';
 import type { Log } from '../output/log.js';
 import type { OpenResult, Out, ProgressEvent } from '../output/types.js';
+import type { ReadOptions } from '../plugins/plugin.js';
 import type { OnResume, OnShutdown, OnSuspend } from '../signals/signal-lane.js';
 import type { ContextualStyle } from '../style/style.js';
 import type { Invoke } from './paths.js';
@@ -79,7 +80,7 @@ export interface ActionChannel {
 
 /**
  * The values an invocation by name supplies, mirroring the action context: `args` keyed by argument
- * name, `options` by the declared name of a local or global option, and the passthrough tail. Each
+ * name, `options` by the public name of a local or global option, and the passthrough tail. Each
  * value lowers to the tokens argv would give: a string or a number is one token, a Boolean a
  * spelling or its absence, a number on a counted option that many occurrences, and an array one
  * occurrence per element. On an arity option a tuple is one occurrence of its words, and a list of
@@ -93,7 +94,7 @@ export interface InvocationValues {
     Record<string, string | number | boolean | readonly (string | number)[] | undefined>
   >;
   /**
-   * The value of each local or global option, by declared name. An arity option takes a tuple, and
+   * The value of each local or global option, by public name. An arity option takes a tuple, and
    * a multiple arity option a list of tuples.
    */
   readonly options?: Readonly<
@@ -145,7 +146,7 @@ export interface InvokeOptions<Mapped = LoomError> {
    */
   readonly onProgress?: (event: ProgressEvent) => void;
   /**
-   * Options the call leaves out of its run, by declared name: no tier supplies one, so a key of
+   * Options the call leaves out of its run, by public name: no tier supplies one, so a key of
    * `options` that names one is an unknown option and the input-source stage reads nothing for it.
    * A name the routed Command's table does not hold is an unknown option too.
    */
@@ -224,6 +225,15 @@ export interface ActionContext<Args, Options = {}, Result = unknown, Provided = 
   readonly graph: CommandGraph;
   /** The routed node inside `graph`. */
   readonly command: CommandNode;
+  /**
+   * The graph's node for an option by the name the action reads it by, a global option or an option
+   * of `command`, which is the routed Command unless the call names another, and `null` where there
+   * is none. A plugin Command's action finds its plugin's options alone, so a sentence names the
+   * option as the application spells it.
+   *
+   * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/plugin-contract.md#a-plugins-own-names
+   */
+  readonly ownOption: (name: string, command?: CommandNode) => OptionNode | null;
   /** The channel the action emits its result and writes its output through. */
   out: Out<Result>;
   /** The run's host facts. */
@@ -315,7 +325,7 @@ export type ActionHandler<Declaration> = Declaration extends {
     infer Provided
   >;
 }
-  ? Action<Args, Globals & Options, Result, Stdin, Provided>
+  ? Action<Args, ReadOptions<Globals, Options>, Result, Stdin, Provided>
   : never;
 
 /**

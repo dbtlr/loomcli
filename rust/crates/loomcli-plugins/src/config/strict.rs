@@ -1,9 +1,11 @@
 //! Strict configuration coverage, graph checks, and the input failure shared by readers.
 
+use std::sync::Arc;
+
 use loomcli_core::{
     CommandGraph, DeclarationError, DiagnosticParts, DiagnosticRule, Error, Finding, InputError,
-    InputIdentity, InputKind, InputProblem, InvokedBy, Issue, diagnostic_rule,
-    escape_control_characters,
+    InputIdentity, InputKind, InputProblem, InvokedBy, Issue, OptionNode, diagnostic_rule,
+    escape_control_characters, reported_spelling,
 };
 
 use super::document::{Step, Value};
@@ -245,24 +247,60 @@ pub(super) struct LinkedProblem {
     pub(super) label: String,
 }
 
+/// How a failure names one of the plugin's own options, under the name the application gave it.
+#[derive(Clone, Debug)]
+pub(super) struct OwnName {
+    pub(super) input: InputIdentity,
+    /// The reported spelling, or the public name in an invocation by name.
+    pub(super) spelling: String,
+}
+
+/// How a failure names the two options that choose the configuration file.
+#[derive(Clone, Debug)]
+pub(super) struct FileOptions {
+    pub(super) config: OwnName,
+    pub(super) no_config: OwnName,
+}
+
+impl FileOptions {
+    /// Reads each option's node through the `own_option` of the reader's context.
+    pub(super) fn read(
+        own_option: impl Fn(&str) -> Option<Arc<OptionNode>>,
+        invoked_by: InvokedBy,
+    ) -> Self {
+        let named = |declared: &str| {
+            let node = own_option(declared);
+            let name = node.as_ref().map_or(declared, |node| node.name());
+            let spelling = match &node {
+                _ if invoked_by == InvokedBy::Name => name.to_owned(),
+                Some(node) => reported_spelling(node),
+                None => format!("--{declared}"),
+            };
+            OwnName {
+                input: InputIdentity::new(true, InputKind::Option, name),
+                spelling,
+            }
+        };
+        Self {
+            config: named("config"),
+            no_config: named("no-config"),
+        }
+    }
+}
+
 /// The strict read's ordered input problems. The file's issues use the file diagnostic text.
 /// A linked value keeps the option's spelling, issue paths, and source label.
 pub(super) fn failure(
     file_lines: Vec<loomcli_core::Phrase>,
     linked: Vec<LinkedProblem>,
-    invoked_by: InvokedBy,
+    config: &OwnName,
 ) -> InputError {
     let mut problems = Vec::new();
     let mut lines = file_lines;
     if !lines.is_empty() {
-        let spelling = if invoked_by == InvokedBy::Name {
-            "config"
-        } else {
-            "--config"
-        };
         problems.push(InputProblem::Invalid {
-            input: InputIdentity::new(true, InputKind::Option, "config"),
-            spelling: spelling.to_owned(),
+            input: config.input.clone(),
+            spelling: config.spelling.clone(),
             issues: lines.iter().map(Issue::new).collect(),
         });
     }

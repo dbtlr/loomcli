@@ -274,7 +274,7 @@ function factsOf(plans: readonly LoggingPlan[], settings: LoggingSettings | unde
  *
  * @public
  */
-export function logging(settings?: LoggingSettings): Plugin {
+export function logging(settings?: LoggingSettings): Plugin<{}, {}, never> {
   const plans = plansOf(settings);
   const facts = factsOf(plans, settings);
   const failures: Failures = { latest: undefined };

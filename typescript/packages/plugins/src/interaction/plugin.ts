@@ -48,7 +48,7 @@ export type InteractionOptions = typeof options;
  *
  * @public
  */
-export function interaction(settings?: InteractionSettings): Plugin<InteractionOptions> {
+export function interaction(settings?: InteractionSettings): Plugin<InteractionOptions, {}, never> {
   return plugin(identity, {
     options: {
       input: { ...options.input, ...(settings?.env === undefined ? {} : { env: settings.env }) },

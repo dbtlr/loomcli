@@ -90,7 +90,7 @@ export interface VersionSettings {
  *
  * @public
  */
-export function version(settings?: VersionSettings): Plugin<VersionOptions> {
+export function version(settings?: VersionSettings): Plugin<VersionOptions, {}, never> {
   const postfix = postfixOf(settings);
   const extended = settings?.extended === true;
   return plugin(identity, {
