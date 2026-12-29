@@ -33,7 +33,7 @@ export interface Skill {
 
 /**
  * An entry that names a skill the skills folder holds, which supplies its files, and adds the
- * Commands whose command references the plugin generates for it and its other settings.
+ * Commands whose command references the plugin generates for it and whether it is optional.
  *
  * @public
  */
