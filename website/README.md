@@ -74,9 +74,11 @@ When every check has passed, the job uploads `packed/` as the artifact `loom-web
 
 ### Public previews and temporary main
 
-After a successful CI run, [Publish website](../.github/workflows/website.yml) uses the checked `loom-website` artifact for that run. A pull request from this repository to `main` gets its own public [Worker Preview](https://developers.cloudflare.com/workers/previews/), named `pr-<number>`. A GitHub Actions comment links to it and identifies the revision. The next successful site build for that PR updates the same preview and comment. A failed build leaves the previous preview intact. Forks get the downloadable artifact only. A PR without a site build needs no preview.
+Once CI finishes with a successful `website` job, [Publish website](../.github/workflows/website.yml) uses the checked `loom-website` artifact for that run. A pull request from this repository to `main` gets its own public [Worker Preview](https://developers.cloudflare.com/workers/previews/), named `pr-<number>`. A GitHub Actions comment links to it and identifies the PR head and tested merge commit. The next successful site build for that PR updates the same preview and comment. A failed or skipped website job leaves the previous preview intact. Unrelated CI jobs do not gate publication. Forks get the downloadable artifact only. A PR without a site build needs no preview.
 
-A successful push build of the current `main` publishes to the temporary address `https://loom-website.<account-subdomain>.workers.dev/`. Wrangler reports the address in the Actions log. The site has no custom route or canonical hostname yet. Previews never promote their assets to the main address.
+On a push to the current `main`, the same successful `website` job publishes to the temporary address `https://loom-website.<account-subdomain>.workers.dev/`. Wrangler reports the address in the Actions log. The site has no custom route or canonical hostname yet. Previews never promote their assets to the main address.
+
+Uploads run one at a time per destination. Before uploading, the publisher checks that a push still matches the tip of `main`, or that the PR is still open, comes from this repository, targets `main` and has the head CI tested. For a push, the artifact’s `COMMIT` must match the pushed SHA. For a PR, CI builds GitHub’s temporary merge commit. The publisher checks that commit’s second parent against the PR head. A later advance of the base branch can change GitHub’s current merge commit.
 
 The publisher runs from the default branch. Its tools and settings come from that trusted checkout. It checks the artifact revision and file checksums and publishes only the static files in `dist/`. Never run a PR's scripts or use its Wrangler configuration to publish. Preview pages can contain arbitrary JavaScript. Use a separate browser profile for review and keep sensitive data out of previews.
 
@@ -160,9 +162,11 @@ pnpm exec wrangler deploy --dry-run --config "$site/wrangler.json"
 pnpm exec wrangler deploy --config "$site/wrangler.json" --message "$(cat "$site/COMMIT")"
 ```
 
-Then open the homepage, Getting started and `/plugins/format.md` on the production domain. Record the run ID and the commit you published.
+Then open the homepage, Getting started and `/plugins/format.md` at the address Wrangler printed. Record the run ID and the commit you published.
 
 ### Roll back
+
+Disable **Publish website** and let any running uploads finish before rolling back. Keep it disabled until `main` has the fix. After you re-enable publishing, rerun CI for the current `main` to publish that commit.
 
 To restore an earlier build, publish its directory again with the same commands. This needs no new build, and it restores that build's Cloudflare settings too.
 
