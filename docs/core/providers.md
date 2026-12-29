@@ -50,7 +50,11 @@ type ProviderDefinition<Declared extends AnyProvider> = ('ephemeral' extends Dec
       }) & {
     load: () => Promise<{ default: Opener<Declared> }>;
     close?: (value: ValueOf<Declared>) => void | PromiseLike<void>;
+    plugin?: string; // required with OwnOptionValues, and rejected without it
   };
+
+/** An opaque annotation: the opener's `options` reads it as `PluginOptionValues<Options>`. */
+type OwnOptionValues<Options extends PluginOptions>;
 
 declare function provider<const Declared extends AnyProvider>(
   name: Declared['name'],
@@ -61,13 +65,14 @@ declare function provider<const Declared extends AnyProvider>(
 ```ts sketch
 // src/providers.ts in a database package: declarations only, so importing it opens nothing
 import { provider } from '@loomcli/core';
-import type { PluginOptionValues, Provider } from '@loomcli/core';
+import type { OwnOptionValues, Provider } from '@loomcli/core';
 
 import type { DatabaseOptions } from './plugin.js';
 import type { Pool } from './pool.js';
 import type { Session } from './session.js';
 
-export const acmePool: Provider<'acmePool', Pool, PluginOptionValues<DatabaseOptions>, 'persistent'> = provider('acmePool', {
+export const acmePool: Provider<'acmePool', Pool, OwnOptionValues<DatabaseOptions>, 'persistent'> = provider('acmePool', {
+  plugin: '@acme/database',
   lifetime: 'persistent',
   load: () => import('./open-pool.js'),
   close: (pool) => pool.end(),
@@ -96,6 +101,7 @@ interface ProviderContext<Globals = {}, Provided = {}> {
   /** The values of the providers this provider uses, each under its provider's name. */
   readonly provided: Provided;
   readonly invokedBy: 'argv' | 'name';
+  ownOption(name: string): OptionNode | null;
   readonly host: Host;
   readonly out: Out;
   readonly style: ContextualStyle;
@@ -125,13 +131,21 @@ export default open;
 
 The opener is the function that builds a provider's value. It types itself from its own declaration, `Opener<typeof acmeSession>`, through a type-only import. `Opener` reads the declaration's members, so a factory that returns a provider whose name is a type parameter types its opener too. The declaration's annotation is the boundary that breaks the type cycle: the declaration names the opener's module only inside `load`, and the opener's `import type` is erased, so the module graph runs one way at run time.
 
-- **`options`.** Every global option's validated value, typed by the globals the provider states, and frozen to every depth, as a middleware's `options` is. An ephemeral provider reads its own run's values; a persistent provider reads the outermost run's. A provider never reads a Command's local arguments or options, because every Command that opts in shares the global options alone.
+- **`options`.** Every global option's validated value under its public name, typed by the globals the provider states, and frozen to every depth, as a middleware's `options` is. [A plugin's provider](#a-plugins-provider) reads the plugin's options under their declared names. An ephemeral provider reads its own run's values; a persistent provider reads the outermost run's. A provider never reads a Command's local arguments or options, because every Command that opts in shares the global options alone.
 - **`provided`.** The value of each provider this provider uses, under that provider's name.
 - **`host`, `log`, `signal`, and `onShutdown`.** The run's [host](host.md), a [`log`](logging.md) that names no plugin, the run's [signal](signals.md#the-run-signal), and a run-scoped [`onShutdown`](signals.md#onshutdown). An ephemeral provider receives its run's; a persistent provider receives the outermost run's, so a nested run's cancellation never aborts a persistent build. An opener that starts a child program or holds a terminal registers an `onShutdown` handler, as any other code does.
 - **`out`, `style`, and `graph`.** `out` is the channel object a [middleware](middleware.md) receives, with `results` typed with a `never` argument, because a result is the action's, so an opener warns through `out.warn` or logs a line `-v` shows through `log.debug`, and `out.fatal()` throws a `FatalError` that takes the ordinary failure path. `style` is the contextual style a [configuration source](input-sources.md) receives, so an opener escapes raw data with `style.escape` before it writes it. `graph` is the frozen graph the run built, the one [`inspect()`](graph-inspection.md) returns, so an opener reads the application name as `graph.name`. An ephemeral provider receives its run's three, and a persistent provider the outermost run's.
-- **`invokedBy`.** `'name'` in a run [`invoke()`](invocation.md#invocation-by-name) started and `'argv'` otherwise, the same fact a [configuration source](input-sources.md) reads, so an opener that raises an `InputError` spells an option by its declared name in an invocation by name. A persistent provider receives the outermost run's.
+- **`invokedBy`.** `'name'` in a run [`invoke()`](invocation.md#invocation-by-name) started and `'argv'` otherwise, the same fact a [configuration source](input-sources.md) reads, so an opener that raises an `InputError` names an option by its public name, `ownOption(name)`'s `name`, in an invocation by name. A persistent provider receives the outermost run's.
 - **No prompts or request.** A provider asks nothing and reads no request. A later member can add the prompts library without breaking an opener.
 - **No self-reference.** An opener types itself from its own declaration and from the value types it reads. Its declaration's type never depends on the opener's module.
+
+### A plugin's provider
+
+A package that exports a provider beside its plugin writes the opener against the names the plugin declares. An application can [rename those options](plugin-contract.md#editing-a-plugins-options), so the provider states whose names it reads: `plugin` holds the plugin's identity, and the annotation states the globals as `OwnOptionValues<DatabaseOptions>`. The types require the two together.
+
+- **What it reads.** `options` holds that plugin's global options under their declared names, and every other global option under its public name. When both exist under one name, the plugin's option is meant. `ownOption(name)` returns the graph's node for one of those options, or `null`, so an opener's failure names the option as the application spells it.
+- **The requirement.** A Command that opts in requires an Application that installs a plugin with those options, whatever it renamed them.
+- **A provider without `plugin`** reads public names, and its `ownOption()` finds the global option of that public name. An application that renames an option such a provider reads fails to compile where the Command that opts in reaches the Application, under [Opting in](#opting-in).
 
 ## Opting in
 

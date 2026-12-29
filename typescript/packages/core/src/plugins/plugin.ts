@@ -154,7 +154,7 @@ class PluginDeclaration<
    * keeps no spelling. Every edit of one call applies at once, a later call's name wins, and the
    * receiver stays as it was.
    *
-   * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/plugin-contract.md#renaming-an-attached-option
+   * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/plugin-contract.md#editing-a-plugins-options
    */
   withOptions(edits: PluginOptionEdits<Attached>): Plugin<Options, Theme, Attached> {
     return new PluginDeclaration(editPlugin(this.#node, edits));

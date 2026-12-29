@@ -301,7 +301,7 @@ async fn main() {
 - **Your names stay yours.** The application can rename an attached option with `with_options`, as above. Your code keeps the declared name in `own_options`, `own_option`, and `routing_option`, in the hook's `option` and group calls, and in a remap word. Everything else holds the public name: `command.options()`, `request`, the graph, and the action.
 - **Name your option through its node.** `context.own_option(name)` returns the graph's node for your option, supplied or not. Print `reported_spelling(&node)` on argv and `node.name()` for an invocation by name, so a sentence names the option as this application spells it.
 
-The [shared contract](../../../docs/core/lifecycle-hooks.md#attaching-an-option-set) states each rule, and [renaming an attached option](../../../docs/core/plugin-contract.md#renaming-an-attached-option) states what an application can edit.
+The [shared contract](../../../docs/core/lifecycle-hooks.md#attaching-an-option-set) states each rule, and [editing a plugin's options](../../../docs/core/plugin-contract.md#editing-a-plugins-options) states what an application can edit.
 
 ### Handling an unknown long option
 

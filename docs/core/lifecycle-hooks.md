@@ -166,12 +166,14 @@ export const stampOptions = optionSet({
 
 ### Names in a hook
 
-An application can [rename an option a plugin attaches](plugin-contract.md#renaming-an-attached-option). A hook is written against its own names and does not change:
+An application can [edit a plugin's options](plugin-contract.md#editing-a-plugins-options). A hook is written against [its own names](plugin-contract.md#a-plugins-own-names) and does not change:
 
-- **Its own options.** A name the hook passes to `option()` is the declared name. A group call names the hook's own options by their declared names, and any other local option by its public name. When both exist under one name, the hook's own option is meant.
+- **Its own options.** A name the hook passes to `option()` is the declared name. A group call names the plugin's own options by their declared names, those its Command declares included, and any other local option by its public name. When both exist under one name, the plugin's own option is meant.
 - **`command.options`** lists public names, as `inspect()` publishes them, the hook's own options included. It answers which options the Command has, and not whether the hook's own option would collide.
-- **A [remap word](#handling-an-unknown-long-option).** A long spelling of an option the plugin attached to the routed Command, written with its declared name, means that option. Any other word reads against the Command's table.
-- **Everything else reads public names.** A validator's `supplied` record, a completer's typed words, and a configuration source's requests hold every option of the Command, so they name each one publicly.
+- **A [remap word](#handling-an-unknown-long-option).** A long spelling of one of the plugin's own options on the routed Command, written with its declared name, means that option. So does a short spelling it declares, whatever letter the application gave the option. Any other word reads against the Command's table.
+- **Inputs it declares.** A validator of the hook's own input reads the plugin's own options by their declared names, and every other by its public name, in its `supplied` record.
+- **Everything else reads public names.** A completer's typed words and a configuration source's requests hold every option of the Command, so they name each one publicly.
+- **A failure hook.** `ownOption(name)` on the [failure hook context](#failure-hints) returns the node of the plugin's own option, so a hint spells it as the application does.
 
 ## Handling an unknown long option
 
@@ -274,6 +276,7 @@ interface FailureHookContext {
   readonly log: Log; // see Logging
   readonly received: (problem: InputProblem) => unknown;
   readonly run: string; // the run every log event of the run carries
+  ownOption(name: string, command?: CommandNode): OptionNode | null; // the plugin's own option, by declared name
 }
 ```
 

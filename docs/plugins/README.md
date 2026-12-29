@@ -31,6 +31,8 @@ export const hello = new Application('hello', {
 
 **Separate graph construction from execution.** The [formatter](format.md) can add options and missing machine views to a Command during attachment. At run time its middleware reads the request and selects a view. Projections such as help and the manifest can already describe the available formats before the action runs.
 
+**Name an option as the application installed it.** An application can [edit any plugin's options](../core/plugin-contract.md#editing-a-plugins-options), so a sentence, a hint, or a command a plugin starts takes the option's spelling from [`ownOption()`](../core/plugin-contract.md#a-plugins-own-names). Text fixed in a declaration, such as a description, `details`, or an example, prints as written, because core cannot tell which words in it name an option. An application writes its examples with the names it chose. A plugin keeps option spellings out of fixed text, or says them where code runs.
+
 **Keep effects visible.** A plugin that changes external state records a [change event](../core/logging.md#change-events). Use `-v` to see what it did and `-vv` to see how it decided. Each plugin documents its own log lines. Starting an [external command](external-commands.md#at--v-and-in-the-log) records the launch without claiming to know what the program changed.
 
 **Respect file ownership.** The installer script records the binary. Plugins that install files in shared directories each keep their own entry in the [installation record](../core/installation-record.md#installed-files). An expected path alone cannot prove that a file belongs to an installer. Before replacing or removing it, check what that installer wrote and whether the operator has changed it.

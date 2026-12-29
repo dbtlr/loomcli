@@ -102,7 +102,7 @@ import type { StandardSchemaV1 } from '@loomcli/core';
 const upper: StandardSchemaV1<string, string> = {
   '~standard': {
     validate: (value: unknown, options?: StandardSchemaV1.Options) => {
-      const name = validationContext(options)?.input.name ?? 'the value';
+      const name = validationContext(options)?.publicName ?? 'the value';
       return typeof value === 'string'
         ? { value: value.toUpperCase() }
         : { issues: [{ message: `Supply a string for ${name}.` }] };
@@ -119,6 +119,7 @@ Core re-exports the `StandardSchemaV1` type, so a custom validator depends on `@
 | ------------- | ------------------------ | ---------------------------------------------------------- |
 | `host`        | The captured `Host`      | The captured `Host`, the object the action receives        |
 | `input`       | `{ kind, name, global }` | The same identity for the declaration under validation     |
+| `publicName`  | The input's [public name](../glossary.md#inputs) | The same name, which an issue's message uses |
 | `command`     | absent                   | The routed path of canonical names; `[]` for the root      |
 | `passthrough` | absent                   | The words after the first bare `--` on a Command that declares the [passthrough mode](options.md#passthrough), and `[]` on one that does not |
 | `supplied`    | absent                   | The raw tokens, or the raw values input sources filled, of every declared input, before any default, except a member of an exclusive option group that core withdrew |
@@ -159,7 +160,7 @@ function validateLinkedValue<Args, Options, const Link extends ValueLink<Args, O
 
 A default and an [implied value](options.md#implied-values) validate before any token is parsed, so their phase, `default`, reports the host and the declaration alone. A configuration source's own options validate before the source is called, so `supplied` holds no value the source fills, and `passthrough` is `[]` while a local fault is held. Every input validator call of one invocation, the globals and the routed Command's own declarations alike, reports the same route, passthrough, and supplied inputs. The route, the passthrough tail, and every collected value are copies made for each call, so a validator that writes to them changes nothing that a later validator or the action reads. `host` is the captured object itself, shared with the action, as the table states, except for an option a configuration answer with a `directory` filled, whose `host` replaces `cwd` with that directory. Once core drops that fill, the option's omission call reads the captured object.
 
-`supplied` holds the tokens as the parser read them, and the raw values the [input sources](input-sources.md) filled, before any validator runs and before any default applies, except a member of an [exclusive option group](options.md#declared-option-groups) that a lower tier filled beside a sibling a higher tier supplied, which core withdraws before validation and leaves out; a bare spelling with an [implied value](options.md#implied-values) reads as the raw implied string. Every declared name of the routed Command, and every global name, is a key.
+`supplied` holds the tokens as the parser read them, and the raw values the [input sources](input-sources.md) filled, before any validator runs and before any default applies, except a member of an [exclusive option group](options.md#declared-option-groups) that a lower tier filled beside a sibling a higher tier supplied, which core withdraws before validation and leaves out; a bare spelling with an [implied value](options.md#implied-values) reads as the raw implied string. Every option of the routed Command, and every global option, is a key under its public name. A validator of an input a plugin contributed reads the plugin's own options, its `input.name` included, under [their declared names](plugin-contract.md#a-plugins-own-names), so `supplied.options[input.name]` is the validated option's own entry for every validator. `publicName` is the name an operator knows the input by, which differs from `input.name` only where an edit renamed a plugin's option, and a message names the input by it.
 
 | Declared input and invocation                  | `supplied` value               |
 | ---------------------------------------------- | ------------------------------ |

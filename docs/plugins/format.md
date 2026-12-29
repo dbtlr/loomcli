@@ -102,7 +102,7 @@ OPTIONS
 
 A Command that names no piped view, or names its default, keeps the `by default` line.
 
-An application that already uses `--format` for something else [renames the formatter's option](../core/plugin-contract.md#renaming-an-attached-option), and `--fields` the same way:
+An application that already uses `--format` for something else [renames the formatter's option](../core/plugin-contract.md#editing-a-plugins-options), and `--fields` the same way:
 
 ```ts
 import { Application } from '@loomcli/core';

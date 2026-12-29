@@ -115,16 +115,20 @@ _Avoid_: Command option, scoped option
 A local option a plugin puts on a Command, through its `onCommandAttach` hook or its `localOptions`. It is the plugin's own option, as its global options are: its middleware reads it under `ownOptions`, and every rule for a hook-declared option holds for it whichever way it was attached.
 _Avoid_: Injected option, plugin option (for an attached option)
 
+**Plugin's own option**:
+An option a plugin contributes: a global option it declares, an attached option, or an option its own Commands declare. The plugin's code reads it by its declared name whatever an option edit named it.
+_Avoid_: Private option, internal option, own option (for a Command's local option, whoever contributed it)
+
 **Declared name**:
-The exact string an argument or option is declared under, which is the key its action reads. An option's own long spelling, when it has one, is the declared name verbatim; each of its aliases adds another long spelling. An [option edit](#inputs) can give an option of a set, or one a plugin attaches, another name, its public name, which is then its key and its long spelling.
+The exact string an argument or option is declared under, which is the key its action reads. An option's own long spelling, when it has one, is the declared name verbatim; each of its aliases adds another long spelling. An [option edit](#inputs) can give an option of a set, or one a plugin contributes, another name, its public name, which is then its key and its long spelling.
 _Avoid_: Key (when the spelling is meant), label
 
 **Public name**:
-The name an option has on a Command once every option edit has applied: its declared name unless an edit renamed it. The action, `inspect()`, every projection, an invocation by name, and what an operator reads use the public name, and its long spelling follows it. A declaration fault about an attached option names the declared name too. The plugin that attached the option still reads it by its declared name, so an application's rename never changes the plugin's code. A reference that says an application's code or a caller names an option by its declared name means the public name wherever the two differ.
+The name an option has on a Command once every option edit has applied: its declared name unless an edit renamed it. The action, `inspect()`, every projection, an invocation by name, and what an operator reads use the public name, and its long spelling follows it. A declaration fault about a plugin's option names the declared name too. The plugin that contributed the option still reads it by its declared name, in its middleware, its Commands' actions, and the rest of [its own code](core/plugin-contract.md#a-plugins-own-names), so an application's rename never changes the plugin's code. A reference that says an application's code or a caller names an option by its declared name means the public name wherever the two differ.
 _Avoid_: Effective name, final name, alias (a rename keeps no old spelling)
 
 **Option edit**:
-A change an application or a set's user makes to an option someone else declared, through `withOptions()` on an Option set or an installed plugin, keyed by the option's declared name. It returns a new value and leaves the receiver as it was. A rename is the one edit Loom has.
+A change an application or a set's user makes to an option someone else declared, through `withOptions()` on an Option set or an installed plugin, keyed by the option's declared name. It states the option's name, its short spelling, its aliases, or its visible aliases, and leaves everything else about the option as declared. It returns a new value and leaves the receiver as it was.
 _Avoid_: Override (a view's replacement), option setting, remap (an unknown-option hook's claim)
 
 **Spelling**:
@@ -235,7 +239,7 @@ The facts core attaches to every validator call it makes: the phase, the input's
 _Avoid_: Schema options, environment
 
 **Supplied record**:
-The raw value of every input some tier supplied in one invocation, keyed by declared name. An input that was omitted or left to its declared default reads `undefined`, or `[]` for a multiple option or a variadic argument. Validators read it in the validation context and the action reads it as `supplied`; it says whether a value was supplied, never which tier supplied it.
+The raw value of every input some tier supplied in one invocation, keyed by the name its reader knows the input by: the public name, or the declared name for a plugin's own option in that plugin's code. An input that was omitted or left to its declared default reads `undefined`, or `[]` for a multiple option or a variadic argument. Validators read it in the validation context and the action reads it as `supplied`; it says whether a value was supplied, never which tier supplied it.
 _Avoid_: Provenance, raw options, source map
 
 **Conditional requiredness**:
@@ -836,11 +840,11 @@ The help page rows that share one left column: an outer heading's direct rows, o
 _Avoid_: Column group, Group (for help rows)
 
 **Compact help**:
-The help page `-h` prints, for a reader who needs the syntax: the extended page without the details and the examples, its last hint a pointer to `--help` when the extended page holds more, then the epilogs.
+The help page the help option's short spelling prints, `-h` unless the application chose another, for a reader who needs the syntax: the extended page without the details and the examples, its last hint a pointer to the extended page when that page holds more, then the epilogs.
 _Avoid_: Short help, summary, brief help
 
 **Extended help**:
-The help page `--help` prints, for a reader who is learning the Command: the whole page, with the details and the examples. Help prints it whenever the help option was not typed as `-h`.
+The help page the help option's long spelling prints, `--help` unless the application chose another, for a reader who is learning the Command: the whole page, with the details and the examples. Help prints it whenever the help option was not typed by its short spelling.
 _Avoid_: Long help, full help, man page
 
 **Details**:
@@ -876,7 +880,7 @@ The author's function, held in the completion plugin's `values` setting under a 
 _Avoid_: Completion function, completion callback, value provider
 
 **Typed inputs**:
-The words the earlier words of an unfinished invocation gave each option and each argument, by declared name, exactly as the parser read them and before any validation, which a word position reports as `typed`. The word being completed is in none of them.
+The words the earlier words of an unfinished invocation gave each option and each argument, by public name, exactly as the parser read them and before any validation, which a word position reports as `typed`. The word being completed is in none of them.
 _Avoid_: Parsed values, partial values, line state
 
 **Man page**:

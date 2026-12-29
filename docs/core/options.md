@@ -483,9 +483,9 @@ export const show = new Command('show', { description: 'Show one entry.' })
 - **Where.** `options()` exists on a Command and on the Application root, wherever `option()` does, and `action()` closes it. There is no set form for global options. A plugin attaches a set to Commands through [`localOptions` or `attachOptions(set)`](lifecycle-hooks.md#attaching-an-option-set).
 - **Projections.** [`inspect()`](graph-inspection.md), the [manifest](../plugins/manifest.md), help, the man page, completion, and MCP show nothing about a set. A Command built with a set is the same in every projection as one that declared the same options and groups one by one, in the same order.
 
-### Renaming a set's options
+### Editing a set's options
 
-`set.withOptions(edits)` returns a new set in which some options have another name. The rest of each option's settings, its validator and default included, stay as they were, and the set's groups name the renamed option.
+`set.withOptions(edits)` returns a new set in which some options have another name, another short spelling, or other aliases. The rest of each option's settings, its validator and default included, stay as they were, and the set's groups name a renamed option by its new name.
 
 ```ts
 // src/stamp-options.ts
@@ -520,7 +520,13 @@ notes: Option "--log-group" requires option "--label". Supply it as well, or rem
 ```
 
 ```ts sketch
-interface OptionEdit { readonly name: string }
+type ShortLetter = NonNullable<StringOption['short']>; // one ASCII letter
+interface OptionEdit {
+  readonly name?: string;
+  readonly short?: ShortLetter | false; // false removes the short spelling
+  readonly aliases?: readonly string[];
+  readonly visibleAliases?: readonly string[];
+}
 // `Names` maps each option's declared name to its name in this set, which `Configs` is keyed by.
 // `optionSet()` states it, and a set annotated without it accepts any key.
 interface OptionSet<Configs = AnyConfigs, Names = Readonly<Record<string, string>>> {
@@ -531,11 +537,37 @@ interface OptionSet<Configs = AnyConfigs, Names = Readonly<Record<string, string
 ```
 
 - **Keyed by the declared name.** An edit's key is the name the option has in `optionSet()`, after any number of renames, so `stampOptions.withOptions({ stamp: { name: 'tag' } }).withOptions({ stamp: { name: 'label' } })` names the option `label`. A key the set never declared fails to compile, and editors complete the declared names. On a set typed as the plain `OptionSet`, whose names no type holds, such a key is the [`@loomcli/core/option-edit-unmatched`](diagnostics.md#loomclicoreoption-edit-unmatched) fault at the call.
-- **The last name wins.** An option an edit leaves out keeps the name it had. Naming the option by its declared name restores it.
-- **A rename keeps no old spelling.** The old name is free for another option, and typing it is an unknown option.
-- **One batch.** Every edit of one call applies at once, so `{ from: { name: 'to' }, to: { name: 'from' } }` swaps two names. Two options left with one name are the [`@loomcli/core/option-declared-twice`](diagnostics.md#loomclicoreoption-declared-twice) fault at the call, and a spelling an alias of another option holds is [`@loomcli/core/spelling-taken`](diagnostics.md#loomclicorespelling-taken). A new name meets every rule an option's name meets.
+- **The last value wins.** A later call replaces each property it states, and leaves every other as it was. An option no edit names stays as it was. Naming the option by its declared name restores it.
+- **One batch.** Every edit of one call applies at once, so `{ from: { name: 'to' }, to: { name: 'from' } }` swaps two names, and the same form swaps two short letters. Two options left with one name are the [`@loomcli/core/option-declared-twice`](diagnostics.md#loomclicoreoption-declared-twice) fault at the call, and a spelling two options are left with, a generated negative form included, is [`@loomcli/core/spelling-taken`](diagnostics.md#loomclicorespelling-taken). A new name or alias meets every rule an option's name or alias meets.
 - **Groups follow the option.** A group call after an edit names the set's options by their names at that call, as `labels.requiredTogether('label', 'log-group')` does.
 - **Types.** The action reads the new name with the option's own type, and the old name is not on its `options`. So a new name is [one statically known name](application.md#authoring-order), as in `option()`: a widened `string` and a union such as `'label' | 'tag'` do not compile. A set typed as the plain `OptionSet` types no names and takes any.
+
+#### What an edit changes
+
+An edit states any of four properties. These rules hold for a set's edits and for [a plugin's](plugin-contract.md#editing-a-plugins-options).
+
+```ts
+import { optionSet } from '@loomcli/core';
+
+const limits = optionSet({
+  'min-bytes': { aliases: ['minimum'], default: '0', short: 'm', type: 'string' },
+});
+
+// Accepts --least, -l, and --floor. -m and --minimum are free for other options.
+export const edited = limits.withOptions({
+  'min-bytes': { aliases: [], name: 'least', short: 'l', visibleAliases: ['floor'] },
+});
+
+// Accepts --min-bytes and --minimum, and no short spelling.
+export const longOnly = limits.withOptions({ 'min-bytes': { short: false } });
+```
+
+- **`name`.** The option's public name, which is its key and its long spelling. A rename keeps no old spelling and adds no alias: the old name is free for another option, and typing it is an unknown option. To keep accepting it, state it in `aliases`.
+- **`short`.** A letter replaces the short spelling, or adds one to an option that has none. `false` removes it, and changes nothing on an option without one. The name and the aliases stay, so a change of letter alone changes no key.
+- **`aliases` and `visibleAliases`.** Each list replaces the list of that kind whole, and leaves the other as it was. An empty list clears its own. The rules of [option aliases](#option-aliases) then apply to the lists that result: a name both hold is visible, and an alias that repeats the option's public name adds nothing. The option keeps its lists as stated, so an alias that a new name repeats counts again after a later rename. An alias is a spelling and never a key.
+- **One option still.** Every spelling the edit leaves binds the one option, under [Option aliases](#option-aliases): a count adds up across them, a list collects across them, a last-wins option takes the last, and any other option reports the second occurrence.
+- **A marked option.** An option marked [`color`](color.md), [`background`](background.md), or [`plain`](output.md) takes no short spelling, because core reads its long spellings from argv before it parses. An edit that gives it a letter is a declaration error: [`@loomcli/core/option-edit-spelling`](diagnostics.md#loomclicoreoption-edit-spelling). A new name or alias is read as the declared ones are.
+- **A short-only option.** `shortOnly` stays as declared, so such an option has its letter alone. An edit can replace the letter and the key. An edit that removes the letter, or that leaves an alias in either list, is a declaration error: [`@loomcli/core/option-edit-spelling`](diagnostics.md#loomclicoreoption-edit-spelling). A set raises it at the call, and a plugin's edit raises it where core [judges the edit](plugin-contract.md#editing-a-plugins-options).
 
 A settings constant stays the form for one option. A set is for several options a group of Commands shares, and for the groups over them, which a constant cannot carry. The jsonkit example's Commands that print a JSON value each apply its `jsonLayout` set, `--compact` and `--indent` with an exclusive group over them, and keep `--file` a settings constant.
 

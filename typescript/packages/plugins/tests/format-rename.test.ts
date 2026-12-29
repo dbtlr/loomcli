@@ -1,6 +1,6 @@
 /*
  * Acceptance plan for the stock formatter under another option name
- * (docs/core/plugin-contract.md#renaming-an-attached-option and docs/plugins/format.md).
+ * (docs/core/plugin-contract.md#editing-a-plugins-options and docs/plugins/format.md).
  *
  * `reel` already uses `--format` for film stock, so it installs the formatter with the option
  * renamed `output`. Every failure and every warning is compared with an untouched installation.

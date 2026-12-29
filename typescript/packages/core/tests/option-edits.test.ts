@@ -1,6 +1,6 @@
 /*
  * Acceptance plan for option edits and attached sets
- * (docs/core/options.md#renaming-a-sets-options, docs/core/plugin-contract.md#renaming-an-attached-option,
+ * (docs/core/options.md#editing-a-sets-options, docs/core/plugin-contract.md#editing-a-plugins-options,
  * and docs/core/lifecycle-hooks.md#attaching-an-option-set).
  *
  * Every case runs an Application in process on a mock process, or reads the fault a call throws.
