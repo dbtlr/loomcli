@@ -2,8 +2,9 @@
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "loom-website",
   "compatibility_date": "2026-12-17",
-  "workers_dev": false,
-  "preview_urls": false,
+  "workers_dev": true,
+  "preview_urls": true,
+  "previews": {},
   "routes": [],
   "assets": {
     "directory": "./dist",
