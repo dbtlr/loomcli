@@ -1,3 +1,4 @@
+import { attachedOption } from '../commands/attach-hooks.js';
 import type { BuiltGraph } from '../commands/build.js';
 import type { ArgumentSlot, BuiltCommand, RoutedChild } from '../commands/types.js';
 import {
@@ -1013,7 +1014,7 @@ function claimOption(
   for (const installed of hooks.plugins) {
     const claim = installed.onUnknownOption?.(option);
     if (claim !== undefined) {
-      return applyClaim(state, { next, option }, claim);
+      return applyClaim(state, { identity: installed.identity, next, option }, claim);
     }
   }
   return undefined;
@@ -1022,7 +1023,7 @@ function claimOption(
 /** Only a claimed string spelling consumes a following word. */
 function applyClaim(
   state: ReadState,
-  source: { next: string | undefined; option: UnknownOption },
+  source: { identity: string; next: string | undefined; option: UnknownOption },
   claim: OptionClaim | LoomError,
 ): number {
   const { attached, spelling, value } = source.option;
@@ -1039,11 +1040,30 @@ function applyClaim(
     hold(state, new UnexpectedValueError(spelling, value ?? ''), false);
   } else {
     for (const replacement of claim.remap ?? []) {
-      applyReplacement(state, spelling, replacement);
+      applyReplacement(state, spelling, publicWord(state.command, source.identity, replacement));
     }
     return claim.takesValue && !attached ? 1 : 0;
   }
   return 0;
+}
+
+/**
+ * A remap word as the routed Command's table reads it. A long spelling the claiming plugin wrote
+ * with the declared name of an option it attached there means that option, whatever the application
+ * calls it. Every other word reads as it stands.
+ */
+function publicWord(command: BuiltCommand, identity: string, word: string): string {
+  const [spelling = '', ...rest] = word.split('=');
+  for (const prefix of ['--no-', '--']) {
+    const own = spelling.startsWith(prefix)
+      ? attachedOption(command, identity, spelling.slice(prefix.length))
+      : undefined;
+    const spelled = own && `${prefix}${own.name}`;
+    if (own && spelled && command.table.get(spelled)?.name === own.name) {
+      return [spelled, ...rest].join('=');
+    }
+  }
+  return word;
 }
 
 /** A replacement is a self-contained option word. Never borrow the operator's next word. */

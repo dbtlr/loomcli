@@ -1,0 +1,2 @@
+attached-options: Option "--log-group": Expected one of: build, deploy.
+Run "attached-options days list --help" to see the usage.

@@ -169,13 +169,22 @@ An application can give an option that a plugin attaches to Commands another nam
 ```ts
 import { Application, Command } from '@loomcli/core';
 import { format } from '@loomcli/plugins/format';
-import { records } from '@loomcli/plugins/records';
+import { table } from '@loomcli/plugins/table';
 
 interface Screening { screen: string; start: string }
 
 const shows = new Command('shows', { description: 'List the screenings.' })
   .option('format', { description: 'Keep one film format.', type: 'string' })
-  .rows<Screening>({ views: { list: records() } })
+  .rows<Screening>({
+    views: {
+      list: table({
+        columns: [
+          { key: 'start', header: 'START' },
+          { key: 'screen', header: 'SCREEN' },
+        ],
+      }),
+    },
+  })
   .action(({ out }) => out.results([{ screen: '02', start: '17:10' }]));
 
 export const reel = new Application('reel', {
@@ -202,7 +211,7 @@ interface Plugin<Options, Theme = {}, Attached extends string = string> {
 - **A new value.** `withOptions()` leaves its receiver as it was, so one plugin value can serve two applications under different names.
 - **The plugin reads its own names.** The plugin's middleware finds the option under the declared name in [`ownOptions`, `ownOption()`, and `routingOption()`](middleware.md), and its hook [keeps its own names](lifecycle-hooks.md#names-in-a-hook). Everyone else uses the public name: the operator, the action's `options`, a middleware's `request`, `inspect()`, every projection, and [`invoke()`](invocation.md#invocation-by-name).
 - **Collisions.** Core judges public names, once every edit has applied. A name or a spelling something else on the Command holds is the hook-collision error under [Plugin declaration errors](#plugin-declaration-errors). One plugin that attaches two options of one declared name to one Command is the same error, whatever their public names, because its middleware could not tell them apart. So is an attached option that has the declared name of one of the plugin's own global options.
-- **Keys core knows.** `withOptions()` completes and checks the names of `localOptions` and the names a hook's returned value carries in its type. A factory annotated `Plugin<Options>` alone loses those names and accepts any key. State them as the third type argument, as `format()` returns `Plugin<{}, {}, 'fields' | 'format'>`.
+- **Keys core knows.** `withOptions()` completes and checks the names of `localOptions` and the names a hook's returned value carries in its type. A factory annotated `Plugin<Options>` alone loses those names and accepts any key, which build then checks. A factory that loads a middleware needs an annotation, so it states the names as the third type argument, as `format()` returns `Plugin<{}, {}, 'fields' | 'format'>`.
 - **A key that matches nothing.** After every hook has run over the whole graph, an edit whose key the plugin neither declares in `localOptions` nor attached to any Command is a declaration error: [`@loomcli/core/option-edit-unmatched`](diagnostics.md#loomclicoreoption-edit-unmatched). It names the plugin and the key, and says that no Command in the application received the option. So an edit of the formatter's `fields` fails in an application where the formatter adds `--fields` nowhere. Another plugin's option of that name never satisfies it.
 
 ### First-party and example short spellings

@@ -73,10 +73,16 @@ tester.run('discarded-declaration', discardedDeclaration, {
       code: `import { Command, optionSet } from '@loomcli/core';
         const output = optionSet({ json: { type: 'boolean' }, yaml: { type: 'boolean' } });
         output.exclusive('json', 'yaml');
+        output.withOptions({ json: { name: 'compact' } });
         output.oneRequired('json', 'yaml').requiredTogether('json', 'yaml');
         const base = new Command('base', { description: 'Base.' });
         base.options(output);`,
-      errors: [discarded('exclusive'), discarded('requiredTogether'), discarded('options')],
+      errors: [
+        discarded('exclusive'),
+        discarded('withOptions'),
+        discarded('requiredTogether'),
+        discarded('options'),
+      ],
     },
     {
       code: `import { optionSet as set } from '@loomcli/core';

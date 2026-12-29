@@ -5,6 +5,7 @@ export { Command } from './commands/command.js';
 export { isPortableName } from './commands/declaration.js';
 export { optionSet } from './commands/option-sets.js';
 export type { OptionSet } from './commands/option-sets.js';
+export type { OptionEdit } from './inputs/option-edits.js';
 export { escapeControlCharacters } from './support/controls.js';
 export { applicationDirectory } from './shipping/directory.js';
 export { packageManagerInstallation } from './shipping/installation.js';

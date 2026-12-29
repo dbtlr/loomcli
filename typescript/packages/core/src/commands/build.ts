@@ -6,6 +6,7 @@ import type { Action, StdinContext } from '../invocation/types.js';
 import type { OpenResult } from '../output/types.js';
 import { buildExtensions, publishStore } from '../plugins/extension.js';
 import type { ExtensionRecords } from '../plugins/extension.js';
+import { unmatchedPluginEdit } from '../plugins/plugin.js';
 import type { BuiltPlugin } from '../plugins/plugin.js';
 import type { BuiltValues } from '../plugins/providers.js';
 import { runAttachHooks, applyAttachCalls, checkAttachedInputs } from './attach-hooks.js';
@@ -173,7 +174,7 @@ export function buildCommand<Args, Options, Globals>(
    */
   const progress = runAttachHooks(
     { declared: state, extensions: state.extensions, layer, registry: context.descriptors },
-    { hasAction, path: context.path },
+    { contributor: context.contributor, hasAction, path: context.path },
     context.plugins,
   );
   const { calls } = progress;
@@ -183,6 +184,10 @@ export function buildCommand<Args, Options, Globals>(
   }
   const hooked = applyAttachCalls(state, calls);
   const hookInputs = calls.filter((call) => call.kind === 'input');
+  for (const { declared, identity } of hookInputs.filter(({ input }) => input.kind === 'option')) {
+    const names = context.attached.get(identity) ?? new Set();
+    context.attached.set(identity, names.add(declared));
+  }
   checkStdinClaims(
     hooked.inputs,
     { path: context.path, stdin: hooked.stdin },
@@ -208,6 +213,9 @@ export function buildCommand<Args, Options, Globals>(
     const routed: RoutedChild = {
       command: child.node.build({
         ...context,
+        // The root's children alone come from a plugin's list, and each Command below one follows it.
+        contributor:
+          context.path.length === 0 ? context.listedBy.get(child.name) : context.contributor,
         path: [...context.path, child.name],
         placement: rootedPlacement(place, child),
       }),
@@ -222,7 +230,7 @@ export function buildCommand<Args, Options, Globals>(
   return {
     aliases: state.aliases,
     arguments: slots,
-    attachedBy: new Map(hookInputs.map(({ identity, input }) => [input, identity])),
+    attachedBy: new Map(hookInputs.map((entry) => [entry.input, entry])),
     children,
     declarers: new Map(hookInputs.map(({ identity, input }) => [input, identity])),
     deprecated: facts.deprecated,
@@ -247,6 +255,8 @@ export function buildCommand<Args, Options, Globals>(
 
 /** One built graph: the shared globals table, the root Command, and the facts each node carries. */
 export interface BuiltGraph {
+  /** The declared name of every option each plugin attached, by the plugin's identity. */
+  attached: ReadonlyMap<string, ReadonlySet<string>>;
   extensions: ExtensionRecords;
   globals: BuiltGlobals;
   root: BuiltCommand;
@@ -271,16 +281,27 @@ export function buildGraph<Args, Options, Globals>(
     ...globals.records,
     ...plugins.flatMap((installed) => [...installed.records]),
   ]);
+  const listedBy = new Map(
+    plugins.flatMap(({ commands, identity }) => commands.map(({ name }) => [name, identity])),
+  );
+  const attached = new Map<string, Set<string>>();
   const context: BuildContext = {
+    attached,
+    contributor: undefined,
     descriptors: new Map(root.descriptors),
     extensions,
     globals: buildGlobals(globals, plugins),
+    listedBy,
     path: [],
     placement: undefined,
     plugins,
   };
-  const listedBy = new Map(
-    plugins.flatMap(({ commands, identity }) => commands.map(({ name }) => [name, identity])),
-  );
-  return { extensions, globals: context.globals, listedBy, root: buildCommand(root, context) };
+  const built = buildCommand(root, context);
+  for (const installed of plugins) {
+    const unmatched = unmatchedPluginEdit(installed, attached.get(installed.identity) ?? new Set());
+    if (unmatched !== undefined) {
+      throw unmatched;
+    }
+  }
+  return { attached, extensions, globals: context.globals, listedBy, root: built };
 }

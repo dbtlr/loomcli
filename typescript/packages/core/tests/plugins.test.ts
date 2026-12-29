@@ -118,19 +118,19 @@ const rejected = [
   ],
   [
     'hook-local-collision',
-    'Plugin "@loomcli/plugins/format" declares option "format" on Command "count", which is already declared as a local option. Rename the Command\'s option or omit the plugin.',
+    'Plugin "@loomcli/plugins/format" declares option "format" on Command "count", which is already declared as a local option. Rename the option with withOptions(), rename the Command\'s option, or omit the plugin.',
   ],
   [
     'hook-global-collision',
-    'Plugin "@loomcli/plugins/format" declares option "format" on Command "count", which is already declared as a global option. Rename the global option or omit the plugin.',
+    'Plugin "@loomcli/plugins/format" declares option "format" on Command "count", which is already declared as a global option. Rename the option with withOptions(), rename the global option, or omit the plugin.',
   ],
   [
     'hook-plugin-collision',
-    'Plugin "@loomcli/plugins/format" declares option "format" on Command "count", which is already declared as an option of plugin "@acme/out". Install one of them.',
+    'Plugin "@loomcli/plugins/format" declares option "format" on Command "count", which is already declared as an option of plugin "@acme/out". Rename the option with withOptions(), or install one of the two plugins.',
   ],
   [
     'hook-hook-collision',
-    'Plugin "@loomcli/plugins/format" declares option "format" on Command "count", which is already declared as an option plugin "@acme/out" declared through onCommandAttach. Install one of them.',
+    'Plugin "@loomcli/plugins/format" declares option "format" on Command "count", which is already declared as an option plugin "@acme/out" attached. Rename the option with withOptions(), or install one of the two plugins.',
   ],
   [
     'hook-argument-collision',
@@ -154,11 +154,11 @@ const rejected = [
   ],
   [
     'hook-argument-hook-option-collision',
-    'Plugin "@loomcli/plugins/format" declares argument "tag" on Command "count", which is already declared as an option plugin "@acme/out" declared through onCommandAttach. Install one of them.',
+    'Plugin "@loomcli/plugins/format" declares argument "tag" on Command "count", which is already declared as an option plugin "@acme/out" attached. Install one of them.',
   ],
   [
     'hook-argument-hook-collision',
-    'Plugin "@loomcli/plugins/format" declares argument "tag" on Command "count", which is already declared as an argument plugin "@acme/out" declared through onCommandAttach. Install one of them.',
+    'Plugin "@loomcli/plugins/format" declares argument "tag" on Command "count", which is already declared as an argument plugin "@acme/out" attached. Install one of them.',
   ],
   [
     'hook-spelling-collision',

@@ -10,8 +10,8 @@
  * `JSON.stringify` reads a value. A value that holds no fields is returned as it arrived, so the view
  * prints the bytes it prints without `--fields`.
  */
-import { InputError, phrasedIssue } from '@loomcli/core';
-import type { Phrase, ResultTransform } from '@loomcli/core';
+import { InputError, phrasedIssue, reportedSpelling } from '@loomcli/core';
+import type { MiddlewareContext, Phrase, ResultTransform } from '@loomcli/core';
 
 import { isRecord } from '../plain-data.js';
 import type { FieldlessKind } from './messages.js';
@@ -41,19 +41,26 @@ function requestedFields(value: unknown): string[] {
 
 /**
  * How a `--fields` failure or warning names the option and `--format`: by their spellings on an
- * argv run, and by their declared names in an invocation by name, which types no spelling, as
- * core's own problems name an option there.
+ * argv run, and by their public names in an invocation by name, which types no spelling, as core's
+ * own problems name an option there. Each follows the name the application gave the option.
  */
 interface Spellings {
   readonly fields: string;
   readonly format: string;
+  /** The public name of `--fields`, which a problem's `input` carries on either run. */
+  readonly name: string;
 }
 
-/** The spellings a run's refusal and warnings name the two options by. */
-function spellingsOf(invokedBy: 'argv' | 'name'): Spellings {
-  return invokedBy === 'name'
-    ? { fields: 'fields', format: 'format' }
-    : { fields: '--fields', format: '--format' };
+/** The names a run's refusal and warnings use for the two options. */
+function spellingsOf(context: Pick<MiddlewareContext, 'invokedBy' | 'ownOption'>): Spellings {
+  const named = (declared: 'fields' | 'format') => {
+    const node = context.ownOption(declared);
+    // The formatter attached both options wherever it reads `--fields`, so a node is always there.
+    const name = node?.name ?? declared;
+    return { name, shown: node && context.invokedBy === 'argv' ? reportedSpelling(node) : name };
+  };
+  const fields = named('fields');
+  return { fields: fields.shown, format: named('format').shown, name: fields.name };
 }
 
 /**
@@ -63,7 +70,7 @@ function spellingsOf(invokedBy: 'argv' | 'name'): Spellings {
 function fieldsFailure(sentence: Phrase, spellings: Spellings): InputError {
   return new InputError(sentence, [
     {
-      input: { global: false, kind: 'option', name: 'fields' },
+      input: { global: false, kind: 'option', name: spellings.name },
       issues: [phrasedIssue(sentence)],
       reason: 'invalid',
       spelling: spellings.fields,

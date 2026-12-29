@@ -1,0 +1,14 @@
+attached-options days list · List the days.
+
+USAGE
+  attached-options days list [options]
+
+OPTIONS
+      --log-group <log-group>  Group related runs. One of: build, deploy.
+      --label <label>          Label this run.
+
+GLOBAL OPTIONS
+  -h, --help      Show this help.
+      --manifest  Print this command's manifest as JSON.
+
+  Use --log-group only with --label.

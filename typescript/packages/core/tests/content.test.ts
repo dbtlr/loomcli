@@ -483,7 +483,7 @@ test('stdin conflict findings identify the hook that declared a competing target
   expect(error.rule).toBe('@loomcli/core/stdin-claimed-twice');
   expect(error.findings).toHaveLength(2);
   expect(error.findings[1]).toMatchObject({
-    note: 'declared by plugin "@fixture/claim" in onCommandAttach; claims stdin',
+    note: 'declared by plugin "@fixture/claim"; claims stdin',
     path: ['cmd'],
   });
 });

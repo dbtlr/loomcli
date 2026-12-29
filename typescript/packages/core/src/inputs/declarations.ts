@@ -157,15 +157,18 @@ export function inputPlace(input: InputDeclaration, path: readonly string[]): In
   return { call: input.kind, path };
 }
 
-/**
- * The options an `options(set)` call declared. The author wrote that call and no `option()` call,
- * so every finding about one of them rebuilds the call that applied it.
- */
-const appliedOptions = new WeakSet<InputDeclaration>();
+/** The call that applied a set: an author's `options(set)` or a hook's `attachOptions(set)`. */
+type ApplyingCall = 'attachOptions' | 'options';
 
-/** Records that an `options(set)` call declared this option, before any rule judges it. */
-export function markApplied(input: OptionInput): void {
-  appliedOptions.add(input);
+/**
+ * The options a call that applies a set declared, with that call. The author wrote it and no
+ * `option()` call, so every finding about one of them rebuilds the call that applied it.
+ */
+const appliedOptions = new WeakMap<InputDeclaration, ApplyingCall>();
+
+/** Records that a call that applies a set declared this option, before any rule judges it. */
+export function markApplied(input: OptionInput, call: ApplyingCall): void {
+  appliedOptions.set(input, call);
 }
 
 /**
@@ -180,11 +183,12 @@ export function declaringSite(
   place: InputPlace,
   subject: string = declarationSubject(input),
 ): InputSite {
-  if (appliedOptions.has(input)) {
+  const applying = appliedOptions.get(input);
+  if (applying !== undefined) {
     const at = `0.0.${input.name}`;
     // `Object.fromEntries` defines the key as an own property whatever its name.
     const entry = Object.fromEntries([[input.name, input.config]]);
-    const declaration = { arguments: [called('optionSet', [entry])], call: 'options' };
+    const declaration = { arguments: [called('optionSet', [entry])], call: applying };
     return {
       at,
       declaration: place.path === undefined ? declaration : { ...declaration, path: place.path },

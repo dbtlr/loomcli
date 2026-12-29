@@ -522,7 +522,8 @@ notes: Option "--log-group" requires option "--label". Supply it as well, or rem
 ```ts sketch
 interface OptionEdit { readonly name: string }
 // `Names` maps each option's declared name to its name in this set, which `Configs` is keyed by.
-interface OptionSet<Configs, Names = { readonly [Name in keyof Configs]: Name }> {
+// `optionSet()` states it, and a set annotated without it accepts any key.
+interface OptionSet<Configs = AnyConfigs, Names = Readonly<Record<string, string>>> {
   withOptions<const Edits extends { readonly [Declared in keyof Names]?: OptionEdit }>(
     edits: Edits, // a key outside `Names` does not compile
   ): OptionSet<Renamed<Configs, Names, Edits>, RenamedNames<Names, Edits>>;

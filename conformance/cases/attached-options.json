@@ -1,0 +1,25 @@
+{
+  "description": "Options that plugins attach and the application renames.",
+  "cases": [
+    {"id":"attached-options-both","app":"attached-options","argv":["shows","--format","35mm","--output","jsonl","--fields","start,screen"],"note":"The application's --format filters and the formatter's option, renamed --output, encodes."},
+    {"id":"attached-options-filter-alone","app":"attached-options","argv":["shows","--format","dcp"]},
+    {"id":"attached-options-second-command","app":"attached-options","argv":["halls","--output","json"]},
+    {"id":"attached-options-no-rows","app":"attached-options","argv":["shows","--format","vhs","--output","json","--fields","start"]},
+    {"id":"attached-options-group","app":"attached-options","argv":["days","--output","json"],"note":"The formatter's hidden option on a group carries the new name."},
+    {"id":"attached-options-unknown-command-before","app":"attached-options","argv":["--output","json","nope"]},
+    {"id":"attached-options-unknown-command-after","app":"attached-options","argv":["nope","--output=jsonl"]},
+    {"id":"attached-options-held-fault","app":"attached-options","argv":["shows","--output","json","--bogus"]},
+    {"id":"attached-options-filter-is-no-encoding","app":"attached-options","argv":["shows","--format","json","--bogus"],"note":"The film filter never selects the failure's encoding."},
+    {"id":"attached-options-rejected-value","app":"attached-options","argv":["shows","--output","yaml"]},
+    {"id":"attached-options-unknown-field","app":"attached-options","argv":["shows","--output","jsonl","--fields","strat"]},
+    {"id":"attached-options-fields-refusal","app":"attached-options","argv":["shows","--fields","start"],"note":"The correction names the option as the application spells it."},
+    {"id":"attached-options-label","app":"attached-options","argv":["days","list","--label","ci","--log-group","build"],"note":"The plugin reads the option by the name it declared."},
+    {"id":"attached-options-label-required","app":"attached-options","argv":["days","list","--log-group","build"],"note":"The set's requirement names the new name."},
+    {"id":"attached-options-label-group-rejected","app":"attached-options","argv":["days","list","--label","ci","--log-group","other"]},
+    {"id":"attached-options-label-old-name","app":"attached-options","argv":["days","list","--stamp","ci"],"note":"A rename keeps no old spelling."},
+    {"id":"attached-options-label-other-plugin","app":"attached-options","argv":["doctor","--label","ci"],"note":"Default placement skips another plugin's Command."},
+    {"id":"attached-options-help","app":"attached-options","argv":["shows","--help"]},
+    {"id":"attached-options-help-label","app":"attached-options","argv":["days","list","--help"]},
+    {"id":"attached-options-manifest","app":"attached-options","argv":["--manifest"]}
+  ]
+}

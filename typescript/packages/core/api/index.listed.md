@@ -23,6 +23,8 @@ export type AfterCommand<State> = State;
 
 export type AfterResult<State> = Exclude<State, 'result' | 'rows'>;
 
+type AnyConfigs = Readonly<Record<string, OptionConfig>>;
+
 declare class ApplicationBuilder<Args, Options, Globals, State extends ApplicationMethod = ApplicationMethod, Plugins extends readonly Plugin[] = readonly [
 ], Result = unknown, Stdin extends StdinContext = StdinContext, Provided = {}, Requires = {}, Paths = unknown> {
     #private;
@@ -374,6 +376,18 @@ interface Described {
 
 type DynamicPath<Path extends readonly string[]> = number extends Path['length'] ? true : string extends Path[number] ? true : IsUnion<Path>;
 
+type EditedConfigs<Configs extends AnyConfigs, Names extends SetNames, Edits> = string extends keyof Names ? AnyConfigs : {
+    readonly [Declared in keyof Names as EditedName<Names, Edits, Declared>]: Configs[Names[Declared]];
+};
+
+type EditedName<Names extends SetNames, Edits, Declared extends keyof Names> = Declared extends keyof Edits ? Edits[Declared] extends {
+    readonly name: infer Name extends string;
+} ? Name : Names[Declared] : Names[Declared];
+
+type EditedNames<Names extends SetNames, Edits> = string extends keyof Names ? SetNames : {
+    readonly [Declared in keyof Names]: EditedName<Names, Edits, Declared>;
+};
+
 interface EntryValues<Paths, Entry extends CommandPaths> {
     readonly args?: NamedValues<Entry['args'], ArgumentValue, {
         readonly 'The Command declares no arguments'?: never;
@@ -643,10 +657,18 @@ export type PerValueConstraint<Config> = Config extends {
 
 type PersistentProvider = Provider<string, unknown, never, 'persistent', readonly AnyProvider[]>;
 
-declare class PluginDeclaration<Options extends PluginOptions, Theme extends ThemeMapping> {
+declare class PluginDeclaration<Options extends PluginOptions, Theme extends ThemeMapping, Attached extends string = string> {
+    #private;
     readonly [pluginTheme]: Theme;
     readonly [pluginOptions]: () => Options;
+    withOptions(edits: PluginOptionEdits<Attached>): Plugin<Options, Theme, Attached>;
 }
+
+type PluginOptionEdits<Attached extends string> = [
+    Attached
+] extends [
+    never
+] ? Readonly<Record<string, never>> : Readonly<Partial<Record<Attached, OptionEdit>>>;
 
 type Presence = {
     required: true;
@@ -737,6 +759,10 @@ type SchemaInput<Schema> = Schema extends StandardSchemaV1 ? StandardSchemaV1.In
 
 type SchemaOutput<Config, Schema, Raw> = Schema extends StandardSchemaV1 ? PerValue<Config, StandardSchemaV1.InferOutput<Schema>> : Raw;
 
+type SetEdits<Names extends SetNames, Edits> = Edits & Readonly<Record<Exclude<keyof Edits, keyof Names>, never>>;
+
+type SetNames = Readonly<Record<string, string>>;
+
 type SharedNames<Closure extends AnyProvider> = {
     [Name in Closure['name']]: true extends IsUnion<Extract<Closure, {
         name: Name;
@@ -799,6 +825,10 @@ type TupleOfLength<Item, Count extends number, Built extends Item[] = [
     ...Built,
     Item
 ]> : Item[];
+
+type UneditedNames<Configs> = {
+    readonly [Name in Extract<keyof Configs, string>]: Name;
+};
 
 interface Unmarked {
     interaction?: never;

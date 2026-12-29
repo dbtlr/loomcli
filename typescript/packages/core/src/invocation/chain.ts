@@ -1,5 +1,6 @@
+import { attachedOption } from '../commands/attach-hooks.js';
 import type { BuiltGraph } from '../commands/build.js';
-import type { DispatchInput } from '../commands/types.js';
+import type { BuiltCommand, DispatchInput } from '../commands/types.js';
 import {
   invokeViewCorrection,
   mediaTypeCorrection,
@@ -16,7 +17,7 @@ import type { InputPlaces, DeclaredValues } from '../inputs/declarations.js';
 import { emptyValues, isSupplied } from '../inputs/options.js';
 import type { OptionValues } from '../inputs/options.js';
 import { nodeAt } from '../inspection/inspect.js';
-import type { CommandGraph, CommandNode } from '../inspection/inspect.js';
+import type { CommandGraph, CommandNode, OptionNode } from '../inspection/inspect.js';
 import type { Log, LogBinder } from '../output/log.js';
 import type {
   DeclaredResult,
@@ -122,6 +123,15 @@ interface MiddlewareContext<Options extends PluginOptions = PluginOptions> {
   routingOption<Name extends string>(
     name: Name,
   ): Promise<MiddlewareContext<Options>['ownOptions'][Name] | undefined>;
+  /**
+   * The graph's node for one of the plugin's own options, by the name the plugin declares it under:
+   * a global option of its own, or an option it attached to `command`. It is `null` where the plugin
+   * has no such option, and present whether or not the run supplied it. An application can rename an
+   * attached option, so a plugin names its option in a sentence through this node.
+   *
+   * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/plugin-contract.md#renaming-an-attached-option
+   */
+  ownOption(name: string): OptionNode | null;
   /** How the run received its inputs: `'argv'` for `run()`, `'name'` for an invocation by name. */
   readonly invokedBy: InvokedBy;
   /** The name of the view the result renders through, or `null` on a Command that declares none. */
@@ -697,6 +707,7 @@ async function runChain(
       ...invocation.laneHandlers(entry.identity),
       options: prepared.options,
       out: invocation.out,
+      ownOption: (name) => ownNode(entry, name, { command, graph, invocation, path: routed.path }),
       ownOptions: prepared.own(entry.identity, entry.inputs),
       request: prepared.request,
       routingOption: (name) =>
@@ -734,6 +745,28 @@ async function runChain(
   await chain.step(0);
   // A stated code ends only a run whose action never dispatched.
   return run.invoked ? undefined : run.stated;
+}
+
+/** The graph's node for one of a plugin's own options, by the name the plugin declares it under. */
+function ownNode(
+  { identity, inputs }: ChainEntry,
+  name: string,
+  run: {
+    command: CommandNode;
+    graph: CommandGraph;
+    invocation: Invocation;
+    path: readonly string[];
+  },
+): OptionNode | null {
+  if (inputs.some((input) => input.name === name)) {
+    return run.graph.globals.find((option) => option.name === name) ?? null;
+  }
+  let built: BuiltCommand | undefined = run.invocation.graph.root;
+  for (const child of run.path) {
+    built = built?.children.get(child);
+  }
+  const attached = built && attachedOption(built, identity, name);
+  return run.command.options.find((option) => option.name === attached?.name) ?? null;
 }
 
 /** The empty frozen record a middleware reads for its options when no option was read. */

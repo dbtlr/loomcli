@@ -153,7 +153,7 @@ export function checkStdinClaims(
             place.path,
             input,
             declarers.has(input)
-              ? `${declarerNote(declarers.get(input) ?? '')} in onCommandAttach; claims stdin`
+              ? `${declarerNote(declarers.get(input) ?? '')}; claims stdin`
               : 'claims stdin',
           ),
         ),
@@ -442,7 +442,7 @@ export function declareOptionSet<
     const input = copyLocalOption(entry, () =>
       configUnread(localScope(state.name, pathOf(state.name)).siteOf(entry)),
     );
-    markApplied(input);
+    markApplied(input, 'options');
     Object.assign(declared, admitOption(declared, input, table));
     inputs.push(input);
   }

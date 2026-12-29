@@ -120,6 +120,7 @@ A plugin gives Commands an [option set](options.md#several-options-an-option-set
 With `localOptions` and no hook, core places the set:
 
 ```ts
+// src/stamp.ts
 import { plugin } from '@loomcli/core';
 import { stampOptions } from './stamp-options.js';
 
@@ -139,6 +140,7 @@ export const stampOptions = optionSet({
 `command.otherPlugin` is the identity of the plugin whose [`commands`](plugin-contract.md#plugin-commands) list contributed the Command, or a Command above it, and `null` for a Command of the application or of the hook's own plugin. It does not depend on the Command's name, its aliases, or the installation order. The default placement, written as a hook, is:
 
 ```ts
+// src/stamp.ts
 import { plugin } from '@loomcli/core';
 import { stampOptions } from './stamp-options.js';
 
@@ -168,6 +170,7 @@ An application can [rename an option a plugin attaches](plugin-contract.md#renam
 - **Its own options.** A name the hook passes to `option()` is the declared name. A group call names the hook's own options by their declared names, and any other local option by its public name. When both exist under one name, the hook's own option is meant.
 - **`command.options`** lists public names, as `inspect()` publishes them, the hook's own options included. It answers which options the Command has, and not whether the hook's own option would collide.
 - **A [remap word](#handling-an-unknown-long-option).** A long spelling of an option the plugin attached to the routed Command, written with its declared name, means that option. Any other word reads against the Command's table.
+- **Everything else reads public names.** A validator's `supplied` record, a completer's typed words, and a configuration source's requests hold every option of the Command, so they name each one publicly.
 
 ## Handling an unknown long option
 
