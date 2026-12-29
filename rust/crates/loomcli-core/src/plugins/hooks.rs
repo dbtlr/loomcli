@@ -14,7 +14,7 @@ use crate::diagnostics::{DiagnosticParts, Finding, rules};
 use crate::failures::DeclarationError;
 use crate::failures::wording::{command_sentence, command_subject, quoted};
 use crate::host::Env;
-use crate::inputs::option_edits::public_name;
+use crate::inputs::option_edits::apply_edit;
 use crate::inputs::table::{
     self, InputSite, OptionOrigin, ScopeOption, check_option_config, check_option_name,
 };
@@ -300,11 +300,11 @@ impl AttachedCommand {
         &mut self,
         declared: &str,
         name: &str,
-        decl: OptionDecl,
+        mut decl: OptionDecl,
         origin: OptionOrigin,
     ) -> Result<String, DeclarationError> {
         let state = &self.inner;
-        let site_of = |name: &str| InputSite {
+        let site_of = |name: &str, decl: &OptionDecl| InputSite {
             origin,
             ..local_site(
                 state.command.name.as_deref(),
@@ -314,11 +314,18 @@ impl AttachedCommand {
                 decl.literal(),
             )
         };
-        check_option_name(name, &site_of(name))?;
+        check_option_name(name, &site_of(name, &decl))?;
         let given = name;
-        let public = public_name(&state.edits, declared, given).to_owned();
+        let edited = apply_edit(
+            &state.edits,
+            Some(&state.identity),
+            declared,
+            given,
+            &mut decl,
+        )?;
+        let public = edited.name;
         let name = public.as_str();
-        let site = site_of(name);
+        let site = site_of(name, &decl);
         check_option_config(&ScopeOption::new(name, &decl, site.clone()), false)?;
         let mut registry = state.registry.clone();
         let extensions = option_extensions(
@@ -341,6 +348,8 @@ impl AttachedCommand {
                 extensions,
                 contributor,
                 parted: false,
+                respelled: edited.respelled,
+                taken: edited.taken,
             })));
         let AttachedState {
             command, identity, ..

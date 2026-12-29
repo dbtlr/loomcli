@@ -115,7 +115,7 @@ Feature `version`; `version()`, with `.postfix(text)`.
 
 ### Formatter
 
-Feature `format`; `format()`, with `.short(letter)`, and `.with_options(...)` to rename its options.
+Feature `format`; `format()`, with `.short(letter)`, and `.with_options(...)` to change their names, short spellings, and aliases.
 
 - **Operator:** `--format <view>` on every Command that declares a result selects one of its views, such as `table` or `records`.
   Use `--fields` to select top-level keys in a formatter-provided JSON view, or use the hidden `--format` on a group root to select JSON or JSON Lines for failures. See [formatter options](../design/core-api.md#formatter-options).
@@ -163,7 +163,7 @@ async fn main() {
 }
 ```
 
-The new name holds on every Command and group, for the operator, the action, `invoke`, and each projection. `--fields` is renamed the same way, by `edits.named("fields")`, in an application where the formatter adds it to some Command. Every plugin takes the same call, for its global options and the options of its own Commands too, under [editing a plugin's options](../../../docs/core/plugin-contract.md#editing-a-plugins-options). So an application with a `--config` of its own gives the configuration plugin's another name:
+The new name holds on every Command and group, for the operator, the action, `invoke`, and each projection. `--fields` is renamed the same way, by `edits.named("fields")`, in an application where the formatter adds it to some Command. An edit can also replace or remove a short spelling and replace the alias lists, as `edits.named("format").rename("output").short('o').visible_aliases(["layout"])` does. `remove_short()` takes the letter away, and an empty list clears its aliases. The same setters change a fixed letter such as help's `-h`. Every plugin takes the same call, for its global options and the options of its own Commands too, under [editing a plugin's options](../../../docs/core/plugin-contract.md#editing-a-plugins-options). So an application with a `--config` of its own gives the configuration plugin's another name:
 
 ```rust
 use loomcli_core::{Application, Context, Opt, RunOptions};

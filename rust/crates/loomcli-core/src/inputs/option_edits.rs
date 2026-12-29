@@ -5,14 +5,55 @@ use crate::commands::OptionSet;
 use crate::diagnostics::{DiagnosticParts, Finding, Literal, rules};
 use crate::failures::DeclarationError;
 use crate::failures::wording::quoted;
+use crate::plugins::plugin::plugin_receiver;
+use crate::plugins::wording::plugin_sentence;
+use crate::support::is_declared_name;
 
-use super::table::option_name_fault;
-use super::{GlobalInputs, NoInputs, OptionSetInputs};
+use super::messages;
+use super::table::{DECLARED_NAME_CORRECTION, option_name_fault};
+use super::{GlobalInputs, NoInputs, OptionDecl, OptionSetInputs};
 
-/// The edit of one option.
+/// The receiver a finding prints for an option set's own call.
+pub(crate) const SET_RECEIVER: &str = "OptionSet::new()";
+
+/// How a sentence about an option set's edits opens.
+pub(crate) const SET_SENTENCE: &str = "An option set";
+
+/// The edit of one option. Each setter states one property and returns the edit, so calls chain.
+/// A property no setter states stays as it was, and a later edit of a property replaces it.
+///
+/// ```
+/// use loomcli_core::{Application, Command, Context, Opt, OptionSet};
+///
+/// let limits = OptionSet::new()
+///     .option("min-bytes", Opt::string().short('m').aliases(["minimum"]));
+/// let edited = limits.with_options(|edits| {
+///     edits
+///         .named("min-bytes")
+///         .rename("least")
+///         .short('l')
+///         .aliases(Vec::<String>::new())
+///         .visible_aliases(["floor"]);
+/// });
+///
+/// let list = Command::new("list")
+///     .options(&edited)
+///     .action(|_: Context| async { Ok(()) });
+/// let graph = Application::new("notes").command(list).inspect().unwrap();
+/// let option = &graph.command(&["list"]).unwrap().options[0];
+/// assert_eq!(option.long(), Some("--least"));
+/// assert_eq!(option.short(), Some("-l"));
+/// assert_eq!(option.visible_aliases(), ["floor"]);
+/// ```
+///
+/// See also [`OptionSet::with_options`] and [`Plugin::with_options`](crate::Plugin::with_options).
 #[derive(Clone, Debug, Default)]
 pub struct OptionEdit {
     name: Option<String>,
+    /// The short spelling: a letter, or `None` to remove it.
+    short: Option<Option<char>>,
+    aliases: Option<Vec<String>>,
+    visible_aliases: Option<Vec<String>>,
 }
 
 impl OptionEdit {
@@ -22,10 +63,88 @@ impl OptionEdit {
         self.name = Some(name.into());
         self
     }
+
+    /// Replaces the short spelling with `letter`, one ASCII letter, or adds one to an option that
+    /// has none. The name and the aliases stay. Another character is the `option-config` fault of
+    /// [`Opt::short`](crate::Opt), raised where the edit is judged. An option marked for color, the
+    /// background, or plain output takes no letter.
+    ///
+    /// ```
+    /// # use loomcli_core::{Opt, OptionSet};
+    /// let stamp = OptionSet::new().option("stamp", Opt::string().short('s'));
+    /// let _moved = stamp.with_options(|edits| { edits.named("stamp").short('t'); });
+    /// ```
+    pub fn short(&mut self, letter: char) -> &mut Self {
+        self.short = Some(Some(letter));
+        self
+    }
+
+    /// Removes the short spelling, and changes nothing on an option without one. Of this and
+    /// [`short`](Self::short), the later call wins. A short-only option cannot lose its letter.
+    ///
+    /// ```
+    /// # use loomcli_core::{Opt, OptionSet};
+    /// let stamp = OptionSet::new().option("stamp", Opt::string().short('s'));
+    /// let _long = stamp.with_options(|edits| { edits.named("stamp").remove_short(); });
+    /// ```
+    pub fn remove_short(&mut self) -> &mut Self {
+        self.short = Some(None);
+        self
+    }
+
+    /// Replaces the unadvertised aliases, as [`aliases`](crate::Opt) of a builder declares them,
+    /// and leaves the visible ones. An empty list clears its own.
+    ///
+    /// ```
+    /// # use loomcli_core::{Opt, OptionSet};
+    /// let stamp = OptionSet::new().option("stamp", Opt::string());
+    /// let _aliased = stamp.with_options(|edits| { edits.named("stamp").aliases(["mark"]); });
+    /// ```
+    pub fn aliases(&mut self, aliases: impl IntoIterator<Item = impl Into<String>>) -> &mut Self {
+        self.aliases = Some(aliases.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// Replaces the advertised aliases, and leaves the unadvertised ones. A name both lists hold is
+    /// visible. An empty list clears its own.
+    ///
+    /// ```
+    /// # use loomcli_core::{Opt, OptionSet};
+    /// let stamp = OptionSet::new().option("stamp", Opt::string());
+    /// let _shown = stamp.with_options(|edits| {
+    ///     edits.named("stamp").visible_aliases(["mark"]);
+    /// });
+    /// ```
+    pub fn visible_aliases(
+        &mut self,
+        aliases: impl IntoIterator<Item = impl Into<String>>,
+    ) -> &mut Self {
+        self.visible_aliases = Some(aliases.into_iter().map(Into::into).collect());
+        self
+    }
+
+    fn is_empty(&self) -> bool {
+        self.name.is_none() && !self.respells()
+    }
+
+    /// Whether the edit states a short spelling or an alias list.
+    fn respells(&self) -> bool {
+        self.short.is_some() || self.aliases.is_some() || self.visible_aliases.is_some()
+    }
+
+    /// Takes each property `later` states.
+    fn merge(&mut self, later: Self) {
+        self.name = later.name.or_else(|| self.name.take());
+        self.short = later.short.or(self.short);
+        self.aliases = later.aliases.or_else(|| self.aliases.take());
+        self.visible_aliases = later
+            .visible_aliases
+            .or_else(|| self.visible_aliases.take());
+    }
 }
 
 /// The edits one `with_options` call makes, by declared name. They apply at once, so two options
-/// can swap names.
+/// can swap names or short letters.
 #[derive(Clone, Debug, Default)]
 pub struct OptionEdits {
     entries: Vec<(String, OptionEdit)>,
@@ -53,11 +172,12 @@ impl OptionEdits {
         self
     }
 
-    /// The renames, in the order the options were first named.
-    fn renames(self) -> Vec<Rename> {
+    /// The edits that state a property, in the order the options were first named.
+    fn stated(self) -> Vec<DeclaredEdit> {
         self.entries
             .into_iter()
-            .filter_map(|(declared, edit)| edit.name.map(|name| Rename { declared, name }))
+            .filter(|(_, edit)| !edit.is_empty())
+            .map(|(declared, edit)| DeclaredEdit { declared, edit })
             .collect()
     }
 }
@@ -143,7 +263,7 @@ impl EditGlobals for NoInputs {
     type Editor = OptionEdits;
 }
 
-/// A typed option set whose options can be renamed by field. `#[derive(Inputs)]` implements it for
+/// A typed option set whose options can be edited by field. `#[derive(Inputs)]` implements it for
 /// a struct marked `#[inputs(option_set)]`, with an editor that has one [`OptionEdit`] field per
 /// option and `named(declared_name)`, as [`OptionEdits::named`].
 ///
@@ -196,29 +316,47 @@ pub trait EditOptions: OptionSetInputs {
     }
 }
 
-/// One option's new name, by the name it is declared under.
+/// The edit of one option, by the name the option is declared under.
 #[derive(Clone, Debug)]
-pub(crate) struct Rename {
+pub(crate) struct DeclaredEdit {
     pub(crate) declared: String,
-    pub(crate) name: String,
+    edit: OptionEdit,
 }
 
-impl Rename {
-    /// The finding for this rename on the `with_options` call of `receiver`, marking the declared
-    /// name.
-    pub(crate) fn finding(&self, receiver: &str) -> Finding {
-        Finding::new(
-            format!("{receiver}.with_options"),
-            vec![
-                Literal::builder("|edits| edits")
-                    .call("named", vec![self.declared.as_str().into()])
-                    .call("rename", vec![self.name.as_str().into()]),
-            ],
-        )
-        .mark("0.named.0")
+impl DeclaredEdit {
+    /// The call that makes this edit, with each property it states.
+    fn literal(&self) -> Literal {
+        let OptionEdit {
+            name,
+            short,
+            aliases,
+            visible_aliases,
+        } = &self.edit;
+        let mut call =
+            Literal::builder("|edits| edits").call("named", vec![self.declared.as_str().into()]);
+        if let Some(name) = name {
+            call = call.call("rename", vec![name.as_str().into()]);
+        }
+        match short {
+            Some(Some(letter)) => call = call.call("short", vec![(*letter).into()]),
+            Some(None) => call = call.call("remove_short", Vec::new()),
+            None => {}
+        }
+        if let Some(aliases) = aliases {
+            call = call.call("aliases", vec![Literal::from(aliases.clone())]);
+        }
+        if let Some(aliases) = visible_aliases {
+            call = call.call("visible_aliases", vec![Literal::from(aliases.clone())]);
+        }
+        call
     }
 
-    /// The fault of this rename when `receiver` has no option of its declared name.
+    /// The finding for this edit on the `with_options` call of `receiver`, marking `mark`.
+    fn finding(&self, receiver: &str, mark: &str) -> Finding {
+        Finding::new(format!("{receiver}.with_options"), vec![self.literal()]).mark(mark)
+    }
+
+    /// The fault of this edit when `receiver` has no option of its declared name.
     pub(crate) fn unmatched(
         &self,
         receiver: &str,
@@ -232,31 +370,189 @@ impl Rename {
                 "{subject} has an edit for option {}, {clause}.",
                 quoted(&self.declared)
             ))
-            .finding(self.finding(receiver))
+            .finding(self.finding(receiver, "0.named.0"))
             .correction(correction),
         )
     }
+
+    /// Writes the stated spellings into `decl`, as the builder's own setters would.
+    fn respell(&self, decl: &mut OptionDecl) {
+        let facts = decl.facts_mut();
+        match self.edit.short {
+            Some(Some(letter)) => {
+                facts.short = Some(letter);
+                facts.called("short", vec![letter.into()]);
+            }
+            Some(None) => {
+                facts.short = None;
+                facts.chain.retain(|(setter, _)| *setter != "short");
+            }
+            None => {}
+        }
+        if let Some(aliases) = &self.edit.aliases {
+            facts.aliases.clone_from(aliases);
+            facts.called("aliases", vec![Literal::from(aliases.clone())]);
+        }
+        if let Some(aliases) = &self.edit.visible_aliases {
+            facts.visible_aliases.clone_from(aliases);
+            facts.called("visible_aliases", vec![Literal::from(aliases.clone())]);
+        }
+    }
+
+    /// Rejects an edit that `decl`, as edited, cannot take: the `option-edit-spelling` fault. A
+    /// short-only option keeps its letter and takes no alias, and an option core reads from argv
+    /// before it parses takes no letter.
+    fn check_fits(&self, plugin: Option<&str>, decl: &OptionDecl) -> Result<(), DeclarationError> {
+        let facts = decl.facts();
+        let (receiver, subject) = match plugin {
+            Some(identity) => (plugin_receiver(identity), plugin_sentence(identity)),
+            None => (SET_RECEIVER.to_owned(), SET_SENTENCE.to_owned()),
+        };
+        let fault = |reason: &str, mark: &str, correction: &str| {
+            Err(DeclarationError::new(
+                rules::OPTION_EDIT_SPELLING,
+                DiagnosticParts::new(format!(
+                    "{subject} has an edit for option {} that {reason}.",
+                    quoted(&self.declared)
+                ))
+                .finding(self.finding(&receiver, mark))
+                .correction(correction),
+            ))
+        };
+        if facts.short_only {
+            if self.edit.short == Some(None) {
+                return fault(
+                    "removes its short spelling, the only spelling it has",
+                    "0.remove_short",
+                    "Give the option another letter, or leave out remove_short().",
+                );
+            }
+            let lists = [
+                (&self.edit.aliases, "0.aliases.0"),
+                (&self.edit.visible_aliases, "0.visible_aliases.0"),
+            ];
+            let stated = lists
+                .into_iter()
+                .find(|(list, _)| list.as_ref().is_some_and(|list| !list.is_empty()));
+            if let Some((_, mark)) = stated {
+                return fault(
+                    "gives it an alias, which an option without a long spelling does not take",
+                    mark,
+                    "Remove the aliases from the edit.",
+                );
+            }
+        }
+        if decl.argv_mark().is_some() && matches!(self.edit.short, Some(Some(_))) {
+            return fault(
+                "gives it a short spelling, which an option core reads before parsing does not take",
+                "0.short.0",
+                "Leave out short() from the edit.",
+            );
+        }
+        Ok(())
+    }
 }
 
-/// The renames of one `with_options` call on `receiver`, each to a valid option name.
+/// What the edits of one option left of a declaration: its public name, and, when they replaced a
+/// spelling, the short letter it had before.
+pub(crate) struct Edited {
+    pub(crate) name: String,
+    pub(crate) respelled: Option<Option<char>>,
+    /// Each name and alias the option had and the edits left out.
+    pub(crate) taken: Vec<String>,
+}
+
+/// Every name an option's long spellings come from: its own and its aliases'.
+fn long_names(name: &str, decl: &OptionDecl) -> Vec<String> {
+    let facts = decl.facts();
+    std::iter::once(name)
+        .chain(facts.aliases.iter().map(AsRef::as_ref))
+        .chain(facts.visible_aliases.iter().map(AsRef::as_ref))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Applies the edit `edits` hold for the option declared as `declared`, which comes with `name` and
+/// `decl`. `plugin` is the plugin the edits are for, or `None` for an option set's. The result
+/// meets the ordinary option rules
+/// where the caller declares it.
+pub(crate) fn apply_edit(
+    edits: &[DeclaredEdit],
+    plugin: Option<&str>,
+    declared: &str,
+    name: &str,
+    decl: &mut OptionDecl,
+) -> Result<Edited, DeclarationError> {
+    let Some(edit) = edits.iter().find(|edit| edit.declared == declared) else {
+        return Ok(Edited {
+            name: name.to_owned(),
+            respelled: None,
+            taken: Vec::new(),
+        });
+    };
+    let mut taken = long_names(name, decl);
+    let letter = decl.facts().short;
+    let respelled = edit.edit.respells().then_some(letter);
+    if respelled.is_some() {
+        edit.respell(decl);
+        edit.check_fits(plugin, decl)?;
+    }
+    let name = edit.edit.name.clone().unwrap_or_else(|| name.to_owned());
+    let kept = long_names(&name, decl);
+    taken.retain(|had| !kept.contains(had));
+    Ok(Edited {
+        name,
+        respelled,
+        taken,
+    })
+}
+
+/// Takes the edits of one more `with_options` call into `held`, property by property.
+pub(crate) fn merge_edits(held: &mut Vec<DeclaredEdit>, later: Vec<DeclaredEdit>) {
+    for edit in later {
+        match held
+            .iter_mut()
+            .find(|known| known.declared == edit.declared)
+        {
+            Some(known) => known.edit.merge(edit.edit),
+            None => held.push(edit),
+        }
+    }
+}
+
+/// The edits of one `with_options` call on `receiver`, each name and alias a declared name.
 pub(crate) fn read_edits(
     receiver: &str,
     edits: OptionEdits,
-) -> Result<Vec<Rename>, DeclarationError> {
-    let renames = edits.renames();
-    for rename in &renames {
-        if !crate::support::is_declared_name(&rename.name) {
-            let finding = rename.finding(receiver).mark("0.rename.0");
-            return Err(option_name_fault(&rename.name, finding));
+) -> Result<Vec<DeclaredEdit>, DeclarationError> {
+    let mut read = Vec::new();
+    merge_edits(&mut read, edits.stated());
+    for edit in &read {
+        if let Some(name) = &edit.edit.name
+            && !is_declared_name(name)
+        {
+            return Err(option_name_fault(
+                name,
+                edit.finding(receiver, "0.rename.0"),
+            ));
+        }
+        let lists = [
+            ("aliases", &edit.edit.aliases),
+            ("visible_aliases", &edit.edit.visible_aliases),
+        ];
+        for (setter, list) in lists {
+            for (index, alias) in list.iter().flatten().enumerate() {
+                if !is_declared_name(alias) {
+                    let name = edit.edit.name.as_deref().unwrap_or(&edit.declared);
+                    return Err(DeclarationError::new(
+                        rules::DECLARED_NAME,
+                        DiagnosticParts::new(messages::invalid_alias(name, alias).text())
+                            .finding(edit.finding(receiver, &format!("0.{setter}.0.{index}")))
+                            .correction(DECLARED_NAME_CORRECTION),
+                    ));
+                }
+            }
         }
     }
-    Ok(renames)
-}
-
-/// The public name `renames` give the option declared as `declared`, or `name` when none does.
-pub(crate) fn public_name<'a>(renames: &'a [Rename], declared: &str, name: &'a str) -> &'a str {
-    renames
-        .iter()
-        .find(|rename| rename.declared == declared)
-        .map_or(name, |rename| &rename.name)
+    Ok(read)
 }

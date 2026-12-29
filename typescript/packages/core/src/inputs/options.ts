@@ -282,7 +282,7 @@ interface DistinctAlias {
  * The long spellings one name yields for an option: its positive form unless the polarity is
  * negative, and its negative form for `both` and `negative` polarity.
  */
-function longSpellingsOf(name: string, config: OptionConfig): readonly string[] {
+export function longSpellingsOf(name: string, config: OptionConfig): readonly string[] {
   const spellings: string[] = [];
   if (config.type !== 'boolean' || config.polarity !== 'negative') {
     spellings.push(`--${name}`);

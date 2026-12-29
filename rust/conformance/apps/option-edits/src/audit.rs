@@ -14,6 +14,18 @@ pub struct AuditOptions {
     /// Choose how much to record.
     #[option(default = "info", validate = one_of(["info", "debug"]))]
     level: String,
+    /// Choose how to write the record.
+    #[option(short = 'm', last_wins)]
+    mode: Option<String>,
+    /// Sign the record.
+    #[option(polarity = "both", visible_aliases = ["seal"])]
+    sign: bool,
+    /// Tag the record.
+    #[option(short = 'g')]
+    tag: Vec<String>,
+    /// Count the passes.
+    #[option(count, short = 't', aliases = ["count"])]
+    tally: u32,
 }
 
 #[derive(Inputs)]

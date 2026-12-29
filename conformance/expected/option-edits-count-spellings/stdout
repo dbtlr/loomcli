@@ -1,0 +1,2 @@
+pack: audit=none config=none trace=false detail=info
+pack: tally=3 tag=none mode=none sign=false

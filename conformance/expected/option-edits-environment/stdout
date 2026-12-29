@@ -1,1 +1,2 @@
 pack: audit=none config=nightly trace=true detail=info
+pack: tally=0 tag=none mode=none sign=false

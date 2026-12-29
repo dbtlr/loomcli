@@ -15,6 +15,20 @@ const options = {
     type: 'string',
     validate: oneOf(['info', 'debug']),
   },
+  mode: {
+    description: 'Choose how to write the record.',
+    lastWins: true,
+    short: 'm',
+    type: 'string',
+  },
+  sign: {
+    description: 'Sign the record.',
+    polarity: 'both',
+    type: 'boolean',
+    visibleAliases: ['seal'],
+  },
+  tag: { description: 'Tag the record.', multiple: true, short: 'g', type: 'string' },
+  tally: { aliases: ['count'], description: 'Count the passes.', short: 't', type: 'count' },
 } satisfies PluginOptions;
 
 /** Accepts a value that ends in `.json`. */

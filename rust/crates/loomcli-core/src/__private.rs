@@ -239,8 +239,8 @@ pub struct PluginState {
     pub(crate) options: Vec<crate::commands::declaration::OptionInput>,
     /// The local option set the plugin's type names, which core places unless a hook does.
     pub(crate) local: Option<crate::commands::OptionSet>,
-    /// The application's names for the plugin's options, one entry per declared name.
-    pub(crate) edits: std::sync::Arc<Vec<crate::inputs::option_edits::Rename>>,
+    /// What the application's edits state for the plugin's options, one entry per declared name.
+    pub(crate) edits: std::sync::Arc<Vec<crate::inputs::option_edits::DeclaredEdit>>,
     /// Every descriptor the plugin defines, its options' values name, or its source binds.
     pub(crate) descriptors: crate::plugins::extension::DescriptorRegistry,
     pub(crate) middleware: Option<crate::plugins::plugin::StoredMiddleware>,
@@ -272,7 +272,7 @@ pub struct AttachedState {
     pub(crate) path: Vec<String>,
     pub(crate) identity: String,
     /// The running plugin's option edits.
-    pub(crate) edits: std::sync::Arc<Vec<crate::inputs::option_edits::Rename>>,
+    pub(crate) edits: std::sync::Arc<Vec<crate::inputs::option_edits::DeclaredEdit>>,
     /// The plugin whose `commands` list contributed the Command or one above it.
     pub(crate) contributor: Option<std::sync::Arc<str>>,
     pub(crate) registry: crate::plugins::extension::DescriptorRegistry,

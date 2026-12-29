@@ -7,7 +7,7 @@
     {"id":"option-edits-child","app":"option-edits","argv":["report","send","--layout","ada.json"]},
     {"id":"option-edits-old-name","app":"option-edits","argv":["report","--config","release"],"note":"The released name reaches the application's global option."},
     {"id":"option-edits-old-global-name","app":"option-edits","argv":["pack","--level","debug"],"note":"A rename keeps no old spelling."},
-    {"id":"option-edits-short","app":"option-edits","argv":["report","-af"],"note":"A rename leaves the short spelling."},
+    {"id":"option-edits-short","app":"option-edits","argv":["report","-rf"],"note":"The new letter of a global beside a letter of the Command."},
     {"id":"option-edits-environment","app":"option-edits","argv":["pack"],"env":{"KIT_AUDIT":"1","KIT_CONFIG":"nightly"},"note":"The variable the plugin declared still activates its middleware."},
     {"id":"option-edits-default-alone","app":"option-edits","argv":["pack"],"note":"A declared default activates nothing."},
     {"id":"option-edits-old-name-activates-nothing","app":"option-edits","argv":["pack","--audit","Ada"]},
@@ -18,6 +18,16 @@
     {"id":"option-edits-help-pack","app":"option-edits","argv":["pack","--help"]},
     {"id":"option-edits-help-report","app":"option-edits","argv":["report","--help"]},
     {"id":"option-edits-help-send","app":"option-edits","argv":["report","send","--help"]},
-    {"id":"option-edits-manifest","app":"option-edits","argv":["--manifest"]}
+    {"id":"option-edits-manifest","app":"option-edits","argv":["--manifest"]},
+    {"id":"option-edits-letter-group","app":"option-edits","argv":["pack","-ryyt","plain","-a","release"],"note":"A short group mixes new letters with one another option released."},
+    {"id":"option-edits-count-spellings","app":"option-edits","argv":["pack","--tally","-y","--passes"]},
+    {"id":"option-edits-list-alias","app":"option-edits","argv":["pack","--tag","a","--label","b","--tag=c"]},
+    {"id":"option-edits-last-wins","app":"option-edits","argv":["pack","--style","plain","-t","bold"]},
+    {"id":"option-edits-boolean-alias","app":"option-edits","argv":["pack","--no-approve"]},
+    {"id":"option-edits-boolean-repeat","app":"option-edits","argv":["pack","--sign","--no-approve"]},
+    {"id":"option-edits-removed-short","app":"option-edits","argv":["pack","-g","a"]},
+    {"id":"option-edits-cleared-alias","app":"option-edits","argv":["pack","--count"]},
+    {"id":"option-edits-cleared-visible-alias","app":"option-edits","argv":["pack","--seal"]},
+    {"id":"option-edits-repeat-spelling","app":"option-edits","argv":["pack","--config","release","-a","nightly"],"note":"The repeat names the spelling typed."}
   ]
 }

@@ -1,5 +1,5 @@
 //! An application that takes the names of a plugin's options for its own, and gives the plugin's
-//! global options and the options of its Commands others.
+//! global options and the options of its Commands other names, letters, and aliases.
 
 mod audit;
 
@@ -25,6 +25,18 @@ fn main() -> std::process::ExitCode {
                     shown(config),
                     shown(detail)
                 ))
+                .await?;
+            let tally: u32 = ctx.option("tally")?;
+            let tag: Vec<String> = ctx.option("tag")?;
+            let style: Option<String> = ctx.option("style")?;
+            let sign: bool = ctx.option("sign")?;
+            let tag = (!tag.is_empty()).then(|| tag.join(","));
+            ctx.out
+                .print(&format!(
+                    "pack: tally={tally} tag={} mode={} sign={sign}",
+                    shown(tag),
+                    shown(style)
+                ))
                 .await
         });
 
@@ -35,7 +47,19 @@ fn main() -> std::process::ExitCode {
             help(),
             manifest(),
             audit().with_options(|edits| {
-                edits.audit.rename("trace");
+                edits.audit.rename("trace").short('r');
+                edits
+                    .tally
+                    .short('y')
+                    .aliases(Vec::<String>::new())
+                    .visible_aliases(["passes"]);
+                edits.tag.remove_short().aliases(["label"]);
+                // `-t` is the letter `tally` releases in this same call.
+                edits.mode.rename("style").short('t');
+                edits
+                    .sign
+                    .visible_aliases(Vec::<String>::new())
+                    .aliases(["approve"]);
                 edits.level.rename("detail");
                 edits.named("config").rename("layout");
             }),
@@ -45,6 +69,7 @@ fn main() -> std::process::ExitCode {
             "config",
             Opt::string()
                 .description("Choose a build profile.")
+                .short('a')
                 .env(["KIT_CONFIG"]),
         )
         .command(pack)

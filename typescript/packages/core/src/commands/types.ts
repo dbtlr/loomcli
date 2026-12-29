@@ -3,7 +3,7 @@ import type { Host } from '../host/types.js';
 import type { Content } from '../inputs/content.js';
 import type { InputDeclaration } from '../inputs/declarations.js';
 import type { ValidatedInputs } from '../inputs/ledger.js';
-import type { PublicNames } from '../inputs/option-edits.js';
+import type { EditTable } from '../inputs/option-edits.js';
 import type { OptionGroup } from '../inputs/option-groups.js';
 import type { SpellingTable } from '../inputs/options.js';
 import type { OwnInput } from '../inputs/own-names.js';
@@ -38,6 +38,37 @@ export type NameConstraint<Name extends string, Whole extends string = Name> =
         ? unknown
         : LiteralNameFault
       : LiteralNameFault;
+
+/**
+ * The public name one edit leaves an option: the name it states, or `Kept` where it states none. An
+ * edit typed as one that may or may not state a name gives both, which the name rule rejects.
+ */
+export type StatedName<Edit, Kept> = 'name' extends keyof Edit
+  ? Extract<Edit['name'], string> | (MayStateNone<Edit> extends true ? Kept : never)
+  : Kept;
+
+/** Whether an edit's type allows it to leave its `name` out or `undefined`. */
+export type MayStateNone<Edit> = 'name' extends keyof Edit
+  ? {} extends Pick<Edit, 'name'>
+    ? true
+    : undefined extends Edit['name']
+      ? true
+      : false
+  : true;
+
+/**
+ * What an edit's stated name must be: one literal string, as an option's own name is. An edit whose
+ * type states no name, or states `undefined` alone, keeps the option's name.
+ */
+export type NameRule<Edit> = 'name' extends keyof Edit
+  ? [Extract<Edit['name'], string>] extends [never]
+    ? unknown
+    : {
+        readonly name?: MayStateNone<Edit> extends true
+          ? LiteralNameFault
+          : NameConstraint<Extract<Edit['name'], string>>;
+      }
+  : unknown;
 
 /** One positional slot: the declaration it fills and whether it takes the remaining tokens. */
 export interface ArgumentSlot {
@@ -149,8 +180,8 @@ export interface CommandNodeHandle {
   /** Stands for the Command value, whichever edits an application made of its options. */
   readonly origin: object;
   build(context: BuildContext): BuiltCommand;
-  /** The same Command with its options, at every depth, under the names the edits give them. */
-  edited(edits: PublicNames): CommandNodeHandle;
+  /** The same Command with its options, at every depth, as the edits leave them. */
+  edited(edits: EditTable): CommandNodeHandle;
 }
 
 /**

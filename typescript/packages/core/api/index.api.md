@@ -1346,7 +1346,10 @@ export type OptionConfig = StringOption | BooleanOption | CountOption | ContentO
 
 // @public
 export interface OptionEdit {
-    readonly name: string;
+    readonly aliases?: readonly string[];
+    readonly name?: string;
+    readonly short?: NonNullable<StringOption['short']> | false;
+    readonly visibleAliases?: readonly string[];
 }
 
 // @public @sealed

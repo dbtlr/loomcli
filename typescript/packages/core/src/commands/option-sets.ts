@@ -5,10 +5,10 @@ import type { InputSite } from '../diagnostics/facts.js';
 import { DeclarationError } from '../failures/errors.js';
 import { quoted } from '../failures/wording.js';
 import { claimsStdin, stdinClaimedTwice } from '../inputs/content-rules.js';
-import { declaredNameOf } from '../inputs/declarations.js';
+import { declaredNameOf, editedOption } from '../inputs/declarations.js';
 import type { OptionInput } from '../inputs/declarations.js';
 import { editFinding, readEdits, unmatchedEdit } from '../inputs/option-edits.js';
-import type { OptionEdit, OptionEdits, PublicNames } from '../inputs/option-edits.js';
+import type { EditTable, OptionEdit, OptionEdits, PublicNames } from '../inputs/option-edits.js';
 import { declareSetGroup, renameGroup } from '../inputs/option-groups.js';
 import type { OptionGroup } from '../inputs/option-groups.js';
 import { compileNext } from '../inputs/options.js';
@@ -25,7 +25,7 @@ import type {
 import type { AdmittedDescriptor } from '../plugins/extension.js';
 import { admitLocalOption, copyLocalOption } from './globals.js';
 import type { GlobalTable } from './globals.js';
-import type { NameConstraint } from './types.js';
+import type { NameConstraint, NameRule, StatedName } from './types.js';
 
 /** Phantom key. It carries a set's option configurations in a read position and holds no value. */
 declare const optionSetConfigs: unique symbol;
@@ -47,11 +47,7 @@ type EditedName<
   Names extends SetNames,
   Edits,
   Declared extends keyof Names,
-> = Declared extends keyof Edits
-  ? Edits[Declared] extends { readonly name: infer Name extends string }
-    ? Name
-    : Names[Declared]
-  : Names[Declared];
+> = Declared extends keyof Edits ? StatedName<Edits[Declared], Names[Declared]> : Names[Declared];
 
 /** A set's public names once `Edits` have applied. */
 type EditedNames<Names extends SetNames, Edits> = string extends keyof Names
@@ -82,11 +78,7 @@ type SetEdits<Names extends SetNames, Edits> = Edits &
 
 /** What `SetEdits` requires of each edit's name. */
 type LiteralNames<Edits> = {
-  readonly [Declared in keyof Edits]: Edits[Declared] extends {
-    readonly name: infer Name extends string;
-  }
-    ? { readonly name: NameConstraint<Name> }
-    : unknown;
+  readonly [Declared in keyof Edits]: NameRule<Edits[Declared]>;
 };
 
 /**
@@ -105,10 +97,11 @@ interface OptionSet<Configs extends AnyConfigs = AnyConfigs, Names extends SetNa
   /** Type-only: each option's name in this set, by declared name. It holds no runtime value. */
   readonly [optionSetNames]: Names;
   /**
-   * Returns a new set in which some options have another name. Each key is the name `optionSet()`
-   * declared the option under, whatever earlier edits named it. The option's settings and the
-   * set's groups follow the new name, and the old one keeps no spelling. Every edit of one call
-   * applies at once, so two options can swap names.
+   * Returns a new set in which some options have another name, another short spelling, or other
+   * aliases. Each key is the name `optionSet()` declared the option under, whatever earlier edits
+   * named it. The option's settings and the set's groups follow a new name, and the old one keeps no
+   * spelling. Every edit of one call applies at once, so two options can swap names or letters, and
+   * the last value stated for each property wins.
    *
    * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/options.md#editing-a-sets-options
    */
@@ -327,19 +320,23 @@ function admitEntry(admitted: Admitted, input: OptionInput): Admitted {
 }
 
 /**
- * What a set holds once one call's edits have applied, all at once. Only a name changes, so the
- * rules about names and spellings judge the options again, and an extension value or a group, which
- * its own call judged, is judged no more.
+ * What a set holds once one call's edits have applied, all at once. Only a name, a short spelling,
+ * and the alias lists change, so the rules about names and spellings judge the options again, and an
+ * extension value or a group, which its own call judged, is judged no more.
  */
 function editSet({ entries, groups, names }: SetFacts, edits: OptionEdits): SetFacts {
-  const next = editNames(names, edits);
+  const stated = readSetEdits(names, edits);
+  const next = new Map(
+    [...names].map(([declared, name]) => [declared, stated.get(declared)?.edit.name ?? name]),
+  );
   const moved = new Map([...names].map(([declared, name]) => [name, next.get(declared) ?? name]));
   const rename = (name: string) => moved.get(name) ?? name;
-  const inputs = entries.map((entry) => ({
-    ...entry,
-    declared: declaredNameOf(entry),
-    name: rename(entry.name),
-  }));
+  const inputs = entries.map((entry) => {
+    const declared = declaredNameOf(entry);
+    const edited = editedOption({ ...entry, declared }, stated);
+    // A set's rename leaves no authored name, because its action reads the name the set gives.
+    return { ...entry, config: edited.config, declared, name: edited.name };
+  });
   let compiled = noOptions;
   for (const input of inputs) {
     compiled = compileNext(compiled, input, setScope);
@@ -351,18 +348,18 @@ function editSet({ entries, groups, names }: SetFacts, edits: OptionEdits): SetF
   };
 }
 
-/** A set's public names once one call's edits have applied. Each edit names an option it declares. */
-function editNames(names: PublicNames, edits: OptionEdits): PublicNames {
+/** One call's edits of a set, each of which names an option the set declares. */
+function readSetEdits(names: PublicNames, edits: OptionEdits): EditTable {
   const call = `optionSet({ ${elided} }).withOptions`;
-  const renamed = readEdits(call, edits);
-  const unmatched = [...renamed.keys()].find((declared) => !names.has(declared));
+  const stated = readEdits({ call, owner: setSentence }, edits);
+  const unmatched = [...stated.keys()].find((declared) => !names.has(declared));
   if (unmatched !== undefined) {
     throw unmatchedEdit(editFinding(call, edits, unmatched), {
       correction: 'Name an option the set declares, or remove the edit.',
       sentence: `${setSentence} has an edit for option ${quoted(unmatched)}, which it does not declare.`,
     });
   }
-  return new Map([...names].map(([declared, name]) => [declared, renamed.get(declared) ?? name]));
+  return stated;
 }
 
 /**

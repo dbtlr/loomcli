@@ -243,6 +243,8 @@ impl ApplicationDeclaration {
             extensions,
             contributor: None,
             parted: false,
+            respelled: None,
+            taken: Vec::new(),
         });
         let table = global_table(&own, &self.plugins)?;
         self.root.check_against_globals(&[], &table)?;

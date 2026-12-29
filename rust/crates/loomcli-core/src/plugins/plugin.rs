@@ -13,7 +13,7 @@ use crate::commands::{AnyCommand, OptionSet};
 use crate::diagnostics::{DiagnosticParts, Finding, Literal, rules};
 use crate::failures::wording::{mid_sentence, quoted};
 use crate::failures::{DeclarationError, Failure, FailureEncoding, Translation};
-use crate::inputs::option_edits::read_edits;
+use crate::inputs::option_edits::{merge_edits, read_edits};
 use crate::inputs::table::{self, InputSite, ScopeOption, check_option_config, check_option_name};
 use crate::inputs::{
     DeclarationCall, EditGlobals, EditOptions, GlobalInputs, GlobalOptionDecl, Inputs, NoInputs,
@@ -342,6 +342,8 @@ impl crate::__private::PluginState {
             extensions,
             contributor: Some(self.contributor()),
             parted: false,
+            respelled: None,
+            taken: Vec::new(),
         });
         check_own_options(&self.identity, &options)?;
         check_local_names(&self.identity, &options, self.local.as_ref())?;
@@ -364,7 +366,7 @@ impl crate::__private::PluginState {
     pub(crate) fn apply_edits(&mut self) -> Result<(), DeclarationError> {
         let contributor = self.contributor();
         for option in &mut self.options {
-            option.edit(&self.edits);
+            option.edit(&self.edits, &self.identity, true)?;
         }
         for command in &mut self.commands {
             let path: Vec<String> = command.name.iter().cloned().collect();
@@ -423,20 +425,12 @@ impl crate::__private::PluginState {
         )
     }
 
-    /// The edits of one `with_options` call. A later name for one declared option replaces the
-    /// name an earlier call gave it, so no collision is judged before the plugin is installed.
+    /// The edits of one `with_options` call. Each property they state replaces the one an earlier
+    /// call gave the declared option. A name or an alias that is no declared name faults here, and
+    /// collisions and fit wait until the plugin is installed.
     fn edit_options(&mut self, edits: OptionEdits) -> Result<(), DeclarationError> {
-        let renames = read_edits(&plugin_receiver(&self.identity), edits)?;
-        let held = Arc::make_mut(&mut self.edits);
-        for rename in renames {
-            match held
-                .iter_mut()
-                .find(|known| known.declared == rename.declared)
-            {
-                Some(known) => *known = rename,
-                None => held.push(rename),
-            }
-        }
+        let edits = read_edits(&plugin_receiver(&self.identity), edits)?;
+        merge_edits(Arc::make_mut(&mut self.edits), edits);
         Ok(())
     }
 
@@ -731,12 +725,15 @@ impl<O: EditablePlugin<L>, L> Plugin<O, L> {
     /// it attaches to Commands, and the ones its own Commands declare. The closure's editor follows
     /// the plugin's type, as [`EditablePlugin`] states, and always has `named(declared_name)`.
     ///
-    /// The new name holds wherever the plugin contributes the option, and the old one is free there.
-    /// The plugin's own code still reads the option by its declared name; everyone else reads the
-    /// new one. An edit always names the declared name, so a later call can rename the option again.
+    /// An edit gives an option another name, another short spelling, or other aliases, as
+    /// [`OptionEdit`](crate::OptionEdit) states, and holds wherever the plugin contributes the
+    /// option. A name or a letter it gives up is free there. The plugin's own code still reads the
+    /// option by its declared name; everyone else reads the new one. An edit always names the
+    /// declared name, and a later call replaces the properties it states. A factory's own settings,
+    /// [`Plugin::short`] included, sit beneath every edit.
     ///
-    /// An invalid name faults at this call. A name that collides faults where the same names
-    /// declared so would, at [`Application::plugins`](crate::Application::plugins) or at graph
+    /// An invalid name or alias faults at this call. A name or a spelling that collides faults
+    /// where the same ones declared so would, at [`Application::plugins`](crate::Application::plugins) or at graph
     /// build, and an edit that names no option the plugin contributes is the build fault
     /// `option-edit-unmatched`.
     ///
@@ -805,7 +802,8 @@ impl<O: Inputs, L> Plugin<O, L> {
 
     /// Gives the plugin's global option `name` the short spelling `letter`: how a factory applies the
     /// application's `short` setting to an option it declared, typed or by name. The adjusted
-    /// declaration meets every rule the declaring call meets. A name that is
+    /// declaration meets every rule the declaring call meets, and every option edit applies over it,
+    /// whatever the order of the calls. A name that is
     /// no global option of the plugin is a fault at this call, under `plugin-option-name`.
     #[track_caller]
     pub fn short(self, name: &str, letter: char) -> Self {

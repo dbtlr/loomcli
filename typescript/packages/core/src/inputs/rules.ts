@@ -86,6 +86,13 @@ const optionEditUnmatched = registerRule('@loomcli/core/option-edit-unmatched', 
   headline: 'Option edit matches nothing',
 });
 
+/** An option edit its option cannot take: a short spelling or an alias it may not have or lose. */
+const optionEditSpelling = registerRule('@loomcli/core/option-edit-spelling', {
+  explanation:
+    'A short-only option has no long spelling, so its letter is the one way to supply it on a command line, and an alias would add the long spelling the option declares it does not have. An edit may replace the letter. It may not remove it or add an alias. An option marked for color, the background, or plain output has long spellings alone, because core reads them from argv before it parses, so an edit may not give it a letter.',
+  headline: 'Option edit does not fit the option',
+});
+
 export {
   envDelimiterEmpty,
   invalidDefault,
@@ -93,6 +100,7 @@ export {
   nameSharedAcrossKinds,
   optionArity,
   optionDeclaredTwice,
+  optionEditSpelling,
   optionEditUnmatched,
   schemaConverterFailed,
   spellingTaken,

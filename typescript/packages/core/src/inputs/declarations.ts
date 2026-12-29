@@ -6,6 +6,8 @@ import { quoted } from '../failures/wording.js';
 import type { Host } from '../host/types.js';
 import type { Phrase } from '../localization/phrase.js';
 import type { ValidationLedger } from './ledger.js';
+import { editedConfig } from './option-edits.js';
+import type { EditTable } from './option-edits.js';
 import type { OptionGroup } from './option-groups.js';
 import type { OptionValues, SpellingTable } from './options.js';
 import type { Owners } from './own-names.js';
@@ -40,7 +42,16 @@ export interface OptionInput<
    * gave the option another.
    */
   readonly authored?: string;
+  /** The spellings the plugin's code gave the option and the application's edit took away. */
+  readonly taken?: TakenSpellings;
 }
+
+/** What one edit took from an option: its letter, and each name or alias it left out. */
+interface TakenSpellings {
+  readonly short: string | undefined;
+  readonly names: readonly string[];
+}
+
 export type InputDeclaration<Name extends string = string> =
   | ArgumentInput<Name>
   | OptionInput<Name>;
@@ -208,18 +219,49 @@ export function markApplied(input: OptionInput, call: ApplyingCall): void {
   appliedOptions.set(input, call);
 }
 
+/** Every name an option's long spellings come from: its own and its aliases'. */
+function longNames({ config, name }: Pick<OptionInput, 'config' | 'name'>): readonly string[] {
+  return config.shortOnly
+    ? []
+    : [name, ...(config.aliases ?? []), ...(config.visibleAliases ?? [])];
+}
+
+/** The spellings an option had and an edit left it without. */
+function takenSpellings(
+  input: OptionInput,
+  left: Pick<OptionInput, 'config' | 'name'>,
+): TakenSpellings {
+  const kept = new Set(longNames(left));
+  const { short } = input.config;
+  return {
+    names: longNames(input).filter((name) => !kept.has(name)),
+    short: short === left.config.short ? undefined : short,
+  };
+}
+
 /**
- * One option of a plugin under the name the application's edits give it, or the option itself when
- * no edit names it. The option keeps the name it was declared under, the name its action reads, and
- * the call that declared it.
+ * One option as the edits of its declared name leave it, or the option itself when no edit changes
+ * it. A new name keeps the name the option was declared under, the name its action reads, and the
+ * call that declared it. Whatever spelling the edit takes away stays on record, because the plugin's
+ * remap words still use it.
  */
-export function editedOption(input: OptionInput, edits: ReadonlyMap<string, string>): OptionInput {
+export function editedOption(input: OptionInput, edits: EditTable): OptionInput {
   const declared = declaredNameOf(input);
-  const name = edits.get(declared);
-  if (name === undefined || name === input.name) {
+  const stated = edits.get(declared);
+  if (stated === undefined) {
     return input;
   }
-  const edited: OptionInput = { ...input, authored: authoredNameOf(input), declared, name };
+  const config = editedConfig(input.config, stated, declared);
+  const { name = input.name } = stated.edit;
+  if (name === input.name && config === input.config) {
+    return input;
+  }
+  const edited: OptionInput = {
+    ...input,
+    config,
+    ...(name === input.name ? {} : { authored: authoredNameOf(input), declared, name }),
+    taken: takenSpellings(input, { config, name }),
+  };
   const applying = appliedOptions.get(input);
   if (applying !== undefined) {
     appliedOptions.set(edited, applying);

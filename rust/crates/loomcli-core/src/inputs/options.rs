@@ -802,6 +802,17 @@ impl OptionDecl {
         marks
     }
 
+    /// The mark whose long spellings core reads from argv before it parses, so the option takes no
+    /// short spelling.
+    pub(crate) fn argv_mark(&self) -> Option<&'static str> {
+        match self {
+            OptionDecl::Boolean(option) if option.color => Some("color"),
+            OptionDecl::Boolean(option) if option.plain => Some("plain"),
+            OptionDecl::String(option) if option.background => Some("background"),
+            _ => None,
+        }
+    }
+
     /// The first pair of facts this one builder combines that exclude each other, as the setter
     /// that breaks the rule and the sentence's reason, judged for a local option or a global one.
     pub(crate) fn config_conflict(&self, global: bool) -> Option<(&'static str, String)> {

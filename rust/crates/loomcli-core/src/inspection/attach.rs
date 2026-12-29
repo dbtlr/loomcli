@@ -49,7 +49,7 @@ pub(crate) fn attach_hooks(
     Ok(Arc::new(declared))
 }
 
-/// An option edit that renames nothing: the plugin contributed no option its key names, as a global
+/// An option edit that changes nothing: the plugin contributed no option its key names, as a global
 /// option, in its local option set, or on any Command from `root` down.
 fn check_edits(
     root: &CommandDeclaration,
@@ -57,14 +57,14 @@ fn check_edits(
 ) -> Result<(), DeclarationError> {
     for plugin in plugins {
         let identity = &plugin.identity;
-        for rename in plugin.edits.iter() {
-            if !plugin.declares_global(&rename.declared)
-                && !plugin.declares_local(&rename.declared)
+        for edit in plugin.edits.iter() {
+            if !plugin.declares_global(&edit.declared)
+                && !plugin.declares_local(&edit.declared)
                 && !root.any_option(&|option| {
-                    option.declared == rename.declared && option.owned_by(identity)
+                    option.declared == edit.declared && option.owned_by(identity)
                 })
             {
-                return Err(rename.unmatched(
+                return Err(edit.unmatched(
                     &plugin_receiver(identity),
                     &plugin_sentence(identity),
                     "which it adds nowhere in this application",

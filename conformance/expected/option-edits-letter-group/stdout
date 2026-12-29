@@ -1,0 +1,2 @@
+pack: audit=none config=release trace=true detail=info
+pack: tally=2 tag=none mode=plain sign=false
