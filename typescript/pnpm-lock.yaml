@@ -488,6 +488,16 @@ importers:
         specifier: workspace:*
         version: link:../../packages/testing
 
+  examples/test-an-action:
+    dependencies:
+      '@loomcli/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+    devDependencies:
+      '@loomcli/testing':
+        specifier: workspace:*
+        version: link:../../packages/testing
+
   examples/validate-a-value:
     dependencies:
       '@loomcli/core':

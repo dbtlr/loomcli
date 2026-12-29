@@ -11,7 +11,7 @@ pnpm install
 pnpm build
 ```
 
-Each lesson's application then runs from its own folder with the command its README gives. The test in [Test a command in process](test-a-command/README.md) runs from `typescript/`.
+Each lesson's application then runs from its own folder with the command its README gives. The tests in [Test a command in process](test-a-command/README.md) and [Test an action in isolation](test-an-action/README.md) run from `typescript/`.
 
 ## Basics
 
@@ -32,6 +32,7 @@ Each lesson's application then runs from its own folder with the command its REA
 - [How do I print rows as they become available?](stream-rows/README.md) Stream rows as they become available.
 - [How do I let an agent call my command?](manifest-and-mcp/README.md) Expose a command through the manifest and MCP.
 - [How do I test a command?](test-a-command/README.md) Test a command in process.
+- [How do I test an action on its own?](test-an-action/README.md) Test an action in isolation.
 
 ## Extending Loom
 

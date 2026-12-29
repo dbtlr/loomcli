@@ -1,0 +1,18 @@
+[package]
+name = "test-an-action"
+description = "The Test an action in isolation lesson: call one action with a built context."
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+loomcli-core = { path = "../../crates/loomcli-core" }
+
+[dev-dependencies]
+loomcli-testing = { path = "../../crates/loomcli-testing" }
+tokio = { workspace = true, features = ["macros", "rt"] }
