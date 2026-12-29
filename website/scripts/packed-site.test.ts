@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { cpSync, globSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { get as httpGet, type IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -82,6 +83,8 @@ describe('the packed site as Cloudflare serves it', () => {
 
   before(
     async () => {
+      // Apply the trusted policy to the copy after checking the original package.
+      cpSync(join(website, '_headers'), join(packed, 'dist/_headers'));
       server = start();
       let log = '';
       server.stderr.on('data', (text) => (log += text));
@@ -106,6 +109,24 @@ describe('the packed site as Cloudflare serves it', () => {
   });
 
   const get = async (path: string) => await fetch(origin + path, { redirect: 'manual' });
+
+  test('only the temporary hostname asks search engines to skip the site', async () => {
+    const temporary = 'loom-website.dbs-account.workers.dev';
+    for (const host of [temporary, 'example.com']) {
+      for (const path of ['/', '/plugins/format.md']) {
+        // Send the public Host header to Wrangler without leaving loopback.
+        const request = httpGet(origin + path, { headers: { Host: host } });
+        const [response] = (await once(request, 'response')) as [IncomingMessage];
+        response.resume();
+        assert.equal(response.statusCode, 200, host + path);
+        assert.equal(
+          response.headers['x-robots-tag'],
+          host === temporary ? 'noindex' : undefined,
+          host + path,
+        );
+      }
+    }
+  });
 
   test('every page answers at its own address', async () => {
     const { routes }: { routes: { pattern: string }[] } = JSON.parse(readFileSync(config, 'utf8'));
@@ -146,7 +167,7 @@ describe('the packed site as Cloudflare serves it', () => {
   });
 
   test('every file arrives unchanged', async () => {
-    for (const path of filesIn(join(packed, 'dist'))) {
+    for (const path of filesIn(join(website, 'packed/dist'))) {
       const address = path.replace(/(?:^|(?<=\/))index\.html$|\.html$/u, '');
       const response = await get(`/${address}`);
       assert.equal(response.status, 200, path);

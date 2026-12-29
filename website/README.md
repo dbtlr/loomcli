@@ -33,7 +33,7 @@ pnpm pack:site      # collect the build and its Cloudflare settings in packed/
 pnpm check:packed   # serve packed/ with Wrangler and check every file
 ```
 
-`pnpm check:packed` needs no Cloudflare account. It checks the address and content type of each page and Markdown file, the 404 page and a Wrangler dry run.
+`pnpm check:packed` needs no Cloudflare account. It checks the address and content type of each page and Markdown file, the 404 page and a Wrangler dry run. It also serves a copy with the header rule and checks that `noindex` applies only to the temporary hostname.
 
 The first time, install the test browser with `pnpm exec playwright install chromium`. The tests serve the site on `127.0.0.1:4327`. Set `LOOM_WEBSITE_TEST_PORT` to use another port.
 
