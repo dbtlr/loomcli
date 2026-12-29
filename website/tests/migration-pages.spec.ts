@@ -126,8 +126,11 @@ test('every transcript is what the migrated command prints', async ({ page }, te
   expect(transcripts).toHaveLength(2);
   for (const transcript of transcripts) {
     const commands = Array.from(transcript.matchAll(/^\$ (.+)$/gmu), ([, line = '']) => line);
-    const script = commands.map((line) => `echo '$ ${line}'\n${line}`).join('\n');
-    const { stdout } = await rail.run(`exec 2>&1\n${script}`);
+    // Printing a prompt must not replace the exit status that the next command can read.
+    const script = commands
+      .map((line) => `echo '$ ${line}'\n(exit $status)\n${line}\nstatus=$?`)
+      .join('\n');
+    const { stdout } = await rail.run(`exec 2>&1\nstatus=0\n${script}`);
     expect(stdout.trimEnd()).toBe(transcript.trimEnd());
   }
 });

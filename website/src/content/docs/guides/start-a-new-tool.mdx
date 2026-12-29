@@ -7,10 +7,10 @@ import { Code } from '@astrojs/starlight/components';
 import { loomVersion } from '../../../loom-release.ts';
 
 export const request =
-  'Use the project’s Loom skill to build a command-line tool named spend. It reads a CSV file of expenses and prints the total for each category, largest first. I give it the file name. I read the totals in a terminal, and a script will ask for the same totals as JSON. If a row has an amount that isn’t a number, print no totals. Say which line is wrong and how to fix it. If the file has no expenses, say so and finish successfully. Try it with the expenses.csv in this folder. Then show me the help page, a normal run, the JSON, and a run with a mistake in the file.';
+  'Use the project’s Loom skill to build a command-line tool named spend. It reads a CSV file of expenses and prints the total for each category, largest first. I give it the file name. I read the totals in a terminal, and a script will ask for the same totals as JSON. If a row has an amount that isn’t a number, print no totals. Say which line is wrong and how to fix it. If the file has no expenses, say so and finish successfully. Try it with the expenses.csv in this folder. Then show me the help page, a normal run, the JSON and a run with a mistake in the file.';
 
 export const nextRequest =
-  'Let me limit spend to one month, such as 2026-11. Keep what it does today when I don’t name a month. Show me the updated help, a month with expenses, a month without any, and a month I typed wrong.';
+  'Let me limit spend to one month, such as 2026-11. Keep what it does today when I don’t name a month. Show me the updated help, a month with expenses, a month without any and a month I typed wrong.';
 
 You decide what the tool does. Your agent writes the code, and Loom gives it tested parts for the routine work, such as reading options, printing help and writing JSON.
 
@@ -29,7 +29,7 @@ You don’t need to choose file names, functions or plugins.
 
 ## Ask your agent
 
-This request is for a tool that adds up expenses. Its real example is a small file, `expenses.csv`:
+Suppose you want a tool that adds up expenses. To try this example, save these three expenses as `expenses.csv` in your project folder:
 
 ```csv title="expenses.csv"
 date,category,amount
@@ -38,7 +38,7 @@ date,category,amount
 2026-12-02,travel,7.50
 ```
 
-By hand, travel comes to 50.00 and books to 18.00. Describe your own tool in the same way:
+By hand, travel comes to 50.00 and books to 18.00. Here is the request. Describe your own tool in the same way:
 
 <Code code={request} lang="text" wrap />
 
@@ -46,10 +46,11 @@ By hand, travel comes to 50.00 and books to 18.00. Describe your own tool in the
 
 1. **The help page explains the tool.** Read it as someone who has never seen the tool. You can tell what to type and what comes back.
 2. **A normal run matches your example.** Compare it with the result you worked out by hand.
-3. **The JSON has the same data.** The totals are the same as in the terminal, and nothing else is mixed in with them. JSON drops trailing zeros from a number, so `50.00` can appear as `50`.
-4. **A mistake gets a useful answer.** Change `18.00` to `eighteen` and run the tool again. It prints no totals, and the message helps you fix the file.
+3. **The JSON has the same data.** The totals are the same as in the terminal, and nothing else is mixed in with them. A total such as `50.00` can appear as `50`, which is the same number.
+4. **A mistake gets a useful answer.** In a copy of the file, change `18.00` to `eighteen` and run the tool on that copy. It prints no totals, and the message helps you fix the file.
+5. **A file without expenses gets a clear answer.** Try a file that has only the first line, `date,category,amount`. The tool says that there are no expenses.
 
-Then change the example. Add a row, work out the new totals and run the tool again. A tool that only repeats your first example fails this check.
+Then add a row to another copy of the original file, work out the new totals and run the tool on it. A tool that only repeats your first example fails this check.
 
 ### What a useful error message says
 
@@ -58,9 +59,9 @@ A good message says what went wrong and what to do next:
 | Instead of | Ask for |
 | --- | --- |
 | `Invalid input` | `Line 3 of expenses.csv: the amount isn’t a number. Use digits, such as 18.00.` |
-| `Path not found: a.b` | `Path not found: "a.b". Run jsonkit keys to list the keys at the root.` |
+| `File not found` | `Can’t find march.csv. Check the name, or give the full path to the file.` |
 
-The second message sends the reader to another command of the same tool, which works well when that command lists the valid choices.
+If another command of the tool lists the valid choices, the message can name that command.
 
 A message can repeat what the person typed, such as a file name. Ask your agent to keep passwords, tokens and other private values out of every message.
 
@@ -74,7 +75,7 @@ You describe the new behavior and leave the conventions alone. The help, the JSO
 
 ## Let another agent try it
 
-A new agent shows whether the tool explains itself. Start a session that has the finished tool and a data file, but not the code or this conversation. Ask a question that the tool can answer, in your own words, and don’t mention a flag. With the month in place, you could ask:
+A new agent shows whether the tool explains itself. Start a session that has the finished tool and a data file, but not the code or this conversation. Ask a question that the tool can answer, in your own words, and don’t mention an option. After you add the month, you could ask:
 
 > Use the spend tool to find out what I spent most on in November. The expenses are in expenses.csv.
 
@@ -82,4 +83,4 @@ With the example file, the answer is travel, at 42.50. Check the answer and the 
 
 ## When a script depends on your tool
 
-From then on, a change to the output can break the script. To offer JSON from a command that already has readers, see [Add JSON output](/guides/add-json-output/). To bring Loom to a tool you already have, see [Move one command to Loom](/guides/move-one-command/).
+Once a script reads the output of your tool, a change to that output can break the script. To offer JSON from a command that already has readers, see [Add JSON output](/guides/add-json-output/). To bring Loom to a tool you already have, see [Move one command to Loom](/guides/move-one-command/).
