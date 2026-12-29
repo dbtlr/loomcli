@@ -11,6 +11,7 @@
     { "path": "file-or-stdin" },
     { "path": "structured-result" },
     { "path": "table-columns" },
+    { "path": "piped-view" },
     { "path": "test-a-command" },
     { "path": "plugin-command" },
     { "path": "middleware-option" },
