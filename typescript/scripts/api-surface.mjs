@@ -66,10 +66,14 @@ export const surfacePackages = [
           NameCarrier:
             'Type machinery behind the exported `AttachedCommand`; the author names `AttachedCommand`.',
           NoHook: 'Type machinery that computes the exported `Plugin`; the author names `Plugin`.',
+          NoIdentity:
+            'Type machinery that computes the exported `Plugin`; the author names `Plugin`.',
           NodeFor:
             'Type machinery that computes a signature from type arguments; the author names the computed export.',
           Omission:
             'Fragment of an exported option or argument configuration; the author names the whole configuration.',
+          OpenedGlobals:
+            'Type machinery that computes a signature from type arguments; the author names the computed export.',
           OptIn:
             'Type machinery that computes a signature from type arguments; the author names the computed export.',
           OptionExtensions:
@@ -93,7 +97,13 @@ export const surfacePackages = [
             'Fragment of an exported option or argument configuration; the author names the whole configuration.',
           PresenceRuleKey:
             'Fragment of an exported option or argument configuration; the author names the whole configuration.',
+          ReadsOwnOptions:
+            'Type machinery that computes a signature from type arguments; the author names the computed export.',
+          RegisteredGlobals:
+            'Type machinery that computes a signature from type arguments; the author names the computed export.',
           RegistrationShape:
+            'Type machinery that computes a signature from type arguments; the author names the computed export.',
+          RegistrationVisible:
             'Type machinery that computes a signature from type arguments; the author names the computed export.',
           Reset: 'Reset member names of `style`; the author calls the members by name.',
           ResultMethod:
@@ -107,6 +117,8 @@ export const surfacePackages = [
             'Type machinery that computes the exported `OptionSet`; the author names `OptionSet`.',
           ShortAlias:
             'Fragment of an exported option or argument configuration; the author names the whole configuration.',
+          StatedOptionValues:
+            'One arm of the exported `OwnOptionValues`; the author names `OwnOptionValues`.',
           StringOptionNode:
             'One variant of `OptionNode`; the author narrows `OptionNode` by its kind.',
           TranslationDeclaration:

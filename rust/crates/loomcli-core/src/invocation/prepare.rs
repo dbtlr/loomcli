@@ -21,9 +21,10 @@ use crate::inputs::pass::{
     supplied_inputs, validate_values,
 };
 use crate::inputs::sources::{SourceCall, StageFacts, StageScope, fill_inputs};
-use crate::inputs::{Content, InputIdentity, InputKind, InputValues, OptionDecl, SuppliedInputs};
+use crate::inputs::{Content, InputIdentity, InputKind, InputValues, OptionDecl};
 use crate::inspection::{CommandGraph, OptionNode, reported_spelling};
 
+use crate::plugins::own::Reader;
 use crate::plugins::{Request, UnknownCommand};
 
 use super::chain::{Dispatch, OwnValues};
@@ -84,18 +85,26 @@ impl RoutingOptions {
         // A name of the plugin's own means that option alone, so a global option that reuses the
         // public name an application released never answers for it. Visibility is judged on every
         // read, including an already cached local option.
-        let attached = application
-            .plugin(plugin)
-            .is_some_and(|plugin| plugin.declares_local(name))
-            || application.root.attaches(plugin, name);
-        let (global, name) = if attached {
-            (false, local.attached_option(plugin, name)?.name.as_str())
+        let contributor = application.plugin(plugin)?;
+        let own = contributor
+            .options
+            .iter()
+            .find(|option| option.declared == name);
+        let (global, name) = if let Some(option) = own {
+            (true, option.name.as_str())
+        } else if contributor.declares_local(name)
+            || application
+                .root
+                .any_option(&|option| option.own_name() == name && option.owned_by(plugin))
+        {
+            (false, local.own_option(plugin, name)?.name.as_str())
         } else {
-            (true, name)
+            let other = application
+                .globals
+                .iter()
+                .find(|option| option.name == name && !option.owned_by(plugin))?;
+            (true, other.name.as_str())
         };
-        if global && !application.globals.iter().any(|option| option.name == name) {
-            return None;
-        }
         let cell = self.cache.get(name)?;
         Some(cell.get_or_init(|| {
             let input = InputIdentity::new(global, InputKind::Option, name);
@@ -115,6 +124,7 @@ impl RoutingOptions {
             &Invocation {
                 globals: &run.application.globals,
                 locals: &local.inputs,
+                routed: Some(local),
                 groups: &[],
                 stdin: None,
                 interactive: false,
@@ -160,7 +170,6 @@ pub(crate) struct ChainFacts {
 /// What a clean preparation hands the dispatch boundary.
 pub(crate) struct Ready {
     pub(crate) values: RunInputs,
-    pub(crate) supplied: SuppliedInputs,
     pub(crate) stdin: Option<Content>,
     pub(crate) interactive: bool,
 }
@@ -279,8 +288,16 @@ pub(crate) async fn prepare_dispatch(run: &Run<'_>, mut parsed: ParsedInvocation
     let request = |name: &str, global: bool| {
         option_node(run.graph, &parsed.path, name, global).map(|node| OptionNode::clone(node))
     };
+    let reader = run
+        .application
+        .source
+        .as_ref()
+        .map_or(Reader::Application, |source| Reader::plugin(&source.plugin));
+    let command = &routed.node;
     let call = |options: InputValues, requests: Vec<OptionNode>| SourceCall {
-        options,
+        options: reader.values(options, &run.application.globals),
+        reader: reader.clone(),
+        command: Arc::clone(command),
         requests,
         host: Arc::clone(run.host),
         graph: Arc::clone(run.graph),
@@ -312,6 +329,7 @@ pub(crate) async fn prepare_dispatch(run: &Run<'_>, mut parsed: ParsedInvocation
                 &Invocation {
                     globals: &run.application.globals,
                     locals: local_inputs,
+                    routed: declaration,
                     groups,
                     stdin: None,
                     // A plugin's own options are global, and a global option has no presence rule.
@@ -361,6 +379,7 @@ pub(crate) async fn prepare_dispatch(run: &Run<'_>, mut parsed: ParsedInvocation
         &Invocation {
             globals: &run.application.globals,
             locals: local_inputs,
+            routed: declaration,
             groups,
             stdin: local.and_then(|declaration| {
                 declaration
@@ -419,6 +438,7 @@ pub(crate) async fn prepare_dispatch(run: &Run<'_>, mut parsed: ParsedInvocation
         locals: scope_values(&validation.values, false, validation.stdin.clone())
             .with_passthrough(parsed.passthrough.clone()),
         globals: scope_values(&validation.values, true, None),
+        supplied,
         invoked_by: run.invoked_by,
     };
     let request = Request {
@@ -442,7 +462,6 @@ pub(crate) async fn prepare_dispatch(run: &Run<'_>, mut parsed: ParsedInvocation
         node: Arc::clone(&routed.node),
         ready: Ready {
             values,
-            supplied,
             stdin: validation.stdin,
             interactive,
         },
@@ -491,8 +510,9 @@ impl OwnRun<'_, '_, '_> {
         }
     }
 
-    /// The pass over the options a held fault left unvalidated: each plugin's global options and
-    /// each local option a plugin attached to the routed Command, whose tokens parsed, none of whose
+    /// The pass over the options a held fault left unvalidated: each plugin's global options, each
+    /// local option a plugin attached to the routed Command, and each one the Command declares when
+    /// it is a plugin's and no group, whose tokens parsed, none of whose
     /// occurrences faulted, and that no earlier pass reached, including at a group.
     /// The held fault stays the one raised, so whatever the validators answer reports nothing.
     fn validate_own(&self, ledger: &mut Ledger) {
@@ -511,13 +531,19 @@ impl OwnRun<'_, '_, '_> {
             .filter(|option| unreached(true, &option.name, &parsed.values.globals))
             .map(|option| InputIdentity::new(true, InputKind::Option, option.name.clone()));
         let local = self.declaration;
-        let attached = local
-            .map(|declaration| declaration.attached_by.as_slice())
-            .unwrap_or_default()
-            .iter()
-            .filter(|input| !input.argument && unreached(false, &input.name, &parsed.values.locals))
-            .map(|input| InputIdentity::new(false, InputKind::Option, input.name.clone()));
-        let only: Vec<InputIdentity> = globals.chain(attached).collect();
+        let contributed = local
+            .into_iter()
+            .flat_map(|command| {
+                command
+                    .options()
+                    .filter(|option| match &option.contributor {
+                        Some(contributor) => contributor.attached || command.action.is_some(),
+                        None => false,
+                    })
+            })
+            .filter(|option| unreached(false, &option.name, &parsed.values.locals))
+            .map(|option| InputIdentity::new(false, InputKind::Option, option.name.clone()));
+        let only: Vec<InputIdentity> = globals.chain(contributed).collect();
         if only.is_empty() {
             return;
         }
@@ -528,6 +554,7 @@ impl OwnRun<'_, '_, '_> {
             &Invocation {
                 globals: &self.run.application.globals,
                 locals: local.map_or(&[], |declaration| &declaration.inputs),
+                routed: local,
                 groups: &[],
                 stdin: None,
                 interactive: self.interactive,

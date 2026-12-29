@@ -39,7 +39,7 @@ interface LocalizationSettings {
  *
  * @public
  */
-function localization(settings: LocalizationSettings): Plugin {
+function localization(settings: LocalizationSettings): Plugin<{}, {}, never> {
   return plugin(`${packageName}/localization`, { phrasebooks: settings.locales });
 }
 

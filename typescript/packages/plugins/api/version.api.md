@@ -7,7 +7,7 @@
 import type { Plugin as Plugin_2 } from '@loomcli/core';
 
 // @public
-export function version(settings?: VersionSettings): Plugin_2<VersionOptions>;
+export function version(settings?: VersionSettings): Plugin_2<VersionOptions, {}, never>;
 
 // @public @sealed
 export type VersionOptions = typeof options;

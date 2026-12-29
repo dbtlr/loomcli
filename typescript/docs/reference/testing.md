@@ -502,7 +502,7 @@ export default middleware;
 - **`mediaType`.** An optional value: unstated, it reads `undefined`, the value core hands a middleware on a Command that declares no result before any assignment. The builder derives nothing from `view`, because it holds no graph, so a test of a middleware that reads the media type on a Command that declares a result states it, such as `mediaType: 'application/json'` beside `view: 'json'`. The context keeps the last media type the middleware assigns, and a read returns it, so a test of the formatter on a group reads `context.mediaType` after the call. No check runs on it, as none runs on `view`.
 - **`transform`.** An optional value: unstated, it reads `undefined`, as core's does before any assignment. The context keeps the last [result transform](../../../docs/core/middleware.md) the middleware assigns, and a read returns it, so a test of the formatter's `--fields` calls `context.transform` on a value after the call. No check runs on it.
 - **`next`.** Unstated, it rejects with its sentence. Give a mock its return type, as `vi.fn(async (): Promise<ChainOutcome> => 'dispatched')` does, because inside `vi.fn` a bare `async () => 'dispatched'` widens to `Promise<string>`.
-- **`host`, `graph`, `command`, and `ownOption`.** Each throws its sentence when read or called unstated.
+- **`host`, `graph`, `command`, and `ownOption`.** Each throws its sentence when read or called unstated. `failureHookContext` and `providerContext` treat `ownOption` the same way. `actionContext` answers an unstated one from the `command` and the `graph` the test states, by public name, as core answers an application's own action.
 - **`unknownCommand`, `invokedBy`, and `exitCode`.** Optional values: unstated, `unknownCommand` reads `null` and `invokedBy` reads `'argv'`, a routed run on a command line, and `exitCode` reads `undefined`. State `unknownCommand` as `{ word: 'sync', rest: ['--all'] }` to call a middleware as core calls it on a run that holds an unknown command. The context keeps the last exit code the middleware assigns, so a test reads `context.exitCode` after the call.
 
 ### failureHookContext
@@ -517,7 +517,7 @@ type FailureHookValues = Pick<
   'application' | 'path' | 'invokedBy' | 'view' | 'mediaType'
 > &
   OptionalMembers<
-    Pick<FailureHookContext, 'style' | 'log' | 'graph' | 'command' | 'run' | 'received'>
+    Pick<FailureHookContext, 'style' | 'log' | 'graph' | 'command' | 'ownOption' | 'run' | 'received'>
   >;
 
 function failureHookContext(hook: FailureHook, values: FailureHookValues): FailureHookContext;

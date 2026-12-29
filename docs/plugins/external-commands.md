@@ -11,7 +11,7 @@ This page documents the external-commands plugin. With it, an operator adds a wo
 // @loomcli/plugins/external-commands
 import type { Plugin } from '@loomcli/core';
 
-export declare function externalCommands(): Plugin;
+export declare function externalCommands(): Plugin<{}, {}, never>;
 ```
 
 ```ts

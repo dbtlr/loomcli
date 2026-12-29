@@ -9,7 +9,7 @@ import type { LogLevel } from '@loomcli/core';
 import type { Plugin as Plugin_2 } from '@loomcli/core';
 
 // @public
-export function logging(settings?: LoggingSettings): Plugin_2;
+export function logging(settings?: LoggingSettings): Plugin_2<{}, {}, never>;
 
 // @public
 export type LoggingDestinationSettings = {

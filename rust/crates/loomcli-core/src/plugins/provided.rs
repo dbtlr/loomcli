@@ -13,9 +13,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::watch;
 use tokio::task::{AbortHandle, JoinHandle};
 
-use crate::__private::RunState;
-use crate::failures::Error;
+use crate::__private::{RawValue, RunState};
+use crate::commands::declaration::OptionInput;
+use crate::diagnostics::{DiagnosticParts, rules};
 use crate::failures::wording::quoted;
+use crate::failures::{DeclarationError, Error};
 use crate::host::Host;
 use crate::inputs::InputValues;
 use crate::inspection::CommandGraph;
@@ -25,6 +27,7 @@ use crate::output::{Log, LogFields, Out};
 use crate::signals::{CancellationSource, RunSignal};
 
 use super::messages;
+use super::own::Reader;
 use super::provider::{ErasedOpen, ErasedValue, ProvidedValues, ProviderKey};
 use super::{AnyProvider, ProviderContext};
 
@@ -45,10 +48,35 @@ pub(crate) struct OpenerScope {
 }
 
 impl OpenerScope {
-    /// The context one opener receives, with the values of the providers its `uses` lists.
-    fn context(&self, provided: ProvidedValues) -> ProviderContext {
+    /// The context the opener of `needed` receives, with the values of the providers its `uses`
+    /// lists, and the options under the names of the plugin it states. When it states none and
+    /// `contributor`, the plugin whose Command reached it, has a renamed global option, a read of
+    /// the released name is a fault.
+    fn context(
+        &self,
+        needed: &AnyProvider,
+        provided: ProvidedValues,
+        contributor: Option<&str>,
+    ) -> ProviderContext {
+        let reader = needed
+            .inner
+            .plugin
+            .clone()
+            .map_or(Reader::Application, Reader::Plugin);
+        let globals = &self.graph.link.application.globals;
+        let mut options = reader.values(self.options.clone(), globals);
+        if let (Reader::Application, Some(plugin)) = (&reader, contributor) {
+            for option in globals
+                .iter()
+                .filter(|option| option.owned_by(plugin) && option.name != option.declared)
+            {
+                let fault = Arc::new(released_name(&needed.inner.name, option, plugin));
+                options = options.with_raw_option(&option.declared, RawValue::Fault(fault));
+            }
+        }
         ProviderContext {
-            options: self.options.clone(),
+            options,
+            reader,
             host: Arc::clone(&self.host),
             out: Out {
                 run: Arc::clone(&self.run),
@@ -69,6 +97,26 @@ impl OpenerScope {
     fn log(&self) -> Log {
         self.run.log.bind(None)
     }
+}
+
+/// The fault of a read of the name an application released from `option`, by a provider that does
+/// not state the option's plugin.
+fn released_name(provider: &str, option: &OptionInput, plugin: &str) -> Error {
+    DeclarationError::new(
+        rules::PROVIDER_PLUGIN,
+        DiagnosticParts::new(format!(
+            "Provider {} reads option {}, which this application renamed {} for plugin {}.",
+            quoted(provider),
+            quoted(&option.declared),
+            quoted(&option.name),
+            quoted(plugin)
+        ))
+        .correction(format!(
+            "Call .plugin({}) on the provider, so it reads the plugin's options by the names the plugin declares.",
+            quoted(plugin)
+        )),
+    )
+    .into()
 }
 
 /// One value core built, with the provider that closes it.
@@ -175,6 +223,7 @@ impl PersistentValues {
         needed: &AnyProvider,
         open: ErasedOpen,
         provided: ProvidedValues,
+        contributor: Option<&str>,
     ) -> Result<ErasedValue, Ended> {
         let key = needed.key();
         let mut ending = {
@@ -182,7 +231,7 @@ impl PersistentValues {
             match slots.slot(&key) {
                 Some(Slot::Built(value)) => return Ok(Arc::clone(value)),
                 Some(Slot::Building { ending, .. }) => ending.clone(),
-                None => self.start(&mut slots, needed, open, provided),
+                None => self.start(&mut slots, needed, open, provided, contributor),
             }
         };
         // A channel that closes without an ending is a build whose task went without its guard
@@ -208,6 +257,7 @@ impl PersistentValues {
         needed: &AnyProvider,
         open: ErasedOpen,
         provided: ProvidedValues,
+        contributor: Option<&str>,
     ) -> EndingReceiver {
         let build = slots.next_build;
         slots.next_build += 1;
@@ -220,7 +270,7 @@ impl PersistentValues {
             build,
             sender: Some(sender),
         };
-        let context = self.scope.context(provided);
+        let context = self.scope.context(needed, provided, contributor);
         let provider = needed.clone();
         let task = tokio::spawn(async move {
             let guard = guard;
@@ -354,6 +404,8 @@ impl Drop for BuildGuard {
 /// its outermost run, which it builds into and closes only when it is the outermost run.
 pub(crate) struct RunValues {
     scope: OpenerScope,
+    /// The plugin that contributed the routed Command.
+    contributor: Option<Arc<str>>,
     ephemeral: Mutex<Vec<Built>>,
     persistent: Arc<PersistentValues>,
     outermost: bool,
@@ -366,12 +418,14 @@ pub(crate) struct RunValues {
 impl RunValues {
     pub(crate) fn new(
         scope: OpenerScope,
+        contributor: Option<Arc<str>>,
         persistent: Arc<PersistentValues>,
         outermost: bool,
         substitutes: Arc<[AnyProvider]>,
     ) -> Self {
         Self {
             scope,
+            contributor,
             ephemeral: Mutex::new(Vec::new()),
             persistent,
             outermost,
@@ -446,10 +500,14 @@ impl RunValues {
             built,
             format!("Provider {}", quoted(&needed.inner.name)),
         );
+        let contributor = self.contributor.as_deref();
         if needed.inner.persistent {
-            return self.persistent.obtain(needed, open, provided).await;
+            return self
+                .persistent
+                .obtain(needed, open, provided, contributor)
+                .await;
         }
-        let value = open(self.scope.context(provided))
+        let value = open(self.scope.context(needed, provided, contributor))
             .await
             .map_err(Ended::Failed)?;
         locked(&self.ephemeral).push(Built {

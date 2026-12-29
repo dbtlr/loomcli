@@ -37,7 +37,7 @@ export interface SelfUpdateSettings {
   /** Update notices: on unless false. */
   readonly notices?: boolean | NoticeSettings;
 }
-export declare function selfUpdate(settings?: SelfUpdateSettings): Plugin;
+export declare function selfUpdate(settings?: SelfUpdateSettings): Plugin<{}, {}, 'channel' | 'check' | 'refresh-notice'>;
 ```
 
 ```ts

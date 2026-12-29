@@ -1,0 +1,22 @@
+kit report · Print the audit report.
+
+USAGE
+  kit report [options]
+  kit report <command> [options]
+
+COMMANDS
+  send  Send the audit report.
+
+OPTIONS
+      --layout <layout>  Read the report's layout from this file.
+  -f, --force            Print even when nothing changed.
+
+GLOBAL OPTIONS
+      --audit <audit>    Name the auditor.
+      --config <config>  Choose a build profile.  (env: KIT_CONFIG)
+  -h, --help             Show this help.
+      --manifest         Print this command's manifest as JSON.
+  -a, --trace            Record what the run did.  (env: KIT_AUDIT)
+      --detail <detail>  Choose how much to record. One of: info, debug.  (default: info)
+
+Run kit report <command> --help for command details.

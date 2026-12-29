@@ -256,7 +256,10 @@ function serviceCommand(declared: Declared) {
 }
 
 /** The service plugin for the settings, with the places its system service lives in. */
-function servicePlugin(settings: ServiceSettings, places: PlacesByManager): Plugin {
+function servicePlugin(
+  settings: ServiceSettings,
+  places: PlacesByManager,
+): Plugin<{}, {}, 'account' | 'check' | 'system'> {
   const judged = judgeSettings(settings);
   return plugin(identity, {
     commands: [serviceCommand({ places, settings: judged })],

@@ -6,7 +6,13 @@ import { commandSentence, commandSubject, quoted } from '../failures/wording.js'
 import { claimsStdin, stdinClaimedTwice } from '../inputs/content-rules.js';
 import type { Content } from '../inputs/content.js';
 import type { InputDeclaration, OptionInput, ArgumentInput } from '../inputs/declarations.js';
-import { declaringSite, inputPlace, configUnread, markApplied } from '../inputs/declarations.js';
+import {
+  declaringSite,
+  inputPlace,
+  configUnread,
+  markApplied,
+  namedInput,
+} from '../inputs/declarations.js';
 import type { ValidatedInputs } from '../inputs/ledger.js';
 import { membersOf, declareGroup } from '../inputs/option-groups.js';
 import type { OptionGroup } from '../inputs/option-groups.js';
@@ -53,7 +59,7 @@ export function inputSite(
   return declaringSite(
     input,
     inputPlace(input, path),
-    `${commandSentence(name)} ${input.kind} ${quoted(input.name)}`,
+    `${commandSentence(name)} ${input.kind} ${namedInput(input)}`,
   );
 }
 
@@ -76,12 +82,20 @@ function nameFinding(path: readonly string[], input: InputDeclaration): Finding 
   return siteFinding(site, site.named);
 }
 
-/** The scope one Command's own options compile under: its subject, and each option's call. */
+/**
+ * The scope one Command's own options compile under: its subject, each option's call, and the
+ * plugin that contributed the Command, when one did.
+ */
 export function localScope(
   name: string | null,
   path: readonly string[],
+  contributor?: string,
 ): CompileScope<OptionInput> {
-  return { siteOf: (input) => inputSite(name, path, input), subject: commandSubject(name) };
+  return {
+    contributor,
+    siteOf: (input) => inputSite(name, path, input),
+    subject: commandSubject(name),
+  };
 }
 
 /** The options one declaration list holds, in declaration order. */

@@ -24,6 +24,13 @@ const providerNameTaken = registerRule('@loomcli/core/provider-name-taken', {
   headline: 'Provider name taken',
 });
 
+/** A provider that states no plugin, reading a plugin's option by a name the application changed. */
+const providerPlugin = registerRule('@loomcli/core/provider-plugin', {
+  explanation:
+    "A provider that ships beside a plugin reads the plugin's options by the names the plugin declares, once it states the plugin's identity. Without it the provider reads the application's names, so an option the application renamed is missing or belongs to another owner under the name the provider asks for.",
+  headline: 'Provider states no plugin',
+});
+
 /** One plugin identity installed twice. */
 const pluginInstalledTwice = registerRule('@loomcli/core/plugin-installed-twice', {
   explanation:
@@ -98,6 +105,7 @@ export {
   phrasebookLanguage,
   pluginInstalledTwice,
   providerNameTaken,
+  providerPlugin,
   slotTaken,
   twoPackageCopies,
 };

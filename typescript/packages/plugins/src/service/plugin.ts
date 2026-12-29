@@ -28,7 +28,7 @@ import type { ServiceSettings } from './types.js';
  *
  * @public
  */
-function service(settings: ServiceSettings): Plugin {
+function service(settings: ServiceSettings): Plugin<{}, {}, 'account' | 'check' | 'system'> {
   return servicePlugin(settings, systemPlaces);
 }
 

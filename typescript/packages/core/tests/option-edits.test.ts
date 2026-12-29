@@ -637,7 +637,7 @@ describe('faults', () => {
     );
     expect(fault).toContain('@loomcli/core/option-edit-unmatched');
     expect(fault).toContain(
-      'Plugin "@acme/tag" has an edit for option "stamp", which no Command in this application received from it.',
+      'Plugin "@acme/tag" has an edit for option "stamp", which it adds nowhere in this application.',
     );
   });
 
@@ -663,12 +663,15 @@ describe('faults', () => {
     expect(faultOf(app)).toEqual([]);
   });
 
-  it("a plugin's edit faults at the call for an invalid name and for one name given twice", () => {
+  it("a plugin's edit faults at the call for an invalid name, and at build for one name given twice", () => {
     expect(thrown(() => stamp().withOptions({ stamp: { name: 'a b' } }))).toContain(
       '@loomcli/core/declared-name',
     );
-    expect(
-      thrown(() => stamp().withOptions({ 'log-group': { name: 'x' }, stamp: { name: 'x' } })),
-    ).toContain('@loomcli/core/option-declared-twice');
+    const twice = stamp().withOptions({ 'log-group': { name: 'x' }, stamp: { name: 'x' } });
+    const [fault] = faultOf(
+      new Application('notes', { plugins: [twice] }).command(printing('list')),
+    );
+    expect(fault).toContain('@loomcli/core/option-declared-twice');
+    expect(fault).toContain('Give each option a name of its own with withOptions().');
   });
 });

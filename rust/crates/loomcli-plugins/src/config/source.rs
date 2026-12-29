@@ -16,7 +16,7 @@ use super::extension::CONFIG_INPUT;
 use super::messages;
 use super::number::js_number_text;
 use super::shared::{Loaded, directory_of};
-use super::strict::{self, LinkedProblem, Strict};
+use super::strict::{self, LinkedProblem, OwnName, Strict};
 
 /// A value read at a request's path: one the option takes, or the issues that say why not.
 enum Shaped {
@@ -142,6 +142,7 @@ pub(crate) fn answer_all<O>(
     context: &SourceContext<O>,
     loaded: Loaded,
     strict: &Strict,
+    config: &OwnName,
 ) -> Result<BTreeMap<String, SourceAnswer>, Error> {
     let mut answers = BTreeMap::new();
     let mut problems = Vec::new();
@@ -207,7 +208,7 @@ pub(crate) fn answer_all<O>(
     if loaded.file_issues.is_empty() && problems.is_empty() {
         Ok(answers)
     } else {
-        Err(strict::failure(loaded.file_issues, problems, context.invoked_by).into())
+        Err(strict::failure(loaded.file_issues, problems, config).into())
     }
 }
 

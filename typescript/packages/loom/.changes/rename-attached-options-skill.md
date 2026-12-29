@@ -1,1 +1,1 @@
-- Teach both authoring skills to rename an option a plugin attaches, to attach an option set from a plugin, and to print a plugin's own option under the name the application gave it.
+- Teach both authoring skills to rename any option a plugin contributes, to attach an option set from a plugin, to print a plugin's own option under the name the application gave it, and to export a provider that reads a plugin's own options.

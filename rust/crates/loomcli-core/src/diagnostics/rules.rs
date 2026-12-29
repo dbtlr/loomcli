@@ -234,7 +234,7 @@ pub(crate) const OPTION_DECLARED_TWICE: DiagnosticRule = diagnostic_rule(
 pub(crate) const OPTION_EDIT_UNMATCHED: DiagnosticRule = diagnostic_rule(
     "@loomcli/core/option-edit-unmatched",
     "Option edit matches nothing",
-    "An option edit names an option by the name its plugin or option set declares it under. An edit under any other name would rename nothing, and the option would keep the name the edit meant to change.",
+    "An option edit names an option by the name its plugin or option set declares it under. An edit under any other name would change nothing, and the option would keep the name and spellings the edit meant to replace.",
 );
 
 /// `@loomcli/core/option-group`: Invalid option group.
@@ -293,6 +293,13 @@ pub(crate) const PROVIDER_NAME_TAKEN: DiagnosticRule = diagnostic_rule(
     "@loomcli/core/provider-name-taken",
     "Provider name taken",
     "An action reads each provided value under its provider's name, so two different providers with one name among the providers a uses list reaches would leave one name for two values. A provider is its name, its value type, and its opener's type, so two calls of one factory function name one provider; core rejects two providers with one name and another value type or opener where the list is declared.",
+);
+
+/// `@loomcli/core/provider-plugin`: Provider states no plugin.
+pub(crate) const PROVIDER_PLUGIN: DiagnosticRule = diagnostic_rule(
+    "@loomcli/core/provider-plugin",
+    "Provider states no plugin",
+    "A provider that ships beside a plugin reads the plugin's options by the names the plugin declares, once it states the plugin's identity. Without it the provider reads the application's names, so an option the application renamed is missing or belongs to another owner under the name the provider asks for.",
 );
 
 /// `@loomcli/core/quiet-mark`: Invalid quiet mark.
@@ -529,6 +536,7 @@ pub(crate) const ALL: &[DiagnosticRule] = &[
     PLUGIN_LOADER_FAILED,
     PORTABLE_NAME,
     PROVIDER_NAME_TAKEN,
+    PROVIDER_PLUGIN,
     QUIET_MARK,
     RESULT_CONTRACT,
     RULE_IDENTITY,

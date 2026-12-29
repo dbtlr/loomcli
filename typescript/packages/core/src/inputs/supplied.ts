@@ -12,7 +12,7 @@ import type { InputSubject } from './wording.js';
  * the routed Command's table, and the declared name for an argument. Every input diagnostic and
  * every reported problem names the declaration this way, so an omission and a rejected value read
  * alike and a `shortOnly` option is never named by a long form it does not accept. An invocation by
- * name types no spelling, so there an option is named by its declared name, the key the caller wrote.
+ * name types no spelling, so there an option is named by its public name, the key the caller wrote.
  */
 export function spellingOf(
   input: InputDeclaration,
@@ -132,33 +132,29 @@ export function holdsTupleList(input: InputDeclaration): boolean {
 }
 
 /**
- * The raw tokens of one invocation, keyed by declared name. Every declared input of the routed
- * Command and every global appears, so absence reads as the shape its declaration collects. Each
+ * The raw tokens of one invocation, each input under the name its reader knows it by. Every
+ * declared input of the routed Command and every global appears, so absence reads as the shape its declaration collects. Each
  * collected value is copied, because the parser's own array is what the action reads.
  */
 export function suppliedInputs(
-  declarations: readonly InputDeclaration[],
+  named: readonly (readonly [name: string, input: InputDeclaration])[],
   supplied: SuppliedValues,
   freeze = false,
 ): SuppliedInputs {
   const args: Record<string, string | readonly string[] | undefined> = {};
   const options: Record<string, string | readonly string[] | boolean | number | undefined> = {};
-  for (const input of declarations) {
+  for (const [name, input] of named) {
     const collected = collects(input);
     if (input.kind === 'argument') {
-      defineEntry(
-        args,
-        input.name,
-        copied(supplied.args.get(input)) ?? (collected ? [] : undefined),
-      );
+      defineEntry(args, name, copied(supplied.args.get(input)) ?? (collected ? [] : undefined));
     } else if (input.config.type === 'boolean') {
-      defineEntry(options, input.name, supplied.options.booleans.get(input.name));
+      defineEntry(options, name, supplied.options.booleans.get(input.name));
     } else if (input.config.type === 'count') {
-      defineEntry(options, input.name, supplied.options.counts.get(input.name));
+      defineEntry(options, name, supplied.options.counts.get(input.name));
     } else {
       defineEntry(
         options,
-        input.name,
+        name,
         copied(suppliedOption(supplied.options, input, collected)) ?? (collected ? [] : undefined),
       );
     }

@@ -69,7 +69,9 @@ fn list() -> RowViews<Value> {
 
 /// The formatter as `reel` installs it.
 fn renamed() -> AnyPlugin {
-    format().with_options(|edits| edits.named("format").rename("output"))
+    format().with_options(|edits| {
+        edits.named("format").rename("output");
+    })
 }
 
 /// `reel`, whose `shows` filters by film format, with one formatter installed.

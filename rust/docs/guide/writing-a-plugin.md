@@ -33,7 +33,9 @@ A plugin declares global options, with `options::<O>()` for a derived struct or 
 
 A factory that lets the application choose a spelling applies it to one of the plugin's global options, after the declaration, with `Plugin::short(name, letter)` or `Plugin::env(name, variables)`. A local option has its settings where its option set or the hook declares it, so a factory applies the application's choice there, as `format().short('o')` does.
 
-An option that belongs to some Commands is a local option, which the plugin [attaches](#attaching-an-option-set). An application can rename an attached option, so a factory needs no setting for its long spelling.
+An option that belongs to some Commands is a local option, which the plugin [attaches](#attaching-an-option-set).
+
+An application can rename every option you contribute, so a factory needs no setting for a long spelling. [Your names stay yours](#the-names-your-code-reads).
 
 ## Middleware and activation
 
@@ -282,7 +284,7 @@ pub fn stamp() -> Plugin<StampOptions> {
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let notes = Application::new("notes")
-        .plugins((stamp().with_options(|edits| edits.stamp.rename("label")),))
+        .plugins((stamp().with_options(|edits| { edits.stamp.rename("label"); }),))
         .description("Keep notes.")
         .command(
             Command::new("list")
@@ -298,10 +300,78 @@ async fn main() {
 - **Where the set goes.** Core attaches it to every Command that registers an action and that the application or this plugin contributed. A group receives nothing, and neither does another plugin's Command.
 - **Choosing the Commands.** An `on_command_attach` hook replaces that placement: core then attaches nothing, and the hook calls `command.attach_options(&StampOptions::option_set())` where the set belongs, with the `OptionSetInputs` trait imported. `command.other_plugin()` is the identity of the plugin that contributed the Command, or `None` for a Command of the application or of your own plugin. A hook can also build an `OptionSet` for the Command it received, such as a validator over the result's views.
 - **Both kinds of option.** A plugin with global options and a local set returns `Plugin<Globals, Locals>`, and its middleware takes a `MiddlewareContext<Globals>`. A plugin with a local set alone takes a `MiddlewareContext<NoOptions>`.
-- **Your names stay yours.** The application can rename an attached option with `with_options`, as above. Your code keeps the declared name in `own_options`, `own_option`, and `routing_option`, in the hook's `option` and group calls, and in a remap word. Everything else holds the public name: `command.options()`, `request`, the graph, and the action.
-- **Name your option through its node.** `context.own_option(name)` returns the graph's node for your option, supplied or not. Print `reported_spelling(&node)` on argv and `node.name()` for an invocation by name, so a sentence names the option as this application spells it.
 
 The [shared contract](../../../docs/core/lifecycle-hooks.md#attaching-an-option-set) states each rule, and [editing a plugin's options](../../../docs/core/plugin-contract.md#editing-a-plugins-options) states what an application can edit.
+
+### The names your code reads
+
+An application can give any option you contribute another name with `with_options`: a global option, an attached one, or one of your Commands'. Your code needs no change, because it reads your own options by the names it declares, whatever the application chose:
+
+```rust
+use loomcli_core::{
+    Application, Command, Context, Error, Inputs, Opt, Plugin, Provider, ProviderContext,
+    RunOptions, reported_spelling,
+};
+use loomcli_testing::{MockFields, mock_process};
+
+const IDENTITY: &str = "@acme/database";
+
+#[derive(Inputs)]
+pub struct DatabaseOptions {
+    /// Connect to this database.
+    #[option]
+    database_url: Option<String>,
+}
+
+/// The provider states its plugin, so it reads `database-url` too.
+pub fn acme_pool() -> Provider<String> {
+    Provider::new("acmePool", |ctx: ProviderContext| async move {
+        let options: DatabaseOptions = ctx.globals()?;
+        Ok::<_, Error>(options.database_url.unwrap_or_default())
+    })
+    .plugin(IDENTITY)
+}
+
+pub fn database() -> Plugin<DatabaseOptions> {
+    let migrate = Command::new("migrate")
+        .option("config", Opt::string())
+        .uses([&acme_pool()])
+        .action(|ctx: Context| async move {
+            let config: Option<String> = ctx.option("config")?;
+            let url = ctx.provided(&acme_pool())?;
+            // A sentence names the option as this application spells it.
+            let spelling = ctx.own_option("config").map(|node| reported_spelling(&node));
+            ctx.out
+                .print(&format!("{url} {config:?} {spelling:?}"))
+                .await
+        });
+    Plugin::typed(IDENTITY).commands([migrate])
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() {
+    let app = Application::new("kit")
+        .plugins([database().with_options(|edits| {
+            edits.database_url.rename("db");
+            edits.named("config").rename("plan");
+        })])
+        .global_option("config", Opt::string());
+    let words = ["migrate", "--db", "pg://kit", "--plan", "all", "--config", "ci"];
+    let process = mock_process(MockFields::new().argv(words));
+    app.run(RunOptions::new().process(process.clone())).await;
+    assert_eq!(
+        process.stdout_text(),
+        "pg://kit Some(\"all\") Some(\"--plan\")\n"
+    );
+}
+```
+
+- **Where your names hold.** A middleware's `options`, `own_options`, `spellings`, and `routing_option`; `Activation::options`; a source's `options`; a hook's `option` and group calls, and a remap word; a validator's `input.name` and `supplied`; the action of your own Command; and a provider that calls `.plugin(identity)`.
+- **Where public names hold.** `command.options()`, `request`, the graph, a source's `requests`, and `invoke`. An application's action reads public names too.
+- **Name your option through its node.** `own_option(name)` returns the graph's node for your option, supplied or not, on each of those contexts, and `own_option_on(name, &command)` looks on another Command. Print `reported_spelling(&node)` on argv and `node.name()` for an invocation by name, and take a spelling you start a command with from the node. A validator's issue names its input by `context.public_name`.
+- **The editor.** The derive gives an application one field per option of your options struct, or `edits.globals` and `edits.locals` when your plugin has both kinds. A struct that implements `GlobalInputs` by hand keeps compiling and takes edits by `named(...)` through `WithOptions`. To give its plugin the inherent call, implement `EditGlobals` with `type Editor = OptionEdits`.
+
+[A plugin's own names](../../../docs/core/plugin-contract.md#a-plugins-own-names) states the rule for each reader.
 
 ### Handling an unknown long option
 

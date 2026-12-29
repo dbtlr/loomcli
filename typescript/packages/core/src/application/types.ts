@@ -1,7 +1,6 @@
 import type { ChildOwner } from '../commands/attach.js';
 import type { BuiltGraph } from '../commands/build.js';
 import type { CommandMethod } from '../commands/command.js';
-import type { CommandNodeHandle } from '../commands/types.js';
 import type { DeclarationError } from '../failures/errors.js';
 import type { Translation, TranslatorRegistry } from '../failures/translators.js';
 import type { ProcessHandle } from '../host/types.js';
@@ -218,7 +217,7 @@ export interface ApplicationConfig {
   contributors: readonly ViewContributions[];
   facts: ApplicationFacts;
   /** The parent that claimed each node the graph holds, so one value attaches at one point. */
-  owners: ReadonlyMap<CommandNodeHandle, ChildOwner>;
+  owners: ReadonlyMap<object, ChildOwner>;
   plugins: readonly BuiltPlugin[];
   /** The field paths every log event's copy redacts, which the constructor checked, or none. */
   redaction: Redaction | undefined;

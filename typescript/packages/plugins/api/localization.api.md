@@ -9,7 +9,7 @@ import type { Phrasebook } from '@loomcli/core';
 import type { Plugin as Plugin_2 } from '@loomcli/core';
 
 // @public
-export function localization(settings: LocalizationSettings): Plugin_2;
+export function localization(settings: LocalizationSettings): Plugin_2<{}, {}, never>;
 
 // @public
 export interface LocalizationSettings {

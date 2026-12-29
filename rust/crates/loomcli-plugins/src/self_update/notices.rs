@@ -70,8 +70,14 @@ fn skipped(reason: UpdateCheckSkip<'_>) -> (Phrase, LogFields) {
 /// The plugin's Command, whose own runs show no notice.
 const COMMAND_NAME: &str = "self-update";
 
-/// The words the refresh child runs after `host.program`.
-pub(crate) const REFRESH_WORDS: [&str; 2] = [COMMAND_NAME, "--refresh-notice"];
+/// The words the refresh child runs after `host.program`, with the option under the spelling the
+/// application installed, or `None` when it has none.
+fn refresh_words(context: &MiddlewareContext<NoOptions>) -> Option<[String; 2]> {
+    let command = context.graph.command(&[COMMAND_NAME])?;
+    let option = context.own_option_on("refresh-notice", command)?;
+    let spelling = option.long().or(option.short())?;
+    Some([COMMAND_NAME.to_owned(), spelling.to_owned()])
+}
 
 /// Whether a variable is set to something other than the empty string.
 fn is_set(env: &Env, name: &str) -> bool {
@@ -178,9 +184,9 @@ fn notice_line(run: &Qualified, newer: &Version) -> loomcli_core::Phrase {
     )
 }
 
-/// Starts `[...program, 'self-update', '--refresh-notice']` as a detached child in the cache
-/// directory, with the run's environment. Checks for an immediate start failure and releases it.
-fn start_refresh(host: &Host, run: &Qualified) -> bool {
+/// Starts the program with `refresh`, its own words, as a detached child in the cache directory,
+/// with the run's environment. Checks for an immediate start failure and releases it.
+fn start_refresh(host: &Host, run: &Qualified, refresh: &[String]) -> bool {
     // A child starts by text, and a program path outside UTF-8 has none that names it.
     if host.program_os().iter().any(|word| word.to_str().is_none()) {
         return false;
@@ -188,7 +194,7 @@ fn start_refresh(host: &Host, run: &Qualified) -> bool {
     let Some((command, words)) = host.program.split_first() else {
         return false;
     };
-    let args = words.iter().map(String::as_str).chain(REFRESH_WORDS);
+    let args = words.iter().chain(refresh).map(String::as_str);
     let child = host.spawn_detached(
         command,
         args,
@@ -240,7 +246,7 @@ async fn notify(run: &Qualified, context: &MiddlewareContext<NoOptions>) {
     };
     if let Ok(path) = write_cache(&run.directory, &entry) {
         file_written(log, &path);
-        if start_refresh(&context.host, run) {
+        if refresh_words(context).is_some_and(|words| start_refresh(&context.host, run, &words)) {
             log.debug(messages::STARTED_REFRESH, ());
         }
     }

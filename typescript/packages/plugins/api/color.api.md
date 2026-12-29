@@ -7,7 +7,7 @@
 import type { Plugin as Plugin_2 } from '@loomcli/core';
 
 // @public
-export function color(): Plugin_2<ColorOptions>;
+export function color(): Plugin_2<ColorOptions, {}, never>;
 
 // @public @sealed
 export type ColorOptions = typeof options;

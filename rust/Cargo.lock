@@ -1151,6 +1151,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "option-edits"
+version = "0.0.0"
+dependencies = [
+ "loomcli-core",
+ "loomcli-plugins",
+ "loomcli-validators",
+]
+
+[[package]]
 name = "option-from-environment"
 version = "0.0.0"
 dependencies = [

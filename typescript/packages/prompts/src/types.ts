@@ -24,6 +24,8 @@ type PromptContext<Options, Args = unknown> = Pick<
   | 'onSuspend'
   | 'onResume'
 > & {
+  /** Finds a linked option by the name the action reads it by; without it, by its public name. */
+  readonly ownOption?: ActionContext<Args, Options>['ownOption'];
   readonly passthrough?: readonly string[];
   readonly out: Pick<Out, 'draw' | 'region' | 'lendTerminal'>;
 };

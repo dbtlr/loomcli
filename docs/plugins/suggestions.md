@@ -11,7 +11,7 @@ This page documents the suggestions plugin, which offers a near match as the fix
 // @loomcli/plugins/suggestions
 import type { Plugin } from '@loomcli/core';
 
-export declare function suggestions(): Plugin;
+export declare function suggestions(): Plugin<{}, {}, never>;
 ```
 
 ```ts

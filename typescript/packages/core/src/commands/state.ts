@@ -2,8 +2,11 @@ import { spelled, elided } from '../diagnostics/diagnostic-text.js';
 import type { FactSite } from '../diagnostics/facts.js';
 import { DeclarationError } from '../failures/errors.js';
 import { commandSentence, quoted } from '../failures/wording.js';
+import { editedOption } from '../inputs/declarations.js';
 import type { InputDeclaration } from '../inputs/declarations.js';
 import type { ValidatedInputs } from '../inputs/ledger.js';
+import type { PublicNames } from '../inputs/option-edits.js';
+import { renameGroup } from '../inputs/option-groups.js';
 import type { OptionGroup } from '../inputs/option-groups.js';
 import type { StdinConfig } from '../inputs/types.js';
 import type { Action, StdinContext } from '../invocation/types.js';
@@ -14,6 +17,7 @@ import type {
   DescriptorRegistry,
 } from '../plugins/extension.js';
 import { storeCommandLayers } from '../plugins/extension.js';
+import type { OpenedGlobals } from '../plugins/plugin.js';
 import type { BuiltValues, AnyProvider } from '../plugins/providers.js';
 import { readUses } from '../plugins/providers.js';
 import { buildCommand } from './build.js';
@@ -68,7 +72,7 @@ export interface CommandState<Args, Options, Globals> {
   action:
     | Action<
         Args,
-        Globals & Options,
+        OpenedGlobals<Globals> & Options,
         OpenResult,
         StdinContext & { passthrough?: string[] },
         BuiltValues
@@ -194,17 +198,58 @@ export function namedState<Globals>(
 }
 
 /**
+ * One plugin Command's declaration with its options under the names an application's edits give
+ * them, at every depth, and its groups with them. The binder reads each option by the name its own
+ * call gave it, so the action reads what it was compiled against.
+ */
+function editedState<Args, Options, Globals>(
+  state: CommandState<Args, Options, Globals>,
+  edits: PublicNames,
+): CommandState<Args, Options, Globals> {
+  const edited = new Map<InputDeclaration, InputDeclaration>();
+  const names = new Map<string, string>();
+  const inputs = state.inputs.map((input) => {
+    const next = input.kind === 'option' ? editedOption(input, edits) : input;
+    if (next !== input) {
+      edited.set(input, next);
+      names.set(input.name, next.name);
+    }
+    return next;
+  });
+  const children = state.children.map((child) => ({ ...child, node: child.node.edited(edits) }));
+  if (edited.size === 0) {
+    return { ...state, children };
+  }
+  return {
+    ...state,
+    bind: (values) => state.bind(values.through(edited)),
+    children,
+    inputs,
+    optionGroups: state.optionGroups.map((group) =>
+      renameGroup(group, (name) => names.get(name) ?? name),
+    ),
+    records: new Map(
+      [...state.records].map(([input, record]) => [edited.get(input) ?? input, record]),
+    ),
+  };
+}
+
+/**
  * The handle one Command value registers, closed over its state. The value itself carries no
- * member that reaches the state, so an attached Command stays final.
+ * member that reaches the state, so an attached Command stays final. `origin` stands for the value
+ * in every handle an edit makes of it.
  */
 export function nodeHandle<Args, Options, Globals>(
   name: string,
   state: CommandState<Args, Options, Globals>,
+  origin: object = {},
 ): CommandNodeHandle {
   return Object.freeze({
     build: (context: BuildContext) => buildCommand(state, context),
     declared: state,
+    edited: (edits: PublicNames) => nodeHandle(name, editedState(state, edits), origin),
     hasAction: state.action !== undefined,
     name,
+    origin,
   });
 }

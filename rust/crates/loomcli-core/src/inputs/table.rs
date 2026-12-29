@@ -8,8 +8,10 @@
 use crate::diagnostics::{DiagnosticParts, Finding, Literal, rules};
 use crate::failures::DeclarationError;
 use crate::failures::wording::quoted;
+use crate::plugins::wording::OptionPhrase;
 use crate::support::is_declared_name;
 
+use super::collisions::{Party, name_taken, spelling_taken};
 use super::{OptionDecl, Polarity, messages, options::AliasList};
 
 /// The correction every declared-name fault gives.
@@ -174,8 +176,47 @@ pub(crate) fn spelling_mark(role: Role) -> String {
 /// One option of a scope as the compiler reads it.
 pub(crate) struct ScopeOption<'a> {
     pub(crate) name: &'a str,
+    /// The name its owner's code gives it, which an option edit is keyed by.
+    pub(crate) declared: &'a str,
+    /// The plugin that contributed it, or `None` for the application's own.
+    pub(crate) owner: Option<&'a str>,
     pub(crate) decl: &'a OptionDecl,
     pub(crate) site: InputSite,
+}
+
+impl<'a> ScopeOption<'a> {
+    /// An option its declaring call is judging, before anything can have renamed it.
+    pub(crate) fn new(name: &'a str, decl: &'a OptionDecl, site: InputSite) -> Self {
+        Self {
+            name,
+            declared: name,
+            owner: None,
+            decl,
+            site,
+        }
+    }
+
+    /// This option as one side of a collision, on `command` when it is a local one.
+    pub(crate) fn party<'s>(&'s self, command: Option<&'s str>) -> Party<'s> {
+        Party {
+            owner: self.owner,
+            declared: self.owner.map_or(self.name, |_| self.declared),
+            name: self.name,
+            command,
+            site: &self.site,
+        }
+    }
+
+    /// Whether an application's edit gave a plugin's option its name.
+    fn edited(&self) -> bool {
+        self.owner.is_some() && self.name != self.declared
+    }
+
+    /// The option as a sentence about its variables names it, after `lead`.
+    pub(crate) fn phrase(&self, lead: &str) -> OptionPhrase {
+        let declared = self.owner.map_or(self.name, |_| self.declared);
+        OptionPhrase::named(&format!("{lead} option"), declared, self.name)
+    }
 }
 
 /// Rejects a name that is not a declared name: the option-name fault.
@@ -336,6 +377,13 @@ impl<'a, 'b> Compiling<'a, 'b> {
         if let Some((_, existing, owner)) =
             self.claims.iter().find(|(known, _, _)| *known == spelling)
         {
+            if owner.edited() || option.edited() {
+                return Err(spelling_taken(
+                    &spelling,
+                    (owner.party(Some(self.subject)), existing.role),
+                    (option.party(Some(self.subject)), entry.role),
+                ));
+            }
             return Err(DeclarationError::new(
                 rules::SPELLING_TAKEN,
                 DiagnosticParts::new(format!(
@@ -421,6 +469,12 @@ impl<'a, 'b> Compiling<'a, 'b> {
             ));
         }
         if let Some(first) = self.names.iter().find(|known| known.name == name) {
+            if first.edited() || option.edited() {
+                return Err(name_taken(
+                    first.party(Some(self.subject)),
+                    option.party(Some(self.subject)),
+                ));
+            }
             return Err(DeclarationError::new(
                 rules::OPTION_DECLARED_TWICE,
                 DiagnosticParts::new(format!(
@@ -480,16 +534,17 @@ pub(crate) fn compile(
 }
 
 /// One variable an option binds, with the phrase a fault names the option by and its site.
+#[derive(Clone)]
 pub(crate) struct BoundVariable {
     pub(crate) variable: String,
-    pub(crate) phrase: String,
+    pub(crate) phrase: OptionPhrase,
     pub(crate) site: InputSite,
 }
 
 /// The variables of each option, in declaration order.
 pub(crate) fn bound_variables(
     options: &[ScopeOption<'_>],
-    phrase: impl Fn(&ScopeOption<'_>) -> String,
+    phrase: impl Fn(&ScopeOption<'_>) -> OptionPhrase,
 ) -> Vec<BoundVariable> {
     options
         .iter()
@@ -526,8 +581,8 @@ pub(crate) fn claim_variables(
                 DiagnosticParts::new(format!(
                     "Variable {} is bound by {} and {}.",
                     quoted(&binder.variable),
-                    owner.phrase,
-                    binder.phrase
+                    owner.phrase.inside(),
+                    binder.phrase.closing()
                 ))
                 .finding(owner.site.finding("1.env"))
                 .finding(binder.site.finding("1.env"))

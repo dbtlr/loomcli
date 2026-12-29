@@ -265,6 +265,8 @@ interface Scenario {
   readonly env?: Record<string, string>;
   readonly tty?: { readonly stdout: boolean; readonly stderr: boolean };
   readonly notices?: false | NoticeSettings;
+  /** The name the application gives the plugin's `refresh-notice` option. */
+  readonly refreshName?: string;
   /** Where the help plugin sits beside `selfUpdate()`, when the application installs it. */
   readonly help?: 'before' | 'after';
   readonly restyle?: boolean;
@@ -401,6 +403,7 @@ async function run(box: Sandbox, argv: readonly string[], scenario: Scenario = {
     github: { ...defaultGitHub, ...scenario.github },
     help: scenario.help,
     notices: scenario.notices,
+    refreshName: scenario.refreshName,
     release,
     requests: box.requests,
     restyle: scenario.restyle,
@@ -797,6 +800,18 @@ test('a fresh cache with an extra member and its members reordered reads the sam
   await sleep(quiet);
   expect(childEvents(box)).toEqual([]);
   expect(readFileSync(box.file, 'utf8')).toBe(line);
+});
+
+test('the refresh child starts with the name the application gave its option', async () => {
+  const box = sandbox();
+  const from = Date.now();
+  const scenario = { refreshName: 'refresh-cache' };
+  await run(box, ['add'], scenario);
+  const children = await childrenDone(box);
+  expect(children.at(-1)).toMatchObject({ code: 0, event: 'exit', stderr: '' });
+  expectRefreshed(readFileSync(box.file, 'utf8'), from, '1.5.1');
+  const old = await run(box, ['self-update', '--refresh-notice'], scenario);
+  expect(old.status).toBe(2);
 });
 
 test.each([

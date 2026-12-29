@@ -38,7 +38,7 @@ export type PlainOptions = typeof options;
  *
  * @public
  */
-export function plain(): Plugin<PlainOptions> {
+export function plain(): Plugin<PlainOptions, {}, never> {
   return plugin(identity, { options });
 }
 

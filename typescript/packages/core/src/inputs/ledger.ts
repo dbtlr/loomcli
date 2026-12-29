@@ -54,6 +54,20 @@ export class ValidatedInputs {
     return this.#values.get(input);
   }
 
+  /**
+   * The same values, read through other declarations too: each key of `edited` reads the value of
+   * the declaration it maps to, so a binder made before an edit reads what the edit replaced.
+   */
+  through(edited: ReadonlyMap<InputDeclaration, InputDeclaration>): ValidatedInputs {
+    const values = new Map(this.#values);
+    for (const [original, input] of edited) {
+      if (this.#values.has(input)) {
+        values.set(original, this.#values.get(input));
+      }
+    }
+    return new ValidatedInputs(values);
+  }
+
   /** Whether this pass validated the declaration's value. */
   has(input: InputDeclaration): boolean {
     return this.#values.has(input);

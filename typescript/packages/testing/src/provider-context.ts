@@ -59,6 +59,7 @@ function providerContext<Globals, Provided>(
     log: logWith(values.log),
     onShutdown: values.onShutdown ?? registersNothing,
     out: outWith(values.out, 'providerContext'),
+    ownOption: values.ownOption ?? (() => unstated('providerContext', 'ownOption')),
     signal: values.signal ?? neverAborts(),
     style: values.style ?? unstatedStyle(),
   };

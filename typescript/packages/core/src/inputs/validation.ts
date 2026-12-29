@@ -26,6 +26,7 @@ import type { Report } from './ledger.js';
 import { absentBooleans, groupReports } from './option-groups.js';
 import { arityOf, booleanValue, copyValues, withdrawFill } from './options.js';
 import type { OptionValues } from './options.js';
+import { namedFor, validatorReader } from './own-names.js';
 import { inputPhrase } from './phrases.js';
 import { rememberReceived } from './received.js';
 import {
@@ -427,6 +428,7 @@ export async function validateValues(invocation: Invocation): Promise<Validation
   const { declaredValues, ledger, sources, supplied } = invocation;
   const { defaults } = declaredValues;
   const declarations = scoped(invocation.inputs);
+  const inPass = new Set(declarations.map(({ input }) => input));
   /** Where a filled option's value came from, which its diagnostic names; argv names none. */
   const originOf = (input: InputDeclaration) =>
     input.kind === 'option' ? sources.labels.get(input.name) : undefined;
@@ -447,6 +449,9 @@ export async function validateValues(invocation: Invocation): Promise<Validation
       ? invocation.host
       : Object.create(invocation.host, { cwd: { enumerable: true, value: directory } });
   };
+  /** The name a validator's own code knows its input by. */
+  const ownerName = (input: InputDeclaration) =>
+    invocation.owners.get(input)?.declared ?? input.name;
   const contextOf = (entry: ScopedInput): ValidationContext => {
     const copies: {
       command?: readonly string[];
@@ -459,15 +464,20 @@ export async function validateValues(invocation: Invocation): Promise<Validation
         return copies.command;
       },
       host: hostFor(entry),
-      input: identityOf(entry),
+      input: { ...identityOf(entry), name: ownerName(entry.input) },
       get passthrough() {
         copies.passthrough ??= [...invocation.passthrough];
         return copies.passthrough;
       },
       phase: 'invocation',
+      publicName: entry.input.name,
       get supplied() {
         copies.supplied ??= suppliedInputs(
-          declarations.map((declared) => declared.input),
+          namedFor(
+            [...invocation.inputs.globals, ...invocation.routed],
+            validatorReader(entry.input, invocation.owners),
+            invocation.owners,
+          ).filter(([, input]) => inPass.has(input)),
           supplied,
         );
         return copies.supplied;

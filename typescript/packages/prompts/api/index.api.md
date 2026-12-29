@@ -127,7 +127,7 @@ export interface ProgressSettings {
 }
 
 // @public
-export function progressStyle(settings?: ProgressStyleSettings): Plugin_2;
+export function progressStyle(settings?: ProgressStyleSettings): Plugin_2<{}, {}, never>;
 
 // @public
 export interface ProgressStyleSettings {
@@ -147,6 +147,7 @@ export interface ProgressUpdate {
 
 // @public
 export type PromptContext<Options, Args = unknown> = Pick<ActionContext<Args, Options>, 'args' | 'options' | 'interactive' | 'supplied' | 'command' | 'graph' | 'host' | 'signal' | 'cancel' | 'onShutdown' | 'onSuspend' | 'onResume'> & {
+    readonly ownOption?: ActionContext<Args, Options>['ownOption'];
     readonly passthrough?: readonly string[];
     readonly out: Pick<Out, 'draw' | 'region' | 'lendTerminal'>;
 };

@@ -26,7 +26,7 @@ export interface AgentHookChange {
 export type AgentHookEvent = 'SessionStart' | 'SessionEnd' | 'UserPromptSubmit' | 'PreToolUse' | 'PostToolUse' | 'PermissionRequest' | 'PreCompact' | 'PostCompact' | 'SubagentStart' | 'SubagentStop' | 'Stop' | 'Interrupt';
 
 // @public
-export function agentHooks(input: AgentHooksSettings): Plugin_2;
+export function agentHooks(input: AgentHooksSettings): Plugin_2<{}, {}, 'agent'>;
 
 // @public
 export interface AgentHooksSettings {

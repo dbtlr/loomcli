@@ -7,7 +7,7 @@
 import type { Plugin as Plugin_2 } from '@loomcli/core';
 
 // @public
-export function verbose(): Plugin_2<VerboseOptions>;
+export function verbose(): Plugin_2<VerboseOptions, {}, never>;
 
 // @public @sealed
 export type VerboseOptions = typeof options;

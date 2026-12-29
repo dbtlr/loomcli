@@ -1008,3 +1008,71 @@ async fn line_based_issues_follow_the_runs_color_policy() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_question_in_a_plugins_command_keeps_its_link_under_the_applications_name() {
+    use loomcli_core::{Command, Opt, Plugin};
+    use loomcli_prompts::select;
+    let wizard = Plugin::new("@acme/wizard")
+        .commands([Command::new("setup")
+            .option("backend", Opt::string())
+            .action(|ctx: Context| async move {
+                let answer = select(&ctx, backends().option("backend")).await?;
+                ctx.out.print(&answer).await
+            })])
+        .with_options(|edits| {
+            edits.named("backend").rename("store");
+        });
+    // The application's own global takes the name the plugin's option released.
+    let app = Application::new("ask")
+        .rendering(rendering())
+        .plugins([wizard])
+        .global_option("backend", Opt::string())
+        .action(|_: Context| async { Ok(()) });
+    let answered =
+        mock_process(MockFields::new().argv(["setup", "--store", "sqlite", "--backend", "mysql"]));
+    assert_eq!(run(app.clone(), &answered).await, 0);
+    assert_eq!(answered.stdout_text(), "sqlite\n");
+    let missing = mock_process(MockFields::new().argv(["setup", "--backend", "mysql"]));
+    assert_eq!(run(app, &missing).await, 2);
+    assert_eq!(
+        missing.stderr_text(),
+        "ask: Option \"--store\" is required when input is not interactive. Supply a value.\n"
+    );
+}
+
+#[tokio::test]
+async fn a_question_in_a_plugins_command_links_an_option_another_plugin_attached() {
+    use loomcli_core::{Command, Opt, Plugin};
+    use loomcli_prompts::select;
+    let stores = Plugin::new("@acme/stores")
+        .on_command_attach(|command| {
+            if command.name() == Some("setup") {
+                command.option("backend", Opt::string())?;
+            }
+            Ok(())
+        })
+        .with_options(|edits| {
+            edits.named("backend").rename("store");
+        });
+    let wizard = Plugin::new("@acme/wizard").commands([Command::new("setup").action(
+        |ctx: Context| async move {
+            // Another owner's option goes by its public name.
+            let answer = select(&ctx, backends().option("store")).await?;
+            ctx.out.print(&answer).await
+        },
+    )]);
+    let app = Application::new("ask")
+        .rendering(rendering())
+        .plugins([wizard, stores])
+        .action(|_: Context| async { Ok(()) });
+    let answered = mock_process(MockFields::new().argv(["setup", "--store", "sqlite"]));
+    assert_eq!(run(app.clone(), &answered).await, 0);
+    assert_eq!(answered.stdout_text(), "sqlite\n");
+    let missing = mock_process(MockFields::new().argv(["setup"]));
+    assert_eq!(run(app, &missing).await, 2);
+    assert_eq!(
+        missing.stderr_text(),
+        "ask: Option \"--store\" is required when input is not interactive. Supply a value.\n"
+    );
+}

@@ -38,7 +38,7 @@ export type AgentHook =
 export interface AgentHooksSettings {
   readonly hooks: readonly AgentHook[];
 }
-export declare function agentHooks(settings: AgentHooksSettings): Plugin;
+export declare function agentHooks(settings: AgentHooksSettings): Plugin<{}, {}, 'agent'>;
 
 export type AgentHookAgent = 'claude' | 'codex';
 export type AgentHookState = 'missing' | 'current' | 'stale' | 'modified';

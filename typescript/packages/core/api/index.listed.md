@@ -23,6 +23,12 @@ export type AfterCommand<State> = State;
 
 export type AfterResult<State> = Exclude<State, 'result' | 'rows'>;
 
+type Answers<Environment extends ApplicationEnvironment<unknown, readonly Plugin[]>, Needed> = [
+    Environment['globals'] & InstalledOwnOptions<Environment['plugins']>
+] extends [
+    Needed
+] ? true : false;
+
 type AnyConfigs = Readonly<Record<string, OptionConfig>>;
 
 declare class ApplicationBuilder<Args, Options, Globals, State extends ApplicationMethod = ApplicationMethod, Plugins extends readonly Plugin[] = readonly [
@@ -71,8 +77,8 @@ declare class ApplicationBuilder<Args, Options, Globals, State extends Applicati
     globalOption<const Name extends string, const Config extends OptionConfig>(name: Name, config: Config & NameConstraint<Name> & (Name extends keyof Options ? {
         'This option name is already declared as a local option': Name;
     } : unknown) & NoInfer<DefaultConstraint<Config>> & NoInfer<ImpliedConstraint<Config>> & NoInfer<PerValueConstraint<Config>> & NoInfer<ValidateOmittedConstraint<Config>> & NoInfer<GlobalOmissionConstraint<Config>>): Application<Args, Options, Globals & Record<Name, OptionValue<Config>>, State, Plugins, Result, Stdin, Provided, Requires, WithGlobal<Paths, Name, Config>>;
-    action(handler: Action<Args, Globals & Options, Result, Stdin, Provided> & RootRequirement<Globals, Requires>): Application<Args, Options, Globals, AfterAction, Plugins, Result, Stdin, Provided, Requires, Paths>;
-    command<const Child extends Command<unknown, unknown, Globals>>(child: Child & NoInfer<AttachmentConstraint<Globals, Child>>): Application<Args, Options, Globals, AfterCommand<Exclude<State, 'globalOption'>>, Plugins, Result, Stdin, Provided, Requires, WithChild<Paths, Child>>;
+    action(handler: Action<Args, ReadOptions<Globals, Options>, Result, Stdin, Provided> & RootRequirement<Globals & InstalledOwnOptions<Plugins>, Requires>): Application<Args, Options, Globals, AfterAction, Plugins, Result, Stdin, Provided, Requires, Paths>;
+    command<const Child extends Command<unknown, unknown, Globals & InstalledOwnOptions<Plugins>>>(child: Child & NoInfer<AttachmentConstraint<Globals, Child>>): Application<Args, Options, Globals, AfterCommand<Exclude<State, 'globalOption'>>, Plugins, Result, Stdin, Provided, Requires, WithChild<Paths, Child>>;
     result<Value>(declaration: {
         views: ResultViews<NoInfer<Value>>;
     }): Application<Args, Options, Globals, AfterResult<State>, Plugins, {
@@ -167,11 +173,7 @@ type ArityString = (Presence | ConditionalPresence) & ArityBinding & {
     validateOmitted?: never;
 };
 
-type AttachedNames<Local extends string, Returned> = typeof noHook extends keyof Returned ? [
-    Local
-] extends [
-    never
-] ? string : Local : Local | NamesOf<Returned> | (string & {});
+type AttachedNames<Identity, Local extends string, Returned, Listed> = typeof noInference extends keyof Identity ? OpenNames<Local> : typeof noInference extends keyof Returned ? unknown extends Listed ? Local : OpenNames<Local> : OpenNames<Local | HookNames<Returned>>;
 
 export type AttachmentConstraint<Globals, Child> = Extract<keyof Globals, LocalKeys<Child>> extends never ? unknown : never;
 
@@ -215,6 +217,14 @@ type BooleanFacts = Described & Listed & Controlled & OptionExtensions & {
     arity?: never;
     lastWins?: never;
 };
+
+type CheckedEdits<Options extends PluginOptions, Attached extends string, Edits> = Edits & Readonly<Record<Exclude<keyof Edits, keyof Options | Attached>, never>> & (string extends keyof Options ? unknown : {
+    readonly [Declared in keyof Edits & keyof Options]: Edits[Declared] extends {
+        readonly name: infer Name extends string;
+    } ? {
+        readonly name: NameConstraint<Name>;
+    } : unknown;
+});
 
 export declare class CommandBuilder<Args, Options, Globals, State extends CommandMethod = CommandMethod, Result = unknown, Stdin extends StdinContext = StdinContext, Provided = {}, CommandName extends string = string, Paths = unknown> {
     #private;
@@ -282,7 +292,7 @@ export declare class CommandBuilder<Args, Options, Globals, State extends Comman
         default?: keyof Replacements & string;
         piped?: string;
     }): Command<Args, Options, Globals, State, Result, Stdin, Provided, CommandName, Paths>;
-    action(handler: Action<Args, Globals & Options, Result, Stdin, Provided>): Command<Args, Options, Globals, AfterAction, Result, Stdin, Provided, CommandName, Paths>;
+    action(handler: Action<Args, ReadOptions<Globals, Options>, Result, Stdin, Provided>): Command<Args, Options, Globals, AfterAction, Result, Stdin, Provided, CommandName, Paths>;
     extend(...values: readonly ExtensionValue<'command'>[]): Command<Args, Options, Globals, State, Result, Stdin, Provided, CommandName, Paths>;
 }
 
@@ -438,6 +448,8 @@ type GlobalsOf<Declared extends AnyProvider> = Declared[typeof providerTypes]['g
 
 type GlobalsParameter<Closure> = Closure extends AnyProvider ? (key: GlobalsOf<Closure>) => void : never;
 
+type HookNames<Returned> = typeof noInference extends keyof Returned ? never : NamesOf<Returned>;
+
 export type ImpliedConstraint<Config> = Config extends {
     implied: infer Implied;
 } ? 'validate' extends keyof Config ? [
@@ -457,14 +469,31 @@ interface InputSubject {
 type InstalledNamedOptionValues<Plugins extends readonly Plugin[]> = Plugins extends readonly [
     infer First extends Plugin,
     ...infer Rest extends readonly Plugin[]
-] ? (string extends keyof OptionsOf<First> ? {} : {
-    readonly [Name in keyof OptionsOf<First> & string]: NamedOptionValue<OptionsOf<First>[Name]>;
+] ? (string extends keyof OptionsOf<First> ? {} : [
+    keyof OptionsOf<First>
+] extends [
+    never
+] ? {} : {
+    readonly [Name in keyof OptionsOf<First> & string as PublicNameOf<First, Name>]: NamedOptionValue<OptionsOf<First>[Name]>;
 }) & InstalledNamedOptionValues<Rest> : {};
 
 type InstalledOptionValues<Plugins extends readonly Plugin[]> = Plugins extends readonly [
     infer First extends Plugin,
     ...infer Rest extends readonly Plugin[]
-] ? (string extends keyof OptionsOf<First> ? {} : PluginOptionValues<OptionsOf<First>>) & InstalledOptionValues<Rest> : {};
+] ? (string extends keyof OptionsOf<First> ? {} : InstalledValues<First, OptionsOf<First>>) & InstalledOptionValues<Rest> : {};
+
+type InstalledOwnOptions<Plugins extends readonly Plugin[]> = Plugins extends readonly [
+    infer First extends Plugin,
+    ...infer Rest extends readonly Plugin[]
+] ? (string extends keyof OptionsOf<First> ? {} : StatedOptionValues<OptionsOf<First>>) & InstalledOwnOptions<Rest> : {};
+
+type InstalledValues<Contributor, Options extends PluginOptions> = [
+    keyof Options
+] extends [
+    never
+] ? {} : {
+    readonly [Name in keyof Options & string as PublicNameOf<Contributor, Name>]: OptionValue<Options[Name]>;
+};
 
 type IsUnion<Type, Whole = Type> = Type extends unknown ? [
     Whole
@@ -511,11 +540,7 @@ type LocalKeys<Child> = Child extends {
 
 type LowercaseLetter = 'a' | 'b' | 'c' | 'd' | 'e' | 'f' | 'g' | 'h' | 'i' | 'j' | 'k' | 'l' | 'm' | 'n' | 'o' | 'p' | 'q' | 'r' | 's' | 't' | 'u' | 'v' | 'w' | 'x' | 'y' | 'z';
 
-type MetByRegistration<Uses extends readonly AnyProvider[], List> = RegistrationVisible extends true ? [
-    RegisteredGlobals
-] extends [
-    ProviderGlobals<Uses>
-] ? List : List & {
+type MetByRegistration<Uses extends readonly AnyProvider[], List> = RegistrationVisible extends true ? Answers<RegisteredEnvironment, ProviderGlobals<Uses>> extends true ? List : List & {
     readonly 'The registered Application declares no global option these providers read': ProviderGlobals<Uses>;
 } : List;
 
@@ -570,7 +595,11 @@ export type NamesOf<Returned> = Returned extends {
 } ? Exclude<Extract<keyof Hints, string>, ''> : never;
 
 type NoHook = AttachedCommand & {
-    readonly [noHook]?: never;
+    readonly [noInference]?: never;
+};
+
+type NoIdentity = string & {
+    readonly [noInference]?: never;
 };
 
 type NodeFor<Target extends ExtensionTarget> = Target extends 'command' ? CommandNode | AttachedCommand : Target extends 'option' ? OptionNode : ArgumentNode;
@@ -580,6 +609,16 @@ type Omission = {
 } | {
     validateOmitted?: false;
 };
+
+type OpenNames<Known extends string> = Known | (string & {});
+
+type OpenedGlobals<Globals> = [
+    Globals
+] extends [
+    never
+] ? Globals : Globals extends {
+    readonly [ownOptionValues]: infer Values;
+} ? Omit<Globals, typeof ownOptionValues> & Values : Globals;
 
 type OptIn<Uses extends readonly AnyProvider[]> = Uses & ([
     SharedNames<ProviderClosure<Uses>>
@@ -683,16 +722,17 @@ export type PerValueConstraint<Config> = Config extends {
 
 type PersistentProvider = Provider<string, unknown, never, 'persistent', readonly AnyProvider[]>;
 
-declare class PluginDeclaration<Options extends PluginOptions, Theme extends ThemeMapping, Attached extends string = string> {
+declare class PluginDeclaration<Options extends PluginOptions, Theme extends ThemeMapping, Attached extends string = string, Names = {}> {
     #private;
+    readonly [pluginNames]: string extends keyof Options ? {} : {
+        readonly [Declared in keyof Options & string]: Declared extends keyof Names ? Names[Declared] : Declared;
+    };
     readonly [pluginTheme]: Theme;
     readonly [pluginOptions]: () => Options;
-    withOptions(edits: PluginOptionEdits<Attached>): Plugin<Options, Theme, Attached>;
+    withOptions<const Edits extends PluginOptionEdits<Options, Attached>>(edits: CheckedEdits<Options, Attached, Edits>): Plugin<Options, Theme, Attached, RenamedGlobals<Options, Names, Edits>>;
 }
 
-type PluginOptionEdits<Attached extends string> = Readonly<Partial<Record<Attached, OptionEdit>>> & {
-    readonly [anyEdit]?: never;
-};
+type PluginOptionEdits<Options extends PluginOptions, Attached extends string> = Readonly<Partial<Record<(keyof Options & string) | Attached, OptionEdit>>>;
 
 type Presence = {
     required: true;
@@ -721,7 +761,17 @@ type ProviderGlobals<Uses extends readonly AnyProvider[]> = [
     never
 ] ? {} : GlobalsParameter<ProviderClosure<Uses>> extends (key: infer Globals) => void ? Globals : never;
 
+type PublicNameOf<Contributor, Declared extends string> = Contributor extends {
+    readonly [pluginNames]: Readonly<Record<Declared, infer Name extends string>>;
+} ? Name : Declared;
+
 type RawValue<Config> = PerValue<Config, string>;
+
+type ReadsOwnOptions<Globals> = [
+    Globals
+] extends [
+    never
+] ? false : typeof ownOptionValues extends keyof Globals ? true : false;
 
 type RegisteredGlobals = RegisteredEnvironment['globals'];
 
@@ -737,6 +787,12 @@ interface RegistrationShape {
 type RegistrationVisible = Register extends {
     environment: unknown;
 } ? true : false;
+
+type RenamedGlobals<Options extends PluginOptions, Names, Edits> = string extends keyof Options ? {} : {
+    readonly [Declared in keyof Options & (keyof Edits | keyof Names)]: Edits extends Readonly<Record<Declared, {
+        readonly name: infer Name extends string;
+    }>> ? Name : Declared extends keyof Names ? Names[Declared] : Declared;
+};
 
 type RequirementOf<Child> = Child extends {
     readonly [declaredTypes]: {
@@ -799,6 +855,10 @@ type SingleWordString = ((Presence & Multiplicity & Omission) | (ConditionalPres
     arity?: never;
     implied?: string;
 };
+
+interface StatedOptionValues<Options extends PluginOptions> {
+    readonly [ownOptionValues]: PluginOptionValues<Options>;
+}
 
 interface StringOptionNode {
     readonly type: 'string';
@@ -950,8 +1010,6 @@ type WithOptions<Paths, Configs extends Readonly<Record<string, OptionConfig>>> 
 
 type WithProviderGlobals<Globals, Uses extends readonly AnyProvider[]> = Uses extends readonly [
 ] ? Globals : Globals & ProviderGlobals<Uses>;
-
-declare const anyEdit: unique symbol;
 
 declare const applicationEnvironment: unique symbol;
 
@@ -1107,11 +1165,15 @@ declare const modifiers: readonly [
     'overline'
 ];
 
-declare const noHook: unique symbol;
+declare const noInference: unique symbol;
 
 declare function incompleteOutput(path: readonly string[], yielded: number, written: number): string;
 
+declare const ownOptionValues: unique symbol;
+
 declare const pastStatus = 256;
+
+declare const pluginNames: unique symbol;
 
 declare const pluginOptions: unique symbol;
 

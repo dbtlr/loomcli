@@ -7,6 +7,7 @@ import type { Removal, Step } from './drop.js';
 import { isArrayShape, leavesOf, stepInto } from './links.js';
 import type { Shape, ShapeStep } from './links.js';
 import { configIdentity as identity, dottedPath } from './names.js';
+import type { NamedOption } from './own-option.js';
 
 /**
  * The strict setting: which values of the file fail the run instead of dropping, and the failure
@@ -138,15 +139,14 @@ interface LinkedProblem {
 function strictFailure(
   fileLines: readonly Phrase[],
   linked: readonly LinkedProblem[],
-  invokedBy: 'argv' | 'name',
+  { name, spelling }: NamedOption,
 ): InputError {
-  const spelling = invokedBy === 'name' ? 'config' : '--config';
   const file: InputProblem[] =
     fileLines.length === none
       ? []
       : [
           {
-            input: { global: true, kind: 'option', name: 'config' },
+            input: { global: true, kind: 'option', name },
             issues: fileLines.map((line) => phrasedIssue(line)),
             reason: 'invalid',
             spelling,

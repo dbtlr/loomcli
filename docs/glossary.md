@@ -136,7 +136,7 @@ A token form the parser accepts for an option: the long form, the short form, an
 _Avoid_: Flag name, syntax, alias (for the long form the declared name derives)
 
 **Reported spelling**:
-The one spelling every validation diagnostic and reported problem names an option by, whichever spelling the operator typed: its long form, else the negative form a negative-only Boolean option publishes, and otherwise its short form, which a short-only option alone publishes. An alias is never the reported spelling. A parser fault names the spelling typed instead. An invocation by name types no spelling, so there every problem names the option by its declared name.
+The one spelling every validation diagnostic and reported problem names an option by, whichever spelling the operator typed: its long form, else the negative form a negative-only Boolean option publishes, and otherwise its short form, which a short-only option alone publishes. An alias is never the reported spelling. A parser fault names the spelling typed instead. An invocation by name types no spelling, so there every problem names the option by its public name.
 _Avoid_: Display name, canonical spelling
 
 **Short alias**:

@@ -64,5 +64,5 @@ export const notes = new Application('notes', {
 interface LocalizationSettings {
   readonly locales: Readonly<Record<string, readonly Phrasebook[]>>;
 }
-function localization(settings: LocalizationSettings): Plugin;
+function localization(settings: LocalizationSettings): Plugin<{}, {}, never>;
 ```

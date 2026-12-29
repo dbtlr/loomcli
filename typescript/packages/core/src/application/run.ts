@@ -384,7 +384,7 @@ async function execute(context: RunContext, door: RunDoor): Promise<RunEnd> {
       const { graph, inspected } = built;
       // Nothing has written a lane yet: graph build's hooks receive no out.
       invocationOutput.useVerbosity(entered.verbosity(graph, host));
-      reached = { inspected, plugins: built.plugins };
+      reached = { graph, inspected, plugins: built.plugins };
       if (door.encodes) {
         encoders = encoderRegistry(built.plugins);
       }
@@ -408,7 +408,10 @@ async function execute(context: RunContext, door: RunDoor): Promise<RunEnd> {
           host.timeZone === resolveTimeZone(bound.declaredTimeZone()));
       const declaredValues = reused
         ? bound.declaredValues
-        : await prepareDeclaredValues({ globals: graph.globals.inputs, locals }, host, places);
+        : await prepareDeclaredValues({ globals: graph.globals.inputs, locals }, host, {
+            owners: graph.owners,
+            places,
+          });
       graphBuilt = true;
       if (!controller.signal.aborted) {
         /**

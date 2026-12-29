@@ -7,7 +7,7 @@
 import type { Plugin as Plugin_2 } from '@loomcli/core';
 
 // @public
-export function mcp(settings?: McpSettings): Plugin_2;
+export function mcp(settings?: McpSettings): Plugin_2<{}, {}, 'agent' | 'force' | 'http'>;
 
 // @public @sealed
 export interface McpHttpRequest {

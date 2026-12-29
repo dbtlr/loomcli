@@ -3,6 +3,7 @@ import { DeclarationError, InputError } from '../failures/errors.js';
 import { quoted } from '../failures/wording.js';
 import type { Host } from '../host/types.js';
 import { reportedSpelling } from '../inspection/inspect.js';
+import type { OptionNode } from '../inspection/inspect.js';
 import type { ActionContext } from '../invocation/types.js';
 import type { OptionFix } from './messages.js';
 import { inputPhrase } from './phrases.js';
@@ -21,8 +22,28 @@ function rememberInputNames(host: Host, invokedBy: 'argv' | 'name'): void {
   }
 }
 
+/** The parts of an action's context a missing-input failure reads. */
+type MissingContext = Pick<ActionContext<unknown>, 'command' | 'host' | 'interactive'> &
+  Partial<Pick<ActionContext<unknown>, 'ownOption'>>;
+
+/** The routed Command's local option an action reads by one name. */
+function localOption(context: MissingContext, input: string): OptionNode {
+  // A context built by hand may have no ownOption, and then the option is found by its public name.
+  const name = context.ownOption?.(input)?.name ?? input;
+  const option = context.command.options.find((entry) => entry.name === name);
+  if (option === undefined) {
+    throw new DeclarationError(missingInput, {
+      correction: 'Supply the name of a local option of the routed Command.',
+      findings: [],
+      sentence: `missingInputError() received option ${quoted(input)}, which ${context.command.name === null ? 'the root Command' : `Command ${quoted(context.command.name)}`} does not declare.`,
+    });
+  }
+  return option;
+}
+
 /**
- * Builds the ordinary missing-option failure for an action-owned question.
+ * Builds the ordinary missing-option failure for an action-owned question. `input` is the name the
+ * action reads the option by, and the failure names the option as the operator knows it.
  *
  * @example
  * ```ts
@@ -42,21 +63,15 @@ function rememberInputNames(host: Host, invokedBy: 'argv' | 'name'): void {
  * @public
  */
 function missingInputError(
-  context: Pick<ActionContext<unknown>, 'command' | 'host' | 'interactive'>,
+  context: Pick<ActionContext<unknown>, 'command' | 'host' | 'interactive'> &
+    Partial<Pick<ActionContext<unknown>, 'ownOption'>>,
   input: string | { argument: string },
 ): InputError {
   if (typeof input !== 'string') {
     return missingArgument(context, input.argument);
   }
-  const option = context.command.options.find((entry) => entry.name === input);
-  if (option === undefined) {
-    throw new DeclarationError(missingInput, {
-      correction: 'Supply the name of a local option of the routed Command.',
-      findings: [],
-      sentence: `missingInputError() received option ${quoted(input)}, which ${context.command.name === null ? 'the root Command' : `Command ${quoted(context.command.name)}`} does not declare.`,
-    });
-  }
-  const spelling = named.has(context.host) ? input : reportedSpelling(option);
+  const option = localOption(context, input);
+  const spelling = named.has(context.host) ? option.name : reportedSpelling(option);
   const forms =
     option.type === 'boolean'
       ? [
@@ -77,7 +92,7 @@ function missingInputError(
     inputPhrase('requiredOption', { kind: 'option', spelling }, !context.interactive, fix),
     [
       {
-        input: { global: false, kind: 'option', name: input },
+        input: { global: false, kind: 'option', name: option.name },
         reason: 'missing',
         spelling,
       },

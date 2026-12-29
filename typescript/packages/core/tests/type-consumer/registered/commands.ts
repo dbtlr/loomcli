@@ -16,8 +16,9 @@ const vocabulary = () =>
         type: 'string',
         validate: z.enum(['debug', 'info']).transform((value) => value.toUpperCase()),
       },
+      source: { type: 'string' },
     },
-  });
+  }).withOptions({ source: { name: 'origin' } });
 
 const get = new Command('get')
   .argument('path', { required: true })

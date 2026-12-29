@@ -112,13 +112,15 @@ function linkedOption<Options, Key extends LinkKey<Options>, Args>(
   key: Key,
   { message, kind }: Question,
 ): Linked<Options[Key]> {
-  if (context.graph.globals.some((input) => input.name === key)) {
+  // A context built by hand may have no ownOption, and then the option is found by its public name.
+  const name = context.ownOption?.(key)?.name ?? key;
+  if (context.graph.globals.some((input) => input.name === name)) {
     invalid(
       `The question "${message}" links global option "${key}".`,
       'Link a local option of the routed Command.',
     );
   }
-  const option = context.command.options.find((input) => input.name === key);
+  const option = context.command.options.find((input) => input.name === name);
   if (option === undefined) {
     const command =
       context.command.name === null ? 'the root Command' : `Command "${context.command.name}"`;

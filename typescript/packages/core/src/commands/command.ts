@@ -1,4 +1,9 @@
-import type { RegistrationVisible, RegisteredGlobals } from '../application/environment.js';
+import type {
+  ApplicationEnvironment,
+  RegisteredEnvironment,
+  RegisteredGlobals,
+  RegistrationVisible,
+} from '../application/environment.js';
 import type { Content } from '../inputs/content.js';
 import type { ArgumentInput, OptionInput } from '../inputs/declarations.js';
 import type {
@@ -25,6 +30,7 @@ import type {
 import type { StdinContext, declaredTypes, DeclaredTypes, Action } from '../invocation/types.js';
 import type { ResultViews, RowViews, ResultViewsOf } from '../output/types.js';
 import type { ExtensionValue } from '../plugins/extension.js';
+import type { InstalledOwnOptions, Plugin, ReadOptions } from '../plugins/plugin.js';
 import type {
   BuiltValues,
   AnyProvider,
@@ -580,7 +586,7 @@ export class CommandBuilder<
 
   /** The action closes input authoring; `extend()` remains outside this state transition. */
   action(
-    handler: Action<Args, Globals & Options, Result, Stdin, Provided>,
+    handler: Action<Args, ReadOptions<Globals, Options>, Result, Stdin, Provided>,
   ): Command<Args, Options, Globals, AfterAction, Result, Stdin, Provided, CommandName, Paths> {
     return this.#derive(
       declareAction(this.#state, handler, { provided: this.#providedBind, stdin: this.#stdinBind }),
@@ -666,13 +672,23 @@ export interface CommandOptions<Uses extends readonly AnyProvider[] = []> {
 }
 
 /**
+ * Whether an Application answers what a list of providers reads: its global options by their public
+ * names, and each installed plugin's own options.
+ */
+type Answers<Environment extends ApplicationEnvironment<unknown, readonly Plugin[]>, Needed> = [
+  Environment['globals'] & InstalledOwnOptions<Environment['plugins']>,
+] extends [Needed]
+  ? true
+  : false;
+
+/**
  * The opt-in list as it stands outside a registered compilation, where the requirement passes up
  * to the Application. Where an Application's registration is visible, the Command's globals are
  * that Application's, so a list whose providers read an option it does not declare is rejected at
  * the Command.
  */
 type MetByRegistration<Uses extends readonly AnyProvider[], List> = RegistrationVisible extends true
-  ? [RegisteredGlobals] extends [ProviderGlobals<Uses>]
+  ? Answers<RegisteredEnvironment, ProviderGlobals<Uses>> extends true
     ? List
     : List & {
         readonly 'The registered Application declares no global option these providers read': ProviderGlobals<Uses>;

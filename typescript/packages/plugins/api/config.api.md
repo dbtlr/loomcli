@@ -4,8 +4,8 @@
 
 ```ts
 
+import type { OwnOptionValues } from '@loomcli/core';
 import type { Plugin as Plugin_2 } from '@loomcli/core';
-import type { PluginOptionValues } from '@loomcli/core';
 import type { Provider } from '@loomcli/core';
 import type { StandardSchemaV1 } from '@loomcli/core';
 import type { StringOption } from '@loomcli/core';
@@ -17,7 +17,7 @@ export type ConfigOptions<Directory extends string = never> = typeof options & R
 }>>;
 
 // @public @sealed
-export type ConfigProvider<Schema extends StandardSchemaV1, Directory extends string> = Provider<'config', StandardSchemaV1.InferOutput<Schema>, PluginOptionValues<ConfigOptions<Directory>>>;
+export type ConfigProvider<Schema extends StandardSchemaV1, Directory extends string> = Provider<'config', StandardSchemaV1.InferOutput<Schema>, OwnOptionValues<ConfigOptions<Directory>>>;
 
 // @public @sealed
 export interface Configuration<Schema extends StandardSchemaV1, Directory extends string> {

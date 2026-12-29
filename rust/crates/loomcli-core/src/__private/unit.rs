@@ -23,6 +23,7 @@ use crate::output::{
 };
 pub use crate::plugins::hooks::ReceivedReader;
 use crate::plugins::middleware::{OwnOptions, Request, Spellings, ViewSelection, locked};
+use crate::plugins::own::Reader;
 use crate::plugins::provider::{ErasedValue, ProvidedValues, ProviderKey};
 use crate::plugins::{
     ChainOutcome, EnvironmentContext, FailureHookContext, Lifetime, MiddlewareContext, Next,
@@ -366,7 +367,9 @@ pub fn action_context<I: Inputs, R: UnitResult>(
     let UnitBinding(binding) = R::binding(&parts.command.path);
     let out = run.out(Channel::action(binding));
     let style = crate::style::style();
+    let reader = Reader::action_at(&parts.graph.link.application, &parts.command.path);
     Context {
+        reader,
         inputs: parts.inputs,
         passthrough: parts.passthrough,
         supplied: SuppliedInputs::default(),
@@ -384,6 +387,7 @@ pub fn action_context<I: Inputs, R: UnitResult>(
         values: Arc::new(RunInputs {
             locals: parts.locals,
             globals: parts.globals,
+            supplied: SuppliedInputs::default(),
             invoked_by: InvokedBy::Argv,
         }),
     }
@@ -528,6 +532,8 @@ pub struct FailureHookParts {
     pub command: Arc<CommandNode>,
     /// A test's reader of received values.
     pub read_received: Option<ReceivedReader>,
+    /// The plugin whose hook reads the context.
+    pub identity: String,
 }
 
 /// The context an `on_failure` hook receives, built from `parts` over `run`.
@@ -545,17 +551,19 @@ pub fn failure_hook_context(run: &UnitRun, parts: FailureHookParts) -> FailureHo
         command: parts.command,
         log: run.log(None),
         read_received: parts.read_received,
+        reader: Reader::plugin(&parts.identity),
     }
 }
 
 /// The context an opener receives, built over `run` with these global option values, graph, and
-/// provided values.
+/// provided values, and the plugin the provider states.
 #[must_use]
 pub fn provider_context(
     run: &UnitRun,
     options: InputValues,
     graph: Arc<CommandGraph>,
     provided: UnitProvided,
+    plugin: Option<String>,
 ) -> ProviderContext {
     ProviderContext {
         options,
@@ -568,6 +576,7 @@ pub fn provider_context(
         invoked_by: InvokedBy::Argv,
         run: Arc::clone(&run.state),
         provided: provided.values("The provider"),
+        reader: plugin.map_or(Reader::Application, |identity| Reader::plugin(&identity)),
     }
 }
 

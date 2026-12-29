@@ -24,7 +24,7 @@ export interface McpSettings {
   // How long an initialize-era session may sit idle before it ends, in milliseconds, 1_800_000 by default.
   readonly sessionIdleMs?: number | undefined;
 }
-export declare function mcp(settings?: McpSettings): Plugin;
+export declare function mcp(settings?: McpSettings): Plugin<{}, {}, 'agent' | 'force' | 'http'>;
 ```
 
 ```ts sketch

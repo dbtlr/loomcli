@@ -18,7 +18,7 @@ export interface RefreshContext {
   readonly log: Log; // the run's log
   readonly name?: string; // the application's name, which finds the installation record; absent, the child always runs
 }
-export declare function manpage(): Plugin;
+export declare function manpage(): Plugin<{}, {}, 'out'>;
 export declare function refreshManpages(context: RefreshContext): Promise<void>;
 ```
 

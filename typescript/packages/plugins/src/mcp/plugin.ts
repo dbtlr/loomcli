@@ -150,7 +150,7 @@ function mcpCommandTree(settings: McpSettings) {
  *
  * @public
  */
-export function mcp(settings: McpSettings = {}): Plugin {
+export function mcp(settings: McpSettings = {}): Plugin<{}, {}, 'agent' | 'force' | 'http'> {
   return plugin(`${packageName}/mcp`, {
     commands: [mcpCommandTree(settings)],
     extensions: [mcpCommand, mcpInput, mcpArgument],

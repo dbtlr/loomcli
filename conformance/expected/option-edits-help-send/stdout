@@ -1,0 +1,15 @@
+kit report send · Send the audit report.
+
+USAGE
+  kit report send [options]
+
+OPTIONS
+      --layout <layout>  Read the address from this file.
+
+GLOBAL OPTIONS
+      --audit <audit>    Name the auditor.
+      --config <config>  Choose a build profile.  (env: KIT_CONFIG)
+  -h, --help             Show this help.
+      --manifest         Print this command's manifest as JSON.
+  -a, --trace            Record what the run did.  (env: KIT_AUDIT)
+      --detail <detail>  Choose how much to record. One of: info, debug.  (default: info)

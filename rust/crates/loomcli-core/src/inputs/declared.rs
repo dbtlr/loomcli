@@ -11,7 +11,9 @@ use crate::diagnostics::{DiagnosticParts, DiagnosticRule, rules};
 use crate::failures::DeclarationError;
 use crate::failures::wording::quoted;
 use crate::host::Host;
+use crate::plugins::own::{Contributor, Reader};
 use crate::plugins::plugin::plugin_option_site;
+use crate::plugins::wording::OptionPhrase;
 
 use super::content::ContentSettings;
 use super::messages;
@@ -61,13 +63,30 @@ impl<'a> Declared<'a> {
         }
     }
 
-    /// The identity a validator and a problem read.
+    /// The identity a problem reads, by public name.
     pub(crate) fn identity(self, global: bool) -> InputIdentity {
         InputIdentity {
             global,
             kind: self.kind(),
             name: self.name().to_owned(),
         }
+    }
+
+    /// The plugin that contributed the input, or `None` for the application's own.
+    pub(crate) fn contributor(self) -> Option<&'a Contributor> {
+        match self {
+            Declared::Argument(argument) => argument.contributor.as_ref(),
+            Declared::Option(option) => option.contributor.as_ref(),
+        }
+    }
+
+    /// The identity the input's validator reads, under the names its contributor's code uses.
+    pub(crate) fn own_identity(self, global: bool) -> InputIdentity {
+        let name = match self {
+            Declared::Argument(argument) => &argument.name,
+            Declared::Option(option) => Reader::validator_of(self.contributor()).name_of(option),
+        };
+        InputIdentity::new(global, self.kind(), name)
     }
 
     /// Whether the input collects a list: a multiple option or a variadic argument.
@@ -198,7 +217,13 @@ impl<'a> Declared<'a> {
     pub(crate) fn subject(self) -> String {
         match self {
             Declared::Argument(argument) => format!("Argument {}", quoted(&argument.name)),
-            Declared::Option(option) => format!("Option {}", quoted(&option.name)),
+            Declared::Option(option) => {
+                let declared = match option.contributor {
+                    Some(_) => &option.declared,
+                    None => &option.name,
+                };
+                OptionPhrase::named("Option", declared, &option.name).inside()
+            }
         }
     }
 }
@@ -431,7 +456,7 @@ fn placed(application: &ApplicationDeclaration) -> Vec<Placed<'_>> {
             input: Declared::Option(option),
             global: true,
             command: None,
-            site: plugin_option_site(&plugin.identity, &option.name, &option.decl),
+            site: plugin_option_site(&plugin.identity, option),
         })
     });
     let mut placed: Vec<Placed<'_>> = own.chain(plugins).collect();
@@ -474,7 +499,8 @@ pub(crate) fn prepare_declared_values(
         let context = || ValidationContext {
             phase: ValidationPhase::Default,
             host: Arc::clone(host),
-            input: input.identity(entry.global),
+            input: input.own_identity(entry.global),
+            public_name: input.name().to_owned(),
             command: None,
             passthrough: None,
             supplied: None,

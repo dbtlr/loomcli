@@ -7,7 +7,7 @@
 import type { Plugin as Plugin_2 } from '@loomcli/core';
 
 // @public
-export function externalCommands(): Plugin_2;
+export function externalCommands(): Plugin_2<{}, {}, never>;
 
 // (No @packageDocumentation comment for this package)
 

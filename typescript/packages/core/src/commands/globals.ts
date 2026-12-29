@@ -4,7 +4,12 @@ import { DeclarationError } from '../failures/errors.js';
 import { quoted } from '../failures/wording.js';
 import { claimVariables, envNames } from '../inputs/bindings.js';
 import type { BoundOption } from '../inputs/bindings.js';
-import { configUnread } from '../inputs/declarations.js';
+import {
+  authoredNameOf,
+  configUnread,
+  declaredNameOf,
+  namedInput,
+} from '../inputs/declarations.js';
 import type { InputDeclaration, OptionInput } from '../inputs/declarations.js';
 import type { ValidatedInputs } from '../inputs/ledger.js';
 import { checkOptionName, compileOptions, spellingMark, tableEntries } from '../inputs/options.js';
@@ -41,22 +46,18 @@ const globalSubject = 'the global options';
  */
 type OptionOwner =
   | { kind: 'application' }
-  | { kind: 'local'; subject: string }
+  | { kind: 'local'; subject: string; contributor: string | undefined }
   | { kind: 'plugin'; identity: string; order: number };
 
 /** One option the globals table holds: the scope that declared it, and where it was declared. */
 interface TableEntry {
+  input: OptionInput;
   owner: OptionOwner;
   site: InputSite;
 }
 
-/** One side of a key collision: the option's declared name, its scope, and where it was declared. */
-interface OptionSite extends TableEntry {
-  name: string;
-}
-
 /** One side of a spelling collision, which also says which of the option's forms the spelling is. */
-interface SpellingSite extends OptionSite {
+interface SpellingSite extends TableEntry {
   origin: SpellingOrigin;
 }
 
@@ -67,7 +68,7 @@ const ranks: Readonly<Record<OptionOwner['kind'], number>> = {
   plugin: 0,
 };
 
-function ordered<Side extends OptionSite>(first: Side, second: Side): [Side, Side] {
+function ordered<Side extends TableEntry>(first: Side, second: Side): [Side, Side] {
   const difference = ranks[first.owner.kind] - ranks[second.owner.kind];
   if (difference !== 0) {
     return difference < 0 ? [first, second] : [second, first];
@@ -78,34 +79,108 @@ function ordered<Side extends OptionSite>(first: Side, second: Side): [Side, Sid
   return [first, second];
 }
 
-/** How one owner reads in a key collision. A repeated preposition is dropped after the first. */
-function declaredBy(owner: OptionOwner, leading: boolean): string {
+/** The plugin that contributed one side's option, or nothing for the application's. */
+function pluginOf(owner: OptionOwner): string | undefined {
   if (owner.kind === 'plugin') {
-    return `${leading ? 'by ' : ''}plugin ${quoted(owner.identity)}`;
+    return owner.identity;
   }
-  return owner.kind === 'application'
-    ? 'as a global option'
-    : `as a local option on ${owner.subject}`;
+  return owner.kind === 'local' ? owner.contributor : undefined;
 }
 
-/** How one owner reads in a spelling collision, where each side names its own option. */
-function usedBy({ name, owner }: OptionSite): string {
-  if (owner.kind === 'plugin') {
-    return `plugin ${quoted(owner.identity)} option ${quoted(name)}`;
-  }
-  return owner.kind === 'application'
-    ? `the global option ${quoted(name)}`
-    : `the local option ${quoted(name)} on ${owner.subject}`;
+/**
+ * The clauses one side adds to a sentence, joined: a comma follows a renamed option's public name
+ * where the sentence goes on after it.
+ */
+function clauses(parts: readonly string[], renamed: boolean, last: boolean): string {
+  return `${parts.join(renamed ? ', ' : ' ')}${renamed && parts.length === 1 && !last ? ',' : ''}`;
 }
 
-/** The correction each pair earns: a local is renamed, and two plugins are chosen between. */
-function correction(first: OptionOwner, second: OptionOwner): string {
-  if (first.kind === 'local' || second.kind === 'local') {
-    return 'Rename the local option.';
+/**
+ * How one side reads in a key collision. A plugin's option an edit renamed is named by its declared
+ * name and then its public one. A repeated preposition is dropped after the first plugin.
+ */
+function declaredBy({ input, owner }: TableEntry, place: { by: boolean; last: boolean }): string {
+  const identity = pluginOf(owner);
+  if (identity === undefined) {
+    return owner.kind === 'local' ? `as a local option on ${owner.subject}` : 'as a global option';
   }
-  return first.kind === 'plugin' && second.kind === 'plugin'
-    ? 'Install one of them or rename the option.'
-    : 'Rename one declaration.';
+  const plugin = `${place.by ? 'by ' : ''}plugin ${quoted(identity)}`;
+  const renamed = input.authored !== undefined;
+  if (owner.kind !== 'local') {
+    return renamed
+      ? clauses([`${plugin} as option ${namedInput(input)}`], true, place.last)
+      : plugin;
+  }
+  return renamed
+    ? clauses([`${plugin} as option ${namedInput(input)}`, `on ${owner.subject}`], true, place.last)
+    : `${plugin} as a local option on ${owner.subject}`;
+}
+
+/** How one side reads in a spelling collision, where each side names its own option. */
+function usedBy({ input, owner }: TableEntry, last: boolean): string {
+  const identity = pluginOf(owner);
+  const renamed = input.authored !== undefined;
+  const named = namedInput(input);
+  if (owner.kind === 'plugin') {
+    return clauses([`plugin ${quoted(owner.identity)} option ${named}`], renamed, last);
+  }
+  if (owner.kind === 'application') {
+    return `the global option ${named}`;
+  }
+  const place = `on ${owner.subject}`;
+  return identity === undefined
+    ? `the local option ${named} ${place}`
+    : clauses([`plugin ${quoted(identity)} option ${named}`, place], renamed, last);
+}
+
+/** What the author can do about the option that is not the plugin's, by the scope that holds it. */
+const otherRemedies: Readonly<Record<OptionOwner['kind'], string>> = {
+  application: 'the global option',
+  local: "the Command's option",
+  plugin: '',
+};
+
+/**
+ * The correction each pair earns. A plugin's option can be edited, which comes first, and the
+ * author changes an option of their own or chooses between two plugins.
+ */
+function correction(sides: readonly TableEntry[], what: 'name' | 'spelling'): string {
+  const plugins = sides.map(({ owner }) => pluginOf(owner)).filter((id) => id !== undefined);
+  if (plugins.length === 0) {
+    const local = sides.some(({ owner }) => owner.kind === 'local');
+    return local && what === 'name' ? 'Rename the local option.' : 'Change one declaration.';
+  }
+  const edit = `${what === 'name' ? 'Rename the option' : "Change the option's spelling"} with withOptions()`;
+  if (plugins.length > 1 && new Set(plugins).size > 1) {
+    return `${edit}, or install one of the two plugins.`;
+  }
+  if (plugins.length > 1) {
+    const declared = new Set(sides.map(({ input }) => declaredNameOf(input)));
+    // One edit names every option of its plugin under one declared name, so no edit parts the two.
+    return declared.size === 1
+      ? 'Remove the edit, or declare one of the two options under another name in the plugin.'
+      : `Give each option a ${what} of its own with withOptions().`;
+  }
+  const other = sides.find(({ owner }) => pluginOf(owner) === undefined);
+  const remedy = otherRemedies[other?.owner.kind ?? 'application'];
+  return `${edit}, ${what === 'name' ? 'rename' : 'change'} ${remedy}, or omit the plugin.`;
+}
+
+/**
+ * One plugin's Command that would read two of the plugin's options under one name, whatever their
+ * public names, because its action could not tell them apart.
+ */
+function ownNameTwice(local: TableEntry & { name: string }, held: TableEntry): DeclarationError {
+  const { owner } = local;
+  const plugin = quoted(pluginOf(owner));
+  const subject = owner.kind === 'local' ? owner.subject : '';
+  return new DeclarationError(optionDeclaredTwice, {
+    correction: 'Declare one of the two options under another name in the plugin.',
+    findings: [held, local].map(({ owner: scope, site }) =>
+      siteFinding(site, site.named, sideNotes[scope.kind]),
+    ),
+    sentence: `Plugin ${plugin} declares option ${quoted(local.name)} on ${subject} and uses that name for a global option of its own.`,
+  });
 }
 
 /** The note beside one side's finding, which says which scope declared it. */
@@ -116,13 +191,14 @@ const sideNotes: Readonly<Record<OptionOwner['kind'], string>> = {
 };
 
 /** One key claimed twice, whichever two scopes claimed it. */
-function keyCollision(first: OptionSite, second: OptionSite): DeclarationError {
+function keyCollision(first: TableEntry, second: TableEntry): DeclarationError {
   const pair = ordered(first, second);
   const [leading, trailing] = pair;
+  const by = pluginOf(leading.owner) === undefined;
   return new DeclarationError(optionDeclaredTwice, {
-    correction: correction(leading.owner, trailing.owner),
+    correction: correction(pair, 'name'),
     findings: pair.map(({ owner, site }) => siteFinding(site, site.named, sideNotes[owner.kind])),
-    sentence: `Option ${quoted(leading.name)} is declared ${declaredBy(leading.owner, true)} and ${declaredBy(trailing.owner, false)}.`,
+    sentence: `Option ${quoted(leading.input.name)} is declared ${declaredBy(leading, { by: true, last: false })} and ${declaredBy(trailing, { by, last: true })}.`,
   });
 }
 
@@ -135,11 +211,11 @@ function spellingCollision(
   const pair = ordered(first, second);
   const [leading, trailing] = pair;
   return new DeclarationError(spellingTaken, {
-    correction: 'Change one declaration.',
+    correction: correction(pair, 'spelling'),
     findings: pair.map(({ origin, owner, site }) =>
       siteFinding(site, spellingMark(site, origin), sideNotes[owner.kind]),
     ),
-    sentence: `Option spelling ${quoted(spelling)} is used by ${usedBy(leading)} and ${usedBy(trailing)}.`,
+    sentence: `Option spelling ${quoted(spelling)} is used by ${usedBy(leading, false)} and ${usedBy(trailing, true)}.`,
   });
 }
 
@@ -160,13 +236,11 @@ interface GlobalTable {
  * The compiled table one graph build shares. `inputs` holds every global option, the application's
  * in authoring order and then each installed plugin's in installation order, which is the order
  * the input-source stage fills them, validation checks them, and `inspect()` lists them. `sites`
- * holds the call that declared each of them, which a fault about one rebuilds. `bind` reads every
- * global option's validated value, keyed by declared name, as every action receives it. `table`
+ * holds the call that declared each of them, which a fault about one rebuilds. `table`
  * holds the global options alone as parser entries, which routing reads at a Command without its
  * own options to offer and every Command's table joins.
  */
 interface BuiltGlobals extends GlobalTable {
-  bind: (values: ValidatedInputs) => unknown;
   inputs: readonly OptionInput[];
   plugins: readonly BuiltPlugin[];
   sites: ReadonlyMap<InputDeclaration, InputSite>;
@@ -208,12 +282,12 @@ function pluginSites(
   identity: string,
   inputs: readonly OptionInput[],
 ): (input: OptionInput) => InputSite {
-  const options = Object.fromEntries(inputs.map(({ config, name }) => [name, config]));
+  const options = Object.fromEntries(inputs.map((input) => [declaredNameOf(input), input.config]));
   return (input) =>
     pluginOptionSite(
       { identity, options },
-      input.name,
-      `Plugin ${quoted(identity)} option ${quoted(input.name)}`,
+      declaredNameOf(input),
+      `Plugin ${quoted(identity)} option ${namedInput(input)}`,
     );
 }
 
@@ -283,7 +357,7 @@ function compileGlobalTable(
   const names = new Map<string, TableEntry>();
   const application: OptionOwner = { kind: 'application' };
   for (const input of inputs) {
-    names.set(input.name, { owner: application, site: globalSite(input) });
+    names.set(input.name, { input, owner: application, site: globalSite(input) });
   }
   const options = compileOptions(inputs, { siteOf: globalSite, subject: globalSubject });
   plugins.forEach((installed, order) => {
@@ -309,7 +383,7 @@ function compileGlobalTable(
     ...plugins.flatMap((installed) => {
       const siteOf = pluginSites(installed.identity, installed.inputs);
       return boundOptions(installed.inputs, (input) => ({
-        phrase: `plugin ${quoted(installed.identity)} option ${quoted(input.name)}`,
+        phrase: `plugin ${quoted(installed.identity)} option ${namedInput(input)}`,
         site: siteOf(input),
       }));
     }),
@@ -318,27 +392,26 @@ function compileGlobalTable(
 }
 
 /**
- * The validated value of each listed option, keyed by declared name. Entries become own keys even
- * for a name such as `__proto__`, which assignment would not.
+ * The validated value of each named option, under that name. Entries become own keys even for a
+ * name such as `__proto__`, which assignment would not.
  */
 function optionValues(
-  inputs: readonly OptionInput[],
+  named: readonly (readonly [name: string, input: OptionInput])[],
   values: ValidatedInputs,
 ): Record<string, unknown> {
-  return Object.fromEntries(inputs.map((input) => [input.name, values.read(input)]));
+  return Object.fromEntries(named.map(([name, input]) => [name, values.read(input)]));
 }
 
 /**
- * The validated value of each listed option, keyed by declared name, as a plugin reads it: each
- * value a plain-data copy frozen to every depth, as the request's values are, so a plugin that
+ * The validated value of each named option, under that name, as a plugin reads it: each value a plain-data copy frozen to every depth, as the request's values are, so a plugin that
  * reaches into one contributes nothing to what another plugin or the action receives.
  */
 function frozenValues(
-  inputs: readonly OptionInput[],
+  named: readonly (readonly [name: string, input: OptionInput])[],
   values: ValidatedInputs,
 ): Readonly<Record<string, unknown>> {
   return Object.freeze(
-    Object.fromEntries(inputs.map((input) => [input.name, snapshot(values.read(input))])),
+    Object.fromEntries(named.map(([name, input]) => [name, snapshot(values.read(input))])),
   );
 }
 
@@ -360,7 +433,6 @@ function buildGlobals(node: GlobalsState, plugins: readonly BuiltPlugin[]): Buil
   const table = globalTable(node.inputs, plugins);
   return {
     ...table,
-    bind: (values) => optionValues(inputs, values),
     inputs,
     plugins,
     sites,
@@ -387,15 +459,21 @@ function checkLocalOptions(
   scope: CompileScope<OptionInput>,
 ): ReadonlyMap<string, OptionSpelling> {
   const { compile, declarations } = own;
-  const { siteOf, subject } = scope;
-  const local: OptionOwner = { kind: 'local', subject };
+  const { contributor, foreign, siteOf, subject } = scope;
+  const local: OptionOwner = { contributor, kind: 'local', subject };
+  const ownGlobals = contributor === undefined ? noEntries : ownEntries(table, contributor);
   for (const declaration of declarations) {
+    const entry = () => ({ input: declaration, owner: local, site: siteOf(declaration) });
+    // A plugin's own repeated name comes first, because no rename resolves it.
+    // Another plugin's option may share the name, because each plugin's code reads its own.
+    const name = authoredNameOf(declaration);
+    const twin = foreign?.has(declaration) ? undefined : ownGlobals.get(name);
+    if (twin) {
+      throw ownNameTwice({ ...entry(), name }, twin);
+    }
     const claimed = table.names.get(declaration.name);
     if (claimed) {
-      throw keyCollision(
-        { ...claimed, name: declaration.name },
-        { name: declaration.name, owner: local, site: siteOf(declaration) },
-      );
+      throw keyCollision(claimed, entry());
     }
   }
   const options = compile();
@@ -407,19 +485,31 @@ function checkLocalOptions(
     if (global && claimed && declaration) {
       throw spellingCollision(
         spelling,
-        { ...claimed, name: global.name, origin: global },
-        { name: option.name, origin: option, owner: local, site: siteOf(declaration) },
+        { ...claimed, origin: global },
+        { input: declaration, origin: option, owner: local, site: siteOf(declaration) },
       );
     }
   }
   claimVariables(
     boundOptions(declarations, (input) => ({
-      phrase: `${subject} option ${quoted(input.name)}`,
+      phrase: `${subject} option ${namedInput(input)}`,
       site: siteOf(input),
     })),
     table.variables,
   );
   return options;
+}
+
+/** No option of the globals table. */
+const noEntries: ReadonlyMap<string, TableEntry> = new Map();
+
+/** One plugin's global options in the table, by the name its Commands' actions read each by. */
+function ownEntries(table: GlobalTable, identity: string): ReadonlyMap<string, TableEntry> {
+  return new Map(
+    [...table.names.values()]
+      .filter(({ owner }) => pluginOf(owner) === identity)
+      .map((entry) => [authoredNameOf(entry.input), entry]),
+  );
 }
 
 /** The descriptors a declaration's extension values name, by identity. */
@@ -519,28 +609,28 @@ function join(
 ): void {
   const { names, options } = table;
   const siteOf = pluginSites(owner.identity, inputs);
+  // The plugin's own options answered these rules at its call, so only an edit can break one here.
+  const compiled = compileOptions(inputs, {
+    contributor: owner.identity,
+    siteOf,
+    subject: 'the Application',
+  });
   for (const input of inputs) {
     const claimed = names.get(input.name);
     if (claimed) {
-      throw keyCollision(
-        { name: input.name, owner, site: siteOf(input) },
-        { ...claimed, name: input.name },
-      );
+      throw keyCollision({ input, owner, site: siteOf(input) }, claimed);
     }
-    names.set(input.name, { owner, site: siteOf(input) });
+    names.set(input.name, { input, owner, site: siteOf(input) });
   }
-  for (const [spelling, option] of compileOptions(inputs, {
-    siteOf,
-    subject: `plugin ${quoted(owner.identity)}`,
-  })) {
+  for (const [spelling, option] of compiled) {
     const existing = options.get(spelling);
     const claimed = existing && names.get(existing.name);
     const own = names.get(option.name);
     if (existing && claimed && own) {
       throw spellingCollision(
         spelling,
-        { ...own, name: option.name, origin: option },
-        { ...claimed, name: existing.name, origin: existing },
+        { ...own, origin: option },
+        { ...claimed, origin: existing },
       );
     }
     options.set(spelling, option);

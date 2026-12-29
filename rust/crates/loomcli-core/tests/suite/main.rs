@@ -31,6 +31,7 @@ mod native_env;
 mod native_folders;
 mod option_edits;
 mod output;
+mod own_names;
 mod parse;
 mod plugins;
 mod providers;

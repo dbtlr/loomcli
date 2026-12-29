@@ -26,7 +26,7 @@ const identity = `${packageName}/external-commands`;
  *
  * @public
  */
-export function externalCommands(): Plugin {
+export function externalCommands(): Plugin<{}, {}, never> {
   return plugin(identity, {
     middleware: { activate: 'always', load: () => import('./middleware.js') },
   });

@@ -2,7 +2,7 @@
  * The context a test calls one extracted action handler with, typed from the handler alone. The
  * test states the handler's inputs whole, and every other member is optional.
  */
-import type { Action, ActionContext, StdinContext } from '@loomcli/core';
+import type { Action, ActionContext, OptionNode, StdinContext } from '@loomcli/core';
 
 import {
   logWith,
@@ -38,8 +38,27 @@ type ActionValues<
   >;
 
 /**
+ * The `ownOption` a test did not state, which finds an option by its public name in the `command`
+ * and the `graph` the test stated, as it does in an application's own action.
+ */
+function publicOption({
+  command: routed,
+  graph,
+}: Partial<
+  Pick<ActionContext<unknown>, 'command' | 'graph'>
+>): ActionContext<unknown>['ownOption'] {
+  return (name, command = routed ?? unstated('actionContext', 'ownOption')) => {
+    const named = (option: OptionNode) => option.name === name;
+    // The contract answers null for an option neither the Command nor the globals hold.
+    // oxlint-disable-next-line unicorn/no-null
+    return command.options.find(named) ?? graph?.globals.find(named) ?? null;
+  };
+}
+
+/**
  * Builds the context an extracted action handler takes, typed `ActionHandler<typeof declaration>`,
- * from the values the test states. The builder never calls the handler; the test does.
+ * from the values the test states. The builder never calls the handler; the test does. An unstated
+ * `ownOption` finds an option by its public name in the stated `command` and `graph`.
  *
  * @example
  * ```ts
@@ -101,6 +120,7 @@ function actionContext<
     onShutdown: values.onShutdown ?? registersNothing,
     onSuspend: values.onSuspend ?? registersNothing,
     out: outWith(values.out, 'actionContext'),
+    ownOption: values.ownOption ?? publicOption(values),
     get passthrough() {
       return passthrough ?? [];
     },

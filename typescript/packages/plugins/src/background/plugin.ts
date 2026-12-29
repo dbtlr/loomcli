@@ -53,7 +53,7 @@ export type BackgroundOptions = typeof options;
  *
  * @public
  */
-export function background(): Plugin<BackgroundOptions> {
+export function background(): Plugin<BackgroundOptions, {}, never> {
   return plugin(identity, { options });
 }
 

@@ -1,5 +1,6 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec';
 
+import type { RegisteredGlobals, RegistrationVisible } from '../application/environment.js';
 import { attach, childNode } from '../commands/attach.js';
 import type { Command } from '../commands/command.js';
 import { commandCode } from '../commands/declaration.js';
@@ -8,7 +9,7 @@ import type { InputRecords } from '../commands/globals.js';
 import { commandNode } from '../commands/nodes.js';
 import { setFacts } from '../commands/option-sets.js';
 import type { OptionSet } from '../commands/option-sets.js';
-import type { AttachedChild } from '../commands/types.js';
+import type { AttachedChild, NameConstraint } from '../commands/types.js';
 import { elided, quoteString, spelled } from '../diagnostics/diagnostic-text.js';
 import type { Finding } from '../diagnostics/diagnostic-text.js';
 import { partFinding, pluginOptionSite, slotSite } from '../diagnostics/facts.js';
@@ -22,6 +23,7 @@ import type { Translation, TranslationContributor } from '../failures/translator
 import { quoted } from '../failures/wording.js';
 import type { Host } from '../host/types.js';
 import { claimVariables } from '../inputs/bindings.js';
+import { declaredNameOf, editedOption } from '../inputs/declarations.js';
 import type { InputDeclaration, OptionInput } from '../inputs/declarations.js';
 import { editFinding, readEdits, unmatchedEdit } from '../inputs/option-edits.js';
 import type { OptionEdit, OptionEdits, PublicNames } from '../inputs/option-edits.js';
@@ -29,7 +31,7 @@ import { compileOptions } from '../inputs/options.js';
 import type { OptionValues } from '../inputs/options.js';
 import { optionDeclaredTwice } from '../inputs/rules.js';
 import type { GlobalOptionConfig, OptionConfig, OptionValue } from '../inputs/types.js';
-import type { CommandGraph, OptionNode } from '../inspection/inspect.js';
+import type { CommandGraph, CommandNode, OptionNode } from '../inspection/inspect.js';
 import type { MiddlewareContext } from '../invocation/chain.js';
 import { readPhrasebooks } from '../localization/phrasebook.js';
 import type { InstalledPhrasebooks, Phrasebook } from '../localization/phrasebook.js';
@@ -42,7 +44,7 @@ import type { ViewContribution, ViewSubject } from '../output/view.js';
 import type { ContextualStyle, ThemeConstraint, ThemeMapping } from '../style/style.js';
 import { buildTheme } from '../style/theme.js';
 import type { BuiltTheme } from '../style/theme.js';
-import { buildExtensions, registerDescriptor } from './extension.js';
+import { buildExtensions, noExtensions, registerDescriptor } from './extension.js';
 import type { AdmittedDescriptor, AnyExtension, DescriptorRegistry } from './extension.js';
 import type { FailureHook } from './hints.js';
 import type { EnvironmentHook } from './prepare-environment.js';
@@ -75,6 +77,43 @@ type PluginOptionValues<Options extends PluginOptions> = {
   readonly [Name in keyof Options & string]: OptionValue<Options[Name]>;
 };
 
+/** Phantom key. It carries the values one plugin declares and holds no runtime value. */
+declare const ownOptionValues: unique symbol;
+
+/**
+ * The global options a plugin's provider reads, as its annotation states them. An opener reads them
+ * as `PluginOptionValues<Options>`, by the names the plugin declares, and a Command that opts in
+ * requires an Application that installs a plugin with those options, whatever it renamed them, or one
+ * whose own global options have the same names and types.
+ *
+ * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/providers.md#a-plugins-provider
+ * @public
+ * @sealed
+ */
+type OwnOptionValues<Options extends PluginOptions> =
+  | StatedOptionValues<Options>
+  | (PluginOptionValues<Options> & { readonly [ownOptionValues]?: undefined });
+
+/** What an installed plugin answers a provider that reads its options, whatever renamed them. */
+interface StatedOptionValues<Options extends PluginOptions> {
+  /** Type-only: the plugin's option values, by declared name. It holds no runtime value. */
+  readonly [ownOptionValues]: PluginOptionValues<Options>;
+}
+
+/** The globals an opener or an action reads: a plugin's own options by the names it declares. */
+type OpenedGlobals<Globals> = [Globals] extends [never]
+  ? Globals
+  : Globals extends { readonly [ownOptionValues]: infer Values }
+    ? Omit<Globals, typeof ownOptionValues> & Values
+    : Globals;
+
+/** Whether a provider's globals state a plugin's own options. */
+type ReadsOwnOptions<Globals> = [Globals] extends [never]
+  ? false
+  : typeof ownOptionValues extends keyof Globals
+    ? true
+    : false;
+
 /**
  * The spelling that supplied each of one plugin's own options given as a token, such as `-h`,
  * `--help`, or `--no-total`. An option filled by an input source, defaulted, or not supplied has
@@ -89,6 +128,8 @@ type PluginOptionSpellings<Options extends PluginOptions> = Readonly<
 /** Phantom key. It carries a plugin's declared options in a read position and holds no value. */
 declare const pluginOptions: unique symbol;
 declare const pluginTheme: unique symbol;
+/** Phantom key. It carries the public names of a plugin's global options. */
+declare const pluginNames: unique symbol;
 
 /**
  * One plugin's declarations as `plugin()` receives them, with the generic parts erased: the
@@ -130,7 +171,19 @@ class PluginDeclaration<
   Options extends PluginOptions,
   Theme extends ThemeMapping,
   Attached extends string = string,
+  Names = {},
 > {
+  /**
+   * Phantom key: it carries the public name of each global option, so a plugin with one renamed
+   * never passes for one that keeps the declared name.
+   */
+  declare readonly [pluginNames]: string extends keyof Options
+    ? {}
+    : {
+        readonly [Declared in keyof Options & string]: Declared extends keyof Names
+          ? Names[Declared]
+          : Declared;
+      };
   /** Phantom key: it carries the plugin's theme type and holds no runtime value. */
   declare readonly [pluginTheme]: Theme;
   /**
@@ -148,51 +201,108 @@ class PluginDeclaration<
   }
 
   /**
-   * Returns this plugin with some of the options it attaches to Commands under other names. Each
-   * key is the name the plugin declares the option under, which its own middleware and hook keep
-   * reading it by. The new name holds on every Command that receives the option, and the old one
-   * keeps no spelling. Every edit of one call applies at once, a later call's name wins, and the
-   * receiver stays as it was.
+   * Returns this plugin with some of the options it contributes under other names: its global
+   * options, the options it attaches to Commands, and the options its own Commands declare. Each key
+   * is the name the plugin declares the option under, which the plugin's own code keeps reading it
+   * by. The new name holds wherever the plugin contributes the option, and the old one keeps no
+   * spelling. Every edit of one call applies at once, a later call's name wins, and the receiver
+   * stays as it was.
    *
    * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/plugin-contract.md#editing-a-plugins-options
    */
-  withOptions(edits: PluginOptionEdits<Attached>): Plugin<Options, Theme, Attached> {
+  withOptions<const Edits extends PluginOptionEdits<Options, Attached>>(
+    edits: CheckedEdits<Options, Attached, Edits>,
+  ): Plugin<Options, Theme, Attached, RenamedGlobals<Options, Names, Edits>> {
     return new PluginDeclaration(editPlugin(this.#node, edits));
   }
 }
 
-/** Phantom key every plugin's edits share, so plugins that attach other options relate. */
-declare const anyEdit: unique symbol;
-
-/** Edits keyed by the declared names of the options a plugin attaches. */
-type PluginOptionEdits<Attached extends string> = Readonly<
-  Partial<Record<Attached, OptionEdit>>
-> & { readonly [anyEdit]?: never };
-
-/** Phantom key that marks a definition with no attachment hook, or one whose hook was not inferred. */
-declare const noHook: unique symbol;
-
-/** What `plugin()` takes a hook to return until it infers one, which any hook's value fits. */
-type NoHook = AttachedCommand & { readonly [noHook]?: never };
+/** Edits keyed by the declared names of the options a plugin contributes. */
+type PluginOptionEdits<Options extends PluginOptions, Attached extends string> = Readonly<
+  Partial<Record<(keyof Options & string) | Attached, OptionEdit>>
+>;
 
 /**
- * The names a plugin's `withOptions()` takes. Those of its `localOptions` are checked. Those its
- * hook's returned value carries are offered beside any other key, because a hook that builds its
- * value up in one variable returns the names of the first assignment alone. A `plugin()` call that
- * states a type argument infers no names, so it accepts any key too. The build reports an edit that
- * matches nothing.
+ * One call's edits as `withOptions()` accepts them. It rejects a key the plugin is known not to
+ * contribute, and a global option's new name that is not one literal string, as `globalOption()`
+ * does, because an action reads the name as a key.
  */
-type AttachedNames<Local extends string, Returned> = typeof noHook extends keyof Returned
-  ? [Local] extends [never]
-    ? string
-    : Local
-  : Local | NamesOf<Returned> | (string & {});
+type CheckedEdits<Options extends PluginOptions, Attached extends string, Edits> = Edits &
+  Readonly<Record<Exclude<keyof Edits, keyof Options | Attached>, never>> &
+  (string extends keyof Options
+    ? unknown
+    : {
+        readonly [Declared in keyof Edits & keyof Options]: Edits[Declared] extends {
+          readonly name: infer Name extends string;
+        }
+          ? { readonly name: NameConstraint<Name> }
+          : unknown;
+      });
+
+/** The public name of each of a plugin's global options an edit renamed, by declared name. */
+type RenamedGlobals<Options extends PluginOptions, Names, Edits> = string extends keyof Options
+  ? {}
+  : {
+      readonly [Declared in keyof Options & (keyof Edits | keyof Names)]: Edits extends Readonly<
+        Record<Declared, { readonly name: infer Name extends string }>
+      >
+        ? Name
+        : Declared extends keyof Names
+          ? Names[Declared]
+          : Declared;
+    };
+
+/** The public name of one of a plugin's global options. */
+type PublicNameOf<Contributor, Declared extends string> = Contributor extends {
+  readonly [pluginNames]: Readonly<Record<Declared, infer Name extends string>>;
+}
+  ? Name
+  : Declared;
+
+/** Phantom key that marks a type `plugin()` did not infer. */
+declare const noInference: unique symbol;
+
+/** What `plugin()` takes a hook to return until it infers one, which any hook's value fits. */
+type NoHook = AttachedCommand & { readonly [noInference]?: never };
+
+/** What `plugin()` takes its identity's type to be until it infers one, which any string fits. */
+type NoIdentity = string & { readonly [noInference]?: never };
+
+/**
+ * The names a plugin's `withOptions()` takes beside its global options. Without a hook and Commands,
+ * the names of its `localOptions` are all there are, and each key is checked. Otherwise those names
+ * and the ones its hook's returned value carries are offered beside any other key, because a hook
+ * that builds its value up in one variable returns the names of the first assignment alone, and a
+ * list of Commands names no option. A `plugin()` call that states a type argument infers nothing,
+ * so `Identity` keeps its default and it accepts any key too. The build reports an edit that matches
+ * nothing.
+ */
+type AttachedNames<
+  Identity,
+  Local extends string,
+  Returned,
+  Listed,
+> = typeof noInference extends keyof Identity
+  ? OpenNames<Local>
+  : typeof noInference extends keyof Returned
+    ? unknown extends Listed
+      ? Local
+      : OpenNames<Local>
+    : OpenNames<Local | HookNames<Returned>>;
+
+/** Names an editor offers beside any other key. */
+type OpenNames<Known extends string> = Known | (string & {});
+
+/** The names a hook's returned value carries, and none for a hook that was not inferred. */
+type HookNames<Returned> = typeof noInference extends keyof Returned ? never : NamesOf<Returned>;
 
 /**
  * One plugin, as the opaque value `plugin()` returns. The declarations behind it stay private to
  * this package, so no consumer can read or replace them. `Attached` names the options the plugin
- * attaches to Commands, by declared name, which `withOptions()` takes as keys. A plugin that states
- * none accepts any key, and the build reports one that matches nothing.
+ * attaches to Commands and the options its own Commands declare, by declared name, which
+ * `withOptions()` takes as keys beside the global options. A plugin that states none accepts any
+ * key, and the build reports one that matches nothing. `Names` maps a global option's declared name
+ * to its public name, where an edit renamed it.
  *
  * @public
  * @sealed
@@ -201,9 +311,10 @@ type Plugin<
   Options extends PluginOptions = PluginOptions,
   Theme extends ThemeMapping = {},
   Attached extends string = string,
+  Names = {},
 > = Pick<
-  PluginDeclaration<Options, Theme, Attached>,
-  typeof pluginOptions | typeof pluginTheme | 'withOptions'
+  PluginDeclaration<Options, Theme, Attached, Names>,
+  typeof pluginNames | typeof pluginOptions | typeof pluginTheme | 'withOptions'
 >;
 
 /**
@@ -211,16 +322,19 @@ type Plugin<
  *
  * @public
  */
-type OptionsOf<Contributor> =
-  Contributor extends Plugin<infer Options>
+type OptionsOf<Contributor> = Contributor extends {
+  readonly [pluginOptions]: () => infer Options extends PluginOptions;
+}
+  ? Options
+  : Contributor extends (...args: never[]) => {
+        readonly [pluginOptions]: () => infer Options extends PluginOptions;
+      }
     ? Options
-    : Contributor extends (...args: never[]) => Plugin<infer Options>
-      ? Options
-      : PluginOptions;
+    : PluginOptions;
 
 /**
  * The option values an installed plugin tuple contributes to every action's options, each plugin's
- * read through `PluginOptionValues`. The Application computes it once from the constructor's
+ * under the public names its edits gave them. The Application computes it once from the constructor's
  * `plugins`. A plugin typed as the wide `Plugin` states no option names, and a list widened to
  * `Plugin[]` states no plugins, so neither names an option.
  */
@@ -228,9 +342,50 @@ type InstalledOptionValues<Plugins extends readonly Plugin[]> = Plugins extends 
   infer First extends Plugin,
   ...infer Rest extends readonly Plugin[],
 ]
-  ? (string extends keyof OptionsOf<First> ? {} : PluginOptionValues<OptionsOf<First>>) &
+  ? (string extends keyof OptionsOf<First> ? {} : InstalledValues<First, OptionsOf<First>>) &
       InstalledOptionValues<Rest>
   : {};
+
+/** The option values one plugin contributes, by public name. */
+type InstalledValues<Contributor, Options extends PluginOptions> = [keyof Options] extends [never]
+  ? {}
+  : {
+      readonly [Name in keyof Options & string as PublicNameOf<Contributor, Name>]: OptionValue<
+        Options[Name]
+      >;
+    };
+
+/**
+ * What an installed plugin tuple answers a provider that states a plugin's own options, whatever
+ * its edits renamed. An Application checks it where a Command attaches, and no action reads it.
+ */
+type InstalledOwnOptions<Plugins extends readonly Plugin[]> = Plugins extends readonly [
+  infer First extends Plugin,
+  ...infer Rest extends readonly Plugin[],
+]
+  ? (string extends keyof OptionsOf<First> ? {} : StatedOptionValues<OptionsOf<First>>) &
+      InstalledOwnOptions<Rest>
+  : {};
+
+/**
+ * The options an action reads: its Command's globals and its local options. The plugin's own options
+ * a provider states read by the names the plugin declares, except where the Command declares an
+ * option of that name, which an application's edit released. A Command that holds its registered
+ * Application's globals reads that Application's names alone. An author rarely writes this type: a
+ * declaration file names it where a helper returns an action's context.
+ *
+ * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/providers.md#opting-in
+ * @public
+ */
+type ReadOptions<Globals, Options> = (Globals extends {
+  readonly [ownOptionValues]: infer Values;
+}
+  ? Omit<Globals, typeof ownOptionValues> &
+      ([RegistrationVisible, Globals] extends [true, RegisteredGlobals]
+        ? unknown
+        : Omit<Values, keyof Options>)
+  : Globals) &
+  Options;
 
 /**
  * A middleware reads its own plugin's options and either takes over or continues the chain.
@@ -248,7 +403,7 @@ type Middleware<Contributor extends Plugin | ((...args: never[]) => Plugin)> = (
  * `graph`, the graph `inspect()` returns for the run. `out` is the channel a middleware receives,
  * and `style` the contextual style an action receives, so a source warns and escapes as they do.
  * `invokedBy` reads `'name'` in a run `invoke()` started, where a problem names an option by its
- * declared name, as core's own problems do there.
+ * public name, as core's own problems do there.
  *
  * @public
  * @sealed
@@ -258,9 +413,18 @@ interface SourceContext<Options extends PluginOptions = PluginOptions> {
   readonly host: Host;
   /**
    * The values of the plugin's own options, resolved from argv, the environment, and their
-   * defaults.
+   * defaults, by declared name.
    */
   readonly options: PluginOptionValues<Options>;
+  /**
+   * The graph's node for one of the plugin's own options, by the name the plugin declares it under:
+   * a global option, or a local option it contributed to `command`, which is the Command the run
+   * reached unless the call names another. It is `null` where the plugin has no such option. A
+   * problem names its option through this node, because an application can rename it.
+   *
+   * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/plugin-contract.md#a-plugins-own-names
+   */
+  readonly ownOption: (name: string, command?: CommandNode) => OptionNode | null;
   /** The options core asks the source to fill, each a node inside `graph`. */
   readonly requests: readonly OptionNode[];
   /** The graph `inspect()` returns for the run. */
@@ -305,7 +469,7 @@ interface SourceAnswer {
 }
 
 /**
- * A configuration source answers the requested options by declared name. A requested option with
+ * A configuration source answers the requested options by public name, `request.name`. A requested option with
  * no key in the record has no answer and falls through to its default.
  *
  * @public
@@ -412,7 +576,11 @@ interface PluginDefinition<
    * The Commands the plugin attaches to the root. Each may require this plugin's own options, which
    * a provider it opts in to reads, and no other global option.
    */
-  commands?: readonly Command<unknown, unknown, NoInfer<PluginOptionValues<Options>>>[];
+  commands?: readonly Command<
+    unknown,
+    unknown,
+    NoInfer<PluginOptionValues<Options> & OwnOptionValues<Options>>
+  >[];
 }
 
 /**
@@ -451,56 +619,70 @@ function plugin<
   const Theme extends ThemeMapping = {},
   Names extends Readonly<Record<string, string>> = {},
   Returned extends AttachedCommand = NoHook,
+  Identity extends string = NoIdentity,
+  Listed = unknown,
 >(
-  identity: string,
-  definition: PluginDefinition<Options, Theme, Names, Returned>,
+  identity: Identity,
+  definition: PluginDefinition<Options, Theme, Names, Returned> & { readonly commands?: Listed },
 ): Plugin<
   NoInfer<Options>,
   NoInfer<Theme>,
-  NoInfer<AttachedNames<Extract<keyof Names, string>, Returned>>
+  NoInfer<AttachedNames<Identity, Extract<keyof Names, string>, Returned, Listed>>
 > {
   return new PluginDeclaration(readPlugin(identity, definition));
 }
 
-/** One plugin's value with one more call's edits, whose names win over the earlier calls'. */
+/**
+ * One plugin's value with one more call's edits, whose names win over the earlier calls'. The call
+ * judges each name alone, because options on separate Commands may share one and a later call may
+ * change it.
+ */
 function editPlugin(node: BuiltPlugin, edits: OptionEdits): BuiltPlugin {
   const call = `plugin(${quoteString(node.identity)}, ${elided}).withOptions`;
-  const renamed = readEdits(call, edits);
-  const given = new Map<string, string>();
-  for (const [declared, name] of renamed) {
-    const earlier = given.get(name);
-    if (earlier !== undefined) {
-      throw new DeclarationError(optionDeclaredTwice, {
-        correction: 'Give each option a name of its own.',
-        findings: [
-          editFinding(call, edits, `${earlier}.name`),
-          editFinding(call, edits, `${declared}.name`),
-        ],
-        sentence: `${pluginSentence(node.identity)} has edits that give two options the name ${quoted(name)}.`,
-      });
-    }
-    given.set(name, declared);
-  }
-  return { ...node, edits: new Map([...node.edits, ...renamed]) };
+  return { ...node, edits: new Map([...node.edits, ...readEdits(call, edits)]) };
 }
 
 /**
- * The fault for an edit whose key the plugin neither declares in `localOptions` nor attached to any
- * Command, or nothing. `attached` holds the names of both kinds over the whole graph.
+ * One plugin as an Application installs it: its global options and the options its Commands declare
+ * under the names the edits give them. An attached option takes its name where it meets its
+ * Command.
+ */
+function editedPlugin(node: BuiltPlugin): BuiltPlugin {
+  const { edits, identity } = node;
+  const renamed = new Map(node.inputs.map((input) => [input, editedOption(input, edits)]));
+  const records: [InputDeclaration, Readonly<Record<string, unknown>>][] = [];
+  for (const [input, edited] of renamed) {
+    records.push([edited, node.records.get(input) ?? noExtensions]);
+  }
+  return {
+    ...node,
+    commands: node.commands.map((child) => ({
+      ...child,
+      contributor: identity,
+      node: edits.size === 0 ? child.node : child.node.edited(edits),
+    })),
+    inputs: [...renamed.values()],
+    records: new Map(records),
+  };
+}
+
+/**
+ * The fault for an edit whose key names no option the plugin contributes, or nothing. `contributed`
+ * holds the declared names of its options over the whole graph.
  */
 function unmatchedPluginEdit(
   { edits, identity }: BuiltPlugin,
-  attached: ReadonlySet<string>,
+  contributed: ReadonlySet<string>,
 ): DeclarationError | undefined {
-  const unmatched = [...edits].find(([declared]) => !attached.has(declared));
+  const unmatched = [...edits].find(([declared]) => !contributed.has(declared));
   if (unmatched === undefined) {
     return undefined;
   }
   const [declared, name] = unmatched;
   const call = `plugin(${quoteString(identity)}, ${elided}).withOptions`;
   return unmatchedEdit(editFinding(call, { [declared]: { name } }, declared), {
-    correction: 'Name an option the plugin attaches, or remove the edit.',
-    sentence: `${pluginSentence(identity)} has an edit for option ${quoted(declared)}, which no Command in this application received from it.`,
+    correction: 'Name an option the plugin contributes, or remove the edit.',
+    sentence: `${pluginSentence(identity)} has an edit for option ${quoted(declared)}, which it adds nowhere in this application.`,
   });
 }
 
@@ -602,7 +784,7 @@ function installPlugins(application: string, plugins: readonly Plugin[]): Instal
         sentence: 'The Application holds a plugin another installed copy of @loomcli/core built.',
       });
     }
-    return node;
+    return editedPlugin(node);
   });
   const positions = new Map<string, number>();
   const descriptors: DescriptorRegistry = new Map();
@@ -821,7 +1003,7 @@ type AttachHook = (command: AttachedCommand<never>) => AttachedCommand;
 /** One plugin's declarations, read once at its `plugin()` call. */
 interface BuiltPlugin {
   theme: BuiltTheme | undefined;
-  /** The names the application gave the plugin's attached options, by declared name. */
+  /** The names the application gave the plugin's options, by declared name. */
   edits: PublicNames;
   /** The declared names of the options in the plugin's `localOptions`. */
   localNames: ReadonlySet<string>;
@@ -976,15 +1158,15 @@ function readLocalOptions(
   };
 }
 
-/** One plugin's own spellings for one run, frozen, so no plugin writes what another reads. */
+/** One plugin's own spellings for one run, by declared name, frozen, so no plugin writes what another reads. */
 function pluginSpellings(
   inputs: readonly OptionInput[],
   values: OptionValues,
 ): Readonly<Record<string, string>> {
   // Entries become own keys even for a name such as `__proto__`, which assignment would not.
-  const supplied = inputs.flatMap(({ name }): [string, string][] => {
-    const spelling = values.spellings.get(name);
-    return spelling === undefined ? [] : [[name, spelling]];
+  const supplied = inputs.flatMap((input): [string, string][] => {
+    const spelling = values.spellings.get(input.name);
+    return spelling === undefined ? [] : [[declaredNameOf(input), spelling]];
   });
   return Object.freeze(Object.fromEntries(supplied));
 }
@@ -996,6 +1178,13 @@ type ThemeOf<Contributor> = [Contributor] extends [never]
     : {};
 
 export type {
+  ReadOptions,
+  InstalledOwnOptions,
+  OpenedGlobals,
+  StatedOptionValues,
+  OwnOptionValues,
+  PublicNameOf,
+  ReadsOwnOptions,
   ThemeOf,
   BuiltPlugin,
   BuiltSource,

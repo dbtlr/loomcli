@@ -83,7 +83,7 @@ const manpageCommand = new Command('manpage', { description: 'Write or install t
  *
  * @public
  */
-function manpage(): Plugin {
+function manpage(): Plugin<{}, {}, 'out'> {
   return plugin(`${packageName}/manpage`, {
     commands: [manpageCommand],
     onGraphBuilt: judgePageNames,

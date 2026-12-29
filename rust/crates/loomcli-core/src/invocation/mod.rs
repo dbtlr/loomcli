@@ -16,8 +16,9 @@ mod tests;
 use crate::failures::{Error, Failure, FailureExitCode, FailureForm};
 use crate::host::Host;
 use crate::inputs::{Content, FromInputValue, Inputs, NoInputs, SuppliedInputs};
-use crate::inspection::{CommandGraph, CommandNode};
+use crate::inspection::{CommandGraph, CommandNode, OptionNode};
 use crate::output::{Log, NoResult, Out, ProgressEvent};
+use crate::plugins::own::Reader;
 use crate::plugins::{Lifetime, Provider};
 use crate::signals::{Registration, RunSignal, ShutdownEvent};
 use crate::style::ContextualStyle;
@@ -61,7 +62,7 @@ pub struct Context<I = NoInputs, R = NoResult> {
     pub inputs: I,
     /// The words after `--`.
     pub passthrough: Vec<std::ffi::OsString>,
-    /// What the invocation supplied, before validation, by declared name.
+    /// What the invocation supplied, before validation, by the names the action reads.
     pub supplied: SuppliedInputs,
     /// Whether the run may ask the operator.
     pub interactive: bool,
@@ -87,6 +88,8 @@ pub struct Context<I = NoInputs, R = NoResult> {
     /// The values of the providers the routed Command opted in to.
     pub(crate) provided: Arc<crate::plugins::provider::ProvidedValues>,
     pub(crate) values: Arc<RunInputs>,
+    /// Whose names the action reads options by.
+    pub(crate) reader: Reader,
 }
 
 /// The validated values a context reads by name: the routed Command's own, and the global options'.
@@ -94,6 +97,8 @@ pub struct Context<I = NoInputs, R = NoResult> {
 pub(crate) struct RunInputs {
     pub(crate) locals: crate::inputs::InputValues,
     pub(crate) globals: crate::inputs::InputValues,
+    /// What the invocation supplied, by public name.
+    pub(crate) supplied: SuppliedInputs,
     /// How the run received its inputs, which names an option in a missing-input failure.
     pub(crate) invoked_by: InvokedBy,
 }
@@ -121,6 +126,7 @@ impl Context {
             run: self.run,
             provided: self.provided,
             values: self.values,
+            reader: self.reader,
         }
     }
 }
@@ -188,7 +194,9 @@ impl<I, R> Context<I, R> {
         self.provided.read(provider)
     }
 
-    /// The global options, read as a typed struct by declared name.
+    /// The global options, read as a typed struct. An application's action names each by its public
+    /// name. The action of a plugin's Command reads the plugin's own by the names the plugin
+    /// declares, so an application's edit never changes it, and every other by public name.
     ///
     /// A field that names no global option, or a type its declaration does not produce, is the
     /// `input-read` fault.
@@ -196,7 +204,8 @@ impl<I, R> Context<I, R> {
         G::extract(&self.values.globals)
     }
 
-    /// Any option of the routed Command's table, local or global, read by name. A name the table
+    /// Any option of the routed Command's table, local or global, read by name, under the names
+    /// [`globals`](Self::globals) states. A name the table
     /// does not hold, or a `T` its declaration does not produce, is the `input-read` fault.
     pub fn option<T: FromInputValue>(&self, name: &str) -> Result<T, Error> {
         if self.values.locals.has_option(name) {
@@ -206,6 +215,37 @@ impl<I, R> Context<I, R> {
         }
     }
 
+    /// The graph's node for the option the action reads as `ctx.option(name)`, or `None`. The action
+    /// of a plugin's Command finds the plugin's own options alone, so it names one in a sentence as
+    /// the application spells it.
+    ///
+    /// ```
+    /// use loomcli_core::{Application, Command, Context, Opt, Plugin, reported_spelling};
+    ///
+    /// let report = Command::new("report")
+    ///     .option("config", Opt::string())
+    ///     .action(|ctx: Context| async move {
+    ///         let node = ctx.own_option("config").unwrap();
+    ///         ctx.out.print(&reported_spelling(&node)).await
+    ///     });
+    /// let audit = Plugin::new("@acme/audit").commands([report]).with_options(|edits| {
+    ///     edits.named("config").rename("layout");
+    /// });
+    /// let app = Application::new("kit").plugins([audit]);
+    /// let graph = app.inspect().unwrap();
+    /// assert_eq!(graph.command(&["report"]).unwrap().options[0].name(), "layout");
+    /// ```
+    #[must_use]
+    pub fn own_option(&self, name: &str) -> Option<Arc<OptionNode>> {
+        self.own_option_on(name, &self.command)
+    }
+
+    /// [`own_option`](Self::own_option) on another Command of [`graph`](Self::graph).
+    #[must_use]
+    pub fn own_option_on(&self, name: &str, command: &CommandNode) -> Option<Arc<OptionNode>> {
+        self.reader.node(&self.graph, command, name)
+    }
+
     /// An argument of the routed Command, read by name, under the rules [`Context::option`]
     /// states.
     pub fn argument<T: FromInputValue>(&self, name: &str) -> Result<T, Error> {
@@ -213,7 +253,8 @@ impl<I, R> Context<I, R> {
     }
 }
 
-/// The values of an invocation by name: arguments and options by declared name, and passthrough.
+/// The values of an invocation by name: arguments by declared name, options by public name, and
+/// passthrough. Every caller uses public names, the action of a plugin's Command included.
 ///
 /// A value is JSON, the reference's value domain: `"text"`, `5`, `true`, or an array of strings and
 /// numbers, so a JSON object an agent sent, such as an MCP tool call's `arguments`, passes through
@@ -362,7 +403,7 @@ impl<M> InvokeOptions<M> {
         self
     }
 
-    /// Leaves these options, by declared name, out of the call's run: no tier supplies one, a key
+    /// Leaves these options, by public name, out of the call's run: no tier supplies one, a key
     /// of `options` that names one is the unknown option, and it takes its declared default. A
     /// name the routed Command's table does not hold is the unknown option.
     pub fn exclude(mut self, names: impl IntoIterator<Item = impl Into<String>>) -> Self {

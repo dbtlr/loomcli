@@ -1605,12 +1605,14 @@ fn struct_settings(input: &DeriveInput) -> syn::Result<StructSettings> {
     Ok(settings)
 }
 
-/// The parts of a typed set that rename its options: the editor with one field per option, and the
-/// impls that lead from the set to it. `names` holds each option's declared name, in field order.
+/// The editor of a struct's options, with one field per option, and the impls that lead from the
+/// struct to it: a typed set's when `in_set`, and a plugin's global options' otherwise. `names`
+/// holds each option's declared name, in field order.
 fn option_editor(
     input: &DeriveInput,
     fields: &[&Field],
     names: &[(String, String)],
+    in_set: bool,
 ) -> TokenStream {
     let (set, visibility) = (&input.ident, &input.vis);
     let (impl_generics, type_generics, where_clause) = input.generics.split_for_impl();
@@ -1621,6 +1623,32 @@ fn option_editor(
     let docs = declared
         .iter()
         .map(|name| format!("The edit of the option declared as `{name}`."));
+    // The rest of the edits sit beside the author's fields, under a name none of them has.
+    let mut others = quote::format_ident!("__others");
+    while idents.iter().any(|ident| ident.as_ref() == Some(&others)) {
+        others = quote::format_ident!("{others}_");
+    }
+    let (editable, shape) = if in_set {
+        (
+            quote!(EditOptions),
+            quote! {
+                impl #impl_generics ::loomcli_core::PluginShape<::loomcli_core::NoLocals>
+                    for #set #type_generics #where_clause
+                {
+                    type Globals = ::loomcli_core::NoOptions;
+                    type Local = Self;
+                }
+
+                impl #impl_generics ::loomcli_core::EditablePlugin<::loomcli_core::NoLocals>
+                    for #set #type_generics #where_clause
+                {
+                    type Editor = <Self as ::loomcli_core::EditOptions>::Editor;
+                }
+            },
+        )
+    } else {
+        (quote!(EditGlobals), quote!())
+    };
     // The anonymous constant keeps the editor's name out of the author's module, where it could meet
     // one of theirs. `<Set as EditOptions>::Editor` names it.
     quote! {
@@ -1631,7 +1659,7 @@ fn option_editor(
             #visibility struct #editor {
                 #(#[doc = #docs] #visibility #idents: ::loomcli_core::OptionEdit,)*
                 #[doc(hidden)]
-                __others: ::loomcli_core::OptionEdits,
+                #others: ::loomcli_core::OptionEdits,
             }
 
             #[allow(dead_code)]
@@ -1640,31 +1668,36 @@ fn option_editor(
                 #visibility fn named(&mut self, declared: &str) -> &mut ::loomcli_core::OptionEdit {
                     match declared {
                         #(#declared => &mut self.#idents,)*
-                        _ => self.__others.named(declared),
+                        _ => self.#others.named(declared),
                     }
                 }
             }
 
             impl ::loomcli_core::OptionEditor for #editor {
+                fn field(
+                    &mut self,
+                    declared: &str,
+                ) -> ::core::option::Option<&mut ::loomcli_core::OptionEdit> {
+                    match declared {
+                        #(#declared => ::core::option::Option::Some(&mut self.#idents),)*
+                        _ => ::core::option::Option::None,
+                    }
+                }
+
                 fn into_edits(self) -> ::loomcli_core::OptionEdits {
                     #[allow(unused_mut)]
-                    let mut edits = self.__others;
+                    let mut edits = self.#others;
                     #(*edits.named(#declared) = self.#idents;)*
                     edits
                 }
             }
 
-            impl #impl_generics ::loomcli_core::EditOptions for #set #type_generics #where_clause {
+            impl #impl_generics ::loomcli_core::#editable for #set #type_generics #where_clause {
                 type Editor = #editor;
             }
         };
 
-        impl #impl_generics ::loomcli_core::PluginShape<::loomcli_core::NoLocals>
-            for #set #type_generics #where_clause
-        {
-            type Globals = ::loomcli_core::NoOptions;
-            type Local = Self;
-        }
+        #shape
     }
 }
 
@@ -1817,7 +1850,7 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     }
     let groups = struct_groups(&settings, &names, flattens)?;
     let (option_set_impl, body) = if settings.option_set.is_some() {
-        let editor = option_editor(input, &fields, &names);
+        let editor = option_editor(input, &fields, &names, true);
         (
             quote! {
                 #editor
@@ -1841,7 +1874,10 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
         _ => quote!(#name { #(#extracts),* }),
     };
     let global_impl = if global {
+        let editor = option_editor(input, &fields, &names, false);
         quote! {
+            #editor
+
             impl #impl_generics ::loomcli_core::GlobalInputs for #name #type_generics #where_clause {}
         }
     } else {

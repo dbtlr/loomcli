@@ -117,7 +117,9 @@ fn attaching(identity: &str, name: &'static str) -> Plugin {
 }
 
 fn renamed(plugin: Plugin, declared: &str, public: &str) -> Plugin {
-    plugin.with_options(|edits| edits.named(declared).rename(public))
+    plugin.with_options(|edits| {
+        edits.named(declared).rename(public);
+    })
 }
 
 // A set's edits.
@@ -147,7 +149,9 @@ async fn a_renamed_set_reads_under_its_new_name_and_its_rules_follow() {
 #[tokio::test]
 async fn a_rename_leaves_the_original_set_as_it_was() {
     let original = StampOptions::option_set();
-    let _labels = original.with_options(|edits| edits.named("stamp").rename("label"));
+    let _labels = original.with_options(|edits| {
+        edits.named("stamp").rename("label");
+    });
     let app = direct(&original);
     assert_eq!(options_at(&app, &["list"]), ["stamp", "log-group"]);
     assert_eq!(
@@ -164,7 +168,9 @@ fn a_chain_of_edits_keys_each_by_the_declared_name_and_the_last_name_wins() {
             edits.named("log-group").rename("group");
         })
         .one_required(&["tag", "group"])
-        .with_options(|edits| edits.named("stamp").rename("label"));
+        .with_options(|edits| {
+            edits.named("stamp").rename("label");
+        });
     let app = direct(&chained);
     assert_eq!(options_at(&app, &["list"]), ["label", "group"]);
     assert_eq!(
@@ -174,7 +180,9 @@ fn a_chain_of_edits_keys_each_by_the_declared_name_and_the_last_name_wins() {
             { "kind": "oneRequired", "options": ["label", "group"] },
         ])
     );
-    let restored = chained.with_options(|edits| edits.named("stamp").rename("stamp"));
+    let restored = chained.with_options(|edits| {
+        edits.named("stamp").rename("stamp");
+    });
     assert_eq!(
         options_at(&direct(&restored), &["list"]),
         ["stamp", "group"]
@@ -214,21 +222,29 @@ async fn one_call_swaps_two_names() {
 fn a_sets_edit_faults_at_the_call_for_a_name_no_rule_allows() {
     let set = StampOptions::option_set;
     let twice = || {
-        drop(set().with_options(|edits| edits.named("stamp").rename("log-group")));
+        drop(set().with_options(|edits| {
+            edits.named("stamp").rename("log-group");
+        }));
     };
     assert_eq!(panic_rule(&panic_message(twice)), "option-declared-twice");
     assert_eq!(
         thrown(twice),
         "Option \"log-group\" is declared more than once on an option set. Remove or rename the duplicate."
     );
-    let spelled = || drop(set().with_options(|edits| edits.named("stamp").rename("--label")));
+    let spelled = || {
+        drop(set().with_options(|edits| {
+            edits.named("stamp").rename("--label");
+        }))
+    };
     assert_eq!(panic_rule(&panic_message(spelled)), "declared-name");
     let taken = panic_message(|| {
         drop(
             OptionSet::new()
                 .option("format", Opt::string().aliases(["output"]))
                 .option("view", Opt::string())
-                .with_options(|edits| edits.named("view").rename("output")),
+                .with_options(|edits| {
+                    edits.named("view").rename("output");
+                }),
         );
     });
     assert_eq!(panic_rule(&taken), "spelling-taken");
@@ -236,7 +252,9 @@ fn a_sets_edit_faults_at_the_call_for_a_name_no_rule_allows() {
         drop(
             OptionSet::new()
                 .option("stamp", Opt::string())
-                .with_options(|edits| edits.named("stamp").rename("label"))
+                .with_options(|edits| {
+                    edits.named("stamp").rename("label");
+                })
                 .option("stamp", Opt::string()),
         );
     });
@@ -248,8 +266,12 @@ fn a_sets_edit_under_a_name_it_never_declared_faults_at_the_call() {
     let misspelled = || {
         drop(
             StampOptions::option_set()
-                .with_options(|edits| edits.named("stamp").rename("tag"))
-                .with_options(|edits| edits.named("tag").rename("label")),
+                .with_options(|edits| {
+                    edits.named("stamp").rename("tag");
+                })
+                .with_options(|edits| {
+                    edits.named("tag").rename("label");
+                }),
         );
     };
     let message = panic_message(misspelled);
@@ -294,7 +316,9 @@ fn a_private_set_declared_in_a_function_has_an_editor_too() {
         #[option(name = "page-size")]
         r#type: Option<String>,
     }
-    let set = Paging::with_options(|edits| edits.r#type.rename("size"));
+    let set = Paging::with_options(|edits| {
+        edits.r#type.rename("size");
+    });
     assert_eq!(options_at(&direct(&set), &["list"]), ["size"]);
     assert!(
         Paging::extract(&Paging { r#type: None }.into_values())
@@ -311,7 +335,9 @@ async fn a_set_a_plugin_attaches_gives_a_command_what_applying_it_gives() {
     let applied = direct(&StampOptions::with_options(|edits| {
         edits.stamp.rename("label");
     }));
-    let attached = installed(stamp().with_options(|edits| edits.stamp.rename("label")));
+    let attached = installed(stamp().with_options(|edits| {
+        edits.stamp.rename("label");
+    }));
     assert_eq!(
         node_at(&applied, &["list"]).options,
         node_at(&attached, &["list"]).options
@@ -349,7 +375,9 @@ fn a_sets_edits_apply_first_and_then_the_plugins_in_order() {
             edits.named("log-group").rename("group");
             edits.named("stamp").rename("mark");
         })
-        .with_options(|edits| edits.named("stamp").rename("label"));
+        .with_options(|edits| {
+            edits.named("stamp").rename("label");
+        });
     let app = installed(edited);
     assert_eq!(options_at(&app, &["list"]), ["label", "group"]);
     assert_eq!(
@@ -472,7 +500,9 @@ fn receiving(app: &Application<NoInputs, NoResult, Done>) -> Vec<String> {
 fn labelled() -> Plugin<StampOptions> {
     stamp()
         .commands([printing("history")])
-        .with_options(|edits| edits.stamp.rename("label"))
+        .with_options(|edits| {
+            edits.stamp.rename("label");
+        })
 }
 
 fn labelled_where(
@@ -692,7 +722,9 @@ async fn own_option_finds_a_plugins_global_option_supplied_or_not() {
 
 #[test]
 fn own_option_reads_the_graph_a_test_context_states() {
-    let app = installed(stamp().with_options(|edits| edits.stamp.rename("label")));
+    let app = installed(stamp().with_options(|edits| {
+        edits.stamp.rename("label");
+    }));
     let values = |plugin: &str| {
         MiddlewareValues::new(Some(NoInputs))
             .graph(app.inspect().unwrap())
@@ -751,7 +783,9 @@ async fn a_remap_word_written_with_the_declared_name_reaches_the_plugins_own_opt
             };
             Ok(Some(OptionClaim::flag().remap([word])))
         })
-        .with_options(|edits| edits.named("format").rename("output"));
+        .with_options(|edits| {
+            edits.named("format").rename("output");
+        });
     let app = Application::new("reel").plugins([shorthand]).command(
         Command::new("shows")
             .option("format", Opt::string().aliases(["stock"]))
@@ -843,8 +877,12 @@ async fn a_typed_plugin_declares_its_globals_its_local_set_or_both() {
     // A chain keeps the typed fields.
     let app = installed(
         both()
-            .with_options(|edits| edits.stamp.rename("tag"))
-            .with_options(|edits| edits.log_group.rename("group")),
+            .with_options(|edits| {
+                edits.locals.stamp.rename("tag");
+            })
+            .with_options(|edits| {
+                edits.locals.log_group.rename("group");
+            }),
     );
     assert_eq!(options_at(&app, &["list"]), ["tag", "group"]);
     assert_eq!(
@@ -877,8 +915,12 @@ fn a_settings_builder_and_an_installed_plugin_take_edits_by_declared_name() {
             attaching("@acme/tag", settings.0).into()
         }
     }
-    let once: AnyPlugin = Tagging("tag").with_options(|edits| edits.named("tag").rename("mark"));
-    let twice = once.with_options(|edits| edits.named("tag").rename("label"));
+    let once: AnyPlugin = Tagging("tag").with_options(|edits| {
+        edits.named("tag").rename("mark");
+    });
+    let twice = once.with_options(|edits| {
+        edits.named("tag").rename("label");
+    });
     assert_eq!(options_at(&installed(twice), &["list"]), ["label"]);
 }
 
@@ -962,7 +1004,7 @@ fn a_renamed_option_that_still_collides_names_the_command_the_name_and_both_owne
         pair(
             "option-declared-twice",
             &format!(
-                "{opening} an option plugin \"@acme/mark\" attached. Rename the option with with_options(), or install one of the two plugins."
+                "{opening} option \"mark\", renamed \"label\", of plugin \"@acme/mark\". Rename the option with with_options(), or install one of the two plugins."
             )
         )
     );
@@ -989,7 +1031,7 @@ fn a_renamed_option_whose_long_spelling_is_taken_names_both_names() {
         fault_of(&app),
         (
             "spelling-taken".to_owned(),
-            "Plugin \"@acme/tag\" declares option \"tag\", renamed \"label\", with spelling \"--label\" on Command \"list\", which \"--mark\" already uses. Change one of the two spellings or omit the plugin.".to_owned()
+            "Plugin \"@acme/tag\" declares option \"tag\", renamed \"label\", with spelling \"--label\" on Command \"list\", which \"--mark\" already uses. Edit the option with with_options(), change the spelling of the Command's option, or omit the plugin.".to_owned()
         )
     );
 }
@@ -1003,12 +1045,16 @@ fn a_rename_resolves_a_collision_and_a_finding_shows_the_attached_set() {
     };
     let fault = beside(stamp(), list()).inspect().unwrap_err();
     assert_eq!(rule_name(&fault), "option-declared-twice");
-    let clear = stamp().with_options(|edits| edits.stamp.rename("label"));
+    let clear = stamp().with_options(|edits| {
+        edits.stamp.rename("label");
+    });
     assert!(beside(clear, list()).check().is_empty());
     let taken = Command::new("list")
         .option("label", Opt::string())
         .action(options_read);
-    let still = stamp().with_options(|edits| edits.stamp.rename("label"));
+    let still = stamp().with_options(|edits| {
+        edits.stamp.rename("label");
+    });
     let faults = beside(still, taken).check();
     let message = faults[0].message();
     assert!(
@@ -1053,7 +1099,9 @@ fn an_attached_option_never_has_the_declared_name_of_the_plugins_own_global() {
     // A hook's option meets it at build, a renamed one included.
     let hooked = attaching("@acme/both", "stamp")
         .option("stamp", Opt::string())
-        .with_options(|edits| edits.named("stamp").rename("label"));
+        .with_options(|edits| {
+            edits.named("stamp").rename("label");
+        });
     let (rule, text) = fault_of(&installed(hooked));
     assert_eq!(rule, "option-declared-twice");
     assert_eq!(
@@ -1109,7 +1157,7 @@ fn a_setting_for_a_global_option_names_a_local_one_as_what_it_is() {
 }
 
 #[test]
-fn an_edit_no_command_received_is_a_fault_another_owner_never_satisfies() {
+fn an_edit_of_an_option_the_plugin_never_adds_is_a_fault_another_owner_never_satisfies() {
     let misspelled = attaching("@acme/tag", "tag").with_options(|edits| {
         edits.named("stamp").rename("label");
     });
@@ -1120,18 +1168,12 @@ fn an_edit_no_command_received_is_a_fault_another_owner_never_satisfies() {
         fault_of(&app),
         (
             "option-edit-unmatched".to_owned(),
-            "Plugin \"@acme/tag\" has an edit for option \"stamp\", which no Command in this application received from it. Name an option the plugin attaches, or remove the edit.".to_owned()
+            "Plugin \"@acme/tag\" has an edit for option \"stamp\", which it adds nowhere in this application. Name an option the plugin adds, or remove the edit.".to_owned()
         )
     );
     // A plugin with no hook and no set attaches nothing at all.
     let bare = renamed(Plugin::new("@acme/bare"), "stmap", "label");
     assert_eq!(fault_of(&installed(bare)).0, "option-edit-unmatched");
-    // Its own global options keep their names.
-    let global = Plugin::new("@acme/global").option("trace", Opt::boolean());
-    assert_eq!(
-        fault_of(&installed(renamed(global, "trace", "debug"))).0,
-        "option-edit-unmatched"
-    );
 }
 
 #[test]
@@ -1160,18 +1202,25 @@ fn an_edit_of_a_typed_set_stands_where_the_set_reached_no_command() {
 }
 
 #[test]
-fn a_plugins_edit_faults_at_the_call_for_an_invalid_name_and_for_one_name_given_twice() {
-    let invalid = || drop(stamp().with_options(|edits| edits.stamp.rename("a b")));
-    assert_eq!(panic_rule(&panic_message(invalid)), "declared-name");
-    let twice = || {
+fn a_plugins_edit_faults_at_the_call_for_an_invalid_name_and_at_build_for_a_name_given_twice() {
+    let invalid = || {
         drop(stamp().with_options(|edits| {
+            edits.stamp.rename("a b");
+        }))
+    };
+    assert_eq!(panic_rule(&panic_message(invalid)), "declared-name");
+    // One name for two options is a fault only where a Command holds both.
+    let twice = || {
+        stamp().with_options(|edits| {
             edits.stamp.rename("x");
             edits.log_group.rename("x");
-        }));
+        })
     };
     assert_eq!(
-        thrown(twice),
-        "Plugin \"@acme/stamp\" has edits that give two options the name \"x\". Give each option a name of its own."
+        fault_of(&installed(twice())),
+        (
+            "option-declared-twice".to_owned(),
+            "Plugin \"@acme/stamp\" declares option \"log-group\", renamed \"x\", on Command \"list\", which is already declared as option \"stamp\", renamed \"x\", of plugin \"@acme/stamp\". Give each of the two options a name of its own with with_options().".to_owned()
+        )
     );
-    assert_eq!(panic_rule(&panic_message(twice)), "option-declared-twice");
 }

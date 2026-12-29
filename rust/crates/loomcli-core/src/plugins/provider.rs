@@ -10,12 +10,14 @@ use crate::failures::Error;
 use crate::failures::wording::quoted;
 use crate::host::Host;
 use crate::inputs::{InputValues, Inputs};
-use crate::inspection::CommandGraph;
+use crate::inspection::{CommandGraph, OptionNode};
 use crate::invocation::InvokedBy;
 use crate::output::{Log, Out};
 use crate::signals::{Registration, RunSignal, ShutdownEvent};
 use crate::style::ContextualStyle;
 use crate::support::{BoxFuture, IntoList};
+
+use super::own::Reader;
 
 mod sealed {
     // This supertrait intentionally closes the public trait to external implementations.
@@ -82,7 +84,7 @@ pub(crate) struct ProviderKey {
 /// each call returns a closure of one type, so `.uses([&acme_pool()])` and
 /// `ctx.provided(&acme_pool())` name one provider, and one provider reached twice is built once.
 /// An opener reads its settings from the global options on its context and captures none, because
-/// captured data is not part of the identity. Two providers with one name and another value type
+/// captured data is not part of the identity, and nor is the plugin it states. Two providers with one name and another value type
 /// or opener are `provider-name-taken` at the `uses` call that reaches both.
 #[must_use]
 pub struct Provider<V, L: Lifetime = Ephemeral> {
@@ -113,6 +115,7 @@ impl<V: Send + Sync + 'static, L: Lifetime> Provider<V, L> {
                 opener_type: TypeId::of::<H>(),
                 persistent: L::PERSISTENT,
                 uses: Vec::new(),
+                plugin: None,
                 open: erase_opener(opener),
                 close: None,
             },
@@ -207,6 +210,34 @@ impl<V: Send + Sync + 'static, L: Lifetime> Provider<V, L> {
         self
     }
 
+    /// States the plugin this provider ships with, so its opener reads that plugin's global options
+    /// by the names the plugin declares, whatever an application renamed them, and every other
+    /// global option by its public name. Without it the opener reads public names alone. A read
+    /// of a name the application released from the plugin's option is then the `provider-plugin`
+    /// fault on the plugin's own Command, also when another option now holds the name.
+    ///
+    /// ```
+    /// use loomcli_core::{Opt, Plugin, Provider, ProviderContext};
+    ///
+    /// const IDENTITY: &str = "@acme/database";
+    ///
+    /// fn database() -> Plugin {
+    ///     Plugin::new(IDENTITY).option("database-url", Opt::string())
+    /// }
+    ///
+    /// fn acme_pool() -> Provider<String> {
+    ///     Provider::new("acmePool", |ctx: ProviderContext| async move {
+    ///         let url: Option<String> = ctx.options.option("database-url")?;
+    ///         Ok(url.unwrap_or_default())
+    ///     })
+    ///     .plugin(IDENTITY)
+    /// }
+    /// ```
+    pub fn plugin(mut self, identity: &str) -> Self {
+        self.erased.plugin = Some(Arc::from(identity));
+        self
+    }
+
     /// The name.
     #[must_use]
     pub fn name(&self) -> &str {
@@ -295,7 +326,8 @@ impl<V: Send + Sync + 'static> From<&Provider<V, Persistent>> for PersistentProv
 /// What an opener receives.
 #[non_exhaustive]
 pub struct ProviderContext {
-    /// The validated global option values.
+    /// The validated global option values, by public name, or by declared name for the options of
+    /// the plugin the provider [states](Provider::plugin).
     pub options: InputValues,
     /// The host: the same `Arc` the run's configuration source, its other providers, and its
     /// action receive, so `Arc::ptr_eq` keys data one run shares.
@@ -315,10 +347,20 @@ pub struct ProviderContext {
     pub(crate) run: Arc<crate::__private::RunState>,
     /// The values of the providers this provider lists in its `uses`.
     pub(crate) provided: Arc<ProvidedValues>,
+    /// Whose names the opener reads options by.
+    pub(crate) reader: Reader,
 }
 
 impl ProviderContext {
-    /// The global options, read as a typed struct by declared name.
+    /// The graph's node for one global option, or `None`: an option of the plugin the provider
+    /// [states](Provider::plugin), by declared name, or any global option by public name when it
+    /// states none. An opener's failure names the option through it, as the application spells it.
+    #[must_use]
+    pub fn own_option(&self, name: &str) -> Option<Arc<OptionNode>> {
+        self.reader.global_node(&self.graph, name)
+    }
+
+    /// The global options, read as a typed struct, under the names [`options`](Self::options) holds.
     pub fn globals<G: Inputs>(&self) -> Result<G, Error> {
         G::extract(&self.options)
     }

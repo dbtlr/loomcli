@@ -30,7 +30,7 @@ import { graphMismatch, linkOf } from './inspect.js';
 interface TypedInputs {
   /** Each argument's words, by its declared name. */
   readonly arguments: ReadonlyMap<string, readonly string[]>;
-  /** Each option's words, by its declared name, a global option's included. */
+  /** Each option's words, by its public name, a global option's included. */
   readonly options: ReadonlyMap<string, readonly string[]>;
 }
 

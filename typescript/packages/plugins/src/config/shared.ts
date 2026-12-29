@@ -12,6 +12,8 @@ import { dropUntilPasses } from './drop.js';
 import type { Removal, Step } from './drop.js';
 import { findFile } from './lookup.js';
 import type { UsableFile } from './lookup.js';
+import { namedOption } from './own-option.js';
+import type { OwnOption } from './own-option.js';
 import { configPhrase } from './phrases.js';
 import { withoutPointer } from './pointer.js';
 import type { ConfigurationReader } from './reading.js';
@@ -59,9 +61,11 @@ interface Loaded<Schema extends StandardSchemaV1> {
 interface Scene {
   readonly graph: CommandGraph;
   readonly host: Host;
-  /** How the run received its inputs, which decides how a problem names the `--config` option. */
+  /** How the run received its inputs, which decides how a problem names the plugin's options. */
   readonly invokedBy: 'argv' | 'name';
   readonly options: Readonly<Record<string, unknown>>;
+  /** The node of one of the plugin's options, by the name it declares. */
+  readonly ownOption: OwnOption;
   readonly out: Out;
   readonly log: Log;
   readonly style: ContextualStyle;
@@ -161,7 +165,7 @@ async function load<Schema extends StandardSchemaV1>(
   shared: Shared<Schema>,
   scene: Scene,
 ): Promise<Loaded<Schema>> {
-  const { graph, host, invokedBy, log, options, out, style } = scene;
+  const { graph, host, log, options, out, style } = scene;
   const usable = await findFile(
     {
       app: graph.name,
@@ -170,8 +174,8 @@ async function load<Schema extends StandardSchemaV1>(
       fromVariable: shared.env === undefined ? undefined : host.env[shared.env],
       host,
       ignored: options['no-config'] === true,
-      invokedBy,
       named: stringOption(options, 'config'),
+      namedBy: (name) => namedOption(scene, name),
       notice: shared.notice,
       reach: shared.reach,
       readers: shared.readers,

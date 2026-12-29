@@ -1,9 +1,9 @@
 import { plugin, provider } from '@loomcli/core';
 import type {
   Host,
+  OwnOptionValues,
   Plugin,
   PluginOptions,
-  PluginOptionValues,
   Provider,
   StandardSchemaV1,
   StringOption,
@@ -167,7 +167,7 @@ function declaredOptions<const Directory extends string>(settings: {
 type ConfigProvider<Schema extends StandardSchemaV1, Directory extends string> = Provider<
   'config',
   StandardSchemaV1.InferOutput<Schema>,
-  PluginOptionValues<ConfigOptions<Directory>>
+  OwnOptionValues<ConfigOptions<Directory>>
 >;
 
 /**
@@ -250,6 +250,10 @@ function configuration<
       const { configOpener } = await import('./opener.js');
       return { default: configOpener<Schema, Directory>(shared) };
     },
+    // Last resort: no typed path exists, because TypeScript leaves the rule that requires `plugin` unresolved while `Directory` is a type parameter.
+    // It holds because the annotation states `OwnOptionValues`, whatever `Directory` is, so the rule asks for the identity.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion, typescript/no-unnecessary-type-assertion
+    plugin: identity as never,
   });
   return { plugin: installed, values };
 }

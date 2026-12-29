@@ -29,6 +29,30 @@ const validationContextKey = '@loomcli/core';
  */
 const emitted = new WeakMap<object, ValidationContext>();
 
+/** One linked input as its validator reads it, whatever name the action links it by. */
+interface LinkedReading {
+  readonly name: string;
+  readonly publicName: string;
+  readonly supplied: SuppliedInputs;
+}
+
+/** Finds the reading of one input by the name the action links it by, or nothing for no such input. */
+type ReadLinked = (link: {
+  kind: 'argument' | 'option';
+  name: string;
+}) => LinkedReading | undefined;
+
+/**
+ * How a question reads the inputs behind each `supplied` record core handed an action. The record
+ * holds the action's names, and a validator reads its plugin's declared ones.
+ */
+const readings = new WeakMap<SuppliedInputs, ReadLinked>();
+
+/** Records how a question linked to one of an action's inputs reads them for its validator. */
+function rememberReading(supplied: SuppliedInputs, read: ReadLinked): void {
+  readings.set(supplied, read);
+}
+
 /** The options of one schema call, with its context registered for the accessor to recognize. */
 function schemaOptions(context: ValidationContext): StandardSchemaV1.Options {
   emitted.set(context, context);
@@ -119,13 +143,20 @@ function questionValidationOptions(
     | { argument: string; option?: never }
   ),
 ): StandardSchemaV1.Options {
+  const input = questionIdentity(question);
+  const { kind, name } = input;
+  const linked =
+    kind === 'argument' || kind === 'option'
+      ? readings.get(context.supplied)?.({ kind, name })
+      : undefined;
   return schemaOptions({
     command: [...context.command.path],
     host: context.host,
-    input: questionIdentity(question),
+    input: linked === undefined ? input : { ...input, name: linked.name },
     passthrough: [...(context.passthrough ?? [])],
     phase: 'question',
-    supplied: copiedSupplied(context.supplied),
+    publicName: linked?.publicName ?? name,
+    supplied: copiedSupplied(linked?.supplied ?? context.supplied),
   });
 }
 
@@ -135,10 +166,17 @@ function questionValidationOptions(
  * @public
  */
 type ValidationOptionsContext =
-  | { readonly phase: 'default'; readonly input: InputIdentity }
+  | {
+      readonly phase: 'default';
+      readonly input: InputIdentity;
+      /** The name an operator knows the input by, `input.name` when omitted. */
+      readonly publicName?: string;
+    }
   | {
       readonly phase: 'invocation';
       readonly input: InputIdentity;
+      /** The name an operator knows the input by, `input.name` when omitted. */
+      readonly publicName?: string;
       /** `[]` when omitted, the root. */
       readonly command?: readonly string[];
       /** `[]` when omitted. */
@@ -189,8 +227,9 @@ function validationOptions(
   const { host } = capture;
   settleTerminal(host.terminal, statedBackground(host.terminal));
   const input = { ...context.input };
+  const publicName = context.publicName ?? input.name;
   if (context.phase === 'default') {
-    return schemaOptions({ host, input, phase: 'default' });
+    return schemaOptions({ host, input, phase: 'default', publicName });
   }
   return schemaOptions({
     command: [...(context.command ?? [])],
@@ -198,6 +237,7 @@ function validationOptions(
     input,
     passthrough: [...(context.passthrough ?? [])],
     phase: 'invocation',
+    publicName,
     supplied: copiedSupplied(context.supplied ?? { args: {}, options: {} }),
   });
 }
@@ -239,6 +279,7 @@ export type { ValidationOptionsContext };
 export {
   holdsTuples,
   questionValidationOptions,
+  rememberReading,
   schemaOptions,
   validationContext,
   validationContextKey,

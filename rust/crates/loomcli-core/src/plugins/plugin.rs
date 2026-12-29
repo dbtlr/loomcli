@@ -16,8 +16,8 @@ use crate::failures::{DeclarationError, Failure, FailureEncoding, Translation};
 use crate::inputs::option_edits::read_edits;
 use crate::inputs::table::{self, InputSite, ScopeOption, check_option_config, check_option_name};
 use crate::inputs::{
-    DeclarationCall, EditOptions, GlobalInputs, GlobalOptionDecl, Inputs, NoInputs, OptionDecl,
-    OptionEditor, OptionEdits,
+    DeclarationCall, EditGlobals, EditOptions, GlobalInputs, GlobalOptionDecl, Inputs, NoInputs,
+    OptionDecl, OptionEditor, OptionEdits, PluginEdits,
 };
 use crate::inspection::CommandGraph;
 use crate::invocation::{IntoOutcome, Outcome};
@@ -28,7 +28,8 @@ use crate::style::ThemeMapping;
 use crate::support::{BoxFuture, IntoList};
 
 use super::extension::{ExtensionSubject, admit_descriptor, values_literal};
-use super::wording::plugin_sentence;
+use super::own::Contributor;
+use super::wording::{OptionPhrase, plugin_sentence};
 use super::{
     AnyExtension, AttachedCommand, ConfigurationSource, EnvironmentAdditions, EnvironmentContext,
     FailureHookContext, Hints, IntoHints, MiddlewareContext, Next, OptionClaim, UnknownOption,
@@ -131,25 +132,17 @@ pub struct NoLocals;
 /// What a plugin's type can name as its local option set: a struct marked
 /// `#[inputs(option_set)]`, or [`NoLocals`].
 pub trait LocalOptions: 'static {
-    /// What a [`Plugin::with_options`] closure edits: one field per option of the set, and
-    /// `named(declared_name)` for an option a hook attaches.
-    type Editor: OptionEditor;
-
     /// The set, or `None` for a plugin that names none.
     fn local_options() -> Option<OptionSet>;
 }
 
 impl LocalOptions for NoLocals {
-    type Editor = OptionEdits;
-
     fn local_options() -> Option<OptionSet> {
         None
     }
 }
 
 impl<S: EditOptions> LocalOptions for S {
-    type Editor = S::Editor;
-
     fn local_options() -> Option<OptionSet> {
         Some(S::option_set())
     }
@@ -182,13 +175,50 @@ impl<G: GlobalInputs, L: LocalOptions> PluginShape<L> for G {
     type Local = L;
 }
 
+/// What a [`Plugin::with_options`] closure edits, by the plugin's type.
+///
+/// | Plugin | `Editor` |
+/// | --- | --- |
+/// | `Plugin<O>`, `O` global options | one field per global option |
+/// | `Plugin<S>`, `S` a typed option set | one field per option of the set |
+/// | `Plugin<O, S>` | [`PluginEdits`], with both under `globals` and `locals` |
+/// | `Plugin<NoOptions>` | [`OptionEdits`], with no fields |
+///
+/// Every editor has `named(declared_name)` too. Core implements it for every [`EditGlobals`] type,
+/// and `#[derive(Inputs)]` for each struct marked `#[inputs(option_set)]`.
+#[diagnostic::on_unimplemented(
+    message = "`Plugin<{Self}, {L}>` has no editor for its options",
+    note = "import loomcli_core::WithOptions to edit the plugin's options by declared name"
+)]
+pub trait EditablePlugin<L>: PluginShape<L> {
+    /// The closure's argument.
+    type Editor: OptionEditor;
+}
+
+impl<G: EditGlobals> EditablePlugin<NoLocals> for G {
+    type Editor = G::Editor;
+}
+
+impl<G: EditGlobals, S: EditOptions> EditablePlugin<S> for G {
+    type Editor = PluginEdits<G::Editor, S::Editor>;
+}
+
 /// The receiver every finding about a plugin's own calls prints: `Plugin::new("@acme/log")`.
 pub(crate) fn plugin_receiver(identity: &str) -> String {
     format!("Plugin::new({})", Literal::from(identity))
 }
 
-/// Where one of a plugin's own options was declared: its `option()` call on the plugin.
-pub(crate) fn plugin_option_site(identity: &str, name: &str, decl: &OptionDecl) -> InputSite {
+/// Where one of a plugin's own global options was declared: its `option()` call on the plugin.
+pub(crate) fn plugin_option_site(identity: &str, option: &OptionInput) -> InputSite {
+    let lead = format!("{} option", plugin_sentence(identity));
+    InputSite {
+        subject: OptionPhrase::named(&lead, &option.declared, &option.name).inside(),
+        ..declared_site(identity, &option.name, &option.decl)
+    }
+}
+
+/// The site of the `option()` call that declares `name` on the plugin.
+fn declared_site(identity: &str, name: &str, decl: &OptionDecl) -> InputSite {
     InputSite {
         call: "option",
         receiver: Some(plugin_receiver(identity)),
@@ -206,15 +236,11 @@ pub(crate) fn plugin_option_site(identity: &str, name: &str, decl: &OptionDecl) 
 fn check_own_options(identity: &str, options: &[OptionInput]) -> Result<(), DeclarationError> {
     let scope: Vec<ScopeOption<'_>> = options
         .iter()
-        .map(|option| ScopeOption {
-            name: &option.name,
-            decl: &option.decl,
-            site: plugin_option_site(identity, &option.name, &option.decl),
-        })
+        .map(|option| option.scoped(plugin_option_site(identity, option)))
         .collect();
     table::compile(&scope, &format!("plugin {}", quoted(identity)))?;
     let bound = table::bound_variables(&scope, |option| {
-        format!("plugin {} option {}", quoted(identity), quoted(option.name))
+        option.phrase(&format!("plugin {}", quoted(identity)))
     });
     table::claim_variables(&[], bound)
 }
@@ -249,10 +275,7 @@ fn check_local_names(
             plugin_sentence(identity),
             quoted(&local.declared)
         ))
-        .finding(
-            plugin_option_site(identity, &global.name, &global.decl)
-                .named(Some("the global option")),
-        )
+        .finding(plugin_option_site(identity, global).named(Some("the global option")))
         .finding(local.site(None, &[]).named(Some("the local option")))
         .correction(OWN_NAME_CORRECTION),
     ))
@@ -296,16 +319,9 @@ impl crate::__private::PluginState {
     /// One global option of the plugin: its name, its builder's own facts, its extension values,
     /// and the plugin's options as one scope with it.
     fn declare_option(&mut self, name: &str, decl: OptionDecl) -> Result<(), DeclarationError> {
-        let site = plugin_option_site(&self.identity, name, &decl);
+        let site = declared_site(&self.identity, name, &decl);
         check_option_name(name, &site)?;
-        check_option_config(
-            &ScopeOption {
-                name,
-                decl: &decl,
-                site: site.clone(),
-            },
-            true,
-        )?;
+        check_option_config(&ScopeOption::new(name, &decl, site.clone()), true)?;
         let mut registry = self.descriptors.clone();
         let extensions = option_extensions(
             &decl,
@@ -320,15 +336,48 @@ impl crate::__private::PluginState {
         options.push(OptionInput {
             origin: Default::default(),
             declared: name.to_owned(),
+            given: name.to_owned(),
             name: name.to_owned(),
             decl,
             extensions,
+            contributor: Some(self.contributor()),
+            parted: false,
         });
         check_own_options(&self.identity, &options)?;
         check_local_names(&self.identity, &options, self.local.as_ref())?;
         self.descriptors = registry;
         self.options = options;
         Ok(())
+    }
+
+    /// This plugin as the contributor of what it declares itself.
+    fn contributor(&self) -> Contributor {
+        Contributor {
+            identity: Arc::from(self.identity.as_str()),
+            attached: false,
+        }
+    }
+
+    /// Applies the application's edits to the options the plugin declares itself, as its
+    /// installation does: its global options, and those of its own Commands at every depth. The
+    /// options it attaches take theirs at graph build.
+    pub(crate) fn apply_edits(&mut self) -> Result<(), DeclarationError> {
+        let contributor = self.contributor();
+        for option in &mut self.options {
+            option.edit(&self.edits);
+        }
+        for command in &mut self.commands {
+            let path: Vec<String> = command.name.iter().cloned().collect();
+            command.contribute(&contributor, &self.edits, &path, &self.options)?;
+        }
+        Ok(())
+    }
+
+    /// Whether the plugin declares a global option under `declared`.
+    pub(crate) fn declares_global(&self, declared: &str) -> bool {
+        self.options
+            .iter()
+            .any(|option| option.declared == declared)
     }
 
     /// The local option set the plugin's type names.
@@ -375,28 +424,9 @@ impl crate::__private::PluginState {
     }
 
     /// The edits of one `with_options` call. A later name for one declared option replaces the
-    /// name an earlier call gave it. Every rule that needs a Command waits for graph build.
+    /// name an earlier call gave it, so no collision is judged before the plugin is installed.
     fn edit_options(&mut self, edits: OptionEdits) -> Result<(), DeclarationError> {
-        let receiver = plugin_receiver(&self.identity);
-        let renames = read_edits(&receiver, edits)?;
-        for (index, rename) in renames.iter().enumerate() {
-            if let Some(first) = renames[..index]
-                .iter()
-                .find(|first| first.name == rename.name)
-            {
-                return Err(DeclarationError::new(
-                    rules::OPTION_DECLARED_TWICE,
-                    DiagnosticParts::new(format!(
-                        "{} has edits that give two options the name {}.",
-                        plugin_sentence(&self.identity),
-                        quoted(&rename.name)
-                    ))
-                    .finding(first.finding(&receiver).mark("0.rename.0"))
-                    .finding(rename.finding(&receiver).mark("0.rename.0"))
-                    .correction("Give each option a name of its own."),
-                ));
-            }
-        }
+        let renames = read_edits(&plugin_receiver(&self.identity), edits)?;
         let held = Arc::make_mut(&mut self.edits);
         for rename in renames {
             match held
@@ -485,11 +515,11 @@ impl crate::__private::PluginState {
         if let Some(option) = options.get_mut(index) {
             adjust(&mut option.decl);
             check_option_config(
-                &ScopeOption {
+                &ScopeOption::new(
                     name,
-                    decl: &option.decl,
-                    site: plugin_option_site(&self.identity, name, &option.decl),
-                },
+                    &option.decl,
+                    declared_site(&self.identity, name, &option.decl),
+                ),
                 true,
             )?;
         }
@@ -678,7 +708,7 @@ impl<O: PluginShape<L>, L> Plugin<O, L> {
     /// }
     ///
     /// let app = Application::new("notes")
-    ///     .plugins((stamp().with_options(|edits| edits.stamp.rename("label")),))
+    ///     .plugins((stamp().with_options(|edits| { edits.stamp.rename("label"); }),))
     ///     .command(Command::new("list").action(|_: Context| async { Ok(()) }));
     /// let graph = app.inspect().unwrap();
     /// assert_eq!(graph.command(&["list"]).unwrap().options[0].name(), "label");
@@ -694,38 +724,70 @@ impl<O: PluginShape<L>, L> Plugin<O, L> {
             _options: PhantomData,
         }
     }
+}
 
-    /// Renames options the plugin attaches to Commands, for this application. The closure's editor
-    /// has one field per option of the plugin's typed local set, and `named(declared_name)` for an
-    /// option a hook attaches.
+impl<O: EditablePlugin<L>, L> Plugin<O, L> {
+    /// Edits the options the plugin contributes, for this application: its global options, the ones
+    /// it attaches to Commands, and the ones its own Commands declare. The closure's editor follows
+    /// the plugin's type, as [`EditablePlugin`] states, and always has `named(declared_name)`.
     ///
-    /// The new name holds on every Command the plugin attaches the option to, and the old one is
-    /// free there. The plugin still reads the option by its declared name; everyone else reads the
+    /// The new name holds wherever the plugin contributes the option, and the old one is free there.
+    /// The plugin's own code still reads the option by its declared name; everyone else reads the
     /// new one. An edit always names the declared name, so a later call can rename the option again.
-    /// The plugin's global options and the options of its own Commands keep their names.
     ///
-    /// Two edits of one call that give one name fault at this call, as an invalid name does. A name
-    /// that collides on a Command, and an edit that names no option the plugin attaches
-    /// (`option-edit-unmatched`), are build faults.
+    /// An invalid name faults at this call. A name that collides faults where the same names
+    /// declared so would, at [`Application::plugins`](crate::Application::plugins) or at graph
+    /// build, and an edit that names no option the plugin contributes is the build fault
+    /// `option-edit-unmatched`.
     ///
     /// ```
-    /// use loomcli_core::{Application, Command, Context, Opt, Plugin};
+    /// use loomcli_core::{Application, Context, Inputs, Plugin};
     ///
-    /// let tag = Plugin::new("@acme/tag")
-    ///     .on_command_attach(|command| {
-    ///         command.option("tag", Opt::string())?;
-    ///         Ok(())
-    ///     })
-    ///     .with_options(|edits| edits.named("tag").rename("label"));
+    /// #[derive(Inputs)]
+    /// struct LogOptions {
+    ///     /// Say more.
+    ///     #[option]
+    ///     verbose: bool,
+    /// }
+    ///
+    /// fn log() -> Plugin<LogOptions> {
+    ///     Plugin::typed("@acme/log")
+    /// }
+    ///
     /// let app = Application::new("notes")
-    ///     .plugins([tag])
-    ///     .action(|_: Context| async { Ok(()) });
-    /// assert_eq!(app.inspect().unwrap().root.options[0].name(), "label");
+    ///     .plugins([log().with_options(|edits| {
+    ///         edits.verbose.rename("chatty");
+    ///     })])
+    ///     .action(|ctx: Context| async move {
+    ///         let chatty: bool = ctx.option("chatty")?;
+    ///         ctx.out.print(&chatty.to_string()).await
+    ///     });
+    /// assert_eq!(app.inspect().unwrap().globals[0].name(), "chatty");
+    /// ```
+    ///
+    /// A misspelled field does not compile.
+    ///
+    /// ```compile_fail,E0609
+    /// use loomcli_core::{Inputs, Plugin};
+    ///
+    /// #[derive(Inputs)]
+    /// struct LogOptions {
+    ///     #[option]
+    ///     verbose: bool,
+    /// }
+    ///
+    /// fn log() -> Plugin<LogOptions> {
+    ///     Plugin::typed("@acme/log")
+    /// }
+    ///
+    /// let _ = log().with_options(|edits| {
+    ///     edits.verbos.rename("chatty");
+    /// });
     /// ```
     #[track_caller]
-    pub fn with_options(self, edit: impl FnOnce(&mut <O::Local as LocalOptions>::Editor)) -> Self {
+    pub fn with_options(self, edit: impl FnOnce(&mut O::Editor)) -> Self {
         let mut plugin = self;
-        let mut editor = <O::Local as LocalOptions>::Editor::default();
+        let mut editor = O::Editor::default();
         edit(&mut editor);
         raise(plugin.inner.edit_options(editor.into_edits()));
         plugin
@@ -1139,13 +1201,12 @@ impl<O, L> From<Plugin<O, L>> for AnyPlugin {
 /// }
 ///
 /// let app = Application::new("notes")
-///     .plugins((Tag.with_options(|edits| edits.named("tag").rename("label")),))
+///     .plugins((Tag.with_options(|edits| { edits.named("tag").rename("label"); }),))
 ///     .action(|_: Context| async { Ok(()) });
 /// assert_eq!(app.inspect().unwrap().root.options[0].name(), "label");
 /// ```
 pub trait WithOptions: Into<AnyPlugin> {
-    /// Renames options the plugin attaches to Commands, under the rules of
-    /// [`Plugin::with_options`].
+    /// Edits the options the plugin contributes, under the rules of [`Plugin::with_options`].
     #[track_caller]
     fn with_options(self, edit: impl FnOnce(&mut OptionEdits)) -> AnyPlugin {
         let mut plugin: AnyPlugin = self.into();

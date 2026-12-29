@@ -4,8 +4,16 @@
  * through a detached copy of the application, which the run never waits for. At `-v` it names the
  * cache it read and the refresh it started, and at `-vv` why it did nothing and a cache it ignored.
  */
-import { applicationDirectory } from '@loomcli/core';
-import type { Host, Log, Middleware, Out, Phrase, ReleaseFacts } from '@loomcli/core';
+import { applicationDirectory, reportedSpelling } from '@loomcli/core';
+import type {
+  Host,
+  Log,
+  Middleware,
+  MiddlewareContext,
+  Out,
+  Phrase,
+  ReleaseFacts,
+} from '@loomcli/core';
 
 import { fileWritten } from '../change-events.js';
 import { underCI } from '../ci.js';
@@ -69,8 +77,21 @@ const operatorOptOut = 'NO_UPDATE_NOTIFIER';
 /** The plugin's Command, whose own runs show no notice. */
 const commandName = 'self-update';
 
-/** The words the refresh child runs after `host.program`. */
-const refreshWords = [commandName, '--refresh-notice'];
+/** The option of the plugin's Command the refresh child runs with, by its declared name. */
+const refreshOption = 'refresh-notice';
+
+/**
+ * The words the refresh child runs after `host.program`, with the option as the application spells
+ * it, or none where the Command holds no such option.
+ */
+function refreshWords({
+  graph,
+  ownOption,
+}: Pick<MiddlewareContext, 'graph' | 'ownOption'>): readonly string[] | undefined {
+  const command = graph.root.children.find(({ name }) => name === commandName);
+  const option = command && ownOption(refreshOption, command);
+  return option ? [commandName, reportedSpelling(option)] : undefined;
+}
 
 /** Whether a variable is set to something other than the empty string. */
 function isSet(env: Host['env'], name: string): boolean {
@@ -208,20 +229,19 @@ function noticeLine({ channel, command, name, running }: Qualified, newer: Versi
 }
 
 /**
- * Starts `[...program, 'self-update', '--refresh-notice']` through `host.spawn` as a detached
+ * Starts the program with the refresh's words through `host.spawn` as a detached
  * child, in the cache directory, with every stream ignored, and releases it, answering whether
  * `host.spawn` returned it. A child that cannot start, at the call, as a mock with no script for it
  * throws, or through `exited`, is passed over.
  */
-function startRefresh(host: Host, directory: string): boolean {
+function startRefresh(host: Host, directory: string, refreshing: readonly string[]): boolean {
   const [command, ...words] = host.program;
   if (command === undefined) {
     return false;
   }
   try {
     // The run never waits for the refresh, and `exited` never rejects, so its answer is released.
-    void host.spawn(command, [...words, ...refreshWords], { cwd: directory, detached: true })
-      .exited;
+    void host.spawn(command, [...words, ...refreshing], { cwd: directory, detached: true }).exited;
     return true;
   } catch {
     // A notice is a courtesy: its own faults are not the run's.
@@ -234,13 +254,17 @@ function startRefresh(host: Host, directory: string): boolean {
  * Writes `checked` first, recording the write, then starts the child, answering whether it
  * started; a `checked` that cannot be written starts none.
  */
-function refresh(run: Qualified, entry: CacheEntry, log: Log): boolean {
+function refresh(
+  run: Qualified,
+  entry: CacheEntry,
+  { log, refreshing }: { log: Log; refreshing: readonly string[] },
+): boolean {
   try {
     fileWritten(log, { path: writeCache(run.directory, entry) });
   } catch {
     return false;
   }
-  return startRefresh(run.host, run.directory);
+  return startRefresh(run.host, run.directory, refreshing);
 }
 
 /**
@@ -264,14 +288,17 @@ function readNamed(run: Qualified, log: Log, now: number): CacheReading {
  * Prints the notice when the cache names a newer version, then refreshes a stale cache, writing the
  * cached `latest` back when only its `checked` was at fault.
  */
-async function notify(run: Qualified, { log, out }: { log: Log; out: Out }): Promise<void> {
+async function notify(
+  run: Qualified,
+  { log, out, refreshing }: { log: Log; out: Out; refreshing: readonly string[] | undefined },
+): Promise<void> {
   const now = Date.now();
   const reading = readNamed(run, log, now);
   const newer = newerVersion(reading, run.running);
   if (newer !== undefined) {
     await say(out.info(noticeLine(run, newer)));
   }
-  if (!reading.fresh) {
+  if (!reading.fresh && refreshing !== undefined) {
     const { channel, repository, tagPrefix } = run;
     const entry = {
       channel,
@@ -280,7 +307,7 @@ async function notify(run: Qualified, { log, out }: { log: Log; out: Out }): Pro
       repository,
       tagPrefix,
     };
-    if (refresh(run, entry, log)) {
+    if (refresh(run, entry, { log, refreshing })) {
       log.debug(selfUpdatePhrase('refreshStarted'));
     }
   }
@@ -302,7 +329,7 @@ function noticeMiddleware(optOut: string | undefined): Middleware<typeof selfUpd
       logSkipped(log, run.skipped);
       return;
     }
-    await notify(run, { log, out });
+    await notify(run, { log, out, refreshing: refreshWords(context) });
   };
 }
 

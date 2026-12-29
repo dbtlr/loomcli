@@ -18,7 +18,7 @@ export interface RefreshContext {
   readonly log: Log; // the run's log
   readonly name?: string; // the application's name, which finds the installation record; absent, the child always runs
 }
-export declare function completion(settings?: CompletionSettings): Plugin;
+export declare function completion(settings?: CompletionSettings): Plugin<{}, {}, never>;
 export declare function refreshCompletion(context: RefreshContext): Promise<void>;
 
 export interface CompletionSettings {

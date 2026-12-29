@@ -5,7 +5,8 @@
  */
 import { stripVTControlCharacters } from 'node:util';
 
-import { Application, override } from '@loomcli/core';
+import { Application, Command, override, plugin, validationContext } from '@loomcli/core';
+import type { StandardSchemaV1 } from '@loomcli/core';
 import { key, mockProcess } from '@loomcli/testing';
 import { expect, test } from 'vite-plus/test';
 
@@ -572,3 +573,59 @@ test.each([
     expect(mock.stderr.text).toContain(sentence);
   },
 );
+
+/** A plugin whose Command asks for a target it links, or reports it missing. */
+const asking = (answers: unknown[], names: unknown[]) => {
+  const target: StandardSchemaV1<string, string> = {
+    '~standard': {
+      validate: (value, options) => {
+        const context = validationContext(options);
+        names.push([
+          context?.phase,
+          context?.input.name,
+          context?.publicName,
+          context?.phase === 'question' ? context.supplied.options : undefined,
+        ]);
+        return { value: String(value).toUpperCase() };
+      },
+      vendor: 'test',
+      version: 1,
+    },
+  };
+  return plugin('@acme/ask', {
+    commands: [
+      new Command('ask')
+        .option('target', { type: 'string', validate: target })
+        .action(async (context) => {
+          answers.push(
+            await select(context, {
+              choices: ['local', 'remote'],
+              message: 'Target',
+              option: 'target',
+            }),
+          );
+        }),
+    ],
+  }).withOptions({ target: { name: 'dest' } });
+};
+
+test("a question in a plugin's Command keeps its link when the application renames the option", async () => {
+  const answers: unknown[] = [];
+  const names: unknown[] = [];
+  const app = new Application('kit', { plugins: [asking(answers, names)] }).globalOption('target', {
+    type: 'string',
+  });
+  const mock = mockProcess({
+    argv: ['ask', '--target', 'mine', '--dest', 'remote'],
+    terminal: { columns: 80, keys: [key.enter], rows: 24, streams: ['stderr'] },
+  });
+  await expect(app.run({ process: mock })).resolves.toBe(0);
+  expect(answers).toEqual(['REMOTE']);
+  expect(names).toEqual([
+    ['invocation', 'target', 'dest', undefined],
+    ['question', 'target', 'dest', { target: 'remote' }],
+  ]);
+  const quiet = mockProcess({ argv: ['ask', '--target', 'mine'] });
+  await expect(app.run({ process: quiet })).resolves.toBe(2);
+  expect(quiet.stderr.text).toContain('Option "--dest" is required when input is not interactive.');
+});

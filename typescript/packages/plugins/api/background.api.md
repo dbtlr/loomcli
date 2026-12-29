@@ -8,7 +8,7 @@ import type { Plugin as Plugin_2 } from '@loomcli/core';
 import { Validator } from '@loomcli/validators';
 
 // @public
-export function background(): Plugin_2<BackgroundOptions>;
+export function background(): Plugin_2<BackgroundOptions, {}, never>;
 
 // @public @sealed
 export type BackgroundOptions = typeof options;

@@ -45,6 +45,7 @@ use crate::output::registry::ViewRegistry;
 use crate::output::{Out, ProgressEvent, RegionCloser, RunLiveRegions, RunLog};
 use crate::plugins::AnyProvider;
 use crate::plugins::hooks::ReceivedReader;
+use crate::plugins::own::Reader;
 use crate::plugins::plugin::EnvironmentHook;
 use crate::plugins::provided::PersistentValues;
 use crate::plugins::{EnvironmentContext, FailureHookContext};
@@ -1440,6 +1441,7 @@ fn collect_hints(
                 .log
                 .bind(Some(Arc::from(plugin.identity.as_str()))),
             read_received: read_received.clone(),
+            reader: Reader::plugin(&plugin.identity),
         };
         hints.extend(hook(failure, &context)?.0);
     }

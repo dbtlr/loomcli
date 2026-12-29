@@ -19,7 +19,10 @@ type FailureHookValues = Pick<
   'application' | 'path' | 'invokedBy' | 'view' | 'mediaType'
 > &
   OptionalMembers<
-    Pick<FailureHookContext, 'style' | 'log' | 'graph' | 'command' | 'run' | 'received'>
+    Pick<
+      FailureHookContext,
+      'style' | 'log' | 'graph' | 'command' | 'ownOption' | 'run' | 'received'
+    >
   >;
 
 /**
@@ -55,6 +58,7 @@ function failureHookContext(hook: FailureHook, values: FailureHookValues): Failu
       return values.graph ?? unstated('failureHookContext', 'graph');
     },
     log: logWith(values.log),
+    ownOption: values.ownOption ?? (() => unstated('failureHookContext', 'ownOption')),
     received: values.received ?? (() => undefined),
     get run() {
       return values.run ?? unstated('failureHookContext', 'run');

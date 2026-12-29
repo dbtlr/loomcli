@@ -11,6 +11,7 @@ import type {
   InputPlaces,
   ScopedInputs,
 } from './declarations.js';
+import type { Owners } from './own-names.js';
 import { invalidDefault, invalidImplied } from './rules.js';
 import type { ValidationContext } from './types.js';
 import { messages, reported, validate, validateDeclared } from './validation.js';
@@ -72,20 +73,26 @@ function impliedOf(input: InputDeclaration): string | undefined {
  * Every declared default and implied value, validated before any token is read, in declaration
  * order, a declaration's default before its implied value. The host is captured by then, so each
  * validator reads the same Host its action will, under the `default` phase. `places` says where each
- * declaration sits, which a rejected value's finding rebuilds. An implied value is judged whether or
+ * declaration sits, which a rejected value's finding rebuilds, and `owners` whose names its validator
+ * reads. An implied value is judged whether or
  * not an invocation holds a bare spelling, because the author declared it.
  */
 export async function prepareDeclaredValues(
   inputs: ScopedInputs,
   host: Host,
-  places: InputPlaces,
+  { owners, places }: { owners: Owners; places: InputPlaces },
 ): Promise<DeclaredValues> {
   const defaults = new Map<InputDeclaration, unknown>();
   const implied = new Map<InputDeclaration, unknown>();
   for (const entry of scoped(inputs)) {
     const { input } = entry;
     const call = {
-      context: (): ValidationContext => ({ host, input: identityOf(entry), phase: 'default' }),
+      context: (): ValidationContext => ({
+        host,
+        input: { ...identityOf(entry), name: owners.get(input)?.declared ?? input.name },
+        phase: 'default',
+        publicName: input.name,
+      }),
       site: places.get(input),
     };
     if (hasDefault(input)) {

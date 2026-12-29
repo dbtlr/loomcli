@@ -68,7 +68,7 @@ interface InvokeOptions<Mapped = LoomError> {
   ) => Mapped;
   readonly signal?: AbortSignal; // composed with the parent run's signal
   readonly onProgress?: (event: ProgressEvent) => void; // see Progress events
-  readonly exclude?: readonly string[]; // options the call leaves out of its run, by declared name
+  readonly exclude?: readonly string[]; // options the call leaves out of its run, by public name
   readonly timeZone?: string; // the IANA time zone for this call and its nested calls
 }
 type InvocationOutcome<Mapped = LoomError> =

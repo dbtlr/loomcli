@@ -810,7 +810,9 @@ function noticeOptOut(notices: boolean | NoticeSettings): string | undefined {
  *
  * @public
  */
-function selfUpdate(settings?: SelfUpdateSettings): Plugin {
+function selfUpdate(
+  settings?: SelfUpdateSettings,
+): Plugin<{}, {}, 'channel' | 'check' | 'refresh-notice'> {
   judgeNoticeVariable(settings);
   const attest = judgeAttestation(settings);
   const notices = settings?.notices ?? true;

@@ -1,0 +1,301 @@
+{
+  "name": "kit",
+  "version": "1.0.0",
+  "description": "Pack and send kits.",
+  "tokens": "Every input is a string token. An input's schema describes the value one token must satisfy, and each token of a multiple option or a variadic argument, and each word of an arity option, satisfies it alone. The configuration schema describes the configuration the application reads, not a token. A null schema means the accepted shape is unknown, not that every token is accepted. An example's command holds the tokens after the application name.",
+  "exitCodes": {
+    "0": "Successful execution and core output",
+    "1": "Expected action failure, internal failure, or invalid declarations",
+    "2": "Invalid invocation inputs",
+    "129": "Cancelled by SIGHUP",
+    "130": "Cancelled by SIGINT, a caller-supplied abort, or the action's cancel()",
+    "131": "Cancelled by SIGQUIT",
+    "141": "Stopped because the reader of stdout closed the pipe",
+    "143": "Cancelled by SIGTERM"
+  },
+  "encodings": {
+    "json": "The output is one JSON document. Unless the Command's view reshapes it, a value result is the value and a rows result is the array of its rows.",
+    "jsonl": "Each line is one JSON document: one line per element when the printed value is an array, nothing for an empty array, and one line otherwise. Unless the view reshapes it, a rows result prints one line per row."
+  },
+  "globals": [
+    {
+      "type": "string",
+      "name": "audit",
+      "description": "Name the auditor.",
+      "deprecated": null,
+      "control": false,
+      "long": "--audit",
+      "short": null,
+      "aliases": [],
+      "required": false,
+      "requiredWhen": null,
+      "multiple": false,
+      "arity": null,
+      "lastWins": false,
+      "schema": null,
+      "env": [],
+      "envDelimiter": null,
+      "envAllowEmpty": false,
+      "default": null,
+      "implied": null,
+      "background": false
+    },
+    {
+      "type": "string",
+      "name": "config",
+      "description": "Choose a build profile.",
+      "deprecated": null,
+      "control": false,
+      "long": "--config",
+      "short": null,
+      "aliases": [],
+      "required": false,
+      "requiredWhen": null,
+      "multiple": false,
+      "arity": null,
+      "lastWins": false,
+      "schema": null,
+      "env": [
+        "KIT_CONFIG"
+      ],
+      "envDelimiter": null,
+      "envAllowEmpty": false,
+      "default": null,
+      "implied": null,
+      "background": false
+    },
+    {
+      "type": "boolean",
+      "name": "help",
+      "description": "Show this help.",
+      "deprecated": null,
+      "control": true,
+      "long": "--help",
+      "short": "-h",
+      "negative": null,
+      "aliases": [],
+      "polarity": "positive",
+      "interaction": false,
+      "color": false,
+      "plain": false,
+      "schema": null,
+      "env": []
+    },
+    {
+      "type": "boolean",
+      "name": "manifest",
+      "description": "Print this command's manifest as JSON.",
+      "deprecated": null,
+      "control": true,
+      "long": "--manifest",
+      "short": null,
+      "negative": null,
+      "aliases": [],
+      "polarity": "positive",
+      "interaction": false,
+      "color": false,
+      "plain": false,
+      "schema": null,
+      "env": []
+    },
+    {
+      "type": "boolean",
+      "name": "trace",
+      "description": "Record what the run did.",
+      "deprecated": null,
+      "control": false,
+      "long": "--trace",
+      "short": "-a",
+      "negative": null,
+      "aliases": [],
+      "polarity": "positive",
+      "interaction": false,
+      "color": false,
+      "plain": false,
+      "schema": null,
+      "env": [
+        "KIT_AUDIT"
+      ]
+    },
+    {
+      "type": "string",
+      "name": "detail",
+      "description": "Choose how much to record.",
+      "deprecated": null,
+      "control": false,
+      "long": "--detail",
+      "short": null,
+      "aliases": [],
+      "required": false,
+      "requiredWhen": null,
+      "multiple": false,
+      "arity": null,
+      "lastWins": false,
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "string",
+        "enum": [
+          "info",
+          "debug"
+        ]
+      },
+      "env": [],
+      "envDelimiter": null,
+      "envAllowEmpty": false,
+      "default": {
+        "value": "info"
+      },
+      "implied": null,
+      "background": false
+    }
+  ],
+  "configuration": null,
+  "command": {
+    "stdin": null,
+    "passthrough": null,
+    "name": null,
+    "aliases": [],
+    "path": [],
+    "description": "Pack and send kits.",
+    "details": [],
+    "examples": [],
+    "deprecated": null,
+    "hasAction": false,
+    "needsTerminal": false,
+    "result": null,
+    "failures": [],
+    "arguments": [],
+    "optionGroups": [],
+    "options": [],
+    "children": [
+      {
+        "stdin": null,
+        "passthrough": null,
+        "name": "report",
+        "aliases": [],
+        "path": [
+          "report"
+        ],
+        "description": "Print the audit report.",
+        "details": [],
+        "examples": [],
+        "deprecated": null,
+        "hasAction": true,
+        "needsTerminal": false,
+        "result": null,
+        "failures": [],
+        "arguments": [],
+        "optionGroups": [],
+        "options": [
+          {
+            "type": "string",
+            "name": "layout",
+            "description": "Read the report's layout from this file.",
+            "deprecated": null,
+            "control": false,
+            "long": "--layout",
+            "short": null,
+            "aliases": [],
+            "required": false,
+            "requiredWhen": null,
+            "multiple": false,
+            "arity": null,
+            "lastWins": false,
+            "schema": null,
+            "env": [],
+            "envDelimiter": null,
+            "envAllowEmpty": false,
+            "default": null,
+            "implied": null,
+            "background": false
+          },
+          {
+            "type": "boolean",
+            "name": "force",
+            "description": "Print even when nothing changed.",
+            "deprecated": null,
+            "control": false,
+            "long": "--force",
+            "short": "-f",
+            "negative": null,
+            "aliases": [],
+            "polarity": "positive",
+            "interaction": false,
+            "color": false,
+            "plain": false,
+            "schema": null,
+            "env": []
+          }
+        ],
+        "children": [
+          {
+            "stdin": null,
+            "passthrough": null,
+            "name": "send",
+            "aliases": [],
+            "path": [
+              "report",
+              "send"
+            ],
+            "description": "Send the audit report.",
+            "details": [],
+            "examples": [],
+            "deprecated": null,
+            "hasAction": true,
+            "needsTerminal": false,
+            "result": null,
+            "failures": [],
+            "arguments": [],
+            "optionGroups": [],
+            "options": [
+              {
+                "type": "string",
+                "name": "layout",
+                "description": "Read the address from this file.",
+                "deprecated": null,
+                "control": false,
+                "long": "--layout",
+                "short": null,
+                "aliases": [],
+                "required": false,
+                "requiredWhen": null,
+                "multiple": false,
+                "arity": null,
+                "lastWins": false,
+                "schema": null,
+                "env": [],
+                "envDelimiter": null,
+                "envAllowEmpty": false,
+                "default": null,
+                "implied": null,
+                "background": false
+              }
+            ],
+            "children": []
+          }
+        ]
+      },
+      {
+        "stdin": null,
+        "passthrough": null,
+        "name": "pack",
+        "aliases": [],
+        "path": [
+          "pack"
+        ],
+        "description": "Pack a kit.",
+        "details": [],
+        "examples": [],
+        "deprecated": null,
+        "hasAction": true,
+        "needsTerminal": false,
+        "result": null,
+        "failures": [],
+        "arguments": [],
+        "optionGroups": [],
+        "options": [],
+        "children": []
+      }
+    ]
+  }
+}

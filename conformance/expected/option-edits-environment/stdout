@@ -1,0 +1,1 @@
+pack: audit=none config=nightly trace=true detail=info

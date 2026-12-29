@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 
 use loomcli_core::{
     Activation, Application, Build, Child, Command, Context, Env, ExitCode, FatalError,
-    InputStream, Installation, Libc, LogEvent, LogLevel, OutputStream, Plugin, ProcessHandle,
+    InputStream, Installation, Libc, LogEvent, LogLevel, Opt, OutputStream, Plugin, ProcessHandle,
     ProcessTerminal, Release, ReleaseFacts, RunOptions, SignalSource, SpawnRequest,
 };
 use loomcli_testing::{
@@ -113,10 +113,14 @@ async fn run(fields: MockFields, unstarted: bool) -> Ran {
         let events = Arc::clone(&events);
         move |event, _| events.lock().unwrap().push(event.clone())
     });
-    let notices = Plugin::new("@loomcli/plugins/self-update").middleware(
-        Activation::Always,
-        notice_middleware(Some("NOTES_NO_UPDATE_NOTICE".to_owned())),
-    );
+    let notices = Plugin::new("@loomcli/plugins/self-update")
+        .commands([Command::new("self-update")
+            .option("refresh-notice", Opt::boolean())
+            .action(|_: Context| async { Ok(()) })])
+        .middleware(
+            Activation::Always,
+            notice_middleware(Some("NOTES_NO_UPDATE_NOTICE".to_owned())),
+        );
     let app = Application::new("notes")
         .plugins((notices, verbose(), observer))
         .command(
@@ -125,8 +129,7 @@ async fn run(fields: MockFields, unstarted: bool) -> Ran {
         )
         .command(Command::new("fail").action(|_: Context| async {
             Err(FatalError::new("The note could not be added.").into())
-        }))
-        .command(Command::new("self-update").action(|_: Context| async { Ok(()) }));
+        }));
     let code = app.run(RunOptions::new().process(handle)).await.get();
     let events = events.lock().unwrap().clone();
     Ran {

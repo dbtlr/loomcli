@@ -28,6 +28,7 @@ import type { BuiltPlugin, BuiltSource, SourceContext } from '../plugins/plugin.
 import type { ContextualStyle } from '../style/style.js';
 import { isPlainObject } from '../support/plain.js';
 import { envNames } from './bindings.js';
+import { declaredNameOf } from './declarations.js';
 import type { OptionInput, Provenance } from './declarations.js';
 import { absentBooleans, claims, losingMembers } from './option-groups.js';
 import type { OptionGroup, Tier } from './option-groups.js';
@@ -65,6 +66,8 @@ interface SourceStage {
   offer: (thrown: unknown) => LoomError | undefined;
   /** The channel a source writes through, whose results call names the source. */
   out: Out;
+  /** The node of one of a plugin's own options, which a source reads as `ownOption`. */
+  ownOption: (identity: string) => SourceContext['ownOption'];
   plugins: readonly BuiltPlugin[];
   /** The `OptionNode` of one option, read from the graph `inspect()` would return for the run. */
   request: (input: OptionInput, global: boolean) => OptionNode;
@@ -455,6 +458,7 @@ async function askSource(stage: SourceStage, call: SourceCall): Promise<Answer[]
     // Validation produced the record the plugin's option types describe.
     options,
     out: stage.out,
+    ownOption: stage.ownOption(owner.identity),
     requests: requested.map(({ input, scope }) => stage.request(input, scope.global)),
     style: stage.style,
   };
@@ -619,7 +623,10 @@ async function fillTiers(stage: SourceStage): Promise<SourceOutcome> {
     if (stage.signal.aborted) {
       return { fault: undefined, labels, rejected };
     }
-    const options = frozenValues(owner.inputs, validated.values);
+    const options = frozenValues(
+      owner.inputs.map((input) => [declaredNameOf(input), input] as const),
+      validated.values,
+    );
     const fills = new Map<string, { directory: string | undefined; strict: boolean }>();
     for (const { directory, label, strict, target, value } of await askSource(stage, {
       options,

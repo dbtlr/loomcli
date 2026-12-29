@@ -1,6 +1,5 @@
-import { attachedOption } from '../commands/attach-hooks.js';
 import type { BuiltGraph } from '../commands/build.js';
-import type { BuiltCommand, DispatchInput } from '../commands/types.js';
+import type { DispatchInput } from '../commands/types.js';
 import {
   invokeViewCorrection,
   mediaTypeCorrection,
@@ -13,6 +12,7 @@ import type { InvokedBy, LoomError } from '../failures/errors.js';
 import type { ExitCode } from '../failures/exit-codes.js';
 import { routedSubject } from '../failures/wording.js';
 import type { Host } from '../host/types.js';
+import { declaredNameOf } from '../inputs/declarations.js';
 import type { InputPlaces, DeclaredValues } from '../inputs/declarations.js';
 import { emptyValues, isSupplied } from '../inputs/options.js';
 import type { OptionValues } from '../inputs/options.js';
@@ -38,6 +38,7 @@ import type { LaneHandlers, OnResume, OnShutdown, OnSuspend } from '../signals/s
 import type { ContextualStyle } from '../style/style.js';
 import { Handed } from '../support/handed.js';
 import { handled } from '../support/thenable.js';
+import { ownOptionReader } from './own-options.js';
 import { isUnknown } from './parse.js';
 import type { Routed, UnknownRouting } from './parse.js';
 import type { Prepared } from './prepare.js';
@@ -56,13 +57,13 @@ type ChainOutcome = 'cancelled' | 'dispatched' | 'taken-over';
 /**
  * What one middleware receives. `graph` is the frozen graph `inspect()` returns, built once for the
  * run, and `command` is the routed node inside it. `options` holds the validated value of every
- * global option, the application's and every plugin's, keyed by declared name: the plugin's own
- * options are typed from its declaration and every other key reads `unknown`, because a plugin
+ * global option, the application's and every plugin's: the plugin's own options under their declared
+ * names, typed from its declaration, and every other under its public name, which reads `unknown`, because a plugin
  * compiles without the Application that installs it. It is `null` when a global option has a
  * structural fault or was rejected, so a middleware never reads a global value no validator
  * accepted, and a fault on a local option alone leaves it set. `ownOptions` holds the validated
  * value of each option the middleware's own plugin declared, its global options and each local
- * option its hook declared on the routed Command, whatever fault core holds for another input: an
+ * option it contributed to the routed Command, by declared name, whatever fault core holds for another input: an
  * option a validator rejected, one whose occurrence faulted, and one no validation reached are
  * absent. Under any held fault core still validates the plugin's own options whose tokens parsed,
  * for this record alone. `spellings` holds the spelling that
@@ -88,8 +89,8 @@ type ChainOutcome = 'cancelled' | 'dispatched' | 'taken-over';
  */
 interface MiddlewareContext<Options extends PluginOptions = PluginOptions> {
   /**
-   * The validated value of every global option, keyed by declared name, or `null` while a global
-   * option holds a fault.
+   * The validated value of every global option, or `null` while a global option holds a fault. The
+   * plugin's own options read under their declared names, and every other under its public name.
    */
   readonly options: (PluginOptionValues<Options> & Readonly<Record<string, unknown>>) | null;
   /**
@@ -117,7 +118,7 @@ interface MiddlewareContext<Options extends PluginOptions = PluginOptions> {
    */
   readonly unknownCommand: UnknownCommand | null;
   /**
-   * On an unknown command in argv, validate a supplied global or this plugin's attached option
+   * On an unknown command in argv, validate a supplied global or this plugin's own option
    * on first read. Absent, faulted and rejected options give undefined. Reads share the outcome.
    */
   routingOption<Name extends string>(
@@ -125,13 +126,14 @@ interface MiddlewareContext<Options extends PluginOptions = PluginOptions> {
   ): Promise<MiddlewareContext<Options>['ownOptions'][Name] | undefined>;
   /**
    * The graph's node for one of the plugin's own options, by the name the plugin declares it under:
-   * a global option of its own, or an option it attached to `command`. It is `null` where the plugin
-   * has no such option, and present whether or not the run supplied it. An application can rename an
-   * attached option, so a plugin names its option in a sentence through this node.
+   * a global option of its own, or a local option it contributed to `command`, which is the Command
+   * the run reached unless the call names another. It is `null` where the plugin has no such option,
+   * and present whether or not the run supplied it. An application can rename the option, so a
+   * plugin names its option in a sentence through this node.
    *
-   * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/plugin-contract.md#editing-a-plugins-options
+   * @see https://github.com/dbtlr/loomcli/blob/main/docs/core/plugin-contract.md#a-plugins-own-names
    */
-  ownOption(name: string): OptionNode | null;
+  readonly ownOption: (name: string, command?: CommandNode) => OptionNode | null;
   /** How the run received its inputs: `'argv'` for `run()`, `'name'` for an invocation by name. */
   readonly invokedBy: InvokedBy;
   /** The name of the view the result renders through, or `null` on a Command that declares none. */
@@ -383,8 +385,6 @@ function isMiddlewareExport(value: unknown): value is (context: MiddlewareContex
 /** One activated plugin in the chain, with the spellings of its own options its middleware reads. */
 interface ChainEntry {
   identity: string;
-  /** The plugin's own global options, which its middleware reads under `ownOptions`. */
-  inputs: BuiltPlugin['inputs'];
   load: () => unknown;
   spellings: Readonly<Record<string, string>>;
 }
@@ -399,7 +399,12 @@ function activates(installed: BuiltPlugin, values: OptionValues): boolean {
     return false;
   }
   return (
-    middleware.activate === 'always' || middleware.activate.some((name) => isSupplied(values, name))
+    middleware.activate === 'always' ||
+    middleware.activate.some((name) =>
+      installed.inputs.some(
+        (input) => declaredNameOf(input) === name && isSupplied(values, input.name),
+      ),
+    )
   );
 }
 
@@ -413,7 +418,6 @@ function activatedEntries(plugins: readonly BuiltPlugin[], values: OptionValues)
     .filter((installed) => activates(installed, values))
     .map((installed) => ({
       identity: installed.identity,
-      inputs: installed.inputs,
       // Activation proved the middleware exists, so the empty loader is never the one core calls.
       load: installed.middleware?.load ?? (() => undefined),
       spellings: pluginSpellings(installed.inputs, values),
@@ -705,10 +709,13 @@ async function runChain(
       },
       next,
       ...invocation.laneHandlers(entry.identity),
-      options: prepared.options,
+      options: prepared.options?.(entry.identity) ?? null,
       out: invocation.out,
-      ownOption: (name) => ownNode(entry, name, { command, graph, invocation, path: routed.path }),
-      ownOptions: prepared.own(entry.identity, entry.inputs),
+      ownOption: ownOptionReader(
+        { graph: invocation.graph, inspected: invocation.inspected, path: routed.path },
+        { identity: entry.identity, names: 'declared' },
+      ),
+      ownOptions: prepared.own(entry.identity),
       request: prepared.request,
       routingOption: (name) =>
         prepared.routingOption?.(entry.identity, name) ?? Promise.resolve(undefined),
@@ -745,28 +752,6 @@ async function runChain(
   await chain.step(0);
   // A stated code ends only a run whose action never dispatched.
   return run.invoked ? undefined : run.stated;
-}
-
-/** The graph's node for one of a plugin's own options, by the name the plugin declares it under. */
-function ownNode(
-  { identity, inputs }: ChainEntry,
-  name: string,
-  run: {
-    command: CommandNode;
-    graph: CommandGraph;
-    invocation: Invocation;
-    path: readonly string[];
-  },
-): OptionNode | null {
-  if (inputs.some((input) => input.name === name)) {
-    return run.graph.globals.find((option) => option.name === name) ?? null;
-  }
-  let built: BuiltCommand | undefined = run.invocation.graph.root;
-  for (const child of run.path) {
-    built = built?.children.get(child);
-  }
-  const attached = built && attachedOption(built, identity, name);
-  return run.command.options.find((option) => option.name === attached?.name) ?? null;
 }
 
 /** The empty frozen record a middleware reads for its options when no option was read. */

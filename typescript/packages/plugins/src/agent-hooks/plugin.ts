@@ -121,7 +121,7 @@ function uninstallCommand(hooks: readonly AgentHook[]) {
  *
  * @public
  */
-export function agentHooks({ hooks }: AgentHooksSettings): Plugin {
+export function agentHooks({ hooks }: AgentHooksSettings): Plugin<{}, {}, 'agent'> {
   return plugin(`${packageName}/agent-hooks`, {
     commands: [
       new Command('hooks', {

@@ -7,7 +7,7 @@
 import type { Plugin as Plugin_2 } from '@loomcli/core';
 
 // @public
-export function help(settings?: HelpSettings): Plugin_2<HelpOptions>;
+export function help(settings?: HelpSettings): Plugin_2<HelpOptions, {}, never>;
 
 // @public @sealed
 export type HelpOptions = typeof options;

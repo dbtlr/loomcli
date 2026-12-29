@@ -124,7 +124,8 @@ pub struct InputIdentity {
     pub global: bool,
     /// Its kind.
     pub kind: InputKind,
-    /// Its declared name.
+    /// Its public name, which an operator and a caller know it by. In a validator's context, a
+    /// plugin's own option has its declared name instead.
     pub name: String,
 }
 
@@ -159,13 +160,18 @@ pub struct ValidationContext {
     pub phase: ValidationPhase,
     /// The run's host.
     pub host: Arc<Host>,
-    /// The input the value belongs to.
+    /// The input the value belongs to. A validator of an input a plugin contributed knows the
+    /// plugin's own option by its declared name.
     pub input: InputIdentity,
+    /// The name an operator knows the input by, which an issue's message uses. It differs from
+    /// `input.name` only where an edit renamed a plugin's option.
+    pub public_name: String,
     /// The routed path, in the invocation and question phases.
     pub command: Option<Vec<String>>,
     /// The passthrough words, in the invocation and question phases.
     pub passthrough: Option<Vec<std::ffi::OsString>>,
-    /// What the invocation supplied, in the invocation and question phases.
+    /// What the invocation supplied, in the invocation and question phases, by public name, or by
+    /// declared name for the own options of the plugin that contributed the input.
     pub supplied: Option<SuppliedInputs>,
 }
 
@@ -175,6 +181,7 @@ pub struct ValidationContext {
 pub struct ValidationFacts {
     pub(crate) phase: ValidationPhase,
     pub(crate) input: InputIdentity,
+    pub(crate) public_name: Option<String>,
     pub(crate) command: Option<Vec<String>>,
     pub(crate) passthrough: Option<Vec<std::ffi::OsString>>,
     pub(crate) supplied: Option<SuppliedInputs>,
@@ -186,6 +193,7 @@ impl ValidationFacts {
         Self {
             phase: ValidationPhase::Default,
             input,
+            public_name: None,
             command: None,
             passthrough: None,
             supplied: None,
@@ -198,10 +206,18 @@ impl ValidationFacts {
         Self {
             phase: ValidationPhase::Invocation,
             input,
+            public_name: None,
             command: Some(Vec::new()),
             passthrough: Some(Vec::new()),
             supplied: Some(SuppliedInputs::default()),
         }
+    }
+
+    /// Sets the input's public name, for a plugin's option an application renamed. Without it, the
+    /// public name is the input's own.
+    pub fn public_name(mut self, name: impl Into<String>) -> Self {
+        self.public_name = Some(name.into());
+        self
     }
 
     /// Sets the routed path. The default phase has no route, so there it changes nothing.
@@ -250,6 +266,9 @@ pub fn validation_context(
     Ok(ValidationContext {
         phase: facts.phase,
         host: Arc::new(host),
+        public_name: facts
+            .public_name
+            .unwrap_or_else(|| facts.input.name.clone()),
         input: facts.input,
         command: facts.command,
         passthrough: facts.passthrough,

@@ -19,7 +19,7 @@ pub(crate) fn quoted(value: &str) -> String {
 }
 
 /// The text with its first character uppercased, as a subject that opens a sentence.
-fn capitalized(text: &str) -> String {
+pub(crate) fn capitalized(text: &str) -> String {
     let mut characters = text.chars();
     characters.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(characters).collect()

@@ -177,7 +177,7 @@ impl<T: Clone + Send + Sync + 'static> FromInputValue for Option<T> {
             // only once it validated, such as a plugin's own options, reads its absence as `None`.
             RawValue::Flag(flag) => (flag as &dyn Any).downcast_ref::<T>().cloned().map(Some),
             RawValue::Count(count) => counted::<T>(*count).map(Some),
-            RawValue::Many(_) => None,
+            RawValue::Many(_) | RawValue::Fault(_) => None,
         }
     }
 }
@@ -490,9 +490,18 @@ fn unheld(read: &Read<'_>) -> Error {
     .into()
 }
 
+/// What the scope holds under the name, or the fault of a read of it as any type.
+fn held<'a>(value: Option<&'a RawValue>, read: &Read<'_>) -> Result<&'a RawValue, Error> {
+    match value {
+        None => Err(undeclared(read)),
+        Some(RawValue::Fault(fault)) => Err(Error::shared(Arc::clone(fault))),
+        Some(value) => Ok(value),
+    }
+}
+
 /// One value read as `T`, or the fault the read is.
 fn read_as<T: FromInputValue>(value: Option<&RawValue>, read: Read<'_>) -> Result<T, Error> {
-    let value = value.ok_or_else(|| undeclared(&read))?;
+    let value = held(value, &read)?;
     T::from_input(value).ok_or_else(|| match value {
         RawValue::Absent => unheld(&read),
         _ => mismatched(&read),
@@ -504,7 +513,7 @@ fn read_present<T: Clone + Send + Sync + 'static>(
     value: Option<&RawValue>,
     read: Read<'_>,
 ) -> Result<T, Error> {
-    match value.ok_or_else(|| undeclared(&read))? {
+    match held(value, &read)? {
         RawValue::One(one) => one
             .downcast_ref::<T>()
             .cloned()

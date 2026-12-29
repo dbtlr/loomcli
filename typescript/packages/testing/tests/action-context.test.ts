@@ -139,4 +139,22 @@ describe('actionContext', () => {
     context.host = host;
     expect(context.host).toBe(host);
   });
+
+  it('an unstated ownOption finds an option by its public name in the stated graph', () => {
+    const graph = new Application('notes')
+      .globalOption('level', { type: 'string' })
+      .command(get.action(() => undefined))
+      .inspect();
+    const command = graph.root.children[0];
+    if (command === undefined) {
+      throw new Error('The graph holds no Command.');
+    }
+    const inputs = { args: { path: 'a' }, options: { verbose: 0 }, provided: {} };
+    const context = actionContext(getValue, { ...inputs, command, graph });
+    expect(context.ownOption('verbose')).toBe(command.options[0]);
+    expect(context.ownOption('level')).toBe(graph.globals[0]);
+    expect(context.ownOption('missing')).toBeNull();
+    const bare = actionContext(getValue, inputs);
+    expect(() => bare.ownOption('verbose')).toThrow('actionContext has no ownOption.');
+  });
 });

@@ -24,6 +24,9 @@ use loomcli_core::{
 
 use crate::{MockFields, mock_process};
 
+/// The plugin a built context reads for when the test names none.
+const DEFAULT_PLUGIN: &str = "@loom-test/plugin";
+
 /// The graph a built context reads when the test states none: an Application named `app` whose
 /// root runs an action and declares nothing.
 fn default_graph() -> Arc<CommandGraph> {
@@ -337,7 +340,7 @@ impl<O: Inputs> MiddlewareValues<O> {
             view: None,
             media_type: None,
             transform: None,
-            plugin: "@loom-test/plugin".to_owned(),
+            plugin: DEFAULT_PLUGIN.to_owned(),
             log: Vec::new(),
         }
     }
@@ -519,6 +522,7 @@ pub struct FailureHookValues {
     pub(crate) graph: Option<Arc<CommandGraph>>,
     pub(crate) log: Vec<UnitLogHook>,
     pub(crate) read_received: Option<ReceivedReader>,
+    pub(crate) plugin: String,
 }
 
 impl FailureHookValues {
@@ -534,7 +538,15 @@ impl FailureHookValues {
             graph: None,
             log: Vec::new(),
             read_received: None,
+            plugin: DEFAULT_PLUGIN.to_owned(),
         }
+    }
+
+    /// Sets the identity of the plugin whose hook reads the context, `@loom-test/plugin` by default.
+    /// `own_option` finds that plugin's options in the stated graph, by declared name.
+    pub fn plugin(mut self, identity: &str) -> Self {
+        identity.clone_into(&mut self.plugin);
+        self
     }
 
     /// Sets the run ID, which defaults to the log event fixture's 32 zeroes.
@@ -618,6 +630,7 @@ pub fn failure_hook_context(values: FailureHookValues) -> FailureHookContext {
             graph,
             command,
             read_received: values.read_received,
+            identity: values.plugin,
         },
     )
 }
@@ -630,6 +643,7 @@ pub struct ProviderValues<G> {
     pub(crate) graph: Option<Arc<CommandGraph>>,
     pub(crate) provided: UnitProvided,
     pub(crate) log: Vec<UnitLogHook>,
+    pub(crate) plugin: Option<String>,
 }
 
 impl<G: Inputs> ProviderValues<G> {
@@ -642,7 +656,16 @@ impl<G: Inputs> ProviderValues<G> {
             graph: None,
             provided: UnitProvided::default(),
             log: Vec::new(),
+            plugin: None,
         }
+    }
+
+    /// Sets the plugin the provider states with `Provider::plugin`. `own_option` then finds that
+    /// plugin's global options in the stated graph, by declared name, and by default any global
+    /// option by public name. The stated globals keep the names their struct declares.
+    pub fn plugin(mut self, identity: &str) -> Self {
+        self.plugin = Some(identity.to_owned());
+        self
     }
 
     /// Runs on this process handle.
@@ -687,7 +710,7 @@ pub fn provider_context<G: Inputs>(values: ProviderValues<G>) -> ProviderContext
     let graph = values.graph.unwrap_or_else(default_graph);
     let log = unit_log(&graph, &[], values.log);
     let run = UnitRun::new(process_or_mock(values.process), log);
-    unit::provider_context(&run, options, graph, values.provided)
+    unit::provider_context(&run, options, graph, values.provided, values.plugin)
 }
 
 /// The values a view context is built from: a width, a background, and color.

@@ -12,9 +12,8 @@ use crate::diagnostics::{DiagnosticParts, DiagnosticRule, Finding, Literal, rule
 use crate::failures::wording::{mid_sentence, quoted};
 use crate::failures::{DeclarationError, FailureEncoding, Translation};
 use crate::inputs::OptionDecl;
-use crate::inputs::table::{
-    self, InputSite, ScopeOption, Spelling, check_option_config, check_option_name, spelling_mark,
-};
+use crate::inputs::collisions::{name_taken, spelling_taken};
+use crate::inputs::table::{self, InputSite, ScopeOption, check_option_config, check_option_name};
 use crate::output::{ViewContribution, ViewOverride};
 use crate::plugins::extension::{ExtensionSubject, admit_descriptor};
 use crate::plugins::plugin::{plugin_option_site, plugin_receiver};
@@ -80,99 +79,6 @@ const MARKS: [(&str, DiagnosticRule); 6] = [
     ("background", rules::BACKGROUND_MARK),
 ];
 
-/// One side of a collision inside the global table: the option's name, its owner, and its site.
-struct Side<'a> {
-    name: &'a str,
-    owner: &'a OptionOwner,
-    site: &'a InputSite,
-}
-
-/// The two sides of a collision in the order its sentence names them: a plugin first, then the
-/// application; two plugins in installation order, which is the order the table met them.
-fn ordered<'a>(claimed: Side<'a>, joining: Side<'a>) -> (Side<'a>, Side<'a>) {
-    match (claimed.owner, joining.owner) {
-        (OptionOwner::Application, OptionOwner::Plugin(_)) => (joining, claimed),
-        _ => (claimed, joining),
-    }
-}
-
-/// How one owner reads in a key collision; a repeated preposition is dropped after the first.
-fn declared_by(owner: &OptionOwner, leading: bool) -> String {
-    match owner {
-        OptionOwner::Plugin(identity) => format!(
-            "{}plugin {}",
-            if leading { "by " } else { "" },
-            quoted(identity)
-        ),
-        OptionOwner::Application => "as a global option".to_owned(),
-    }
-}
-
-/// One key the table already holds, claimed again by a plugin's option.
-fn key_collision(claimed: Side<'_>, joining: Side<'_>) -> DeclarationError {
-    let (leading, trailing) = ordered(claimed, joining);
-    let plugins = matches!(leading.owner, OptionOwner::Plugin(_))
-        && matches!(trailing.owner, OptionOwner::Plugin(_));
-    DeclarationError::new(
-        rules::OPTION_DECLARED_TWICE,
-        DiagnosticParts::new(format!(
-            "Option {} is declared {} and {}.",
-            quoted(leading.name),
-            declared_by(leading.owner, true),
-            declared_by(trailing.owner, false)
-        ))
-        .finding(leading.site.named(Some(leading.owner.note())))
-        .finding(trailing.site.named(Some(trailing.owner.note())))
-        .correction(if plugins {
-            "Install one of them or rename the option."
-        } else {
-            "Rename one declaration."
-        }),
-    )
-}
-
-/// One spelling the table already holds, claimed again by a plugin's option.
-fn spelling_collision(
-    spelling: &str,
-    claimed: (Side<'_>, &Spelling),
-    joining: (Side<'_>, &Spelling),
-) -> DeclarationError {
-    let claimed_role = claimed.1.role;
-    let joining_role = joining.1.role;
-    let swapped = matches!(
-        (claimed.0.owner, joining.0.owner),
-        (OptionOwner::Application, OptionOwner::Plugin(_))
-    );
-    let (leading, trailing) = ordered(claimed.0, joining.0);
-    let (leading_role, trailing_role) = if swapped {
-        (joining_role, claimed_role)
-    } else {
-        (claimed_role, joining_role)
-    };
-    DeclarationError::new(
-        rules::SPELLING_TAKEN,
-        DiagnosticParts::new(format!(
-            "Option spelling {} is used by {} and {}.",
-            quoted(spelling),
-            leading.owner.used_by(leading.name),
-            trailing.owner.used_by(trailing.name)
-        ))
-        .finding(
-            leading
-                .site
-                .finding(&spelling_mark(leading_role))
-                .note(leading.owner.note()),
-        )
-        .finding(
-            trailing
-                .site
-                .finding(&spelling_mark(trailing_role))
-                .note(trailing.owner.note()),
-        )
-        .correction("Change one declaration."),
-    )
-}
-
 /// Compiles the global options into the table every local option stays apart from: the
 /// application's own in authoring order, then each installed plugin's in installation order. Every
 /// collision between two scopes, by key or by spelling, is reported here, then one option per
@@ -181,103 +87,57 @@ pub(crate) fn global_table(
     own: &[OptionInput],
     plugins: &[Arc<PluginState>],
 ) -> Result<GlobalTable, DeclarationError> {
-    let application: Vec<ScopeOption<'_>> = own
+    let mut scope: Vec<ScopeOption<'_>> = own
         .iter()
-        .map(|option| ScopeOption {
-            name: &option.name,
-            decl: &option.decl,
-            site: global_site(&option.name, &option.decl),
-        })
+        .map(|option| option.scoped(global_site(&option.name, &option.decl)))
         .collect();
-    let mut compiled = table::compile(&application, "the global options")?;
-    let mut names: Vec<TableName> = application
+    let mut compiled = table::compile(&scope, "the global options")?;
+    let table_name = |option: &ScopeOption<'_>, owner: &OptionOwner| TableName {
+        name: option.name.to_owned(),
+        declared: option.declared.to_owned(),
+        site: option.site.clone(),
+        owner: owner.clone(),
+    };
+    let mut names: Vec<TableName> = scope
         .iter()
-        .map(|option| TableName {
-            name: option.name.to_owned(),
-            site: option.site.clone(),
-            owner: OptionOwner::Application,
-        })
+        .map(|option| table_name(option, &OptionOwner::Application))
         .collect();
-    let mut scope: Vec<ScopeOption<'_>> = application;
     for plugin in plugins {
         let owner = OptionOwner::Plugin(plugin.identity.clone());
-        let joining: Vec<ScopeOption<'_>> = plugin
-            .options
-            .iter()
-            .map(|option| ScopeOption {
-                name: &option.name,
-                decl: &option.decl,
-                site: plugin_option_site(&plugin.identity, &option.name, &option.decl),
-            })
-            .collect();
-        for option in &joining {
+        let joined = scope.len();
+        for option in &plugin.options {
+            let option = option.scoped(plugin_option_site(&plugin.identity, option));
             if let Some(claimed) = names.iter().find(|entry| entry.name == option.name) {
-                return Err(key_collision(
-                    Side {
-                        name: &claimed.name,
-                        owner: &claimed.owner,
-                        site: &claimed.site,
-                    },
-                    Side {
-                        name: option.name,
-                        owner: &owner,
-                        site: &option.site,
-                    },
-                ));
+                return Err(name_taken(claimed.party(), option.party(None)));
             }
-            names.push(TableName {
-                name: option.name.to_owned(),
-                site: option.site.clone(),
-                owner: owner.clone(),
-            });
+            names.push(table_name(&option, &owner));
+            scope.push(option);
         }
-        let own_table = table::compile(&joining, &format!("plugin {}", quoted(&plugin.identity)))?;
-        for (spelling, entry) in own_table {
-            if let Some(existing) = table::lookup(&compiled, &spelling) {
-                let claimed = names.iter().find(|known| known.name == existing.name);
-                let joined = names.iter().find(|known| known.name == entry.name);
-                if let (Some(claimed), Some(joined)) = (claimed, joined) {
-                    return Err(spelling_collision(
+        let subject = format!("plugin {}", quoted(&plugin.identity));
+        for option in &scope[joined..] {
+            for (spelling, entry) in table::compile(std::slice::from_ref(option), &subject)? {
+                if let Some(existing) = table::lookup(&compiled, &spelling)
+                    && let Some(claimed) = names.iter().find(|known| known.name == existing.name)
+                {
+                    return Err(spelling_taken(
                         &spelling,
-                        (
-                            Side {
-                                name: &claimed.name,
-                                owner: &claimed.owner,
-                                site: &claimed.site,
-                            },
-                            existing,
-                        ),
-                        (
-                            Side {
-                                name: &joined.name,
-                                owner: &joined.owner,
-                                site: &joined.site,
-                            },
-                            &entry,
-                        ),
+                        (claimed.party(), existing.role),
+                        (option.party(None), entry.role),
                     ));
                 }
+                compiled.push((spelling, entry));
             }
-            compiled.push((spelling, entry));
         }
-        scope.extend(joining);
     }
     check_marks(&scope)?;
-    let mut variables = table::bound_variables(&scope[..own.len()], |option| {
-        format!("global option {}", quoted(option.name))
-    });
+    let mut variables =
+        table::bound_variables(&scope[..own.len()], |option| option.phrase("global"));
     let mut offset = own.len();
     for plugin in plugins {
         let count = plugin.options.len();
         variables.extend(table::bound_variables(
             &scope[offset..offset + count],
-            |option| {
-                format!(
-                    "plugin {} option {}",
-                    quoted(&plugin.identity),
-                    quoted(option.name)
-                )
-            },
+            |option| option.phrase(&format!("plugin {}", quoted(&plugin.identity))),
         ));
         offset += count;
     }
@@ -362,14 +222,7 @@ impl ApplicationDeclaration {
     ) -> Result<(), DeclarationError> {
         let site = global_site(name, &decl);
         check_option_name(name, &site)?;
-        check_option_config(
-            &ScopeOption {
-                name,
-                decl: &decl,
-                site: site.clone(),
-            },
-            true,
-        )?;
+        check_option_config(&ScopeOption::new(name, &decl, site.clone()), true)?;
         let mut registry = self.root.descriptors.clone();
         let extensions = option_extensions(
             &decl,
@@ -384,9 +237,12 @@ impl ApplicationDeclaration {
         own.push(OptionInput {
             origin: Default::default(),
             declared: name.to_owned(),
+            given: name.to_owned(),
             name: name.to_owned(),
             decl,
             extensions,
+            contributor: None,
+            parted: false,
         });
         let table = global_table(&own, &self.plugins)?;
         self.root.check_against_globals(&[], &table)?;
@@ -591,7 +447,10 @@ impl ApplicationDeclaration {
             })?;
             views.extend(plugin.views.iter().cloned());
         }
-        let installed: Vec<Arc<PluginState>> = plugins.into_iter().map(Arc::new).collect();
+        let installed: Vec<Arc<PluginState>> = plugins
+            .into_iter()
+            .map(|mut plugin| plugin.apply_edits().map(|()| Arc::new(plugin)))
+            .collect::<Result<_, _>>()?;
         let table = global_table(&self.own_globals, &installed)?;
         // Only installation holds every plugin, so it judges each plugin's marked options against
         // the source another one installs.
@@ -603,7 +462,7 @@ impl ApplicationDeclaration {
             for option in &plugin.options {
                 crate::marks::check_mark_binding(
                     option,
-                    &plugin_option_site(&plugin.identity, &option.name, &option.decl),
+                    &plugin_option_site(&plugin.identity, option),
                     binding,
                 )?;
             }

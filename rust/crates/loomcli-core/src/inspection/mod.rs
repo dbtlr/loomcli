@@ -113,6 +113,21 @@ impl OptionGroup {
         }
     }
 
+    /// Gives each member the name `to` answers for it, and leaves one it answers nothing for.
+    pub(crate) fn rename<'a>(&mut self, to: impl Fn(&str) -> Option<&'a String>) {
+        let (first, others) = match self {
+            Self::Exclusive { options }
+            | Self::OneRequired { options }
+            | Self::RequiredTogether { options } => (None, options),
+            Self::Requires { option, requires } => (Some(option), requires),
+        };
+        for member in first.into_iter().chain(others) {
+            if let Some(name) = to(member) {
+                member.clone_from(name);
+            }
+        }
+    }
+
     /// Every member's declared name, with a requirement's trigger first.
     pub fn members(&self) -> impl Iterator<Item = &str> {
         let (first, others) = match self {
@@ -658,7 +673,8 @@ impl CommandGraph {
     }
 }
 
-/// The earlier words an unfinished invocation gave each input, keyed by declared name.
+/// The earlier words an unfinished invocation gave each input: options by public name, and arguments
+/// by declared name.
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct TypedInputs {
