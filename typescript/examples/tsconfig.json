@@ -19,6 +19,7 @@
     { "path": "option-from-environment" },
     { "path": "shared-options" },
     { "path": "configuration-file" },
-    { "path": "custom-validator" }
+    { "path": "custom-validator" },
+    { "path": "stream-rows" }
   ]
 }
