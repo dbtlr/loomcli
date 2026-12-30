@@ -963,6 +963,12 @@ declare function replacedModified(name: string, folder: string): string;
 
 declare function sameSkillsFolder(name: string, agents: string, claude: string): string;
 
+declare function sharedKept(folder: string, target: string, uninstall: string): string;
+
+declare function sharedModifiedKept(name: string, folder: string, target: string, uninstall: string): string;
+
+declare function sharedRecordUnreadable(name: string, record: string, target: string, folder: string): string;
+
 declare function skillAlsoAvailable(name: string, skill: string, install: string): string;
 
 declare function skillAvailable(install: string): string;

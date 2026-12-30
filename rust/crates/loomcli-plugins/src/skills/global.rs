@@ -10,7 +10,8 @@ use loomcli_core::{CommandGraph, Error, FatalError, Host, Log, NoResult, Out, Ru
 use super::Declared;
 use super::choice::Choice;
 use super::load::{LoadedSkill, RunSkills, load_for_run};
-use super::removals::{check_removal, remove_folders};
+use super::removals::{check_removal, remove_folders, state_released};
+use super::shared_folders::{Shared, share_plans};
 use super::target_plan::{NamedFolder, Recorded, Wanted, folder_path};
 use super::targets::{Place, SkillTarget, global_places, selected_targets};
 use super::wording::{RefusedSkills, force_steps, install_step};
@@ -105,6 +106,7 @@ fn recorded_by(
                 RecordedRead::Read { folders, .. } => Ok(Recorded {
                     folders,
                     pending: file.has_pending()?,
+                    named: file.pending_folders()?,
                     place,
                 }),
             }
@@ -163,31 +165,39 @@ async fn report_install(
         };
         run.out.success(&line).await?;
     }
+    let shown = |folder: &PathBuf| {
+        let removing = entry
+            .removing
+            .iter()
+            .find(|held| held.folder.path == *folder);
+        removing.map_or_else(|| folder.clone(), |held| held.shown().to_path_buf())
+    };
     for folder in &done.kept {
         run.out
-            .warn(&messages::modified_kept(run.name, folder))
+            .warn(&messages::modified_kept(run.name, &shown(folder)))
             .await?;
     }
     for folder in &done.removed {
-        run.out.info(&messages::removed(folder)).await?;
+        run.out.info(&messages::removed(&shown(folder))).await?;
     }
-    Ok(())
+    state_released(run, entry).await
 }
 
 /// What the module's install of one target is asked to write, which its check reads too.
 fn install_request_of(facts: &InstallRequestFacts, entry: &Wanted) -> InstallRequest {
     InstallRequest::new()
         .folders(entry.wanted.iter().map(|named| named.folder.clone()))
-        .remove(entry.removing.iter().cloned())
+        .remove(entry.removed_paths())
+        .release_folders(entry.released_paths())
         .force(facts.force)
 }
 
 /// The module's reads and checks of every target an install writes, before it writes any, so a
 /// target it cannot reach or write fails the run with no target changed.
-fn check_targets(
+fn check_targets<'a>(
     record: &Path,
     facts: &InstallRequestFacts,
-    chosen: &[Wanted],
+    chosen: impl Iterator<Item = &'a Wanted>,
 ) -> Result<(), Error> {
     for entry in chosen {
         if entry.is_unchanged()? {
@@ -246,7 +256,7 @@ async fn write_target(
 
 /// What an install or update does: the targets it acts on, and what it loaded for them.
 struct Chosen {
-    targets: Vec<Wanted>,
+    shared: Shared,
     loaded: RunSkills,
 }
 
@@ -261,7 +271,9 @@ async fn chosen_targets(
     places: Vec<Place>,
 ) -> Result<Chosen, Error> {
     let updating = facts.verb == WritingVerb::Update;
+    let selected = places.len();
     let acting = acting_places(run, places, false).await?;
+    let acts_once = acting.len() < selected;
     let loaded = load_for_run(run, declared, &facts.choice).await?;
     let removes = |name: &str| {
         loaded.skills.iter().any(|skill| skill.name == name)
@@ -277,9 +289,12 @@ async fn chosen_targets(
             let wanted = folders_at(&recorded, skills)?;
             Wanted::new(recorded, wanted, removes)
         })
-        .filter(|entry| !updating || !entry.as_ref().is_ok_and(Wanted::is_idle))
         .collect::<Result<_, Error>>()?;
-    Ok(Chosen { targets, loaded })
+    let mut shared = share_plans(run, record, targets, acts_once)?;
+    if updating {
+        shared.targets.retain(|entry| !entry.is_idle());
+    }
+    Ok(Chosen { shared, loaded })
 }
 
 /// Refuses, before any write, every folder something else holds, stating each one.
@@ -331,7 +346,10 @@ async fn report_not_installed(
     run: &ChildRun<'_>,
     declared: &Declared,
     choice: &Choice,
-    Chosen { targets, loaded }: &Chosen,
+    Chosen {
+        shared: Shared { targets, .. },
+        loaded,
+    }: &Chosen,
 ) -> Result<(), Error> {
     let target = match targets.as_slice() {
         [only] => Some(only.recorded.place.target),
@@ -366,12 +384,17 @@ pub(super) async fn install_global(
 ) -> Result<(), Error> {
     let (places, record) = prepare(run, facts.agent)?;
     let chosen = chosen_targets(run, &record, declared, facts, places).await?;
-    if chosen.targets.is_empty() && facts.choice.is_plain() {
+    let Shared {
+        targets, beside, ..
+    } = &chosen.shared;
+    if targets.is_empty() && facts.choice.is_plain() {
         return run.out.success(&messages::none_to_update(run.name)).await;
     }
-    refuse_unrecorded(run, facts, &chosen.targets).await?;
-    check_targets(&record, facts, &chosen.targets)?;
-    for entry in &chosen.targets {
+    refuse_unrecorded(run, facts, targets).await?;
+    check_targets(&record, facts, targets.iter().chain(beside))?;
+    chosen.shared.check_again(&record)?;
+    chosen.shared.record_again(run, &record)?;
+    for entry in targets.iter().chain(beside) {
         write_target(run, &record, facts, entry).await?;
     }
     match facts.verb {
@@ -389,20 +412,26 @@ pub(super) async fn uninstall_global(
     agent: Option<SkillTarget>,
 ) -> Result<(), Error> {
     let (places, record) = prepare(run, agent)?;
-    let acting = acting_places(run, places, false).await?;
-    let mut recording = recorded_by(run, &record, acting, "uninstall")?
+    // The line of one folder for both is stated, and both records are read and acted on.
+    let both = places.clone();
+    acting_places(run, places, false).await?;
+    let planned = recorded_by(run, &record, both, "uninstall")?
         .into_iter()
         .map(|recorded| Wanted::new(recorded, Vec::new(), |name| choice.acts(name)))
         .collect::<Result<Vec<_>, Error>>()?;
-    recording.retain(|entry| !entry.is_idle());
+    let mut shared = share_plans(run, &record, planned, false)?;
+    shared.targets.retain(|entry| !entry.is_idle());
+    let recording = &shared.targets;
     if recording.is_empty() && choice.is_plain() {
         let line = messages::none_to_remove(run.name, agent.map(SkillTarget::as_str));
         return run.out.success(&line).await;
     }
-    for entry in &recording {
+    for entry in recording {
         check_removal(&record, entry)?;
     }
-    for entry in &recording {
+    shared.check_again(&record)?;
+    shared.record_again(run, &record)?;
+    for entry in recording {
         remove_folders(run, &record, entry).await?;
     }
     for name in &choice.named {

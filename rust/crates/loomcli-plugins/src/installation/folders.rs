@@ -17,7 +17,7 @@ use super::disk::{
     is_marked_entry, observe, retired_path, staging_path,
 };
 
-use super::reach::{changed_meanwhile, write_failure};
+use super::reach::{changed_meanwhile, lstat_if_present, write_failure};
 use super::record::{FolderDigest, FolderPrior, PendingFolder, RecordedFolder};
 
 /// One file of an installed folder: its relative POSIX path inside the folder, such as
@@ -270,13 +270,13 @@ pub fn write_folder(
 /// Reads a relative file through real directories only. A link at the file itself is observed.
 fn observe_in(folder: &Path, file: &str) -> io::Result<Observed> {
     let mut parent = folder.to_path_buf();
-    if !disk::lstat(&parent)?.is_some_and(|metadata| metadata.is_dir()) {
+    if !lstat_if_present(&parent, &parent)?.is_some_and(|metadata| metadata.is_dir()) {
         return Ok(Observed::Absent);
     }
     if let Some((directory, _)) = file.rsplit_once('/') {
         for segment in directory.split('/') {
             parent.push(segment);
-            if !disk::lstat(&parent)?.is_some_and(|metadata| metadata.is_dir()) {
+            if !lstat_if_present(&parent, &parent)?.is_some_and(|metadata| metadata.is_dir()) {
                 return Ok(Observed::Absent);
             }
         }

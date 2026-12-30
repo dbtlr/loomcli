@@ -127,7 +127,7 @@ fn records_anything(recorded: &ShellRecord) -> bool {
 
 /// The scripts another shell's plugin's file records.
 fn scripts_of(record: &Path, shell: Shell) -> Result<Vec<PathBuf>, Error> {
-    Ok(match shell_record(record, shell).read_for_handover()? {
+    Ok(match shell_record(record, shell).read()? {
         RecordedRead::Read { files, .. } => files.into_iter().map(|file| file.path).collect(),
         _ => Vec::new(),
     })

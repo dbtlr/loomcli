@@ -11,7 +11,7 @@ use super::manager::{Answer, Call, READ_LIMIT, Read, SUCCEEDED};
 use super::messages;
 use super::status::ServiceSession;
 use crate::installation::absolute_variable;
-use crate::installation::exists;
+use crate::installation::{InstallationError, exists};
 
 /// `systemctl stop`'s code for a unit that is not loaded.
 const NOT_LOADED: i32 = 5;
@@ -89,7 +89,7 @@ pub(super) async fn retire(unit: &Unit<'_>, path: &Path) -> Result<(), Error> {
             &[SUCCEEDED, NOT_LOADED],
         )
         .await?;
-    if exists(path)? {
+    if exists(path).map_err(InstallationError::from)? {
         unit.manager
             .expect_change(&systemctl(unit, &name, &["disable", &name]), &[SUCCEEDED])
             .await?;

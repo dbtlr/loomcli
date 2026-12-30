@@ -14,9 +14,10 @@ use super::page::{ManPage, man_pages};
 use super::{WritingVerb, messages};
 use crate::change_events::file_written;
 use crate::installation::{
-    InstallOutcome, InstallRequest, InstalledFile, Observed, PluginRecord, RecordedRead, Refusal,
-    RefusalReason, ReplaceOptions, UninstallOutcome, UninstallRequest, create_directory, digest_of,
-    missing_parents, observe, record_directory, replace_file, required_home,
+    InstallOutcome, InstallRequest, InstallationError, InstalledFile, Observed, PluginRecord,
+    RecordedRead, Refusal, RefusalReason, ReplaceOptions, UninstallOutcome, UninstallRequest,
+    create_directory, digest_of, missing_parents, observe, record_directory, replace_file,
+    required_home,
 };
 
 /// What a child reads from its action: the application, the run, and the lanes it writes.
@@ -126,7 +127,7 @@ fn out_folder(run: &ChildRun<'_>, out: &str) -> Result<PathBuf, Error> {
 pub(super) async fn generate_pages(run: &ChildRun<'_>, out: &str) -> Result<(), Error> {
     let folder = out_folder(run, out)?;
     let pages = files_in(&folder, man_pages(run.graph)?);
-    for directory in missing_parents(&folder.join(PLUGIN))? {
+    for directory in missing_parents(&folder.join(PLUGIN)).map_err(InstallationError::from)? {
         create_directory(&directory, Some(FOLDER_MODE))?;
     }
     for page in &pages {
@@ -183,7 +184,7 @@ fn is_unchanged(recorded: &Recorded, wanted: &[InstalledFile]) -> Result<bool, E
     }
     for page in wanted {
         let digest = digest_of(&page.content);
-        let seen = observe(&page.path)?;
+        let seen = observe(&page.path).map_err(InstallationError::from)?;
         let holds = matches!(&seen, Observed::File { digest: held, .. } if *held == digest);
         if !holds || digests.get(page.path.as_path()) != Some(&digest.as_str()) {
             return Ok(false);

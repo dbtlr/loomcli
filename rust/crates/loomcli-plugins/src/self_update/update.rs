@@ -163,7 +163,7 @@ fn check(name: &str, host: &Host) -> Result<Checked, Error> {
     let installation = script_installation(host)
         .ok_or_else(|| FatalError::new(messages::other_installer(name)))?;
     let path = installation.path.clone();
-    let mode = match observe(Path::new(&path))? {
+    let mode = match observe(Path::new(&path)).map_err(InstallationError::from)? {
         Observed::Link => return Err(FatalError::new(messages::link(name, &path)).into()),
         Observed::File { digest, mode } => {
             if Some(digest.as_str()) != installation.digest.as_deref() {

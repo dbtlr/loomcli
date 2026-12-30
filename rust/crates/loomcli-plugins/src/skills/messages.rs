@@ -245,6 +245,49 @@ mod sentences {
         )
     }
 
+    /// The line of a folder the other target uses, with the step that removes it there.
+    pub(super) fn shared_kept(folder: &Path, target: &str, uninstall: &str) -> String {
+        format!(
+            "{} was left in place, because it is the same folder as the skill installed for {}. Run {} to remove it.",
+            shown_path(folder),
+            shown(target),
+            shown(uninstall)
+        )
+    }
+
+    /// The line of such a folder whose command references changed.
+    pub(super) fn shared_modified_kept(
+        name: &str,
+        folder: &Path,
+        target: &str,
+        uninstall: &str,
+    ) -> String {
+        format!(
+            "{} was left in place, because it is the same folder as the skill installed for {}, and command references in it changed since {} skills install wrote them. Copy what you want to keep, then run {}.",
+            shown_path(folder),
+            shown(target),
+            shown(name),
+            shown(uninstall)
+        )
+    }
+
+    /// The failure of a child that cannot read whether the other target uses a folder it would
+    /// remove.
+    pub(super) fn shared_record_unreadable(
+        name: &str,
+        record: &Path,
+        target: &str,
+        folder: &Path,
+    ) -> String {
+        format!(
+            "{} cannot be read, so {} cannot tell whether {} uses {}. Repair or remove that file, then run the command again.",
+            shown_path(record),
+            shown(name),
+            shown(target),
+            shown_path(folder)
+        )
+    }
+
     pub(super) fn status_same_folder(name: &str, agents: &Path, claude: &Path) -> String {
         format!(
             "{} is the same folder as {}, so {} reports on it once, for claude.",

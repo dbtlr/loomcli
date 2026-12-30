@@ -10,7 +10,7 @@ use loomcli_core::Log;
 
 use crate::change_events::{file_removed, file_written, record_leftovers};
 
-use super::disk::{self, Observed, ReplaceOptions, observe};
+use super::disk::{self, Observed, ReplaceOptions, exists, observe};
 #[cfg(any(
     feature = "agent-hooks",
     feature = "service",
@@ -274,6 +274,11 @@ pub struct InstallRequest {
     /// on disk and in the record, one another run recorded since the plugin last read the file
     /// included.
     pub remove: Vec<PathBuf>,
+    /// The recorded folders dropped from the plugin's file, reading and writing nothing in them.
+    pub release_folders: Vec<PathBuf>,
+    /// Recorded folders with the files another of the plugin's records lists there, which this one
+    /// then records in place of its own. The install reads and writes nothing in them.
+    pub record_again: Vec<RecordedFolder>,
     /// The startup lines to hold.
     pub lines: Vec<InstalledLine>,
     /// The startup files whose recorded lines are dropped without reading or writing the file.
@@ -319,6 +324,22 @@ impl InstallRequest {
     pub fn remove(self, remove: impl IntoIterator<Item = PathBuf>) -> Self {
         Self {
             remove: remove.into_iter().collect(),
+            ..self
+        }
+    }
+
+    /// Names the recorded folders the plugin releases.
+    pub fn release_folders(self, release: impl IntoIterator<Item = PathBuf>) -> Self {
+        Self {
+            release_folders: release.into_iter().collect(),
+            ..self
+        }
+    }
+
+    /// Lists the recorded folders to record again, with the files another record lists there.
+    pub fn record_again(self, folders: impl IntoIterator<Item = RecordedFolder>) -> Self {
+        Self {
+            record_again: folders.into_iter().collect(),
             ..self
         }
     }
@@ -380,10 +401,12 @@ impl InstallRequest {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[must_use]
 pub struct UninstallRequest {
-    /// The recorded folders the uninstall removes, or `None` to remove every one. With a list, an
+    /// The recorded folders the uninstall removes, or `None` to remove every one it does not release. With a list, an
     /// empty one included, every folder not on it stays, on disk and in the record, one another run
     /// recorded since the plugin last read the file included.
     pub remove: Option<Vec<PathBuf>>,
+    /// The recorded folders dropped from the plugin's file, reading and writing nothing in them.
+    pub release_folders: Vec<PathBuf>,
     /// The startup files whose recorded lines are dropped.
     pub release: Vec<PathBuf>,
     /// The recorded JSON entries that are dropped.
@@ -400,6 +423,14 @@ impl UninstallRequest {
     pub fn remove(self, remove: impl IntoIterator<Item = PathBuf>) -> Self {
         Self {
             remove: Some(remove.into_iter().collect()),
+            ..self
+        }
+    }
+
+    /// Names the recorded folders the plugin releases.
+    pub fn release_folders(self, release: impl IntoIterator<Item = PathBuf>) -> Self {
+        Self {
+            release_folders: release.into_iter().collect(),
             ..self
         }
     }
@@ -438,6 +469,16 @@ pub enum RecordedRead {
         /// Each recorded JSON entry.
         entries: Vec<JsonEntry>,
     },
+}
+
+/// The folders a plugin's file lists of those a run asks about.
+#[cfg(feature = "skills")]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ListedFolders {
+    /// Each one recorded, a pending one as recovery would resolve it.
+    pub(crate) folders: Vec<RecordedFolder>,
+    /// The path of each one the file names, whatever recovery makes of it.
+    pub(crate) named: Vec<PathBuf>,
 }
 
 /// What a plugin's file lists as registered, or the refusal of its file.
@@ -668,14 +709,6 @@ pub fn folder_refusals(
     paths: &[&Path],
     folders: &[RecordedFolder],
 ) -> Result<Vec<Refusal>, InstallationError> {
-    folder_refusals_using(paths, folders, disk::exists)
-}
-
-fn folder_refusals_using(
-    paths: &[&Path],
-    folders: &[RecordedFolder],
-    exists: impl Fn(&Path) -> io::Result<bool>,
-) -> Result<Vec<Refusal>, InstallationError> {
     let recorded: BTreeSet<&Path> = folders.iter().map(|folder| folder.path.as_path()).collect();
     let mut refused = Vec::new();
     for path in paths {
@@ -696,15 +729,9 @@ fn folder_refusals_using(
     Ok(refused)
 }
 
-/// Checks reachability before a recorded path can be dropped, even when a file blocks its parent.
+/// Reads the plugin's file and checks that every path it records can be reached, so one below a file
+/// or below a link whose folder is gone is never read as gone and dropped.
 fn read_reachable(path: &Path) -> io::Result<PluginFileRead> {
-    read_reachable_using(path, disk::exists)
-}
-
-fn read_reachable_using(
-    path: &Path,
-    exists: impl Fn(&Path) -> io::Result<bool>,
-) -> io::Result<PluginFileRead> {
     let read = read_plugin_file(path)?;
     match &read {
         PluginFileRead::Read(PluginFile::Committed(file)) => {
@@ -712,7 +739,6 @@ fn read_reachable_using(
                 file.files.iter().map(|entry| &entry.path),
                 file.folders.iter().map(|entry| &entry.path),
                 &file.directories,
-                exists,
             )?;
         }
         PluginFileRead::Read(PluginFile::Pending(file)) => {
@@ -720,7 +746,6 @@ fn read_reachable_using(
                 file.files.iter().map(|entry| &entry.path),
                 file.folders.iter().map(|entry| &entry.path),
                 &file.directories,
-                exists,
             )?;
         }
         _ => {}
@@ -732,7 +757,6 @@ fn check_reachable<'a>(
     files: impl Iterator<Item = &'a PathBuf>,
     folders: impl Iterator<Item = &'a PathBuf>,
     directories: &'a [PathBuf],
-    exists: impl Fn(&Path) -> io::Result<bool>,
 ) -> io::Result<()> {
     for path in files.chain(folders).chain(directories) {
         exists(path)?;
@@ -878,7 +902,7 @@ impl PluginRecord {
             Ok(committed) => committed,
             Err(refusal) => return Ok(InstallOutcome::Refused(vec![refusal])),
         };
-        let targets = read_targets(request, &committed, observe, disk::exists)?;
+        let targets = read_targets(request, &committed)?;
         if !targets.refused.is_empty() {
             return Ok(InstallOutcome::Refused(targets.refused));
         }
@@ -903,7 +927,7 @@ impl PluginRecord {
         check_cleanup: bool,
     ) -> Result<Option<(Committed, bool)>, InstallationError> {
         let path = self.path();
-        let read = read_reachable_using(&path, preflight::exists)?;
+        let read = read_reachable(&path)?;
         if check_cleanup && !matches!(read, PluginFileRead::Refused(_)) {
             preflight::check_staging_files(&path)?;
         }
@@ -916,7 +940,7 @@ impl PluginRecord {
                     pending.folders.iter().map(|folder| folder.path.as_path()),
                 )?;
                 for leftover in leftovers {
-                    if check_cleanup && preflight::exists(&leftover)? {
+                    if check_cleanup && exists(&leftover)? {
                         preflight::check_cleanup_parent(&leftover)?;
                     }
                     preflight::check_emptiable(&leftover)?;
@@ -947,7 +971,7 @@ impl PluginRecord {
         let Some((committed, _)) = self.recorded_for_check(false)? else {
             return Ok(());
         };
-        let targets = read_targets(request, &committed, preflight::observe, preflight::exists)?;
+        let targets = read_targets(request, &committed)?;
         if !targets.refused.is_empty() {
             return Ok(());
         }
@@ -991,7 +1015,7 @@ impl PluginRecord {
         let mut directories = Vec::new();
         if !plan.leaves_folders() {
             for directory in &committed.directories {
-                if preflight::exists(directory)? {
+                if exists(directory)? {
                     directories.push(directory.as_path());
                 }
             }
@@ -1089,21 +1113,8 @@ impl PluginRecord {
     /// The runtime's error for a read that fails, or a startup-file error for a pending line's
     /// file the module cannot read.
     pub fn read(&self) -> Result<RecordedRead, InstallationError> {
-        self.read_using(disk::exists)
-    }
-
-    /// Reads a possible handover recipient, refusing any recorded path under a dangling link.
-    #[cfg(feature = "completion")]
-    pub(crate) fn read_for_handover(&self) -> Result<RecordedRead, InstallationError> {
-        self.read_using(preflight::exists)
-    }
-
-    fn read_using(
-        &self,
-        exists: impl Fn(&Path) -> io::Result<bool>,
-    ) -> Result<RecordedRead, InstallationError> {
         let path = self.path();
-        Ok(match read_reachable_using(&path, exists)? {
+        Ok(match read_reachable(&path)? {
             PluginFileRead::Refused(problem) => {
                 RecordedRead::Refused(Refusal::new(path, problem.into()))
             }
@@ -1125,6 +1136,66 @@ impl PluginRecord {
                 lines: kept(&pending.lines, held_line)?,
                 entries: kept(&pending.entries, held_entry)?,
             },
+        })
+    }
+
+    /// The folders the plugin's file lists of those `concerns` answers for, read without checking that
+    /// any other path in it can be reached, so a plugin with a file for each target can ask whether
+    /// another target uses a folder. A pending file's entry is resolved as recovery would, so the
+    /// answer is the one that target's own run would find. The inner error is the refusal of a file
+    /// the module cannot read.
+    ///
+    /// # Errors
+    ///
+    /// The runtime's error for a read that fails.
+    #[cfg(feature = "skills")]
+    pub(crate) fn listed_folders(
+        &self,
+        concerns: impl Fn(&Path) -> bool,
+    ) -> Result<Result<ListedFolders, Refusal>, InstallationError> {
+        let path = self.path();
+        let mut listed = ListedFolders::default();
+        match read_plugin_file(&path)? {
+            PluginFileRead::Refused(problem) => {
+                return Ok(Err(Refusal::new(path, problem.into())));
+            }
+            PluginFileRead::Missing => {}
+            PluginFileRead::Read(PluginFile::Committed(committed)) => {
+                for folder in committed.folders {
+                    if concerns(&folder.path) {
+                        listed.named.push(folder.path.clone());
+                        listed.folders.push(folder);
+                    }
+                }
+            }
+            PluginFileRead::Read(PluginFile::Pending(pending)) => {
+                for folder in &pending.folders {
+                    if concerns(&folder.path) {
+                        listed.named.push(folder.path.clone());
+                        listed.folders.extend(recovered_folder(folder)?);
+                    }
+                }
+            }
+        }
+        Ok(Ok(listed))
+    }
+
+    /// The path of every folder a pending plugin's file names, whatever recovery makes of it, and
+    /// none for a file that is not pending. A run that deletes a folder drops each such entry of it,
+    /// which recovery would take for the stopped run's own once nothing is at the path.
+    ///
+    /// # Errors
+    ///
+    /// The runtime's error for a read that fails.
+    #[cfg(feature = "skills")]
+    pub(crate) fn pending_folders(&self) -> Result<Vec<PathBuf>, InstallationError> {
+        Ok(match read_plugin_file(&self.path())? {
+            PluginFileRead::Read(PluginFile::Pending(pending)) => pending
+                .folders
+                .into_iter()
+                .map(|folder| folder.path)
+                .collect(),
+            _ => Vec::new(),
         })
     }
 
@@ -1331,8 +1402,6 @@ fn released_files(release: &[PathBuf]) -> BTreeSet<&Path> {
 fn read_targets(
     request: &InstallRequest,
     committed: &Committed,
-    observe: impl Fn(&Path) -> io::Result<Observed>,
-    exists: impl Fn(&Path) -> io::Result<bool>,
 ) -> Result<Targets, InstallationError> {
     let observed = request
         .files
@@ -1344,7 +1413,7 @@ fn read_targets(
         .iter()
         .map(|folder| folder.path.as_path())
         .collect();
-    let folder_refusals = folder_refusals_using(&folder_paths, &committed.folders, exists)?;
+    let folder_refusals = folder_refusals(&folder_paths, &committed.folders)?;
     let replaced = unique(folder_refusals.iter().map(|refusal| refusal.path.clone()));
     let lines = plan_lines(
         &LineListing {
@@ -1407,8 +1476,7 @@ fn read_targets(
 fn removable_files(files: &[CommittedFile]) -> Result<Vec<&Path>, InstallationError> {
     let mut removable = Vec::new();
     for file in files {
-        if matches!(preflight::observe(&file.path)?, Observed::File { digest, .. } if digest == file.digest)
-        {
+        if matches!(observe(&file.path)?, Observed::File { digest, .. } if digest == file.digest) {
             removable.push(file.path.as_path());
         }
     }
@@ -1427,7 +1495,7 @@ fn removable_files(files: &[CommittedFile]) -> Result<Vec<&Path>, InstallationEr
 fn removable_folders(folders: &[RecordedFolder]) -> Result<Vec<&Path>, InstallationError> {
     let mut removable = Vec::new();
     for folder in folders {
-        if changed_references(folder)?.is_empty() && preflight::exists(&folder.path)? {
+        if changed_references(folder)?.is_empty() && exists(&folder.path)? {
             removable.push(folder.path.as_path());
         }
     }
@@ -1536,11 +1604,24 @@ fn plan_folders(request: &InstallRequest, recorded: &[RecordedFolder]) -> Folder
         removals: Vec::new(),
     };
     let written = |path: &Path| {
-        let folder = request.folders.iter().find(|folder| folder.path == path)?;
-        Some(folder_digests(&folder.files))
+        let folder = request.folders.iter().find(|folder| folder.path == path);
+        let again = || {
+            request
+                .record_again
+                .iter()
+                .find(|folder| folder.path == path)
+        };
+        folder.map_or_else(
+            || again().and_then(|folder| folder.files.clone()),
+            |folder| Some(folder_digests(&folder.files)),
+        )
     };
     for held in recorded {
         let intended = written(&held.path);
+        if intended.is_none() && request.release_folders.contains(&held.path) {
+            plan.pending.push(kept_folder(held));
+            continue;
+        }
         if intended.is_none() && !request.remove.contains(&held.path) {
             plan.pending.push(kept_folder(held));
             plan.committed.push(held.clone());
@@ -1684,7 +1765,7 @@ fn plan_install(
 }
 
 /// The plan of an uninstall: an install's that lists nothing, removing the folders the request names,
-/// or every recorded one when it names no list.
+/// or every one it does not release when it names no list.
 fn plan_uninstall(
     request: &UninstallRequest,
     committed: &Committed,
@@ -1701,7 +1782,10 @@ fn plan_uninstall(
         lines: unlisted_actions(&committed.lines, &released_files(&request.release))?,
         entries: entries.actions,
     };
-    plan_install(&InstallRequest::new().remove(removing), committed, targets)
+    let request = InstallRequest::new()
+        .remove(removing)
+        .release_folders(request.release_folders.iter().cloned());
+    plan_install(&request, committed, targets)
 }
 
 /// The writes of an install, which do not stop between targets once the pending file is written:

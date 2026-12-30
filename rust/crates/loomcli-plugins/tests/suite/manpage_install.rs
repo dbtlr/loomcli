@@ -549,3 +549,31 @@ async fn a_home_with_repeated_separators_installs_under_the_folded_folder() {
             .collect::<Vec<_>>()
     );
 }
+
+#[tokio::test]
+async fn a_recorded_page_below_a_link_whose_folder_is_gone_fails_every_child_naming_the_page() {
+    for child in ["install", "update", "uninstall"] {
+        let box_ = sandbox();
+        let folder = folder_of(&box_.home);
+        let gone = box_.root.join("gone");
+        fs::create_dir(&gone).unwrap();
+        fs::create_dir_all(folder.parent().unwrap()).unwrap();
+        symlink(&gone, &folder).unwrap();
+        let first = run(&box_, &["manpage", "install"], &Scenario::default()).await;
+        assert_eq!(first.status, 0, "{}", first.stderr);
+        fs::remove_dir_all(&gone).unwrap();
+        let before = fs::read_to_string(record_path(&box_)).unwrap();
+        let result = run(&box_, &["manpage", child], &Scenario::default()).await;
+        assert_eq!(result.status, 1, "{child}: {}", result.stderr);
+        assert_eq!(result.stdout, "");
+        assert_eq!(
+            result.stderr,
+            format!(
+                "Cannot reach {} because one of its folders is a link to a folder that does not exist. Create that folder or remove the link, then run the command again.\n",
+                folder.join("notes.1").display()
+            ),
+            "{child}"
+        );
+        assert_eq!(fs::read_to_string(record_path(&box_)).unwrap(), before);
+    }
+}

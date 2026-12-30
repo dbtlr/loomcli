@@ -203,9 +203,12 @@ interface UninstallRequest extends RecordChange {
   /**
    * The recorded folders the run removes. Every other one stays, on disk and in the record, one
    * another run recorded since the plugin last read the file included. An install that leaves the
-   * list out removes none, and an uninstall that leaves it out removes every one.
+   * list out removes none, and an uninstall that leaves it out removes every one it does not
+   * release.
    */
   readonly remove?: readonly string[];
+  /** The recorded folders the run drops from the plugin's file, reading and writing nothing in them. */
+  readonly releaseFolders?: readonly string[];
   readonly release?: readonly string[];
   /** The recorded JSON entries the run drops from the plugin's file, reading no file for them. */
   readonly releaseEntries?: readonly JsonEntry[];
@@ -248,6 +251,11 @@ function removeIfPresent(path: string, log: Log): void {
 interface InstallRequest extends UninstallRequest {
   readonly files: readonly InstalledFile[];
   readonly folders?: readonly InstalledFolder[];
+  /**
+   * Recorded folders with the files another of the plugin's records lists there, which this one
+   * then records in place of its own. The run reads and writes nothing in them.
+   */
+  readonly recordAgain?: readonly RecordedFolder[];
   readonly force?: boolean;
   readonly lines?: readonly InstalledLine[];
   readonly update?: boolean;
@@ -551,14 +559,22 @@ function keptFolder({ files, path }: RecordedFolder): PendingFolder {
     : { intended: files, path, prior: files };
 }
 
+/** What a run lists of folders: those it writes, removes, releases, and records again. */
+type ListedFolders = Pick<Listed, 'folders' | 'remove' | 'releaseFolders' | 'recordAgain'>;
+
 /** What an install does to each folder: the pending and committed entries, and the removals. */
 function planFolders(
-  { folders, remove }: Pick<Listed, 'folders' | 'remove'>,
+  { folders, recordAgain, releaseFolders, remove }: ListedFolders,
   recorded: readonly RecordedFolder[],
 ) {
-  const listed = new Map(folders.map(({ files, path }) => [path, folderDigests(files)]));
   const priors = new Map(recorded.map((folder) => [folder.path, folder]));
-  const isKept = (path: string) => !remove.has(path) && !listed.has(path);
+  const again = recordAgain.filter(({ path }) => priors.has(path));
+  const listed = new Map([
+    ...again.flatMap(({ files, path }) => (files === undefined ? [] : [[path, files] as const])),
+    ...folders.map(({ files, path }) => [path, folderDigests(files)] as const),
+  ]);
+  const isReleased = (path: string) => releaseFolders.has(path) && !listed.has(path);
+  const isKept = (path: string) => !remove.has(path) && !listed.has(path) && !isReleased(path);
   const written = folders.map(({ path }) => path).filter((path) => !priors.has(path));
   const everyPath = [...priors.keys(), ...written];
   return {
@@ -572,7 +588,7 @@ function planFolders(
     }),
     pending: everyPath.map((path): PendingFolder => {
       const prior = priors.get(path);
-      return prior !== undefined && isKept(path)
+      return prior !== undefined && (isKept(path) || isReleased(path))
         ? keptFolder(prior)
         : {
             intended: listed.get(path) ?? null,
@@ -580,7 +596,9 @@ function planFolders(
             prior: prior === undefined ? null : (prior.files ?? 'path'),
           };
     }),
-    removals: recorded.filter(({ path }) => !listed.has(path) && !isKept(path)),
+    removals: recorded.filter(
+      ({ path }) => remove.has(path) && !listed.has(path) && !isReleased(path),
+    ),
   };
 }
 
@@ -591,13 +609,13 @@ function planFolders(
  */
 function planInstall(
   targets: readonly { file: InstalledFile; prior: string | null }[],
-  { folders, remove }: Pick<Listed, 'folders' | 'remove'>,
+  listing: ListedFolders,
   committed: Committed,
 ): InstallPlan {
   const listed = new Set(targets.map(({ file }) => file.path));
   const created = [
     ...new Set(
-      [...targets.map(({ file }) => file.path), ...folders.map(({ path }) => path)].flatMap(
+      [...targets.map(({ file }) => file.path), ...listing.folders.map(({ path }) => path)].flatMap(
         missingParents,
       ),
     ),
@@ -613,7 +631,7 @@ function planInstall(
     ...written,
     ...removals.map(({ digest, path }) => ({ intended: null, path, prior: digest })),
   ];
-  const planned = planFolders({ folders, remove }, committed.folders);
+  const planned = planFolders(listing, committed.folders);
   return {
     committed: {
       directories,
@@ -672,13 +690,16 @@ function withEntries(plan: InstallPlan, actions: readonly EntryAction[]): Instal
 }
 
 /**
- * What an install lists: its files, its folders, the recorded folders it removes, whether it may take over an unrecorded folder, its
+ * What an install lists: its files, its folders, the recorded folders it removes, releases, and
+ * records again, whether it may take over an unrecorded folder, its
  * startup lines with the releases and the update mark, its JSON entries, and the mode of the directories it creates.
  */
 interface Listed {
   readonly files: readonly InstalledFile[];
   readonly folders: readonly InstalledFolder[];
   readonly remove: ReadonlySet<string>;
+  readonly releaseFolders: ReadonlySet<string>;
+  readonly recordAgain: readonly RecordedFolder[];
   readonly force: boolean;
   readonly lines: LineListing;
   readonly entries: EntryListing;
@@ -753,6 +774,8 @@ function listedOf(request: Omit<InstallRequest, 'log' | 'signal'>): Listed {
       release: new Set(request.release),
       update: request.update === true,
     },
+    recordAgain: request.recordAgain ?? [],
+    releaseFolders: new Set(request.releaseFolders),
     remove: new Set(request.remove),
   };
 }
@@ -1022,11 +1045,12 @@ function carryOutRemovals(
  * target cannot reach or remove fails the run with nothing removed. A refusal is left to the
  * uninstall, which reports it.
  */
-function checkUninstall(
-  request: RecordRequest & Pick<UninstallRequest, 'release' | 'releaseEntries' | 'remove'>,
-): void {
+function checkUninstall(request: RecordRequest & Removing): void {
   prepareUninstall(pluginFilePath(request.record, request.plugin), request);
 }
+
+/** What an uninstall request names to remove and to release. */
+type Removing = Pick<UninstallRequest, 'release' | 'releaseEntries' | 'releaseFolders' | 'remove'>;
 
 /** What an uninstall read before it removes anything: the plugin's file, its removals, and its lines. */
 interface UninstallPlan {
@@ -1040,22 +1064,31 @@ interface UninstallPlan {
 
 /**
  * What an uninstall removes of what the plugin's file records: the plan of an install that lists
- * nothing, removing the folders the request names, or every recorded one when it gives no list.
+ * nothing, removing the folders the request names, or every one it does not release when it gives no list.
  */
 function planUninstall(
   found: Found,
-  {
-    release,
-    releaseEntries,
-    remove,
-  }: Pick<UninstallRequest, 'release' | 'releaseEntries' | 'remove'>,
+  { release, releaseEntries, releaseFolders, remove }: Removing,
 ): UninstallPlan {
   const { committed } = found;
   const entries = unlistedEntryActions(committed.entries, releaseEntries ?? []);
   const lines = unlistedActions(committed.lines, new Set(release));
+  const releasing = new Set(releaseFolders);
   const removing = new Set(remove ?? committed.folders.map((folder) => folder.path));
   const emptied = withEntries(
-    withLines(planInstall([], { folders: [], remove: removing }, committed), lines),
+    withLines(
+      planInstall(
+        [],
+        {
+          folders: [],
+          recordAgain: [],
+          releaseFolders: releasing,
+          remove: removing,
+        },
+        committed,
+      ),
+      lines,
+    ),
     entries,
   );
   return {
@@ -1077,7 +1110,7 @@ function planUninstall(
  */
 function prepareUninstall(
   path: string,
-  request: Pick<UninstallRequest, 'release' | 'releaseEntries' | 'remove'>,
+  request: Removing,
 ): UninstallPlan | { readonly refused: Refusal<RecordRefusalReason> } {
   const found = examine(path);
   if ('refused' in found) {
@@ -1184,6 +1217,56 @@ function readRecorded(request: RecordRequest): RecordedRead {
     ...(entries.length === EMPTY ? {} : { entries }),
     status: 'read',
   };
+}
+
+/** The folders a plugin's file lists of those asked about, or the refusal of its file. */
+type FoldersRead =
+  | { readonly status: 'refused'; readonly refused: Refusal<RecordRefusalReason> }
+  | {
+      readonly status: 'read';
+      /** Each one recorded, a pending one as recovery would resolve it. */
+      readonly folders: readonly RecordedFolder[];
+      /** The path of each one the file names, whatever recovery makes of it. */
+      readonly named: readonly string[];
+    };
+
+/**
+ * The folders a plugin's file lists of those `concerns` answers for, read without checking that any
+ * other path in it can be reached, so a plugin with a file for each target can ask whether another
+ * target uses a folder. A pending file's entry is resolved as recovery would, so the answer is the
+ * one that target's own run would find.
+ */
+function listedFolders(request: RecordRequest, concerns: (path: string) => boolean): FoldersRead {
+  const path = pluginFilePath(request.record, request.plugin);
+  const read = readPluginFile(path);
+  if (read.kind === 'refused') {
+    return { refused: { path, reason: read.reason }, status: 'refused' };
+  }
+  if (read.kind === 'missing') {
+    return { folders: [], named: [], status: 'read' };
+  }
+  const { file } = read;
+  const concerned = ({ path: folder }: { readonly path: string }) => concerns(folder);
+  return {
+    folders:
+      file.state === 'pending'
+        ? file.folders.filter(concerned).flatMap(recoveredFolder)
+        : file.folders.filter(concerned),
+    named: file.folders.filter(concerned).map(({ path: folder }) => folder),
+    status: 'read',
+  };
+}
+
+/**
+ * The path of every folder a pending plugin's file names, whatever recovery makes of it, and none
+ * for a file that is not pending. A run that deletes a folder drops each such entry of it, which
+ * recovery would take for the stopped run's own once nothing is at the path.
+ */
+function pendingFolders(request: RecordRequest): readonly string[] {
+  const read = readPluginFile(pluginFilePath(request.record, request.plugin));
+  return read.kind === 'read' && read.file.state === 'pending'
+    ? read.file.folders.map(({ path }) => path)
+    : [];
 }
 
 /**
@@ -1378,6 +1461,8 @@ export {
   folderRefusals,
   hasPendingRecord,
   install,
+  listedFolders,
+  pendingFolders,
   readRecorded,
   readRegistration,
   recordedDirectories,

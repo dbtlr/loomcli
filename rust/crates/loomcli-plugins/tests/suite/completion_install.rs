@@ -1391,3 +1391,32 @@ async fn pwsh_is_found_on_path_by_the_bytes_of_its_folder() {
     assert!(!b.root.join("pwsh.log").exists());
     assert_eq!(b.trees(), before);
 }
+
+#[tokio::test]
+async fn a_recorded_script_below_a_link_whose_folder_is_gone_fails_every_child_naming_the_script() {
+    for args in [&["install", "zsh"][..], &["update"], &["uninstall", "zsh"]] {
+        let b = Sandbox::new();
+        let script = b.script("zsh");
+        let folder = script.parent().unwrap().to_path_buf();
+        let gone = b.root.join("gone");
+        fs::create_dir(&gone).unwrap();
+        fs::create_dir_all(folder.parent().unwrap()).unwrap();
+        symlink(&gone, &folder).unwrap();
+        let install = completion_run(&b, &["install", "zsh"]).await;
+        assert_eq!(install.status, 0, "{}", install.stderr);
+        fs::remove_dir_all(&gone).unwrap();
+        let before = b.recorded("zsh");
+        let result = completion_run(&b, args).await;
+        assert_eq!(result.status, 1, "{args:?}: {}", result.stderr);
+        assert_eq!(result.stdout, "");
+        assert_eq!(
+            result.stderr,
+            format!(
+                "Cannot reach {} because one of its folders is a link to a folder that does not exist. Create that folder or remove the link, then run the command again.\n",
+                script.display()
+            ),
+            "{args:?}"
+        );
+        assert_eq!(b.recorded("zsh"), before);
+    }
+}

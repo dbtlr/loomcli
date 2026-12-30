@@ -18,11 +18,12 @@ interface Removal {
   readonly entry: Wanted;
 }
 
-/** The uninstall that names the folders the child removes. */
+/** The uninstall that names the folders the child removes and those it releases. */
 function removalOf({ entry, record }: Pick<Removal, 'entry' | 'record'>) {
   return {
     plugin: recordName(entry.place.target),
     record,
+    releaseFolders: entry.releasing.map(({ path }) => path),
     remove: entry.removing.map(({ path }) => path),
   };
 }
@@ -32,7 +33,14 @@ function checkRemoval(removal: Pick<Removal, 'entry' | 'record'>): void {
   checkUninstall(removalOf(removal));
 }
 
-/** Removes the target's folders the child acts on through the module, and states each. */
+/** States each folder a child released, after the module dropped it from the target's record. */
+async function stateReleased(run: ChildRun, { releasing }: Wanted): Promise<void> {
+  for (const { say } of releasing) {
+    await say?.(run);
+  }
+}
+
+/** Removes and releases the target's folders the child acts on through the module, and states each. */
 async function removeFolders({ entry, record, run }: Removal): Promise<void> {
   const outcome = uninstall({
     ...removalOf({ entry, record }),
@@ -45,15 +53,16 @@ async function removeFolders({ entry, record, run }: Removal): Promise<void> {
       skillsPhrase('recordUnreadable', run.name, refused?.path ?? record, 'uninstall'),
     );
   }
-  for (const { path } of entry.removing) {
+  for (const { path, shown = path } of entry.removing) {
     await (outcome.kept.includes(path)
-      ? run.warn(skillsPhrase('modifiedKept', run.name, path))
+      ? run.warn(skillsPhrase('modifiedKept', run.name, shown))
       : run.info(
           outcome.removed.includes(path)
-            ? skillsPhrase('removedFolder', path)
-            : skillsPhrase('folderGone', path),
+            ? skillsPhrase('removedFolder', shown)
+            : skillsPhrase('folderGone', shown),
         ));
   }
+  await stateReleased(run, entry);
 }
 
-export { checkRemoval, removeFolders };
+export { checkRemoval, removeFolders, stateReleased };

@@ -271,7 +271,8 @@ fn single_line(text: &str) -> String {
 fn is_unchanged(unit: &Path, text: &str, files: &[CommittedFile]) -> Result<bool, Error> {
     let digest = digest_of(text.as_bytes());
     let listed = matches!(files, [only] if only.path == unit && only.digest == digest);
-    Ok(listed && matches!(observe(unit)?, Observed::File { digest: held, .. } if held == digest))
+    Ok(listed
+        && matches!(observe(unit).map_err(InstallationError::from)?, Observed::File { digest: held, .. } if held == digest))
 }
 
 /// States the recorded files the module removed, and those it kept because they changed.
@@ -317,7 +318,8 @@ async fn write_unit<R>(
 fn give_unit_mode(unit: &Unit<'_>) -> Result<(), Error> {
     let path = &unit.path;
     let wanted = unit_mode(&unit.scope);
-    if matches!(observe(path)?, Observed::File { mode, .. } if mode != wanted) {
+    if matches!(observe(path).map_err(InstallationError::from)?, Observed::File { mode, .. } if mode != wanted)
+    {
         fs::set_permissions(path, fs::Permissions::from_mode(wanted)).map_err(|error| {
             let another = owned_by_another(path, unit.uid);
             unit_mode_failure(path, another, error, || {

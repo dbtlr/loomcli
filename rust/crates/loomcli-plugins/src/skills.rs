@@ -134,6 +134,7 @@ mod references;
 mod removals;
 mod selection;
 mod settings;
+mod shared_folders;
 mod status;
 mod target_plan;
 mod targets;

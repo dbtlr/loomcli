@@ -135,6 +135,29 @@ function modifiedKept(name: string, folder: string): string {
   return `${shownPath(folder)} was left in place, because command references in it changed since ${shown(name)} skills install wrote them. Copy what you want to keep, then remove the folder.`;
 }
 
+/** The line of a folder the other target uses, with the step that removes it there. */
+function sharedKept(folder: string, target: string, uninstall: string): string {
+  return `${shownPath(folder)} was left in place, because it is the same folder as the skill installed for ${shown(target)}. Run ${shown(uninstall)} to remove it.`;
+}
+/** The line of such a folder whose command references changed. */
+function sharedModifiedKept(
+  name: string,
+  folder: string,
+  target: string,
+  uninstall: string,
+): string {
+  return `${shownPath(folder)} was left in place, because it is the same folder as the skill installed for ${shown(target)}, and command references in it changed since ${shown(name)} skills install wrote them. Copy what you want to keep, then run ${shown(uninstall)}.`;
+}
+/** The failure of a child that cannot read whether the other target uses a folder it would remove. */
+function sharedRecordUnreadable(
+  name: string,
+  record: string,
+  target: string,
+  folder: string,
+): string {
+  return `${shownPath(record)} cannot be read, so ${shown(name)} cannot tell whether ${shown(target)} uses ${shownPath(folder)}. Repair or remove that file, then run the command again.`;
+}
+
 /** The note under a project skill that is missing, with the step that installs it. */
 function projectSkillMissing(install: string): string {
   return `Run ${install} to install it.`;
@@ -239,6 +262,9 @@ export {
   referenceChanged,
   replacedModified,
   modifiedKept,
+  sharedKept,
+  sharedModifiedKept,
+  sharedRecordUnreadable,
   globalSkillMissing,
   globalSkillModified,
   globalSkillOutdated,
