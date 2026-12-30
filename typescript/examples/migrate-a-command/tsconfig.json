@@ -1,0 +1,12 @@
+{
+  "extends": "../tsconfig.lesson.json",
+  // Bun runs this program from source. The files kept from the original import without extensions,
+  // were written without `noUncheckedIndexedAccess`, and use Bun's Node globals.
+  "compilerOptions": {
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "noUncheckedIndexedAccess": false,
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts"]
+}

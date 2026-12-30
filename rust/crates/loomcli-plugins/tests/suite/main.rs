@@ -95,6 +95,8 @@ mod dotenv_plugin;
 ))]
 mod external_commands;
 #[cfg(feature = "format")]
+mod format_beside_own_views;
+#[cfg(feature = "format")]
 mod format_fields;
 #[cfg(feature = "format")]
 mod format_plugin;
