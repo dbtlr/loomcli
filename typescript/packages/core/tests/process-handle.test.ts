@@ -364,6 +364,25 @@ test('the real handle knows its own process and whether another one runs', async
   expect(handle.isRunning?.(1)).toBe(true);
 });
 
+test.runIf(process.platform === 'linux')(
+  'a killed process its parent has not collected is not running',
+  async () => {
+    const handle = processHandle();
+    // The shell becomes a sleep, which never collects the child it was given.
+    const parent = spawn('sh', ['-c', 'sleep 60 & echo $!; exec sleep 60']);
+    const [line] = await once(parent.stdout, 'data');
+    const pid = Number(String(line));
+    expect(handle.isRunning?.(pid)).toBe(true);
+    process.kill(pid, 'SIGKILL');
+    await vi.waitFor(() => {
+      expect(handle.isRunning?.(pid)).toBe(false);
+    });
+    // The system still knows the number, which is why signal 0 alone would answer that it runs.
+    expect(process.kill(pid, 0)).toBe(true);
+    parent.kill('SIGKILL');
+  },
+);
+
 test('a supplied pid and isRunning replace the process’s own', () => {
   const handle = processHandle({ isRunning: () => false, pid: undefined });
   expect([handle.pid, handle.isRunning?.(process.pid)]).toEqual([undefined, false]);

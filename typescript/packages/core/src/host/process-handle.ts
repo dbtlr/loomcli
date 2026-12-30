@@ -841,13 +841,31 @@ function publishToProcess(name: string, value: string): void {
 }
 
 /**
+ * The fields of a Linux process's `/proc` status line after its command name, which may hold spaces
+ * and parentheses, or none where the line cannot be read.
+ */
+function statusFields(of: number | 'self'): readonly string[] {
+  try {
+    const line = readFileSync(`/proc/${of}/stat`, 'utf8');
+    return line.slice(line.lastIndexOf(')') + 2).split(' ');
+  } catch {
+    return [];
+  }
+}
+
+/** The states of a process that has ended and whose parent has yet to collect it. */
+const endedStates = new Set(['X', 'Z']);
+
+/**
  * Whether a process with this number is running. Signal 0 delivers nothing and only asks, and the
- * system refuses it with `EPERM` for a running process of another user's.
+ * system refuses it with `EPERM` for a running process of another user's. It accepts the signal for
+ * a process that has ended until its parent collects it, which Linux tells apart in `/proc`.
  */
 function isRunning(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
+    const [state = ''] = process.platform === 'linux' ? statusFields(pid) : [];
+    return !endedStates.has(state);
   } catch (error) {
     return error instanceof Error && 'code' in error && error.code === 'EPERM';
   }
@@ -1020,13 +1038,8 @@ const foregroundField = 5;
  * process group, session, terminal, and the terminal's foreground process group.
  */
 function procIds(): JobIds | undefined {
-  try {
-    const line = readFileSync('/proc/self/stat', 'utf8');
-    const fields = line.slice(line.lastIndexOf(')') + 2).split(' ');
-    return jobIds(fields[groupField], fields[foregroundField]);
-  } catch {
-    return undefined;
-  }
+  const fields = statusFields('self');
+  return jobIds(fields[groupField], fields[foregroundField]);
 }
 
 /** The ids `ps` reports where there is no `/proc`, such as macOS and the BSDs. */
