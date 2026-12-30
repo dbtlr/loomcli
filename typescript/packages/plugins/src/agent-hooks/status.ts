@@ -6,7 +6,7 @@ import { phrasedData } from '@loomcli/core';
 import type { Phrase } from '@loomcli/core';
 
 import { hooksPhrase } from './phrases.js';
-import { prepare, surveyAgent } from './survey.js';
+import { check, prepare, surveyAgent } from './survey.js';
 import type { ChildRun, Declared, Recorded, Survey } from './survey.js';
 import type { AgentHookAgent, AgentHookStatus } from './types.js';
 
@@ -67,7 +67,7 @@ function noticesOf(name: string, { agent, unwritten }: Survey): readonly Phrase[
 
 /** `hooks status`: the named agent, or every one found or recorded, in table order. */
 async function hooksStatus(run: ChildRun, named: AgentHookAgent | undefined): Promise<Report> {
-  const prepared = prepare(run, 'status', named);
+  const prepared = prepare(check(run, 'status', named));
   const acts = ({ agent, recorded }: Recorded) =>
     named !== undefined || agent.found || recorded.length > none;
   const surveys = prepared.agents.filter(acts).map((acted) => surveyAgent(prepared, acted));

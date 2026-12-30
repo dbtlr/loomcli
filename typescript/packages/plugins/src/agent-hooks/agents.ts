@@ -61,5 +61,8 @@ function recordName(agent: AgentHookAgent): string {
   return `agent-hooks.${agent}`;
 }
 
-export { agentIn, agentNames, directoryOf, recordName, selectedAgents };
+/** The plugin's lock in the installation record, which covers every agent's file. */
+const lockName = 'agent-hooks';
+
+export { agentIn, agentNames, directoryOf, lockName, recordName, selectedAgents };
 export type { Agent };

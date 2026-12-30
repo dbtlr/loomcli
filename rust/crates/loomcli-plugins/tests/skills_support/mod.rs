@@ -4,8 +4,6 @@
 
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-mod interrupted;
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -20,8 +18,6 @@ use loomcli_core::{
 };
 use loomcli_plugins::skills::{Skill, SkillFile, Skills, skills};
 use loomcli_testing::{MockFields, MockProcess, MockTerminal, mock_process};
-
-use self::interrupted::Interrupted;
 
 pub type App = Application<NoInputs, NoResult, Group>;
 
@@ -295,18 +291,6 @@ pub async fn run_application(
     let process = process_of(sandbox, argv, scenario);
     let handle = Arc::clone(&process) as Arc<dyn ProcessHandle>;
     run_on(application, &process, handle).await
-}
-
-/// Runs `notes ...argv`, and lets another run act once this one wrote its first line to stderr.
-pub async fn run_interrupted(
-    sandbox: &Sandbox,
-    argv: &[&str],
-    scenario: &Scenario,
-    act: impl FnOnce() + Send + 'static,
-) -> Ran {
-    let process = process_of(sandbox, argv, scenario);
-    let handle = Arc::new(Interrupted::new(Arc::clone(&process), act));
-    run_on(&application(sandbox, scenario), &process, handle).await
 }
 
 /// Runs an application on a handle and answers what the mock process behind it recorded.

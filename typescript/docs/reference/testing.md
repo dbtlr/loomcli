@@ -246,6 +246,8 @@ test('sum writes each question once the answer before it is read', async () => {
   | `libc`      | `glibc` when `platform` is `linux`, and `undefined` otherwise    |
   | `runtime`   | `{ name: 'node', version: '24.0.0' }`, whichever runtime runs the test; a supplied `runtime: undefined` leaves the handle with none |
   | `uid`       | `1000`                                                           |
+  | `pid`       | `4242`                                                           |
+  | `isRunning` | answers `true` for the mock's own `pid` and `false` for any other, so no answer comes from the machine; a test that needs another process running supplies its own |
   | `timeZone`  | `UTC`                                                            |
   | `locale`    | none, so the run reads its locale from `env` through [`resolveLocale`](../../../docs/core/localization.md#the-locale): `en` unless `env` sets `LC_ALL`, `LC_MESSAGES`, or `LANG`. A supplied `locale` is normalized by the same rule, and the empty string reads as none |
   | `program`   | `['/loom-test/runtime', '/loom-test/app.js']`                    |

@@ -316,6 +316,7 @@ pub(super) async fn install_shell(run: &ChildRun, argument: Option<Shell>) -> Re
     let shell = selected_shell(&run.name, &run.host, argument)?;
     let place = place_of(run, shell)?;
     let record = record_directory(&run.name, &run.host)?;
+    let _turn = run.turn(&record).await?;
     let recorded = read_shell(run, &record, shell, Verb::Install)?;
     refuse_in_the_way(
         run,

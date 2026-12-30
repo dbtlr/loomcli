@@ -39,11 +39,21 @@ function jsonFileChanged(path: string): string {
   return `Cannot change ${shownPath(path)} because it changed while it was being read. Run the command again.`;
 }
 
+/** What a command says once while another changes the files it would. */
+const waitingForAnother = 'Waiting for another command to finish changing the same files.';
+
+/** A command that waited for another as long as it may. A lock its process no longer explains goes by hand. */
+function changedByAnother(lock: string): string {
+  return `Cannot change the installed files because another command is still changing them. Wait for that command to finish, then run the command again. If no other command is running, delete ${shownPath(lock)} first.`;
+}
+
 export {
+  changedByAnother,
   folderChangedMeanwhile,
   jsonFileChanged,
   pathBlocked,
   pathDangling,
   readUnreadable,
+  waitingForAnother,
   writeUnwritable,
 };

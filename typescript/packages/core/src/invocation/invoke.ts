@@ -110,9 +110,11 @@ function fieldsOf(host: Host): HandleFacts {
     directory: ceiling === undefined ? { cwd } : { ceiling, cwd },
     env,
     home,
+    isRunning: host.isRunning,
     // The call reads its run's C library only when its own code reads it.
     libc: () => host.libc,
     locale: host.locale ?? resolveLocale(env),
+    pid: host.pid,
     platform,
     program,
     release: { facts: host.release },

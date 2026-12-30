@@ -124,6 +124,13 @@ async function run(box: Box, argv: string[], scenario: Scenario = {}) {
   return await fixtureRun(argv, { ...facts, programs });
 }
 
+/** The files under a folder. A command that took its turn can leave the record's folder empty. */
+function filesUnder(root: string): string[] {
+  return readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map(({ name }) => name);
+}
+
 /** The lines a run wrote to stderr, each with any lane glyph and the space after it removed. */
 function lines(stderr: string): string[] {
   return stderr
@@ -823,7 +830,7 @@ describe('a startup file the plugin cannot change', () => {
       `${startup} is not a file, so jsonkit cannot add its startup line. Remove it, then run jsonkit completion install again.`,
     ]);
     expect(readdirSync(box.data)).toEqual([]);
-    expect(readdirSync(box.state)).toEqual([]);
+    expect(filesUnder(box.state)).toEqual([]);
   });
 
   /** Each way a startup file is one the process may not change, set up before the install. */
@@ -1810,7 +1817,7 @@ describe('PowerShell', () => {
     expect(result.status).toBe(1);
     expect(lines(result.stderr)).toEqual([sentence]);
     expect(readdirSync(box.data)).toEqual([]);
-    expect(readdirSync(box.state)).toEqual([]);
+    expect(filesUnder(box.state)).toEqual([]);
   });
 
   it.each([

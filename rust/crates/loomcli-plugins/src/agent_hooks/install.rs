@@ -5,7 +5,7 @@ use loomcli_core::{Build, Error, FatalError};
 
 use super::change::{changed_codex, declared_row, unwritten_row};
 use super::entry::HOOKS_MEMBER;
-use super::survey::{ChildRun, Prepared, Recorded, Survey, prepare, record_refusal};
+use super::survey::{ChildRun, Prepared, Recorded, Survey, check, prepare, record_refusal, turn};
 use super::types::{AgentHookAgent, AgentHookChange, AgentHookChangeKind, AgentHookState};
 use super::{Child, messages};
 use crate::installation::{
@@ -149,7 +149,9 @@ pub(super) async fn install_hooks(
     run: &ChildRun<'_, AgentHookChange>,
     named: Option<AgentHookAgent>,
 ) -> Result<Vec<AgentHookChange>, Error> {
-    let prepared = prepare(run, Child::Install, named)?;
+    let checked = check(run, Child::Install, named)?;
+    let _turn = turn(run, &checked).await?;
+    let prepared = prepare(run, checked)?;
     let surveys = found_agents(&prepared, named)?
         .into_iter()
         .map(|recorded| prepared.survey_agent(recorded))

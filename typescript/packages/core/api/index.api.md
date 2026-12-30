@@ -905,8 +905,10 @@ export interface Host {
     cwd: string;
     env: Record<string, string | undefined>;
     home: string;
+    readonly isRunning?: ((pid: number) => boolean) | undefined;
     readonly libc: 'glibc' | 'musl' | undefined;
     readonly locale?: string | undefined;
+    readonly pid?: number | undefined;
     platform: string;
     program: readonly string[];
     raise: (signal: 'SIGINT' | 'SIGQUIT' | 'SIGTSTP') => boolean;
@@ -1589,8 +1591,10 @@ export interface ProcessHandle {
     readonly env: Readonly<Record<string, string | undefined>>;
     exitCode: ExitCode | undefined;
     readonly home: string;
+    isRunning?(pid: number): boolean;
     readonly libc: 'glibc' | 'musl' | undefined;
     readonly locale?: string | undefined;
+    readonly pid?: number | undefined;
     readonly platform: string;
     readonly program: readonly string[];
     readonly publishEnv?: (name: string, value: string) => void;

@@ -64,6 +64,7 @@
 //! | The home folder, or its refusal | [`required_home`], [`home_refusal`], [`home_of`], [`absolute_variable`] |
 //! | The program's words or a path as text, or the refusal of one outside UTF-8 | [`required_program`], [`required_text`] |
 //! | One plugin's file | [`PluginRecord::new`]`(record, plugin)` |
+//! | Take turns with other commands, before the first read | `take_turn` |
 //! | Install files, folders, startup lines, JSON entries | [`PluginRecord::install`] with an [`InstallRequest`] |
 //! | Check whether an install can write, without changing files | `PluginRecord::check_install` with an [`InstallRequest`] |
 //! | Check whether an uninstall can remove, without changing files | `PluginRecord::check_uninstall` with an [`UninstallRequest`] |
@@ -159,6 +160,13 @@ mod files;
 mod folders;
 mod json_text;
 mod lines;
+#[cfg(any(
+    feature = "agent-hooks",
+    feature = "completion",
+    feature = "manpage",
+    feature = "skills"
+))]
+mod lock;
 pub(crate) mod messages;
 #[cfg(any(
     feature = "agent-hooks",
@@ -209,6 +217,13 @@ pub(crate) use folders::{changed_references, stale_files};
 #[cfg(feature = "agent-hooks")]
 pub(crate) use json_text::{equal_json, read_strict};
 pub use lines::{InstalledLine, StartupLinesOutcome};
+#[cfg(any(
+    feature = "agent-hooks",
+    feature = "completion",
+    feature = "manpage",
+    feature = "skills"
+))]
+pub(crate) use lock::{Turn, take_turn};
 #[cfg(any(feature = "agent-hooks", feature = "service"))]
 pub(crate) use reach::read_failure;
 #[cfg(feature = "service")]

@@ -8,14 +8,13 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use loomcli_core::Build;
 use loomcli_plugins::skills::skills;
 
 use crate::skills_support::{
     AGENTS, CLAUDE, Entry, Ran, Sandbox, Scenario, application_with, entry, file, folder_of,
-    loaded, pinned, record_path, recorded, run, run_application, run_interrupted, sandbox, tree,
+    loaded, pinned, record_path, recorded, run, run_application, sandbox, tree,
 };
 
 /// A skill whose one file says its name and version.
@@ -516,64 +515,6 @@ async fn the_last_skill_takes_the_record_and_the_created_directories_with_it() {
     );
     assert!(!record_path(&sandbox, CLAUDE).exists());
     assert!(!sandbox.home.join(".claude").exists());
-}
-
-/// Runs a child that finds `notes` installed for both agents, while another run installs `digest` for
-/// `agents` once the child acted on `claude`: after it read and checked both targets, and before it
-/// acts on `agents`. Answers the skills the disk and the record then hold for `agents`.
-async fn beside_an_install_of_digest(words: &str) -> (BTreeMap<&'static str, String>, Vec<String>) {
-    let sandbox = Arc::new(sandbox());
-    child(&sandbox, "install notes", shipped()).await;
-    let argv: Vec<&str> = std::iter::once("skills").chain(words.split(' ')).collect();
-    let other = Arc::clone(&sandbox);
-    let scenario = Scenario::default().skills(revised());
-    let ran = run_interrupted(&sandbox, &argv, &scenario, move || {
-        // The run holds this thread's runtime, so the other run gets a thread and one of its own.
-        let run = std::thread::spawn(move || {
-            let words = "install digest --agent agents";
-            let ran = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap()
-                .block_on(child(&other, words, revised()));
-            assert_eq!(ran.status, 0);
-        });
-        run.join().unwrap();
-    })
-    .await;
-    assert_eq!(ran.status, 0);
-    let mut names = listed(&sandbox, AGENTS);
-    names.sort();
-    (held(&sandbox, AGENTS), names)
-}
-
-#[tokio::test]
-async fn an_install_keeps_a_skill_another_run_installed_since_it_read_the_record() {
-    let (disk, record) = beside_an_install_of_digest("install review").await;
-    let files = [
-        ("digest", "# digest v2"),
-        ("notes", "# notes v1"),
-        ("review", "# review v2"),
-    ];
-    assert_eq!(disk, holds(&files));
-    assert_eq!(record, ["digest", "notes", "review"]);
-}
-
-#[tokio::test]
-async fn an_update_keeps_a_skill_another_run_installed_since_it_read_the_record() {
-    let (disk, record) = beside_an_install_of_digest("update notes").await;
-    assert_eq!(
-        disk,
-        holds(&[("digest", "# digest v2"), ("notes", "# notes v2")])
-    );
-    assert_eq!(record, ["digest", "notes"]);
-}
-
-#[tokio::test]
-async fn an_uninstall_of_the_only_skill_keeps_one_another_run_installed_since() {
-    let (disk, record) = beside_an_install_of_digest("uninstall notes").await;
-    assert_eq!(disk, holds(&[("digest", "# digest v2")]));
-    assert_eq!(record, ["digest"]);
 }
 
 #[tokio::test]

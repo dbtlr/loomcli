@@ -7,6 +7,7 @@
 import { recordDirectory } from '../application-folders.js';
 import { checkInstall, install } from '../installation/files.js';
 import type { InstallOutcome, StartupLine } from '../installation/files.js';
+import { takingTurns } from '../installation/lock.js';
 import { completionPhrase } from './phrases.js';
 import {
   directoryMode,
@@ -19,7 +20,7 @@ import {
   scriptState,
 } from './run.js';
 import type { ChildRun, ShellRecord } from './run.js';
-import { recordName, shells } from './shell-names.js';
+import { lockName, recordName, shells } from './shell-names.js';
 import type { Shell } from './shell-names.js';
 import { scriptContent, startupLine } from './shells.js';
 import { judgeStartup, placeLine } from './startup.js';
@@ -161,15 +162,8 @@ function recordedShells(
   });
 }
 
-/**
- * `update`: the platform, the record's directory, every shell's plugin's file, every recorded
- * script, and every recorded startup file, each checked for every shell, and the module's reads
- * and checks of every shell it rewrites, before any is written, then each shell rewritten and its
- * changes stated.
- */
-async function updateShells(run: ChildRun): Promise<void> {
-  refuseWindows(run);
-  const record = recordDirectory(run.name, run.host);
+/** Rewrites every recorded shell, once every one is read and checked. */
+async function updateRecorded(run: ChildRun, record: string): Promise<void> {
   const found = recordedShells(run, record);
   if (found.length === none) {
     await run.success(completionPhrase('noCompletionToUpdate', run.name));
@@ -183,6 +177,20 @@ async function updateShells(run: ChildRun): Promise<void> {
   for (const entry of checkedPlans(run, record, found)) {
     await updateShell(run, record, entry);
   }
+}
+
+/**
+ * `update`: the platform, the record's directory, every shell's plugin's file, every recorded
+ * script, and every recorded startup file, each checked for every shell, and the module's reads
+ * and checks of every shell it rewrites, before any is written, then each shell rewritten and its
+ * changes stated.
+ */
+async function updateShells(run: ChildRun): Promise<void> {
+  refuseWindows(run);
+  const record = recordDirectory(run.name, run.host);
+  await takingTurns(run, { plugin: lockName, record }, async () => {
+    await updateRecorded(run, record);
+  });
 }
 
 export { updateShells };

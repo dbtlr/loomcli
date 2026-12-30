@@ -1,0 +1,1 @@
+- Add `host.pid`, the process's own number, and `host.isRunning(pid)`, which tells whether another process is running. Both are optional on `Host` and `ProcessHandle`. A `mockProcess` has the number 4242 and answers `true` for that number alone, and a test may supply either. See [Host facts](../docs/core/host.md#host-facts).

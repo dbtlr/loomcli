@@ -394,6 +394,24 @@ export interface ProcessHandle {
   readonly runtime?: JavaScriptRuntime | undefined;
   /** The process's user ID, or `undefined` on a runtime with none. */
   readonly uid: number | undefined;
+  /**
+   * The process's own number, such as `48213`. Optional, so a hand-built handle may omit it.
+   */
+  readonly pid?: number | undefined;
+  /**
+   * Whether the process with this number is running on this computer, whoever owns it. It sends no
+   * signal. `processHandle` asks the operating system, which answers for whichever process holds
+   * the number now. Optional, so a hand-built handle may omit it.
+   *
+   * @example
+   * ```ts
+   * import { processHandle } from '@loomcli/core';
+   *
+   * const handle = processHandle();
+   * export const alive = handle.isRunning?.(48213) === true;
+   * ```
+   */
+  isRunning?(pid: number): boolean;
   /** The operator's IANA time zone, such as `America/New_York`. */
   readonly timeZone: string;
   /**
@@ -492,6 +510,24 @@ export interface Host {
   readonly runtime?: JavaScriptRuntime | undefined;
   /** The process's user ID, or `undefined` on a runtime with none. */
   uid: number | undefined;
+  /** The process's own number, such as `48213`, or `undefined` when the handle has none. */
+  readonly pid?: number | undefined;
+  /**
+   * Whether the process with this number is running on this computer, whoever owns it, asked
+   * through the run's handle. It sends no signal. `undefined` when the handle has none.
+   *
+   * @example
+   * ```ts
+   * import { Command } from '@loomcli/core';
+   *
+   * export const holder = new Command('holder')
+   *   .argument('pid', { type: 'string' })
+   *   .action(async ({ args, host, out }) => {
+   *     await out.print(host.isRunning?.(Number(args.pid)) === true ? 'running' : 'ended');
+   *   });
+   * ```
+   */
+  readonly isRunning?: ((pid: number) => boolean) | undefined;
   /** The command-line words after the program, as the operator typed them. */
   argv: string[];
   /**

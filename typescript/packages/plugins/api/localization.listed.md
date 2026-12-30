@@ -430,6 +430,8 @@ declare function usageHint(command: readonly string[]): string;
 
 declare function valuesNoun(arity: number): string;
 
+declare function changedByAnother(lock: string): string;
+
 declare function folderChangedMeanwhile(path: string): string;
 
 declare function jsonFileChanged(path: string): string;
@@ -439,6 +441,8 @@ declare function pathBlocked(path: string): string;
 declare function pathDangling(path: string): string;
 
 declare function readUnreadable(path: string): string;
+
+declare const waitingForAnother = "Waiting for another command to finish changing the same files.";
 
 declare function writeUnwritable(path: string, readOnly: boolean): string;
 

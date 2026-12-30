@@ -306,25 +306,8 @@ describe('uninstalling', () => {
   });
 });
 
-describe('overlapping another run', () => {
-  // Every command checks both targets, then acts on claude and prints its line, then acts on agents.
-  it.each([
-    ['install review', { digest: '# digest v2', notes: '# notes v1', review: '# review v2' }],
-    ['update notes', { digest: '# digest v2', notes: '# notes v2' }],
-    ['uninstall notes', { digest: '# digest v2' }],
-  ])('%s keeps a skill another run installed since it read the record', async (words, left) => {
-    const box = sandbox();
-    await child(box, 'install notes');
-    const result = await run(box, ['skills', ...words.split(' ')], {
-      afterFirstLine: () => child(box, 'install digest --agent agents', revised),
-      skills: revised,
-    });
-    expect(result.status).toBe(0);
-    expect(held(box, 'agents')).toEqual(left);
-    expect(listed(box, 'agents').toSorted()).toEqual(Object.keys(left));
-  });
-
-  it('a stopped run leaves an install that writes and removes nothing with every skill in place', async () => {
+describe('a stopped run', () => {
+  it('leaves an install that writes and removes nothing with every skill in place', async () => {
     const box = sandbox();
     const optional = [skill('notes', { optional: true }), skill('digest', { optional: true })];
     await child(box, 'install notes digest --agent claude', optional);

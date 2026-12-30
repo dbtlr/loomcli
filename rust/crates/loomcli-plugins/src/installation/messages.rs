@@ -105,6 +105,23 @@ mod sentences {
         )
     }
 
+    #[cfg(any(
+        feature = "agent-hooks",
+        feature = "completion",
+        feature = "manpage",
+        feature = "skills"
+    ))]
+    pub(super) const WAITING_FOR_ANOTHER: &str =
+        "Waiting for another command to finish changing the same files.";
+
+    #[cfg(any(
+        feature = "agent-hooks",
+        feature = "completion",
+        feature = "manpage",
+        feature = "skills"
+    ))]
+    pub(super) const CHANGED_BY_ANOTHER: &str = "Cannot change the installed files because another command is still changing them. Wait for that command to finish, then run the command again.";
+
     pub(super) fn json_file_changed(path: &std::path::Path) -> String {
         format!(
             "Cannot change {} because it changed while it was being read. Run the command again.",

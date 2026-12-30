@@ -3,7 +3,7 @@
 
 use loomcli_core::{Error, Phrase, ViewContext, inputs::display_word, localized_text};
 
-use super::survey::{ChildRun, Declared, Held, Recorded, Survey, prepare};
+use super::survey::{ChildRun, Declared, Held, Recorded, Survey, check, prepare};
 use super::types::{AgentHookAgent, AgentHookState, AgentHookStatus};
 use super::wording::entry_name;
 use super::{Child, messages};
@@ -70,7 +70,7 @@ pub(super) async fn hooks_status(
     run: &ChildRun<'_, AgentHookStatus>,
     named: Option<AgentHookAgent>,
 ) -> Result<Report, Error> {
-    let prepared = prepare(run, Child::Status, named)?;
+    let prepared = prepare(run, check(run, Child::Status, named)?)?;
     let (acted, skipped): (Vec<&Recorded>, Vec<&Recorded>) =
         prepared.agents.iter().partition(|recorded| {
             named.is_some() || recorded.agent.found || !recorded.recorded.is_empty()

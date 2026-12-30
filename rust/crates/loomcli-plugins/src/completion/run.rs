@@ -10,8 +10,8 @@ use super::shells::Shell;
 use super::{Verb, messages};
 use crate::installation::{
     CommittedFile, InstallOutcome, InstallationError, Installed, InstalledFile, PluginRecord,
-    RecordedRead, Refusal, RefusalReason, StartupLine, StartupLinesOutcome, UninstalledLines,
-    digest_of, exists, plugin_file_path, target_refusals,
+    RecordedRead, Refusal, RefusalReason, StartupLine, StartupLinesOutcome, Turn, UninstalledLines,
+    digest_of, exists, plugin_file_path, take_turn, target_refusals,
 };
 
 /// What a child reads from its action: the application, the run, and the lanes it writes.
@@ -27,6 +27,11 @@ impl ChildRun {
     /// The run's user, for judging whether another user owns a startup file.
     pub fn uid(&self) -> Option<u32> {
         self.host.uid
+    }
+
+    /// The run's turn at every shell's plugin's file, until it drops.
+    pub async fn turn(&self, record: &Path) -> Result<Turn, Error> {
+        take_turn(&self.host, &self.signal, &self.out, record, "completion").await
     }
 
     pub async fn info(&self, message: impl Into<loomcli_core::MessageText>) -> Result<(), Error> {

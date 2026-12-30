@@ -19,6 +19,7 @@ import {
   uninstall,
 } from '../installation/files.js';
 import type { StartupLine, UninstallOutcome } from '../installation/files.js';
+import { takingTurns } from '../installation/lock.js';
 import { completionPhrase } from './phrases.js';
 import {
   hasPluginFile,
@@ -29,7 +30,7 @@ import {
   writeNotices,
 } from './run.js';
 import type { ChildRun, ShellRecord } from './run.js';
-import { recordName, shells } from './shell-names.js';
+import { lockName, recordName, shells } from './shell-names.js';
 import type { Shell } from './shell-names.js';
 import { judgeStartup, mustRelease } from './startup.js';
 
@@ -227,16 +228,18 @@ function checkShells(record: string, planned: readonly Planned[]): void {
 async function uninstallShells(run: ChildRun, argument: Shell | undefined): Promise<void> {
   refuseWindows(run, argument);
   const record = recordDirectory(run.name, run.host);
-  const selected = selectedShells(run, record, argument);
-  const planned = selected.map((recorded) => planShell(run, recorded));
-  checkShells(record, planned);
-  for (const entry of planned) {
-    handOverFolders(run.log, record, entry.recorded.shell);
-    await removeShell(run, record, entry);
-  }
-  if (!selected.some(recordsAnything)) {
-    await run.success(completionPhrase('noCompletionToRemove', run.name));
-  }
+  await takingTurns(run, { plugin: lockName, record }, async () => {
+    const selected = selectedShells(run, record, argument);
+    const planned = selected.map((recorded) => planShell(run, recorded));
+    checkShells(record, planned);
+    for (const entry of planned) {
+      handOverFolders(run.log, record, entry.recorded.shell);
+      await removeShell(run, record, entry);
+    }
+    if (!selected.some(recordsAnything)) {
+      await run.success(completionPhrase('noCompletionToRemove', run.name));
+    }
+  });
 }
 
 export { uninstallShells };

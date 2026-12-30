@@ -255,6 +255,8 @@ const noListeners = 0;
 
 /** The default user id, an ordinary account's. */
 const defaultUid = 1000;
+/** The default process number, which no answer of the machine's depends on. */
+const defaultPid = 4242;
 /** The runtime a mock reports, whichever one runs the test. */
 const defaultRuntime = { name: 'node', version: '24.0.0' } as const;
 
@@ -981,6 +983,12 @@ function endsAt(waits: 'instant' | 'real' | undefined) {
   };
 }
 
+/** The mock's process number and its answer to whether a process runs, which only its own does. */
+function mockNumber(fields: MockFields): Required<Pick<ProcessHandle, 'isRunning' | 'pid'>> {
+  const pid = 'pid' in fields ? fields.pid : defaultPid;
+  return { isRunning: fields.isRunning ?? ((asked) => asked === pid), pid };
+}
+
 /** The mock's `wait`, which records each wait's milliseconds in `waited` before it ends it. */
 function mockWaits(waits: 'instant' | 'real' | undefined): {
   readonly wait: MockProcess['wait'];
@@ -1089,6 +1097,7 @@ function mockProcess(fields: MockFields = {}): MockProcess {
     transcript,
     uid,
     undecoded: fields.undecoded,
+    ...mockNumber(fields),
     ...mockWaits(fields.waits),
     ...(fields.readSource === undefined ? {} : { readSource: fields.readSource }),
     ...(fields.locale === undefined ? {} : { locale: fields.locale }),

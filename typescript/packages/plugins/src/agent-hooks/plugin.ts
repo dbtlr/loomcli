@@ -91,7 +91,7 @@ function uninstallCommand(hooks: readonly AgentHook[]) {
     .action(async (context) => {
       const { sayAfterUninstall, uninstallHooks } = await import('./uninstall.js');
       const run = childRun(context, hooks);
-      const rows = uninstallHooks(run, context.options.agent);
+      const rows = await uninstallHooks(run, context.options.agent);
       await context.out.results(rows);
       await sayAfterUninstall(run, rows, context.options.agent);
     });

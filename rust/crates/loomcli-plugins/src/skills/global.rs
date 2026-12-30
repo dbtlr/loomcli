@@ -18,7 +18,8 @@ use super::wording::{RefusedSkills, force_steps, install_step};
 use super::{WritingVerb, messages};
 use crate::installation::{
     InstallOutcome, InstallRequest, InstallationError, Installed, InstalledFolder, PluginRecord,
-    RecordedRead, Refusal, RefusalReason, changed_references, real_path, record_directory,
+    RecordedRead, Refusal, RefusalReason, Turn, changed_references, real_path, record_directory,
+    take_turn,
 };
 
 /// What a child reads from its action: the application, the run, and the lanes it writes.
@@ -34,6 +35,11 @@ pub(super) struct ChildRun<'a, R = NoResult> {
 /// The plugin's file in the installation record for a target, `skills.<target>`.
 pub(super) fn record_name(target: SkillTarget) -> String {
     format!("skills.{}", target.as_str())
+}
+
+/// A run's turn at both targets' plugin's files, until it drops.
+async fn turn(run: &ChildRun<'_>, record: &Path) -> Result<Turn, Error> {
+    take_turn(run.host, run.signal, run.out, record, "skills").await
 }
 
 /// The folders of the loaded skills at a target, each at its path there.
@@ -260,21 +266,28 @@ struct Chosen {
     loaded: RunSkills,
 }
 
+/// What an install or update knows before it reads the record.
+struct Ready {
+    acting: Vec<Place>,
+    /// Whether both targets reach one skills directory, so the child acts there once.
+    acts_once: bool,
+    loaded: RunSkills,
+}
+
 /// The targets an install or update acts on, each with what it does there: after the checks, the
 /// loaders, and the record. `update` keeps the targets that record a skill it acts on, and writes no
 /// other skill there. A child that names no skill removes the skills no longer declared.
-async fn chosen_targets(
+fn chosen_targets(
     run: &ChildRun<'_>,
     record: &Path,
-    declared: &Declared,
     facts: &InstallRequestFacts,
-    places: Vec<Place>,
+    Ready {
+        acting,
+        acts_once,
+        loaded,
+    }: Ready,
 ) -> Result<Chosen, Error> {
     let updating = facts.verb == WritingVerb::Update;
-    let selected = places.len();
-    let acting = acting_places(run, places, false).await?;
-    let acts_once = acting.len() < selected;
-    let loaded = load_for_run(run, declared, &facts.choice).await?;
     let removes = |name: &str| {
         loaded.skills.iter().any(|skill| skill.name == name)
             || (facts.choice.is_plain() && !loaded.declared.iter().any(|known| known == name))
@@ -383,7 +396,16 @@ pub(super) async fn install_global(
     facts: &InstallRequestFacts,
 ) -> Result<(), Error> {
     let (places, record) = prepare(run, facts.agent)?;
-    let chosen = chosen_targets(run, &record, declared, facts, places).await?;
+    let selected = places.len();
+    let acting = acting_places(run, places, false).await?;
+    let ready = Ready {
+        acts_once: acting.len() < selected,
+        acting,
+        loaded: load_for_run(run, declared, &facts.choice).await?,
+    };
+    // The loaders are the author's, so their time keeps no other command waiting.
+    let _turn = turn(run, &record).await?;
+    let chosen = chosen_targets(run, &record, facts, ready)?;
     let Shared {
         targets, beside, ..
     } = &chosen.shared;
@@ -415,6 +437,7 @@ pub(super) async fn uninstall_global(
     // The line of one folder for both is stated, and both records are read and acted on.
     let both = places.clone();
     acting_places(run, places, false).await?;
+    let _turn = turn(run, &record).await?;
     let planned = recorded_by(run, &record, both, "uninstall")?
         .into_iter()
         .map(|recorded| Wanted::new(recorded, Vec::new(), |name| choice.acts(name)))

@@ -23,6 +23,7 @@ import {
 } from '../installation/disk.js';
 import { hasPendingRecord, install, readRecorded, uninstall } from '../installation/files.js';
 import type { InstalledFile, InstallOutcome, Refusal } from '../installation/files.js';
+import { takingTurns } from '../installation/lock.js';
 import { advice } from './advice.js';
 import type { WritingVerb } from './messages.js';
 import { manPages } from './page.js';
@@ -118,6 +119,15 @@ async function generatePages(run: ChildRun, out: string): Promise<void> {
 interface Recorded {
   readonly record: string;
   readonly files: readonly { readonly path: string; readonly digest: string }[];
+}
+
+/** Does a child's work on the recorded pages while no other command does any. */
+async function inTurn<Result>(
+  run: ChildRun,
+  work: () => Result | Promise<Result>,
+): Promise<Result> {
+  const record = recordDirectory(run.graph.name, run.host);
+  return await takingTurns(run, { plugin, record }, work);
 }
 
 /** The record's directory and the plugin's file, or the refusal of either. */
@@ -235,8 +245,10 @@ async function adviseOn(run: ChildRun, home: string): Promise<void> {
 /** `install`: the set under `<home>/.local/share/man/man1`, then the advice when man will not find it. */
 async function installPages(run: ChildRun): Promise<void> {
   const home = requiredHome(run.graph.name, run.host);
-  const recorded = readRecord(run, 'install');
-  await writeSet(run, { folder: join(home, ...homeFolder), recorded, verb: 'install' });
+  await inTurn(run, async () => {
+    const recorded = readRecord(run, 'install');
+    await writeSet(run, { folder: join(home, ...homeFolder), recorded, verb: 'install' });
+  });
   await adviseOn(run, home);
 }
 
@@ -246,7 +258,7 @@ function foldersOf(files: readonly { readonly path: string }[]): string[] {
 }
 
 /** `update`: the set into the folder that holds the recorded pages, which derives nothing from the home. */
-async function updatePages(run: ChildRun): Promise<void> {
+async function updateRecorded(run: ChildRun): Promise<void> {
   const name = run.graph.name;
   const recorded = readRecord(run, 'install');
   const [folder, ...others] = recorded === undefined ? [] : foldersOf(recorded.files);
@@ -260,6 +272,13 @@ async function updatePages(run: ChildRun): Promise<void> {
     );
   }
   await writeSet(run, { folder, recorded, verb: 'update' });
+}
+
+/** `update`, in its turn. */
+async function updatePages(run: ChildRun): Promise<void> {
+  await inTurn(run, async () => {
+    await updateRecorded(run);
+  });
 }
 
 /** The count of removed pages in each folder, in the order the record lists them. */
@@ -289,7 +308,7 @@ function uninstalled(run: ChildRun): {
 
 /** `uninstall`: the recorded pages removed or kept, and the plugin's file deleted. */
 async function uninstallPages(run: ChildRun): Promise<void> {
-  const outcome = uninstalled(run);
+  const outcome = await inTurn(run, () => uninstalled(run));
   if (isEmpty(outcome.removed) && isEmpty(outcome.kept)) {
     await run.success(manpagePhrase('noPagesToRemove', run.graph.name));
     return;
