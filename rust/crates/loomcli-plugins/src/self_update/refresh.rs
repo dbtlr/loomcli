@@ -19,7 +19,12 @@ use crate::change_events::file_written;
 /// what resolving the channel needs, and writes the cache with the time it finished. It hashes
 /// nothing. A channel with no version writes `null`; a request that fails stops before writing; a
 /// write that fails is the cache failure, the runtime's error kept as its cause.
-pub(crate) async fn refresh_notice(name: &str, host: &Host, client: &Client) -> Result<(), Stop> {
+pub(crate) async fn refresh_notice(
+    name: &str,
+    host: &Host,
+    client: &Client,
+    spelling: &str,
+) -> Result<(), Stop> {
     let installation = effective_installation(host);
     let (lookup, _) = lookup_of(host, installation.as_deref())
         .ok_or_else(|| FatalError::new(messages::no_release_facts(name)))?;
@@ -57,7 +62,7 @@ pub(crate) async fn refresh_notice(name: &str, host: &Host, client: &Client) -> 
     };
     let path = write_cache(&directory, &entry).map_err(|error| {
         Stop::from(FatalError::with_cause(
-            messages::cache_write(name, display_word(directory.as_os_str())),
+            messages::cache_write(name, display_word(directory.as_os_str()), spelling),
             error,
         ))
     })?;

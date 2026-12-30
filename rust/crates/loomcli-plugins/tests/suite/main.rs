@@ -117,6 +117,17 @@ mod help_page;
 mod installation_events;
 #[cfg(feature = "installation")]
 mod installation_refresh;
+#[cfg(all(
+    feature = "skills",
+    feature = "agent-hooks",
+    feature = "format",
+    feature = "verbose"
+))]
+mod installed_commands;
+#[cfg(all(feature = "help", feature = "localization", feature = "suggestions"))]
+mod installed_help;
+#[cfg(feature = "skills")]
+mod installed_skills;
 #[cfg(feature = "localization")]
 mod localization;
 #[cfg(feature = "logging")]

@@ -21,10 +21,10 @@ import type {
   StandardSchemaV1,
 } from '@loomcli/core';
 
+import { namedOption } from '../own-option.js';
 import { isRecord } from '../plain-data.js';
 import { configInput } from './extension.js';
 import type { UsableFile } from './lookup.js';
-import { namedOption } from './own-option.js';
 import { configPhrase } from './phrases.js';
 import type { ConfigOptions } from './plugin.js';
 import { loadOnce } from './shared.js';

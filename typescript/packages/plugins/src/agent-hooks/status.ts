@@ -18,17 +18,27 @@ interface Report {
   readonly notices: readonly Phrase[];
 }
 
+/** What a step repeats: the application, and `--agent` as `hooks install` takes it. */
+interface Naming {
+  readonly name: string;
+  readonly option: string;
+}
+
 /** What the operator can do about an entry's state. */
-function stateNotes(name: string, agent: AgentHookAgent, { recorded, state }: Declared): Phrase[] {
+function stateNotes(
+  { name, option }: Naming,
+  agent: AgentHookAgent,
+  { recorded, state }: Declared,
+): Phrase[] {
   switch (state) {
     case 'missing': {
-      return [hooksPhrase('missingHookNote', name, agent)];
+      return [hooksPhrase('missingHookNote', name, agent, option)];
     }
     case 'stale': {
-      return [hooksPhrase('staleHookNote', name, agent)];
+      return [hooksPhrase('staleHookNote', name, agent, option)];
     }
     case 'modified': {
-      return [hooksPhrase('modifiedHookNote', name, agent)];
+      return [hooksPhrase('modifiedHookNote', name, agent, option)];
     }
     default: {
       return recorded === undefined ? [hooksPhrase('unrecordedHookNote', name)] : [];
@@ -37,7 +47,7 @@ function stateNotes(name: string, agent: AgentHookAgent, { recorded, state }: De
 }
 
 /** The row of one entry at one agent, its members in the documented order. */
-function statusRow(name: string, { agent }: Survey, declared: Declared): AgentHookStatus {
+function statusRow(naming: Naming, { agent }: Survey, declared: Declared): AgentHookStatus {
   const { entry, state } = declared;
   const review = agent.name === 'codex' && state !== 'missing';
   return phrasedData({
@@ -48,18 +58,18 @@ function statusRow(name: string, { agent }: Survey, declared: Declared): AgentHo
     state,
     file: agent.file,
     notes: [
-      ...stateNotes(name, agent.name, declared),
+      ...stateNotes(naming, agent.name, declared),
       ...(review ? [hooksPhrase('reviewHookNote')] : []),
     ],
   });
 }
 
 /** The line of each recorded entry this version does not write that its file still holds. */
-function noticesOf(name: string, { agent, unwritten }: Survey): readonly Phrase[] {
+function noticesOf({ name, option }: Naming, { agent, unwritten }: Survey): readonly Phrase[] {
   return unwritten.flatMap(({ entry, held }) => {
     const file = entry.recorded.path;
     if (held === 'equal') {
-      return [hooksPhrase('unwrittenHook', name, entry, { agent: agent.name, file })];
+      return [hooksPhrase('unwrittenHook', name, entry, { agent: agent.name, file, option })];
     }
     return held === 'changed' ? [hooksPhrase('unwrittenHookChanged', name, entry, file)] : [];
   });
@@ -77,10 +87,11 @@ async function hooksStatus(run: ChildRun, named: AgentHookAgent | undefined): Pr
       await run.info(hooksPhrase('skippedHooksAgent', agent.name, agent.directory));
     }
   }
+  const naming = { name: run.name, option: run.spell.typed(['hooks', 'install'], 'agent') };
   return {
-    notices: surveys.flatMap((survey) => noticesOf(run.name, survey)),
+    notices: surveys.flatMap((survey) => noticesOf(naming, survey)),
     rows: surveys.flatMap((survey) =>
-      survey.declared.map((entry) => statusRow(run.name, survey, entry)),
+      survey.declared.map((entry) => statusRow(naming, survey, entry)),
     ),
   };
 }

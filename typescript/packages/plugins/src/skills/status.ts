@@ -79,7 +79,7 @@ function rowFor(run: ChildRun, skill: LoadedSkill, subject: Subject): SkillStatu
   };
   const state = stateFor(subject, differences);
   const files = state === 'modified' || state === 'stale' ? differences[state] : [];
-  const notes = statusNote(run.name, state, { project, root, skill: skill.name, target });
+  const notes = statusNote(run, state, { project, root, skill: skill.name, target });
   return phrasedData({
     skill: skill.name,
     target,
@@ -162,7 +162,11 @@ function targetReport(
         run.name,
         folder.path,
         changedReferences(folder).length > none,
-        uninstallStep(run.name, { skill: skillOf(folder), target: place.target }),
+        uninstallStep(run.name, {
+          agent: run.spell.typed(['skills', 'uninstall'], 'agent'),
+          skill: skillOf(folder),
+          target: place.target,
+        }),
       ),
     );
   return { notices, rows };
@@ -192,7 +196,7 @@ async function statusRows(
   options: StatusOptions,
 ): Promise<Report> {
   if (options.directory !== undefined && !options.project) {
-    throw directoryNeedsProject();
+    throw directoryNeedsProject(run);
   }
   const report = await (options.project ? projectRows : globalRows)(run, declared, options);
   run.signal.throwIfAborted();

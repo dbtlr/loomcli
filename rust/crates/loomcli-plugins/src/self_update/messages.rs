@@ -2,6 +2,7 @@
 
 use super::request::NOT_FOUND;
 use crate::wording::{nowrap_value, shown};
+use loomcli_core::escape_control_characters;
 
 #[loomcli_core::messages(module = "self_update")]
 mod sentences {
@@ -136,11 +137,12 @@ mod sentences {
     }
 
     /// The cache could not be written.
-    pub(super) fn cache_write(name: &str, directory: &str) -> String {
+    pub(super) fn cache_write(name: &str, directory: &str, refresh_notice: &str) -> String {
         format!(
-            "{} could not write its update cache to {}. Free space there or check its permissions, then run self-update --refresh-notice again.",
+            "{} could not write its update cache to {}. Free space there or check its permissions, then run self-update {} again.",
             shown(name),
-            nowrap_value(directory)
+            nowrap_value(directory),
+            shown(refresh_notice)
         )
     }
 
@@ -301,14 +303,28 @@ mod sentences {
     pub(super) const CHANNEL_ISSUE: &str =
         "Supply stable or a prerelease identifier, such as next.";
 
-    pub(super) const REFRESH_NOTICE_CONFLICT: &str = "Option \"--refresh-notice\" cannot be given with other inputs. Leave out the other inputs.";
+    pub(super) fn refresh_notice_conflict(refresh_notice: &str) -> String {
+        format!(
+            "Option \"{}\" cannot be given with other inputs. Leave out the other inputs.",
+            escape_control_characters(refresh_notice)
+        )
+    }
 
     pub(super) const REFRESH_NOTICE_CONFLICT_ISSUE: &str = "Leave out the other inputs.";
 
-    pub(super) const CHANNEL_CONFLICT: &str =
-        "Option \"--channel\" cannot be given with a version. Leave out --channel, or the version.";
+    pub(super) fn channel_conflict(channel: &str) -> String {
+        let channel = escape_control_characters(channel);
+        format!(
+            "Option \"{channel}\" cannot be given with a version. Leave out {channel}, or the version."
+        )
+    }
 
-    pub(super) const CHANNEL_CONFLICT_ISSUE: &str = "Leave out --channel, or the version.";
+    pub(super) fn channel_conflict_issue(channel: &str) -> String {
+        format!(
+            "Leave out {}, or the version.",
+            escape_control_characters(channel)
+        )
+    }
 
     pub(super) const REQUESTED: &str = "Requested {url}.";
 

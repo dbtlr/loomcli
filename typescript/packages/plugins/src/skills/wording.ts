@@ -15,27 +15,47 @@ interface NoteScope {
   readonly project?: boolean;
   readonly root?: string | undefined;
 }
+
+/** The options of `skills install` as a command line types them. */
+interface InstallOptions {
+  readonly agent: string;
+  readonly directory: string;
+  readonly force: string;
+  readonly project: string;
+}
 /**
  * The target-specific install step, whose control characters are escaped before composition. A
  * note is plain text, which the JSON view prints and the text view escapes whole. The root is one
  * shell word, quoted when it holds a space or another character a shell reads, so the step pastes.
  */
-function installStep(name: string, scope: NoteScope): string {
+function installStep(name: string, scope: NoteScope, options: InstallOptions): string {
   const directory =
     scope.root === undefined
       ? ''
-      : ` --directory ${escapeControlCharacters(shellWord(scope.root))}`;
+      : ` ${escapeControlCharacters(options.directory)} ${escapeControlCharacters(shellWord(scope.root))}`;
   const agent =
-    scope.target === undefined ? '' : ` --agent ${escapeControlCharacters(scope.target)}`;
-  return `${escapeControlCharacters(name)} skills install ${escapeControlCharacters(scope.skill)}${scope.project === true ? ' --project' : ''}${agent}${directory}`;
+    scope.target === undefined
+      ? ''
+      : ` ${escapeControlCharacters(options.agent)} ${escapeControlCharacters(scope.target)}`;
+  const project = scope.project === true ? ` ${escapeControlCharacters(options.project)}` : '';
+  return `${escapeControlCharacters(name)} skills install ${escapeControlCharacters(scope.skill)}${project}${agent}${directory}`;
 }
 
 /** The step that removes a recorded skill at one target. */
 function uninstallStep(
   name: string,
-  { skill, target }: { readonly skill: string; readonly target: string },
+  {
+    agent,
+    skill,
+    target,
+  }: {
+    /** The `--agent` of `skills uninstall` as a command line types it. */
+    readonly agent: string;
+    readonly skill: string;
+    readonly target: string;
+  },
 ): string {
-  return `${escapeControlCharacters(name)} skills uninstall ${escapeControlCharacters(skill)} --agent ${escapeControlCharacters(target)}`;
+  return `${escapeControlCharacters(name)} skills uninstall ${escapeControlCharacters(skill)} ${escapeControlCharacters(agent)} ${escapeControlCharacters(target)}`;
 }
 
 /** The skills whose folders refused at one target, in install order. */
@@ -49,18 +69,24 @@ interface RefusedSkills {
  * folder that did not refuse: one command for both targets when they refused the same skills, or
  * else one for each.
  */
-function forceSteps(name: string, refused: readonly RefusedSkills[]): readonly string[] {
+function forceSteps(
+  name: string,
+  refused: readonly RefusedSkills[],
+  options: InstallOptions,
+): readonly string[] {
+  const force = escapeControlCharacters(options.force);
   const steps = refused.map(({ skills, target }) => ({
     install: `${escapeControlCharacters(name)} skills install ${skills.map(escapeControlCharacters).join(' ')}`,
     target,
   }));
   const [first, second] = steps;
   return first !== undefined && first.install === second?.install
-    ? [`${first.install} --force`]
+    ? [`${first.install} ${force}`]
     : steps.map(
-        ({ install, target }) => `${install} --agent ${escapeControlCharacters(target)} --force`,
+        ({ install, target }) =>
+          `${install} ${escapeControlCharacters(options.agent)} ${escapeControlCharacters(target)} ${force}`,
       );
 }
 
 export { forceSteps, installStep, uninstallStep };
-export type { NoteScope, RefusedSkills };
+export type { InstallOptions, NoteScope, RefusedSkills };

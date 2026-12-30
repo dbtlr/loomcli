@@ -1157,6 +1157,7 @@ dependencies = [
  "loomcli-core",
  "loomcli-plugins",
  "loomcli-validators",
+ "serde",
 ]
 
 [[package]]

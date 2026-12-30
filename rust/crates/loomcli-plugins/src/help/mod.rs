@@ -1,4 +1,5 @@
-//! The help plugin: `-h` and `--help` render compact or extended help for the routed Command.
+//! The help plugin: `-h` and `--help`, or the spellings the application gives them, render
+//! compact or extended help for the routed Command.
 //!
 //! `help()` declares one Boolean option, `help`, spelled `-h` and `--help`, with the description
 //! `Show this help.` and the control mark; a middleware activated by it that renders the routed
@@ -38,10 +39,10 @@ mod plugin {
     use loomcli_core::{
         Activation, AnyPlugin, Arg, Command, CommandNode, Context, Error, Failure,
         FailureHookContext, Inputs, InvokedBy, MiddlewareContext, Next, Outcome, Plugin,
-        UnknownCommandError, UsageError, read_extension,
+        UnknownCommandError, UsageError, read_extension, reported_spelling,
     };
 
-    use super::extension::{HELP_ARGUMENT, HELP_COMMAND, HELP_INPUT};
+    use super::extension::{HELP_ARGUMENT, HELP_COMMAND, HELP_INPUT, HelpInputFacts};
     use super::pager::{Show, show_page};
     use super::views::{HelpPage, HelpVariant, help_page};
     use crate::PACKAGE_NAME;
@@ -52,7 +53,11 @@ mod plugin {
     #[derive(Inputs)]
     pub struct HelpOptions {
         /// Show this help.
-        #[option(short = 'h', control)]
+        #[option(
+            short = 'h',
+            control,
+            extensions = [HELP_INPUT.value(HelpInputFacts::new().opens_help())]
+        )]
         pub help: bool,
     }
 
@@ -138,10 +143,12 @@ mod plugin {
     }
 
     /// Renders the routed Command's page and takes the invocation over by returning without
-    /// running `next`. `-h` asks for the compact page; every other case, `--help` or a value no
-    /// token supplied, asks for the extended one.
+    /// running `next`. The option's short spelling asks for the compact page; every other case,
+    /// its long spelling, an alias, or a value no token supplied, asks for the extended one.
     async fn help_middleware(context: MiddlewareContext<HelpOptions>, paging: bool) -> Outcome {
-        let variant = if context.spellings.get("help") == Some("-h") {
+        let option = context.own_option("help");
+        let short = option.as_ref().and_then(|option| option.short());
+        let variant = if short.is_some() && context.spellings.get("help") == short {
             HelpVariant::Compact
         } else {
             HelpVariant::Extended
@@ -167,9 +174,13 @@ mod plugin {
         if !failure.is::<UsageError>() || context.invoked_by != InvokedBy::Argv {
             return Vec::new();
         }
+        let Some(option) = context.own_option("help") else {
+            return Vec::new();
+        };
+        let spelling = reported_spelling(&option);
         let command: Vec<&str> = std::iter::once(context.application.as_str())
             .chain(context.path.iter().map(String::as_str))
-            .chain(std::iter::once("--help"))
+            .chain(std::iter::once(spelling.as_str()))
             .collect();
         vec![super::messages::usage_hint(&command)]
     }

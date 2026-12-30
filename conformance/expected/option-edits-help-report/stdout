@@ -6,6 +6,7 @@ USAGE
 
 COMMANDS
   send  Send the audit report.
+  list  List the audit entries.
 
 OPTIONS
       --layout <layout>  Read the report's layout from this file.
@@ -14,7 +15,7 @@ OPTIONS
 GLOBAL OPTIONS
       --audit <audit>    Name the auditor.
   -a, --config <config>  Choose a build profile.  (env: KIT_CONFIG)
-  -h, --help             Show this help.
+  -u, --usage            Show this help.
       --manifest         Print this command's manifest as JSON.
   -r, --trace            Record what the run did.  (env: KIT_AUDIT)
       --detail <detail>  Choose how much to record. One of: info, debug.  (default: info)
@@ -23,4 +24,4 @@ GLOBAL OPTIONS
       --tag <tag>        Tag the record.  (repeatable)
   -y, --tally...         Count the passes.  (alias: --passes)
 
-Run kit report <command> --help for command details.
+Run kit report <command> --usage for command details.

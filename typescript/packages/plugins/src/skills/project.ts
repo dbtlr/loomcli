@@ -21,6 +21,7 @@ import {
 } from '../installation/disk.js';
 import { writeFolder } from '../installation/folders.js';
 import { writing } from '../installation/reach.js';
+import type { NamedOption } from '../own-option.js';
 import type { Choice } from './choice.js';
 import { loadForRun, reportNoDefault } from './global.js';
 import type { ChildRun, RunSkills } from './global.js';
@@ -31,33 +32,39 @@ import { realFolder, selectedTargets, skillsDirectory } from './targets.js';
 import type { Target } from './targets.js';
 
 /** An input problem on the `--directory` option, which exits 2. */
-function directoryProblem(message: Phrase, issue: Phrase): InputError {
+function directoryProblem(
+  { name, spelling }: NamedOption,
+  { issue, message }: { readonly message: Phrase; readonly issue: Phrase },
+): InputError {
   return new InputError(message, [
     {
-      input: { global: false, kind: 'option', name: 'directory' },
+      input: { global: false, kind: 'option', name },
       issues: [phrasedIssue(issue)],
       reason: 'invalid',
-      spelling: '--directory',
+      spelling,
     },
   ]);
 }
 
 /** The refusal of `--directory` without `--project`, which the action throws before anything else. */
-function directoryNeedsProject(): InputError {
-  return directoryProblem(
-    skillsPhrase('directoryWithoutProject'),
-    skillsPhrase('directoryWithoutProjectIssue'),
-  );
+function directoryNeedsProject({ spell }: ChildRun): InputError {
+  const directory = spell.named('directory');
+  const project = spell.named('project').spelling;
+  return directoryProblem(directory, {
+    issue: skillsPhrase('directoryWithoutProjectIssue', directory.spelling, project),
+    message: skillsPhrase('directoryWithoutProject', directory.spelling, project),
+  });
 }
 
 /** The directory the walk starts at: the working directory, or `--directory` resolved against it. */
 function startOf(run: ChildRun, directory: string | undefined): string {
   const start = directory === undefined ? run.host.cwd : resolve(run.host.cwd, directory);
   if (statSync(start, { throwIfNoEntry: false })?.isDirectory() !== true) {
-    throw directoryProblem(
-      skillsPhrase('directoryMissing', start),
-      skillsPhrase('directoryMissingIssue'),
-    );
+    const option = run.spell.named('directory');
+    throw directoryProblem(option, {
+      issue: skillsPhrase('directoryMissingIssue'),
+      message: skillsPhrase('directoryMissing', start, option.spelling),
+    });
   }
   return start;
 }
@@ -116,8 +123,13 @@ function guardGlobal(
   for (const target of selectedTargets(agent)) {
     const clash = clashOf(run, root, { names, target });
     if (clash !== undefined) {
+      const child = ['skills', status ? 'status' : 'install'];
       throw new FatalError(
-        skillsPhrase(status ? 'statusProjectIsGlobal' : 'projectIsGlobal', run.name, clash),
+        skillsPhrase(status ? 'statusProjectIsGlobal' : 'projectIsGlobal', run.name, clash, {
+          directory: run.spell.named('directory').spelling,
+          project: run.spell.typed(child, 'project'),
+          without: run.spell.named('project').spelling,
+        }),
       );
     }
   }

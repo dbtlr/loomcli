@@ -111,12 +111,18 @@ mod sentences {
     }
 
     /// The agents a child does not act on.
-    pub(super) fn agent_missing(name: &str, agent: &str, directory: &Path) -> String {
+    pub(super) fn agent_missing(
+        name: &str,
+        agent: &str,
+        directory: &Path,
+        agent_option: &str,
+    ) -> String {
         let agent = shown(agent);
         format!(
-            "{} cannot add its hooks for {agent}, because {} does not exist. Install {agent} and start it once, or leave out --agent.",
+            "{} cannot add its hooks for {agent}, because {} does not exist. Install {agent} and start it once, or leave out {}.",
             child_words(name, "install"),
-            shown_path(directory)
+            shown_path(directory),
+            shown(agent_option)
         )
     }
 
@@ -255,12 +261,14 @@ mod sentences {
         matcher: Option<&str>,
         agent: &str,
         file: &Path,
+        agent_option: &str,
     ) -> String {
         let install = child_words(name, "install");
         format!(
-            "{install} added {} hook to {} that this version does not write. Run {install} --agent {} to remove it.",
+            "{install} added {} hook to {} that this version does not write. Run {install} {} {} to remove it.",
             an_entry(event, matcher),
             shown_path(file),
+            shown(agent_option),
             shown(agent)
         )
     }
@@ -280,26 +288,29 @@ mod sentences {
     }
 
     /// The notes of a status row, plain text the view escapes whole.
-    pub(super) fn missing_note(name: &str, agent: &str) -> String {
+    pub(super) fn missing_note(name: &str, agent: &str, agent_option: &str) -> String {
         format!(
-            "Run {} --agent {} to add it.",
+            "Run {} {} {} to add it.",
             plain_child_words(name, "install"),
+            escape_control_characters(agent_option),
             escape_control_characters(agent)
         )
     }
 
-    pub(super) fn stale_note(name: &str, agent: &str) -> String {
+    pub(super) fn stale_note(name: &str, agent: &str, agent_option: &str) -> String {
         format!(
-            "Run {} --agent {} to bring it up to date.",
+            "Run {} {} {} to bring it up to date.",
             plain_child_words(name, "install"),
+            escape_control_characters(agent_option),
             escape_control_characters(agent)
         )
     }
 
-    pub(super) fn modified_note(name: &str, agent: &str) -> String {
+    pub(super) fn modified_note(name: &str, agent: &str, agent_option: &str) -> String {
         let install = plain_child_words(name, "install");
         format!(
-            "It changed since {install} added it, so {install} will leave it as it is. Remove it from the file, then run {install} --agent {} to add this version's.",
+            "It changed since {install} added it, so {install} will leave it as it is. Remove it from the file, then run {install} {} {} to add this version's.",
+            escape_control_characters(agent_option),
             escape_control_characters(agent)
         )
     }

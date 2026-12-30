@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use loomcli_core::{Env, Error, FatalError, Host, Log, RunSignal};
 
+use super::backend::Flags;
 use super::backend::{Backend, Scope, Unit, normalized};
 use super::command_phrases::system_command;
 use super::manager::{Manager, OnShutdown};
@@ -46,6 +47,7 @@ pub(super) struct ChildRun<'a> {
     pub(super) signal: &'a RunSignal,
     pub(super) on_shutdown: OnShutdown<'a>,
     pub(super) log: &'a Log,
+    pub(super) flags: Flags,
 }
 
 /// Where the service lives: under the user's home, or in the system's folders.
@@ -126,6 +128,7 @@ impl<'a> ChildRun<'a> {
                 on_shutdown: self.on_shutdown,
                 log: self.log,
             },
+            flags: self.flags.clone(),
         }
     }
 
@@ -228,7 +231,7 @@ impl Prepared<'_> {
     /// Refuses a child that would act on the user's service when only the system's is installed.
     pub(super) fn refuse_system_instead(&self, child: Child) -> Result<(), Error> {
         if self.is_system_instead()? {
-            let command = system_command(self.unit.name, child);
+            let command = system_command(self.unit.name, child, &self.unit.flags);
             let sentence = messages::installed_as_system(self.unit.label, command);
             return Err(FatalError::new(sentence).into());
         }

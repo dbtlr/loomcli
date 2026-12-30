@@ -36,6 +36,7 @@ fn found_agents<'a>(
             prepared.name,
             first.agent.name.as_str(),
             &first.agent.directory,
+            &prepared.agent_option,
         ),
         _ => return Ok(found),
     })

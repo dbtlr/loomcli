@@ -366,6 +366,53 @@ async fn an_account_the_database_does_not_hold_or_gives_no_absolute_home_fails()
 }
 
 #[tokio::test]
+async fn a_missing_account_names_the_account_option_as_installed() {
+    let system = SystemBox::linux();
+    let scenario = Scenario {
+        renamed: true,
+        ..Scenario::default()
+    }
+    .answer(system.lookup("svc"), Answer::code(2));
+    assert_eq!(
+        run_system(
+            &system,
+            &["install", "--machine", "--as-user", "svc"],
+            scenario
+        )
+        .await,
+        failure(&MISSING.replace("--account", "--as-user"))
+    );
+}
+
+#[tokio::test]
+async fn a_suggested_system_command_types_the_installed_options_and_runs() {
+    let system = SystemBox::linux();
+    let renamed = || Scenario {
+        renamed: true,
+        ..Scenario::default()
+    };
+    let install = ["install", "--machine", "--as-user", "svc"];
+    let ran = run_system(&system, &install, renamed()).await;
+    assert_eq!(ran.status, 0, "{}", ran.stderr);
+    // A run of the user's finds the system service installed and names the command that acts on it.
+    let other = Scenario {
+        uid: 501,
+        home: Some(system.account_home.clone()),
+        ..renamed()
+    };
+    let refused = run_system(&system, &["start"], other).await;
+    assert!(
+        refused
+            .stderr
+            .contains("Run sudo notes service start --machine."),
+        "{}",
+        refused.stderr
+    );
+    let ran = run_system(&system, &["start", "--machine"], renamed()).await;
+    assert_eq!(ran.status, 0, "{}", ran.stderr);
+}
+
+#[tokio::test]
 async fn another_exit_code_of_the_lookup_names_the_call() {
     for platform in PLATFORMS {
         let system = SystemBox::new(platform);

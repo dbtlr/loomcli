@@ -14,23 +14,40 @@ function skillsInTheWay(
   return `${shown(name)} skills ${shown(verb)} changed nothing, because folders it did not install, or whose command references changed since it installed them, are in the way. Copy any file you want to keep out of them, then remove them or run ${steps.map(shown).join(' and ')} to replace them.`;
 }
 
-function projectIsGlobal(name: string, folder: string): string {
-  return `${shown(name)} skills install --project would write to ${shownPath(folder)}, the folder ${shown(name)} skills install keeps for your home folder. Run it inside a repository, name one with --directory, or leave out --project.`;
+/** The options a project's refusal names, as the application spells them. */
+interface ProjectOptions {
+  /** `--project` as the refused command line types it. */
+  readonly project: string;
+  /** `--directory` as a command line types it. */
+  readonly directory: string;
+  /** `--project` as the step to leave it out names it. */
+  readonly without: string;
+}
+
+function projectIsGlobal(
+  name: string,
+  folder: string,
+  { directory, project, without }: ProjectOptions,
+): string {
+  return `${shown(name)} skills install ${shown(project)} would write to ${shownPath(folder)}, the folder ${shown(name)} skills install keeps for your home folder. Run it inside a repository, name one with ${shown(directory)}, or leave out ${shown(without)}.`;
 }
 
 function recordUnreadable(name: string, record: string, verb: 'install' | 'uninstall'): string {
   return `${shownPath(record)} cannot be read, so ${shown(name)} will not change the folders it lists. Remove it and the folders it lists, then run ${shown(name)} skills ${shown(verb)} again.`;
 }
 
-const directoryWithoutProjectIssue = 'Add --project, or leave out --directory.';
+function directoryWithoutProjectIssue(directory: string, project: string): string {
+  return `Add ${escapeControlCharacters(project)}, or leave out ${escapeControlCharacters(directory)}.`;
+}
 
-const directoryWithoutProject =
-  'Option "--directory" needs --project. Add --project, or leave out --directory.';
+function directoryWithoutProject(directory: string, project: string): string {
+  return `Option "${escapeControlCharacters(directory)}" needs ${escapeControlCharacters(project)}. Add ${escapeControlCharacters(project)}, or leave out ${escapeControlCharacters(directory)}.`;
+}
 
 const directoryMissingIssue = 'Name a directory that exists.';
 
-function directoryMissing(start: string): string {
-  return `Option "--directory" names ${escapeControlCharacters(start)}, which is not a directory. Name a directory that exists.`;
+function directoryMissing(start: string, directory: string): string {
+  return `Option "${escapeControlCharacters(directory)}" names ${escapeControlCharacters(start)}, which is not a directory. Name a directory that exists.`;
 }
 
 function folderGone(folder: string): string {
@@ -169,8 +186,8 @@ function skillAvailable(install: string): string {
 }
 
 /** The note under a project skill whose path holds something that is not a folder. */
-function projectSkillUnmanaged(name: string, install: string): string {
-  return `${escapeControlCharacters(name)} skills install --project did not write this, because it is not a folder. Run ${install} to replace it.`;
+function projectSkillUnmanaged(name: string, install: string, project: string): string {
+  return `${escapeControlCharacters(name)} skills install ${escapeControlCharacters(project)} did not write this, because it is not a folder. Run ${install} to replace it.`;
 }
 
 /** The note under a project skill that differs from this version's. */
@@ -184,13 +201,13 @@ function globalSkillMissing(install: string): string {
 }
 
 /** The note under a global skill whose path the installation record does not list. */
-function globalSkillUnmanaged(install: string): string {
-  return `The installation record does not list what is at this path. Remove it, or run ${install} --force to replace it.`;
+function globalSkillUnmanaged(install: string, force: string): string {
+  return `The installation record does not list what is at this path. Remove it, or run ${install} ${escapeControlCharacters(force)} to replace it.`;
 }
 
 /** The note under a global skill whose command references changed. */
-function globalSkillModified(name: string, install: string): string {
-  return `Its command references changed since ${escapeControlCharacters(name)} skills install wrote them, so ${escapeControlCharacters(name)} skills update will not replace it. Copy the changed files elsewhere to keep them, then run ${install} --force to replace the folder.`;
+function globalSkillModified(name: string, install: string, force: string): string {
+  return `Its command references changed since ${escapeControlCharacters(name)} skills install wrote them, so ${escapeControlCharacters(name)} skills update will not replace it. Copy the changed files elsewhere to keep them, then run ${install} ${escapeControlCharacters(force)} to replace the folder.`;
 }
 
 /** The note under a global skill that differs from this version's. */
@@ -213,8 +230,12 @@ function obsoleteSkill(name: string, folder: string, modified: boolean, uninstal
     ? `${shown(name)} skills install recorded ${shownPath(folder)}, a skill this version no longer declares, and command references in it changed, so ${shown(name)} skills update will leave it in place. Copy what you want to keep, then remove the folder.`
     : `${shown(name)} skills install recorded ${shownPath(folder)}, a skill this version no longer declares. Run ${shown(uninstall)} to remove it.`;
 }
-function statusProjectIsGlobal(name: string, folder: string): string {
-  return `${shown(name)} skills status --project would read ${shownPath(folder)}, the folder ${shown(name)} skills install keeps for your home folder. Run it inside a repository, name one with --directory, or leave out --project.`;
+function statusProjectIsGlobal(
+  name: string,
+  folder: string,
+  { directory, project, without }: ProjectOptions,
+): string {
+  return `${shown(name)} skills status ${shown(project)} would read ${shownPath(folder)}, the folder ${shown(name)} skills install keeps for your home folder. Run it inside a repository, name one with ${shown(directory)}, or leave out ${shown(without)}.`;
 }
 
 /** The row label of a skill's folder in the status text view. */

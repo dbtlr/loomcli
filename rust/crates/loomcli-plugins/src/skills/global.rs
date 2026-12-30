@@ -14,13 +14,14 @@ use super::removals::{check_removal, remove_folders, state_released};
 use super::shared_folders::{Shared, share_plans};
 use super::target_plan::{NamedFolder, Recorded, Wanted, folder_path};
 use super::targets::{Place, SkillTarget, global_places, selected_targets};
-use super::wording::{RefusedSkills, force_steps, install_step};
+use super::wording::{InstallSpellings, RefusedSkills, force_steps, install_step};
 use super::{WritingVerb, messages};
 use crate::installation::{
     InstallOutcome, InstallRequest, InstallationError, Installed, InstalledFolder, PluginRecord,
     RecordedRead, Refusal, RefusalReason, Turn, changed_references, real_path, record_directory,
     take_turn,
 };
+use crate::own_spelling::OwnSpelling;
 
 /// What a child reads from its action: the application, the run, and the lanes it writes.
 pub(super) struct ChildRun<'a, R = NoResult> {
@@ -30,6 +31,18 @@ pub(super) struct ChildRun<'a, R = NoResult> {
     pub(super) host: &'a Host,
     pub(super) signal: &'a RunSignal,
     pub(super) out: &'a Out<R>,
+    pub(super) options: Options,
+}
+
+/// How the sentences and suggested commands of a run name the plugin's options.
+pub(super) struct Options {
+    /// `install`'s, which every suggested install names.
+    pub(super) install: InstallSpellings,
+    pub(super) uninstall_agent: OwnSpelling,
+    /// The routed Command's own `--directory`.
+    pub(super) directory: OwnSpelling,
+    /// The routed Command's own `--project`.
+    pub(super) project: OwnSpelling,
 }
 
 /// The plugin's file in the installation record for a target, `skills.<target>`.
@@ -135,7 +148,7 @@ fn failure_of(run: &ChildRun<'_>, verb: WritingVerb, entry: &Wanted, refused: &[
 
 /// The failure of skill folders in the way, with the steps that force past them.
 fn in_the_way(run: &ChildRun<'_>, verb: WritingVerb, refused: &[RefusedSkills]) -> Error {
-    let steps = force_steps(run.name, refused);
+    let steps = force_steps(run.name, refused, &run.options.install);
     FatalError::new(messages::in_the_way(run.name, verb.word(), &steps)).into()
 }
 
@@ -377,7 +390,7 @@ async fn report_not_installed(
                 .success(&messages::skill_not_updated(run.name, name))
                 .await?;
         } else if !declared.optional.contains(name) {
-            let install = install_step(run.name, name, target);
+            let install = install_step(run.name, name, target, &run.options.install);
             run.out
                 .info(&messages::skill_also_available(run.name, name, install))
                 .await?;

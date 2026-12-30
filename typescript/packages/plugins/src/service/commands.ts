@@ -8,7 +8,10 @@ import type { ActionContext, Phrase, Plugin } from '@loomcli/core';
 
 import { json } from '../json-views.js';
 import { loggingFiles } from '../logging/extension.js';
+import { ownSpellings } from '../own-option.js';
+import type { OwnSpellings } from '../own-option.js';
 import { accountName } from './account.js';
+import type { SystemSpellings } from './backend.js';
 import { control, installChild, logsOf, uninstallChild } from './children.js';
 import { commandOf } from './command-phrases.js';
 import { installMembers, installOf } from './install.js';
@@ -50,7 +53,7 @@ interface ChildOptions {
 /** What every child reads from its action context. */
 type ChildContext = Pick<
   ActionContext<unknown>,
-  'graph' | 'host' | 'invoke' | 'log' | 'onShutdown' | 'out' | 'signal'
+  'graph' | 'host' | 'invoke' | 'log' | 'onShutdown' | 'out' | 'ownOption' | 'signal'
 > & { readonly options: ChildOptions };
 
 /** What the actions of `install` and `status` read, whose results are theirs. */
@@ -69,6 +72,12 @@ const accountOption = {
   validate: accountName,
 } as const;
 
+/** The options of a system service's Command. `install` declares both when the author allows one. */
+function spellingsOf({ typed }: OwnSpellings): SystemSpellings {
+  const install = ['service', 'install'];
+  return { account: typed(install, 'account'), system: typed(install, 'system') };
+}
+
 /** The run a child acts on, read from its action context. */
 function childRun(
   { places, settings }: Declared,
@@ -76,7 +85,9 @@ function childRun(
   context: ChildContext,
 ): ChildRun {
   const { graph, host, log, onShutdown, options, out, signal } = context;
+  const spell = ownSpellings(context);
   return {
+    accountOption: spell.named('account').spelling,
     child,
     description: graph.description,
     host,
@@ -90,6 +101,7 @@ function childRun(
     scope:
       options.system === true ? { account: options.account, kind: 'system' } : { kind: 'user' },
     signal,
+    spelled: spellingsOf(spell),
     success: (message) => out.success(message),
     system: settings.system === undefined ? undefined : places,
   };
@@ -176,7 +188,7 @@ function systemNoteOf(prepared: Prepared): Phrase | undefined {
     ? servicePhrase(
         'installedAsSystemNote',
         label,
-        commandOf({ name, scope: { kind: 'system' } }, 'status'),
+        commandOf({ name, scope: { kind: 'system' }, spelled: prepared.run.spelled }, 'status'),
       )
     : undefined;
 }

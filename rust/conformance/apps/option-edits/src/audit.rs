@@ -1,10 +1,11 @@
 //! `@acme/audit`, a third-party plugin written with no support for customization.
 
 use loomcli_core::{
-    Activation, Command, Context, Inputs, Issue, MiddlewareContext, Opt, Plugin, ValidationContext,
-    Validator,
+    Activation, Command, Context, Inputs, Issue, MiddlewareContext, NoInputs, Opt, Plugin,
+    RowViews, RowsResult, ValidationContext, Validator, View,
 };
 use loomcli_validators::one_of;
+use serde::Serialize;
 
 #[derive(Inputs)]
 pub struct AuditOptions {
@@ -74,11 +75,37 @@ fn send() -> Command {
         })
 }
 
+#[derive(Clone, Serialize)]
+struct Entry {
+    entry: &'static str,
+    pass: u32,
+}
+
+fn list() -> Command<NoInputs, RowsResult<Entry>> {
+    let entries = View::new(|rows: &[Entry], _| {
+        rows.iter()
+            .map(|row| format!("{}\n", row.entry))
+            .collect::<String>()
+    });
+    Command::new("list")
+        .description("List the audit entries.")
+        .rows(RowViews::new().view("list", entries))
+        .action(|ctx: Context<NoInputs, RowsResult<Entry>>| async move {
+            ctx.out
+                .results([Entry {
+                    entry: "sealed",
+                    pass: 1,
+                }])
+                .await
+        })
+}
+
 pub fn audit() -> Plugin<AuditOptions> {
     let report = Command::new("report")
         .description("Print the audit report.")
         .inputs::<ReportInputs>()
         .command(send())
+        .command(list())
         .action(|ctx: Context<ReportInputs>| async move {
             ctx.out
                 .print(&format!(

@@ -1,0 +1,21 @@
+kit pack · Pack a kit.
+
+USAGE
+  kit pack [options]
+
+OPTIONS
+  -h, --host <host>  Name the host.
+
+GLOBAL OPTIONS
+      --audit <audit>    Name the auditor.
+  -a, --config <config>  Choose a build profile.  (env: KIT_CONFIG)
+  -u, --usage            Show this help.
+      --manifest         Print this command's manifest as JSON.
+  -r, --trace            Record what the run did.  (env: KIT_AUDIT)
+      --detail <detail>  Choose how much to record. One of: info, debug.  (default: info)
+  -t, --style <style>    Choose how to write the record.
+      --[no-]sign        Sign the record.
+      --tag <tag>        Tag the record.  (repeatable)
+  -y, --tally...         Count the passes.  (alias: --passes)
+
+Run kit pack --usage for details and examples.

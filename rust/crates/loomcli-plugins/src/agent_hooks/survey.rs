@@ -1,6 +1,7 @@
 //! What every child of `hooks` reads before it acts, in the order the contract states its checks:
 //! the platform, the home, the record's directory, each agent's record, the agents, and each file.
 
+use crate::own_spelling::OwnSpelling;
 use std::path::PathBuf;
 
 use loomcli_core::{Error, FatalError, Host, Log, Out, RowsResult, RunSignal};
@@ -24,6 +25,8 @@ pub(super) struct ChildRun<'a, Row> {
     pub(super) log: &'a Log,
     pub(super) out: &'a Out<RowsResult<Row>>,
     pub(super) hooks: &'a [AgentHook],
+    /// `install`'s agent option, as the sentences name it.
+    pub(super) agent_option: OwnSpelling,
 }
 
 /// One agent with what its plugin's file records, before any agent's file is read.
@@ -38,6 +41,7 @@ pub(super) struct Prepared<'a> {
     pub(super) child: Child,
     host: &'a Host,
     hooks: &'a [AgentHook],
+    pub(super) agent_option: String,
     pub(super) record: PathBuf,
     pub(super) agents: Vec<Recorded>,
 }
@@ -167,6 +171,7 @@ pub(super) fn prepare<'a, Row>(
         child,
         host,
         hooks: run.hooks,
+        agent_option: run.agent_option.spelling.clone(),
         record,
         agents,
     })

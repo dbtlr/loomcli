@@ -16,6 +16,7 @@ use super::types::{AgentHookAgent, AgentHookChange, AgentHookStatus};
 use super::uninstall::{say_after_uninstall, uninstall_hooks};
 use crate::PACKAGE_NAME;
 use crate::format::views::json;
+use crate::own_spelling::OwnSpelling;
 
 /// The options of `hooks install`.
 #[derive(Inputs)]
@@ -58,6 +59,7 @@ fn child_run<'a, I, Row>(
         log: &context.log,
         out: &context.out,
         hooks,
+        agent_option: OwnSpelling::on_command(context, &["hooks", "install"], "agent"),
     }
 }
 

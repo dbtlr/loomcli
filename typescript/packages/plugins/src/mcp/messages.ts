@@ -37,18 +37,19 @@ function callEnded(code: number | undefined): string {
   return code === undefined ? 'could not start' : exitedWithCode(code);
 }
 
-function addCorrection({ app, registration }: Names, agent: string): string {
+function addCorrection({ app, registration }: Names, agent: string, force: string): string {
   return agent === 'claude'
-    ? `If claude already has a server named ${shown(registration)}, remove it with claude mcp remove ${shown(registration)} -s user, or run ${shown(app)} mcp install --force to replace it.`
+    ? `If claude already has a server named ${shown(registration)}, remove it with claude mcp remove ${shown(registration)} -s user, or run ${shown(app)} mcp install ${shown(force)} to replace it.`
     : `Fix what ${shown(agent)} reported, then run ${shown(app)} mcp install again.`;
 }
 
-function addFailed(names: Names, agent: string, code: number | undefined): string {
-  return `${shown(names.app)} could not register with ${shown(agent)}, because ${callOf(agent, 'add')} ${callEnded(code)}. ${addCorrection(names, agent)}`;
+/** `code` is what `add` exited with, or `undefined` where it could not start, and `force` is `--force` as a command line types it. */
+function addFailed(names: Names, agent: string, code: number | undefined, force: string): string {
+  return `${shown(names.app)} could not register with ${shown(agent)}, because ${callOf(agent, 'add')} ${callEnded(code)}. ${addCorrection(names, agent, force)}`;
 }
 
-function agentMissing(name: string, agent: string): string {
-  return `${shown(name)} mcp install cannot register with ${shown(agent)}, because ${shown(agent)} could not start. Install ${shown(agent)}, or leave out --agent.`;
+function agentMissing(name: string, agent: string, option: string): string {
+  return `${shown(name)} mcp install cannot register with ${shown(agent)}, because ${shown(agent)} could not start. Install ${shown(agent)}, or leave out ${shown(option)}.`;
 }
 
 function cannotTell({ app, registration }: Names, agent: string, code: number | undefined): string {
@@ -59,8 +60,8 @@ function pathHoldsControl(name: string): string {
   return `${shown(name)} cannot register its MCP server because its path holds a control character. Install ${shown(name)} where its path has none.`;
 }
 
-function registrationInTheWay({ app, registration }: Names): string {
-  return `${shown(app)} mcp install changed nothing, because a registration it did not make is in the way. Remove it with codex mcp remove ${shown(registration)}, or run ${shown(app)} mcp install --force to replace it.`;
+function registrationInTheWay({ app, registration }: Names, force: string): string {
+  return `${shown(app)} mcp install changed nothing, because a registration it did not make is in the way. Remove it with codex mcp remove ${shown(registration)}, or run ${shown(app)} mcp install ${shown(force)} to replace it.`;
 }
 
 function noAgent(name: string): string {

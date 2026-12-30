@@ -1,0 +1,2 @@
+kit: Option "--select" applies only to the json and jsonl output the formatter provides. Remove the option, or select json or jsonl with "--output".
+Run "kit report list --usage" to see the usage.

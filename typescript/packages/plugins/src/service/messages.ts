@@ -140,8 +140,8 @@ const accountNameIssue =
   'Expected an account name with no "/" or space that does not start with "-".';
 
 /** A name the user database does not hold, or whose entry has no absolute home. */
-function accountMissing(account: string): string {
-  return `There is no account ${shown(account)} that can run a service on this computer. Create the account, or name another one with --account.`;
+function accountMissing(account: string, option: string): string {
+  return `There is no account ${shown(account)} that can run a service on this computer. Create the account, or name another one with ${shown(option)}.`;
 }
 
 /** The first file of the program the account cannot execute, or cannot read. */

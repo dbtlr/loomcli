@@ -9,7 +9,7 @@ OPTIONS
 GLOBAL OPTIONS
       --audit <audit>    Name the auditor.
   -a, --config <config>  Choose a build profile.  (env: KIT_CONFIG)
-  -h, --help             Show this help.
+  -u, --usage            Show this help.
       --manifest         Print this command's manifest as JSON.
   -r, --trace            Record what the run did.  (env: KIT_AUDIT)
       --detail <detail>  Choose how much to record. One of: info, debug.  (default: info)

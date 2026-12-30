@@ -66,12 +66,12 @@
     },
     {
       "type": "boolean",
-      "name": "help",
+      "name": "usage",
       "description": "Show this help.",
       "deprecated": null,
       "control": true,
-      "long": "--help",
-      "short": "-h",
+      "long": "--usage",
+      "short": "-u",
       "negative": null,
       "aliases": [],
       "polarity": "positive",
@@ -248,6 +248,244 @@
       {
         "stdin": null,
         "passthrough": null,
+        "name": "completion",
+        "aliases": [],
+        "path": [
+          "completion"
+        ],
+        "description": "Print or install a shell completion script.",
+        "details": [],
+        "examples": [],
+        "deprecated": null,
+        "hasAction": false,
+        "needsTerminal": false,
+        "result": null,
+        "failures": [],
+        "arguments": [],
+        "optionGroups": [],
+        "options": [],
+        "children": [
+          {
+            "stdin": null,
+            "passthrough": null,
+            "name": "bash",
+            "aliases": [],
+            "path": [
+              "completion",
+              "bash"
+            ],
+            "description": "Print the Bash completion script.",
+            "details": [],
+            "examples": [],
+            "deprecated": null,
+            "hasAction": true,
+            "needsTerminal": false,
+            "result": null,
+            "failures": [],
+            "arguments": [],
+            "optionGroups": [],
+            "options": [],
+            "children": []
+          },
+          {
+            "stdin": null,
+            "passthrough": null,
+            "name": "zsh",
+            "aliases": [],
+            "path": [
+              "completion",
+              "zsh"
+            ],
+            "description": "Print the Zsh completion script.",
+            "details": [],
+            "examples": [],
+            "deprecated": null,
+            "hasAction": true,
+            "needsTerminal": false,
+            "result": null,
+            "failures": [],
+            "arguments": [],
+            "optionGroups": [],
+            "options": [],
+            "children": []
+          },
+          {
+            "stdin": null,
+            "passthrough": null,
+            "name": "fish",
+            "aliases": [],
+            "path": [
+              "completion",
+              "fish"
+            ],
+            "description": "Print the Fish completion script.",
+            "details": [],
+            "examples": [],
+            "deprecated": null,
+            "hasAction": true,
+            "needsTerminal": false,
+            "result": null,
+            "failures": [],
+            "arguments": [],
+            "optionGroups": [],
+            "options": [],
+            "children": []
+          },
+          {
+            "stdin": null,
+            "passthrough": null,
+            "name": "nu",
+            "aliases": [],
+            "path": [
+              "completion",
+              "nu"
+            ],
+            "description": "Print the Nushell completion script.",
+            "details": [],
+            "examples": [],
+            "deprecated": null,
+            "hasAction": true,
+            "needsTerminal": false,
+            "result": null,
+            "failures": [],
+            "arguments": [],
+            "optionGroups": [],
+            "options": [],
+            "children": []
+          },
+          {
+            "stdin": null,
+            "passthrough": null,
+            "name": "powershell",
+            "aliases": [],
+            "path": [
+              "completion",
+              "powershell"
+            ],
+            "description": "Print the PowerShell completion script.",
+            "details": [],
+            "examples": [],
+            "deprecated": null,
+            "hasAction": true,
+            "needsTerminal": false,
+            "result": null,
+            "failures": [],
+            "arguments": [],
+            "optionGroups": [],
+            "options": [],
+            "children": []
+          },
+          {
+            "stdin": null,
+            "passthrough": null,
+            "name": "install",
+            "aliases": [],
+            "path": [
+              "completion",
+              "install"
+            ],
+            "description": "Install completion for your shell.",
+            "details": [],
+            "examples": [],
+            "deprecated": null,
+            "hasAction": true,
+            "needsTerminal": false,
+            "result": null,
+            "failures": [],
+            "arguments": [
+              {
+                "name": "shell",
+                "description": "The shell: bash, zsh, fish, pwsh, or nu. Your login shell when left out.",
+                "required": false,
+                "requiredWhen": null,
+                "variadic": false,
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "string",
+                  "enum": [
+                    "bash",
+                    "zsh",
+                    "fish",
+                    "pwsh",
+                    "nu"
+                  ]
+                },
+                "default": null
+              }
+            ],
+            "optionGroups": [],
+            "options": [],
+            "children": []
+          },
+          {
+            "stdin": null,
+            "passthrough": null,
+            "name": "update",
+            "aliases": [],
+            "path": [
+              "completion",
+              "update"
+            ],
+            "description": "Bring installed completion up to date with this version.",
+            "details": [],
+            "examples": [],
+            "deprecated": null,
+            "hasAction": true,
+            "needsTerminal": false,
+            "result": null,
+            "failures": [],
+            "arguments": [],
+            "optionGroups": [],
+            "options": [],
+            "children": []
+          },
+          {
+            "stdin": null,
+            "passthrough": null,
+            "name": "uninstall",
+            "aliases": [],
+            "path": [
+              "completion",
+              "uninstall"
+            ],
+            "description": "Remove completion from your shell.",
+            "details": [],
+            "examples": [],
+            "deprecated": null,
+            "hasAction": true,
+            "needsTerminal": false,
+            "result": null,
+            "failures": [],
+            "arguments": [
+              {
+                "name": "shell",
+                "description": "The shell: bash, zsh, fish, pwsh, or nu. Every installed shell when left out.",
+                "required": false,
+                "requiredWhen": null,
+                "variadic": false,
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "string",
+                  "enum": [
+                    "bash",
+                    "zsh",
+                    "fish",
+                    "pwsh",
+                    "nu"
+                  ]
+                },
+                "default": null
+              }
+            ],
+            "optionGroups": [],
+            "options": [],
+            "children": []
+          }
+        ]
+      },
+      {
+        "stdin": null,
+        "passthrough": null,
         "name": "report",
         "aliases": [],
         "path": [
@@ -349,6 +587,98 @@
               }
             ],
             "children": []
+          },
+          {
+            "stdin": null,
+            "passthrough": null,
+            "name": "list",
+            "aliases": [],
+            "path": [
+              "report",
+              "list"
+            ],
+            "description": "List the audit entries.",
+            "details": [],
+            "examples": [],
+            "deprecated": null,
+            "hasAction": true,
+            "needsTerminal": false,
+            "result": {
+              "kind": "rows",
+              "views": [
+                "list",
+                "json",
+                "jsonl"
+              ],
+              "default": "list",
+              "piped": "list",
+              "mediaTypes": {
+                "list": null,
+                "json": "application/json",
+                "jsonl": "application/jsonl"
+              }
+            },
+            "failures": [],
+            "arguments": [],
+            "optionGroups": [],
+            "options": [
+              {
+                "type": "string",
+                "name": "output",
+                "description": "Select the output format, list by default.",
+                "deprecated": null,
+                "control": true,
+                "long": "--output",
+                "short": null,
+                "aliases": [],
+                "required": false,
+                "requiredWhen": null,
+                "multiple": false,
+                "arity": null,
+                "lastWins": false,
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "string",
+                  "enum": [
+                    "list",
+                    "json",
+                    "jsonl"
+                  ]
+                },
+                "env": [],
+                "envDelimiter": null,
+                "envAllowEmpty": false,
+                "default": null,
+                "implied": null,
+                "background": false
+              },
+              {
+                "type": "string",
+                "name": "select",
+                "description": "Select top-level fields of json and jsonl output, as a comma list.",
+                "deprecated": null,
+                "control": true,
+                "long": "--select",
+                "short": null,
+                "aliases": [],
+                "required": false,
+                "requiredWhen": null,
+                "multiple": true,
+                "arity": null,
+                "lastWins": false,
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "string"
+                },
+                "env": [],
+                "envDelimiter": null,
+                "envAllowEmpty": false,
+                "default": null,
+                "implied": null,
+                "background": false
+              }
+            ],
+            "children": []
           }
         ]
       },
@@ -361,8 +691,15 @@
           "pack"
         ],
         "description": "Pack a kit.",
-        "details": [],
-        "examples": [],
+        "details": [
+          "Packs every tool."
+        ],
+        "examples": [
+          {
+            "command": "pack -h attic",
+            "note": null
+          }
+        ],
         "deprecated": null,
         "hasAction": true,
         "needsTerminal": false,
@@ -370,7 +707,30 @@
         "failures": [],
         "arguments": [],
         "optionGroups": [],
-        "options": [],
+        "options": [
+          {
+            "type": "string",
+            "name": "host",
+            "description": "Name the host.",
+            "deprecated": null,
+            "control": false,
+            "long": "--host",
+            "short": "-h",
+            "aliases": [],
+            "required": false,
+            "requiredWhen": null,
+            "multiple": false,
+            "arity": null,
+            "lastWins": false,
+            "schema": null,
+            "env": [],
+            "envDelimiter": null,
+            "envAllowEmpty": false,
+            "default": null,
+            "implied": null,
+            "background": false
+          }
+        ],
         "children": []
       }
     ]

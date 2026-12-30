@@ -7,6 +7,7 @@ declare const options: {
     help: {
         control: true;
         description: string;
+        extensions: import("@loomcli/core").ExtensionValue<"option">[];
         short: "h";
         type: "boolean";
     };

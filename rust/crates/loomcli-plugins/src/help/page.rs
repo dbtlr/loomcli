@@ -517,9 +517,46 @@ fn hint(command: &str, child: bool, context: &ViewContext) -> Vec<String> {
     prose(&context.localize(&phrase), None, "", context)
 }
 
+/// How the page's hints spell the option that prints help.
+struct HelpSpellings {
+    /// The short spelling, or the long one when the option has no short spelling.
+    compact: String,
+    /// The long spelling.
+    extended: String,
+}
+
+/// The spellings of the graph's help option: the global option marked `opensHelp`, or else a Boolean
+/// option named `help`. None when the graph holds neither.
+fn help_spellings(graph: &CommandGraph) -> Result<Option<HelpSpellings>, Error> {
+    let mut marked = None;
+    for option in &graph.globals {
+        if read_extension(option.as_ref(), &HELP_INPUT)?
+            .is_some_and(|facts| facts.opens_help == Some(true))
+        {
+            marked = Some(option);
+            break;
+        }
+    }
+    let option = marked.or_else(|| {
+        graph.globals.iter().find(
+            |option| matches!(option.as_ref(), OptionNode::Boolean(node) if node.name == "help"),
+        )
+    });
+    Ok(option.map(|option| {
+        let extended = reported_spelling(option);
+        HelpSpellings {
+            compact: option
+                .short()
+                .map_or_else(|| extended.clone(), str::to_owned),
+            extended,
+        }
+    }))
+}
+
 /// The closing hints: the child hint when the page printed child rows, spelled as the variant's own
 /// help option, and on the compact page the pointer to the extended page when it omitted a block.
 fn hints(
+    spellings: &HelpSpellings,
     path: &str,
     any_visible_child: bool,
     omitted: bool,
@@ -530,15 +567,15 @@ fn hints(
     let name = style.highlight().apply(&style.escape(path));
     let mut lines = Vec::new();
     if any_visible_child {
-        let spelling = match variant {
-            HelpVariant::Compact => "-h",
-            HelpVariant::Extended => "--help",
-        };
+        let spelling = style.escape(match variant {
+            HelpVariant::Compact => &spellings.compact,
+            HelpVariant::Extended => &spellings.extended,
+        });
         lines.extend(hint(
             &format!(
                 "{name} {} {}",
                 style.dim().italic().apply("<command>"),
-                style.highlight().apply(spelling)
+                style.highlight().apply(&spelling)
             ),
             true,
             context,
@@ -546,7 +583,10 @@ fn hints(
     }
     if variant == HelpVariant::Compact && omitted {
         lines.extend(hint(
-            &format!("{name} {}", style.highlight().apply("--help")),
+            &format!(
+                "{name} {}",
+                style.highlight().apply(&style.escape(&spellings.extended))
+            ),
             false,
             context,
         ));
@@ -742,7 +782,16 @@ pub(super) fn render_page(page: &HelpPage, context: &ViewContext) -> Result<Stri
     if extended {
         blocks.push(listed);
     }
-    blocks.push(hints(&path, any_visible_child, omitted, *variant, context));
+    if let Some(spellings) = help_spellings(graph)? {
+        blocks.push(hints(
+            &spellings,
+            &path,
+            any_visible_child,
+            omitted,
+            *variant,
+            context,
+        ));
+    }
     for epilog in epilogs_of(graph, command)? {
         blocks.push(render_details(&epilog, context));
     }

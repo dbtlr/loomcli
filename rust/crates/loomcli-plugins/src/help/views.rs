@@ -35,13 +35,29 @@ pub struct HelpPage {
 }
 
 impl HelpPage {
-    /// The page of `command` in `graph`, in `variant`.
-    #[cfg(feature = "help")]
-    pub(crate) fn new(
-        command: Arc<CommandNode>,
-        graph: Arc<CommandGraph>,
-        variant: HelpVariant,
-    ) -> Self {
+    /// The page of `command` in `graph`, in `variant`, for a plugin that draws the page through
+    /// [`help_page`], such as a replacement help plugin.
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use loomcli_core::{Command, Context};
+    /// use loomcli_plugins::help::views::{HelpPage, HelpVariant, help_page};
+    ///
+    /// let guide = Command::new("guide").action(|ctx: Context| async move {
+    ///     let page = HelpPage::new(
+    ///         Arc::clone(&ctx.graph.root),
+    ///         Arc::clone(&ctx.graph),
+    ///         HelpVariant::Extended,
+    ///     );
+    ///     ctx.out.render(&page, &help_page()).await
+    /// });
+    /// # let _ = guide;
+    /// ```
+    ///
+    /// See <https://github.com/dbtlr/loomcli/blob/main/docs/plugins/help.md#help-variants>.
+    #[must_use]
+    pub fn new(command: Arc<CommandNode>, graph: Arc<CommandGraph>, variant: HelpVariant) -> Self {
         Self {
             command,
             graph,

@@ -1,2 +1,2 @@
 kit: Option "--detail": Expected one of: info, debug.
-Run "kit pack --help" to see the usage.
+Run "kit pack --usage" to see the usage.

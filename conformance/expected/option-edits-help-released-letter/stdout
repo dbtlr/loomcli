@@ -1,0 +1,3 @@
+pack: audit=none config=none trace=false detail=info
+pack: tally=0 tag=none mode=none sign=false
+pack: host=attic

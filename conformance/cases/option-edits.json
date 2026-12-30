@@ -1,5 +1,5 @@
 {
-  "description": "A plugin's global options and the options its Commands declare, which the application renames to take their names.",
+  "description": "A plugin's global options and the options its Commands declare, which the application renames to take their names, and the help and formatter options it respells.",
   "cases": [
     {"id":"option-edits-both","app":"option-edits","argv":["pack","--audit","Ada","--config","release","--trace","--detail","debug"],"note":"Two owners of one name, each value its own."},
     {"id":"option-edits-command","app":"option-edits","argv":["report","--layout","wide","--force"]},
@@ -15,9 +15,9 @@
     {"id":"option-edits-rejected-global","app":"option-edits","argv":["pack","--detail","all","--config","release"]},
     {"id":"option-edits-unknown-option","app":"option-edits","argv":["pack","--audit","Ada","--trace","--detail","debug","--bogus"]},
     {"id":"option-edits-unknown-command","app":"option-edits","argv":["--audit","Ada","--trace","nope"]},
-    {"id":"option-edits-help-pack","app":"option-edits","argv":["pack","--help"]},
-    {"id":"option-edits-help-report","app":"option-edits","argv":["report","--help"]},
-    {"id":"option-edits-help-send","app":"option-edits","argv":["report","send","--help"]},
+    {"id":"option-edits-help-pack","app":"option-edits","argv":["pack","--usage"]},
+    {"id":"option-edits-help-report","app":"option-edits","argv":["report","--usage"]},
+    {"id":"option-edits-help-send","app":"option-edits","argv":["report","send","--usage"]},
     {"id":"option-edits-manifest","app":"option-edits","argv":["--manifest"]},
     {"id":"option-edits-letter-group","app":"option-edits","argv":["pack","-ryyt","plain","-a","release"],"note":"A short group mixes new letters with one another option released."},
     {"id":"option-edits-count-spellings","app":"option-edits","argv":["pack","--tally","-y","--passes"]},
@@ -28,6 +28,18 @@
     {"id":"option-edits-removed-short","app":"option-edits","argv":["pack","-g","a"]},
     {"id":"option-edits-cleared-alias","app":"option-edits","argv":["pack","--count"]},
     {"id":"option-edits-cleared-visible-alias","app":"option-edits","argv":["pack","--seal"]},
-    {"id":"option-edits-repeat-spelling","app":"option-edits","argv":["pack","--config","release","-a","nightly"],"note":"The repeat names the spelling typed."}
+    {"id":"option-edits-repeat-spelling","app":"option-edits","argv":["pack","--config","release","-a","nightly"],"note":"The repeat names the spelling typed."},
+    {"id":"option-edits-help-compact","app":"option-edits","argv":["pack","-u"],"note":"The new letter of the help option asks for the compact page."},
+    {"id":"option-edits-help-released-letter","app":"option-edits","argv":["pack","-h","attic"],"note":"The released letter is the application's own option."},
+    {"id":"option-edits-help-old-name","app":"option-edits","argv":["pack","--help"],"note":"A rename keeps no old spelling."},
+    {"id":"option-edits-usage-error-hint","app":"option-edits","argv":["pack","--host"],"note":"The hint spells the installed help option."},
+    {"id":"option-edits-held-failure-hint","app":"option-edits","argv":["pack","--detail","all"],"note":"A held input failure points at the installed help option."},
+    {"id":"option-edits-group-hint-compact","app":"option-edits","argv":["report","-u"]},
+    {"id":"option-edits-near-miss","app":"option-edits","argv":["pack","--usag"],"note":"A near miss of the new name suggests it."},
+    {"id":"option-edits-completion-long","app":"option-edits","argv":["completion","__complete","--","pack","--u"]},
+    {"id":"option-edits-completion-short","app":"option-edits","argv":["completion","__complete","--","pack","-"]},
+    {"id":"option-edits-fields","app":"option-edits","argv":["report","list","--output","jsonl","--select","entry"]},
+    {"id":"option-edits-fields-unknown","app":"option-edits","argv":["report","list","--output","jsonl","--select","strat"]},
+    {"id":"option-edits-fields-refusal","app":"option-edits","argv":["report","list","--select","entry"],"note":"The correction names both options as the application spells them."}
   ]
 }

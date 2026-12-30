@@ -143,10 +143,14 @@ impl Deciding<'_> {
             return Ok(None);
         }
         let Unit {
-            name, label, scope, ..
+            name,
+            label,
+            scope,
+            flags,
+            ..
         } = self.unit;
         Ok(self.changeable_in(program)?.map(|changeable| {
-            let command = command_of(name, scope, Child::Install);
+            let command = command_of(name, scope, Child::Install, flags);
             messages::root_program(command, *label, *name, &changeable)
         }))
     }

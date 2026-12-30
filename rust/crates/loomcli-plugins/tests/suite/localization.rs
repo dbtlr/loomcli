@@ -332,9 +332,9 @@ async fn reported(
         }
     }
     impl phrasebooks::AgentHooks for German {
-        fn missing_note(&self, name: &str, agent: &str) -> Option<String> {
+        fn missing_note(&self, name: &str, agent: &str, option: &str) -> Option<String> {
             Some(format!(
-                "Füge ihn mit {name} hooks install --agent {agent} hinzu."
+                "Füge ihn mit {name} hooks install {option} {agent} hinzu."
             ))
         }
     }

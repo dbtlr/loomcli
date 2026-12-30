@@ -1,11 +1,12 @@
 //! Strict configuration coverage, graph checks, and the input failure shared by readers.
 
+use crate::own_spelling::OwnSpelling;
 use std::sync::Arc;
 
 use loomcli_core::{
     CommandGraph, DeclarationError, DiagnosticParts, DiagnosticRule, Error, Finding, InputError,
     InputIdentity, InputKind, InputProblem, InvokedBy, Issue, OptionNode, diagnostic_rule,
-    escape_control_characters, reported_spelling,
+    escape_control_characters,
 };
 
 use super::document::{Step, Value};
@@ -269,16 +270,13 @@ impl FileOptions {
         invoked_by: InvokedBy,
     ) -> Self {
         let named = |declared: &str| {
-            let node = own_option(declared);
-            let name = node.as_ref().map_or(declared, |node| node.name());
-            let spelling = match &node {
-                _ if invoked_by == InvokedBy::Name => name.to_owned(),
-                Some(node) => reported_spelling(node),
-                None => format!("--{declared}"),
-            };
+            let OwnSpelling { name, spelling } = OwnSpelling::of(own_option(declared), declared);
             OwnName {
+                spelling: match invoked_by {
+                    InvokedBy::Name => name.clone(),
+                    InvokedBy::Argv => spelling,
+                },
                 input: InputIdentity::new(true, InputKind::Option, name),
-                spelling,
             }
         };
         Self {

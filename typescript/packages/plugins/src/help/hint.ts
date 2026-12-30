@@ -9,7 +9,14 @@ import { helpPhrase } from './phrases.js';
  * routed canonical names, so the hint repeats nothing the operator typed. Every other failure gets
  * no hint, and so does an invocation by name, where no command line exists to rerun.
  */
-export const helpHint: FailureHook = (failure, { application, invokedBy, path }) =>
-  failure instanceof UsageError && invokedBy === 'argv'
-    ? helpPhrase('usageHint', [application, ...path])
-    : undefined;
+export const helpHint: FailureHook = (failure, { application, invokedBy, ownOption, path }) => {
+  if (!(failure instanceof UsageError) || invokedBy !== 'argv') {
+    return undefined;
+  }
+  const option = ownOption('help');
+  const spelling = option?.long ?? option?.short;
+  // An option with no spelling answers no command line, so no hint prints.
+  return spelling === undefined || spelling === null
+    ? undefined
+    : helpPhrase('usageHint', [application, ...path], spelling);
+};

@@ -5,10 +5,10 @@ import { escapeControlCharacters, InputError, phrasedIssue } from '@loomcli/core
 import type { ContextualStyle, Host, Log, Out } from '@loomcli/core';
 
 import { homeOf } from '../application-folders.js';
+import type { NamedOption } from '../own-option.js';
 import { chooseParser } from './formats.js';
 import type { Problem } from './messages.js';
 import { splitExtension } from './names.js';
-import type { NamedOption } from './own-option.js';
 import { configPhrase } from './phrases.js';
 import type { Clause, ConfigurationReader, Reading, Unread } from './reading.js';
 import type { Reach } from './scopes.js';

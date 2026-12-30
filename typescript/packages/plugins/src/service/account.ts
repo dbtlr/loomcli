@@ -130,13 +130,13 @@ function accountOf({ gid, home, name, uid }: Entry): Account | undefined {
 async function lookUpAccount(
   manager: Manager,
   platform: keyof PlacesByManager,
-  name: string,
+  { name, option }: { readonly name: string; readonly option: string },
 ): Promise<Account> {
   const { entryOf, lookup, unknown } = accounts[platform];
   const { code, stdout } = await expectRead(manager, lookup(name), [succeeded, unknown]);
   const account = code === succeeded ? accountOf(entryOf(stdout)) : undefined;
   if (account === undefined) {
-    throw new FatalError(servicePhrase('accountMissing', name));
+    throw new FatalError(servicePhrase('accountMissing', name, option));
   }
   return account;
 }

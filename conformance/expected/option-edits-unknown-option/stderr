@@ -1,3 +1,3 @@
 ℹ audit: level=debug
 kit: Unknown option "--bogus". Supply a declared option; prefix a hyphenated path with "./".
-Run "kit pack --help" to see the usage.
+Run "kit pack --usage" to see the usage.

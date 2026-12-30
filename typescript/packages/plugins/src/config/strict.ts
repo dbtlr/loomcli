@@ -1,13 +1,13 @@
 import { DeclarationError, escapeControlCharacters, InputError, phrasedIssue } from '@loomcli/core';
 import type { GraphBuiltHook, InputProblem, Phrase } from '@loomcli/core';
 
+import type { NamedOption } from '../own-option.js';
 import { isRecord } from '../plain-data.js';
 import { configStrictPath, configStrictSchemaPath } from '../rules.js';
 import type { Removal, Step } from './drop.js';
 import { isArrayShape, leavesOf, stepInto } from './links.js';
 import type { Shape, ShapeStep } from './links.js';
 import { configIdentity as identity, dottedPath } from './names.js';
-import type { NamedOption } from './own-option.js';
 
 /**
  * The strict setting: which values of the file fail the run instead of dropping, and the failure

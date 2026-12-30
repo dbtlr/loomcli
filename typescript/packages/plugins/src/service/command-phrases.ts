@@ -10,19 +10,19 @@ import type { Child, RestartDetails, ServiceChild } from './messages.js';
 import { servicePhrase } from './phrases.js';
 
 /** Whose Command a sentence names: the application's, for the user's service or the system's. */
-type Subject = Pick<Service, 'name' | 'scope'>;
+type Subject = Pick<Service, 'name' | 'scope' | 'spelled'>;
 
 /** What stands for the account in an install Command when the run knows none. */
 const unknownAccount = '<account>';
 
 /** A `service` Command as an operator types it once they have the permission it needs. */
-function commandWords({ name, scope }: Subject, child: ServiceChild): string {
+function commandWords({ name, scope, spelled }: Subject, child: ServiceChild): string {
   const words = [name, 'service', child];
   if (scope.kind === 'user') {
     return words.join(' ');
   }
-  const account = child === 'install' ? ['--account', scope.account ?? unknownAccount] : [];
-  return [...words, '--system', ...account].join(' ');
+  const account = child === 'install' ? [spelled.account, scope.account ?? unknownAccount] : [];
+  return [...words, spelled.system, ...account].join(' ');
 }
 
 /** A `service` Command in the form that works: with `sudo` for a system service, except `status`. */

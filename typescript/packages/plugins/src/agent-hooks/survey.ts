@@ -10,6 +10,7 @@ import { recordDirectory } from '../application-folders.js';
 import { realPath } from '../installation/disk.js';
 import { readRecorded } from '../installation/files.js';
 import { requiredProgram } from '../native-text.js';
+import type { OwnSpellings } from '../own-option.js';
 import { agentIn, directoryOf, recordName, selectedAgents } from './agents.js';
 import type { Agent } from './agents.js';
 import {
@@ -32,6 +33,8 @@ interface ChildRun {
   readonly name: string;
   readonly host: Host;
   readonly signal: AbortSignal;
+  /** How the run's sentences and steps spell the plugin's options. */
+  readonly spell: OwnSpellings;
   /** The action's log, which records each file the child writes or removes. */
   readonly log: Log;
   readonly hooks: readonly AgentHook[];

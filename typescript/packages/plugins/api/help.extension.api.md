@@ -41,6 +41,7 @@ export const helpInput: Extension<'option', StandardSchemaV1<HelpInputFacts, Hel
 export interface HelpInputFacts {
     readonly accepts?: string | undefined;
     readonly hideBindings?: true | undefined;
+    readonly opensHelp?: true | undefined;
     readonly placeholder?: string | undefined;
     readonly section?: HelpSectionPath | undefined;
 }
