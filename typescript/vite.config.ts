@@ -71,11 +71,16 @@ const workersPerCore = 1.5,
       message: 'Import the module instead, and start a child program through host.spawn.',
       name: 'node:module',
     },
-  ];
+  ],
+  /**
+   * The migrate-a-command lesson keeps this file unchanged from the program it migrates, so neither
+   * the formatter nor the linter rewrites it. `check:types` still compiles it.
+   */
+  keptOriginals = ['examples/migrate-a-command/src/programme.ts'];
 
 export default defineConfig({
   fmt: {
-    ignorePatterns: ['dist/**', '**/*.generated.ts', '**/*.{md,mdx,markdown}'],
+    ignorePatterns: ['dist/**', '**/*.generated.ts', '**/*.{md,mdx,markdown}', ...keptOriginals],
     singleQuote: true,
     sortImports: { ignoreCase: true },
   },
@@ -89,7 +94,7 @@ export default defineConfig({
       style: 'warn',
       suspicious: 'error',
     },
-    ignorePatterns: ['dist/**', '**/*.generated.ts'],
+    ignorePatterns: ['dist/**', '**/*.generated.ts', ...keptOriginals],
     jsPlugins: [{ name: 'vite-plus', specifier: 'vite-plus/oxlint-plugin' }],
     options: {
       denyWarnings: true,
@@ -476,6 +481,15 @@ export default defineConfig({
         rules: {
           // A phrasebook implements each sentence's parameters, so a sentence that gains a value takes it last instead of gathering them in an object.
           'eslint/max-params': 'off',
+        },
+      },
+      {
+        files: ['examples/migrate-a-command/src/reel.ts'],
+        // The lesson changes one route of an existing program and leaves the other lines as they read.
+        rules: {
+          'eslint/id-length': 'off',
+          'eslint/max-statements': 'off',
+          'eslint/no-magic-numbers': 'off',
         },
       },
       {

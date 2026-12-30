@@ -447,6 +447,18 @@ importers:
         specifier: workspace:*
         version: link:../../packages/core
 
+  examples/migrate-a-command:
+    dependencies:
+      '@loomcli/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@loomcli/plugins':
+        specifier: workspace:*
+        version: link:../../packages/plugins
+      '@loomcli/validators':
+        specifier: workspace:*
+        version: link:../../packages/validators
+
   examples/option-from-environment:
     dependencies:
       '@loomcli/core':

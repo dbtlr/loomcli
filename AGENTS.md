@@ -31,10 +31,11 @@ Choose evidence by what the change needs to show. A lesson should be free to cha
 | Prove behavior Loom ships | A public-API fixture in the owning package's tests | Check how [the help plugin prints a required argument](typescript/packages/plugins/tests/help-page.test.ts) in the usage line. |
 | Check parity between implementations | A [shared conformance case](conformance/README.md) | Compare the help page, stderr, and exit code for [`projections show --help`](conformance/cases/projections-help.json) in both languages. |
 
-Check formatting, lint, typecheck, and compile each lesson. Skip assembly checks, tests per README
-capability, unit tests, output snapshots, runtime matrices, and conformance. The sole exception is
-a lesson about testing, which also runs the tests it teaches. Keep package fixtures and conformance
-inputs independent of lessons.
+Check formatting, lint, typecheck, and compile each lesson. A file that a lesson keeps unchanged
+from the program it migrates is exempt from formatting and lint. Skip assembly checks, tests per
+README capability, unit tests, output snapshots, runtime matrices, and conformance. The sole
+exception is a lesson about testing, which also runs the tests it teaches. Keep package fixtures and
+conformance inputs independent of lessons.
 
 Keep the acceptance plan beside the tests in the owning package. Exercise the public API in-process with a mock process handle unless only a real process can demonstrate the behavior, such as a shell loading a completion script or the exit status after a signal. Review the authoring syntax as well as the test results. Ship platform-specific code only with CI evidence on that platform. A simulated platform cannot establish support.
 
