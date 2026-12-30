@@ -10,9 +10,6 @@ use loomcli_core::{Error, FatalError, Host};
 use super::types::AgentHookAgent;
 use crate::installation::{InstallationError, absolute_variable, read_failure, required_home};
 
-/// The plugin's lock in the installation record, which covers every agent's file.
-pub(super) const LOCK_NAME: &str = "agent-hooks";
-
 /// Every agent, `claude` first.
 const AGENTS: [AgentHookAgent; 2] = [AgentHookAgent::Claude, AgentHookAgent::Codex];
 

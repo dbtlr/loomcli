@@ -3,15 +3,14 @@
 
 use loomcli_core::{Build, Error, FatalError};
 
-use super::agents::LOCK_NAME;
 use super::change::{changed_codex, declared_row, unwritten_row};
 use super::entry::HOOKS_MEMBER;
-use super::survey::{ChildRun, Prepared, Recorded, Survey, check, prepare, record_refusal};
+use super::survey::{ChildRun, Prepared, Recorded, Survey, check, prepare, record_refusal, turn};
 use super::types::{AgentHookAgent, AgentHookChange, AgentHookChangeKind, AgentHookState};
 use super::{Child, messages};
 use crate::installation::{
     EntryChange, EntryOutcome, InstallOutcome, InstallRequest, InstalledEntry, JsonEntry,
-    RefusalReason, same_entry, take_turn,
+    RefusalReason, same_entry,
 };
 
 /// The agents install acts on, or its failure when the named one, or every one, is not there.
@@ -151,7 +150,7 @@ pub(super) async fn install_hooks(
     named: Option<AgentHookAgent>,
 ) -> Result<Vec<AgentHookChange>, Error> {
     let checked = check(run, Child::Install, named)?;
-    let _turn = take_turn(run.host, run.signal, run.out, &checked.record, LOCK_NAME).await?;
+    let _turn = turn(run, &checked).await?;
     let prepared = prepare(run, checked)?;
     let surveys = found_agents(&prepared, named)?
         .into_iter()

@@ -3,13 +3,12 @@
 
 use loomcli_core::Error;
 
-use super::agents::LOCK_NAME;
 use super::change::{changed_codex, unwritten_row};
 use super::install::change_of;
-use super::survey::{ChildRun, Prepared, Survey, check, prepare, record_refusal};
+use super::survey::{ChildRun, Prepared, Survey, check, prepare, record_refusal, turn};
 use super::types::{AgentHookAgent, AgentHookChange, AgentHookChangeKind};
 use super::{Child, messages};
-use crate::installation::{UninstallOutcome, UninstallRequest, take_turn};
+use crate::installation::{UninstallOutcome, UninstallRequest};
 
 /// What the installed-files module is asked to do for one agent.
 fn request_of(survey: &Survey<'_>) -> UninstallRequest {
@@ -46,7 +45,7 @@ pub(super) async fn uninstall_hooks(
     named: Option<AgentHookAgent>,
 ) -> Result<Vec<AgentHookChange>, Error> {
     let checked = check(run, Child::Uninstall, named)?;
-    let _turn = take_turn(run.host, run.signal, run.out, &checked.record, LOCK_NAME).await?;
+    let _turn = turn(run, &checked).await?;
     let prepared = prepare(run, checked)?;
     let mut surveys = Vec::new();
     for recorded in &prepared.agents {
