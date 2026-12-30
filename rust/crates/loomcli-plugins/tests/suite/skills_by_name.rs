@@ -925,7 +925,7 @@ async fn an_unchanged_skill_fails_when_another_recorded_one_is_below_a_link_whos
         );
         fs::remove_dir_all(&gone).unwrap();
         let ran = child_at(&sandbox, words, shipped(), &current).await;
-        assert_eq!(ran.status, 1, "{words}: {}{}", ran.stdout, ran.stderr);
+        assert_eq!((ran.status, ran.stdout.as_str()), (1, ""), "{words}");
         assert_eq!(
             pinned(&sandbox, &ran.stderr),
             [dangling("HOME/.claude/skills/notes")],
@@ -981,12 +981,13 @@ const SAME_FOLDER: &str = "HOME/.agents/skills is the same folder as HOME/.claud
 async fn an_uninstall_for_one_target_leaves_a_shared_folder_and_the_printed_step_removes_it() {
     let sandbox = shared(shipped).await;
     let ran = child(&sandbox, "uninstall --agent claude", shipped()).await;
-    assert_eq!(ran.status, 0);
+    assert_eq!((ran.status, ran.stdout.as_str()), (0, ""));
     assert_eq!(pinned(&sandbox, &ran.stderr), [STILL_USED]);
     assert_eq!(held(&sandbox, AGENTS), holds(&[("notes", "# notes v1")]));
     assert!(!record_path(&sandbox, CLAUDE).exists());
     assert_eq!(listed(&sandbox, AGENTS), ["notes"]);
     let step = child(&sandbox, "uninstall notes --agent agents", shipped()).await;
+    assert_eq!((step.status, step.stdout.as_str()), (0, ""));
     assert_eq!(
         pinned(&sandbox, &step.stderr),
         ["Removed HOME/.agents/skills/notes."]
@@ -998,6 +999,7 @@ async fn an_uninstall_for_one_target_leaves_a_shared_folder_and_the_printed_step
 async fn an_uninstall_for_agents_leaves_a_shared_folder_to_claude() {
     let sandbox = shared(shipped).await;
     let ran = child(&sandbox, "uninstall --agent agents", shipped()).await;
+    assert_eq!((ran.status, ran.stdout.as_str()), (0, ""));
     assert_eq!(
         pinned(&sandbox, &ran.stderr),
         [
@@ -1011,7 +1013,7 @@ async fn an_uninstall_for_agents_leaves_a_shared_folder_to_claude() {
 async fn a_plain_uninstall_deletes_a_shared_folder_and_clears_both_records() {
     let sandbox = shared(shipped).await;
     let ran = child(&sandbox, "uninstall", shipped()).await;
-    assert_eq!(ran.status, 0);
+    assert_eq!((ran.status, ran.stdout.as_str()), (0, ""));
     assert_eq!(
         pinned(&sandbox, &ran.stderr),
         [SAME_FOLDER, "Removed HOME/.claude/skills/notes."]
@@ -1027,6 +1029,7 @@ async fn a_plain_uninstall_removes_a_shared_folder_only_the_agents_record_lists(
     link_skills(&sandbox);
     child(&sandbox, "install notes --agent agents", shipped()).await;
     let ran = child(&sandbox, "uninstall notes", shipped()).await;
+    assert_eq!((ran.status, ran.stdout.as_str()), (0, ""));
     assert_eq!(
         pinned(&sandbox, &ran.stderr),
         [SAME_FOLDER, "Removed HOME/.agents/skills/notes."]
@@ -1045,7 +1048,7 @@ async fn a_shared_folder_stays_after_claude_config_dir_moves() {
         let sandbox = shared(shipped).await;
         let moved = sandbox.home.join("moved");
         let ran = child_at(&sandbox, words, shipped(), &moved).await;
-        assert_eq!(ran.status, 0, "{}", ran.stderr);
+        assert_eq!((ran.status, ran.stdout.as_str()), (0, ""));
         let written = format!("{verb} notes for claude in HOME/moved/skills/notes.");
         let expected: Vec<&str> = [written.as_str(), STILL_USED]
             .into_iter()
@@ -1066,9 +1069,14 @@ async fn a_shared_folder_of_a_skill_no_longer_declared_is_deleted_for_both() {
     for words in ["install", "update"] {
         let sandbox = shared(shipped).await;
         let ran = child(&sandbox, words, vec![optional(skill("review", 1))]).await;
-        assert_eq!(ran.status, 0, "{}", ran.stderr);
-        let lines = pinned(&sandbox, &ran.stderr);
-        assert!(lines.contains(&"Removed HOME/.claude/skills/notes.".to_owned()));
+        assert_eq!((ran.status, ran.stdout.as_str()), (0, ""));
+        let removed = [SAME_FOLDER, "Removed HOME/.claude/skills/notes."];
+        let none = "Every skill of notes is optional, so none was installed. Name one to install it: review.";
+        let said: Vec<&str> = removed
+            .into_iter()
+            .chain((words == "install").then_some(none))
+            .collect();
+        assert_eq!(pinned(&sandbox, &ran.stderr), said, "{words}");
         assert!(!folder_of(&sandbox, AGENTS, "notes").exists());
         assert!(!record_path(&sandbox, CLAUDE).exists());
         assert!(!record_path(&sandbox, AGENTS).exists());
@@ -1081,11 +1089,13 @@ async fn a_shared_folder_already_gone_is_said_to_be_gone_once() {
     let one = shared(shipped).await;
     fs::remove_dir_all(folder_of(&one, AGENTS, "notes")).unwrap();
     let ran = child(&one, "uninstall --agent claude", shipped()).await;
+    assert_eq!((ran.status, ran.stdout.as_str()), (0, ""));
     assert_eq!(pinned(&one, &ran.stderr), [gone]);
     assert_eq!(listed(&one, AGENTS), ["notes"]);
     let both = shared(shipped).await;
     fs::remove_dir_all(folder_of(&both, AGENTS, "notes")).unwrap();
     let ran = child(&both, "uninstall", shipped()).await;
+    assert_eq!((ran.status, ran.stdout.as_str()), (0, ""));
     assert_eq!(pinned(&both, &ran.stderr), [SAME_FOLDER, gone]);
     assert!(!record_path(&both, AGENTS).exists());
 }
@@ -1095,7 +1105,7 @@ async fn an_edited_shared_folder_is_left_to_the_other_target_with_a_warning() {
     let sandbox = shared(referencing).await;
     edit(&sandbox, AGENTS, "notes");
     let ran = child(&sandbox, "uninstall --agent claude", referencing()).await;
-    assert_eq!(ran.status, 0);
+    assert_eq!((ran.status, ran.stdout.as_str()), (0, ""));
     assert_eq!(pinned(&sandbox, &ran.stderr), [STILL_USED_EDITED]);
     assert_eq!(listed(&sandbox, AGENTS), ["notes"]);
 }
@@ -1119,6 +1129,7 @@ async fn an_edit_only_one_record_can_see_keeps_a_shared_folder() {
         child(&sandbox, &words, referencing()).await;
         edit(&sandbox, AGENTS, "notes");
         let ran = child(&sandbox, "uninstall", referencing()).await;
+        assert_eq!((ran.status, ran.stdout.as_str()), (0, ""));
         assert_eq!(
             pinned(&sandbox, &ran.stderr),
             [SAME_FOLDER, EDITED],
@@ -1136,6 +1147,7 @@ async fn a_record_that_is_only_out_of_date_does_not_keep_a_shared_folder() {
         let sandbox = shared(referencing).await;
         outdate(&sandbox, stale);
         let ran = child(&sandbox, "uninstall", referencing()).await;
+        assert_eq!((ran.status, ran.stdout.as_str()), (0, ""));
         assert_eq!(
             pinned(&sandbox, &ran.stderr),
             [SAME_FOLDER, "Removed HOME/.claude/skills/notes."],
@@ -1151,8 +1163,10 @@ async fn a_release_leaves_the_other_record_current_so_the_printed_step_removes_t
     let sandbox = shared(referencing).await;
     outdate(&sandbox, AGENTS);
     let first = child(&sandbox, "uninstall --agent claude", referencing()).await;
+    assert_eq!((first.status, first.stdout.as_str()), (0, ""));
     assert_eq!(pinned(&sandbox, &first.stderr), [STILL_USED]);
     let step = child(&sandbox, "uninstall notes --agent agents", referencing()).await;
+    assert_eq!((step.status, step.stdout.as_str()), (0, ""));
     assert_eq!(
         pinned(&sandbox, &step.stderr),
         ["Removed HOME/.agents/skills/notes."]
@@ -1170,6 +1184,7 @@ async fn a_record_without_digests_never_replaces_the_ones_that_see_an_edit() {
     edit(&sandbox, AGENTS, "notes");
     let before = fs::read_to_string(record_path(&sandbox, AGENTS)).unwrap();
     let ran = child(&sandbox, "uninstall --agent claude", referencing()).await;
+    assert_eq!((ran.status, ran.stdout.as_str()), (0, ""));
     assert_eq!(pinned(&sandbox, &ran.stderr), [STILL_USED_EDITED]);
     assert_eq!(
         fs::read_to_string(record_path(&sandbox, AGENTS)).unwrap(),
@@ -1191,6 +1206,7 @@ async fn every_folder_a_stopped_run_of_the_other_target_names_counts_as_used() {
     let pending = format!("{record}\n");
     fs::write(&file, &pending).unwrap();
     let ran = child(&sandbox, "uninstall --agent claude", shipped()).await;
+    assert_eq!((ran.status, ran.stdout.as_str()), (0, ""));
     assert_eq!(pinned(&sandbox, &ran.stderr), [STILL_USED]);
     assert_eq!(held(&sandbox, AGENTS), holds(&[("notes", "# notes v1")]));
     assert_eq!(fs::read_to_string(&file).unwrap(), pending);
@@ -1203,6 +1219,7 @@ async fn a_damaged_record_of_the_other_target_stops_only_a_removal_from_its_own_
     let before = tree(&sandbox.home);
     let ran = child(&sandbox, "uninstall --agent claude", shipped()).await;
     assert_eq!(ran.status, 1);
+    assert_eq!(ran.stdout, "");
     let state = sandbox.state.to_string_lossy().into_owned();
     let lines: Vec<String> = pinned(&sandbox, &ran.stderr)
         .iter()
@@ -1223,7 +1240,7 @@ async fn a_damaged_record_of_the_other_target_stops_only_a_removal_from_its_own_
     child(&apart, "install notes", shipped()).await;
     fs::write(record_path(&apart, AGENTS), "damaged").unwrap();
     let ran = child(&apart, "uninstall --agent claude", shipped()).await;
-    assert_eq!(ran.status, 0);
+    assert_eq!((ran.status, ran.stdout.as_str()), (0, ""));
     assert_eq!(
         pinned(&apart, &ran.stderr),
         ["Removed HOME/.claude/skills/notes."]
@@ -1257,6 +1274,7 @@ async fn a_stopped_install_that_never_recorded_a_shared_folder_does_not_keep_it(
     let sandbox = shared(shipped).await;
     stop(&sandbox, AGENTS, never_written);
     let ran = child(&sandbox, "uninstall --agent claude", shipped()).await;
+    assert_eq!((ran.status, ran.stdout.as_str()), (0, ""));
     assert_eq!(
         pinned(&sandbox, &ran.stderr),
         ["Removed HOME/.claude/skills/notes."]
@@ -1274,8 +1292,10 @@ async fn a_release_brings_an_out_of_date_record_a_stopped_run_left_up_to_date() 
         |files| serde_json::json!({ "prior": files, "intended": files }),
     );
     let first = child(&sandbox, "uninstall --agent claude", referencing()).await;
+    assert_eq!((first.status, first.stdout.as_str()), (0, ""));
     assert_eq!(pinned(&sandbox, &first.stderr), [STILL_USED]);
     let step = child(&sandbox, "uninstall notes --agent agents", referencing()).await;
+    assert_eq!((step.status, step.stdout.as_str()), (0, ""));
     assert_eq!(
         pinned(&sandbox, &step.stderr),
         ["Removed HOME/.agents/skills/notes."]
@@ -1288,9 +1308,14 @@ async fn a_folder_removed_for_both_leaves_no_entry_of_a_stopped_run() {
         let sandbox = shared(shipped).await;
         stop(&sandbox, AGENTS, never_written);
         let ran = child(&sandbox, words, vec![optional(skill("review", 1))]).await;
-        assert_eq!(ran.status, 0, "{words}: {}", ran.stderr);
-        let lines = pinned(&sandbox, &ran.stderr);
-        assert!(lines.contains(&"Removed HOME/.claude/skills/notes.".to_owned()));
+        assert_eq!((ran.status, ran.stdout.as_str()), (0, ""));
+        let removed = [SAME_FOLDER, "Removed HOME/.claude/skills/notes."];
+        let none = "Every skill of notes is optional, so none was installed. Name one to install it: review.";
+        let said: Vec<&str> = removed
+            .into_iter()
+            .chain((words == "install").then_some(none))
+            .collect();
+        assert_eq!(pinned(&sandbox, &ran.stderr), said, "{words}");
         assert!(!folder_of(&sandbox, AGENTS, "notes").exists());
         assert!(!record_path(&sandbox, AGENTS).exists(), "{words}");
     }
@@ -1325,12 +1350,17 @@ async fn two_paths(edited: bool) {
     record["folders"].as_array_mut().unwrap().push(second);
     fs::write(&file, format!("{record}\n")).unwrap();
     let ran = child(&sandbox, "uninstall", shipped()).await;
-    assert_eq!(ran.status, 0);
-    assert!(
-        !ran.stderr.contains("installed for agents"),
-        "{}",
-        ran.stderr
-    );
+    assert_eq!((ran.status, ran.stdout.as_str()), (0, ""));
+    let second = |line: &str| line.replace("/.claude/", "/dotfiles/claude/");
+    let same = SAME_FOLDER;
+    let first = if edited {
+        EDITED
+    } else {
+        "Removed HOME/.claude/skills/notes."
+    };
+    let gone = "HOME/dotfiles/claude/skills/notes was already gone.".to_owned();
+    let last = if edited { second(EDITED) } else { gone };
+    assert_eq!(pinned(&sandbox, &ran.stderr), [same, first, &last]);
     assert_eq!(folder_of(&sandbox, AGENTS, "notes").exists(), edited);
     assert!(!file.exists());
     assert!(!record_path(&sandbox, AGENTS).exists());
@@ -1370,7 +1400,7 @@ async fn a_target_elsewhere_that_cannot_be_read_stops_no_removal() {
                 child(&sandbox, words, shipped()).await
             }
         };
-        assert_eq!(ran.status, 0, "{which}: {}", ran.stderr);
+        assert_eq!((ran.status, ran.stdout.as_str()), (0, ""));
         assert_eq!(pinned(&sandbox, &ran.stderr), removed, "{which}");
     }
     if is_root {
@@ -1381,6 +1411,7 @@ async fn a_target_elsewhere_that_cannot_be_read_stops_no_removal() {
     let moved = moving.home.join("moved");
     let install = child_at(&moving, "install notes --agent claude", shipped(), &moved);
     let ran = closed(&moving.home.join(".agents"), install).await;
+    assert_eq!((ran.status, ran.stdout.as_str()), (0, ""));
     assert_eq!(
         pinned(&moving, &ran.stderr),
         [
@@ -1392,9 +1423,13 @@ async fn a_target_elsewhere_that_cannot_be_read_stops_no_removal() {
     let record = record_path(&sandbox, AGENTS);
     let ran = closed(&record, child(&sandbox, words, shipped())).await;
     assert_eq!(ran.status, 1);
-    assert!(
-        ran.stderr
-            .contains("skills.agents.json because you do not have permission")
+    assert_eq!(ran.stdout, "");
+    assert_eq!(
+        ran.stderr,
+        format!(
+            "Cannot read {} because you do not have permission to reach or read it. Make it readable, then run the command again.\n",
+            record.display()
+        )
     );
     assert_eq!(held(&sandbox, CLAUDE), holds(&[("notes", "# notes v1")]));
 }

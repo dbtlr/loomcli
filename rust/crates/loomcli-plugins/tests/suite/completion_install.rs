@@ -1408,6 +1408,7 @@ async fn a_recorded_script_below_a_link_whose_folder_is_gone_fails_every_child_n
         let before = b.recorded("zsh");
         let result = completion_run(&b, args).await;
         assert_eq!(result.status, 1, "{args:?}: {}", result.stderr);
+        assert_eq!(result.stdout, "");
         assert_eq!(
             result.stderr,
             format!(

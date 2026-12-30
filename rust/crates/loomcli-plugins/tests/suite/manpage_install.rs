@@ -565,6 +565,7 @@ async fn a_recorded_page_below_a_link_whose_folder_is_gone_fails_every_child_nam
         let before = fs::read_to_string(record_path(&box_)).unwrap();
         let result = run(&box_, &["manpage", child], &Scenario::default()).await;
         assert_eq!(result.status, 1, "{child}: {}", result.stderr);
+        assert_eq!(result.stdout, "");
         assert_eq!(
             result.stderr,
             format!(
