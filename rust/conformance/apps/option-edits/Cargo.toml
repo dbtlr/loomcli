@@ -12,5 +12,12 @@ workspace = true
 
 [dependencies]
 loomcli-core = { path = "../../../crates/loomcli-core" }
-loomcli-plugins = { path = "../../../crates/loomcli-plugins", features = ["help", "manifest"] }
+loomcli-plugins = { path = "../../../crates/loomcli-plugins", features = [
+    "completion",
+    "format",
+    "help",
+    "manifest",
+    "suggestions",
+] }
 loomcli-validators = { path = "../../../crates/loomcli-validators" }
+serde = { workspace = true }

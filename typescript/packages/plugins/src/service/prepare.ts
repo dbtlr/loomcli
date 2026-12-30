@@ -12,7 +12,7 @@ import { homeOf } from '../application-folders.js';
 import { exists, observe } from '../installation/disk.js';
 import type { RecordPlace } from '../installation/files.js';
 import type { LoggingFilesFacts } from '../logging/extension.js';
-import type { Backend, Scope, Service } from './backend.js';
+import type { Backend, Scope, Service, SystemSpellings } from './backend.js';
 import { launchd } from './launchd.js';
 import type { ServiceChild } from './messages.js';
 import { folderMode } from './output-file.js';
@@ -30,6 +30,10 @@ interface ChildRun {
   /** The logging plugin's file fact, when it is installed. */
   readonly logFiles: LoggingFilesFacts | undefined;
   readonly scope: Scope;
+  /** The options a system service's Command takes, as a command line types them. */
+  readonly spelled: SystemSpellings;
+  /** `--account` as a sentence of this run names it. */
+  readonly accountOption: string;
   /** Where a system service lives, when the author allows one. */
   readonly system: PlacesByManager | undefined;
   readonly host: Host;
@@ -123,9 +127,9 @@ function serviceOf(
   run: ChildRun,
   { env, uid, unit }: { readonly env: Host['env']; readonly uid: number; readonly unit: string },
 ): Service {
-  const { host, label, log, name, onShutdown, scope, signal } = run;
+  const { host, label, log, name, onShutdown, scope, signal, spelled } = run;
   const manager = { env, log, name, onShutdown, signal, spawn: host.spawn, wait: host.wait };
-  return { label, manager, name, scope, uid, unit };
+  return { label, manager, name, scope, spelled, uid, unit };
 }
 
 /** The user ID that owns the folder `home` leads to through any link, or root when none can be read. */

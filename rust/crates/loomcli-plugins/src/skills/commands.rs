@@ -11,12 +11,14 @@ use loomcli_validators::one_of;
 use super::Declared;
 use super::WritingVerb;
 use super::choice::Choice;
-use super::global::{ChildRun, InstallRequestFacts, install_global, uninstall_global};
+use super::global::{ChildRun, InstallRequestFacts, Options, install_global, uninstall_global};
 use super::project::{ProjectDirectory, ProjectRequest, directory_needs_project, install_project};
 use super::status::{self, SkillStatus};
 use super::targets::SkillTarget;
+use super::wording::InstallSpellings;
 use crate::PACKAGE_NAME;
 use crate::format::views::json;
+use crate::own_spelling::OwnSpelling;
 
 /// The options of `skills install`.
 #[derive(Inputs)]
@@ -71,7 +73,23 @@ fn child_run<'a, I, R>(context: &'a Context<I, R>, name: &'a str) -> ChildRun<'a
         host: &context.host,
         signal: &context.signal,
         out: &context.out,
+        options: Options {
+            install: InstallSpellings {
+                agent: on(context, "install", "agent"),
+                directory: on(context, "install", "directory"),
+                force: on(context, "install", "force"),
+                project: on(context, "install", "project"),
+            },
+            uninstall_agent: on(context, "uninstall", "agent"),
+            directory: OwnSpelling::of(context.own_option("directory"), "directory"),
+            project: OwnSpelling::of(context.own_option("project"), "project"),
+        },
     }
+}
+
+/// One option of a `skills` child.
+fn on<I, R>(context: &Context<I, R>, child: &str, declared: &str) -> OwnSpelling {
+    OwnSpelling::on_command(context, &["skills", child], declared)
 }
 
 /// `install`: global folders recorded in the installation record, or `--project` copies at the
@@ -98,7 +116,7 @@ fn install_command(declared: &Arc<Declared>) -> Command<InstallInputs> {
                     return install_project(&run, &declared, &request).await;
                 }
                 if inputs.directory.is_some() {
-                    return Err(Error::from(directory_needs_project()));
+                    return Err(Error::from(directory_needs_project(&run)));
                 }
                 let facts = InstallRequestFacts {
                     choice,

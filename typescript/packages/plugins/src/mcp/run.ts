@@ -11,6 +11,7 @@ import { programRun } from '../change-events.js';
 import { readRegistration, removeStagingOfPluginFile } from '../installation/files.js';
 import { pluginFilePath } from '../installation/record.js';
 import type { RecordedRegistration } from '../installation/record.js';
+import type { OwnSpellings } from '../own-option.js';
 import { shown } from '../wording.js';
 import { recordName } from './agents.js';
 import type { Agent } from './agents.js';
@@ -24,6 +25,8 @@ interface ChildRun {
   readonly name: string;
   readonly host: Host;
   readonly signal: AbortSignal;
+  /** How the run's sentences and steps spell the plugin's options. */
+  readonly spell: OwnSpellings;
   /** The action's log, which records each file the child writes or removes. */
   readonly log: Log;
   readonly info: (message: string | Phrase) => Promise<void>;

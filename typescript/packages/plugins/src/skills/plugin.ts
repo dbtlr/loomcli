@@ -4,6 +4,7 @@ import { oneOf } from '@loomcli/validators';
 
 import { isEmpty } from '../help-cells.js';
 import { json } from '../json-views.js';
+import { ownSpellings } from '../own-option.js';
 import { choiceOf } from './choice.js';
 import type { Choice } from './choice.js';
 import { skillCommand } from './extension.js';
@@ -31,7 +32,10 @@ import { skillStatus } from './views.js';
 const agentInput = oneOf(['claude', 'agents']);
 
 /** What every child reads from its action context. */
-type ChildContext = Pick<ActionContext<unknown>, 'graph' | 'host' | 'log' | 'out' | 'signal'>;
+type ChildContext = Pick<
+  ActionContext<unknown>,
+  'graph' | 'host' | 'log' | 'out' | 'ownOption' | 'signal'
+>;
 
 /** The run a child acts on, read from its action context. */
 function childRun(context: ChildContext): ChildRun {
@@ -43,6 +47,7 @@ function childRun(context: ChildContext): ChildRun {
     log,
     name: graph.name,
     signal,
+    spell: ownSpellings(context),
     success: (message) => out.success(message),
     warn: (message) => out.warn(message),
   };
@@ -68,7 +73,7 @@ async function install(run: ChildRun, options: InstallOptions): Promise<void> {
   }
   if (directory !== undefined) {
     const { directoryNeedsProject } = await import('./project.js');
-    throw directoryNeedsProject();
+    throw directoryNeedsProject(run);
   }
   const { installGlobal } = await import('./global.js');
   await installGlobal(run, { agent, choice, force, skills: declared, verb: 'install' });

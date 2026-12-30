@@ -53,8 +53,8 @@ function eventMemberNotArray(
 }
 
 /** The agents a child does not act on. */
-function hooksAgentMissing(name: string, agent: string, directory: string): string {
-  return `${childWords(name, 'install')} cannot add its hooks for ${shown(agent)}, because ${shownPath(directory)} does not exist. Install ${shown(agent)} and start it once, or leave out --agent.`;
+function hooksAgentMissing(name: string, agent: string, directory: string, option: string): string {
+  return `${childWords(name, 'install')} cannot add its hooks for ${shown(agent)}, because ${shownPath(directory)} does not exist. Install ${shown(agent)} and start it once, or leave out ${shown(option)}.`;
 }
 
 function noHooksAgent(name: string, claude: string, codex: string): string {
@@ -117,9 +117,9 @@ function hookGone(entry: EntryName, file: string): string {
 function unwrittenHook(
   name: string,
   entry: EntryName,
-  at: { readonly agent: string; readonly file: string },
+  at: { readonly agent: string; readonly file: string; readonly option: string },
 ): string {
-  return `${childWords(name, 'install')} added ${anEntry(entry)} hook to ${shownPath(at.file)} that this version does not write. Run ${childWords(name, 'install')} --agent ${shown(at.agent)} to remove it.`;
+  return `${childWords(name, 'install')} added ${anEntry(entry)} hook to ${shownPath(at.file)} that this version does not write. Run ${childWords(name, 'install')} ${shown(at.option)} ${shown(at.agent)} to remove it.`;
 }
 
 function unwrittenHookChanged(name: string, entry: EntryName, file: string): string {
@@ -127,16 +127,16 @@ function unwrittenHookChanged(name: string, entry: EntryName, file: string): str
 }
 
 /** The notes of a status row, plain text the view escapes whole. */
-function missingHookNote(name: string, agent: string): string {
-  return `Run ${plainChildWords(name, 'install')} --agent ${escapeControlCharacters(agent)} to add it.`;
+function missingHookNote(name: string, agent: string, option: string): string {
+  return `Run ${plainChildWords(name, 'install')} ${escapeControlCharacters(option)} ${escapeControlCharacters(agent)} to add it.`;
 }
 
-function staleHookNote(name: string, agent: string): string {
-  return `Run ${plainChildWords(name, 'install')} --agent ${escapeControlCharacters(agent)} to bring it up to date.`;
+function staleHookNote(name: string, agent: string, option: string): string {
+  return `Run ${plainChildWords(name, 'install')} ${escapeControlCharacters(option)} ${escapeControlCharacters(agent)} to bring it up to date.`;
 }
 
-function modifiedHookNote(name: string, agent: string): string {
-  return `It changed since ${plainChildWords(name, 'install')} added it, so ${plainChildWords(name, 'install')} will leave it as it is. Remove it from the file, then run ${plainChildWords(name, 'install')} --agent ${escapeControlCharacters(agent)} to add this version's.`;
+function modifiedHookNote(name: string, agent: string, option: string): string {
+  return `It changed since ${plainChildWords(name, 'install')} added it, so ${plainChildWords(name, 'install')} will leave it as it is. Remove it from the file, then run ${plainChildWords(name, 'install')} ${escapeControlCharacters(option)} ${escapeControlCharacters(agent)} to add this version's.`;
 }
 
 function unrecordedHookNote(name: string): string {

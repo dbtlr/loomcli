@@ -6,28 +6,29 @@ use std::path::Path;
 
 use loomcli_core::Phrase;
 
-use super::backend::{Scope, Unit};
+use super::backend::{Flags, Scope, Unit};
 use super::{Child, messages};
 
 /// What stands for the account in an install Command when the run knows none.
 const UNKNOWN_ACCOUNT: &str = "<account>";
 
 /// A `service` Command as an operator types it once they have the permission it needs.
-fn command_words(name: &str, scope: &Scope, child: Child) -> String {
+fn command_words(name: &str, scope: &Scope, child: Child, flags: &Flags) -> String {
     let command = format!("{name} service {}", child.word());
     match (scope, child) {
         (Scope::User, _) => command,
         (Scope::System { account }, Child::Install) => {
             let account = account.as_deref().unwrap_or(UNKNOWN_ACCOUNT);
-            format!("{command} --system --account {account}")
+            let system = flags.system_of(child);
+            format!("{command} {system} {} {account}", flags.account)
         }
-        (Scope::System { .. }, _) => format!("{command} --system"),
+        (Scope::System { .. }, _) => format!("{command} {}", flags.system_of(child)),
     }
 }
 
 /// A `service` Command in the form that works: with `sudo` for a system service, except `status`.
-pub(super) fn command_of(name: &str, scope: &Scope, child: Child) -> String {
-    let command = command_words(name, scope, child);
+pub(super) fn command_of(name: &str, scope: &Scope, child: Child, flags: &Flags) -> String {
+    let command = command_words(name, scope, child, flags);
     if scope.is_user() || child == Child::Status {
         command
     } else {
@@ -36,14 +37,14 @@ pub(super) fn command_of(name: &str, scope: &Scope, child: Child) -> String {
 }
 
 /// The system service's form of a Command, for a run of the user's.
-pub(super) fn system_command(name: &str, child: Child) -> String {
-    command_of(name, &Scope::System { account: None }, child)
+pub(super) fn system_command(name: &str, child: Child, flags: &Flags) -> String {
+    command_of(name, &Scope::System { account: None }, child, flags)
 }
 
 /// The Command that installs a system service again, or none for a user service, whose sentences
 /// name the Command themselves.
 fn system_install(unit: &Unit<'_>) -> Option<String> {
-    (!unit.scope.is_user()).then(|| command_of(unit.name, &unit.scope, Child::Install))
+    (!unit.scope.is_user()).then(|| command_of(unit.name, &unit.scope, Child::Install, &unit.flags))
 }
 
 pub(super) fn build(unit: &Unit<'_>, development: bool) -> Phrase {
@@ -52,7 +53,7 @@ pub(super) fn build(unit: &Unit<'_>, development: bool) -> Phrase {
         scope => messages::system_build(
             unit.name,
             development,
-            command_words(unit.name, scope, Child::Install),
+            command_words(unit.name, scope, Child::Install, &unit.flags),
         ),
     }
 }
@@ -117,7 +118,11 @@ pub(super) fn output_folder_unwritable(unit: &Unit<'_>, folder: &Path, read_only
 pub(super) fn record(unit: &Unit<'_>, record: &Path, child: Child) -> Phrase {
     match &unit.scope {
         Scope::User => messages::record(unit.name, record, child.word()),
-        scope => messages::system_record(unit.name, record, command_of(unit.name, scope, child)),
+        scope => messages::system_record(
+            unit.name,
+            record,
+            command_of(unit.name, scope, child, &unit.flags),
+        ),
     }
 }
 
@@ -134,7 +139,7 @@ pub(super) fn check_service_stopped(unit: &Unit<'_>, state: &str) -> Phrase {
         scope => messages::system_check_service_stopped(
             unit.label,
             state,
-            command_of(unit.name, scope, Child::Start),
+            command_of(unit.name, scope, Child::Start, &unit.flags),
         ),
     }
 }
@@ -154,7 +159,7 @@ pub(super) fn start_keeps_restarting(
             manager,
             report,
             exit,
-            command_of(unit.name, scope, Child::Stop),
+            command_of(unit.name, scope, Child::Stop, &unit.flags),
         ),
     }
 }

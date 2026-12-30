@@ -23,7 +23,14 @@ fn removal_of(entry: &Wanted) -> UninstallRequest {
 /// States each folder a child released, after the module dropped it from the target's record.
 pub(super) async fn state_released(run: &ChildRun<'_>, entry: &Wanted) -> Result<(), Error> {
     for Releasing { path, said } in &entry.releasing {
-        let step = |target| uninstall_step(run.name, &skill_of(path), target);
+        let step = |target| {
+            uninstall_step(
+                run.name,
+                &skill_of(path),
+                target,
+                &run.options.uninstall_agent,
+            )
+        };
         match said {
             Said::Nothing => {}
             Said::Gone => run.out.info(&messages::gone(path)).await?,

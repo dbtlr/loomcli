@@ -1,0 +1,19 @@
+--audit	Name the auditor.
+--config	Choose a build profile.
+-a	Choose a build profile.
+--usage	Show this help.
+-u	Show this help.
+--manifest	Print this command's manifest as JSON.
+--trace	Record what the run did.
+-r	Record what the run did.
+--detail	Choose how much to record.
+--style	Choose how to write the record.
+-t	Choose how to write the record.
+--sign	Sign the record.
+--no-sign	Sign the record.
+--tag	Tag the record.
+--tally	Count the passes.
+-y	Count the passes.
+--host	Name the host.
+-h	Name the host.
+:4

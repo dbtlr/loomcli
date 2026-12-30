@@ -145,8 +145,16 @@ const exceptions: VoiceExceptions = {
         reason: 'The step this function composed from escaped application and skill names.',
         sites: 1,
       },
+      '${force}': {
+        reason: 'The `--force` spelling of `skills install`, already escaped.',
+        sites: 2,
+      },
       '${install}': {
         reason: 'The step this function composed from escaped application and skill names.',
+        sites: 1,
+      },
+      '${project}': {
+        reason: 'A space and the escaped `--project` spelling, or nothing.',
         sites: 1,
       },
       "${skills.map(escapeControlCharacters).join(' ')}": {
@@ -314,6 +322,11 @@ const plain: PlainText = {
     requiredTogetherGroup: pageLine,
     requiresGroup: pageLine,
   },
+  'self-update/messages.ts': {
+    channelConflict: inputFailure,
+    channelConflictIssue: inputFailure,
+    refreshNoticeConflict: inputFailure,
+  },
   'service/messages.ts': {
     callUnreadableNote: note,
     installedAtLogin: viewRow,
@@ -333,8 +346,11 @@ const plain: PlainText = {
   },
   'skills/messages.ts': {
     directoryMissing: inputFailure,
+    directoryWithoutProject: inputFailure,
+    directoryWithoutProjectIssue: inputFailure,
     globalSkillModified: note,
     globalSkillOutdated: note,
+    globalSkillUnmanaged: note,
     projectSkillUnmanaged: note,
     skillsNotRefreshed: refreshLine,
     unknownSkill: inputFailure,

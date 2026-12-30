@@ -129,8 +129,23 @@ const PLAIN: &[Plain<'_>] = &[
         VIEW_ROW,
     ),
     Plain::new(
+        "self_update/messages.rs",
+        &[
+            "channel_conflict",
+            "channel_conflict_issue",
+            "refresh_notice_conflict",
+        ],
+        INPUT_FAILURE,
+    ),
+    Plain::new(
         "skills/messages.rs",
-        &["directory_missing", "unknown_skill", "unknown_skill_issue"],
+        &[
+            "directory_missing",
+            "directory_without_project",
+            "directory_without_project_issue",
+            "unknown_skill",
+            "unknown_skill_issue",
+        ],
         INPUT_FAILURE,
     ),
     Plain::new(
@@ -387,6 +402,27 @@ const PINS: &[Pin<'_>] = &[
         "{} => target.as_str()",
         2,
         "One of the two fixed target names.",
+    ),
+    Pin::new(
+        Check::Escaping,
+        "skills/wording.rs",
+        "{} => agent.spelling",
+        1,
+        COMMAND_ESCAPE,
+    ),
+    Pin::new(
+        Check::Escaping,
+        "skills/wording.rs",
+        "{} => options.agent.spelling",
+        1,
+        COMMAND_ESCAPE,
+    ),
+    Pin::new(
+        Check::Escaping,
+        "skills/wording.rs",
+        "{} => options.force.spelling",
+        2,
+        COMMAND_ESCAPE,
     ),
     Pin::new(
         Check::Escaping,

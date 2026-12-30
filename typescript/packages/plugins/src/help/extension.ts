@@ -69,6 +69,11 @@ interface HelpInputFacts {
   readonly accepts?: string | undefined;
   /** Keeps the option's bindings off both page variants when it is `true`. */
   readonly hideBindings?: true | undefined;
+  /**
+   * Marks the global option that prints help, which the help page's hints spell. Only a help plugin
+   * sets it.
+   */
+  readonly opensHelp?: true | undefined;
   /** The word the page shows for a string option's value, in place of the option's name. */
   readonly placeholder?: string | undefined;
   /** The section this option sits in on the page. */
@@ -107,6 +112,7 @@ const commandFacts = exactFacts<HelpCommandFacts>()(commandFactsSchema);
 const inputFactsSchema = object({
   accepts: optional(line),
   hideBindings: optional(literal(true)),
+  opensHelp: optional(literal(true)),
   placeholder: optional(word),
   section: optional(sectionPath),
 });

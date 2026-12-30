@@ -94,7 +94,12 @@ function leftTo(target: Target, pair: Pair): NonNullable<Releasing['say']> {
   if (!exists(path)) {
     return (run) => run.info(skillsPhrase('folderGone', path));
   }
-  const step = (run: ChildRun) => uninstallStep(run.name, { skill: skillOf(pair.own), target });
+  const step = (run: ChildRun) =>
+    uninstallStep(run.name, {
+      agent: run.spell.typed(['skills', 'uninstall'], 'agent'),
+      skill: skillOf(pair.own),
+      target,
+    });
   return isModified(pair)
     ? (run) => run.warn(skillsPhrase('sharedModifiedKept', run.name, path, target, step(run)))
     : (run) => run.info(skillsPhrase('sharedKept', path, target, step(run)));

@@ -48,7 +48,7 @@ const pluginsDe = phrasebook('@loomcli/plugins', {
   help: {
     repeatableFact: 'wiederholbar',
     usageHeading: 'VERWENDUNG',
-    usageHint: (command) => `Führe „${command.map(shown).join(' ')}“ aus.`,
+    usageHint: (command, option) => `Führe „${[...command, option].map(shown).join(' ')}“ aus.`,
   },
 });
 

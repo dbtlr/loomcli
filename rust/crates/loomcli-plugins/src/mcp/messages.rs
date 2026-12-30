@@ -37,14 +37,16 @@ mod sentences {
         registration_name: &str,
         agent: &str,
         code: Option<i32>,
+        force: &str,
     ) -> String {
         let call = call_ended(agent, "add", code);
         let agent = shown(agent);
         let app = shown(app_name);
         let registration = shown(registration_name);
+        let force = shown(force);
         let correction = if agent == "claude" {
             format!(
-                "If claude already has a server named {registration}, remove it with claude mcp remove {registration} -s user, or run {app} mcp install --force to replace it."
+                "If claude already has a server named {registration}, remove it with claude mcp remove {registration} -s user, or run {app} mcp install {force} to replace it."
             )
         } else {
             format!("Fix what {agent} reported, then run {app} mcp install again.")
@@ -56,14 +58,14 @@ mod sentences {
     }
 
     /// An `--agent` that cannot start.
-    pub(super) fn agent_missing(name: &str, agent: &str) -> String {
+    pub(super) fn agent_missing(name: &str, agent: &str, agent_option: &str) -> String {
         let agent = shown(agent);
         joined(&[
             format!(
                 "{} mcp install cannot register with {agent}, because {agent} could not start.",
                 shown(name)
             ),
-            format!("Install {agent}, or leave out --agent."),
+            format!("Install {agent}, or leave out {}.", shown(agent_option)),
         ])
     }
 
@@ -98,15 +100,16 @@ mod sentences {
     }
 
     /// A registration the record does not list, in the way without `--force`.
-    pub(super) fn in_the_way(app_name: &str, registration: &str) -> String {
+    pub(super) fn in_the_way(app_name: &str, registration: &str, force: &str) -> String {
         let app = shown(app_name);
         joined(&[
             format!(
                 "{app} mcp install changed nothing, because a registration it did not make is in the way."
             ),
             format!(
-                "Remove it with codex mcp remove {}, or run {app} mcp install --force to replace it.",
-                shown(registration)
+                "Remove it with codex mcp remove {}, or run {app} mcp install {} to replace it.",
+                shown(registration),
+                shown(force)
             ),
         ])
     }

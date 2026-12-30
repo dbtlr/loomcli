@@ -8,7 +8,8 @@ const pluginsDe: Phrasebook = phrasebook('@loomcli/plugins', {
   config: { booleanIssue: 'Verwende true oder false.' },
   help: {
     usageHeading: 'VERWENDUNG',
-    usageHint: (command) => `Führe "${command.map(escapeControlCharacters).join(' ')}" aus.`,
+    usageHint: (command, option) =>
+      `Führe "${[...command, option].map(escapeControlCharacters).join(' ')}" aus.`,
   },
   suggestions: { valueSuggestion: (name) => `Meintest du "${escapeControlCharacters(name)}"?` },
 });

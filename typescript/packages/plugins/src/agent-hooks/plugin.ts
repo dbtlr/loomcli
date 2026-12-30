@@ -4,6 +4,7 @@ import { oneOf } from '@loomcli/validators';
 
 import { packageName } from '../constants.js';
 import { json } from '../json-views.js';
+import { ownSpellings } from '../own-option.js';
 import { agentNames } from './agents.js';
 import { changeText } from './change.js';
 import type { ChildRun } from './survey.js';
@@ -14,13 +15,14 @@ import { agentHookStatus } from './views.js';
 const agentInput = oneOf(agentNames);
 
 /** What every child reads from its action context. */
-type ChildContext = Pick<ActionContext<unknown>, 'graph' | 'host' | 'log' | 'out' | 'signal'>;
+type ChildContext = Pick<
+  ActionContext<unknown>,
+  'graph' | 'host' | 'log' | 'out' | 'ownOption' | 'signal'
+>;
 
 /** The run a child acts on, read from its action context. */
-function childRun(
-  { graph, host, log, out, signal }: ChildContext,
-  hooks: readonly AgentHook[],
-): ChildRun {
+function childRun(context: ChildContext, hooks: readonly AgentHook[]): ChildRun {
+  const { graph, host, log, out, signal } = context;
   return {
     hooks,
     host,
@@ -28,6 +30,7 @@ function childRun(
     log,
     name: graph.name,
     signal,
+    spell: ownSpellings(context),
     success: (message) => out.success(message),
   };
 }

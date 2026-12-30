@@ -18,11 +18,18 @@ mod sentences {
     }
 
     /// The failure of a project folder that is the target's global folder.
-    pub(super) fn never_global(name: &str, folder: &Path) -> String {
+    pub(super) fn never_global(
+        name: &str,
+        folder: &Path,
+        project: &str,
+        directory: &str,
+    ) -> String {
         format!(
-            "{name} skills install --project would write to {folder}, the folder {name} skills install keeps for your home folder. Run it inside a repository, name one with --directory, or leave out --project.",
+            "{name} skills install {project} would write to {folder}, the folder {name} skills install keeps for your home folder. Run it inside a repository, name one with {directory}, or leave out {project}.",
             name = shown(name),
-            folder = shown_path(folder)
+            folder = shown_path(folder),
+            project = shown(project),
+            directory = shown(directory)
         )
     }
 
@@ -206,17 +213,26 @@ mod sentences {
     pub(super) const SKILLS_REFRESH_SKIPPED: &str =
         "Skipped the skills refresh: nothing is installed.";
 
-    pub(super) const DIRECTORY_WITHOUT_PROJECT_ISSUE: &str =
-        "Add --project, or leave out --directory.";
+    pub(super) fn directory_without_project_issue(directory: &str, project: &str) -> String {
+        format!(
+            "Add {project}, or leave out {directory}.",
+            project = escape_control_characters(project),
+            directory = escape_control_characters(directory)
+        )
+    }
 
-    pub(super) const DIRECTORY_WITHOUT_PROJECT: &str =
-        "Option \"--directory\" needs --project. Add --project, or leave out --directory.";
+    pub(super) fn directory_without_project(directory: &str, project: &str) -> String {
+        let directory = escape_control_characters(directory);
+        let project = escape_control_characters(project);
+        format!("Option \"{directory}\" needs {project}. Add {project}, or leave out {directory}.")
+    }
 
     pub(super) const DIRECTORY_MISSING_ISSUE: &str = "Name a directory that exists.";
 
-    pub(super) fn directory_missing(start: &str) -> String {
+    pub(super) fn directory_missing(start: &str, directory: &str) -> String {
         format!(
-            "Option \"--directory\" names {}, which is not a directory. Name a directory that exists.",
+            "Option \"{}\" names {}, which is not a directory. Name a directory that exists.",
+            escape_control_characters(directory),
             escape_control_characters(start)
         )
     }
@@ -305,11 +321,18 @@ mod sentences {
         )
     }
 
-    pub(super) fn status_project_global(name: &str, folder: &Path) -> String {
+    pub(super) fn status_project_global(
+        name: &str,
+        folder: &Path,
+        project: &str,
+        directory: &str,
+    ) -> String {
         let name = shown(name);
         let folder = shown_path(folder);
+        let project = shown(project);
+        let directory = shown(directory);
         format!(
-            "{name} skills status --project would read {folder}, the folder {name} skills install keeps for your home folder. Run it inside a repository, name one with --directory, or leave out --project."
+            "{name} skills status {project} would read {folder}, the folder {name} skills install keeps for your home folder. Run it inside a repository, name one with {directory}, or leave out {project}."
         )
     }
 
@@ -350,18 +373,20 @@ mod sentences {
         format!("Run {} to add it.", escape_control_characters(install))
     }
 
-    pub(super) fn global_skill_unmanaged(install: &str) -> String {
+    pub(super) fn global_skill_unmanaged(install: &str, force: &str) -> String {
         format!(
-            "The installation record does not list what is at this path. Remove it, or run {} --force to replace it.",
-            escape_control_characters(install)
+            "The installation record does not list what is at this path. Remove it, or run {} {} to replace it.",
+            escape_control_characters(install),
+            escape_control_characters(force)
         )
     }
 
-    pub(super) fn global_skill_modified(name: &str, install: &str) -> String {
+    pub(super) fn global_skill_modified(name: &str, install: &str, force: &str) -> String {
         let name = escape_control_characters(name);
         format!(
-            "Its command references changed since {name} skills install wrote them, so {name} skills update will not replace it. Copy the changed files elsewhere to keep them, then run {} --force to replace the folder.",
-            escape_control_characters(install)
+            "Its command references changed since {name} skills install wrote them, so {name} skills update will not replace it. Copy the changed files elsewhere to keep them, then run {} {} to replace the folder.",
+            escape_control_characters(install),
+            escape_control_characters(force)
         )
     }
 
@@ -377,10 +402,11 @@ mod sentences {
         format!("Run {} to install it.", escape_control_characters(install))
     }
 
-    pub(super) fn project_skill_unmanaged(name: &str, install: &str) -> String {
+    pub(super) fn project_skill_unmanaged(name: &str, install: &str, project: &str) -> String {
         format!(
-            "{} skills install --project did not write this, because it is not a folder. Run {} to replace it.",
+            "{} skills install {} did not write this, because it is not a folder. Run {} to replace it.",
             escape_control_characters(name),
+            escape_control_characters(project),
             escape_control_characters(install)
         )
     }

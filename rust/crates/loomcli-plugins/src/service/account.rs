@@ -131,6 +131,7 @@ pub(super) async fn look_up_account(
     manager: &Manager<'_>,
     backend: Backend,
     name: &str,
+    account_option: &str,
 ) -> Result<Account, Error> {
     let (lookup, unknown) = match backend {
         Backend::Systemd => (call("getent", &["passwd", name]), NO_SUCH_KEY),
@@ -158,7 +159,7 @@ pub(super) async fn look_up_account(
     } else {
         account_in_directory(&stdout.bytes)
     };
-    account.ok_or_else(|| FatalError::new(messages::account_missing(name)).into())
+    account.ok_or_else(|| FatalError::new(messages::account_missing(name, account_option)).into())
 }
 
 /// Whether the account can use a path, as `test` answers when the account runs it. The account can

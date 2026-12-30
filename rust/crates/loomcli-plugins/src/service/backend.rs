@@ -1,6 +1,7 @@
 //! What a run's service is, and the two backends that act on it: systemd on Linux and launchd on
 //! macOS.
 
+use super::Child;
 use std::path::{Component, Path, PathBuf};
 
 use loomcli_core::{Error, Host, MessageText};
@@ -35,6 +36,26 @@ pub(super) struct Unit<'a> {
     /// The unit file's path.
     pub(super) path: PathBuf,
     pub(super) manager: Manager<'a>,
+    /// The spellings a suggested Command types.
+    pub(super) flags: Flags,
+}
+
+/// How the application spells the options a suggested `service` Command types: each child's
+/// `system`, and `install`'s `account`.
+#[derive(Clone, Debug)]
+pub(super) struct Flags {
+    pub(super) system: Vec<(Child, String)>,
+    pub(super) account: String,
+}
+
+impl Flags {
+    /// The `system` option of `child`, under the declared name when the child has none.
+    pub(super) fn system_of(&self, child: Child) -> &str {
+        self.system
+            .iter()
+            .find(|(held, _)| *held == child)
+            .map_or("--system", |(_, spelling)| spelling.as_str())
+    }
 }
 
 /// What a manager reports about the unit, before status reads the session.

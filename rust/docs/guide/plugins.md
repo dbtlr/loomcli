@@ -100,9 +100,9 @@ A plugin that defines extensions keeps their descriptors in its `extension` modu
 
 Feature `help`; `help()`, with `.command(true)` and `.paging(true)`.
 
-- **Operator:** `-h` prints the compact page of the routed Command and `--help` the extended one, then exits 0, even when the other inputs are missing or invalid. With `.command(true)`, `app help <command>` prints the extended page. With `.paging(true)`, a page that outgrows the terminal goes to the operator's pager. Every usage failure of a run from the command line ends with `Run "<app> <path> --help" to see the usage.`
+- **Operator:** `-h` prints the compact page of the routed Command and `--help` the extended one, under [the spellings the application gives the option](../../../docs/plugins/help.md#help-variants), then exits 0, even when the other inputs are missing or invalid. With `.command(true)`, `app help <command>` prints the extended page. With `.paging(true)`, a page that outgrows the terminal goes to the operator's pager. Every usage failure of a run from the command line ends with `Run "<app> <path> --help" to see the usage.`, with the installed long spelling.
 - **Agent:** the hook restates each Command's details and examples under the manifest's collecting extension, so `--manifest` carries them.
-- **Author:** `HELP_COMMAND` carries a Command's details (a Markdown subset), examples, section, and the order of its option and Command sections; `HELP_INPUT` and `HELP_ARGUMENT` carry an input's section and placeholder. `help::views::help_page` is the declared view to override when restyling the page.
+- **Author:** `HELP_COMMAND` carries a Command's details (a Markdown subset), examples, section, and the order of its option and Command sections; `HELP_INPUT` and `HELP_ARGUMENT` carry an input's section and placeholder. A replacement help plugin marks its own option with `HelpInputFacts::opens_help()`, so the page's hints spell it, and builds the view's data with `HelpPage::new`. Examples, details, and descriptions print as written, so write them with the names and letters you installed: after `help` is renamed `usage`, an example reads `report --usage`. `help::views::help_page` is the declared view to override when restyling the page.
 
 ### Version
 

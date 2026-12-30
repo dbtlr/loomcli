@@ -12,7 +12,7 @@ use loomcli_core::{
 use serde_json::Map;
 
 use super::account::AccountName;
-use super::backend::{Reading, Scope, SessionReading};
+use super::backend::{Flags, Reading, Scope, SessionReading};
 use super::children::{control, install_child, uninstall_child};
 use super::command_phrases::{command_of, system_command};
 use super::installed_unit::installed_names;
@@ -29,6 +29,7 @@ use super::{
 };
 use crate::format::json;
 use crate::logging::extension::LOGGING_FILES;
+use crate::own_spelling::OwnSpelling;
 
 /// What the children act with: the author's settings, and where a system service lives.
 struct Declared {
@@ -89,6 +90,20 @@ impl Declared {
         Ok(Scope::System { account })
     }
 
+    /// How this run's suggested Commands spell each child's options.
+    fn flags<I, R>(&self, context: &Context<I, R>) -> Flags {
+        let on = |child: Child, declared| {
+            OwnSpelling::on_command(context, &["service", child.word()], declared).spelling
+        };
+        Flags {
+            system: Child::ALL
+                .into_iter()
+                .map(|child| (child, on(child, SYSTEM)))
+                .collect(),
+            account: on(Child::Install, ACCOUNT),
+        }
+    }
+
     /// The run a child acts on, read from its action context.
     fn child_run<'a, I, R>(
         &'a self,
@@ -108,6 +123,7 @@ impl Declared {
             host: &context.host,
             signal: &context.signal,
             on_shutdown,
+            flags: self.flags(context),
         })
     }
 
@@ -172,7 +188,7 @@ async fn act_install(declared: &Declared, context: &InstallContext) -> Result<()
         true,
     )?;
     let unit = &plan.prepared.unit;
-    let status_command = command_of(unit.name, &unit.scope, Child::Status);
+    let status_command = command_of(unit.name, &unit.scope, Child::Status, &unit.flags);
     let result = ServiceInstall::of(&installed, output, logs, status_command);
     let extras = match &settings.installed {
         Some(installed) => {
@@ -282,7 +298,7 @@ async fn act_status(
         .user_output(settings)
         .or_else(|| output.map(Into::into));
     let system_note = prepared.is_system_instead()?.then(|| {
-        let command = system_command(run.name, Child::Status);
+        let command = system_command(run.name, Child::Status, &run.flags);
         messages::installed_as_system_note(run.label, command)
     });
     let mut read = read_status(

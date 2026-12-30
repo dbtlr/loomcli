@@ -9,7 +9,13 @@ import { helpHint } from './hint.js';
 import { helpPage } from './views.js';
 
 const options = {
-  help: { control: true, description: 'Show this help.', short: 'h', type: 'boolean' },
+  help: {
+    control: true,
+    description: 'Show this help.',
+    extensions: [helpInput({ opensHelp: true })],
+    short: 'h',
+    type: 'boolean',
+  },
 } satisfies PluginOptions;
 
 /**

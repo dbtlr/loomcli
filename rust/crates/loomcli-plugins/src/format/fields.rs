@@ -6,13 +6,13 @@ use std::task::{Context, Waker};
 use loomcli_core::{
     BoxFuture, CommandTarget, Error, Extension, InputError, InputIdentity, InputKind, InputProblem,
     InputSchema, InvokedBy, Issue, MiddlewareContext, NoOptions, Out, Phrase, ResultKindName,
-    ResultTransform, ValidationContext, Validator, read_extension, reported_spelling,
-    with_schema_dialect,
+    ResultTransform, ValidationContext, Validator, read_extension, with_schema_dialect,
 };
 use serde_json::{Map, Value};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use super::messages;
+use crate::own_spelling::OwnSpelling;
 
 pub(super) const PROVIDED_VIEWS: Extension<CommandTarget, Vec<String>> =
     Extension::new("@loomcli/plugins/format/provided-views");
@@ -106,18 +106,11 @@ pub(super) fn select_fields(
 /// its spelling on argv, and by that name in an invocation by name. An application can rename
 /// either option.
 fn named_option(context: &MiddlewareContext<NoOptions>, declared: &str) -> (String, String) {
-    let node = context.own_option(declared);
-    let name = node
-        .as_ref()
-        .map_or(declared, |node| node.name())
-        .to_owned();
-    let spelling = match context.invoked_by {
-        InvokedBy::Argv => {
-            node.map_or_else(|| format!("--{declared}"), |node| reported_spelling(&node))
-        }
-        InvokedBy::Name => name.clone(),
-    };
-    (name, spelling)
+    let OwnSpelling { name, spelling } = OwnSpelling::of(context.own_option(declared), declared);
+    match context.invoked_by {
+        InvokedBy::Argv => (name, spelling),
+        InvokedBy::Name => (name.clone(), name),
+    }
 }
 
 /// The usage failure `--fields` raises before the action runs, with the sentence as the option's

@@ -369,6 +369,8 @@ fn version_input() -> impl loomcli_core::Validator<Output = String> {
     )
 }
 
+use crate::own_spelling::OwnSpelling;
+
 /// The `--channel` option's validator.
 fn channel_input() -> impl loomcli_core::Validator<Output = String> {
     string_input(is_channel_name, messages::CHANNEL_ISSUE)
@@ -392,12 +394,16 @@ struct SelfUpdateInputs {
 }
 
 /// The usage error for an option given beside an input it cannot be given with.
-fn conflict(option: &str, sentence: loomcli_core::Phrase, issue: loomcli_core::Phrase) -> Error {
+fn conflict(
+    option: OwnSpelling,
+    sentence: loomcli_core::Phrase,
+    issue: loomcli_core::Phrase,
+) -> Error {
     InputError::new(
         sentence,
         vec![InputProblem::Invalid {
-            input: InputIdentity::new(false, InputKind::Option, option),
-            spelling: format!("--{option}"),
+            input: InputIdentity::new(false, InputKind::Option, option.name),
+            spelling: option.spelling,
             issues: vec![Issue::new(issue)],
         }],
     )
@@ -406,22 +412,25 @@ fn conflict(option: &str, sentence: loomcli_core::Phrase, issue: loomcli_core::P
 
 /// The usage error for inputs given together that cannot be: `--refresh-notice` beside any other
 /// input, then `--channel` beside a version.
-fn refuse_conflicts(inputs: &SelfUpdateInputs) -> Result<(), Error> {
+fn refuse_conflicts(context: &Context<SelfUpdateInputs>) -> Result<(), Error> {
+    let inputs = &context.inputs;
+    let own = |declared| OwnSpelling::of(context.own_option(declared), declared);
     if inputs.refresh_notice
         && (inputs.version.is_some() || inputs.channel.is_some() || inputs.check)
     {
+        let option = own("refresh-notice");
+        let sentence = messages::refresh_notice_conflict(&option.spelling);
         return Err(conflict(
-            "refresh-notice",
-            messages::REFRESH_NOTICE_CONFLICT,
+            option,
+            sentence,
             messages::REFRESH_NOTICE_CONFLICT_ISSUE,
         ));
     }
     if inputs.channel.is_some() && inputs.version.is_some() {
-        return Err(conflict(
-            "channel",
-            messages::CHANNEL_CONFLICT,
-            messages::CHANNEL_CONFLICT_ISSUE,
-        ));
+        let option = own("channel");
+        let sentence = messages::channel_conflict(&option.spelling);
+        let issue = messages::channel_conflict_issue(&option.spelling);
+        return Err(conflict(option, sentence, issue));
     }
     Ok(())
 }
@@ -455,7 +464,7 @@ async fn run(context: Context<SelfUpdateInputs>, settings: Settings) -> Result<(
         attestation,
     } = settings;
     let inputs = &context.inputs;
-    refuse_conflicts(inputs)?;
+    refuse_conflicts(&context)?;
     let name = context.graph.name.clone();
     let client = Client {
         transport,
@@ -465,7 +474,8 @@ async fn run(context: Context<SelfUpdateInputs>, settings: Settings) -> Result<(
     // A version that passed its validator always reads.
     let named = inputs.version.as_deref().and_then(version_of_argument);
     let outcome = if inputs.refresh_notice {
-        refresh::refresh_notice(&name, &context.host, &client).await
+        let option = OwnSpelling::of(context.own_option("refresh-notice"), "refresh-notice");
+        refresh::refresh_notice(&name, &context.host, &client, &option.spelling).await
     } else {
         let request = update::Request {
             name: name.clone(),

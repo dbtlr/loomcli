@@ -468,7 +468,11 @@ export default defineConfig({
         },
       },
       {
-        files: ['packages/plugins/src/skills/messages.ts'],
+        files: [
+          'packages/plugins/src/agent-hooks/messages.ts',
+          'packages/plugins/src/mcp/messages.ts',
+          'packages/plugins/src/skills/messages.ts',
+        ],
         rules: {
           // A phrasebook implements each sentence's parameters, so a sentence that gains a value takes it last instead of gathering them in an object.
           'eslint/max-params': 'off',

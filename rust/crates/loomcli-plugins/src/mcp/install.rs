@@ -51,7 +51,12 @@ async fn started_agents(
     if started.is_empty() {
         return Err(match named {
             None => FatalError::new(messages::no_agent(run.name)).into(),
-            Some(agent) => FatalError::new(messages::agent_missing(run.name, agent.name())).into(),
+            Some(agent) => FatalError::new(messages::agent_missing(
+                run.name,
+                agent.name(),
+                &run.agent_option.spelling,
+            ))
+            .into(),
         });
     }
     Ok(started)
@@ -117,7 +122,12 @@ async fn refuse_name_in_the_way(
             .await?;
     }
     if !held.is_empty() {
-        return Err(FatalError::new(messages::in_the_way(run.name, &run.registration)).into());
+        return Err(FatalError::new(messages::in_the_way(
+            run.name,
+            &run.registration,
+            &run.force_option.spelling,
+        ))
+        .into());
     }
     Ok(())
 }
@@ -204,6 +214,7 @@ async fn register_with(
         &run.registration,
         agent.name(),
         answer.code(),
+        &run.force_option.spelling,
     ))
     .into())
 }

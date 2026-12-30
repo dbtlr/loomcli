@@ -40,7 +40,7 @@ fn require_own_home(
     }
     let name = prepared.unit.name;
     Err(FatalError::new(if prepared.system.is_some() {
-        let command = system_command(name, Child::Install);
+        let command = system_command(name, Child::Install, &prepared.unit.flags);
         messages::root_in_another_home_or_system(name, home, command)
     } else {
         messages::root_in_another_home(name, home)
@@ -84,7 +84,13 @@ async fn plan_system<'a>(
         } => account.as_str(),
         _ => "",
     };
-    let account = look_up_account(&prepared.unit.manager, backend, named).await?;
+    let account = look_up_account(
+        &prepared.unit.manager,
+        backend,
+        named,
+        &prepared.unit.flags.account,
+    )
+    .await?;
     prepared.unit.scope = Scope::System {
         account: Some(account.facts.name.clone()),
     };

@@ -4,6 +4,7 @@ import { oneOf } from '@loomcli/validators';
 
 import { packageName } from '../constants.js';
 import { exactText } from '../exact-text.js';
+import { ownSpellings } from '../own-option.js';
 import { httpAddress } from './address.js';
 import { agentNames } from './agents.js';
 import { mcpArgument, mcpCommand, mcpInput } from './extension.js';
@@ -14,16 +15,21 @@ import type { ChildRun } from './run.js';
 const agentInput = oneOf(agentNames);
 
 /** What every registering child reads from its action context. */
-type ChildContext = Pick<ActionContext<unknown>, 'graph' | 'host' | 'log' | 'out' | 'signal'>;
+type ChildContext = Pick<
+  ActionContext<unknown>,
+  'graph' | 'host' | 'log' | 'out' | 'ownOption' | 'signal'
+>;
 
 /** The run a registering child acts on, read from its action context. */
-function childRun({ graph, host, log, out, signal }: ChildContext): ChildRun {
+function childRun(context: ChildContext): ChildRun {
+  const { graph, host, log, out, signal } = context;
   return {
     host,
     info: (message) => out.info(message),
     log,
     name: graph.name,
     signal,
+    spell: ownSpellings(context),
     success: (message) => out.success(message),
     warn: (message) => out.warn(message),
   };

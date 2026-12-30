@@ -27,7 +27,13 @@ function foundAgents(
   if (found.length === none && first !== undefined) {
     throw new FatalError(
       named !== undefined || second === undefined
-        ? hooksPhrase('hooksAgentMissing', run.name, first.agent.name, first.agent.directory)
+        ? hooksPhrase(
+            'hooksAgentMissing',
+            run.name,
+            first.agent.name,
+            first.agent.directory,
+            run.spell.named('agent').spelling,
+          )
         : hooksPhrase('noHooksAgent', run.name, first.agent.directory, second.agent.directory),
     );
   }

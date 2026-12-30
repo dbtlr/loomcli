@@ -77,6 +77,15 @@ enum Child {
 }
 
 impl Child {
+    const ALL: [Child; 6] = [
+        Child::Install,
+        Child::Uninstall,
+        Child::Start,
+        Child::Stop,
+        Child::Restart,
+        Child::Status,
+    ];
+
     fn word(self) -> &'static str {
         match self {
             Child::Install => "install",

@@ -27,7 +27,8 @@ function installedNames({ backend, place, service }: Prepared): UnitNames | unde
 function requireOutput(prepared: Prepared): void {
   const { account, output } = installedNames(prepared) ?? {};
   if (output !== undefined && !existsSync(output)) {
-    const subject = { name: prepared.run.name, scope: { account, kind: 'system' as const } };
+    const { name, spelled } = prepared.run;
+    const subject = { name, scope: { account, kind: 'system' as const }, spelled };
     throw new FatalError(servicePhrase('outputMissing', output, commandOf(subject, 'install')));
   }
 }

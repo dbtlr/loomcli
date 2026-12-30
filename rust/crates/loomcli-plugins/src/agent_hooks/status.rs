@@ -17,12 +17,17 @@ pub(super) struct Report {
 }
 
 /// What the operator can do about an entry's state, and what Codex needs before it runs the hook.
-fn notes_of(name: &str, agent: AgentHookAgent, declared: &Declared) -> Vec<Phrase> {
+fn notes_of(
+    name: &str,
+    agent: AgentHookAgent,
+    declared: &Declared,
+    agent_option: &str,
+) -> Vec<Phrase> {
     let agent_name = agent.as_str();
     let state = match declared.state {
-        AgentHookState::Missing => Some(messages::missing_note(name, agent_name)),
-        AgentHookState::Stale => Some(messages::stale_note(name, agent_name)),
-        AgentHookState::Modified => Some(messages::modified_note(name, agent_name)),
+        AgentHookState::Missing => Some(messages::missing_note(name, agent_name, agent_option)),
+        AgentHookState::Stale => Some(messages::stale_note(name, agent_name, agent_option)),
+        AgentHookState::Modified => Some(messages::modified_note(name, agent_name, agent_option)),
         AgentHookState::Current => declared
             .recorded
             .is_none()
@@ -36,8 +41,13 @@ fn notes_of(name: &str, agent: AgentHookAgent, declared: &Declared) -> Vec<Phras
 }
 
 /// The row of one entry at one agent.
-fn row(name: &str, survey: &Survey<'_>, declared: &Declared) -> AgentHookStatus {
-    let notes = notes_of(name, survey.agent.name, declared);
+fn row(
+    name: &str,
+    survey: &Survey<'_>,
+    declared: &Declared,
+    agent_option: &str,
+) -> AgentHookStatus {
+    let notes = notes_of(name, survey.agent.name, declared, agent_option);
     AgentHookStatus {
         agent: survey.agent.name,
         event: declared.entry.event,
@@ -51,14 +61,25 @@ fn row(name: &str, survey: &Survey<'_>, declared: &Declared) -> AgentHookStatus 
 }
 
 /// The line of each recorded entry this version does not write that its file still holds.
-fn notices_of(name: &str, survey: &Survey<'_>) -> impl Iterator<Item = Phrase> {
+fn notices_of<'a>(
+    name: &'a str,
+    survey: &'a Survey<'_>,
+    agent_option: &'a str,
+) -> impl Iterator<Item = Phrase> + 'a {
     survey.unwritten.iter().filter_map(move |unwritten| {
         let entry = &unwritten.entry.entry;
         let (event, matcher) = (entry.event.as_str(), entry.matcher.as_deref());
         let file = &unwritten.entry.recorded.path;
         let agent = survey.agent.name.as_str();
         match unwritten.held {
-            Held::Equal => Some(messages::unwritten_hook(name, event, matcher, agent, file)),
+            Held::Equal => Some(messages::unwritten_hook(
+                name,
+                event,
+                matcher,
+                agent,
+                file,
+                agent_option,
+            )),
             Held::Changed => Some(messages::unwritten_hook_changed(name, event, matcher, file)),
             Held::Gone => None,
         }
@@ -90,12 +111,12 @@ pub(super) async fn hooks_status(
                 survey
                     .declared
                     .iter()
-                    .map(|declared| row(run.name, survey, declared))
+                    .map(|declared| row(run.name, survey, declared, &run.agent_option.spelling))
             })
             .collect(),
         notices: surveys
             .iter()
-            .flat_map(|survey| notices_of(run.name, survey))
+            .flat_map(|survey| notices_of(run.name, survey, &run.agent_option.spelling))
             .collect(),
     })
 }

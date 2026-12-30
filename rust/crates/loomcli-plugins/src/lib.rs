@@ -122,6 +122,16 @@ pub mod mcp;
 mod messages;
 #[cfg(any(feature = "help-views", feature = "manifest"))]
 mod option_groups;
+#[cfg(any(
+    feature = "agent-hooks",
+    feature = "config",
+    feature = "format",
+    feature = "mcp",
+    feature = "self-update",
+    feature = "service",
+    feature = "skills"
+))]
+mod own_spelling;
 #[cfg(feature = "plain")]
 pub mod plain;
 #[cfg(any(feature = "agent-hooks", feature = "config"))]

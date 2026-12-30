@@ -8,12 +8,12 @@ import type {
   StandardSchemaV1,
 } from '@loomcli/core';
 
+import { namedOption } from '../own-option.js';
+import type { OwnOption } from '../own-option.js';
 import { dropUntilPasses } from './drop.js';
 import type { Removal, Step } from './drop.js';
 import { findFile } from './lookup.js';
 import type { UsableFile } from './lookup.js';
-import { namedOption } from './own-option.js';
-import type { OwnOption } from './own-option.js';
 import { configPhrase } from './phrases.js';
 import { withoutPointer } from './pointer.js';
 import type { ConfigurationReader } from './reading.js';

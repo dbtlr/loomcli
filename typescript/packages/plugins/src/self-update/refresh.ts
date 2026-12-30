@@ -22,6 +22,8 @@ interface RefreshRun {
   readonly host: Host;
   readonly log: Log;
   readonly requesting: Requesting;
+  /** `--refresh-notice` as a command line types it. */
+  readonly option: string;
 }
 
 /**
@@ -29,14 +31,14 @@ interface RefreshRun {
  * cause.
  */
 function writeOrFail(
-  { log, name }: Pick<RefreshRun, 'log' | 'name'>,
+  { log, name, option }: Pick<RefreshRun, 'log' | 'name' | 'option'>,
   directory: string,
   entry: CacheEntry,
 ): void {
   try {
     fileWritten(log, { path: writeCache(directory, entry) });
   } catch (error) {
-    throw fatal(selfUpdatePhrase('cacheUnwritable', name, directory), error);
+    throw fatal(selfUpdatePhrase('cacheUnwritable', name, directory, option), error);
   }
 }
 
@@ -46,7 +48,8 @@ function writeOrFail(
  * nothing. A channel with no release writes `null`; a request that fails throws and writes nothing;
  * a write that fails is the cache failure, the runtime's error kept as its cause.
  */
-async function refreshNotice({ name, host, log, requesting }: RefreshRun): Promise<void> {
+async function refreshNotice(run: RefreshRun): Promise<void> {
+  const { name, host, log, option, requesting } = run;
   const { release } = host.release;
   if (release === undefined) {
     throw fatal(selfUpdatePhrase('noReleaseFacts', name));
@@ -57,7 +60,7 @@ async function refreshNotice({ name, host, log, requesting }: RefreshRun): Promi
   }
   const { channel, repository, tagPrefix = '' } = release;
   const found = await latestRelease({ repository, tagPrefix }, channel, requesting);
-  writeOrFail({ log, name }, directory.path, {
+  writeOrFail({ log, name, option }, directory.path, {
     channel,
     checked: new Date(),
     latest: found?.version.text,

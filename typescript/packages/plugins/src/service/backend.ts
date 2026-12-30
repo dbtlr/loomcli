@@ -13,12 +13,20 @@ type Scope =
   | { readonly kind: 'user' }
   | { readonly account?: string | undefined; readonly kind: 'system' };
 
+/** The `--system` and `--account` of the `service` children, as a command line types them. */
+interface SystemSpellings {
+  readonly system: string;
+  readonly account: string;
+}
+
 /** One run's service: who runs it, its label, where its unit lives, and how its calls run. */
 interface Service {
   /** The application's name. */
   readonly name: string;
   readonly label: string;
   readonly scope: Scope;
+  /** The options a system service's Command takes, as a command line types them. */
+  readonly spelled: SystemSpellings;
   /** The user id the service belongs to: the process's, or the home's owner for root on macOS. */
   readonly uid: number;
   /** The unit file's path. */
@@ -148,6 +156,7 @@ export type {
   Reading,
   Scope,
   Service,
+  SystemSpellings,
   SessionReading,
   StartMethod,
   StateCall,

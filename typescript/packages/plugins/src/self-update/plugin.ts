@@ -20,6 +20,8 @@ import {
   removeStagingFiles,
   replaceFile,
 } from '../installation/disk.js';
+import { ownSpellings } from '../own-option.js';
+import type { NamedOption, OwnSpellings } from '../own-option.js';
 import { attestationSettingRule, selfUpdateSettings } from '../rules.js';
 import { isVariableName } from '../variable-name.js';
 import { attesterOf } from './attestation-setting.js';
@@ -688,13 +690,16 @@ interface CaughtRun {
 }
 
 /** The usage error for an option given beside an input it cannot be given with. */
-function conflict(option: string, sentence: Phrase, issue: Phrase): InputError {
+function conflict(
+  { name, spelling }: NamedOption,
+  { issue, sentence }: { readonly sentence: Phrase; readonly issue: Phrase },
+): InputError {
   return new InputError(sentence, [
     {
-      input: { global: false, kind: 'option', name: option },
+      input: { global: false, kind: 'option', name },
       issues: [phrasedIssue(issue)],
       reason: 'invalid',
-      spelling: `--${option}`,
+      spelling,
     },
   ]);
 }
@@ -703,20 +708,23 @@ function conflict(option: string, sentence: Phrase, issue: Phrase): InputError {
  * Throws the usage error for inputs given together that cannot be: `--refresh-notice` beside any
  * other input, then `--channel` beside a version.
  */
-function refuseConflicts({ channel, checkOnly, refreshing, version }: Given): void {
+function refuseConflicts(
+  { channel, checkOnly, refreshing, version }: Given,
+  { named }: OwnSpellings,
+): void {
   if (refreshing && (version !== undefined || channel !== undefined || checkOnly)) {
-    throw conflict(
-      'refresh-notice',
-      selfUpdatePhrase('refreshNoticeConflict'),
-      selfUpdatePhrase('refreshNoticeConflictIssue'),
-    );
+    const option = named('refresh-notice');
+    throw conflict(option, {
+      issue: selfUpdatePhrase('refreshNoticeConflictIssue'),
+      sentence: selfUpdatePhrase('refreshNoticeConflict', option.spelling),
+    });
   }
   if (channel !== undefined && version !== undefined) {
-    throw conflict(
-      'channel',
-      selfUpdatePhrase('channelConflict'),
-      selfUpdatePhrase('channelConflictIssue'),
-    );
+    const option = named('channel');
+    throw conflict(option, {
+      issue: selfUpdatePhrase('channelConflictIssue', option.spelling),
+      sentence: selfUpdatePhrase('channelConflict', option.spelling),
+    });
   }
 }
 
@@ -746,21 +754,26 @@ function selfUpdateCommand(settings: SelfUpdateSettings | undefined, attest: Att
       hidden: true,
       type: 'boolean',
     })
-    .action(async ({ args, graph, host, log, options, out, signal }) => {
+    .action(async (context) => {
+      const { args, graph, host, log, options, out, signal } = context;
       const refreshing = options['refresh-notice'];
       const named = args.version === undefined ? undefined : versionOfArgument(args.version);
-      refuseConflicts({
-        channel: options.channel,
-        checkOnly: options.check,
-        refreshing,
-        version: args.version,
-      });
+      refuseConflicts(
+        {
+          channel: options.channel,
+          checkOnly: options.check,
+          refreshing,
+          version: args.version,
+        },
+        ownSpellings(context),
+      );
       try {
         if (refreshing) {
           await refreshNotice({
             host,
             log,
             name: graph.name,
+            option: ownSpellings(context).typed(['self-update'], 'refresh-notice'),
             requesting: requestingOf(log, signal),
           });
           return;

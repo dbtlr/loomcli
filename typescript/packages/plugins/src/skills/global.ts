@@ -21,6 +21,7 @@ import type { InstallOutcome, Refusal } from '../installation/files.js';
 import { changedReferences } from '../installation/folders.js';
 import { takingTurns } from '../installation/lock.js';
 import type { RecordedFolder } from '../installation/record.js';
+import type { OwnSpellings } from '../own-option.js';
 import { skillOf } from './choice.js';
 import type { Choice } from './choice.js';
 import { isOwned, loadSkills, withModes } from './load.js';
@@ -30,6 +31,7 @@ import { checkRemoval, removeFolders, stateReleased } from './removals.js';
 import type { Declared } from './settings.js';
 import { checkAgain, recordAgain, sharePlans } from './shared-folders.js';
 import type { Shared } from './shared-folders.js';
+import { installOptions } from './spellings.js';
 import {
   folderPath,
   isIdle,
@@ -51,6 +53,8 @@ interface ChildRun {
   readonly graph: CommandGraph;
   readonly host: Host;
   readonly signal: AbortSignal;
+  /** How the run's sentences and steps spell the plugin's options. */
+  readonly spell: OwnSpellings;
   /** The action's log, which records each file the child writes or removes. */
   readonly log: Log;
   readonly info: (message: string | Phrase) => Promise<void>;
@@ -188,12 +192,13 @@ function failureOf(
   }
   const paths = new Set(refused.map(({ path }) => path));
   const skills = wanted.filter(({ path }) => paths.has(path)).map(({ name }) => name);
+  const options = installOptions(run.spell);
   return new FatalError(
     skillsPhrase(
       'skillsInTheWay',
       run.name,
       verb,
-      forceSteps(run.name, [{ skills, target: place.target }]),
+      forceSteps(run.name, [{ skills, target: place.target }], options),
     ),
   );
 }
@@ -355,8 +360,14 @@ async function refuseUnrecorded(
     );
   }
   if (refused.length > none) {
+    const options = installOptions(run.spell);
     throw new FatalError(
-      skillsPhrase('skillsInTheWay', run.name, request.verb, forceSteps(run.name, refused)),
+      skillsPhrase(
+        'skillsInTheWay',
+        run.name,
+        request.verb,
+        forceSteps(run.name, refused, options),
+      ),
     );
   }
 }
@@ -423,13 +434,14 @@ async function reportNotInstalled(
   }
   const [only, ...others] = targets;
   const target = others.length === none ? only?.place.target : undefined;
+  const options = installOptions(run.spell);
   for (const name of absent.filter((skill) => !request.skills.optional.has(skill))) {
     await run.info(
       skillsPhrase(
         'skillAlsoAvailable',
         run.name,
         name,
-        installStep(run.name, { skill: name, target }),
+        installStep(run.name, { skill: name, target }, options),
       ),
     );
   }

@@ -42,6 +42,12 @@ interface Position {
     readonly column: number;
 }
 
+interface ProjectOptions {
+    readonly project: string;
+    readonly directory: string;
+    readonly without: string;
+}
+
 type ReaderFormat = 'TOML' | 'YAML';
 
 interface RootProgram {
@@ -119,7 +125,7 @@ declare function hookUnchanged(entry: EntryName, file: string): string;
 
 declare function hookUpdated(entry: EntryName, file: string, agent: string): string;
 
-declare function hooksAgentMissing(name: string, agent: string, directory: string): string;
+declare function hooksAgentMissing(name: string, agent: string, directory: string, option: string): string;
 
 declare function hooksBuildNote(name: string, build: string): string;
 
@@ -129,9 +135,9 @@ declare function hooksNotOnWindows(name: string, child: Child): string;
 
 declare function hooksRecordUnreadable(name: string, record: string, child: Child): string;
 
-declare function missingHookNote(name: string, agent: string): string;
+declare function missingHookNote(name: string, agent: string, option: string): string;
 
-declare function modifiedHookNote(name: string, agent: string): string;
+declare function modifiedHookNote(name: string, agent: string, option: string): string;
 
 declare function noHooksAgent(name: string, claude: string, codex: string): string;
 
@@ -145,7 +151,7 @@ declare const reviewNewHook = "Codex runs a new or changed hook only after you r
 
 declare function skippedHooksAgent(agent: string, directory: string): string;
 
-declare function staleHookNote(name: string, agent: string): string;
+declare function staleHookNote(name: string, agent: string, option: string): string;
 
 declare const startNewSession = "Start a new agent session to use it.";
 
@@ -154,6 +160,7 @@ declare function unrecordedHookNote(name: string): string;
 declare function unwrittenHook(name: string, entry: EntryName, at: {
     readonly agent: string;
     readonly file: string;
+    readonly option: string;
 }): string;
 
 declare function unwrittenHookChanged(name: string, entry: EntryName, file: string): string;
@@ -426,7 +433,7 @@ declare const stdinRequired = "Required. Reads piped or redirected stdin. Termin
 
 declare const usageHeading = "USAGE";
 
-declare function usageHint(command: readonly string[]): string;
+declare function usageHint(command: readonly string[], option: string): string;
 
 declare function valuesNoun(arity: number): string;
 
@@ -505,9 +512,9 @@ interface Names {
     readonly registration: string;
 }
 
-declare function addFailed(names: Names, agent: string, code: number | undefined): string;
+declare function addFailed(names: Names, agent: string, code: number | undefined, force: string): string;
 
-declare function agentMissing(name: string, agent: string): string;
+declare function agentMissing(name: string, agent: string, option: string): string;
 
 declare function argumentsNotObject(tool: string): string;
 
@@ -547,7 +554,7 @@ declare function registered({ registration }: Names, agent: string, command: rea
 
 declare function registersNotOnWindows(name: string, child: Child): string;
 
-declare function registrationInTheWay({ app, registration }: Names): string;
+declare function registrationInTheWay({ app, registration }: Names, force: string): string;
 
 declare function removedRegistration({ registration }: Names, agent: string): string;
 
@@ -620,15 +627,15 @@ declare function binaryUnwritable(name: string, directory: string): string;
 
 declare function cacheNotAbsolute(name: string, variable: string): string;
 
-declare function cacheUnwritable(name: string, directory: string): string;
+declare function cacheUnwritable(name: string, directory: string, option: string): string;
 
 declare function canInstall(name: string, named: string, running: string): string;
 
 declare function canUpdate({ channel, found, name, running }: FoundRelease): string;
 
-declare const channelConflict = "Option \"--channel\" cannot be given with a version. Leave out --channel, or the version.";
+declare function channelConflict(option: string): string;
 
-declare const channelConflictIssue = "Leave out --channel, or the version.";
+declare function channelConflictIssue(option: string): string;
 
 declare const channelIssue = "Supply stable or a prerelease identifier, such as next.";
 
@@ -670,7 +677,7 @@ declare function recordNotAbsolute(name: string, variable: string): string;
 
 declare function recordUnwritable(name: string, version: string): string;
 
-declare const refreshNoticeConflict = "Option \"--refresh-notice\" cannot be given with other inputs. Leave out the other inputs.";
+declare function refreshNoticeConflict(option: string): string;
 
 declare const refreshNoticeConflictIssue = "Leave out the other inputs.";
 
@@ -739,7 +746,7 @@ declare function accountCannotRun(name: string, account: string, path: string): 
 
 declare const accountLabel = "account";
 
-declare function accountMissing(account: string): string;
+declare function accountMissing(account: string, option: string): string;
 
 declare const accountNameIssue = "Expected an account name with no \"/\" or space that does not start with \"-\".";
 
@@ -907,13 +914,13 @@ declare function wroteUnit(path: string): string;
 
 declare const changedLabel = "changed";
 
-declare function directoryMissing(start: string): string;
+declare function directoryMissing(start: string, directory: string): string;
 
 declare const directoryMissingIssue = "Name a directory that exists.";
 
-declare const directoryWithoutProject = "Option \"--directory\" needs --project. Add --project, or leave out --directory.";
+declare function directoryWithoutProject(directory: string, project: string): string;
 
-declare const directoryWithoutProjectIssue = "Add --project, or leave out --directory.";
+declare function directoryWithoutProjectIssue(directory: string, project: string): string;
 
 declare function everySkillOptional(name: string, skills: readonly string[]): string;
 
@@ -927,11 +934,11 @@ declare function folderUnchanged(folder: string): string;
 
 declare function globalSkillMissing(install: string): string;
 
-declare function globalSkillModified(name: string, install: string): string;
+declare function globalSkillModified(name: string, install: string, force: string): string;
 
 declare function globalSkillOutdated(name: string, skill: string): string;
 
-declare function globalSkillUnmanaged(install: string): string;
+declare function globalSkillUnmanaged(install: string, force: string): string;
 
 declare function installedSkill(name: string, target: string, folder: string): string;
 
@@ -947,13 +954,13 @@ declare const noteLabel = "note";
 
 declare function obsoleteSkill(name: string, folder: string, modified: boolean, uninstall: string): string;
 
-declare function projectIsGlobal(name: string, folder: string): string;
+declare function projectIsGlobal(name: string, folder: string, { directory, project, without }: ProjectOptions): string;
 
 declare function projectSkillMissing(install: string): string;
 
 declare function projectSkillOutdated(install: string): string;
 
-declare function projectSkillUnmanaged(name: string, install: string): string;
+declare function projectSkillUnmanaged(name: string, install: string, project: string): string;
 
 declare function recordUnreadable(name: string, record: string, verb: 'install' | 'uninstall'): string;
 
@@ -991,7 +998,7 @@ declare const skillsRefreshFailed = "Skills were not refreshed after the update.
 
 declare const skillsRefreshSkipped = "Skipped the skills refresh: nothing is installed.";
 
-declare function statusProjectIsGlobal(name: string, folder: string): string;
+declare function statusProjectIsGlobal(name: string, folder: string, { directory, project, without }: ProjectOptions): string;
 
 declare function statusRecordUnreadable(name: string, path: string): string;
 

@@ -68,6 +68,7 @@ mod plugin {
     use super::settings::{Mcp, McpSettings};
     use super::uninstall::uninstall_registrations;
     use crate::PACKAGE_NAME;
+    use crate::own_spelling::OwnSpelling;
 
     /// The options of `mcp install`.
     #[derive(Inputs)]
@@ -123,6 +124,12 @@ mod plugin {
         format!("{text}\n")
     }
 
+    /// `install`'s agent and force options, which both children's sentences may name.
+    fn install_spellings<I, R>(context: &Context<I, R>) -> (OwnSpelling, OwnSpelling) {
+        let own = |declared| OwnSpelling::on_command(context, &["mcp", "install"], declared);
+        (own("agent"), own("force"))
+    }
+
     fn install_command() -> Command<InstallInputs> {
         Command::new("install")
             .description("Register this application's MCP server with your coding agents.")
@@ -135,6 +142,7 @@ mod plugin {
                     &context.signal,
                     &context.out,
                     &context.log,
+                    install_spellings(&context),
                 );
                 let request = InstallRequest {
                     agent: context.inputs.agent.as_deref().and_then(Agent::named),
@@ -156,6 +164,7 @@ mod plugin {
                     &context.signal,
                     &context.out,
                     &context.log,
+                    install_spellings(&context),
                 );
                 let agent = context.inputs.agent.as_deref().and_then(Agent::named);
                 uninstall_registrations(&run, agent).await

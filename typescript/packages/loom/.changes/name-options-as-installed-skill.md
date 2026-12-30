@@ -1,0 +1,1 @@
+- Teach the TypeScript and Rust authoring skills that an option a sentence, a command, or an example names takes the spelling the application installed. The TypeScript skill also covers marking the option of a plugin that replaces `help()`.

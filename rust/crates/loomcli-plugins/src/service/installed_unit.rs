@@ -33,6 +33,7 @@ pub(super) fn require_output(prepared: &Prepared<'_>) -> Result<(), Error> {
         prepared.unit.name,
         &Scope::System { account },
         Child::Install,
+        &prepared.unit.flags,
     );
     let sentence = messages::output_missing(Path::new(&output), command);
     Err(FatalError::new(sentence).into())

@@ -190,7 +190,7 @@ async function lookedUp(platform: keyof typeof systemPlaces, stdout: string) {
   const probe = new Command('probe').action(
     async ({ host: { spawn }, log, onShutdown, signal }) => {
       const manager = { env: {}, log, name: 'notes', onShutdown, signal, spawn };
-      read = await lookUpAccount(manager, platform, 'svc');
+      read = await lookUpAccount(manager, platform, { name: 'svc', option: '--account' });
     },
   );
   const answer = () => ({ stdout });

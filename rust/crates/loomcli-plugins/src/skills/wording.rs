@@ -2,6 +2,7 @@ use std::path::Path;
 
 use super::targets::SkillTarget;
 use crate::help::cells::labeled_aliases;
+use crate::own_spelling::OwnSpelling;
 use crate::shell_quoting::shell_word;
 use loomcli_core::escape_control_characters;
 
@@ -92,18 +93,37 @@ pub(super) fn selected_skill_missing(folder: &Path, name: &str) -> (String, Stri
     )
 }
 
+/// The options of `skills install`, as a suggested command types them.
+pub(super) struct InstallSpellings {
+    pub(super) agent: OwnSpelling,
+    pub(super) directory: OwnSpelling,
+    pub(super) force: OwnSpelling,
+    pub(super) project: OwnSpelling,
+}
+
 /// The step that installs one skill, at one target or at both.
-pub(super) fn install_step(name: &str, skill: &str, target: Option<SkillTarget>) -> String {
+pub(super) fn install_step(
+    name: &str,
+    skill: &str,
+    target: Option<SkillTarget>,
+    options: &InstallSpellings,
+) -> String {
     let agent = target.map_or_else(String::new, |target| {
-        format!(" --agent {}", target.as_str())
+        format!(" {} {}", options.agent.spelling, target.as_str())
     });
     format!("{name} skills install {skill}{agent}")
 }
 
 /// The step that removes a recorded skill at one target.
-pub(super) fn uninstall_step(name: &str, skill: &str, target: SkillTarget) -> String {
+pub(super) fn uninstall_step(
+    name: &str,
+    skill: &str,
+    target: SkillTarget,
+    agent: &OwnSpelling,
+) -> String {
     format!(
-        "{name} skills uninstall {skill} --agent {}",
+        "{name} skills uninstall {skill} {} {}",
+        agent.spelling,
         target.as_str()
     )
 }
@@ -116,18 +136,22 @@ pub(super) struct RefusedSkills {
 
 /// The steps that force past the folders in the way. They reach no folder that did not refuse: one
 /// command for both targets when they refused the same skills, or else one for each.
-pub(super) fn force_steps(name: &str, refused: &[RefusedSkills]) -> Vec<String> {
+pub(super) fn force_steps(
+    name: &str,
+    refused: &[RefusedSkills],
+    options: &InstallSpellings,
+) -> Vec<String> {
     if let [first, second] = refused
         && first.skills == second.skills
     {
-        let install = install_step(name, &first.skills.join(" "), None);
-        return vec![format!("{install} --force")];
+        let install = install_step(name, &first.skills.join(" "), None, options);
+        return vec![format!("{install} {}", options.force.spelling)];
     }
     refused
         .iter()
         .map(|entry| {
-            let install = install_step(name, &entry.skills.join(" "), Some(entry.target));
-            format!("{install} --force")
+            let install = install_step(name, &entry.skills.join(" "), Some(entry.target), options);
+            format!("{install} {}", options.force.spelling)
         })
         .collect()
 }

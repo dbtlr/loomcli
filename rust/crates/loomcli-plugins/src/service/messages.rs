@@ -301,10 +301,11 @@ mod sentences {
         "Expected an account name with no \"/\" or space that does not start with \"-\".";
 
     /// A name the user database does not hold, or whose entry has no absolute home.
-    pub(super) fn account_missing(account: &str) -> String {
+    pub(super) fn account_missing(account: &str, account_option: &str) -> String {
         format!(
-            "There is no account {} that can run a service on this computer. Create the account, or name another one with --account.",
-            shown(account)
+            "There is no account {} that can run a service on this computer. Create the account, or name another one with {}.",
+            shown(account),
+            shown(account_option)
         )
     }
 

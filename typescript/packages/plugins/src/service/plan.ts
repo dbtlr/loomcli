@@ -56,7 +56,10 @@ function requireOwnHome({ run }: Prepared, home: string, settings: ServiceSettin
   if (run.system === undefined) {
     throw new FatalError(servicePhrase('rootInAnotherHome', run.name, home));
   }
-  const command = commandOf({ name: run.name, scope: { kind: 'system' } }, 'install');
+  const command = commandOf(
+    { name: run.name, scope: { kind: 'system' }, spelled: run.spelled },
+    'install',
+  );
   throw new FatalError(servicePhrase('rootInAnotherHomeOrSystem', run.name, home, command));
 }
 
@@ -79,7 +82,10 @@ async function planSystem(
 ): Promise<InstallPlan> {
   const { backend, run, service } = prepared;
   const named = service.scope.kind === 'system' ? (service.scope.account ?? '') : '';
-  const account = await lookUpAccount(service.manager, backend.name, named);
+  const account = await lookUpAccount(service.manager, backend.name, {
+    name: named,
+    option: run.accountOption,
+  });
   const scope = { account: account.name, kind: 'system' } as const;
   const decision = await decide({
     account,
@@ -89,7 +95,7 @@ async function planSystem(
     places,
     platform: backend.name,
     settings,
-    subject: { name: run.name, scope },
+    subject: { name: run.name, scope, spelled: run.spelled },
   });
   return { ...decision, account, prepared: { ...prepared, service: { ...service, scope } } };
 }

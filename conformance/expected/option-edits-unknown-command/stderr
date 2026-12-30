@@ -1,2 +1,2 @@
-kit: Unknown command "nope". Use one of: report, pack.
-Run "kit --help" to see the usage.
+kit: Unknown command "nope". Use one of: completion, report, pack.
+Run "kit --usage" to see the usage.

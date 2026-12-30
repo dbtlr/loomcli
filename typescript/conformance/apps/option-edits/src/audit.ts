@@ -51,10 +51,17 @@ const send = new Command('send', { description: 'Send the audit report.' })
   })
   .action(({ options: { config }, out }) => out.print(`send: config=${config ?? 'none'}`));
 
+const list = new Command('list', { description: 'List the audit entries.' })
+  .rows<{ entry: string; pass: number }>({
+    views: { list: { render: (rows) => rows.map((row) => `${row.entry}\n`).join('') } },
+  })
+  .action(({ out }) => out.results([{ entry: 'sealed', pass: 1 }]));
+
 const report = new Command('report', { description: 'Print the audit report.' })
   .option('config', { description: "Read the report's layout from this file.", type: 'string' })
   .option('force', { description: 'Print even when nothing changed.', short: 'f', type: 'boolean' })
   .command(send)
+  .command(list)
   .action(({ options: { config, force }, out }) =>
     out.print(`report: config=${config ?? 'none'} force=${String(force)}`),
   );

@@ -3,6 +3,8 @@
  * wording, so the update notice's hook loads no request code. `tests/message-voice.test.ts` holds
  * this module to the failure message voice.
  */
+import { escapeControlCharacters } from '@loomcli/core';
+
 import { shown, shownPath } from '../wording.js';
 
 function cacheNotAbsolute(name: string, variable: string): string {
@@ -74,8 +76,9 @@ function requestFailed(
   return `${shown(name)} could not download ${shownPath(url)} (${answered(status)}). ${downloadCorrection(missingRelease)}`;
 }
 
-function cacheUnwritable(name: string, directory: string): string {
-  return `${shown(name)} could not write its update cache to ${shownPath(directory)}. Free space there or check its permissions, then run self-update --refresh-notice again.`;
+/** `option` is `--refresh-notice` as a command line types it. */
+function cacheUnwritable(name: string, directory: string, option: string): string {
+  return `${shown(name)} could not write its update cache to ${shownPath(directory)}. Free space there or check its permissions, then run self-update ${shown(option)} again.`;
 }
 
 function digestConflict(asset: string, tag: string, repository: string): string {
@@ -106,15 +109,19 @@ const versionIssue = 'Supply a semantic version, such as 1.4.0.';
 
 const channelIssue = 'Supply stable or a prerelease identifier, such as next.';
 
-const refreshNoticeConflict =
-  'Option "--refresh-notice" cannot be given with other inputs. Leave out the other inputs.';
+function refreshNoticeConflict(option: string): string {
+  return `Option "${escapeControlCharacters(option)}" cannot be given with other inputs. Leave out the other inputs.`;
+}
 
 const refreshNoticeConflictIssue = 'Leave out the other inputs.';
 
-const channelConflict =
-  'Option "--channel" cannot be given with a version. Leave out --channel, or the version.';
+function channelConflict(option: string): string {
+  return `Option "${escapeControlCharacters(option)}" cannot be given with a version. Leave out ${escapeControlCharacters(option)}, or the version.`;
+}
 
-const channelConflictIssue = 'Leave out --channel, or the version.';
+function channelConflictIssue(option: string): string {
+  return `Leave out ${escapeControlCharacters(option)}, or the version.`;
+}
 
 interface FoundRelease {
   /** The application's name. */

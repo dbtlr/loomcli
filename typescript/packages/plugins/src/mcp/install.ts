@@ -73,7 +73,7 @@ async function startedAgents(
     throw new FatalError(
       named === undefined
         ? mcpPhrase('noAgent', run.name)
-        : mcpPhrase('agentMissing', run.name, named),
+        : mcpPhrase('agentMissing', run.name, named, run.spell.named('agent').spelling),
     );
   }
   return started;
@@ -124,7 +124,9 @@ async function refuseNameInTheWay(
     await run.warn(mcpPhrase('nameHeld', namesOf(run), agent.name));
   }
   if (held.size > none) {
-    throw new FatalError(mcpPhrase('registrationInTheWay', namesOf(run)));
+    throw new FatalError(
+      mcpPhrase('registrationInTheWay', namesOf(run), run.spell.typed(['mcp', 'install'], 'force')),
+    );
   }
 }
 
@@ -190,7 +192,13 @@ async function failAdd(registering: Registering, answer: Answer, removed: boolea
   await warnOutput(registering.run, answer);
   restoreRecord(registering, removed);
   throw new FatalError(
-    mcpPhrase('addFailed', namesOf(registering.run), registering.agent.name, codeOf(answer)),
+    mcpPhrase(
+      'addFailed',
+      namesOf(registering.run),
+      registering.agent.name,
+      codeOf(answer),
+      registering.run.spell.typed(['mcp', 'install'], 'force'),
+    ),
   );
 }
 

@@ -133,6 +133,10 @@ pub struct HelpInputFacts {
     /// alone: `Some(false)` is rejected.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hide_bindings: Option<bool>,
+    /// `Some(true)` marks the option that prints help, which the page's hints spell. Only a help
+    /// plugin sets it. It holds `true` alone: `Some(false)` is rejected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opens_help: Option<bool>,
     /// The placeholder its value prints as, such as `path`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub placeholder: Option<String>,
@@ -161,6 +165,31 @@ impl HelpInputFacts {
     pub fn accepts(self, accepts: impl Into<String>) -> Self {
         Self {
             accepts: Some(accepts.into()),
+            ..self
+        }
+    }
+
+    /// Marks the option that prints help, which the page's hints spell. A help plugin sets it on
+    /// its own global option.
+    ///
+    /// ```
+    /// use loomcli_core::{Opt, Plugin};
+    /// use loomcli_plugins::help::extension::{HELP_INPUT, HelpInputFacts};
+    ///
+    /// let guide = Plugin::new("@acme/guide").option(
+    ///     "guide",
+    ///     Opt::boolean()
+    ///         .control()
+    ///         .extend([HELP_INPUT.value(HelpInputFacts::new().opens_help())]),
+    /// );
+    /// # let _ = guide;
+    /// ```
+    ///
+    /// See <https://github.com/dbtlr/loomcli/blob/main/docs/plugins/help.md#help-variants>.
+    #[must_use]
+    pub fn opens_help(self) -> Self {
+        Self {
+            opens_help: Some(true),
             ..self
         }
     }
@@ -221,8 +250,8 @@ const WORD_MESSAGE: &str = "Supply one word with no whitespace.";
 /// A section path of no heading or of more than two.
 const PATH_MESSAGE: &str = "Supply a section path of one or two headings.";
 
-/// A `hide_bindings` that holds `false`.
-const HIDE_MESSAGE: &str = "Invalid type: Expected true but received false";
+/// A flag that holds `true` alone, such as `hideBindings`.
+const TRUE_MESSAGE: &str = "Invalid type: Expected true but received false";
 
 /// JavaScript's `\s`: Unicode White_Space without U+0085, plus U+FEFF.
 fn is_js_space(character: char) -> bool {
@@ -320,8 +349,10 @@ fn check_input(facts: &HelpInputFacts) -> Result<(), Vec<Issue>> {
     if facts.accepts.as_deref().is_some_and(|text| !is_line(text)) {
         issues.push(Issue::new(LINE_MESSAGE));
     }
-    if facts.hide_bindings == Some(false) {
-        issues.push(Issue::new(HIDE_MESSAGE));
+    for flag in [facts.hide_bindings, facts.opens_help] {
+        if flag == Some(false) {
+            issues.push(Issue::new(TRUE_MESSAGE));
+        }
     }
     if facts
         .placeholder

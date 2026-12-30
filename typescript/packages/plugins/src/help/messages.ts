@@ -10,8 +10,9 @@ import { shown } from '../wording.js';
 
 const shownCommand = (words: readonly string[]): string => words.map(shown).join(' ');
 
-function usageHint(command: readonly string[]): string {
-  return `Run "${shownCommand([...command, '--help'])}" to see the usage.`;
+/** `option` is the help option as the application spells it. */
+function usageHint(command: readonly string[], option: string): string {
+  return `Run "${shownCommand([...command, option])}" to see the usage.`;
 }
 
 /** The accepted-values sentence help derives from a closed set, its values already listed and escaped. */

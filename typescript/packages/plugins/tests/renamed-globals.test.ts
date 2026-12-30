@@ -5,9 +5,11 @@
  * - The configuration plugin. Its provider reads the renamed options beside the application's own
  *   `--config`, and each failure names the option as the application does, from argv and by name.
  * - The update notices. The refresh child starts with the option's new spelling and accepts it.
+ * - The other Commands. Each failure, note, and step of skills, MCP, the agent hooks, the service,
+ *   and self-update names an option, or runs a Command, by the application's spellings.
  * - Every factory. Each option a factory's type names is one its plugin contributes.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -148,6 +150,136 @@ describe('the configuration plugin', () => {
 });
 
 const skill = '---\nname: pack\ndescription: Pack a kit.\n---\n\nRun kit pack.\n';
+const packSkill = { files: () => [{ content: skill, path: 'SKILL.md' }], name: 'pack' };
+
+/** Runs `kit` with one plugin on a sealed home, and answers its status and both streams. */
+async function runKit(
+  plugin: Plugin,
+  argv: string[],
+  fields: Parameters<typeof mockProcess>[0] = {},
+) {
+  const root = folder();
+  mkdirSync(join(root, '.claude'));
+  const mock = mockProcess({ argv, cwd: root, env: {}, home: root, ...fields });
+  await new Application('kit', { plugins: [plugin] })
+    .command(new Command('pack').action(() => undefined))
+    .run({ process: mock });
+  return { root, status: mock.exitCode, text: `${mock.stdout.text}${mock.stderr.text}` };
+}
+
+const packing = () =>
+  skills({ skills: [packSkill] }).withOptions({
+    agent: { name: 'x-agent' },
+    directory: { name: 'x-directory' },
+    force: { name: 'x-force' },
+    project: { name: 'x-project' },
+  });
+
+describe('the other plugin Commands', () => {
+  it('skills names its options and runs its steps by the installed spellings', async () => {
+    const alone = await runKit(packing(), ['skills', 'install', '--x-directory', 'here']);
+    expect(alone.text).toContain(
+      'Option "--x-directory" needs --x-project. Add --x-project, or leave out --x-directory.',
+    );
+    const global = await runKit(packing(), ['skills', 'install', '--x-project']);
+    expect(global.text).toContain('kit skills install --x-project would write to');
+    expect(global.text).toContain('name one with --x-directory, or leave out --x-project.');
+    const status = await runKit(packing(), ['skills', 'status', '--x-agent', 'claude']);
+    expect(status.text).toContain('Run kit skills install pack --x-agent claude to install it.');
+  });
+
+  it('skills names its option in the step for a folder both agents use, and the step runs', async () => {
+    const home = folder();
+    mkdirSync(join(home, '.claude'));
+    mkdirSync(join(home, '.agents', 'skills'), { recursive: true });
+    symlinkSync(join(home, '.agents', 'skills'), join(home, '.claude', 'skills'));
+    const run = async (words: string) => {
+      const mock = mockProcess({ argv: words.split(' '), cwd: home, env: {}, home });
+      const status = await new Application('kit', { plugins: [packing()] })
+        .command(new Command('pack').action(() => undefined))
+        .run({ process: mock });
+      return { status, text: `${mock.stdout.text}${mock.stderr.text}` };
+    };
+    await run('skills install pack --x-agent claude');
+    await run('skills install pack --x-agent agents --x-force');
+    const kept = await run('skills uninstall --x-agent claude');
+    expect(kept.text).toContain('Run kit skills uninstall pack --x-agent agents to remove it.');
+    await expect(run('skills uninstall pack --x-agent agents')).resolves.toMatchObject({
+      status: 0,
+    });
+    expect(existsSync(join(home, '.agents', 'skills', 'pack'))).toBe(false);
+  });
+
+  it('mcp names its options and runs its steps by the installed spellings', async () => {
+    const edited = mcp().withOptions({ agent: { name: 'x-agent' }, force: { name: 'x-force' } });
+    const programs = {
+      claude: () => {
+        throw new Error('claude cannot start');
+      },
+      codex: () => ({}),
+    };
+    const missing = await runKit(edited, ['mcp', 'install', '--x-agent', 'claude'], {
+      platform: 'linux',
+      program: ['/bin/kit'],
+      programs,
+    });
+    expect(missing.text).toContain('Install claude, or leave out --x-agent.');
+    const held = await runKit(edited, ['mcp', 'install', '--x-agent', 'codex'], {
+      platform: 'linux',
+      program: ['/bin/kit'],
+      programs,
+    });
+    expect(held.text).toContain('or run kit mcp install --x-force to replace it.');
+  });
+
+  it('agent hooks runs its steps by the installed spellings', async () => {
+    const edited = agentHooks({ hooks: [{ event: 'Stop', run: ['pack'] }] }).withOptions({
+      agent: { name: 'x-agent' },
+    });
+    const status = await runKit(edited, ['hooks', 'status'], { platform: 'linux' });
+    expect(status.text).toContain('Run kit hooks install --x-agent claude to add it.');
+    const missing = await runKit(edited, ['hooks', 'install', '--x-agent', 'codex'], {
+      platform: 'linux',
+    });
+    expect(missing.text).toContain('Install codex and start it once, or leave out --x-agent.');
+  });
+
+  it('service runs its steps and names its account option by the installed spellings', async () => {
+    const edited = service({
+      label: 'com.acme.renamed-kit',
+      run: ['pack'],
+      system: () => ({}),
+    }).withOptions({ account: { name: 'x-account' }, system: { name: 'x-system' } });
+    const fields = {
+      platform: 'linux',
+      programs: { getent: () => ({ code: 2 }), systemctl: () => ({}) },
+      release: { build: 'distributed' as const },
+      uid: 0,
+    };
+    const absent = await runKit(edited, ['service', 'start', '--x-system'], fields);
+    expect(absent.text).toContain('sudo kit service install --x-system --x-account <account>');
+    const unknown = await runKit(
+      edited,
+      ['service', 'install', '--x-system', '--x-account', 'svc'],
+      fields,
+    );
+    expect(unknown.text).toContain('name another one with --x-account.');
+  });
+
+  it('self-update names its options by the installed spellings', async () => {
+    const edited = selfUpdate().withOptions({
+      channel: { name: 'x-channel' },
+      'refresh-notice': { name: 'x-refresh' },
+    });
+    const channel = await runKit(edited, ['self-update', '1.0.0', '--x-channel', 'next']);
+    expect(channel.text).toContain(
+      'Option "--x-channel" cannot be given with a version. Leave out --x-channel, or the version.',
+    );
+    const refresh = await runKit(edited, ['self-update', '1.0.0', '--x-refresh']);
+    expect(refresh.text).toContain('Option "--x-refresh" cannot be given with other inputs.');
+  });
+});
+
 /** An application of one plugin whose every named option takes another name. */
 const faults = (installed: Plugin) =>
   new Application('kit', { plugins: [installed] })

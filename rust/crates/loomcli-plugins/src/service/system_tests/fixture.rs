@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use loomcli_core::{
     AnyPlugin, Application, Build, Command, Context, Env, GroupApplication, Opt, ReleaseFacts,
-    RunOptions,
+    RunOptions, WithOptions,
 };
 use loomcli_testing::{MockFields, ProgramAnswer, ProgramCall, Waits, mock_process};
 
@@ -304,6 +304,9 @@ pub(super) struct Scenario {
     /// The owner the sandbox trusts, when a case needs another than the test's user.
     pub(super) owner: u32,
     pub(super) plugins: Vec<AnyPlugin>,
+    /// Whether the application installs the service's `system` as `machine` and its `account` as
+    /// `as-user`.
+    pub(super) renamed: bool,
 }
 
 impl Default for Scenario {
@@ -323,6 +326,7 @@ impl Default for Scenario {
             logging: None,
             owner: uid(),
             plugins: Vec::new(),
+            renamed: false,
         }
     }
 }
@@ -405,11 +409,17 @@ pub(super) fn application(system: &SystemBox, scenario: &mut Scenario) -> GroupA
     let mut plugins: Vec<AnyPlugin> = vec![format().into(), verbose().into()];
     plugins.extend(scenario.logging.take());
     plugins.append(&mut scenario.plugins);
-    plugins.push(
-        settings
-            .plugin_in(places_in(&system.root, scenario.owner))
-            .into(),
-    );
+    let plugin: AnyPlugin = settings
+        .plugin_in(places_in(&system.root, scenario.owner))
+        .into();
+    plugins.push(if scenario.renamed {
+        plugin.with_options(|edits| {
+            edits.named("system").rename("machine");
+            edits.named("account").rename("as-user");
+        })
+    } else {
+        plugin
+    });
     Application::new("notes")
         .plugins(plugins)
         .description("Keep notes in sync.")

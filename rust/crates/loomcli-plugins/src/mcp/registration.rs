@@ -3,6 +3,7 @@
 //! `host.spawn`, the checks made before any program starts, and the agent output a failure
 //! repeats.
 
+use crate::own_spelling::OwnSpelling;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -145,6 +146,9 @@ pub(super) struct ChildRun<'a> {
     pub(super) signal: &'a RunSignal,
     pub(super) out: &'a Out<NoResult>,
     pub(super) log: &'a Log,
+    /// `install`'s options, as the sentences name them.
+    pub(super) agent_option: OwnSpelling,
+    pub(super) force_option: OwnSpelling,
 }
 
 impl<'a> ChildRun<'a> {
@@ -154,10 +158,13 @@ impl<'a> ChildRun<'a> {
         signal: &'a RunSignal,
         out: &'a Out<NoResult>,
         log: &'a Log,
+        (agent_option, force_option): (OwnSpelling, OwnSpelling),
     ) -> Self {
         Self {
             name,
             registration: registration_name(name),
+            agent_option,
+            force_option,
             host,
             signal,
             out,

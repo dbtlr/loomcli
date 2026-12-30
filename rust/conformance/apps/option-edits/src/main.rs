@@ -3,15 +3,29 @@
 
 mod audit;
 
-use loomcli_core::{Application, Command, Context, Opt};
+use loomcli_core::{Application, Command, Context, Opt, WithOptions};
+use loomcli_plugins::completion::completion;
+use loomcli_plugins::format::format;
+use loomcli_plugins::help::extension::{CommandExample, HELP_COMMAND, HelpCommandFacts};
 use loomcli_plugins::help::help;
 use loomcli_plugins::manifest::manifest;
+use loomcli_plugins::suggestions::suggestions;
 
 use audit::audit;
 
 fn main() -> std::process::ExitCode {
     let pack = Command::new("pack")
         .description("Pack a kit.")
+        .extend([HELP_COMMAND.value(
+            HelpCommandFacts::new()
+                .details("Packs every tool.")
+                .examples(vec![CommandExample::new("pack -h attic")]),
+        )])
+        // The released `-h` of the help option is this application's own.
+        .option(
+            "host",
+            Opt::string().description("Name the host.").short('h'),
+        )
         .action(|ctx: Context| async move {
             let audit: Option<String> = ctx.option("audit")?;
             let config: Option<String> = ctx.option("config")?;
@@ -37,15 +51,29 @@ fn main() -> std::process::ExitCode {
                     shown(tag),
                     shown(style)
                 ))
-                .await
+                .await?;
+            let host: Option<String> = ctx.option("host")?;
+            if let Some(host) = host {
+                ctx.out.print(&format!("pack: host={host}")).await?;
+            }
+            Ok(())
         });
 
     Application::new("kit")
         .version("1.0.0")
         .description("Pack and send kits.")
         .plugins((
-            help(),
+            // The application takes `-h` for its own `--host`, so help takes other spellings.
+            help().plugin().with_options(|edits| {
+                edits.help.rename("usage").short('u');
+            }),
             manifest(),
+            completion(),
+            suggestions(),
+            format().with_options(|edits| {
+                edits.named("format").rename("output");
+                edits.named("fields").rename("select");
+            }),
             audit().with_options(|edits| {
                 edits.audit.rename("trace").short('r');
                 edits

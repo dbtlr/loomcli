@@ -1,2 +1,2 @@
 kit: Option "--no-approve" can be supplied only once. Remove the repeated option.
-Run "kit pack --help" to see the usage.
+Run "kit pack --usage" to see the usage.

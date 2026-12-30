@@ -4,6 +4,7 @@
 
 ```ts
 
+import { ExtensionValue } from '@loomcli/core';
 import type { Plugin as Plugin_2 } from '@loomcli/core';
 
 // @public

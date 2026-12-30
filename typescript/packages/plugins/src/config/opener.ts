@@ -1,6 +1,6 @@
 import type { Opener, StandardSchemaV1 } from '@loomcli/core';
 
-import { namedOption } from './own-option.js';
+import { namedOption } from '../own-option.js';
 import type { ConfigProvider } from './plugin.js';
 import { loadOnce } from './shared.js';
 import type { Shared } from './shared.js';

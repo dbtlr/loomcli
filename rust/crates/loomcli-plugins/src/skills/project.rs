@@ -19,24 +19,32 @@ use super::load::{LoadedSkill, RunSkills, load_for_run};
 use super::messages;
 use super::targets::{SkillTarget, real_folder, selected_targets, skills_directory};
 use crate::installation::{InstallationError, exists, prepare_unrecorded_folders, write_folder};
+use crate::own_spelling::OwnSpelling;
 
-/// An input problem on the `--directory` option, which exits 2.
-fn directory_problem(message: loomcli_core::Phrase, issue: loomcli_core::Phrase) -> InputError {
+/// An input problem on the directory option, which exits 2.
+fn directory_problem(
+    directory: &OwnSpelling,
+    message: loomcli_core::Phrase,
+    issue: loomcli_core::Phrase,
+) -> InputError {
     InputError::new(
         message,
         vec![InputProblem::Invalid {
-            input: InputIdentity::new(false, InputKind::Option, "directory"),
-            spelling: "--directory".to_owned(),
+            input: InputIdentity::new(false, InputKind::Option, directory.name.clone()),
+            spelling: directory.spelling.clone(),
             issues: vec![Issue::new(issue)],
         }],
     )
 }
 
-/// The refusal of `--directory` without `--project`, which the action returns before anything else.
-pub(super) fn directory_needs_project() -> InputError {
+/// The refusal of the directory option without the project option, which the action returns before
+/// anything else.
+pub(super) fn directory_needs_project<R>(run: &ChildRun<'_, R>) -> InputError {
+    let (directory, project) = (&run.options.directory, &run.options.project);
     directory_problem(
-        messages::DIRECTORY_WITHOUT_PROJECT,
-        messages::DIRECTORY_WITHOUT_PROJECT_ISSUE,
+        directory,
+        messages::directory_without_project(&directory.spelling, &project.spelling),
+        messages::directory_without_project_issue(&directory.spelling, &project.spelling),
     )
 }
 
@@ -72,7 +80,11 @@ fn start_of<R>(run: &ChildRun<'_, R>, directory: Option<&Path>) -> Result<PathBu
         return Ok(start);
     }
     Err(directory_problem(
-        messages::directory_missing(loomcli_core::inputs::display_word(start.as_os_str())),
+        &run.options.directory,
+        messages::directory_missing(
+            loomcli_core::inputs::display_word(start.as_os_str()),
+            &run.options.directory.spelling,
+        ),
         messages::DIRECTORY_MISSING_ISSUE,
     )
     .into())
@@ -142,10 +154,12 @@ fn guard_global<R>(
 ) -> Result<(), Error> {
     for target in selected_targets(agent) {
         if let Some(clash) = clash_of(run, root, target, names)? {
+            let project = &run.options.project.spelling;
+            let directory = &run.options.directory.spelling;
             let line = if status {
-                messages::status_project_global(run.name, &clash)
+                messages::status_project_global(run.name, &clash, project, directory)
             } else {
-                messages::never_global(run.name, &clash)
+                messages::never_global(run.name, &clash, project, directory)
             };
             return Err(FatalError::new(line).into());
         }
