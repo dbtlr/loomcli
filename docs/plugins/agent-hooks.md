@@ -164,6 +164,7 @@ An `--agent` value outside the set is core's usage error for that input, with ex
 - **User level alone.** Every entry is at the agent's user level, so one install serves every directory the agent starts in, and no option names a scope. The plugin writes nothing into a repository.
 - **Codex's other form.** Codex also reads a `[hooks]` table in `<codex>/config.toml`. The plugin reads and writes `hooks.json` alone. Codex loads both forms and warns at startup when one directory holds both, which an operator who keeps hooks in `config.toml` sees after an install.
 - **The record.** Each agent's entries are recorded in the plugin's file for that agent in the installation record, `agent-hooks.claude.json` and `agent-hooks.codex.json`, through the module [Installed files](../core/installation-record.md#installed-files) defines, as [JSON entries](../core/installation-record.md#installed-files) at the path `hooks`, then the event's name. The module reads, adds, replaces, and removes an entry under its rules, which this page does not repeat.
+- **Taking turns.** `install` and `uninstall` take the plugin's lock before they read the record and hold it until their last write, so two that overlap run one after the other, as [Taking turns](../core/installation-record.md#installed-files) states.
 
 ## Checks first
 
