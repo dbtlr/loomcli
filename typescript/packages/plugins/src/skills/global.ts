@@ -19,6 +19,7 @@ import {
 } from '../installation/files.js';
 import type { InstallOutcome, Refusal } from '../installation/files.js';
 import { changedReferences } from '../installation/folders.js';
+import { takingTurns } from '../installation/lock.js';
 import type { RecordedFolder } from '../installation/record.js';
 import { skillOf } from './choice.js';
 import type { Choice } from './choice.js';
@@ -39,7 +40,7 @@ import {
   wantedAt,
 } from './target-plan.js';
 import type { NamedFolder, Recorded, Wanted } from './target-plan.js';
-import { globalPlaces, recordName, selectedTargets } from './targets.js';
+import { globalPlaces, lockName, recordName, selectedTargets } from './targets.js';
 import type { Place, Target } from './targets.js';
 import { forceSteps, installStep } from './wording.js';
 
@@ -304,19 +305,24 @@ interface Chosen extends Shared {
   readonly loaded: RunSkills;
 }
 
+/** What an install or update knows before it reads the record. */
+interface Ready {
+  readonly acting: readonly Place[];
+  /** Whether both targets reach one skills directory, so the child acts there once. */
+  readonly actsOnce: boolean;
+  readonly loaded: RunSkills;
+}
+
 /**
- * The targets an install or update acts on, each with what it does there: after the checks, the
- * loaders, and the record. `update` keeps the targets that record a skill it acts on, and writes no
- * other skill there. A child that names no skill removes the skills no longer declared.
+ * The targets an install or update acts on, each with what it does there, from the record.
+ * `update` keeps the targets that record a skill it acts on, and writes no other skill there. A
+ * child that names no skill removes the skills no longer declared.
  */
-async function chosenTargets(
+function chosenTargets(
   where: Where,
-  request: InstallRequest,
-  places: readonly Place[],
-): Promise<Chosen> {
-  const { choice, verb } = request;
-  const acting = await actingPlaces(where.run, places);
-  const loaded = await loadForRun(where.run, request.skills, choice);
+  { choice, verb }: InstallRequest,
+  { acting, actsOnce, loaded }: Ready,
+): Chosen {
   const acts = new Set(loaded.skills.map(({ name }) => name));
   const removes = (folder: RecordedFolder) =>
     acts.has(skillOf(folder)) ||
@@ -326,7 +332,7 @@ async function chosenTargets(
       verb === 'update' ? loaded.skills.filter(({ name }) => records(entry, name)) : loaded.skills;
     return wantedAt(entry, foldersAt(entry, skills), removes);
   });
-  const shared = sharePlans(where, targets, acting.length < places.length);
+  const shared = sharePlans(where, targets, actsOnce);
   return {
     ...shared,
     loaded,
@@ -429,15 +435,20 @@ async function reportNotInstalled(
   }
 }
 
+/** Does a child's work on the recorded skills of both targets while no other command does any. */
+async function inTurn({ record, run }: Where, work: () => Promise<void>): Promise<void> {
+  await takingTurns(run, { plugin: lockName, record }, work);
+}
+
 /**
- * `install` and `update` at global scope: the checks, the loaders, the record, every refusal, and
- * the module's reads and checks of every target it writes, before any write, so a target it cannot
+ * What an install or update does once it holds the lock: the record, every refusal, and the
+ * module's reads and checks of every target it writes, before any write, so a target it cannot
  * reach or write fails the run with no target changed, then each target written or stated
  * unchanged. `update` acts only on the skills each target records.
  */
-async function installGlobal(run: ChildRun, request: InstallRequest): Promise<void> {
-  const { places, ...where } = prepare(run, request.agent);
-  const chosen = await chosenTargets(where, request, places);
+async function installRecorded(where: Where, request: InstallRequest, ready: Ready): Promise<void> {
+  const { run } = where;
+  const chosen = chosenTargets(where, request, ready);
   const { choice, verb } = request;
   if (chosen.targets.length === none && choice.named.length === none) {
     await run.success(skillsPhrase('noSkillsToUpdate', run.name));
@@ -448,6 +459,23 @@ async function installGlobal(run: ChildRun, request: InstallRequest): Promise<vo
   await (verb === 'update'
     ? reportNotInstalled(run, request, chosen)
     : reportNoDefault(run, { choice, declared, loaded }));
+}
+
+/**
+ * `install` and `update` at global scope: the checks and the loaders, whose time keeps no other
+ * command waiting, then the work on the record in its turn.
+ */
+async function installGlobal(run: ChildRun, request: InstallRequest): Promise<void> {
+  const { places, ...where } = prepare(run, request.agent);
+  const acting = await actingPlaces(run, places);
+  const loaded = await loadForRun(run, request.skills, request.choice);
+  await inTurn(where, async () => {
+    await installRecorded(where, request, {
+      acting,
+      actsOnce: acting.length < places.length,
+      loaded,
+    });
+  });
 }
 
 /** Removes what the child acts on at every target, once the module has checked them all. */
@@ -483,9 +511,12 @@ function removalPlan(where: Where, places: readonly Place[], choice: Choice): Sh
  * remove fails the run with nothing removed, then removes the recorded folders the child acts on at
  * each target, and the child states each, and each named skill no target records.
  */
-async function uninstallGlobal(run: ChildRun, { agent, choice }: UninstallRequest): Promise<void> {
-  const { places, ...where } = prepare(run, agent);
-  await actingPlaces(run, places);
+async function uninstallRecorded(
+  where: Where,
+  places: readonly Place[],
+  { agent, choice }: UninstallRequest,
+): Promise<void> {
+  const { run } = where;
   const shared = removalPlan(where, places, choice);
   if (shared.targets.length === none && choice.named.length === none) {
     await run.success(skillsPhrase('noSkillsToRemove', run.name, agent));
@@ -498,6 +529,15 @@ async function uninstallGlobal(run: ChildRun, { agent, choice }: UninstallReques
   for (const name of absent) {
     await run.success(skillsPhrase('skillNotRemoved', run.name, name, agent));
   }
+}
+
+/** `uninstall` at global scope: the checks, then the work on the record in its turn. */
+async function uninstallGlobal(run: ChildRun, request: UninstallRequest): Promise<void> {
+  const { places, ...where } = prepare(run, request.agent);
+  await actingPlaces(run, places);
+  await inTurn(where, async () => {
+    await uninstallRecorded(where, places, request);
+  });
 }
 
 export type { ChildRun, RunSkills };

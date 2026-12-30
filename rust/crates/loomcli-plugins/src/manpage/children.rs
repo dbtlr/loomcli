@@ -15,9 +15,9 @@ use super::{WritingVerb, messages};
 use crate::change_events::file_written;
 use crate::installation::{
     InstallOutcome, InstallRequest, InstallationError, InstalledFile, Observed, PluginRecord,
-    RecordedRead, Refusal, RefusalReason, ReplaceOptions, UninstallOutcome, UninstallRequest,
+    RecordedRead, Refusal, RefusalReason, ReplaceOptions, Turn, UninstallOutcome, UninstallRequest,
     create_directory, digest_of, missing_parents, observe, record_directory, replace_file,
-    required_home,
+    required_home, take_turn,
 };
 
 /// What a child reads from its action: the application, the run, and the lanes it writes.
@@ -149,6 +149,12 @@ struct Recorded {
     files: Vec<(PathBuf, String)>,
 }
 
+/// The run's turn at the plugin's file, until it drops.
+async fn turn(run: &ChildRun<'_>) -> Result<Turn, Error> {
+    let record = record_directory(&run.graph.name, run.host)?;
+    take_turn(run.host, run.signal, run.out, &record, PLUGIN).await
+}
+
 /// The record's directory and the plugin's file, or the refusal of either.
 fn read_record(run: &ChildRun<'_>, verb: &str) -> Result<Recorded, Error> {
     let name = &run.graph.name;
@@ -269,9 +275,11 @@ async fn advise_on(run: &ChildRun<'_>, home: &Path) -> Result<(), Error> {
 /// it.
 pub(super) async fn install_pages(run: &ChildRun<'_>) -> Result<(), Error> {
     let home = required_home(&run.graph.name, run.host)?;
+    let turn = turn(run).await?;
     let recorded = read_record(run, "install")?;
     let folder = resolve(home, &HOME_FOLDER.join("/"));
     write_set(run, &recorded, &folder, WritingVerb::Install).await?;
+    drop(turn);
     advise_on(run, home).await
 }
 
@@ -291,6 +299,7 @@ fn folders_of(files: &[(PathBuf, String)]) -> Vec<PathBuf> {
 /// home.
 pub(super) async fn update_pages(run: &ChildRun<'_>) -> Result<(), Error> {
     let name = &run.graph.name;
+    let _turn = turn(run).await?;
     let recorded = read_record(run, "install")?;
     let folders = folders_of(&recorded.files);
     let Some((folder, others)) = folders.split_first() else {
@@ -305,6 +314,7 @@ pub(super) async fn update_pages(run: &ChildRun<'_>) -> Result<(), Error> {
 /// `uninstall`: check the recorded pages and the plugin's file before removing any of them.
 pub(super) async fn uninstall_pages(run: &ChildRun<'_>) -> Result<(), Error> {
     let name = &run.graph.name;
+    let _turn = turn(run).await?;
     let recorded = read_record(run, "uninstall")?;
     recorded.file.check_uninstall(&UninstallRequest::new())?;
     let done = match recorded

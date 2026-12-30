@@ -51,6 +51,15 @@ mod service_support;
 #[path = "../skills_support/mod.rs"]
 mod skills_support;
 
+#[cfg(all(
+    feature = "agent-hooks",
+    feature = "completion",
+    feature = "manpage",
+    feature = "skills"
+))]
+#[path = "../turns_support/mod.rs"]
+mod turns_support;
+
 #[cfg(all(feature = "agent-hooks", feature = "format", feature = "verbose"))]
 mod agent_hooks;
 #[cfg(all(feature = "agent-hooks", feature = "format", feature = "verbose"))]
@@ -167,3 +176,10 @@ mod skills_by_name;
 mod skills_loading;
 #[cfg(feature = "skills")]
 mod skills_project;
+#[cfg(all(
+    feature = "agent-hooks",
+    feature = "completion",
+    feature = "manpage",
+    feature = "skills"
+))]
+mod taking_turns;

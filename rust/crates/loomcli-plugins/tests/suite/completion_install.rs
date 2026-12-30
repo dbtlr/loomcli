@@ -1389,6 +1389,9 @@ async fn pwsh_is_found_on_path_by_the_bytes_of_its_folder() {
         )
     );
     assert!(!b.root.join("pwsh.log").exists());
+    // The command took its turn, which leaves only the record's empty folder.
+    fs::remove_dir(b.state.join("jsonkit/installation")).unwrap();
+    fs::remove_dir(b.state.join("jsonkit")).unwrap();
     assert_eq!(b.trees(), before);
 }
 

@@ -582,7 +582,9 @@ async fn a_global_install_under_a_home_that_is_not_utf8_fails_before_it_changes_
         "The installation record holds UTF-8 paths, and the path of a file it would list is not UTF-8. Use a folder whose path is UTF-8, then run the command again.\n"
     );
     assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
-    assert!(!box_.state.join("notes").exists());
+    // The command took its turn, which leaves only the record's empty folder.
+    let record = box_.state.join("notes/installation");
+    assert_eq!(fs::read_dir(record).unwrap().count(), 0);
 }
 
 // Linux lets the fixture create a non-Unicode directory beside the literal U+FFFD spelling.

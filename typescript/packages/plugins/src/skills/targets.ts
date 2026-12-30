@@ -22,6 +22,9 @@ function recordName(target: Target): string {
   return `skills.${target}`;
 }
 
+/** The plugin's lock in the installation record, which covers every target's file. */
+const lockName = 'skills';
+
 /** The targets a child acts on: the one `--agent` names, or both. */
 function selectedTargets(agent: Target | undefined): readonly Target[] {
   return agent === undefined ? targets : [agent];
@@ -72,4 +75,12 @@ function realFolder(folder: string): string {
 }
 
 export type { Place, Target };
-export { globalPlaces, realFolder, recordName, selectedTargets, skillsDirectory, targets };
+export {
+  globalPlaces,
+  lockName,
+  realFolder,
+  recordName,
+  selectedTargets,
+  skillsDirectory,
+  targets,
+};

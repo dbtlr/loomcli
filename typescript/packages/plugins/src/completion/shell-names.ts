@@ -17,5 +17,8 @@ function recordName(shell: Shell): string {
   return `completion.${shell}`;
 }
 
+/** The plugin's lock in the installation record, which covers every shell's file. */
+const lockName = 'completion';
+
 export type { Shell };
-export { recordName, shells };
+export { lockName, recordName, shells };

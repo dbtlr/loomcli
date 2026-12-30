@@ -4,11 +4,12 @@
  */
 import { checkUninstall, hasPendingRecord, uninstall } from '../installation/files.js';
 import type { UninstallRequest } from '../installation/files.js';
-import { recordName } from './agents.js';
+import { takingTurns } from '../installation/lock.js';
+import { lockName, recordName } from './agents.js';
 import { changedCodex, unwrittenRow } from './change.js';
 import { hooksPhrase } from './phrases.js';
-import { prepare, surveyRecorded } from './survey.js';
-import type { ChildRun, Prepared, Survey } from './survey.js';
+import { check, prepare, surveyRecorded } from './survey.js';
+import type { Checked, ChildRun, Prepared, Survey } from './survey.js';
 import type { AgentHookAgent, AgentHookChange } from './types.js';
 
 const none = 0;
@@ -40,12 +41,9 @@ function uninstallAgent(prepared: Prepared, survey: Survey): readonly AgentHookC
   );
 }
 
-/** `hooks uninstall`: the checks, then each agent whose plugin's file records an entry. */
-function uninstallHooks(
-  run: ChildRun,
-  named: AgentHookAgent | undefined,
-): readonly AgentHookChange[] {
-  const prepared = prepare(run, 'uninstall', named);
+/** What an uninstall does once it holds the lock: each agent whose plugin's file records an entry. */
+function uninstallRecorded(checked: Checked): readonly AgentHookChange[] {
+  const prepared = prepare(checked);
   const { agents, record } = prepared;
   const surveys = agents
     .filter(
@@ -57,6 +55,17 @@ function uninstallHooks(
     checkUninstall(requestOf(prepared, survey));
   }
   return surveys.flatMap((survey) => uninstallAgent(prepared, survey));
+}
+
+/** `hooks uninstall`: the checks, then the work on the record in its turn. */
+async function uninstallHooks(
+  run: ChildRun,
+  named: AgentHookAgent | undefined,
+): Promise<readonly AgentHookChange[]> {
+  const checked = check(run, 'uninstall', named);
+  return await takingTurns(run, { plugin: lockName, record: checked.record }, () =>
+    uninstallRecorded(checked),
+  );
 }
 
 /** The line after the rows: what a removal does to Codex's approvals, or that there was none. */

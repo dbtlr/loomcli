@@ -198,6 +198,7 @@ fn recorded_shells(run: &ChildRun, record: &Path) -> Result<Vec<(ShellRecord, Pa
 pub(super) async fn update_shells(run: &ChildRun) -> Result<(), Error> {
     refuse_windows(run, None)?;
     let record = record_directory(&run.name, &run.host)?;
+    let _turn = run.turn(&record).await?;
     let found = recorded_shells(run, &record)?;
     if found.is_empty() {
         return run

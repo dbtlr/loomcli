@@ -841,6 +841,19 @@ function publishToProcess(name: string, value: string): void {
 }
 
 /**
+ * Whether a process with this number is running. Signal 0 delivers nothing and only asks, and the
+ * system refuses it with `EPERM` for a running process of another user's.
+ */
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error instanceof Error && 'code' in error && error.code === 'EPERM';
+  }
+}
+
+/**
  * A handle over the process it runs in. Each supplied field replaces its whole field, and each
  * fact it was not given reads the process at the moment core reads it. `home` and `tmpdir` follow
  * the handle's own environment, a supplied one included: its absolute `HOME`, else the user
@@ -882,6 +895,7 @@ function processHandle(fields: ProcessFields = {}): ProcessHandle {
     tmpdir,
   } = fields;
   const uid = 'uid' in fields ? { value: fields.uid } : undefined;
+  const pid = 'pid' in fields ? { value: fields.pid } : undefined;
   const libc = 'libc' in fields ? { value: fields.libc } : undefined;
   const runtime = 'runtime' in fields ? { value: fields.runtime } : undefined;
   let written: ExitCode | undefined = undefined;
@@ -907,10 +921,14 @@ function processHandle(fields: ProcessFields = {}): ProcessHandle {
     get home() {
       return home ?? absoluteVariable(handle.env, 'HOME') ?? databaseHome();
     },
+    isRunning: fields.isRunning ?? isRunning,
     get libc() {
       return libc === undefined ? processLibc() : libc.value;
     },
     ...(locale === undefined ? {} : { locale }),
+    get pid() {
+      return pid === undefined ? process.pid : pid.value;
+    },
     get platform() {
       return platform ?? process.platform;
     },

@@ -6,12 +6,13 @@ import { FatalError } from '@loomcli/core';
 
 import { checkInstall, hasPendingRecord, install } from '../installation/files.js';
 import type { EntryOutcome, InstalledEntry } from '../installation/files.js';
-import { recordName } from './agents.js';
+import { takingTurns } from '../installation/lock.js';
+import { lockName, recordName } from './agents.js';
 import { changedCodex, declaredRow, unwrittenRow } from './change.js';
 import { hooksMember } from './entry.js';
 import { hooksPhrase } from './phrases.js';
-import { prepare, surveyAgent } from './survey.js';
-import type { ChildRun, Prepared, Recorded, Survey } from './survey.js';
+import { check, prepare, surveyAgent } from './survey.js';
+import type { Checked, ChildRun, Prepared, Recorded, Survey } from './survey.js';
 import type { AgentHookAgent, AgentHookChange } from './types.js';
 
 const none = 0;
@@ -94,12 +95,13 @@ function installAgent(prepared: Prepared, survey: Survey): readonly AgentHookCha
   ];
 }
 
-/** `hooks install`: the checks, then each found agent in table order. */
-async function installHooks(
-  run: ChildRun,
+/** What an install does once it holds the lock: each found agent in table order. */
+async function installFound(
+  checked: Checked,
   named: AgentHookAgent | undefined,
 ): Promise<readonly AgentHookChange[]> {
-  const prepared = prepare(run, 'install', named);
+  const { run } = checked;
+  const prepared = prepare(checked);
   const surveys = foundAgents(prepared, named).map((agent) => surveyAgent(prepared, agent));
   for (const survey of surveys) {
     checkInstall(requestOf(prepared, survey));
@@ -110,6 +112,19 @@ async function installHooks(
     }
   }
   return surveys.flatMap((survey) => installAgent(prepared, survey));
+}
+
+/** `hooks install`: the checks, then the work on the record in its turn. */
+async function installHooks(
+  run: ChildRun,
+  named: AgentHookAgent | undefined,
+): Promise<readonly AgentHookChange[]> {
+  const checked = check(run, 'install', named);
+  return await takingTurns(
+    run,
+    { plugin: lockName, record: checked.record },
+    async () => await installFound(checked, named),
+  );
 }
 
 /** The lines after the rows: what Codex asks for, a new session, and what a development build runs. */

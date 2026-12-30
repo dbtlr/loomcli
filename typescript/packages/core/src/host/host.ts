@@ -213,6 +213,8 @@ export interface HandleFacts {
   readonly spawn: ProcessHandle['spawn'];
   /** Reads the time zone once, on the run's first read of `host.timeZone`, which can be costly. */
   readonly timeZone: () => string;
+  readonly isRunning: Host['isRunning'];
+  readonly pid: number | undefined;
   /** The folder for temporary files, copied at entry as the home is. */
   readonly tmpdir: string;
   readonly uid: number | undefined;
@@ -236,8 +238,10 @@ export function handleFacts(application: string, handle: ProcessHandle): HandleF
     directory,
     env,
     home,
+    isRunning: handle.isRunning?.bind(handle),
     libc: once(() => handle.libc),
     locale: handleLocale(handle.locale, env),
+    pid: handle.pid,
     platform,
     program,
     release: handleRelease(handle, { application, env, home, platform }, scriptOf(program)),

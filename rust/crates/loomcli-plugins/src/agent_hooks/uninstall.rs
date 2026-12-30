@@ -3,12 +3,13 @@
 
 use loomcli_core::Error;
 
+use super::agents::LOCK_NAME;
 use super::change::{changed_codex, unwritten_row};
 use super::install::change_of;
-use super::survey::{ChildRun, Prepared, Survey, prepare, record_refusal};
+use super::survey::{ChildRun, Prepared, Survey, check, prepare, record_refusal};
 use super::types::{AgentHookAgent, AgentHookChange, AgentHookChangeKind};
 use super::{Child, messages};
-use crate::installation::{UninstallOutcome, UninstallRequest};
+use crate::installation::{UninstallOutcome, UninstallRequest, take_turn};
 
 /// What the installed-files module is asked to do for one agent.
 fn request_of(survey: &Survey<'_>) -> UninstallRequest {
@@ -40,11 +41,13 @@ fn uninstall_agent(
 }
 
 /// `hooks uninstall`: the checks, then each agent whose plugin's file records an entry.
-pub(super) fn uninstall_hooks(
+pub(super) async fn uninstall_hooks(
     run: &ChildRun<'_, AgentHookChange>,
     named: Option<AgentHookAgent>,
 ) -> Result<Vec<AgentHookChange>, Error> {
-    let prepared = prepare(run, Child::Uninstall, named)?;
+    let checked = check(run, Child::Uninstall, named)?;
+    let _turn = take_turn(run.host, run.signal, run.out, &checked.record, LOCK_NAME).await?;
+    let prepared = prepare(run, checked)?;
     let mut surveys = Vec::new();
     for recorded in &prepared.agents {
         if !recorded.recorded.is_empty() || prepared.file_of(&recorded.agent).has_pending()? {

@@ -89,11 +89,19 @@ function recordedEntries(
   return (read.entries ?? []).flatMap((entry) => recordedEntry(entry) ?? []);
 }
 
+/** What a child knows before it reads the record. */
+interface Checked {
+  readonly run: ChildRun;
+  readonly child: Child;
+  readonly record: string;
+  readonly places: readonly { readonly agent: AgentHookAgent; readonly directory: string }[];
+}
+
 /**
- * The checks before any agent's file: the platform, the program's path for an install, the home, the
- * record's directory, and each record.
+ * The checks before the record: the platform, the program's path for an install, the home, and the
+ * record's directory.
  */
-function prepare(run: ChildRun, child: Child, named: AgentHookAgent | undefined): Prepared {
+function check(run: ChildRun, child: Child, named: AgentHookAgent | undefined): Checked {
   const { host, name } = run;
   if (host.platform === 'win32') {
     throw new FatalError(hooksPhrase('hooksNotOnWindows', name, child));
@@ -105,7 +113,11 @@ function prepare(run: ChildRun, child: Child, named: AgentHookAgent | undefined)
     agent,
     directory: directoryOf(name, host, agent),
   }));
-  const record = recordDirectory(name, host);
+  return { child, places, record: recordDirectory(name, host), run };
+}
+
+/** Reads what each agent's plugin's file records, before any agent's file. */
+function prepare({ child, places, record, run }: Checked): Prepared {
   const recorded = places.map(({ agent }) =>
     recordedEntries(run, child, { plugin: recordName(agent), record }),
   );
@@ -246,5 +258,5 @@ function surveyRecorded(prepared: Prepared, { agent, recorded }: Recorded): Surv
   };
 }
 
-export { prepare, surveyAgent, surveyRecorded };
-export type { ChildRun, Declared, Prepared, Recorded, Survey, Unwritten };
+export { check, prepare, surveyAgent, surveyRecorded };
+export type { Checked, ChildRun, Declared, Prepared, Recorded, Survey, Unwritten };

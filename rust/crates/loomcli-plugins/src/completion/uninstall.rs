@@ -208,6 +208,7 @@ fn hand_over_folders(run: &ChildRun, record: &Path, shell: Shell) -> Result<(), 
 pub(super) async fn uninstall_shells(run: &ChildRun, argument: Option<Shell>) -> Result<(), Error> {
     refuse_windows(run, argument)?;
     let record = record_directory(&run.name, &run.host)?;
+    let _turn = run.turn(&record).await?;
     let selected = selected_shells(run, &record, argument)?;
     let nothing = !selected.iter().any(records_anything);
     let mut planned = Vec::with_capacity(selected.len());

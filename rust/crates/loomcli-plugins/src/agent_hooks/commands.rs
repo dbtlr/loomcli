@@ -134,7 +134,7 @@ fn uninstall_command(
                 async move {
                     let run = child_run(&context, &hooks);
                     let named = agent_of(context.inputs.agent.as_deref());
-                    let rows = uninstall_hooks(&run, named)?;
+                    let rows = uninstall_hooks(&run, named).await?;
                     context.out.results(rows.clone()).await?;
                     say_after_uninstall(&run, &rows, named).await
                 }

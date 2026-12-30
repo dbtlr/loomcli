@@ -10,6 +10,7 @@ import { FatalError } from '@loomcli/core';
 import { recordDirectory, requiredHome } from '../application-folders.js';
 import { install } from '../installation/files.js';
 import type { InstallOutcome, StartupLine } from '../installation/files.js';
+import { takingTurns } from '../installation/lock.js';
 import { completionPhrase } from './phrases.js';
 import { askProfile } from './profile.js';
 import {
@@ -25,7 +26,7 @@ import {
   writeNotices,
 } from './run.js';
 import type { ChildRun, ShellRecord } from './run.js';
-import { recordName } from './shell-names.js';
+import { lockName, recordName } from './shell-names.js';
 import type { Shell } from './shell-names.js';
 import { scriptContent, scriptPath, selectedShell, startupLine, startupPath } from './shells.js';
 import type { FolderShell } from './shells.js';
@@ -271,16 +272,18 @@ async function installShell(run: ChildRun, argument: Shell | undefined): Promise
   const shell = selectedShell(run.name, run.host, argument);
   const place = placeOf(run, shell);
   const record = recordDirectory(run.name, run.host);
-  const recorded = readShell(run, { record, shell, verb: 'install' });
-  await refuseInTheWay(run, 'install', [{ files: recorded.files, script: place.script, shell }]);
-  const startup = await startupOf(run, place);
-  const plan = planLines(run, startup, recorded.lines);
-  await write(run, {
-    content: scriptContent(shell, run.name),
-    place,
-    plan,
-    record,
-    recorded,
+  await takingTurns(run, { plugin: lockName, record }, async () => {
+    const recorded = readShell(run, { record, shell, verb: 'install' });
+    await refuseInTheWay(run, 'install', [{ files: recorded.files, script: place.script, shell }]);
+    const startup = await startupOf(run, place);
+    const plan = planLines(run, startup, recorded.lines);
+    await write(run, {
+      content: scriptContent(shell, run.name),
+      place,
+      plan,
+      record,
+      recorded,
+    });
   });
 }
 

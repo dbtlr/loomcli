@@ -12,11 +12,13 @@
  * - Effects. `run()` writes its code to its handle's `exitCode` and never to `process.exitCode`
  *   for a hand-built handle, and `app.invoke` writes none. Core's lane listens and re-raises on
  *   the handle's signal source.
- * - Host facts. `arch`, `libc`, and `uid` copy from the handle, `libc` and `timeZone` only when a
+ * - Host facts. `arch`, `libc`, `uid`, `pid`, and `isRunning` copy from the handle, `libc` and `timeZone` only when a
  *   run's code first reads them, and `app.invoke` reads `env`, `cwd`, `platform`, and `release`
  *   from it. `host.raise` raises on the source and answers true only when stdin is the source's own
  *   terminal.
  */
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 
 import { afterEach, expect, expectTypeOf, test, vi } from 'vite-plus/test';
@@ -330,6 +332,41 @@ test('the host copies arch, libc, and uid from the handle, in run() and app.invo
     { arch: 'riscv64', libc: 'glibc', uid: 0 },
     { arch: 'arm64', libc: undefined, uid: undefined },
   ]);
+});
+
+test('the host answers pid and isRunning from the handle, in run() and app.invoke alike', async () => {
+  const read: unknown[] = [];
+  const app = new Application('notes').action(({ host }) => {
+    read.push([host.pid, host.isRunning?.(7), host.isRunning?.(8)]);
+  });
+  const { handle } = handBuilt({ isRunning: (pid) => pid === 7, pid: 31 });
+  await app.run({ process: handle });
+  await app.invoke([], {}, { process: handle });
+  await app.run({ process: handBuilt().handle });
+  expect(read).toEqual([
+    [31, true, false],
+    [31, true, false],
+    [undefined, undefined, undefined],
+  ]);
+});
+
+test('the real handle knows its own process and whether another one runs', async () => {
+  const handle = processHandle();
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  const ended = once(child, 'exit');
+  const { pid = 0 } = child;
+  expect([handle.pid, handle.isRunning?.(process.pid)]).toEqual([process.pid, true]);
+  expect(handle.isRunning?.(pid)).toBe(true);
+  child.kill('SIGKILL');
+  await ended;
+  expect(handle.isRunning?.(pid)).toBe(false);
+  // The first process belongs to the system, which refuses another user's signal to it.
+  expect(handle.isRunning?.(1)).toBe(true);
+});
+
+test('a supplied pid and isRunning replace the process’s own', () => {
+  const handle = processHandle({ isRunning: () => false, pid: undefined });
+  expect([handle.pid, handle.isRunning?.(process.pid)]).toEqual([undefined, false]);
 });
 
 test('the host copies a frozen runtime from the handle, in run() and app.invoke alike, and holds none for a handle without one', async () => {
