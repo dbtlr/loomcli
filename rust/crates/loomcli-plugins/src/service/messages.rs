@@ -389,7 +389,10 @@ mod sentences {
     }
 
     pub(super) fn system_service_only(label: &str) -> String {
-        format!("{} is installed as a system service.", shown(label))
+        format!(
+            "{} is installed as a system service. Use the system service manager to control it.",
+            shown(label)
+        )
     }
 
     /// The same for `status`, as its note, and as the failure of `--check`.

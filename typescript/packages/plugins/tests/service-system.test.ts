@@ -1677,7 +1677,9 @@ describe('system service options supplied only by direct calls', () => {
           : `launchctl print system/${label}`,
       );
       await expect(runSystem(box, ['start'], { ...scenario, uid })).resolves.toEqual(
-        failure(`${label} is installed as a system service.`),
+        failure(
+          `${label} is installed as a system service. Use the system service manager to control it.`,
+        ),
       );
     },
   );

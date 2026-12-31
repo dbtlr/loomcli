@@ -366,7 +366,7 @@ These sentences live in the plugin's `messages.ts`, and the protocol error text 
 - The protocol error text over HTTP: a body that is not JSON, a message that is not one request or notification, a content type that is not JSON, a body past the limit, a refused `Origin`, each metadata header that is missing or unmatched, a request with no session id, and a protocol-version header that is not the session's.
 - The log-line templates [At -v and in the log](#at--v-and-in-the-log) lists for HTTP.
 
-The URL line is data, not a sentence, and the `mcp` Command's new description and the `--http` description are help text.
+The URL line is data, not a sentence, and the `mcp` Command's description and the `--http` description are help text.
 
 ## Registering with an agent
 

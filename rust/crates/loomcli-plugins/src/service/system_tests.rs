@@ -2526,7 +2526,7 @@ async fn an_existing_system_service_without_cli_input_has_no_suggested_command()
         system_cli: false,
         ..absent()
     };
-    let note = "com.acme.notes is installed as a system service.";
+    let note = "com.acme.notes is installed as a system service. Use the system service manager to control it.";
     assert_eq!(
         run_system(&system, &["start"], scenario()).await,
         failure(note)

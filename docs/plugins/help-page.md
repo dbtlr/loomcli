@@ -445,8 +445,7 @@ COMMANDS
   completion <command>  Print or install a shell completion
                         script.
   mcp [command]         Serve this application's tools to an
-                        MCP client, over stdin and stdout
-                        or, with --http, over HTTP.
+                        MCP client.
   manpage <command>     Write or install the man pages.
 
 OPTIONS
@@ -487,10 +486,9 @@ COMMANDS
   completion <command>
       Print or install a shell
       completion script.
-  mcp
+  mcp [command]
       Serve this application's
-      tools to an MCP client
-      over stdin and stdout.
+      tools to an MCP client.
   manpage <command>
       Write or install the man
       pages.

@@ -179,7 +179,7 @@ function outputMissing(path: string, command: string): string {
 
 /** A child run without `--system` when the system service is the one installed. */
 function installedAsSystemOnly(label: string): string {
-  return `${shown(label)} is installed as a system service.`;
+  return `${shown(label)} is installed as a system service. Use the system service manager to control it.`;
 }
 
 function installedAsSystem(label: string, command: string): string {
