@@ -54,7 +54,7 @@ interface TreeRows {
   readonly need: () => number;
   /** Draws the tree's frame again, at its shares under the same rule. */
   readonly redraw: () => void;
-  /** Draws the tree's frame when an open or an update still waits for the frame timer. */
+  /** Draws the tree's frame when an open, an update, or an end still waits for the frame timer. */
   readonly catchUp: () => void;
 }
 
@@ -74,14 +74,21 @@ function othersFinished(registry: Registry, own: TreePlace): number {
 class Seat {
   /** The log rows this line drew in its latest frame. */
   drawn = 0;
+  /** Whether the line has ended and its tree has not drawn since, so its rows are still shown. */
+  ended = false;
   readonly tree: TreePlace;
-  readonly need: () => number;
+  readonly #need: () => number;
   readonly #registry: Registry;
 
   constructor(registry: Registry, tree: TreePlace, need: () => number) {
     this.#registry = registry;
     this.tree = tree;
-    this.need = need;
+    this.#need = need;
+  }
+
+  /** The log rows this line has to show now: an ended line's are the ones it still shows. */
+  need(): number {
+    return this.ended ? this.drawn : this.#need();
   }
 
   /**
@@ -107,7 +114,7 @@ class Seat {
     return this.drawn;
   }
 
-  /** Takes this line out of the lines that share, at its end or its region's close. */
+  /** Takes this line out of the lines that share, once its rows are no longer its own. */
   leave(): void {
     const index = this.#registry.seats.indexOf(this);
     if (index !== -1) {
@@ -182,6 +189,16 @@ class TreePlace {
     const left = budget - lines - othersFinished(this.#registry, this);
     this.drawn = Math.max(0, Math.min(shares[trees.indexOf(this)] ?? 0, left));
     return this.drawn;
+  }
+
+  /**
+   * Takes this tree's ended lines out of the lines that share, as the tree builds the frame that
+   * shows their ends. Until then their rows are on the screen, so no other line may take them.
+   */
+  settle(): void {
+    for (const seat of this.#registry.seats.filter((open) => open.tree === this && open.ended)) {
+      seat.leave();
+    }
   }
 
   /** Takes this tree out of the trees that share, at its root's end or its region's close. */

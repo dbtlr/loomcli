@@ -45,9 +45,9 @@ const LOG_ROWS = 5;
 const LOG_LIMIT = 1000;
 
 /**
- * The running lines up to which a tree draws at every open and update: one screen of a standard
- * terminal. A frame costs what its rows cost, so a loop that opened every task of a larger tree with
- * a frame each would spend seconds drawing.
+ * The running lines up to which a tree draws at every open, update, and task's end: one screen of a
+ * standard terminal. A frame costs what its rows cost, so a loop that opened or ended every task of
+ * a larger tree with a frame each would spend seconds drawing.
  */
 const EAGER_LINES = 24;
 
@@ -115,7 +115,7 @@ interface Tree {
   place: TreePlace | undefined;
   /** When the tree last built a frame. */
   drawn: number;
-  /** Whether an open or an update since the last frame waits for the frame timer. */
+  /** Whether an open, an update, or a task's end since the last frame waits for the frame timer. */
   waiting: boolean;
   /** The root's frame timer, while the tree draws. */
   timer: ReturnType<typeof setInterval> | undefined;
@@ -217,13 +217,15 @@ class Line {
   }
 
   /**
-   * Ends the line in `state`: it leaves the lines that share, its log closes, and its data freezes,
-   * its end line's elapsed time, rate, and time left with it.
+   * Ends the line in `state`: it leaves the lines that share at its tree's next frame, its log
+   * closes, and its data freezes, its end line's elapsed time, rate, and time left with it.
    */
   freeze(state: Finish): void {
     this.state = state;
-    this.place?.leave();
-    this.place = undefined;
+    if (this.place !== undefined) {
+      this.place.ended = true;
+      this.place = undefined;
+    }
     this.book.close();
     if (state === 'ended' || state === 'skipped') {
       // A success or a skip writes no kept line, so the finished line holds none while it shows.
@@ -414,6 +416,7 @@ function drawTree(line: Line): Promise<void> {
   if (!root.tree.live || root.state !== 'running') {
     return Promise.resolve();
   }
+  root.tree.place?.settle();
   const drawing = root.region.draw(treeFrame(root), progressLine);
   root.tree.drawn = Date.now();
   root.tree.waiting = false;
@@ -421,19 +424,21 @@ function drawTree(line: Line): Promise<void> {
 }
 
 /**
- * Draws the tree for a line that opened or changed. A tree of more than `EAGER_LINES` running lines
- * whose last frame is younger than the root's spinner interval leaves it to the frame timer, whose
- * next tick draws every line, so a loop of opens or updates draws at most once an interval.
+ * Draws the tree for a line that opened or changed, or for a task that ended. A tree of more than
+ * `EAGER_LINES` running lines whose last frame is younger than the root's spinner interval leaves it
+ * to the frame timer, whose next tick draws every line, so a loop of opens, updates, or ends draws
+ * at most once an interval. It resolves once the frame it draws is written, and at once when the
+ * timer draws it, so tasks ended one after another do not wait an interval each.
  */
-function drawSoon(line: Line): void {
+function drawSoon(line: Line): Promise<void> {
   const { spinner, tree } = rootOf(line);
   const soon =
     tree.opens - tree.finishes > EAGER_LINES && Date.now() - tree.drawn < spinner.interval;
   if (soon) {
     tree.waiting = true;
-  } else {
-    void drawTree(line);
+    return Promise.resolve();
   }
+  return drawTree(line);
 }
 
 /**
@@ -526,7 +531,7 @@ async function finish(line: Line, state: EndState, message: string | undefined):
   } else if (line.parent === undefined) {
     pending.push(...endRoot(line));
   } else {
-    pending.push(drawTree(line));
+    pending.push(drawSoon(line));
   }
   pending.push(line.region.end(state, message));
   await Promise.all(pending);
@@ -552,7 +557,7 @@ async function clear(line: Line): Promise<void> {
   } else {
     parent.tasks = parent.tasks.filter((task) => task !== line);
     release(line);
-    pending.push(drawTree(line));
+    pending.push(drawSoon(line));
   }
   pending.push(line.region.end('ended'));
   await Promise.all(pending);
@@ -642,7 +647,7 @@ function handleOf(line: Line): Progress {
         ...(label === undefined ? {} : { label }),
         ...(total === undefined ? {} : { total }),
       });
-      drawSoon(line);
+      void drawSoon(line);
     },
     warn: (message) => finish(line, 'warned', message),
   };
@@ -663,7 +668,7 @@ function openTask(parent: Line, settings: ProgressSettings): Progress {
   task.held = true;
   if (tree.live) {
     task.place = tree.place?.seat(() => task.book.rows().length);
-    drawSoon(task);
+    void drawSoon(task);
   } else {
     void task.writePlain('info', task.label);
   }
