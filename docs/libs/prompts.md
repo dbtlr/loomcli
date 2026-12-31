@@ -297,6 +297,8 @@ The rule's explanation reads `A question asks in one line of prose and links at 
 
 A question first reads the run's interaction decision, `context.interactive`, and the linked input's raw value: `context.supplied.options[option]` for an option and `context.supplied.args[argument]` for an argument, each `undefined` when the input was omitted or left to its declared default, and `[]` for a multiple option or a variadic argument. A multiselect's linked input is supplied when its raw list is not empty, and an empty raw list is neither a supplied value nor a prefill.
 
+A link to an [option without CLI input](../core/options.md#options-supplied-by-the-host) always follows the interaction-off column, even at a terminal. It never asks for or displays the host value. Other questions keep the run's interaction decision.
+
 | Linked input             | Interaction on, `skipIfSupplied` | Interaction on, without it | Interaction off             |
 | ------------------------ | -------------------------------- | -------------------------- | --------------------------- |
 | Supplied                 | Skipped                          | Asked, prefilled           | Skipped                     |

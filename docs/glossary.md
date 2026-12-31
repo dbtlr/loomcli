@@ -88,7 +88,7 @@ A positional input a Command binds from plain words in declaration order. A scal
 _Avoid_: Positional, operand, parameter
 
 **Option**:
-A named input introduced by a hyphen spelling: a string, content, Boolean, or counted option. String options consume values, content options consume paths, Boolean options report their spelling's value, and counted options report how often they were supplied.
+A named input that normally has a hyphen spelling. An author can [turn off CLI input](core/options.md#options-supplied-by-the-host) and keep the name for direct calls and host bindings. The four kinds are a string, content, Boolean, or counted option. String options consume values, content options consume paths, Boolean options report their spelling's value, and counted options report how often they were supplied.
 _Avoid_: Flag, switch, parameter
 
 **Content input**:
