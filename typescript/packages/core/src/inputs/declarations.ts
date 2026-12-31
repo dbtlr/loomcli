@@ -130,6 +130,7 @@ export function namedInput(input: Pick<OptionInput, 'authored' | 'declared' | 'n
 
 /** Everything one invocation validates: its declarations, its tokens, and where they were read. */
 export interface Invocation {
+  excluded: ReadonlySet<string>;
   configured: ReadonlySet<string>;
   optionGroups: readonly OptionGroup[];
   interactive: boolean;

@@ -286,6 +286,7 @@ function losersOf(group: MemberGroup, context: TierContext): string[] {
 }
 
 interface GroupContext {
+  readonly excluded: ReadonlySet<string>;
   readonly locals: readonly InputDeclaration[];
   readonly configured: ReadonlySet<string>;
   /** Each Boolean option's absent value, by name, at which a member claims no exclusive group. */
@@ -383,7 +384,12 @@ function groupLines(
   if (group.kind === 'exclusive') {
     return [inputPhrase('groupSentence', group.kind, options)];
   }
-  const { sources, lines } = missingMembers(names, context, member);
+  // Exclusion removes a way to satisfy a choice, but never changes the declared group.
+  const { sources, lines } = missingMembers(
+    group.kind === 'oneRequired' ? names.filter((name) => !context.excluded.has(name)) : names,
+    context,
+    member,
+  );
   if (group.kind === 'requires') {
     const needed = options.map(({ spelling }) => spelling);
     return [
@@ -418,7 +424,7 @@ function missingMembers(
     const input = context.locals.find((entry) => entry.kind === 'option' && entry.name === name);
     if (input?.kind === 'option' && input.config.cli === false) {
       sources.host.push(name);
-      lines.push(...sourceLines(name, envNames(input.config)[0], context.configured.has(name)));
+      lines.push(...sourceLines(name, envNames(input.config)[0], context));
     } else {
       sources.caller.push(member(name).spelling);
     }
@@ -429,9 +435,10 @@ function missingMembers(
 function sourceLines(
   name: string,
   variable: string | undefined,
-  configured: boolean,
+  context: GroupContext,
 ): FailureLine[] {
-  return variable === undefined && !configured
+  const configured = context.configured.has(name);
+  return context.excluded.has(name) || (variable === undefined && !configured)
     ? []
     : [inputPhrase('groupSource', name, variable, configured)];
 }

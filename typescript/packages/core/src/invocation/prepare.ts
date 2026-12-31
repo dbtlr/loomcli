@@ -332,6 +332,7 @@ function validateInvocation(
     command: routed.path,
     configured: routed.command.configured,
     declaredValues: invocation.declaredValues,
+    excluded: routed.excluded,
     host: invocation.host,
     inputs: { globals: graph.globals.inputs, locals: local ? routed.command.inputs : [] },
     interactive,

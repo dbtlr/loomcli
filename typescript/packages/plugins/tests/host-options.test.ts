@@ -42,17 +42,7 @@ test('an MCP tool rejects an override before dispatch and keeps the server’s c
     argv: ['mcp'],
     env: { CONNECTION: 'reader', REGION: 'west', TOKEN: 'excluded' },
   });
-  // Keep stdin open for the replies. EOF cancels outstanding calls.
-  const stdin = new PassThrough();
-  const stdout = new PassThrough();
-  const lines = createInterface({ input: stdout });
-  const replies = lines[Symbol.asyncIterator]();
-  const running = app.run({ process: { ...mock, stdin, stdout } });
-  const ask = async (message: ReturnType<typeof request>): Promise<unknown> => {
-    stdin.write(`${JSON.stringify(message)}\n`);
-    const reply = await replies.next();
-    return JSON.parse(reply.value);
-  };
+  const { ask, close } = toolSession(app, mock);
   try {
     const listing = await ask(request(1, 'tools/list'));
     expect(listing).toHaveProperty('result.tools.0.inputSchema', {
@@ -98,11 +88,62 @@ test('an MCP tool rejects an override before dispatch and keeps the server’s c
       },
     });
   } finally {
+    await close();
+  }
+});
+
+function toolSession(app: Pick<Application, 'run'>, mock: ReturnType<typeof mockProcess>) {
+  // Keep stdin open for the replies. EOF cancels outstanding calls.
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const lines = createInterface({ input: stdout });
+  const replies = lines[Symbol.asyncIterator]();
+  const running = app.run({ process: { ...mock, stdin, stdout } });
+  const ask = async (message: ReturnType<typeof request>): Promise<unknown> => {
+    stdin.write(`${JSON.stringify(message)}\n`);
+    const reply = await replies.next();
+    return JSON.parse(reply.value);
+  };
+  const close = async () => {
     stdin.end();
     lines.close();
     await expect(running).resolves.toBe(0);
-  }
-});
+  };
+  return { ask, close };
+}
+
+test.each([
+  [true, false],
+  [false, true],
+  [false, false],
+] as const)(
+  'oneRequired only offers sources available to the call (local CLI %s, excluded connection CLI %s)',
+  async (local, connection) => {
+    const app = new Application('kit', { extensions: [mcpCommand({})], plugins: [mcp()] })
+      .option('local', { cli: local, env: 'KIT_LOCAL', type: 'boolean' })
+      .option('connection', {
+        cli: connection,
+        env: 'KIT_CONNECTION',
+        extensions: [mcpInput({ exclude: true })],
+        type: 'string',
+      })
+      .oneRequired('local', 'connection')
+      .action(() => undefined);
+    const mock = mockProcess({ argv: ['mcp'], env: { KIT_CONNECTION: 'reader' } });
+    const { ask, close } = toolSession(app, mock);
+    try {
+      const reply = await ask(request(1, 'tools/call', { name: 'kit' }));
+      const message = local
+        ? 'One of options "local" and "connection" is required. Supply at least one of them.'
+        : 'One of options "local" and "connection" is required. Have the host supply at least one of them.\nThe host can supply "local" through the "KIT_LOCAL" environment variable.';
+      expect(reply).toMatchObject({
+        result: { isError: true, structuredContent: { failure: { message } } },
+      });
+    } finally {
+      await close();
+    }
+  },
+);
 
 function inventory() {
   return new Application('kit', { plugins: [help(), manifest(), completion(), suggestions()] })

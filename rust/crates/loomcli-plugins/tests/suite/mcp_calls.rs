@@ -1429,3 +1429,44 @@ async fn a_tool_call_lists_host_sources_in_each_group_failure() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_one_required_tool_only_offers_sources_available_in_this_call() {
+    for (local_cli, connection_cli) in [(true, false), (false, true), (false, false)] {
+        let app = Application::new("kit").plugins([mcp()]).command(
+            Command::new("choose")
+                .extend([opted()])
+                .option("local", Opt::boolean().cli(local_cli).env(["KIT_LOCAL"]))
+                .option(
+                    "connection",
+                    Opt::string()
+                        .cli(connection_cli)
+                        .env(["KIT_CONNECTION"])
+                        .extend([MCP_INPUT.value(McpInputFacts::excluded())]),
+                )
+                .one_required(&["local", "connection"])
+                .action(|_: Context| async { Ok(()) }),
+        );
+        let mut session = launch(
+            &app,
+            Launch {
+                env: vec![("KIT_CONNECTION".into(), "reader".into())],
+                ..Launch::default()
+            },
+        );
+        session.send(&call(1, "choose", None));
+        let answer = session.next().await;
+        session.close().await;
+        let message = if local_cli {
+            r#"One of options "local" and "connection" is required. Supply at least one of them."#
+        } else {
+            r#"One of options "local" and "connection" is required. Have the host supply at least one of them.
+The host can supply "local" through the "KIT_LOCAL" environment variable."#
+        };
+        assert_eq!(answer["result"]["isError"], true);
+        assert_eq!(
+            answer["result"]["structuredContent"]["failure"]["message"],
+            message
+        );
+    }
+}

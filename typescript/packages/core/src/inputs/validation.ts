@@ -745,6 +745,7 @@ export async function validateValues(invocation: Invocation): Promise<Validation
     ...groupReports({
       absent: absentBooleans(invocation.inputs.locals),
       configured: invocation.configured,
+      excluded: invocation.excluded,
       groups: invocation.optionGroups,
       labels: sources.labels,
       locals: invocation.inputs.locals,

@@ -84,6 +84,7 @@ pub(crate) struct GroupContext<'a> {
     /// Each local Boolean option's absent value, at which a member claims no exclusive group.
     pub(crate) absent: &'a [(String, bool)],
     pub(crate) groups: &'a [OptionGroup],
+    pub(crate) excluded: &'a [String],
     /// The members withdrawn as the losers of an exclusive group. `oneRequired` counts each, and a
     /// `requiredTogether` group or requirement that holds one is not checked.
     pub(crate) withdrawn: &'a [String],
@@ -189,9 +190,16 @@ fn group_lines(
     let mut sources = Vec::new();
     if kind != OptionGroupKind::Exclusive {
         for name in group.members().filter(|name| lacking(kind, name, context)) {
+            // Keep the declared members, but offer only choices available in this call.
+            let excluded = context.excluded.iter().any(|key| key == name);
+            if excluded && kind == OptionGroupKind::OneRequired {
+                continue;
+            }
             if let Some(fix) = (context.host_fix)(name) {
                 host.push(name.to_owned());
-                sources.extend(host_source_line(name, fix));
+                if !excluded {
+                    sources.extend(host_source_line(name, fix));
+                }
             } else {
                 caller.push((context.spelling)(name));
             }

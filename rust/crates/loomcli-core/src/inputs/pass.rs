@@ -182,6 +182,7 @@ pub(crate) struct Invocation<'a> {
     /// plugin's code gives them are never another owner's to a validator.
     pub(crate) routed: Option<&'a CommandDeclaration>,
     pub(crate) groups: &'a [OptionGroup],
+    pub(crate) excluded: &'a [String],
     /// The standalone stdin with the number of inputs declared before it.
     pub(crate) stdin: Option<(&'a Stdin, usize)>,
     pub(crate) interactive: bool,
@@ -957,6 +958,7 @@ pub(crate) fn validate_values(
         labels: &invocation.sources.labels,
         unanswered: &invocation.sources.unanswered,
         host_fix: &host_fix,
+        excluded: invocation.excluded,
     }) {
         found.push(Report {
             lines,
