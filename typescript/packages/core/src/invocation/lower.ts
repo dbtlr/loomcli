@@ -8,13 +8,13 @@ import {
 } from '../failures/errors.js';
 import type { LoomError } from '../failures/errors.js';
 import type { InputDeclaration } from '../inputs/declarations.js';
-import { emptyValues } from '../inputs/options.js';
-import type { OptionValues, TableSpelling } from '../inputs/options.js';
+import { emptyValues, positiveForm, reportedOf, spellingsOf } from '../inputs/options.js';
+import type { OptionForm, OptionValues } from '../inputs/options.js';
 import type { Phrase } from '../localization/phrase.js';
 import { candidatesOf, unknownCommand, write } from './parse.js';
 import type {
   BoundArguments,
-  Occurrence,
+  SuppliedOccurrence,
   ParsedInvocation,
   Routed,
   UnknownRouting,
@@ -102,32 +102,35 @@ interface Reading {
   values: { globals: OptionValues; locals: OptionValues };
 }
 
-/**
- * The entries of one declared option in the routed Command's table, its alias spellings left out,
- * and the spelling a problem names it by: its long form, else its negative or short form.
- */
-function formsOf(
-  command: BuiltCommand,
-  name: string,
-): { entries: TableSpelling[]; reported: string } | undefined {
-  const forms = [...command.table].filter(
-    ([, entry]) => entry.name === name && entry.role !== 'alias',
-  );
-  const role = (wanted: TableSpelling['role']) => forms.find(([, entry]) => entry.role === wanted);
-  const [reported] = role('long') ?? role('negative') ?? role('short') ?? [];
-  return reported === undefined
-    ? undefined
-    : { entries: forms.map(([, entry]) => entry), reported };
+type NamedForm = OptionForm & { readonly global: boolean };
+interface NamedOption {
+  input: InputDeclaration;
+  entries: NamedForm[];
+  reported: string | undefined;
 }
 
-/** The declaration one table entry names, in the globals or among the routed Command's inputs. */
-function declarationOf(read: Reading, entry: TableSpelling): InputDeclaration | undefined {
-  const inputs = entry.global ? read.graph.globals.inputs : read.command.inputs;
-  return inputs.find((input) => input.kind === 'option' && input.name === entry.name);
+/** Named values use the declaration's value class and polarity, even without CLI spellings. */
+function formsOf({ command, graph }: Reading, name: string): NamedOption | undefined {
+  const local = command.inputs.find((input) => input.kind === 'option' && input.name === name);
+  const input = local ?? graph.globals.inputs.find((entry) => entry.name === name);
+  if (input?.kind !== 'option') {
+    return undefined;
+  }
+  const global = local === undefined;
+  const form = positiveForm(name, input.config);
+  const entries: NamedForm[] = [{ ...form, global }];
+  if (form.type === 'boolean' && input.config.polarity === 'both') {
+    entries.push({ ...form, global, value: false });
+  }
+  return {
+    entries,
+    input,
+    reported:
+      input.config.cli === false ? undefined : reportedOf(spellingsOf(command.table, name), name),
+  };
 }
 
-/** One occurrence a value lowers to: the table entry it reads as, and the value it supplies. */
-type Lowered = Pick<Occurrence & { kind: 'value' }, 'implied' | 'option' | 'value'>;
+type Lowered = SuppliedOccurrence & { option: NamedForm };
 
 /** What one value lowers to: the occurrences argv would give, or the issue that says what it takes. */
 type Lowering<Occurrences> = { occurrences: Occurrences } | { issue: Phrase };
@@ -138,11 +141,8 @@ function scalarTokens(value: unknown): string[] | undefined {
   return token === undefined ? undefined : [token];
 }
 
-/** A Boolean lowers to the spelling that reads its value, or to absence where none reads it. */
-function booleanOccurrences(
-  entries: readonly TableSpelling[],
-  value: unknown,
-): Lowering<Lowered[]> {
+/** A Boolean lowers to a value its polarity accepts, or to absence when no form reads it. */
+function booleanOccurrences(entries: readonly NamedForm[], value: unknown): Lowering<Lowered[]> {
   if (typeof value !== 'boolean') {
     return { issue: invocationPhrase('takesBoolean') };
   }
@@ -151,7 +151,7 @@ function booleanOccurrences(
 }
 
 /** A whole number of 0 or more is that many occurrences of a counted option, so 0 is absence. */
-function countOccurrences(option: TableSpelling, value: unknown): Lowering<Lowered[]> {
+function countOccurrences(option: NamedForm, value: unknown): Lowering<Lowered[]> {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
     return { issue: invocationPhrase('takesCount') };
   }
@@ -159,7 +159,7 @@ function countOccurrences(option: TableSpelling, value: unknown): Lowering<Lower
 }
 
 /** The issue a string option reports for a value no token spells, by what the option takes. */
-function stringIssue(option: TableSpelling & { type: 'string' }): Phrase {
+function stringIssue(option: NamedForm & { type: 'string' }): Phrase {
   const implied = option.valueClass === 'implied';
   if (option.multiple) {
     return invocationPhrase(implied ? 'takesListOrImplied' : 'takesList');
@@ -171,7 +171,7 @@ function stringIssue(option: TableSpelling & { type: 'string' }): Phrase {
  * The issue an arity option reports for a value no tuple spells: a tuple of its count, or on a
  * multiple option a list of such tuples.
  */
-function arityIssue(option: TableSpelling & { valueClass: 'arity' }): Phrase {
+function arityIssue(option: NamedForm & { valueClass: 'arity' }): Phrase {
   return invocationPhrase('takesTuple', option.arity, option.multiple);
 }
 
@@ -202,7 +202,7 @@ function tupleList(arity: number, elements: readonly unknown[]): string[][] | un
  * empty list none.
  */
 function tuplesOf(
-  option: TableSpelling & { valueClass: 'arity' },
+  option: NamedForm & { valueClass: 'arity' },
   value: unknown,
 ): string[][] | undefined {
   const single = tupleTokens(option.arity, value);
@@ -214,7 +214,7 @@ function tuplesOf(
 
 /** An arity option's value lowered to one occurrence per tuple, each holding the tuple's words. */
 function arityOccurrences(
-  option: TableSpelling & { valueClass: 'arity' },
+  option: NamedForm & { valueClass: 'arity' },
   value: unknown,
 ): Lowering<Lowered[]> {
   const tuples = tuplesOf(option, value);
@@ -228,7 +228,7 @@ function arityOccurrences(
  * option with an implied value, which is the bare spelling that supplies it.
  */
 function stringOccurrences(
-  option: TableSpelling & { type: 'string' },
+  option: NamedForm & { type: 'string' },
   value: unknown,
 ): Lowering<Lowered[]> {
   if (value === true && option.valueClass === 'implied') {
@@ -240,8 +240,8 @@ function stringOccurrences(
     : { occurrences: tokens.map((token) => ({ option, value: token })) };
 }
 
-/** One option's value lowered by the value class its table entries read words by. */
-function optionOccurrences(entries: readonly TableSpelling[], value: unknown): Lowering<Lowered[]> {
+/** One option's value lowered by the same value class the parser uses. */
+function optionOccurrences(entries: readonly NamedForm[], value: unknown): Lowering<Lowered[]> {
   const [option] = entries;
   if (!option) {
     return { occurrences: [] };
@@ -279,30 +279,27 @@ function argumentTokens(slot: ArgumentSlot, value: unknown): Lowering<string | s
   return tokens === undefined ? { issue: invocationPhrase('takesList') } : { occurrences: tokens };
 }
 
-/** Records one occurrence a value lowered to, under the spelling a problem names its option by. */
-function supplyOccurrence(read: Reading, occurrence: Lowered, spelling: string): void {
+/** Records the supplied value. Only an option that accepts CLI input records a spelling. */
+function supplyOccurrence(read: Reading, occurrence: Lowered, spelling: string | undefined): void {
   const values = occurrence.option.global ? read.values.globals : read.values.locals;
-  values.spellings.set(occurrence.option.name, spelling);
-  write(values, { kind: 'value', spelling, ...occurrence });
+  if (spelling !== undefined) {
+    values.spellings.set(occurrence.option.name, spelling);
+  }
+  write(values, occurrence);
 }
 
 /**
  * Records each occurrence one option's value lowered to, or the issue against its declaration when
  * no token spells the value.
  */
-function supplyOption(
-  read: Reading,
-  forms: { entries: readonly TableSpelling[]; reported: string },
-  value: unknown,
-): void {
+function supplyOption(read: Reading, forms: NamedOption, value: unknown): void {
   const lowered = optionOccurrences(forms.entries, value);
-  const [entry] = forms.entries;
-  const input = entry && declarationOf(read, entry);
+  const { input } = forms;
   if (!('issue' in lowered)) {
     for (const occurrence of lowered.occurrences) {
       supplyOccurrence(read, occurrence, forms.reported);
     }
-  } else if (input) {
+  } else {
     read.unlowered.set(input, lowered.issue);
   }
 }
@@ -321,13 +318,13 @@ function supplyArgument(read: Reading, slot: ArgumentSlot, value: unknown): void
 }
 
 /**
- * Each `options` key read against the routed Command's table by public name. A key the table
+ * Each `options` key read against the routed Command's inputs by public name. A key the Command
  * does not hold, or that names an excluded option, is the unknown option, held as argv holds one,
  * and the first held fault wins.
  */
 function lowerOptions(read: Reading, entries: NamedCall['options']): void {
   for (const [name, value] of entries) {
-    const forms = formsOf(read.command, name);
+    const forms = formsOf(read, name);
     if (forms === undefined || read.excluded.has(name)) {
       read.fault ??= unknownOptionName(name);
     } else {
@@ -336,10 +333,10 @@ function lowerOptions(read: Reading, entries: NamedCall['options']): void {
   }
 }
 
-/** Each `exclude` name the routed Command's table does not hold is the unknown option. */
+/** Each `exclude` name the routed Command does not hold is the unknown option. */
 function checkExcluded(read: Reading, names: NamedCall['exclude']): void {
   for (const name of names) {
-    if (formsOf(read.command, name) === undefined) {
+    if (formsOf(read, name) === undefined) {
       read.fault ??= unknownOptionName(name);
     }
   }

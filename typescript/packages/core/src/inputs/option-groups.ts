@@ -420,4 +420,5 @@ export {
   losingMembers,
   membersOf,
   renameGroup,
+  requiresPresence,
 };

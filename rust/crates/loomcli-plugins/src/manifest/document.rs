@@ -411,7 +411,7 @@ fn command_entry(node: &CommandNode) -> Result<Value, Error> {
         "failures": failures,
         "arguments": node.arguments.iter().map(|argument| argument_entry(argument)).collect::<Vec<_>>(),
         "optionGroups": crate::option_groups::visible_option_groups(node).map(serialized).collect::<Vec<_>>(),
-        "options": node.options.iter().filter(|option| !option.hidden()).map(|option| option_entry(option)).collect::<Vec<_>>(),
+        "options": node.options.iter().filter(|option| crate::option_groups::visible_option(option)).map(|option| option_entry(option)).collect::<Vec<_>>(),
         "children": children,
     }))
 }
@@ -431,7 +431,7 @@ pub(crate) fn manifest_document(
         "tokens": TOKENS,
         "exitCodes": exit_code_table(&graph.root)?,
         "encodings": { "json": JSON_ENCODING, "jsonl": JSONL_ENCODING },
-        "globals": graph.globals.iter().filter(|option| !option.hidden()).map(|option| option_entry(option)).collect::<Vec<_>>(),
+        "globals": graph.globals.iter().filter(|option| crate::option_groups::visible_option(option)).map(|option| option_entry(option)).collect::<Vec<_>>(),
         "configuration": graph.configuration.as_ref().map_or(Value::Null, |configuration| json!({ "schema": schema_of(&configuration.schema) })),
         "command": command_entry(command)?,
     }))

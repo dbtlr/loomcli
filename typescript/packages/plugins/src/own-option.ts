@@ -44,13 +44,13 @@ function commandAt(graph: CommandGraph, path: readonly string[]): CommandNode | 
 interface OwnSpellings {
   /** An option of the running Command, as a sentence names it. */
   readonly named: (declared: string) => NamedOption;
-  /** An option of the plugin Command at `path`, as a command line types it. */
-  readonly typed: (path: readonly string[], declared: string) => string;
+  /** An option for a generated command line, absent when that step cannot run. */
+  readonly typed: (path: readonly string[], declared: string) => string | undefined;
 }
 
 /**
  * The spellings of one run of a plugin Command, read from its action context. An action context does
- * not say whether the run was invoked by name, so a sentence here always holds the spelling.
+ * not say whether the run was invoked by name. Use a spelling where one exists and the public key otherwise.
  */
 function ownSpellings({
   graph,
@@ -59,16 +59,13 @@ function ownSpellings({
   readonly graph: CommandGraph;
   readonly ownOption: OwnOption;
 }): OwnSpellings {
-  // The plugin declares the option on the Command, and an edit renames it and never removes it.
-  const spelled = (declared: string, command?: CommandNode) => {
-    const node = ownOption(declared, command);
-    return node === null
-      ? { name: declared, spelling: `--${declared}` }
-      : { name: node.name, spelling: reportedSpelling(node) };
-  };
   return {
-    named: (declared) => spelled(declared),
-    typed: (path, declared) => spelled(declared, commandAt(graph, path)).spelling,
+    named: (declared) => namedOption({ invokedBy: 'argv', ownOption }, declared),
+    typed: (path, declared) => {
+      const command = commandAt(graph, path);
+      const node = command && ownOption(declared, command);
+      return node && node.cli !== false ? reportedSpelling(node) : undefined;
+    },
   };
 }
 

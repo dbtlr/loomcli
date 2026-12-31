@@ -1,0 +1,2 @@
+kit: Option "profile" is required. Set "KIT_PROFILE" in the environment.
+Run "kit connect --usage" to see the usage.

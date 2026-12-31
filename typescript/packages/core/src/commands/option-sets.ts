@@ -97,8 +97,8 @@ interface OptionSet<Configs extends AnyConfigs = AnyConfigs, Names extends SetNa
   /** Type-only: each option's name in this set, by declared name. It holds no runtime value. */
   readonly [optionSetNames]: Names;
   /**
-   * Returns a new set in which some options have another name, another short spelling, or other
-   * aliases. Each key is the name `optionSet()` declared the option under, whatever earlier edits
+   * Returns a new set with changes to option names, CLI input, short spellings or aliases.
+   * Each key is the name `optionSet()` declared the option under, whatever earlier edits
    * named it. The option's settings and the set's groups follow a new name, and the old one keeps no
    * spelling. Every edit of one call applies at once, so two options can swap names or letters, and
    * the last value stated for each property wins.
@@ -320,8 +320,8 @@ function admitEntry(admitted: Admitted, input: OptionInput): Admitted {
 }
 
 /**
- * What a set holds once one call's edits have applied, all at once. Only a name, a short spelling,
- * and the alias lists change, so the rules about names and spellings judge the options again, and an
+ * What a set holds once one call's edits have applied, all at once. Only names, CLI exposure,
+ * short spellings and alias lists change, so the rules about names and spellings judge the options again, and an
  * extension value or a group, which its own call judged, is judged no more.
  */
 function editSet({ entries, groups, names }: SetFacts, edits: OptionEdits): SetFacts {

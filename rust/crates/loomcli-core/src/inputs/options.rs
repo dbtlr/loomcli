@@ -162,6 +162,7 @@ impl ErasedValidator {
 pub(crate) struct OptionFacts {
     pub(crate) description: Option<String>,
     pub(crate) hidden: bool,
+    pub(crate) no_cli: bool,
     pub(crate) deprecated: Option<String>,
     pub(crate) control: bool,
     pub(crate) short: Option<char>,
@@ -200,6 +201,12 @@ impl AliasList {
 }
 
 impl OptionFacts {
+    /// Keep the configured forms so an edit can restore them.
+    pub(crate) fn set_cli(&mut self, enabled: bool) {
+        self.called("cli", vec![Literal::Bool(enabled)]);
+        self.no_cli = !enabled;
+    }
+
     /// Records a setter call for the printed chain, replacing an earlier call of the same setter.
     pub(crate) fn called(&mut self, setter: &'static str, arguments: Vec<Literal>) {
         self.chain.retain(|(known, _)| *known != setter);
@@ -242,7 +249,15 @@ macro_rules! shared_option_setters {
             self
         }
 
-        /// Keeps the option off every listing; it still parses.
+        /// Enables or disables command-line input. By default the option accepts CLI spellings.
+        /// With `.cli(false)`, environment and configuration bindings, defaults and direct
+        /// calls by name still supply it. The option keeps its public name.
+        pub fn cli(mut self, enabled: bool) -> Self {
+            self.facts.set_cli(enabled);
+            self
+        }
+
+        /// Keeps the option off listings without changing whether it parses.
         pub fn hidden(mut self) -> Self {
             self.facts.called("hidden", Vec::new());
             self.facts.hidden = true;
@@ -563,7 +578,7 @@ impl ContentOpt {
         self
     }
 
-    /// Reads piped stdin when the option is omitted, or supplied as `-`.
+    /// Claims stdin for this option. With CLI input enabled it reads a pipe on omission or `-`.
     pub fn stdin(mut self) -> Self {
         self.facts.called("stdin", Vec::new());
         self.stdin = true;

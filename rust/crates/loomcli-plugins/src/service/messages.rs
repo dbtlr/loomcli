@@ -150,6 +150,22 @@ mod sentences {
      * Command in the form that works, such as `sudo notes service install --system --account svc`.
      */
 
+    pub(super) fn system_through_host(child: &str) -> String {
+        format!("the system service {} through the host", shown(child))
+    }
+
+    pub(super) fn build_through_host(name: &str, development: bool) -> String {
+        let kind = if development {
+            "a development build"
+        } else {
+            "a source build"
+        };
+        format!(
+            "{} is {kind}, so it cannot install a service that would outlive it. Build it with loom build, then use the built program to install the system service through the host.",
+            shown(name)
+        )
+    }
+
     /// The build's own Command follows `the built`, so `sudo` closes the sentence.
     pub(super) fn system_build(name: &str, development: bool, command: &str) -> String {
         let kind = if development {
@@ -309,6 +325,13 @@ mod sentences {
         )
     }
 
+    pub(super) fn account_missing_through_host(account: &str) -> String {
+        format!(
+            "There is no account {} that can run a service on this computer. Create the account, or choose another account through the host.",
+            shown(account)
+        )
+    }
+
     /// The first file of the program the account cannot execute, or cannot read.
     pub(super) fn account_cannot_run(name: &str, account: &str, path: &Path) -> String {
         format!(
@@ -363,6 +386,10 @@ mod sentences {
             shown(label),
             shown(command)
         )
+    }
+
+    pub(super) fn system_service_only(label: &str) -> String {
+        format!("{} is installed as a system service.", shown(label))
     }
 
     /// The same for `status`, as its note, and as the failure of `--check`.

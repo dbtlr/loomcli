@@ -317,6 +317,7 @@ interface ContentReader {
 }
 
 interface Controlled {
+    cli?: boolean;
     control?: boolean;
 }
 
@@ -869,6 +870,7 @@ interface StringOptionNode {
     readonly hidden: boolean;
     readonly deprecated: string | undefined;
     readonly control: boolean;
+    readonly cli?: false;
     readonly long: string | null;
     readonly short: string | null;
     readonly aliases: readonly string[];
@@ -1125,6 +1127,8 @@ declare function issueLine(subject: InputSubject, path: string | undefined, issu
 declare const pipedStdin = "Expected piped or redirected stdin.";
 
 declare function requiredArgument(name: string, collected: boolean, whenNotInteractive: boolean): string;
+
+declare function requiredHostOption(subject: InputSubject, variable: string | undefined, configured: boolean): string;
 
 declare function requiredOption(subject: InputSubject, whenNotInteractive: boolean, fix: OptionFix): string;
 

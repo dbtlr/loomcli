@@ -765,3 +765,35 @@ async fn a_one_word_option_can_link_a_question_whose_validator_returns_a_pair() 
     assert_eq!(run(app, &mock).await, 0);
     assert_eq!(mock.stderr_text(), "");
 }
+
+/// A terminal can answer other questions but cannot choose a value for a host-supplied option.
+#[tokio::test]
+async fn a_link_without_cli_input_never_asks_or_displays_a_prefill() {
+    let app = || {
+        Application::new("setup")
+            .option("profile", Opt::string().cli(false).env(["APP_PROFILE"]))
+            .action(|ctx: Context| async move {
+                assert!(ctx.interactive);
+                let answer = text(
+                    &ctx,
+                    TextSettings::new("Choose a profile").option("profile"),
+                    Verbatim,
+                )
+                .await?;
+                ctx.out.print(&answer).await
+            })
+    };
+    let terminal =
+        || MockFields::new().terminal(MockTerminal::new(120, 24).keys([entry("override\r")]));
+    let supplied = mock_process(terminal().env("APP_PROFILE", "reader"));
+    assert_eq!(run(app(), &supplied).await, 0);
+    assert_eq!(supplied.stdout_text(), "reader\n");
+    assert_eq!(supplied.stderr_text(), "");
+    let missing = mock_process(terminal().env("NO_COLOR", "1"));
+    assert_eq!(run(app(), &missing).await, 2);
+    assert_eq!(missing.stdout_text(), "");
+    assert_eq!(
+        missing.stderr_text(),
+        "setup: Option \"profile\" is required. Set \"APP_PROFILE\" in the environment.\n"
+    );
+}

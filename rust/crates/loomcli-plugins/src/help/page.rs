@@ -58,7 +58,7 @@ pub(crate) struct ReadOption {
 pub(crate) fn read_options(options: &[Arc<OptionNode>]) -> Result<Vec<ReadOption>, Error> {
     options
         .iter()
-        .filter(|option| !option.hidden())
+        .filter(|option| crate::option_groups::visible_option(option))
         .map(|option| {
             let (help, section) = option_help(option)?;
             Ok(ReadOption {
@@ -185,7 +185,6 @@ pub(crate) fn usage_forms(
                 .filter(|option| named_in_usage(&option.node))
                 .map(|option| option_form(&option.node, &option.help, writer)),
         );
-        // `[options]` is always present, because the help option is one.
         parts.push(writer.word("[options]"));
         if command.passthrough.is_some() {
             parts.push(writer.word("[-- <args>...]"));
@@ -526,7 +525,7 @@ struct HelpSpellings {
 }
 
 /// The spellings of the graph's help option: the global option marked `opensHelp`, or else a Boolean
-/// option named `help`. None when the graph holds neither.
+/// option named `help`. None when neither is present or the selected option has no CLI input.
 fn help_spellings(graph: &CommandGraph) -> Result<Option<HelpSpellings>, Error> {
     let mut marked = None;
     for option in &graph.globals {
@@ -542,7 +541,7 @@ fn help_spellings(graph: &CommandGraph) -> Result<Option<HelpSpellings>, Error> 
             |option| matches!(option.as_ref(), OptionNode::Boolean(node) if node.name == "help"),
         )
     });
-    Ok(option.map(|option| {
+    Ok(option.filter(|option| option.cli()).map(|option| {
         let extended = reported_spelling(option);
         HelpSpellings {
             compact: option

@@ -23,7 +23,7 @@ pub(crate) async fn refresh_notice(
     name: &str,
     host: &Host,
     client: &Client,
-    spelling: &str,
+    spelling: Option<&str>,
 ) -> Result<(), Stop> {
     let installation = effective_installation(host);
     let (lookup, _) = lookup_of(host, installation.as_deref())
@@ -61,10 +61,12 @@ pub(crate) async fn refresh_notice(
         latest: found.map(|version| version.text),
     };
     let path = write_cache(&directory, &entry).map_err(|error| {
-        Stop::from(FatalError::with_cause(
-            messages::cache_write(name, display_word(directory.as_os_str()), spelling),
-            error,
-        ))
+        let path = display_word(directory.as_os_str());
+        let sentence = match spelling {
+            Some(option) => messages::cache_write(name, path, option),
+            None => messages::cache_write_without_retry(name, path),
+        };
+        Stop::from(FatalError::with_cause(sentence, error))
     })?;
     file_written(&client.log, &path);
     Ok(())

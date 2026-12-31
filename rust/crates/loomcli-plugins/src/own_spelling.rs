@@ -18,7 +18,9 @@ use loomcli_core::{OptionNode, reported_spelling};
 pub(crate) struct OwnSpelling {
     /// The public name, which an invocation by name types.
     pub(crate) name: String,
-    /// The spelling an operator types on argv.
+    /// Whether the option may appear in a suggested command line.
+    pub(crate) cli: bool,
+    /// The reported spelling, which is the public name when the option has no CLI input.
     pub(crate) spelling: String,
 }
 
@@ -29,10 +31,12 @@ impl OwnSpelling {
         node.map_or_else(
             || Self {
                 name: declared.to_owned(),
+                cli: false,
                 spelling: format!("--{declared}"),
             },
             |node| Self {
                 name: node.name().to_owned(),
+                cli: node.cli(),
                 spelling: reported_spelling(&node),
             },
         )

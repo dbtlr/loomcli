@@ -122,12 +122,12 @@ async fn refuse_name_in_the_way(
             .await?;
     }
     if !held.is_empty() {
-        return Err(FatalError::new(messages::in_the_way(
-            run.name,
-            &run.registration,
-            &run.force_option.spelling,
-        ))
-        .into());
+        let refusal = if run.force_option.cli {
+            messages::in_the_way(run.name, &run.registration, &run.force_option.spelling)
+        } else {
+            messages::in_the_way_without_force(run.name, &run.registration)
+        };
+        return Err(FatalError::new(refusal).into());
     }
     Ok(())
 }
@@ -209,14 +209,18 @@ async fn register_with(
     }
     run.warn_output(&answer).await?;
     restore_record(&file, registering, removed)?;
-    Err(FatalError::new(messages::add_failed(
-        run.name,
-        &run.registration,
-        agent.name(),
-        answer.code(),
-        &run.force_option.spelling,
-    ))
-    .into())
+    let failure = if agent == Agent::Claude && !run.force_option.cli {
+        messages::claude_add_failed_without_force(run.name, &run.registration, answer.code())
+    } else {
+        messages::add_failed(
+            run.name,
+            &run.registration,
+            agent.name(),
+            answer.code(),
+            &run.force_option.spelling,
+        )
+    };
+    Err(FatalError::new(failure).into())
 }
 
 /// The build note of a build that is not distributed, none for a distributed one.

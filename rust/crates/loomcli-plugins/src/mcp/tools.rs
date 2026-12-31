@@ -77,9 +77,9 @@ pub(super) fn excluded(option: &OptionNode) -> Result<bool, Error> {
     Ok(read_extension(option, &MCP_INPUT)?.is_some_and(|facts| facts.exclude == Some(true)))
 }
 
-/// An option a tool exposes: neither hidden, a control option, nor excluded.
+/// The caller inherits CLI exposure. Only explicit exclusion also suppresses a server fill.
 fn exposed(option: &OptionNode) -> Result<bool, Error> {
-    Ok(!option.hidden() && !is_control(option) && !excluded(option)?)
+    Ok(option.cli() && !option.hidden() && !is_control(option) && !excluded(option)?)
 }
 
 /// Every option the Command's tool leaves out of a call: its excluded local options and every
@@ -150,8 +150,7 @@ pub(super) fn tool_entries(graph: &CommandGraph) -> Result<Vec<ToolEntry>, Error
 }
 
 /// The inputs a Command's tool lists: its arguments in declaration order, then its local options
-/// in authoring order, then every global option in graph order, minus hidden, control, and
-/// excluded options.
+/// in authoring order, then every global option in graph order, keeping only exposed options.
 pub(super) fn properties_of(
     graph: &CommandGraph,
     command: &CommandNode,
@@ -640,8 +639,8 @@ pub(super) fn group_members<'a>(
 
 /// The constraints a tool's schema states for the Command's option groups. An excluded member is
 /// never supplied in a call, so a group constrains the members the tool lists. A group that also
-/// holds a hidden or control member, which a call may still fill from the server's sources, stays
-/// a rule the run checks alone. A requirement is projected only with all its members listed.
+/// holds an unlisted member the server's sources may still fill stays a runtime check.
+/// A requirement is projected only with all its members listed.
 fn group_schemas(command: &CommandNode) -> Result<Vec<Schema>, Error> {
     let mut schemas = Vec::new();
     for group in &command.option_groups {

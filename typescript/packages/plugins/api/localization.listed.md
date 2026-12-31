@@ -165,6 +165,8 @@ declare function unwrittenHook(name: string, entry: EntryName, at: {
 
 declare function unwrittenHookChanged(name: string, entry: EntryName, file: string): string;
 
+declare function unwrittenHookWithoutStep(name: string, entry: EntryName, file: string): string;
+
 declare const backgroundIssue = "Supply dark or light.";
 
 declare const binaryReplacedMessage = "Binary replaced.";
@@ -351,6 +353,8 @@ declare function fieldsNeedEncoding(spelling: string, format: string, views: rea
 
 declare function fieldsNeedObjects(spelling: string, kind: FieldlessKind): string;
 
+declare function fieldsWithoutSelector(spelling: string, views: readonly string[]): string;
+
 declare function formatIssue(names: readonly string[]): string;
 
 declare function noFieldsHeld(spelling: string, unknown: readonly string[]): string;
@@ -514,6 +518,8 @@ interface Names {
 
 declare function addFailed(names: Names, agent: string, code: number | undefined, force: string): string;
 
+declare function addFailedWithoutForce(names: Names, agent: string, code: number | undefined): string;
+
 declare function agentMissing(name: string, agent: string, option: string): string;
 
 declare function argumentsNotObject(tool: string): string;
@@ -555,6 +561,8 @@ declare function registered({ registration }: Names, agent: string, command: rea
 declare function registersNotOnWindows(name: string, child: Child): string;
 
 declare function registrationInTheWay({ app, registration }: Names, force: string): string;
+
+declare function registrationNeedsRemoval({ app, registration }: Names): string;
 
 declare function removedRegistration({ registration }: Names, agent: string): string;
 
@@ -628,6 +636,8 @@ declare function binaryUnwritable(name: string, directory: string): string;
 declare function cacheNotAbsolute(name: string, variable: string): string;
 
 declare function cacheUnwritable(name: string, directory: string, option: string): string;
+
+declare function cacheUnwritableWithoutStep(name: string, directory: string): string;
 
 declare function canInstall(name: string, named: string, running: string): string;
 
@@ -748,6 +758,8 @@ declare const accountLabel = "account";
 
 declare function accountMissing(account: string, option: string): string;
 
+declare function accountMissingFromHost(account: string): string;
+
 declare const accountNameIssue = "Expected an account name with no \"/\" or space that does not start with \"-\".";
 
 declare function callUnreadableNote({ manager, report, target }: UnreadableCall, code: number): string;
@@ -765,6 +777,8 @@ declare function fileKept(name: string, path: string): string;
 declare function installedAsSystem(label: string, command: string): string;
 
 declare function installedAsSystemNote(label: string, command: string): string;
+
+declare function installedAsSystemOnly(label: string): string;
 
 declare function installedAtLogin(label: string): string;
 
@@ -860,6 +874,8 @@ declare function startedServiceWithPid(label: string, pid: number): string;
 
 declare function stoppedService(label: string): string;
 
+declare function systemBuildNeedsHost(name: string, build: string): string;
+
 declare function systemCheckServiceStopped(label: string, state: string, command: string): string;
 
 declare function systemNeedsRoot(name: string, child: ServiceChild): string;
@@ -918,6 +934,10 @@ declare function directoryMissing(start: string, directory: string): string;
 
 declare const directoryMissingIssue = "Name a directory that exists.";
 
+declare function directoryUnavailable(directory: string): string;
+
+declare function directoryUnavailableIssue(directory: string): string;
+
 declare function directoryWithoutProject(directory: string, project: string): string;
 
 declare function directoryWithoutProjectIssue(directory: string, project: string): string;
@@ -954,7 +974,11 @@ declare const noteLabel = "note";
 
 declare function obsoleteSkill(name: string, folder: string, modified: boolean, uninstall: string): string;
 
+declare function obsoleteWithoutStep(name: string, folder: string): string;
+
 declare function projectIsGlobal(name: string, folder: string, { directory, project, without }: ProjectOptions): string;
+
+declare function projectNeedsRepository(name: string, folder: string): string;
 
 declare function projectSkillMissing(install: string): string;
 
@@ -980,9 +1004,13 @@ declare function sharedModifiedKept(name: string, folder: string, target: string
 
 declare function sharedRecordUnreadable(name: string, record: string, target: string, folder: string): string;
 
+declare function sharedWithoutStep(folder: string, target: string): string;
+
 declare function skillAlsoAvailable(name: string, skill: string, install: string): string;
 
 declare function skillAvailable(install: string): string;
+
+declare function skillAvailableWithoutStep(name: string, skill: string): string;
 
 declare const skillFileLeftOut = "Left out {path}, which the skill {skill} supplies, because the plugin owns that name for its command references.";
 

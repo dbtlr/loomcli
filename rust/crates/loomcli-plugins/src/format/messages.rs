@@ -38,6 +38,14 @@ mod sentences {
         )
     }
 
+    pub(super) fn fields_without_selector(spelling: &str, views: &[String]) -> String {
+        let fields = quoted(spelling);
+        let named = joined(views.iter().map(String::as_str), " and ");
+        format!(
+            "Option {fields} applies only to the {named} output the formatter provides. Remove the option."
+        )
+    }
+
     /// The fields an operator named, each quoted, joined as a list.
     fn shown_fields(fields: &[&str]) -> String {
         fields

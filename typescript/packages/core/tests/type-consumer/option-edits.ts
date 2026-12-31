@@ -404,6 +404,16 @@ declare const anyEdit: OptionEdit;
 // @ts-expect-error TS2375: An edit typed `OptionEdit` may state any name, or none.
 stampOptions.withOptions({ stamp: anyEdit });
 
+// Exposure changes neither the action type nor the public key of a direct call.
+const fromHost = labels.withOptions({ 'log-group': { cli: false } });
+const hostApp = new Application('kit')
+  .options(fromHost)
+  .globalOption('quietly', { cli: false, type: 'boolean' })
+  .action(({ options, out }) => out.print(options.label ?? String(options.quietly)));
+void hostApp.invoke([], { options: { label: 'reviewed', 'log-group': 'deploy', quietly: true } });
+// @ts-expect-error TS2322: An edit states CLI exposure as a Boolean.
+labels.withOptions({ stamp: { cli: 'never' } });
+
 export type { PoolOptions };
 export {
   connectLater,

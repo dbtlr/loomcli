@@ -1,6 +1,7 @@
 import { readExtension } from '@loomcli/core';
 import type { CommandGraph, CommandNode, OptionNode } from '@loomcli/core';
 
+import { isVisible } from '../visibility.js';
 import { mcpInput } from './extension.js';
 
 /* Which options a tool exposes, which the author keeps off every call, and which a call must supply. */
@@ -10,9 +11,9 @@ function excluded(option: OptionNode): boolean {
   return readExtension(option, mcpInput)?.exclude === true;
 }
 
-/** An option a tool exposes: neither hidden, a control option, nor excluded. */
+/** CLI exposure governs caller input. Only explicit exclusion also prevents a server fill. */
 function exposed(option: OptionNode): boolean {
-  return !option.hidden && !option.control && !excluded(option);
+  return isVisible(option) && !option.control && !excluded(option);
 }
 
 /** Every option the Command's tool leaves out of a call: its excluded local options and every excluded global option. */

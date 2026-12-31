@@ -71,6 +71,21 @@ function requiredOption(
   return `${inputSubject(subject)} is required${whenNotInteractive ? ' when input is not interactive' : ''}. ${optionFix(fix)}`;
 }
 
+function requiredHostOption(
+  subject: InputSubject,
+  variable: string | undefined,
+  configured: boolean,
+): string {
+  if (variable !== undefined) {
+    return configured
+      ? `${inputSubject(subject)} is required. Set ${quoted(variable)} in the environment or set the option in the configuration.`
+      : `${inputSubject(subject)} is required. Set ${quoted(variable)} in the environment.`;
+  }
+  return configured
+    ? `${inputSubject(subject)} is required. Set it in the configuration.`
+    : `${inputSubject(subject)} is required. Supply it through the application.`;
+}
+
 function requiredArgument(name: string, collected: boolean, whenNotInteractive: boolean): string {
   return `Argument ${quoted(name)} requires ${collected ? 'at least one value' : 'a value'}${whenNotInteractive ? ' when input is not interactive' : ''}. Supply a value for ${quoted(name)}.`;
 }
@@ -164,6 +179,7 @@ export {
   issueLine,
   pipedStdin,
   requiredArgument,
+  requiredHostOption,
   requiredOption,
   requirementSentence,
   silentRejection,

@@ -3,7 +3,7 @@
 
 mod audit;
 
-use loomcli_core::{Application, Command, Context, Opt, WithOptions};
+use loomcli_core::{Application, Command, Context, Inputs, Opt, WithOptions};
 use loomcli_plugins::completion::completion;
 use loomcli_plugins::format::format;
 use loomcli_plugins::help::extension::{CommandExample, HELP_COMMAND, HelpCommandFacts};
@@ -12,6 +12,13 @@ use loomcli_plugins::manifest::manifest;
 use loomcli_plugins::suggestions::suggestions;
 
 use audit::audit;
+
+#[derive(Inputs)]
+struct Connect {
+    /// Choose a connection profile.
+    #[option(cli = false, env = "KIT_PROFILE")]
+    profile: String,
+}
 
 fn main() -> std::process::ExitCode {
     let pack = Command::new("pack")
@@ -99,6 +106,14 @@ fn main() -> std::process::ExitCode {
                 .description("Choose a build profile.")
                 .short('a')
                 .env(["KIT_CONFIG"]),
+        )
+        .command(
+            Command::new("connect")
+                .description("Show the selected profile.")
+                .inputs::<Connect>()
+                .action(
+                    |ctx: Context<Connect>| async move { ctx.out.print(&ctx.inputs.profile).await },
+                ),
         )
         .command(pack)
         .main()

@@ -81,6 +81,15 @@ pub(crate) struct OptionInput {
 }
 
 impl OptionInput {
+    /// Only the binding of an installed configuration source can supply this option.
+    pub(crate) fn bound_to(&self, binding: Option<&str>) -> bool {
+        binding.is_some_and(|identity| {
+            self.extensions
+                .descriptors()
+                .any(|descriptor| descriptor.identity == identity)
+        })
+    }
+
     /// The name the plugin's own code knows the option by.
     pub(crate) fn own_name(&self) -> &str {
         if self.parted {

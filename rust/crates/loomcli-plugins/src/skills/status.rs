@@ -245,12 +245,18 @@ async fn global_report<R>(
                 let modified = !changed_references(folder)
                     .map_err(InstallationError::from)?
                     .is_empty();
-                report.notices.push(messages::obsolete_skill(
-                    run.name,
-                    &folder.path,
-                    modified,
-                    uninstall_step(run.name, &name, place.target, &run.options.uninstall_agent),
-                ));
+                let step =
+                    uninstall_step(run.name, &name, place.target, &run.options.uninstall_agent);
+                report.notices.push(if modified || step.is_some() {
+                    messages::obsolete_skill(
+                        run.name,
+                        &folder.path,
+                        modified,
+                        step.unwrap_or_default(),
+                    )
+                } else {
+                    messages::obsolete_skill_without_agent(run.name, &folder.path)
+                });
             }
         }
     }
@@ -307,15 +313,20 @@ fn global_status_note<R>(
     state: SkillState,
 ) -> Option<Phrase> {
     let name = run.name;
-    let force = &run.options.install.force.spelling;
-    let install = install_step(name, skill, Some(target), &run.options.install);
+    if state == SkillState::Stale {
+        return Some(messages::global_skill_outdated(name, skill));
+    }
+    let force = &run.options.install.force;
+    if !force.cli && matches!(state, SkillState::Modified | SkillState::Unmanaged) {
+        return None;
+    }
+    let install = install_step(name, skill, Some(target), &run.options.install)?;
     Some(match state {
         SkillState::Missing => messages::global_skill_missing(install),
         SkillState::Available => messages::skill_available(install),
-        SkillState::Unmanaged => messages::global_skill_unmanaged(install, force),
-        SkillState::Modified => messages::global_skill_modified(name, install, force),
-        SkillState::Stale => messages::global_skill_outdated(name, skill),
-        SkillState::Current => return None,
+        SkillState::Unmanaged => messages::global_skill_unmanaged(install, &force.spelling),
+        SkillState::Modified => messages::global_skill_modified(name, install, &force.spelling),
+        SkillState::Current | SkillState::Stale => return None,
     })
 }
 
@@ -327,6 +338,9 @@ fn project_status_note<R>(
 ) -> Option<Phrase> {
     let name = run.name;
     let options = &run.options.install;
+    if !options.project.cli || !options.agent.cli || (root.is_some() && !options.directory.cli) {
+        return None;
+    }
     let project = &options.project.spelling;
     let mut install = format!(
         "{name} skills install {skill} {project} {} {}",

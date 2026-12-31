@@ -32,7 +32,7 @@ interface UpdateScenario {
   rules?: Record<string, string | number | { readonly hops: number }> | undefined;
   notices?: false | NoticeSettings | undefined;
   /** The name the application gives the plugin's `refresh-notice` option. */
-  refreshName?: string | undefined;
+  refreshName?: string | false | undefined;
   help?: 'before' | 'after' | undefined;
   restyle?: boolean | undefined;
   abortAfterRename?: boolean | undefined;
@@ -353,7 +353,9 @@ function selfUpdateApplication(
     const update =
       refreshName === undefined
         ? installed
-        : installed.withOptions({ 'refresh-notice': { name: refreshName } });
+        : installed.withOptions({
+            'refresh-notice': refreshName === false ? { cli: false } : { name: refreshName },
+          });
     if (scenario.help === 'before') {
       return [help(), update, ...extras()];
     }

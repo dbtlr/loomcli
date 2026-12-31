@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use crate::commands::declaration::CommandDeclaration;
+use crate::commands::declaration::{CommandDeclaration, OptionInput};
 use crate::diagnostics::{DiagnosticParts, rules};
 use crate::failures::wording::quoted;
 use crate::failures::{DeclarationError, Error, InputError};
@@ -123,15 +123,15 @@ pub fn missing_input_error<I, R>(context: &Context<I, R>, link: &ValueLink) -> E
     let conditional = !context.interactive;
     match link {
         ValueLink::Option { name, .. } => {
-            let Some(option) = linked_option(context, name) else {
+            let Some((declaration, option)) = linked_option(context, name) else {
                 return missing_input_name("option", name, command.name.as_deref());
             };
             let spelling = if named {
                 option.name().to_owned()
             } else {
-                reported_spelling(&option)
+                reported_spelling(option)
             };
-            let forms: Vec<&str> = match option.as_ref() {
+            let forms: Vec<&str> = match option {
                 OptionNode::Boolean(boolean) => {
                     let mut forms: Vec<&str> =
                         [boolean.long.as_deref(), boolean.negative.as_deref()]
@@ -147,9 +147,11 @@ pub fn missing_input_error<I, R>(context: &Context<I, R>, link: &ValueLink) -> E
                 }
                 _ => Vec::new(),
             };
-            let collected =
-                matches!(option.as_ref(), OptionNode::String(string) if string.multiple);
-            let fix = if !named && !forms.is_empty() {
+            let collected = matches!(option, OptionNode::String(string) if string.multiple);
+            let fix = if !option.cli() {
+                let source = context.graph.link.application.source.as_ref();
+                super::OptionFix::host(declaration, source.map(|source| source.binding))
+            } else if !named && !forms.is_empty() {
                 super::OptionFix::Spellings(forms.into_iter().map(str::to_owned).collect())
             } else {
                 super::OptionFix::Value {
@@ -191,7 +193,10 @@ pub fn missing_input_error<I, R>(context: &Context<I, R>, link: &ValueLink) -> E
 }
 
 /// The routed Command's local option the action reads as `name`.
-fn linked_option<I, R>(context: &Context<I, R>, name: &str) -> Option<Arc<OptionNode>> {
+fn linked_option<'a, I, R>(
+    context: &'a Context<I, R>,
+    name: &str,
+) -> Option<(&'a OptionInput, &'a OptionNode)> {
     let application = &context.graph.link.application;
     let option = context
         .reader
@@ -201,7 +206,7 @@ fn linked_option<I, R>(context: &Context<I, R>, name: &str) -> Option<Arc<Option
         .options
         .iter()
         .find(|node| node.name() == option.name)
-        .cloned()
+        .map(|node| (option, node.as_ref()))
 }
 
 /// The routed Command's declaration in the graph the context's run built.
@@ -313,7 +318,7 @@ pub fn question_validation_context<I, R>(
         ),
         public_name: match link {
             Some(ValueLink::Option { name, .. }) => linked_option(context, name)
-                .map_or_else(|| name.clone(), |option| option.name().to_owned()),
+                .map_or_else(|| name.clone(), |(_, option)| option.name().to_owned()),
             Some(ValueLink::Argument { name, .. }) => name.clone(),
             None => message.to_owned(),
         },

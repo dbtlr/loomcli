@@ -35,13 +35,20 @@ pub(super) async fn state_released(run: &ChildRun<'_>, entry: &Wanted) -> Result
             Said::Nothing => {}
             Said::Gone => run.out.info(&messages::gone(path)).await?,
             Said::Kept(target) => {
-                let line = messages::shared_kept(path, target.as_str(), step(*target));
+                let line = match step(*target) {
+                    Some(command) => messages::shared_kept(path, target.as_str(), command),
+                    None => messages::shared_without_agent(path, target.as_str()),
+                };
                 run.out.info(&line).await?;
             }
             Said::ModifiedKept(target) => {
                 let target_name = target.as_str();
-                let line =
-                    messages::shared_modified_kept(run.name, path, target_name, step(*target));
+                let line = match step(*target) {
+                    Some(command) => {
+                        messages::shared_modified_kept(run.name, path, target_name, command)
+                    }
+                    None => messages::shared_modified_without_agent(run.name, path, target_name),
+                };
                 run.out.warn(&line).await?;
             }
             Said::Modified => {

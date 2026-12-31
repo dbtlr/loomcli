@@ -219,11 +219,11 @@ interface Listed {
 type KeysOf<Type> = Type extends unknown ? keyof Type : never;
 
 /**
- * The core fact that marks an option as controlling the invocation rather than feeding the
- * Command's work, such as `--help` or `--format`. An omitted mark reads `false`. Core never reads
- * it at run time; a projection that lists what a Command needs does.
+ * Whether the CLI accepts an option and whether the option controls the invocation.
  */
 interface Controlled {
+  /** Set to false to keep the option available to named calls and input sources without CLI spellings. */
+  cli?: boolean;
   /**
    * Marks the option as controlling the invocation, such as `--help` or `--format`, rather than
    * feeding the Command's work. An omitted mark reads `false`.

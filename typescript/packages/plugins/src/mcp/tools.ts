@@ -73,7 +73,7 @@ function toolEntries(graph: CommandGraph): readonly ToolEntry[] {
 
 /**
  * The inputs a Command's tool lists: its arguments in declaration order, then its local options in
- * authoring order, then every global option in graph order, minus hidden, control, and excluded options.
+ * authoring order, then every global option in graph order, limited to exposed options.
  */
 function propertiesOf(graph: CommandGraph, command: CommandNode): readonly Property[] {
   return [

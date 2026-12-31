@@ -146,6 +146,14 @@ mod sentences {
         )
     }
 
+    pub(super) fn cache_write_without_retry(name: &str, directory: &str) -> String {
+        format!(
+            "{} could not write its update cache to {}. Free space there or check its permissions.",
+            shown(name),
+            nowrap_value(directory)
+        )
+    }
+
     /// `SHA256SUMS` lists the asset twice with different digests.
     pub(super) fn conflict(asset: &str, tag: &str, repository: &str) -> String {
         format!(

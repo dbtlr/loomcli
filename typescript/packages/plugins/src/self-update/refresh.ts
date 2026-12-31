@@ -23,7 +23,7 @@ interface RefreshRun {
   readonly log: Log;
   readonly requesting: Requesting;
   /** `--refresh-notice` as a command line types it. */
-  readonly option: string;
+  readonly option: string | undefined;
 }
 
 /**
@@ -38,7 +38,12 @@ function writeOrFail(
   try {
     fileWritten(log, { path: writeCache(directory, entry) });
   } catch (error) {
-    throw fatal(selfUpdatePhrase('cacheUnwritable', name, directory, option), error);
+    throw fatal(
+      option === undefined
+        ? selfUpdatePhrase('cacheUnwritableWithoutStep', name, directory)
+        : selfUpdatePhrase('cacheUnwritable', name, directory, option),
+      error,
+    );
   }
 }
 

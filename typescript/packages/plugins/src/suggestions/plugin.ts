@@ -19,13 +19,13 @@ import type {
   LoomError,
   InputIdentity,
   InputProblem,
-  OptionNode,
   Plugin,
   StandardSchemaV1,
 } from '@loomcli/core';
 
 import { closedSet } from '../closed-set.js';
 import { packageName } from '../constants.js';
+import { offered } from '../visibility.js';
 import { nearest } from './match.js';
 import { suggestionsPhrase } from './phrases.js';
 
@@ -38,11 +38,6 @@ type Line = string | Phrase;
  * view reads its context's message when no lines were recorded.
  */
 const recorded = new WeakMap<Readonly<LoomError>, readonly Line[]>();
-
-/** A member an operator may be pointed at: neither hidden nor deprecated. */
-function offered(member: CommandNode | OptionNode): boolean {
-  return !member.hidden && member.deprecated === undefined;
-}
 
 /**
  * The canonical name of each child of the Command routing reached, in authoring order. A node

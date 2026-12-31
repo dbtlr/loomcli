@@ -49,6 +49,7 @@ pub(crate) const SET_SENTENCE: &str = "An option set";
 /// See also [`OptionSet::with_options`] and [`Plugin::with_options`](crate::Plugin::with_options).
 #[derive(Clone, Debug, Default)]
 pub struct OptionEdit {
+    cli: Option<bool>,
     name: Option<String>,
     /// The short spelling: a letter, or `None` to remove it.
     short: Option<Option<char>>,
@@ -57,6 +58,13 @@ pub struct OptionEdit {
 }
 
 impl OptionEdit {
+    /// Disables or restores CLI spellings without changing the public key or its host bindings.
+    /// Restoring CLI input checks the configured spellings for collisions again.
+    pub fn cli(&mut self, enabled: bool) -> &mut Self {
+        self.cli = Some(enabled);
+        self
+    }
+
     /// Gives the option another name, `output` for the spelling `--output`. The old name keeps no
     /// spelling, and a later rename of the same option replaces this one.
     pub fn rename(&mut self, name: impl Into<String>) -> &mut Self {
@@ -127,14 +135,18 @@ impl OptionEdit {
         self.name.is_none() && !self.respells()
     }
 
-    /// Whether the edit states a short spelling or an alias list.
+    /// Whether the edit changes any of the spellings a declaration accepts.
     fn respells(&self) -> bool {
-        self.short.is_some() || self.aliases.is_some() || self.visible_aliases.is_some()
+        self.cli.is_some()
+            || self.short.is_some()
+            || self.aliases.is_some()
+            || self.visible_aliases.is_some()
     }
 
     /// Takes each property `later` states.
     fn merge(&mut self, later: Self) {
         self.name = later.name.or_else(|| self.name.take());
+        self.cli = later.cli.or(self.cli);
         self.short = later.short.or(self.short);
         self.aliases = later.aliases.or_else(|| self.aliases.take());
         self.visible_aliases = later
@@ -327,6 +339,7 @@ impl DeclaredEdit {
     /// The call that makes this edit, with each property it states.
     fn literal(&self) -> Literal {
         let OptionEdit {
+            cli,
             name,
             short,
             aliases,
@@ -336,6 +349,9 @@ impl DeclaredEdit {
             Literal::builder("|edits| edits").call("named", vec![self.declared.as_str().into()]);
         if let Some(name) = name {
             call = call.call("rename", vec![name.as_str().into()]);
+        }
+        if let Some(enabled) = cli {
+            call = call.call("cli", vec![Literal::Bool(*enabled)]);
         }
         match short {
             Some(Some(letter)) => call = call.call("short", vec![(*letter).into()]),
@@ -378,6 +394,9 @@ impl DeclaredEdit {
     /// Writes the stated spellings into `decl`, as the builder's own setters would.
     fn respell(&self, decl: &mut OptionDecl) {
         let facts = decl.facts_mut();
+        if let Some(enabled) = self.edit.cli {
+            facts.set_cli(enabled);
+        }
         match self.edit.short {
             Some(Some(letter)) => {
                 facts.short = Some(letter);

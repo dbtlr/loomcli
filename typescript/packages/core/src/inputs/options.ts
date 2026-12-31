@@ -74,7 +74,7 @@ export type SpellingOrigin =
  * occurrence, and `locate` read that one fact. A string form's `lastWins` says a later occurrence
  * replaces an earlier one instead of repeating it; it is no part of the value class.
  */
-type OptionForm =
+export type OptionForm =
   | { type: 'string'; valueClass: 'separate'; name: string; multiple: boolean; lastWins: boolean }
   | {
       type: 'string';
@@ -139,13 +139,12 @@ export function spellingsOf(table: ReadonlyMap<string, OptionSpelling>, name: st
 
 /**
  * The spelling every reported problem names an option by: its long form, a negative-only Boolean
- * option's negative form, and otherwise its short form, which a short-only option alone publishes.
+ * option's negative form, its short form, or the public name when there is no spelling.
  * The problem belongs to the option, so an alias or the spelling the operator typed is never it.
  */
 export function reportedOf({ long, negative, short }: Spellings, name: string): string {
-  // Every compiled option publishes one of the three, because shortOnly requires a short.
-  // A node no table wrote falls back to the declared name's long form.
-  return long ?? negative ?? short ?? `--${name}`;
+  // An option without CLI input reports its public key.
+  return long ?? negative ?? short ?? name;
 }
 
 /**
@@ -436,7 +435,7 @@ export function absentBoolean(config: OptionConfig): boolean {
 }
 
 /** The form an option's positive spellings read words by, its long form and short alias alike. */
-function positiveForm(name: string, config: OptionConfig): OptionForm {
+export function positiveForm(name: string, config: OptionConfig): OptionForm {
   switch (config.type) {
     case 'content':
     case 'string': {
@@ -544,6 +543,9 @@ function addOption<Declaration extends OptionDeclaration>(
     });
   }
   names.set(name, declaration);
+  if (config.cli === false) {
+    return;
+  }
   const positive = positiveForm(name, config);
   if (!config.shortOnly) {
     const option = { declaration, positive };

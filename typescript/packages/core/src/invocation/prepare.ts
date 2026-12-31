@@ -330,6 +330,7 @@ function validateInvocation(
   const { local, only, sources } = filled;
   return validateValues({
     command: routed.path,
+    configured: routed.command.configured,
     declaredValues: invocation.declaredValues,
     host: invocation.host,
     inputs: { globals: graph.globals.inputs, locals: local ? routed.command.inputs : [] },
@@ -573,7 +574,7 @@ function readyDispatch(
       // The channel is built at the boundary, because the view a middleware selected is read there.
       const channel = invocation.channel({ path, result: command.result, transform, view });
       try {
-        rememberInputNames(invocation.host, invocation.invokedBy);
+        rememberInputNames(invocation.host, invocation.invokedBy, command.configured);
         invoked();
         await local.dispatch({
           cancel: invocation.cancel,

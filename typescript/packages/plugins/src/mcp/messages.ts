@@ -37,8 +37,11 @@ function callEnded(code: number | undefined): string {
   return code === undefined ? 'could not start' : exitedWithCode(code);
 }
 
-function addCorrection({ app, registration }: Names, agent: string, force: string): string {
-  return agent === 'claude'
+function addCorrection({ app, registration }: Names, agent: string, force?: string): string {
+  if (agent === 'claude' && force === undefined) {
+    return `If claude already has a server named ${shown(registration)}, remove it with claude mcp remove ${shown(registration)} -s user.`;
+  }
+  return agent === 'claude' && force !== undefined
     ? `If claude already has a server named ${shown(registration)}, remove it with claude mcp remove ${shown(registration)} -s user, or run ${shown(app)} mcp install ${shown(force)} to replace it.`
     : `Fix what ${shown(agent)} reported, then run ${shown(app)} mcp install again.`;
 }
@@ -46,6 +49,10 @@ function addCorrection({ app, registration }: Names, agent: string, force: strin
 /** `code` is what `add` exited with, or `undefined` where it could not start, and `force` is `--force` as a command line types it. */
 function addFailed(names: Names, agent: string, code: number | undefined, force: string): string {
   return `${shown(names.app)} could not register with ${shown(agent)}, because ${callOf(agent, 'add')} ${callEnded(code)}. ${addCorrection(names, agent, force)}`;
+}
+
+function addFailedWithoutForce(names: Names, agent: string, code: number | undefined): string {
+  return `${shown(names.app)} could not register with ${shown(agent)}, because ${callOf(agent, 'add')} ${callEnded(code)}. ${addCorrection(names, agent)}`;
 }
 
 function agentMissing(name: string, agent: string, option: string): string {
@@ -62,6 +69,10 @@ function pathHoldsControl(name: string): string {
 
 function registrationInTheWay({ app, registration }: Names, force: string): string {
   return `${shown(app)} mcp install changed nothing, because a registration it did not make is in the way. Remove it with codex mcp remove ${shown(registration)}, or run ${shown(app)} mcp install ${shown(force)} to replace it.`;
+}
+
+function registrationNeedsRemoval({ app, registration }: Names): string {
+  return `${shown(app)} mcp install changed nothing, because a registration it did not make is in the way. Remove it with codex mcp remove ${shown(registration)}.`;
 }
 
 function noAgent(name: string): string {
@@ -187,6 +198,8 @@ const invalidTimeZone =
 export type { Child, Names };
 export {
   addFailed,
+  addFailedWithoutForce,
+  registrationNeedsRemoval,
   agentMissing,
   argumentsNotObject,
   bindFailed,

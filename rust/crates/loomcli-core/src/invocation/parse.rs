@@ -151,6 +151,8 @@ pub(crate) struct OwnSpelling {
 /// about it.
 pub(crate) struct GrammarCommand {
     pub(crate) table: SpellingTable,
+    /// Value forms of options that have a public key but no entry in the spelling table.
+    pub(crate) named_only: Vec<Entry>,
     pub(crate) children: Vec<(String, Arc<GrammarCommand>)>,
     /// Each canonical name and alias, with the index of the child it routes to.
     pub(crate) routes: Vec<(String, usize)>,
@@ -462,16 +464,17 @@ impl OptionValues {
         }
     }
 
-    /// Records one value an invocation by name lowered to, under the spelling a problem names its
-    /// option by.
+    /// Records a value lowered by name and the option's reported spelling, when it has one.
     pub(crate) fn supply(
         &mut self,
         option: &Entry,
-        spelling: &str,
+        spelling: Option<&str>,
         value: &Supplied,
         implied: bool,
     ) {
-        set(&mut self.spellings, &option.name, spelling.to_owned());
+        if let Some(spelling) = spelling {
+            set(&mut self.spellings, &option.name, spelling.to_owned());
+        }
         self.write(option, value, implied);
     }
 

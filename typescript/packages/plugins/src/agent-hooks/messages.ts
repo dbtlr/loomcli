@@ -122,6 +122,10 @@ function unwrittenHook(
   return `${childWords(name, 'install')} added ${anEntry(entry)} hook to ${shownPath(at.file)} that this version does not write. Run ${childWords(name, 'install')} ${shown(at.option)} ${shown(at.agent)} to remove it.`;
 }
 
+function unwrittenHookWithoutStep(name: string, entry: EntryName, file: string): string {
+  return `${childWords(name, 'install')} added ${anEntry(entry)} hook to ${shownPath(file)} that this version does not write.`;
+}
+
 function unwrittenHookChanged(name: string, entry: EntryName, file: string): string {
   return `${childWords(name, 'install')} added ${anEntry(entry)} hook to ${shownPath(file)} that this version does not write, and it changed since, so ${childWords(name, 'install')} will leave it in place. Remove it from the file yourself.`;
 }
@@ -185,5 +189,6 @@ export {
   startNewSession,
   unrecordedHookNote,
   unwrittenHook,
+  unwrittenHookWithoutStep,
   unwrittenHookChanged,
 };

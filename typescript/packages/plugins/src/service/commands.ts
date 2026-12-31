@@ -87,7 +87,6 @@ function childRun(
   const { graph, host, log, onShutdown, options, out, signal } = context;
   const spell = ownSpellings(context);
   return {
-    accountOption: spell.named('account').spelling,
     child,
     description: graph.description,
     host,
@@ -145,7 +144,9 @@ async function actInstall(
   const result = installOf(
     installed,
     destinations(context, prepared, { settings, unit: { logs, output } }),
-    commandOf(prepared.service, 'status'),
+    prepared.service.scope.kind === 'system' && prepared.service.spelled.system === undefined
+      ? prepared.backend.stateCall(prepared.service).report
+      : commandOf(prepared.service, 'status'),
   );
   const { host, invoke, log, signal } = context;
   const extras = await settings.installed?.({ host, invoke, log, result, signal });
@@ -184,13 +185,16 @@ async function statusExtras(
 /** The note of a user service's status when the system service is the one installed. */
 function systemNoteOf(prepared: Prepared): Phrase | undefined {
   const { label, name } = prepared.run;
-  return isSystemInstead(prepared)
-    ? servicePhrase(
+  if (!isSystemInstead(prepared)) {
+    return undefined;
+  }
+  return prepared.run.spelled.system === undefined
+    ? servicePhrase('installedAsSystemOnly', label)
+    : servicePhrase(
         'installedAsSystemNote',
         label,
         commandOf({ name, scope: { kind: 'system' }, spelled: prepared.run.spelled }, 'status'),
-      )
-    : undefined;
+      );
 }
 
 /**

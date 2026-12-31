@@ -51,6 +51,7 @@ use proc_macro::TokenStream;
 /// | --- | --- | --- |
 /// | `name` | `name = "min-bytes"`; default: the field name with `_` as `-` | both |
 /// | `description` | `description = "…"`; default: the doc comment, lines joined by spaces. Use `description = "…"` when the help text holds `<…>` or `[…]`, which rustdoc reads as HTML or a link | both |
+/// | `cli` | `cli = false` or `cli = true`; a value of `false` removes only CLI input | option |
 /// | `short`, `short_only` | `short = 'f'`, `short_only` | option |
 /// | `aliases` | `aliases = ["minimum"]` | option |
 /// | `visible_aliases` | `visible_aliases = ["minimum"]` | option |

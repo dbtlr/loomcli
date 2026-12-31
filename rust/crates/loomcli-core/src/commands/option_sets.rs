@@ -94,8 +94,8 @@ impl OptionSet {
         self
     }
 
-    /// This set with options edited: another name, another short spelling, or other aliases, each
-    /// edit keyed by the name `option()` declared the option under, whatever earlier edits named
+    /// This set with changes to option names, CLI input, short spellings or aliases. Each
+    /// edit is keyed by the name `option()` declared the option under, whatever earlier edits named
     /// it. The option keeps its other settings, the set's groups follow it, and a name or a letter
     /// it gives up is free for another option of a Command. Within the set
     /// the old name stays the option's key, so `option()` declares no second option under it.

@@ -332,6 +332,17 @@ async fn the_refresh_starts_with_the_name_the_application_gave_its_option() {
             edits.named("refresh-notice").rename("look-again");
         })
     };
+    let restricted = mock_process(fields(&["add"]));
+    let no_refresh = plugin().with_options(|edits| {
+        edits.named("refresh-notice").cli(false);
+    });
+    assert_eq!(run_on(&restricted, no_refresh).await.status, 0);
+    assert!(restricted.calls().is_empty());
+    assert!(
+        !sandbox.file.exists(),
+        "a skipped refresh must not mark the cache fresh"
+    );
+
     let started = mock_process(fields(&["add"]));
     assert_eq!(run_on(&started, plugin()).await.status, 0);
     let calls = started.calls();
@@ -343,4 +354,41 @@ async fn the_refresh_starts_with_the_name_the_application_gave_its_option() {
     let child = mock_process(fields(&words));
     assert_eq!(run_on(&child, plugin()).await, wrote(0, ""));
     assert_eq!(cache(&sandbox)["latest"], "1.5.1");
+}
+
+#[tokio::test]
+async fn a_refresh_without_cli_input_never_suggests_a_command_line_retry() {
+    use loomcli_core::{InvocationOutcome, InvocationValues, InvokeOptions};
+    let sandbox = sandbox_with("notes");
+    std::fs::write(&sandbox.cache, "a file in the way").unwrap();
+    let process = mock_process(
+        MockFields::new()
+            .now(checked_at())
+            .platform("linux")
+            .home(&sandbox.home)
+            .env("XDG_CACHE_HOME", sandbox.cache_home.to_str().unwrap())
+            .release(installed("1.5.0")),
+    );
+    let plugin = self_update()
+        .transport(Index::listing(&[("1.5.1", false)]))
+        .plugin()
+        .with_options(|edits| {
+            edits.named("refresh-notice").cli(false);
+        });
+    let app = Application::new("notes").plugins([plugin]);
+    let answer = app
+        .invoke(
+            &["self-update"],
+            InvocationValues::new().option("refresh-notice", true),
+            InvokeOptions::new(),
+            Some(process),
+        )
+        .await;
+    let InvocationOutcome::Failed { messages, .. } = answer else {
+        panic!("expected cache failure: {answer:?}");
+    };
+    assert!(
+        messages.ends_with("Free space there or check its permissions.\n"),
+        "{messages}"
+    );
 }

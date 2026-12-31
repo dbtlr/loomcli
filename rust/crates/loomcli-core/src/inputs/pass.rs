@@ -38,6 +38,8 @@ use super::{
 /// configuration source would have filled, and the members an exclusive group withdrew.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Provenance {
+    /// The installed source's binding, even when it had no answer for this run.
+    pub(crate) binding: Option<&'static str>,
     pub(crate) fills: Vec<(String, ConfigurationFill)>,
     pub(crate) labels: Vec<(String, String)>,
     pub(crate) rejected: Vec<(String, String)>,
@@ -340,6 +342,7 @@ fn supplied_name(input: Declared<'_>, spelling: &str, origin: Option<&str>) -> s
 
 /// The default sentence for an omitted required input.
 fn missing_message(
+    binding: Option<&str>,
     input: Declared<'_>,
     spelling: &str,
     collected: bool,
@@ -348,14 +351,17 @@ fn missing_message(
     let conditional = input.presence() == Presence::NonInteractive;
     match input {
         Declared::Argument(_) => messages::required_argument(spelling, collected, conditional),
-        Declared::Option(_) => messages::required_option(
-            &supplied_name(input, spelling, origin),
-            conditional,
-            &super::OptionFix::Value {
-                collected,
-                arity: input.arity(),
-            },
-        ),
+        Declared::Option(option) => {
+            let fix = if option.decl.facts().no_cli {
+                super::OptionFix::host(option, binding)
+            } else {
+                super::OptionFix::Value {
+                    collected,
+                    arity: input.arity(),
+                }
+            };
+            messages::required_option(&supplied_name(input, spelling, origin), conditional, &fix)
+        }
     }
 }
 
@@ -631,7 +637,13 @@ impl Pass<'_, '_> {
             .default_of(&self.key(entry))
             .cloned();
         if self.requires(input) {
-            let line = missing_message(input, spelling, collected, None);
+            let line = missing_message(
+                self.invocation.sources.binding,
+                input,
+                spelling,
+                collected,
+                None,
+            );
             self.omit(entry, spelling.to_owned(), line);
         } else if collected && default.is_none() {
             // No occurrence has no value to validate, so the action receives an empty list.
@@ -669,7 +681,8 @@ impl Pass<'_, '_> {
                 settings,
                 &ContentScope {
                     host: &host,
-                    named: pass.invocation.named.is_some(),
+                    refuse_stdin: pass.invocation.named.is_some()
+                        || input.option().is_some_and(|option| option.facts().no_cli),
                     collected,
                     cancelled: pass.invocation.cancelled,
                 },
@@ -706,8 +719,18 @@ impl Pass<'_, '_> {
                 issues,
                 missing: true,
             } => {
-                let line =
-                    MessageText::lines(messages(&supplied_name(input, &spelling, None), &issues));
+                let line = if input.option().is_some_and(|option| option.facts().no_cli) {
+                    missing_message(
+                        self.invocation.sources.binding,
+                        input,
+                        &spelling,
+                        collected,
+                        None,
+                    )
+                    .into()
+                } else {
+                    MessageText::lines(messages(&supplied_name(input, &spelling, None), &issues))
+                };
                 self.omit(entry, spelling, line);
             }
             PreparedContent::Rejected { issues, .. } => {
@@ -808,7 +831,13 @@ impl Pass<'_, '_> {
             _ if empty && self.requires(input) => {
                 // A filled list satisfies the at-least-one rule by its length.
                 let origin = self.origin(input);
-                let line = missing_message(input, &spelling, collected, origin.as_deref());
+                let line = missing_message(
+                    self.invocation.sources.binding,
+                    input,
+                    &spelling,
+                    collected,
+                    origin.as_deref(),
+                );
                 self.omit(entry, spelling, line);
             }
             raw => {
@@ -866,7 +895,7 @@ pub(crate) fn validate_values(
             },
             &ContentScope {
                 host: invocation.host,
-                named: invocation.named.is_some(),
+                refuse_stdin: invocation.named.is_some(),
                 collected: false,
                 cancelled: invocation.cancelled,
             },

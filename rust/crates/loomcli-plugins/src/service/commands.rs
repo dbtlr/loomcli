@@ -93,14 +93,17 @@ impl Declared {
     /// How this run's suggested Commands spell each child's options.
     fn flags<I, R>(&self, context: &Context<I, R>) -> Flags {
         let on = |child: Child, declared| {
-            OwnSpelling::on_command(context, &["service", child.word()], declared).spelling
+            OwnSpelling::on_command(context, &["service", child.word()], declared)
         };
+        // The same edit applies to every child that declares the system option.
+        let system = on(Child::Install, SYSTEM);
         Flags {
+            system_cli: system.cli,
             system: Child::ALL
                 .into_iter()
-                .map(|child| (child, on(child, SYSTEM)))
+                .map(|child| (child, on(child, SYSTEM).spelling))
                 .collect(),
-            account: on(Child::Install, ACCOUNT),
+            account: on(Child::Install, ACCOUNT).spelling,
         }
     }
 
@@ -188,7 +191,12 @@ async fn act_install(declared: &Declared, context: &InstallContext) -> Result<()
         true,
     )?;
     let unit = &plan.prepared.unit;
-    let status_command = command_of(unit.name, &unit.scope, Child::Status, &unit.flags);
+    // A direct call can install a system service with no CLI route to its status.
+    let status_command = if !unit.scope.is_user() && !unit.flags.system_cli {
+        plan.prepared.backend.state_call(unit).report().to_owned()
+    } else {
+        command_of(unit.name, &unit.scope, Child::Status, &unit.flags)
+    };
     let result = ServiceInstall::of(&installed, output, logs, status_command);
     let extras = match &settings.installed {
         Some(installed) => {
@@ -298,8 +306,12 @@ async fn act_status(
         .user_output(settings)
         .or_else(|| output.map(Into::into));
     let system_note = prepared.is_system_instead()?.then(|| {
-        let command = system_command(run.name, Child::Status, &run.flags);
-        messages::installed_as_system_note(run.label, command)
+        if run.flags.system_cli {
+            let command = system_command(run.name, Child::Status, &run.flags);
+            messages::installed_as_system_note(run.label, command)
+        } else {
+            messages::system_service_only(run.label)
+        }
     });
     let mut read = read_status(
         declared,

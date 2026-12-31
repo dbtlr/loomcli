@@ -267,3 +267,91 @@ async fn every_example_and_suggested_command_runs_against_the_application_that_p
         assert_eq!(ran.status, 0, "{argv:?}: {}", ran.stderr);
     }
 }
+
+/// CLI discovery should look exactly as it would without the host bindings or their group.
+#[cfg(all(
+    feature = "manifest",
+    feature = "completion",
+    feature = "manpage",
+    feature = "skills"
+))]
+#[tokio::test]
+async fn options_without_cli_input_leave_no_usage_group_or_reference_entry() {
+    use loomcli_plugins::completion::completion;
+    use loomcli_plugins::manifest::manifest;
+    use loomcli_plugins::manpage::test_support::man_pages;
+    use loomcli_plugins::skills::command_references;
+    use loomcli_plugins::suggestions::suggestions;
+    let app = |bound| {
+        let mut kit =
+            Application::new("kit").plugins((help(), manifest(), completion(), suggestions()));
+        let mut list =
+            Command::new("list").option("tag", Opt::string().description("Filter by tag."));
+        if bound {
+            kit = kit.global_option("region", Opt::string().cli(false).env(["KIT_REGION"]));
+            list = list
+                .option(
+                    "profile",
+                    Opt::string()
+                        .cli(false)
+                        .required()
+                        .env(["KIT_PROFILE"])
+                        .short('p')
+                        .visible_aliases(["account"]),
+                )
+                .one_required(&["profile", "tag"]);
+        }
+        kit.command(list.action(|_: Context| async { Ok(()) }))
+    };
+    let bound = app(true);
+    let baseline = app(false);
+    for argv in [
+        &["list", "--help"][..],
+        &["list", "--manifest"],
+        &["completion", "__complete", "--", "list", "-"],
+        &["list", "--proflie"],
+    ] {
+        let actual = run(&bound, argv).await;
+        let expected = run(&baseline, argv).await;
+        assert_eq!(actual, expected, "{argv:?}");
+    }
+    let bound = bound.inspect().unwrap();
+    let baseline = baseline.inspect().unwrap();
+    assert_eq!(man_pages(&bound).unwrap(), man_pages(&baseline).unwrap());
+    assert_eq!(
+        command_references(&bound, [["list"]], false).unwrap(),
+        command_references(&baseline, [["list"]], false).unwrap()
+    );
+}
+
+#[tokio::test]
+async fn help_without_cli_input_produces_neither_page_nor_usage_hints() {
+    let app = page_command(vec![help().with_options(|edits| {
+        edits.named("help").cli(false);
+    })]);
+    let page = run(&app, &["show"]).await;
+    assert_eq!(page.status, 0);
+    assert!(hints(&page).is_empty(), "{}", page.stdout);
+    let error = run(&app, &["report", "--layout", "tall"]).await;
+    assert_eq!(error.status, 2);
+    assert!(hints(&error).is_empty(), "{}", error.stderr);
+}
+
+#[tokio::test]
+async fn a_rejected_environment_value_without_cli_input_has_no_value_suggestion() {
+    let app = Application::new("kit")
+        .plugins([loomcli_plugins::suggestions::suggestions()])
+        .option(
+            "profile",
+            Opt::string()
+                .cli(false)
+                .env(["PROFILE"])
+                .validate(one_of(["reader", "writer"])),
+        )
+        .action(|_: Context| async { Ok(()) });
+    let (error, _) =
+        crate::help_support::run_with(&app, MockFields::new().env("PROFILE", "readr"), None).await;
+    assert_eq!(error.status, 2);
+    assert!(error.stderr.contains("PROFILE"), "{}", error.stderr);
+    assert!(!error.stderr.contains("Did you mean"), "{}", error.stderr);
+}

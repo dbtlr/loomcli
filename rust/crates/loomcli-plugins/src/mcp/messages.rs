@@ -114,6 +114,27 @@ mod sentences {
         ])
     }
 
+    pub(super) fn in_the_way_without_force(app: &str, registration: &str) -> String {
+        format!(
+            "{} mcp install changed nothing, because a registration it did not make is in the way. Remove it with codex mcp remove {}.",
+            shown(app),
+            shown(registration)
+        )
+    }
+
+    pub(super) fn claude_add_failed_without_force(
+        app: &str,
+        registration: &str,
+        code: Option<i32>,
+    ) -> String {
+        let ended = call_ended("claude", "add", code);
+        let registration = shown(registration);
+        format!(
+            "{} could not register with claude, because {ended}. If claude already has a server named {registration}, remove it with claude mcp remove {registration} -s user.",
+            shown(app)
+        )
+    }
+
     /// No agent that starts.
     pub(super) fn no_agent(name: &str) -> String {
         let name = shown(name);

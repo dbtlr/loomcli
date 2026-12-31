@@ -103,3 +103,48 @@ async fn a_self_update_conflict_names_the_installed_options() {
     );
     std::fs::remove_dir_all(home).unwrap();
 }
+
+#[tokio::test]
+async fn hooks_without_cli_input_for_agent_omit_targeted_install_notes() {
+    let machine = crate::agent_hooks_support::machine(&["claude"]);
+    let hooks = loomcli_plugins::agent_hooks::agent_hooks([crate::agent_hooks_support::guide()])
+        .with_options(|edits| {
+            edits.named("agent").cli(false);
+        });
+    let (status, shown) = run(hooks.into(), &machine.home, &["hooks", "status"]).await;
+    assert_eq!(status, 0, "{shown}");
+    assert!(shown.contains("missing"), "{shown}");
+    assert!(!shown.contains("Run notes hooks install"), "{shown}");
+}
+
+#[cfg(all(feature = "mcp", feature = "help"))]
+#[tokio::test]
+async fn mcp_without_cli_input_for_http_and_force_omits_both_from_instructions() {
+    let sandbox = crate::skills_support::sandbox();
+    let mcp = loomcli_plugins::mcp::mcp().with_options(|edits| {
+        edits.named("http").cli(false);
+        edits.named("force").cli(false);
+    });
+    let app = Application::new("notes").plugins((loomcli_plugins::help::help(), mcp));
+    let page = crate::help_support::run(&app, &["mcp", "--help"]).await;
+    assert_eq!(page.status, 0, "{}", page.stderr);
+    assert!(!page.stdout.contains("--http"), "{}", page.stdout);
+    let fields = MockFields::new()
+        .argv(["mcp", "install", "--agent", "codex"])
+        .home(&sandbox.home)
+        .cwd(&sandbox.repo)
+        .platform("linux")
+        .program(["/home/me/.local/bin/notes"])
+        .script("codex", |_| async {
+            Ok(loomcli_testing::ProgramAnswer::new())
+        });
+    let (reply, _) = crate::help_support::run_with(&app, fields, None).await;
+    assert_eq!(reply.status, 1, "{}", reply.stderr);
+    assert!(
+        reply
+            .stderr
+            .ends_with("Remove it with codex mcp remove notes.\n"),
+        "{}",
+        reply.stderr
+    );
+}

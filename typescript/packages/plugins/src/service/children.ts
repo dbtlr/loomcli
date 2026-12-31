@@ -495,6 +495,9 @@ async function removeUnits(prepared: Prepared, files: readonly CommittedFile[]):
 function refuseSystemInstead(prepared: Prepared): void {
   const { child, label, name } = prepared.run;
   if (isSystemInstead(prepared)) {
+    if (prepared.run.spelled.system === undefined) {
+      throw new FatalError(servicePhrase('installedAsSystemOnly', label));
+    }
     const command = commandOf(
       { name, scope: { kind: 'system' }, spelled: prepared.run.spelled },
       child,

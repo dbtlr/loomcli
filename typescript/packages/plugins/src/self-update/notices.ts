@@ -82,7 +82,7 @@ const refreshOption = 'refresh-notice';
 
 /**
  * The words the refresh child runs after `host.program`, with the option as the application spells
- * it, or none where the Command holds no such option.
+ * it, or none when the option has no CLI spelling.
  */
 function refreshWords({
   graph,
@@ -90,7 +90,7 @@ function refreshWords({
 }: Pick<MiddlewareContext, 'graph' | 'ownOption'>): readonly string[] | undefined {
   const command = graph.root.children.find(({ name }) => name === commandName);
   const option = command && ownOption(refreshOption, command);
-  return option ? [commandName, reportedSpelling(option)] : undefined;
+  return option && option.cli !== false ? [commandName, reportedSpelling(option)] : undefined;
 }
 
 /** Whether a variable is set to something other than the empty string. */

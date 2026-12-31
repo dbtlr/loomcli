@@ -270,7 +270,8 @@ impl FileOptions {
         invoked_by: InvokedBy,
     ) -> Self {
         let named = |declared: &str| {
-            let OwnSpelling { name, spelling } = OwnSpelling::of(own_option(declared), declared);
+            let OwnSpelling { name, spelling, .. } =
+                OwnSpelling::of(own_option(declared), declared);
             OwnName {
                 spelling: match invoked_by {
                     InvokedBy::Name => name.clone(),

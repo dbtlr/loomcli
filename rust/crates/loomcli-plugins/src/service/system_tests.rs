@@ -2517,3 +2517,53 @@ async fn a_returned_path_outside_utf8_cannot_be_named_by_the_unit() {
         system.assert_nothing_written();
     }
 }
+
+#[tokio::test]
+async fn an_existing_system_service_without_cli_input_has_no_suggested_command() {
+    let system = SystemBox::linux();
+    installed(&system, Scenario::default()).await;
+    let scenario = || Scenario {
+        system_cli: false,
+        ..absent()
+    };
+    let note = "com.acme.notes is installed as a system service.";
+    assert_eq!(
+        run_system(&system, &["start"], scenario()).await,
+        failure(note)
+    );
+    let status = run_system(&system, &["status", "--check"], scenario()).await;
+    assert_eq!(status.status, 1);
+    assert_eq!(status.stderr, format!("{note}\n"));
+}
+
+#[tokio::test]
+async fn an_install_by_name_without_cli_input_offers_the_manager_status_command() {
+    use loomcli_core::{InvocationOutcome, InvocationValues, InvokeOptions};
+    for (platform, expected) in [
+        ("linux", "systemctl status com.acme.notes.service"),
+        ("darwin", "launchctl print system/com.acme.notes"),
+    ] {
+        let system = SystemBox::new(platform);
+        let mut scenario = Scenario {
+            system_cli: false,
+            ..Scenario::default()
+        };
+        let process = fixture::process_for(&system, &["install"], &mut scenario);
+        let app = application(&system, &mut scenario);
+        let result = app
+            .invoke(
+                &["service", "install"],
+                InvocationValues::new()
+                    .option("system", true)
+                    .option("account", "svc"),
+                InvokeOptions::new().view("json"),
+                Some(process),
+            )
+            .await;
+        let InvocationOutcome::Completed { output, .. } = result else {
+            panic!("the host can install a system service: {result:?}");
+        };
+        let installed: Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(installed["statusCommand"], expected);
+    }
+}

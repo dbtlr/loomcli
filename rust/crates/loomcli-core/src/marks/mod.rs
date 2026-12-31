@@ -107,11 +107,7 @@ pub(crate) fn check_mark_binding(
     let Some(binding) = binding else {
         return Ok(());
     };
-    if !option
-        .extensions
-        .descriptors()
-        .any(|descriptor| descriptor.identity == binding)
-    {
+    if !option.bound_to(Some(binding)) {
         return Ok(());
     }
     let marks = option.decl.marks();

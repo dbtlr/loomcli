@@ -62,5 +62,16 @@ await new Application('kit', {
     short: 'a',
     type: 'string',
   })
+  .command(
+    new Command('connect', { description: 'Show the selected profile.' })
+      .option('profile', {
+        cli: false,
+        description: 'Choose a connection profile.',
+        env: 'KIT_PROFILE',
+        required: true,
+        type: 'string',
+      })
+      .action(({ options, out }) => out.print(options.profile)),
+  )
   .command(pack)
   .run();

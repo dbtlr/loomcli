@@ -81,6 +81,10 @@ function cacheUnwritable(name: string, directory: string, option: string): strin
   return `${shown(name)} could not write its update cache to ${shownPath(directory)}. Free space there or check its permissions, then run self-update ${shown(option)} again.`;
 }
 
+function cacheUnwritableWithoutStep(name: string, directory: string): string {
+  return `${shown(name)} could not write its update cache to ${shownPath(directory)}. Free space there or check its permissions.`;
+}
+
 function digestConflict(asset: string, tag: string, repository: string): string {
   return `Release ${shown(tag)} of ${shown(repository)} lists ${shown(asset)} twice in its SHA256SUMS with different digests. Run self-update again once the release is fixed.`;
 }
@@ -378,6 +382,7 @@ export {
   binaryUnwritable,
   cacheNotAbsolute,
   cacheUnwritable,
+  cacheUnwritableWithoutStep,
   canInstall,
   canUpdate,
   channelConflict,

@@ -5,7 +5,14 @@
  */
 import type { Phrase } from '@loomcli/core';
 
+import { shown } from '../wording.js';
+import type { ServiceChild } from './messages.js';
 import { servicePhrase } from './phrases.js';
+
+/** What follows “run” in a correction when a system service has no CLI route. */
+function throughHost(child: ServiceChild): string {
+  return `the system service ${shown(child)} through the host`;
+}
 
 /**
  * The `-v` line once a service manager call that started ends, whatever its code: the program and
@@ -21,4 +28,4 @@ function ranCall(
   };
 }
 
-export { ranCall };
+export { ranCall, throughHost };

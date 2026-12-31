@@ -218,7 +218,7 @@ fn a_passthrough_field_rejects_facts_other_than_description_at_the_key() {
     assert_eq!(
         inputs_fault("struct I { #[passthrough(unknown)] tail: Vec<String> }"),
         pair(
-            "unknown input fact `unknown`; the facts are `name`, `description`, `short`, \
+            "unknown input fact `unknown`; the facts are `name`, `description`, `cli`, `short`, \
              `short_only`, `aliases`, `visible_aliases`, `hidden`, `deprecated`, `control`, `count`, `polarity`, \
              `validate`, `validate_omitted`, `default`, `implied`, `last_wins`, `arity`, `required`, `non_interactive`, \
              `env`, `env_delimiter`, `env_allow_empty`, `extensions`, `stdin`, `min`, `max`, \

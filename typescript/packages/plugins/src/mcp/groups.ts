@@ -86,7 +86,7 @@ function requirementConstraint(option: OptionNode, needed: readonly OptionNode[]
 /**
  * The constraints of one requirement. An excluded option is never supplied in a call, so its
  * requirement constrains nothing. One that excludes a needed option is a build fault, and one with
- * a hidden, control, or externally bound member stays a rule the run checks alone.
+ * an unexposed or externally bound member stays a rule the run checks alone.
  */
 function requirementSchemas(members: readonly OptionNode[]): Schema[] {
   const [option, ...needed] = members;
@@ -119,7 +119,7 @@ function constraints(
 /**
  * The constraints a tool's schema states for the Command's option groups. An excluded member is
  * never supplied in a call, so a group constrains the members the tool lists. A group that also
- * holds a hidden or control member, which a call may still fill from the server's sources, stays a
+ * holds a member the tool does not expose, which a call may still fill from the server's sources, stays a
  * rule the run checks alone, and so does a `requiredTogether` group that excludes some members,
  * which the build-fault hook rejects. A requirement follows `requirementSchemas`.
  */

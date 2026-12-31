@@ -231,8 +231,12 @@ impl Prepared<'_> {
     /// Refuses a child that would act on the user's service when only the system's is installed.
     pub(super) fn refuse_system_instead(&self, child: Child) -> Result<(), Error> {
         if self.is_system_instead()? {
-            let command = system_command(self.unit.name, child, &self.unit.flags);
-            let sentence = messages::installed_as_system(self.unit.label, command);
+            let sentence = if self.unit.flags.system_cli {
+                let command = system_command(self.unit.name, child, &self.unit.flags);
+                messages::installed_as_system(self.unit.label, command)
+            } else {
+                messages::system_service_only(self.unit.label)
+            };
             return Err(FatalError::new(sentence).into());
         }
         Ok(())

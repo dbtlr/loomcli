@@ -9,11 +9,26 @@ mod sentences {
     /// The failure of folders the record does not list that are in the way, with the steps that
     /// force past them.
     pub(super) fn in_the_way(name: &str, verb: &str, steps: &[String]) -> String {
+        let name = shown(name);
+        let verb = shown(verb);
+        let remedy = if steps.is_empty() {
+            "remove them.".to_owned()
+        } else {
+            format!(
+                "remove them or run {} to replace them.",
+                shown(&steps.join(" and "))
+            )
+        };
         format!(
-            "{name} skills {verb} changed nothing, because folders it did not install, or whose command references changed since it installed them, are in the way. Copy any file you want to keep out of them, then remove them or run {steps} to replace them.",
-            name = shown(name),
-            verb = shown(verb),
-            steps = shown(&steps.join(" and "))
+            "{name} skills {verb} changed nothing, because folders it did not install, or whose command references changed since it installed them, are in the way. Copy any file you want to keep out of them, then {remedy}"
+        )
+    }
+
+    pub(super) fn global_folder(name: &str, folder: &Path) -> String {
+        format!(
+            "{} is the folder {} skills install keeps for your home folder. Run the command inside a repository.",
+            shown_path(folder),
+            shown(name)
         )
     }
 
@@ -95,6 +110,14 @@ mod sentences {
             shown(name),
             shown(skill),
             shown(install)
+        )
+    }
+
+    pub(super) fn skill_not_installed(name: &str, skill: &str) -> String {
+        format!(
+            "{} also has the skill {}, which is not installed.",
+            shown(name),
+            shown(skill)
         )
     }
 
@@ -213,6 +236,15 @@ mod sentences {
     pub(super) const SKILLS_REFRESH_SKIPPED: &str =
         "Skipped the skills refresh: nothing is installed.";
 
+    pub(super) fn leave_out_directory(directory: &str) -> String {
+        format!("Leave out {}.", escape_control_characters(directory))
+    }
+
+    pub(super) fn directory_needs_project_install(directory: &str) -> String {
+        let directory = escape_control_characters(directory);
+        format!("Option \"{directory}\" needs a project install. Leave out {directory}.")
+    }
+
     pub(super) fn directory_without_project_issue(directory: &str, project: &str) -> String {
         format!(
             "Add {project}, or leave out {directory}.",
@@ -287,6 +319,23 @@ mod sentences {
         )
     }
 
+    pub(super) fn shared_without_agent(folder: &Path, target: &str) -> String {
+        format!(
+            "{} was left in place, because it is the same folder as the skill installed for {}.",
+            shown_path(folder),
+            shown(target)
+        )
+    }
+
+    pub(super) fn shared_modified_without_agent(name: &str, folder: &Path, target: &str) -> String {
+        format!(
+            "{} was left in place, because it is the same folder as the skill installed for {}, and command references in it changed since {} skills install wrote them.",
+            shown_path(folder),
+            shown(target),
+            shown(name)
+        )
+    }
+
     /// The failure of a child that cannot read whether the other target uses a folder it would
     /// remove.
     pub(super) fn shared_record_unreadable(
@@ -333,6 +382,14 @@ mod sentences {
         let directory = shown(directory);
         format!(
             "{name} skills status {project} would read {folder}, the folder {name} skills install keeps for your home folder. Run it inside a repository, name one with {directory}, or leave out {project}."
+        )
+    }
+
+    pub(super) fn obsolete_skill_without_agent(name: &str, folder: &Path) -> String {
+        format!(
+            "{} skills install recorded {}, a skill this version no longer declares.",
+            shown(name),
+            shown_path(folder)
         )
     }
 

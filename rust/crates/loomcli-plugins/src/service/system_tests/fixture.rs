@@ -307,6 +307,8 @@ pub(super) struct Scenario {
     /// Whether the application installs the service's `system` as `machine` and its `account` as
     /// `as-user`.
     pub(super) renamed: bool,
+    /// Whether operators can supply the system and account options.
+    pub(super) system_cli: bool,
 }
 
 impl Default for Scenario {
@@ -327,6 +329,7 @@ impl Default for Scenario {
             owner: uid(),
             plugins: Vec::new(),
             renamed: false,
+            system_cli: true,
         }
     }
 }
@@ -412,7 +415,12 @@ pub(super) fn application(system: &SystemBox, scenario: &mut Scenario) -> GroupA
     let plugin: AnyPlugin = settings
         .plugin_in(places_in(&system.root, scenario.owner))
         .into();
-    plugins.push(if scenario.renamed {
+    plugins.push(if !scenario.system_cli {
+        plugin.with_options(|edits| {
+            edits.named("system").cli(false);
+            edits.named("account").cli(false);
+        })
+    } else if scenario.renamed {
         plugin.with_options(|edits| {
             edits.named("system").rename("machine");
             edits.named("account").rename("as-user");
@@ -494,11 +502,15 @@ impl Script {
     }
 }
 
-/// Runs `notes service <argv>` as root in the sandbox, and records its calls in the sandbox.
-pub(super) async fn run_system(system: &SystemBox, argv: &[&str], mut scenario: Scenario) -> Ran {
+/// A mock process whose system folders, account database, and service managers live in the sandbox.
+pub(super) fn process_for(
+    system: &SystemBox,
+    argv: &[&str],
+    scenario: &mut Scenario,
+) -> Arc<loomcli_testing::MockProcess> {
     system.calls.lock().unwrap().clear();
     let script = Arc::new(Script {
-        answers: answers_of(system, argv, &mut scenario),
+        answers: answers_of(system, argv, scenario),
         used: Mutex::default(),
         calls: Arc::clone(&system.calls),
     });
@@ -532,7 +544,12 @@ pub(super) async fn run_system(system: &SystemBox, argv: &[&str], mut scenario: 
             }
         });
     }
-    let process = mock_process(fields);
+    mock_process(fields)
+}
+
+/// Runs `notes service <argv>` as root in the sandbox, and records its calls in the sandbox.
+pub(super) async fn run_system(system: &SystemBox, argv: &[&str], mut scenario: Scenario) -> Ran {
+    let process = process_for(system, argv, &mut scenario);
     let code = application(system, &mut scenario)
         .run(RunOptions::new().process(process.clone()))
         .await;

@@ -45,6 +45,7 @@ pub(super) struct Unit<'a> {
 #[derive(Clone, Debug)]
 pub(super) struct Flags {
     pub(super) system: Vec<(Child, String)>,
+    pub(super) system_cli: bool,
     pub(super) account: String,
 }
 

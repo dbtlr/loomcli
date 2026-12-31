@@ -45,6 +45,11 @@ function fieldsNeedEncoding(spelling: string, format: string, views: readonly st
   return `Option ${shownOption(spelling)} applies only to the ${viewsAnd(views)} output the formatter provides. Remove the option, or select ${viewsOr(views)} with ${shownOption(format)}.`;
 }
 
+/** The operator cannot select a view when the application has turned off CLI input for it. */
+function fieldsWithoutSelector(spelling: string, views: readonly string[]): string {
+  return `Option ${shownOption(spelling)} applies only to the ${viewsAnd(views)} output the formatter provides. Remove the option.`;
+}
+
 /** The fields an operator named, each quoted, joined as a list. */
 function shownFields(fields: readonly string[]): string {
   return fields.map((field) => `"${shown(field)}"`).join(', ');
@@ -127,6 +132,7 @@ export {
   fieldsIssue,
   fieldsNeedEncoding,
   fieldsNeedObjects,
+  fieldsWithoutSelector,
   formatIssue,
   noFieldsHeld,
   noRowFieldsHeld,

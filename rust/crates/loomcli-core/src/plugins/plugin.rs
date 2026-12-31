@@ -725,7 +725,7 @@ impl<O: EditablePlugin<L>, L> Plugin<O, L> {
     /// it attaches to Commands, and the ones its own Commands declare. The closure's editor follows
     /// the plugin's type, as [`EditablePlugin`] states, and always has `named(declared_name)`.
     ///
-    /// An edit gives an option another name, another short spelling, or other aliases, as
+    /// An edit changes an option’s name, CLI input, short spelling or aliases, as
     /// [`OptionEdit`](crate::OptionEdit) states, and holds wherever the plugin contributes the
     /// option. A name or a letter it gives up is free there. The plugin's own code still reads the
     /// option by its declared name; everyone else reads the new one. An edit always names the

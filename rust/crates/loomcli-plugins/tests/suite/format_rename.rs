@@ -333,3 +333,20 @@ async fn an_edit_replaces_or_removes_a_first_party_fixed_letter() {
     );
     assert_eq!(run(&app(None), &["shows", "--help"]).await.status, 0);
 }
+
+#[tokio::test]
+async fn the_refusal_skips_the_format_step_without_cli_input() {
+    let formatter = format().with_options(|edits| {
+        edits.named("format").cli(false);
+    });
+    let refused = run(
+        &plain(formatter, programme()),
+        &["shows", "--fields", "start"],
+    )
+    .await;
+    assert_eq!(refused.status, 2);
+    assert_eq!(
+        refused.stderr.lines().next().unwrap(),
+        "reel: Option \"--fields\" applies only to the json and jsonl output the formatter provides. Remove the option."
+    );
+}

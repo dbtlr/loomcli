@@ -21,13 +21,19 @@ fn notes_of(
     name: &str,
     agent: AgentHookAgent,
     declared: &Declared,
-    agent_option: &str,
+    agent_option: Option<&str>,
 ) -> Vec<Phrase> {
     let agent_name = agent.as_str();
     let state = match declared.state {
-        AgentHookState::Missing => Some(messages::missing_note(name, agent_name, agent_option)),
-        AgentHookState::Stale => Some(messages::stale_note(name, agent_name, agent_option)),
-        AgentHookState::Modified => Some(messages::modified_note(name, agent_name, agent_option)),
+        AgentHookState::Missing => {
+            agent_option.map(|option| messages::missing_note(name, agent_name, option))
+        }
+        AgentHookState::Stale => {
+            agent_option.map(|option| messages::stale_note(name, agent_name, option))
+        }
+        AgentHookState::Modified => {
+            agent_option.map(|option| messages::modified_note(name, agent_name, option))
+        }
         AgentHookState::Current => declared
             .recorded
             .is_none()
@@ -45,7 +51,7 @@ fn row(
     name: &str,
     survey: &Survey<'_>,
     declared: &Declared,
-    agent_option: &str,
+    agent_option: Option<&str>,
 ) -> AgentHookStatus {
     let notes = notes_of(name, survey.agent.name, declared, agent_option);
     AgentHookStatus {
@@ -64,7 +70,7 @@ fn row(
 fn notices_of<'a>(
     name: &'a str,
     survey: &'a Survey<'_>,
-    agent_option: &'a str,
+    agent_option: Option<&'a str>,
 ) -> impl Iterator<Item = Phrase> + 'a {
     survey.unwritten.iter().filter_map(move |unwritten| {
         let entry = &unwritten.entry.entry;
@@ -72,14 +78,10 @@ fn notices_of<'a>(
         let file = &unwritten.entry.recorded.path;
         let agent = survey.agent.name.as_str();
         match unwritten.held {
-            Held::Equal => Some(messages::unwritten_hook(
-                name,
-                event,
-                matcher,
-                agent,
-                file,
-                agent_option,
-            )),
+            Held::Equal => Some(match agent_option {
+                Some(option) => messages::unwritten_hook(name, event, matcher, agent, file, option),
+                None => messages::unwritten_hook_without_agent(name, event, matcher, file),
+            }),
             Held::Changed => Some(messages::unwritten_hook_changed(name, event, matcher, file)),
             Held::Gone => None,
         }
@@ -104,6 +106,10 @@ pub(super) async fn hooks_status(
         let skipped = messages::skipped_agent(agent.name.as_str(), &agent.directory);
         run.out.info(&skipped).await?;
     }
+    let agent_option = run
+        .agent_option
+        .cli
+        .then_some(run.agent_option.spelling.as_str());
     Ok(Report {
         rows: surveys
             .iter()
@@ -111,12 +117,12 @@ pub(super) async fn hooks_status(
                 survey
                     .declared
                     .iter()
-                    .map(|declared| row(run.name, survey, declared, &run.agent_option.spelling))
+                    .map(|declared| row(run.name, survey, declared, agent_option))
             })
             .collect(),
         notices: surveys
             .iter()
-            .flat_map(|survey| notices_of(run.name, survey, &run.agent_option.spelling))
+            .flat_map(|survey| notices_of(run.name, survey, agent_option))
             .collect(),
     })
 }

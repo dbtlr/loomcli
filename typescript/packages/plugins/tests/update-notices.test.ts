@@ -265,8 +265,8 @@ interface Scenario {
   readonly env?: Record<string, string>;
   readonly tty?: { readonly stdout: boolean; readonly stderr: boolean };
   readonly notices?: false | NoticeSettings;
-  /** The name the application gives the plugin's `refresh-notice` option. */
-  readonly refreshName?: string;
+  /** The name of the refresh option, or false to turn off CLI input for it. */
+  readonly refreshName?: string | false;
   /** Where the help plugin sits beside `selfUpdate()`, when the application installs it. */
   readonly help?: 'before' | 'after';
   readonly restyle?: boolean;
@@ -800,6 +800,14 @@ test('a fresh cache with an extra member and its members reordered reads the sam
   await sleep(quiet);
   expect(childEvents(box)).toEqual([]);
   expect(readFileSync(box.file, 'utf8')).toBe(line);
+});
+
+test('no refresh is recorded or started when the child could not use the refresh option', async () => {
+  const box = sandbox();
+  const result = await run(box, ['add'], { refreshName: false });
+  expect(result.status).toBe(0);
+  expect(childEvents(box)).toEqual([]);
+  expect(existsSync(box.file)).toBe(false);
 });
 
 test('the refresh child starts with the name the application gave its option', async () => {

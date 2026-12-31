@@ -1298,3 +1298,68 @@ async fn a_registration_refuses_a_program_path_outside_utf8_before_it_calls_an_a
         );
     }
 }
+
+/// The tool and the call agree on the caller's keys. Only explicit exclusion stops a server fill.
+#[tokio::test]
+async fn the_server_supplies_options_without_cli_input_and_rejects_caller_overrides() {
+    let seen = Observed::default();
+    let action = seen.clone();
+    let app = Application::new("kit")
+        .plugins([mcp()])
+        .global_option("region", Opt::string().cli(false).env(["KIT_REGION"]))
+        .command(
+            Command::new("list")
+                .extend([opted()])
+                .option(
+                    "profile",
+                    Opt::string().cli(false).required().env(["KIT_PROFILE"]),
+                )
+                .option("tag", Opt::string())
+                .one_required(&["profile", "tag"])
+                .action(move |ctx: Context| {
+                    let action = action.clone();
+                    async move {
+                        let profile = ctx.option::<Option<String>>("profile")?.unwrap();
+                        let region = ctx.option::<Option<String>>("region")?.unwrap();
+                        action.report(format!("{profile} in {region}"));
+                        Ok(())
+                    }
+                }),
+        );
+    let tools = tools_of(&app).await;
+    let schema = &tool_named(&tools, "list").unwrap()["inputSchema"];
+    assert_eq!(
+        schema,
+        &json!({
+            "type": "object", "properties": { "tag": { "type": "string" } },
+            "additionalProperties": false,
+        })
+    );
+    let mut session = launch(
+        &app,
+        Launch {
+            env: vec![
+                ("KIT_REGION".into(), "east".into()),
+                ("KIT_PROFILE".into(), "reader".into()),
+            ],
+            ..Launch::default()
+        },
+    );
+    for key in ["profile", "region"] {
+        session.send(&call(1, "list", Some(json!({(key): "override"}))));
+        let result = session.next().await;
+        assert_eq!(result["result"]["isError"], true);
+        assert_eq!(
+            result["result"]["content"][0]["text"],
+            format!(
+                "Tool \"list\" takes no argument \"{key}\". Use a property its input schema lists."
+            )
+        );
+        assert!(seen.lines().is_empty());
+    }
+    session.send(&call(2, "list", None));
+    let result = session.next().await;
+    assert_eq!(result["result"]["isError"], false);
+    assert_eq!(seen.lines(), ["reader in east"]);
+    session.close().await;
+}

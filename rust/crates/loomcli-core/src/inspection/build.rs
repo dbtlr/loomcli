@@ -14,7 +14,7 @@ use crate::failures::DeclarationError;
 use crate::inputs::table::{self, Table, distinct_aliases};
 use crate::inputs::{ArgumentDecl, OptionDecl};
 use crate::invocation::parse::{
-    Grammar, GrammarCommand, OwnSpelling, Slot, SpellingTable, table_entries,
+    Entry, Grammar, GrammarCommand, OwnSpelling, Slot, SpellingTable, table_entries,
 };
 use crate::marks::RequiredWhen;
 use crate::shipping::ReleaseFacts;
@@ -106,7 +106,8 @@ fn build(application: &Arc<ApplicationDeclaration>) -> Result<Arc<CommandGraph>,
         root,
         Vec::new(),
         Some(application.description.clone()),
-        (&globals_entries, &application.globals),
+        &globals_entries,
+        application,
     )?;
     Ok(Arc::new_cyclic(|graph| CommandGraph {
         configuration: application
@@ -150,9 +151,16 @@ fn command_node(
     command: &CommandDeclaration,
     path: Vec<String>,
     description: Option<Option<String>>,
-    (globals, plugin_globals): (&SpellingTable, &[OptionInput]),
+    globals: &SpellingTable,
+    application: &ApplicationDeclaration,
 ) -> Result<(Arc<CommandNode>, Arc<GrammarCommand>), DeclarationError> {
     let table = command.local_table(&path)?;
+    super::option_sources::check(
+        command,
+        &path,
+        application.source.as_ref().map(|source| source.binding),
+    )?;
+    let plugin_globals = &application.globals;
     let mut children = Vec::new();
     let mut grammar_children = Vec::new();
     let mut routes = Vec::new();
@@ -160,7 +168,7 @@ fn command_node(
         let name = child.name.clone().unwrap_or_default();
         let mut child_path = path.clone();
         child_path.push(name.clone());
-        let (node, grammar) = command_node(child, child_path, None, (globals, plugin_globals))?;
+        let (node, grammar) = command_node(child, child_path, None, globals, application)?;
         let index = grammar_children.len();
         routes.push((name.clone(), index));
         routes.extend(child.aliases.iter().map(|alias| (alias.clone(), index)));
@@ -171,6 +179,7 @@ fn command_node(
     spellings.extend(table_entries(&table, false));
     let grammar = |node: &Arc<CommandNode>| GrammarCommand {
         table: spellings,
+        named_only: named_only(command, plugin_globals),
         children: grammar_children,
         routes,
         arguments: command
@@ -232,6 +241,36 @@ fn command_node(
     Ok((node, grammar))
 }
 
+/// Retain the same lowering rules when an option gives up all its CLI spellings. Like the
+/// parser, a named call can supply both Boolean values only for `Polarity::Both`.
+fn named_only(command: &CommandDeclaration, globals: &[OptionInput]) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    let scoped = globals
+        .iter()
+        .map(|option| (option, true))
+        .chain(command.options().map(|option| (option, false)));
+    for (option, global) in scoped {
+        if !option.decl.facts().no_cli {
+            continue;
+        }
+        let entry = |form, role| Entry {
+            name: option.name.clone(),
+            global,
+            form,
+            last_wins: option.decl.last_wins(),
+            role,
+        };
+        entries.push(entry(table::positive_form(&option.decl), table::Role::Long));
+        if option.decl.polarity() == Some(crate::Polarity::Both) {
+            entries.push(entry(
+                table::Form::Boolean { value: false },
+                table::Role::Negative,
+            ));
+        }
+    }
+    entries
+}
+
 /// The spellings a plugin's remap words can use for its own options beside the ones the Command's
 /// table holds: the long spellings each renamed option would have under its declared name, and then
 /// each letter, name, and alias an edit took. The first match wins, so a declared name is meant
@@ -243,6 +282,9 @@ fn own_spellings(command: &CommandDeclaration, globals: &[OptionInput]) -> Vec<O
         let Some(contributor) = &option.contributor else {
             continue;
         };
+        if option.decl.facts().no_cli {
+            continue;
+        }
         let own = |declared: String, public: String| OwnSpelling {
             identity: contributor.identity.to_string(),
             declared,
@@ -364,6 +406,7 @@ fn option_node(option: &OptionInput, table: &Table) -> OptionNode {
         OptionDecl::String(config) => OptionNode::String(StringOptionNode {
             aliases,
             visible_aliases,
+            cli: !facts.no_cli,
             control: facts.control,
             deprecated: facts.deprecated.clone(),
             description: facts.description.clone(),
@@ -399,6 +442,7 @@ fn option_node(option: &OptionInput, table: &Table) -> OptionNode {
         OptionDecl::Content(config) => OptionNode::Content(ContentOptionNode {
             aliases,
             visible_aliases,
+            cli: !facts.no_cli,
             control: facts.control,
             deprecated: facts.deprecated.clone(),
             description: facts.description.clone(),
@@ -426,6 +470,7 @@ fn option_node(option: &OptionInput, table: &Table) -> OptionNode {
         OptionDecl::Boolean(config) => OptionNode::Boolean(BooleanOptionNode {
             aliases,
             visible_aliases,
+            cli: !facts.no_cli,
             control: facts.control,
             deprecated: facts.deprecated.clone(),
             description: facts.description.clone(),
@@ -447,6 +492,7 @@ fn option_node(option: &OptionInput, table: &Table) -> OptionNode {
         OptionDecl::Count(config) => OptionNode::Count(CountOptionNode {
             aliases,
             visible_aliases,
+            cli: !facts.no_cli,
             control: facts.control,
             deprecated: facts.deprecated.clone(),
             description: facts.description.clone(),

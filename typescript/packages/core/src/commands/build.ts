@@ -27,6 +27,7 @@ import {
   localScope,
   optionsOf,
 } from './inputs.js';
+import { checkOptionSources } from './option-sources.js';
 import type { Declared, CommandState } from './state.js';
 import { layerOf } from './subjects.js';
 import type {
@@ -252,6 +253,7 @@ export function buildCommand<Args, Options, Globals>(
     ...localScope(name, context.path, context.contributor),
     foreign: new Set(foreign),
   });
+  const configured = checkOptionSources(hooked, context);
   const table: SpellingTable = new Map([...tableEntries(options, false), ...globals.table]);
   const children = new Map<string, BuiltCommand>();
   const routes = new Map<string, RoutedChild>();
@@ -278,6 +280,7 @@ export function buildCommand<Args, Options, Globals>(
     arguments: slots,
     attached: new Set(hookInputs.map(({ input }) => input)),
     children,
+    configured,
     contributor: context.contributor,
     deprecated: facts.deprecated,
     description: facts.description,

@@ -1,4 +1,4 @@
-projections mcp · Serve this application's tools to an MCP client, over stdin and stdout or, with --http, over HTTP.
+projections mcp · Serve this application's tools to an MCP client.
 
 USAGE
   projections mcp [options]

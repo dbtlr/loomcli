@@ -96,6 +96,7 @@ struct Valued<T> {
 struct FieldAttributes {
     name: Option<Valued<LitStr>>,
     description: Option<Valued<LitStr>>,
+    cli: Option<Valued<syn::LitBool>>,
     short: Option<Valued<Expr>>,
     short_only: Option<Span>,
     aliases: Option<Valued<Expr>>,
@@ -133,9 +134,10 @@ struct FieldAttributes {
 
 /// Every fact the grammar knows, and what it is a fact of, for the sentence that rejects it on a
 /// field of another kind.
-const FACTS: [(&str, &str); 33] = [
+const FACTS: [(&str, &str); 34] = [
     ("name", "an option or an argument"),
     ("description", "an input"),
+    ("cli", "an option"),
     ("short", "an option"),
     ("short_only", "an option"),
     ("aliases", "an option"),
@@ -170,9 +172,10 @@ const FACTS: [(&str, &str); 33] = [
 ];
 
 /// The facts every option kind takes.
-const OPTION_FACTS: [&str; 11] = [
+const OPTION_FACTS: [&str; 12] = [
     "name",
     "description",
+    "cli",
     "short",
     "short_only",
     "aliases",
@@ -234,6 +237,7 @@ fn parse_fact(facts: &mut FieldAttributes, meta: &ParseNestedMeta<'_>) -> syn::R
     match key.as_str() {
         "name" => set_value(&mut facts.name, meta, &key),
         "description" => set_value(&mut facts.description, meta, &key),
+        "cli" => set_value(&mut facts.cli, meta, &key),
         "short" => set_value(&mut facts.short, meta, &key),
         "short_only" => set_flag(&mut facts.short_only, meta, &key),
         "aliases" => set_value(&mut facts.aliases, meta, &key),
@@ -968,6 +972,10 @@ fn shared_option_setters(facts: &FieldAttributes, description: Option<&LitStr>) 
     let mut calls = TokenStream::new();
     if let Some(description) = description {
         calls.extend(quote!(.description(#description)));
+    }
+    if let Some(cli) = &facts.cli {
+        let cli = &cli.value;
+        calls.extend(quote!(.cli(#cli)));
     }
     if let Some(short) = &facts.short {
         let short = &short.value;

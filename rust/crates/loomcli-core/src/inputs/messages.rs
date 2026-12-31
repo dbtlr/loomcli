@@ -60,6 +60,18 @@ mod sentences {
 
     fn option_fix(fix: &OptionFix) -> String {
         match fix {
+            OptionFix::Host {
+                variable,
+                configuration,
+            } => match (variable, configuration) {
+                (Some(variable), true) => format!(
+                    "Set {} in the environment or set the option in the configuration.",
+                    quoted(variable)
+                ),
+                (Some(variable), false) => format!("Set {} in the environment.", quoted(variable)),
+                (None, true) => "Set it in the configuration.".to_owned(),
+                (None, false) => "Supply it through the application.".to_owned(),
+            },
             OptionFix::Spellings(spellings) => {
                 let names: Vec<String> = spellings.iter().map(|name| quoted(name)).collect();
                 format!("Supply {}.", escape_control_characters(&names.join(" or ")))
@@ -100,7 +112,7 @@ mod sentences {
         format!(
             "{} is required{}. {}",
             input_subject(subject),
-            when_not_interactive(conditional),
+            when_not_interactive(conditional && !matches!(fix, OptionFix::Host { .. })),
             option_fix(fix)
         )
     }

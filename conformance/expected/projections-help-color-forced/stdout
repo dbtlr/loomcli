@@ -19,7 +19,7 @@
   [33mhelp[39m                  Show help for a command.
   [33mping[39m                  Answer with a short report.
   [33mcompletion[39m [90;3m<command>[39;23m  Print or install a shell completion script.
-  [33mmcp[39m [90;3m[command][39;23m         Serve this application's tools to an MCP client, over stdin and stdout or, with --http, over HTTP.
+  [33mmcp[39m [90;3m[command][39;23m         Serve this application's tools to an MCP client.
   [33mmanpage[39m [90;3m<command>[39;23m     Write or install the man pages.
 
 [90mOPTIONS[39m

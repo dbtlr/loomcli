@@ -478,3 +478,27 @@ test.each([
   await expect(app.run({ process: mock })).resolves.toBe(0);
   expect(answered instanceof Date ? answered.toISOString() : answered).toBe(output);
 });
+
+test('a question linked to an option without CLI input never prompts, even at a terminal', async () => {
+  const app = new Application('kit')
+    .option('connection', { cli: false, env: 'APP_CONNECTION', type: 'string' })
+    .action(async (context) => {
+      expect(context.interactive).toBe(true);
+      const connection = await text(context, {
+        message: 'Choose a connection',
+        option: 'connection',
+      });
+      await context.out.print(connection ?? 'none');
+    });
+  const terminal = { columns: 80, keys: ['override\r'], rows: 24 };
+  const supplied = mockProcess({ env: { APP_CONNECTION: 'reader' }, terminal });
+  await expect(app.run({ process: supplied })).resolves.toBe(0);
+  expect(supplied.stdout.text).toBe('reader\n');
+  expect(supplied.stderr.text).toBe('');
+  const missing = mockProcess({ terminal });
+  await expect(app.run({ process: missing })).resolves.toBe(2);
+  expect(missing.stderr.text).toContain(
+    'Option "connection" is required. Set "APP_CONNECTION" in the environment.',
+  );
+  expect(missing.stderr.text).not.toContain('Choose a connection');
+});

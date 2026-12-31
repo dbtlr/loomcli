@@ -13,7 +13,7 @@ import {
 } from '../failures/errors.js';
 import type { InputDeclaration, OptionInput } from '../inputs/declarations.js';
 import { emptyValues, isDeclaredName, isSupplied, longSpellingsOf } from '../inputs/options.js';
-import type { OptionValues, SpellingTable, TableSpelling } from '../inputs/options.js';
+import type { OptionForm, OptionValues, SpellingTable, TableSpelling } from '../inputs/options.js';
 import { ownOption } from '../inputs/own-names.js';
 import type { Phrase } from '../localization/phrase.js';
 import type { OptionClaim, UnknownOption } from '../plugins/types.js';
@@ -108,7 +108,7 @@ interface WordContext {
 }
 
 /** Whether an option collects every occurrence: a multiple string option. */
-function collects(option: TableSpelling): boolean {
+function collects(option: OptionForm): boolean {
   return option.type === 'string' && option.multiple;
 }
 
@@ -591,12 +591,17 @@ function hold(state: ReadState, error: LoomError, global: boolean): false {
   return false;
 }
 
+// A named call can supply a value without ever spelling an option.
+type SuppliedOccurrence = Pick<Occurrence & { kind: 'value' }, 'implied' | 'value'> & {
+  option: OptionForm;
+};
+
 /**
  * Records one supplied value in the map its kind and its declaration decide: a count adds its
  * occurrence, and a bare spelling's implied value notes its position, so validation supplies the
  * prepared output there.
  */
-function write(values: OptionValues, occurrence: Occurrence & { kind: 'value' }): void {
+function write(values: OptionValues, occurrence: SuppliedOccurrence): void {
   const { option, value } = occurrence;
   const { name } = option;
   if (typeof value === 'boolean') {
@@ -614,11 +619,7 @@ function write(values: OptionValues, occurrence: Occurrence & { kind: 'value' })
  * Notes the position a bare spelling's implied value took. A scalar's value replaces a last-wins
  * option's earlier one, so its note holds the last occurrence alone, and an explicit value clears it.
  */
-function noteImplied(
-  values: OptionValues,
-  occurrence: Occurrence & { kind: 'value' },
-  position: number,
-): void {
+function noteImplied(values: OptionValues, occurrence: SuppliedOccurrence, position: number): void {
   const { option } = occurrence;
   const earlier = collects(option) ? (values.implied.get(option.name) ?? []) : [];
   if (occurrence.implied) {
@@ -633,7 +634,7 @@ function noteImplied(
  * option's list. The list belongs to this read, so a later occurrence appends to it, as
  * `writeString` appends a repeated word.
  */
-function writeTuple(values: OptionValues, option: TableSpelling, words: readonly string[]): void {
+function writeTuple(values: OptionValues, option: OptionForm, words: readonly string[]): void {
   const tuples = collects(option) ? values.tuples.get(option.name) : undefined;
   if (tuples) {
     tuples.push([...words]);
@@ -646,7 +647,7 @@ function writeTuple(values: OptionValues, option: TableSpelling, words: readonly
  * Records one string value: the option's one value, or the next of a multiple option's list.
  * Answers the position the value took, `0` for a scalar and its index in the list otherwise.
  */
-function writeString(values: OptionValues, option: TableSpelling, value: string): number {
+function writeString(values: OptionValues, option: OptionForm, value: string): number {
   const { name } = option;
   if (!collects(option)) {
     values.strings.set(name, value);
@@ -1715,6 +1716,7 @@ export type {
   BoundArguments,
   Occurrence,
   ParsedInvocation,
+  SuppliedOccurrence,
   Routed,
   TypedWords,
   UnknownRouting,

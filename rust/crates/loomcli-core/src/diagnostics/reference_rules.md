@@ -1,5 +1,6 @@
 <!-- The @loomcli/core section of docs/core/diagnostics.md, copied verbatim from
-the TypeScript reference at v0.20.0 (4672a4119608c254494a280669e910f55fc38f8f).
+the TypeScript reference at v0.20.0 (4672a4119608c254494a280669e910f55fc38f8f),
+with later rules added alongside their TypeScript declarations.
 The rule wording test in diagnostics/tests.rs compares core's rule constants with it. -->
 
 ## @loomcli/core
@@ -139,6 +140,10 @@ The rule wording test in diagnostics/tests.rs compares core's rule constants wit
 ### @loomcli/core/option-group
 
 **Invalid option group.** An option group relates already-declared local options. Its members must be distinct and its rules must permit those options to be used.
+
+### @loomcli/core/option-without-source
+
+**Option has no source.** A required option or option group must have a way to receive a value when the Command runs from the command line.
 
 ### @loomcli/core/optional-argument-last
 

@@ -124,8 +124,11 @@ async function refuseNameInTheWay(
     await run.warn(mcpPhrase('nameHeld', namesOf(run), agent.name));
   }
   if (held.size > none) {
+    const replace = run.spell.typed(['mcp', 'install'], 'force');
     throw new FatalError(
-      mcpPhrase('registrationInTheWay', namesOf(run), run.spell.typed(['mcp', 'install'], 'force')),
+      replace === undefined
+        ? mcpPhrase('registrationNeedsRemoval', namesOf(run))
+        : mcpPhrase('registrationInTheWay', namesOf(run), replace),
     );
   }
 }
@@ -191,14 +194,12 @@ async function commit({ agent, command, record, run }: Registering): Promise<voi
 async function failAdd(registering: Registering, answer: Answer, removed: boolean): Promise<never> {
   await warnOutput(registering.run, answer);
   restoreRecord(registering, removed);
+  const { agent, run } = registering;
+  const force = run.spell.typed(['mcp', 'install'], 'force');
   throw new FatalError(
-    mcpPhrase(
-      'addFailed',
-      namesOf(registering.run),
-      registering.agent.name,
-      codeOf(answer),
-      registering.run.spell.typed(['mcp', 'install'], 'force'),
-    ),
+    force === undefined
+      ? mcpPhrase('addFailedWithoutForce', namesOf(run), agent.name, codeOf(answer))
+      : mcpPhrase('addFailed', namesOf(run), agent.name, codeOf(answer), force),
   );
 }
 
