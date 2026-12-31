@@ -115,7 +115,7 @@ Feature `version`; `version()`, with `.postfix(text)`.
 
 ### Formatter
 
-Feature `format`; `format()`, with `.short(letter)`, and `.with_options(...)` to change their names, short spellings, and aliases.
+Feature `format`; `format()`, with `.short(letter)`, and `.with_options(...)` to change their names, CLI exposure, short spellings, and aliases.
 
 - **Operator:** `--format <view>` on every Command that declares a result selects one of its views, such as `table` or `records`.
   Use `--fields` to select top-level keys in a formatter-provided JSON view, or use the hidden `--format` on a group root to select JSON or JSON Lines for failures. See [formatter options](../design/core-api.md#formatter-options).

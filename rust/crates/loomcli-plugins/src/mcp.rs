@@ -185,9 +185,7 @@ mod plugin {
     /// children install, uninstall, and print a configuration.
     fn mcp_command(settings: McpSettings) -> Command<ServeInputs> {
         Command::new("mcp")
-            .description(
-                "Serve this application's tools to an MCP client, over stdin and stdout or, with --http, over HTTP.",
-            )
+            .description("Serve this application's tools to an MCP client.")
             .inputs::<ServeInputs>()
             .command(install_command())
             .command(uninstall_command())

@@ -174,7 +174,7 @@ mod plugin {
         if !failure.is::<UsageError>() || context.invoked_by != InvokedBy::Argv {
             return Vec::new();
         }
-        let Some(option) = context.own_option("help") else {
+        let Some(option) = context.own_option("help").filter(|node| node.cli()) else {
             return Vec::new();
         };
         let spelling = reported_spelling(&option);

@@ -15,8 +15,16 @@ const missingInput = registerRule('@loomcli/core/missing-input-name', {
 });
 
 const named = new WeakSet<Host>();
+const configured = new WeakMap<Host, ReadonlySet<string>>();
 
-function rememberInputNames(host: Host, invokedBy: 'argv' | 'name'): void {
+function rememberInputNames(
+  host: Host,
+  invokedBy: 'argv' | 'name',
+  bindings: ReadonlySet<string>,
+): void {
+  if (bindings.size > 0) {
+    configured.set(host, bindings);
+  }
   if (invokedBy === 'name') {
     named.add(host);
   }
@@ -89,7 +97,14 @@ function missingInputError(
       ? { kind: 'spellings', spellings: forms }
       : valueFix;
   return new InputError(
-    inputPhrase('requiredOption', { kind: 'option', spelling }, !context.interactive, fix),
+    option.cli === false
+      ? inputPhrase(
+          'requiredHostOption',
+          { kind: 'option', spelling },
+          option.env[0],
+          configured.get(context.host)?.has(option.name) === true,
+        )
+      : inputPhrase('requiredOption', { kind: 'option', spelling }, !context.interactive, fix),
     [
       {
         input: { global: false, kind: 'option', name: option.name },

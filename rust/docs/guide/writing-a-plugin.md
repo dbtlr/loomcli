@@ -305,7 +305,7 @@ The [shared contract](../../../docs/core/lifecycle-hooks.md#attaching-an-option-
 
 ### The names your code reads
 
-An application can give any option you contribute another name, short spelling, or aliases with `with_options`: a global option, an attached one, or one of your Commands'. Your code needs no change, because it reads your own options by the names it declares, whatever the application chose:
+An application can change the name, CLI exposure, short spelling, or aliases of any option you contribute with `with_options`: a global option, an attached one, or one of your Commands'. Your code needs no change, because it reads your own options by the names it declares, whatever the application chose:
 
 ```rust
 use loomcli_core::{

@@ -96,7 +96,7 @@ pub(crate) fn resolve_link<I, R: 'static>(
         ));
     }
     let command = &context.command;
-    let (supplied, declared, missing) = match link {
+    let (supplied, declared, interactive) = match link {
         None => {
             if !context.interactive {
                 let mut words = vec![context.graph.name.clone()];
@@ -140,7 +140,7 @@ pub(crate) fn resolve_link<I, R: 'static>(
             (
                 context.supplied.args.get(name).cloned(),
                 argument.default.as_ref().map(|value| value.value.clone()),
-                link,
+                context.interactive,
             )
         }
         Some(ValueLink::Option { name, .. }) => {
@@ -176,16 +176,21 @@ pub(crate) fn resolve_link<I, R: 'static>(
                 OptionNode::String(string) => string.default.as_ref().map(|d| d.value.clone()),
                 _ => None,
             };
-            (context.supplied.options.get(name).cloned(), declared, link)
+            // A linked question must not display or replace a value the host alone can supply.
+            (
+                context.supplied.options.get(name).cloned(),
+                declared,
+                context.interactive && option.cli(),
+            )
         }
         Some(_) => return Ok(Resolved::Answered),
     };
     let present = is_supplied(supplied.as_ref());
-    if present && (!context.interactive || skip_if_supplied) {
+    if present && (!interactive || skip_if_supplied) {
         return Ok(Resolved::Answered);
     }
-    if !context.interactive {
-        return Err(missing.map_or_else(
+    if !interactive {
+        return Err(link.map_or_else(
             || Error::from_foreign(messages::QUESTION_UNLINKED.text().into()),
             |link| missing_input_error(context, link),
         ));

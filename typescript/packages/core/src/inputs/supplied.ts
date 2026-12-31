@@ -1,4 +1,5 @@
 import { defineEntry } from '../support/plain.js';
+import { envNames } from './bindings.js';
 import { holdsTuples } from './context.js';
 import type { InputDeclaration, Invocation, OptionInput, SuppliedValues } from './declarations.js';
 import { arityOf, reportedOf, spellingsOf } from './options.js';
@@ -45,9 +46,17 @@ export function suppliedName(
 export function missingMessage(
   input: InputDeclaration,
   spelling: string,
-  facts: { collected: boolean; origin?: string | undefined },
+  facts: { collected: boolean; origin?: string | undefined; configured: ReadonlySet<string> },
 ) {
   const { collected, origin } = facts;
+  if (input.kind === 'option' && input.config.cli === false) {
+    return inputPhrase(
+      'requiredHostOption',
+      { kind: 'option', origin, spelling },
+      envNames(input.config)[0],
+      facts.configured.has(input.name),
+    );
+  }
   const whenNotInteractive = input.config.required === 'non-interactive';
   return input.kind === 'argument'
     ? inputPhrase('requiredArgument', spelling, collected, whenNotInteractive)

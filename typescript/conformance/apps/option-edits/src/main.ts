@@ -62,5 +62,26 @@ await new Application('kit', {
     short: 'a',
     type: 'string',
   })
+  .command(
+    new Command('connect', { description: 'Show the selected profile.' })
+      .option('profile', {
+        cli: false,
+        description: 'Choose a connection profile.',
+        env: 'KIT_PROFILE',
+        required: true,
+        type: 'string',
+      })
+      .option('remote', { description: 'Use the remote service.', type: 'boolean' })
+      .option('region', {
+        cli: false,
+        description: 'Select the remote region.',
+        env: 'KIT_REGION',
+        type: 'string',
+      })
+      .requires('remote', 'region')
+      .action(({ options, out }) =>
+        out.print(options.remote ? `${options.profile} in ${options.region}` : options.profile),
+      ),
+  )
   .command(pack)
   .run();

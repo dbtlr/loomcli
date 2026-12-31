@@ -201,7 +201,7 @@ class PluginDeclaration<
   }
 
   /**
-   * Returns this plugin with another name, another short spelling, or other aliases for some of the
+   * Returns this plugin with edits to the names, CLI exposure, short spellings or aliases of the
    * options it contributes: its global options, the options it attaches to Commands, and the options
    * its own Commands declare. Each key is the name the plugin declares the option under, which the
    * plugin's own code keeps reading it by. An edit holds wherever the plugin contributes the option,

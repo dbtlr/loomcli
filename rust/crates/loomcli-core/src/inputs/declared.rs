@@ -203,7 +203,8 @@ impl<'a> Declared<'a> {
             },
             Declared::Option(option) => match &option.decl {
                 OptionDecl::Content(content) => Some(ContentSettings {
-                    stdin: content.stdin,
+                    // Keep the declaration's claim reserved, but accept only files at runtime.
+                    stdin: content.stdin && !content.facts.no_cli,
                     required: content.required,
                     min: content.min,
                     max: content.max,

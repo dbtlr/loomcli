@@ -115,6 +115,7 @@ type Answers = Readonly<Record<string, Answer | readonly Answer[]>>;
 interface SystemScenario {
   /** Whether the author allows a system service, as a case does unless it says otherwise. */
   readonly allowed?: boolean;
+  readonly hostSystem?: boolean;
   readonly answers?: Answers;
   readonly missing?: readonly string[];
   readonly settings?: Partial<ServiceSettings>;
@@ -192,6 +193,7 @@ function systemApplication(box: SystemBox, scenario: SystemScenario = {}) {
     ...(scenario.allowed === false ? {} : { system: true }),
     ...scenario.settings,
   };
+  const service = servicePlugin(settings, placesIn(box.root, scenario.owner));
   return new Application('notes', {
     description: 'Keep notes in sync.',
     plugins: [
@@ -201,7 +203,9 @@ function systemApplication(box: SystemBox, scenario: SystemScenario = {}) {
         ? []
         : [logging(scenario.logging === 'console' ? { to: 'console' } : scenario.logging)]),
       ...(scenario.plugins ?? []),
-      servicePlugin(settings, placesIn(box.root, scenario.owner)),
+      scenario.hostSystem === true
+        ? service.withOptions({ account: { cli: false }, system: { cli: false } })
+        : service,
     ],
   }).command(
     new Command('serve')
@@ -210,11 +214,14 @@ function systemApplication(box: SystemBox, scenario: SystemScenario = {}) {
   );
 }
 
-/** Runs `notes service <argv>` as root in the sandbox, and records its calls in the sandbox. */
-async function runSystem(box: SystemBox, argv: readonly string[], scenario: SystemScenario = {}) {
+function systemFields(
+  box: SystemBox,
+  argv: readonly string[],
+  scenario: SystemScenario = {},
+): MockFields {
   box.calls.length = 0;
   const answers = { ...defaults(box, argv), ...scenario.answers };
-  return await runOnMock(systemApplication(box, scenario), {
+  return {
     argv: ['service', ...argv],
     cwd: box.root,
     env: { PATH: '/opt/tools', ...scenario.env },
@@ -225,7 +232,12 @@ async function runSystem(box: SystemBox, argv: readonly string[], scenario: Syst
     release: scenario.release ?? { build: 'distributed' },
     uid: scenario.uid ?? 0,
     ...(scenario.undecoded === undefined ? {} : { undecoded: scenario.undecoded }),
-  });
+  };
+}
+
+/** Runs `notes service <argv>` as root in the sandbox, and records its calls in the sandbox. */
+async function runSystem(box: SystemBox, argv: readonly string[], scenario: SystemScenario = {}) {
+  return await runOnMock(systemApplication(box, scenario), systemFields(box, argv, scenario));
 }
 
 /** The words of each call the last run made. */
@@ -244,6 +256,7 @@ export {
   runSystem,
   systemApplication,
   systemBox,
+  systemFields,
   uid,
 };
 export type { Platform, SystemBox, SystemScenario };

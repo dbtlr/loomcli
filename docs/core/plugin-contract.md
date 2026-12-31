@@ -164,7 +164,7 @@ A factory judges its own settings: it fills each omitted setting with its defaul
 
 ### Editing a plugin's options
 
-An application can give an option that a plugin contributes another name, another short spelling, or other aliases. `withOptions(edits)` is on every plugin value, so a plugin needs no setting for it:
+An application can give an option that a plugin contributes another name, another short spelling, other aliases, or [turn off CLI input](options.md#options-supplied-by-the-host). `withOptions(edits)` is on every plugin value, so a plugin needs no setting for it:
 
 ```ts
 import { Application, Command } from '@loomcli/core';
@@ -200,6 +200,7 @@ $ reel shows --format 35mm --output jsonl
 ```ts sketch
 type ShortLetter = NonNullable<StringOption['short']>; // one ASCII letter
 interface OptionEdit {
+  readonly cli?: boolean;
   readonly name?: string; // a bare name such as 'output'
   readonly short?: ShortLetter | false; // false removes the short spelling
   readonly aliases?: readonly string[]; // replaces the unadvertised aliases
@@ -215,7 +216,7 @@ interface Plugin<Options, Theme = {}, Attached extends string = string, Names = 
 ```
 
 - **Which options.** Every option the plugin contributes: its global options, the local options it attaches through `localOptions` or `onCommandAttach`, and the options its own [Commands](#plugin-commands) declare, at every depth. The plugin's identity and its Commands' names stay as they are.
-- **What an edit changes.** The [properties of an option edit](options.md#what-an-edit-changes): the name, the short spelling, and the two alias lists. A factory's own setting, such as `format({ short: 'f' })`, applies first, then an attached set's edits, then the plugin's in the order of the calls. The last value stated for a property wins, and a property no edit states keeps the value it had. Everything else about the option stays: its type, validator, default, environment variables, and configuration key.
+- **What an edit changes.** The [properties of an option edit](options.md#what-an-edit-changes): the name, CLI exposure, the short spelling, and the two alias lists. A factory's own setting, such as `format({ short: 'f' })`, applies first, then an attached set's edits, then the plugin's in the order of the calls. The last value stated for a property wins, and a property no edit states keeps the value it had. Everything else about the option stays: its type, validator, default, environment variables, and configuration key.
 - **One mapping, everywhere.** An edit applies wherever the plugin contributes an option under that declared name, a group's hidden one included. It never changes which Commands receive the option.
 - **Keyed by the declared name.** The key is the name in the plugin's code, or in the set's `optionSet()` call when the option comes from a set, whether the plugin attaches the set or one of its Commands applies it, and whether or not the set or an earlier `withOptions()` renamed it. So one edit reaches a set the plugin attaches and its own Command applies. An action on a plugin Command that applies a renamed set still reads the option under the name the set gave it, the name it compiled against. One call can swap two names or two short letters, because core judges the spellings that result and no step between.
 - **A new value.** `withOptions()` leaves its receiver as it was, so one plugin value can serve two applications under different names.
@@ -246,7 +247,7 @@ Everything else holds public names for everyone: `request`, `inspect()`, `graph`
 ownOption(name: string, command?: CommandNode): OptionNode | null;
 ```
 
-`ownOption(name)` returns the graph's node for the plugin's own option of that declared name: a global option, or an option of the routed Command. `ownOption(name, command)` looks on another Command of the run's `graph`, as `mcp uninstall` does to name an option of `mcp install`. It returns `null` when the plugin contributed no such option there. The node is there whether or not the invocation supplied the option, and its `name`, `long`, `short`, and `aliases` are the ones the application chose. A sentence names the option by [`reportedSpelling(node)`](failures.md), or by `node.name` where its context states that `invokedBy` is `'name'`. An action's context does not state how the run was started, so a plugin Command's sentences hold the spelling on every run. A sentence leaves out a step that needs an option it cannot find.
+`ownOption(name)` returns the graph's node for the plugin's own option of that declared name: a global option, or an option of the routed Command. `ownOption(name, command)` looks on another Command of the run's `graph`, as `mcp uninstall` does to name an option of `mcp install`. It returns `null` when the plugin contributed no such option there. The node is there whether or not the invocation supplied the option, and its `name`, `long`, `short`, and `aliases` are the ones the application chose. A sentence names the option by [`reportedSpelling(node)`](failures.md), or by `node.name` where its context states that `invokedBy` is `'name'`. An action's context does not state how the run was started, so a plugin Command's sentences hold the spelling on every run. Leave out any command-line step that needs an absent option or one with `cli: false`. The public name that `reportedSpelling` returns for the latter identifies it in a diagnostic.
 
 In a plugin Command's action, `ownOption(name)` finds the plugin's options alone, each under the name the action reads it by, and returns `null` for another owner's. In an application's own action, it finds the option the action reads as `options[name]`, a plugin's global option under its public name included.
 

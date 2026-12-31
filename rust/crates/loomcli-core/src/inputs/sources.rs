@@ -408,6 +408,7 @@ async fn fill_tiers<'a>(
             fault: None,
         };
     };
+    provenance.binding = Some(source.binding);
     // The options to ask: still unfilled, configuration-bound, and holding no environment fault,
     // the globals first and then the routed Command's own, each in declaration order.
     let mut requested: Vec<Requested<'_>> = Vec::new();
@@ -415,10 +416,7 @@ async fn fill_tiers<'a>(
         for option in &scope.options {
             if !scope.values.is_supplied(&option.name)
                 && provenance.rejected_variable(&option.name).is_none()
-                && option
-                    .extensions
-                    .descriptors()
-                    .any(|descriptor| descriptor.identity == source.binding)
+                && option.bound_to(provenance.binding)
             {
                 requested.push(Requested {
                     option,

@@ -139,11 +139,11 @@ pub(crate) struct Slot {
     pub(crate) variadic: bool,
 }
 
-/// One spelling a plugin knows its edited option by, and the one the Command's table holds.
+/// One spelling a plugin knows its option by, and the one the Command's table holds, if any.
 pub(crate) struct OwnSpelling {
     pub(crate) identity: String,
     pub(crate) declared: String,
-    pub(crate) public: String,
+    pub(crate) public: Option<String>,
 }
 
 /// One Command as the parser reads it: its path, its one table, its children by canonical name and
@@ -151,11 +151,13 @@ pub(crate) struct OwnSpelling {
 /// about it.
 pub(crate) struct GrammarCommand {
     pub(crate) table: SpellingTable,
+    /// Value forms of options that have a public key but no entry in the spelling table.
+    pub(crate) named_only: Vec<Entry>,
     pub(crate) children: Vec<(String, Arc<GrammarCommand>)>,
     /// Each canonical name and alias, with the index of the child it routes to.
     pub(crate) routes: Vec<(String, usize)>,
     pub(crate) arguments: Vec<Slot>,
-    /// The declared spellings of each option of a plugin's that has other spellings here.
+    /// The spellings a plugin uses for its own options, including options without CLI input.
     pub(crate) own_spellings: Vec<OwnSpelling>,
     pub(crate) action: Option<ErasedAction>,
     pub(crate) hidden: bool,
@@ -166,28 +168,30 @@ pub(crate) struct GrammarCommand {
 
 impl GrammarCommand {
     /// A remap word of the plugin `identity` as the Command's table spells it: a spelling the plugin
-    /// declared an option under here means that option, whatever an edit named or spelled it. A
-    /// short group becomes one word per letter, because a letter may now be a long spelling.
-    fn own_words(&self, identity: &str, word: &OsStr) -> Vec<OsString> {
-        let own = |spelling: &[u8]| {
-            self.own_spellings
-                .iter()
-                .find(|own| own.identity == identity && own.declared.as_bytes() == spelling)
-                .map(|own| own.public.as_str())
+    /// declared an option under here means that option. An option without CLI input rejects the
+    /// word. A short group becomes one word per letter if an edit changed one of its letters.
+    fn own_words(&self, identity: &str, word: &OsStr) -> Option<Vec<OsString>> {
+        let own = |spelling: &[u8]| match self
+            .own_spellings
+            .iter()
+            .find(|own| own.identity == identity && own.declared.as_bytes() == spelling)
+        {
+            Some(own) => own.public.as_deref().map(Some),
+            None => Some(None),
         };
         if word.as_bytes().starts_with(b"--") {
             let (name, inline) = long_parts(word);
-            return vec![match own(name.as_bytes()) {
+            return Some(vec![match own(name.as_bytes())? {
                 Some(public) => attached(public, inline.map(OsStrExt::as_bytes)),
                 None => word.to_owned(),
-            }];
+            }]);
         }
         let bytes = word.as_bytes();
         let mut words = Vec::new();
         let mut moved = false;
         for index in 1..bytes.len() {
             let letter = [b'-', bytes[index]];
-            let spelled = own(&letter);
+            let spelled = own(&letter)?;
             moved |= spelled.is_some();
             let spelling = spelled
                 .map(str::to_owned)
@@ -212,7 +216,7 @@ impl GrammarCommand {
             }
             words.push(OsString::from(&spelling));
         }
-        if moved { words } else { vec![word.to_owned()] }
+        Some(if moved { words } else { vec![word.to_owned()] })
     }
 
     /// The child a word routes to, by canonical name or alias.
@@ -462,16 +466,17 @@ impl OptionValues {
         }
     }
 
-    /// Records one value an invocation by name lowered to, under the spelling a problem names its
-    /// option by.
+    /// Records a value lowered by name and the option's reported spelling, when it has one.
     pub(crate) fn supply(
         &mut self,
         option: &Entry,
-        spelling: &str,
+        spelling: Option<&str>,
         value: &Supplied,
         implied: bool,
     ) {
-        set(&mut self.spellings, &option.name, spelling.to_owned());
+        if let Some(spelling) = spelling {
+            set(&mut self.spellings, &option.name, spelling.to_owned());
+        }
         self.write(option, value, implied);
     }
 
@@ -1067,6 +1072,10 @@ impl<'g> ReadState<'g> {
             return MisplacedOptionError::not_taken(spelling, self.path.clone(), paths_of(&takers))
                 .into();
         }
+        self.unknown_option(spelling)
+    }
+
+    fn unknown_option(&self, spelling: &str) -> Error {
         if self.command.node.passthrough.is_none() && !self.command.arguments.is_empty() {
             return UnknownOptionError::before_arguments(spelling).into();
         }
@@ -1349,7 +1358,11 @@ impl<'g> ReadState<'g> {
             return Some(0);
         }
         for replacement in claim.replacements {
-            for word in self.command.own_words(identity, &replacement) {
+            let Some(words) = self.command.own_words(identity, &replacement) else {
+                self.hold(self.unknown_option(spelling), false);
+                break;
+            };
+            for word in words {
                 self.apply_replacement(grammar, spelling, &word);
             }
         }

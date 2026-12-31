@@ -126,6 +126,7 @@ impl RoutingOptions {
                 locals: &local.inputs,
                 routed: Some(local),
                 groups: &[],
+                excluded: &[],
                 stdin: None,
                 interactive: false,
                 command: &self.path,
@@ -331,6 +332,7 @@ pub(crate) async fn prepare_dispatch(run: &Run<'_>, mut parsed: ParsedInvocation
                     locals: local_inputs,
                     routed: declaration,
                     groups,
+                    excluded,
                     stdin: None,
                     // A plugin's own options are global, and a global option has no presence rule.
                     interactive: false,
@@ -381,6 +383,7 @@ pub(crate) async fn prepare_dispatch(run: &Run<'_>, mut parsed: ParsedInvocation
             locals: local_inputs,
             routed: declaration,
             groups,
+            excluded,
             stdin: local.and_then(|declaration| {
                 declaration
                     .stdin
@@ -556,6 +559,7 @@ impl OwnRun<'_, '_, '_> {
                 locals: local.map_or(&[], |declaration| &declaration.inputs),
                 routed: local,
                 groups: &[],
+                excluded: &[],
                 stdin: None,
                 interactive: self.interactive,
                 command: &parsed.path,

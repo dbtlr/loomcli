@@ -173,10 +173,10 @@ pub(crate) struct ContentSettings {
 }
 
 /// Where one content input is prepared: the host whose working directory a relative path reads
-/// against, whether the run is an invocation by name, and whether the input collects a list.
+/// against, whether this input must refuse stdin, and whether it collects a list.
 pub(crate) struct ContentScope<'a> {
     pub(crate) host: &'a Host,
-    pub(crate) named: bool,
+    pub(crate) refuse_stdin: bool,
     pub(crate) collected: bool,
     pub(crate) cancelled: &'a dyn Fn() -> bool,
 }
@@ -288,20 +288,19 @@ fn disturbed(_found: &io::Result<std::fs::Metadata>) -> bool {
     false
 }
 
-/// Whether a source is one a content input reads: a file, or a pipe or a device that is not, in an
-/// invocation by name, the process's own stdin reached through a file system alias. The path
-/// reaches the real file system, whatever the run's process handle.
+/// Files can be opened independently. For a named call or an option without CLI input, exclude
+/// pipes and devices that alias the process's stdin, whatever the run's process handle.
 #[cfg(unix)]
-fn accepts_source(metadata: &std::fs::Metadata, named: bool) -> bool {
+fn accepts_source(metadata: &std::fs::Metadata, refuse_stdin: bool) -> bool {
     use std::os::unix::fs::FileTypeExt;
     let kind = metadata.file_type();
     kind.is_file()
         || ((kind.is_fifo() || kind.is_char_device() || kind.is_block_device())
-            && !(named && aliases_process_stdin(metadata)))
+            && !(refuse_stdin && aliases_process_stdin(metadata)))
 }
 
 #[cfg(not(unix))]
-fn accepts_source(metadata: &std::fs::Metadata, _named: bool) -> bool {
+fn accepts_source(metadata: &std::fs::Metadata, _refuse_stdin: bool) -> bool {
     metadata.file_type().is_file()
 }
 
@@ -331,13 +330,13 @@ fn aliases_process_stdin(metadata: &std::fs::Metadata) -> bool {
 
 /// Whether the path may be read: a metadata and access probe, which never waits on a pipe or consumes
 /// a stream. An error that is no verdict on the path is the probe's own failure.
-fn readable_source(path: &Path, named: bool) -> Result<bool, Error> {
+fn readable_source(path: &Path, refuse_stdin: bool) -> Result<bool, Error> {
     let metadata = match source_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if is_verdict(&error) => return Ok(false),
         Err(error) => return Err(error.into()),
     };
-    if !accepts_source(&metadata, named) {
+    if !accepts_source(&metadata, refuse_stdin) {
         return Ok(false);
     }
     readable(path)
@@ -373,7 +372,7 @@ fn file_content(name: &OsStr, scope: &ContentScope<'_>) -> Result<Result<Content
         return Ok(Err(Issue::new(messages::UNREADABLE_FILE)));
     }
     let path = absolute_source(name, scope.host);
-    if !readable_source(&path, scope.named)? {
+    if !readable_source(&path, scope.refuse_stdin)? {
         return Ok(Err(Issue::new(messages::UNREADABLE_FILE)));
     }
     Ok(Ok(Content {
@@ -392,7 +391,7 @@ fn source_tokens(
 ) -> Vec<OsString> {
     let mut tokens = raw.to_vec();
     if settings.stdin
-        && !scope.named
+        && !scope.refuse_stdin
         && !scope.host.terminal.stdin().is_tty
         && !tokens.iter().any(|token| token == "-")
         && (scope.collected || tokens.is_empty())
@@ -414,7 +413,7 @@ fn source_content(
     if !settings.stdin {
         return Ok(Err(Issue::new(messages::FILE_PATHS_ONLY)));
     }
-    if scope.named || scope.host.terminal.stdin().is_tty {
+    if scope.refuse_stdin || scope.host.terminal.stdin().is_tty {
         return Ok(Err(Issue::new(messages::PIPED_STDIN)));
     }
     Ok(Ok(stdin_content(scope.host)))

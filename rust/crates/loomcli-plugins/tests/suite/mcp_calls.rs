@@ -1298,3 +1298,175 @@ async fn a_registration_refuses_a_program_path_outside_utf8_before_it_calls_an_a
         );
     }
 }
+
+/// The tool and the call agree on the caller's keys. Only explicit exclusion stops a server fill.
+#[tokio::test]
+async fn the_server_supplies_options_without_cli_input_and_rejects_caller_overrides() {
+    let seen = Observed::default();
+    let action = seen.clone();
+    let app = Application::new("kit")
+        .plugins([mcp()])
+        .global_option("region", Opt::string().cli(false).env(["KIT_REGION"]))
+        .command(
+            Command::new("list")
+                .extend([opted()])
+                .option(
+                    "profile",
+                    Opt::string().cli(false).required().env(["KIT_PROFILE"]),
+                )
+                .option("tag", Opt::string())
+                .one_required(&["profile", "tag"])
+                .action(move |ctx: Context| {
+                    let action = action.clone();
+                    async move {
+                        let profile = ctx.option::<Option<String>>("profile")?.unwrap();
+                        let region = ctx.option::<Option<String>>("region")?.unwrap();
+                        action.report(format!("{profile} in {region}"));
+                        Ok(())
+                    }
+                }),
+        );
+    let tools = tools_of(&app).await;
+    let schema = &tool_named(&tools, "list").unwrap()["inputSchema"];
+    assert_eq!(
+        schema,
+        &json!({
+            "type": "object", "properties": { "tag": { "type": "string" } },
+            "additionalProperties": false,
+        })
+    );
+    let mut session = launch(
+        &app,
+        Launch {
+            env: vec![
+                ("KIT_REGION".into(), "east".into()),
+                ("KIT_PROFILE".into(), "reader".into()),
+            ],
+            ..Launch::default()
+        },
+    );
+    for key in ["profile", "region"] {
+        session.send(&call(1, "list", Some(json!({(key): "override"}))));
+        let result = session.next().await;
+        assert_eq!(result["result"]["isError"], true);
+        assert_eq!(
+            result["result"]["content"][0]["text"],
+            format!(
+                "Tool \"list\" takes no argument \"{key}\". Use a property its input schema lists."
+            )
+        );
+        assert!(seen.lines().is_empty());
+    }
+    session.send(&call(2, "list", None));
+    let result = session.next().await;
+    assert_eq!(result["result"]["isError"], false);
+    assert_eq!(seen.lines(), ["reader in east"]);
+    session.close().await;
+}
+
+#[tokio::test]
+async fn a_tool_call_lists_host_sources_in_each_group_failure() {
+    let command = |name| {
+        Command::new(name)
+            .extend([opted()])
+            .option("local", Opt::boolean())
+            .option("user", Opt::string().cli(false).env(["KIT_USER"]))
+    };
+    let app = Application::new("kit")
+        .plugins([mcp()])
+        .command(
+            command("choose")
+                .one_required(&["local", "user"])
+                .action(|_: Context| async { Ok(()) }),
+        )
+        .command(
+            command("pair")
+                .required_together(&["local", "user"])
+                .action(|_: Context| async { Ok(()) }),
+        )
+        .command(
+            command("need")
+                .requires("local", &["user"])
+                .action(|_: Context| async { Ok(()) }),
+        );
+    let source = r#"The host can supply "user" through the "KIT_USER" environment variable."#;
+    for (tool, args, sentence) in [
+        (
+            "choose",
+            None,
+            r#"One of options "local" and "user" is required. Supply at least one of them."#,
+        ),
+        (
+            "pair",
+            Some(json!({ "local": true })),
+            r#"Options "local" and "user" must be supplied together. Have the host supply "user", or omit the whole group."#,
+        ),
+        (
+            "need",
+            Some(json!({ "local": true })),
+            r#"Option "local" requires option "user". Remove "local", or have the host supply "user"."#,
+        ),
+    ] {
+        assert_eq!(
+            result_of(&app, tool, args).await,
+            json!({
+                "content": [{
+                    "type": "text",
+                    "text": format!("kit: {sentence}\nkit: {source}\n"),
+                }],
+                "isError": true,
+                "structuredContent": {
+                    "exitCode": 2,
+                    "failure": {
+                        "code": "invalid-input",
+                        "exitCode": 2,
+                        "hints": [],
+                        "message": format!("{sentence}\n{source}"),
+                    },
+                },
+            }),
+            "{tool}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_one_required_tool_only_offers_sources_available_in_this_call() {
+    for (local_cli, connection_cli) in [(true, false), (false, true), (false, false)] {
+        let app = Application::new("kit").plugins([mcp()]).command(
+            Command::new("choose")
+                .extend([opted()])
+                .option("local", Opt::boolean().cli(local_cli).env(["KIT_LOCAL"]))
+                .option(
+                    "connection",
+                    Opt::string()
+                        .cli(connection_cli)
+                        .env(["KIT_CONNECTION"])
+                        .extend([MCP_INPUT.value(McpInputFacts::excluded())]),
+                )
+                .one_required(&["local", "connection"])
+                .action(|_: Context| async { Ok(()) }),
+        );
+        let mut session = launch(
+            &app,
+            Launch {
+                env: vec![("KIT_CONNECTION".into(), "reader".into())],
+                ..Launch::default()
+            },
+        );
+        session.send(&call(1, "choose", None));
+        let answer = session.next().await;
+        session.close().await;
+        let message = if local_cli {
+            r#"One of options "local" and "connection" is required. Supply at least one of them."#
+        } else {
+            r#"One of options "local" and "connection" is required. Have the host supply at least one of them.
+The host can supply "local" through the "KIT_LOCAL" environment variable."#
+        };
+        assert_eq!(answer["result"]["isError"], true);
+        assert_eq!(
+            answer["result"]["structuredContent"]["failure"]["message"],
+            message
+        );
+    }
+}

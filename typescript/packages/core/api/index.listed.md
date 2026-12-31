@@ -317,6 +317,7 @@ interface ContentReader {
 }
 
 interface Controlled {
+    cli?: boolean;
     control?: boolean;
 }
 
@@ -441,6 +442,11 @@ export type GlobalOmissionConstraint<Config> = [
 type GlobalsOf<Declared extends AnyProvider> = Declared[typeof providerTypes]['globals'] extends (value: infer Globals) => void ? Globals : never;
 
 type GlobalsParameter<Closure> = Closure extends AnyProvider ? (key: GlobalsOf<Closure>) => void : never;
+
+interface GroupSources {
+    readonly caller: readonly string[];
+    readonly host: readonly string[];
+}
 
 type HookNames<Returned> = typeof noInference extends keyof Returned ? never : NamesOf<Returned>;
 
@@ -869,6 +875,7 @@ interface StringOptionNode {
     readonly hidden: boolean;
     readonly deprecated: string | undefined;
     readonly control: boolean;
+    readonly cli?: false;
     readonly long: string | null;
     readonly short: string | null;
     readonly aliases: readonly string[];
@@ -1116,6 +1123,12 @@ declare const filePathsOnly = "This input accepts file paths only. Use ./- for a
 
 declare function groupSentence(kind: 'exclusive' | 'oneRequired' | 'requiredTogether', members: readonly GroupMember[]): string;
 
+declare function groupSource(name: string, variable: string | undefined, configured: boolean): string;
+
+declare function hostGroup(kind: 'oneRequired' | 'requiredTogether', members: readonly GroupMember[], { caller, host }: GroupSources): string;
+
+declare function hostRequirement(option: GroupMember, lacking: readonly string[], { caller, host }: GroupSources): string;
+
 declare const ignoredFill = "Ignored option \"{option}\" from {label}: {issue}";
 
 declare const ignoredFillAt = "Ignored option \"{option}\" at {position} from {label}: {issue}";
@@ -1125,6 +1138,8 @@ declare function issueLine(subject: InputSubject, path: string | undefined, issu
 declare const pipedStdin = "Expected piped or redirected stdin.";
 
 declare function requiredArgument(name: string, collected: boolean, whenNotInteractive: boolean): string;
+
+declare function requiredHostOption(subject: InputSubject, variable: string | undefined, configured: boolean): string;
 
 declare function requiredOption(subject: InputSubject, whenNotInteractive: boolean, fix: OptionFix): string;
 

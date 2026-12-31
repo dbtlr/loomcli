@@ -179,6 +179,8 @@ let command = Command::new("serve")
 - `default` and `implied` take raw strings, which the validator judges when the run starts, so a default the validator rejects is reported at once.
 - `env = "NOTES_PORT"` binds an environment variable. The precedence is a token, then the environment, then the configuration file (when the [configuration plugin](plugins.md#configuration) links the option), then the default.
 - `#[inputs(exclusive(...), one_required(...), required_together(...), requires(...))]` declares option groups by their declared names.
+- `#[option(cli = false, env = "APP_CONNECTION")]` lets the host choose a connection. Use `.cli(false)` on an option builder or on an edit in `with_options`. [Turning off CLI input](../../../docs/core/options.md#options-supplied-by-the-host) keeps the option available to named calls. On an inspected option, `cli()` tells whether it has CLI spellings.
+
 - `hidden`, `deprecated = "…"`, and `control` mark an option, and `non_interactive` on an `Option` or `Vec` field makes an input required only when the run cannot ask a question.
 
 The derive rejects at compile time what it can read from one field, such as `required` on a non-`Option` field or a short spelling that is not an ASCII letter. Rules that read several declarations, such as a spelling used twice, are faults at the `inputs::<I>()` call: the call panics at your line with a Developer Diagnostic that names the rule and the fix. The full attribute grammar is the rustdoc of `loomcli_core::Inputs` (the derive).
@@ -337,7 +339,7 @@ async fn main() {
 }
 ```
 
-A Command that already uses one of the set's names applies the set with that option renamed. `set.with_options(|edits| { edits.named("user").rename("account"); })` returns a new set, and a derived set has the same call with one field per option, `Credentials::with_options(|edits| { edits.user.rename("account"); })`, with `EditOptions` imported. Both return an `OptionSet` for `.options(&set)`, and the action reads the option by its new name. The same edit takes `short('a')`, `remove_short()`, `aliases([...])`, and `visible_aliases([...])`, which leave the key as it was. The groups and validators follow the option, under [the shared rules](../../../docs/core/options.md#editing-a-sets-options).
+A Command that already uses one of the set's names applies the set with that option renamed. `set.with_options(|edits| { edits.named("user").rename("account"); })` returns a new set, and a derived set has the same call with one field per option, `Credentials::with_options(|edits| { edits.user.rename("account"); })`, with `EditOptions` imported. Both return an `OptionSet` for `.options(&set)`, and the action reads the option by its new name. The same edit takes `cli(false)`, `short('a')`, `remove_short()`, `aliases([...])`, and `visible_aliases([...])`, which leave the key as it was. The groups and validators follow the option, under [the shared rules](../../../docs/core/options.md#editing-a-sets-options).
 
 ### Global options
 

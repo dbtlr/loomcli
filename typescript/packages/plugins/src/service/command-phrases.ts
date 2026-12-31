@@ -8,6 +8,7 @@ import type { Phrase } from '@loomcli/core';
 import type { Service } from './backend.js';
 import type { Child, RestartDetails, ServiceChild } from './messages.js';
 import { servicePhrase } from './phrases.js';
+import { throughHost } from './wording.js';
 
 /** Whose Command a sentence names: the application's, for the user's service or the system's. */
 type Subject = Pick<Service, 'name' | 'scope' | 'spelled'>;
@@ -16,10 +17,13 @@ type Subject = Pick<Service, 'name' | 'scope' | 'spelled'>;
 const unknownAccount = '<account>';
 
 /** A `service` Command as an operator types it once they have the permission it needs. */
-function commandWords({ name, scope, spelled }: Subject, child: ServiceChild): string {
+function commandWords({ name, scope, spelled }: Subject, child: ServiceChild): string | undefined {
   const words = [name, 'service', child];
   if (scope.kind === 'user') {
     return words.join(' ');
+  }
+  if (spelled.system === undefined || (child === 'install' && spelled.account === undefined)) {
+    return undefined;
   }
   const account = child === 'install' ? [spelled.account, scope.account ?? unknownAccount] : [];
   return [...words, spelled.system, ...account].join(' ');
@@ -28,18 +32,20 @@ function commandWords({ name, scope, spelled }: Subject, child: ServiceChild): s
 /** A `service` Command in the form that works: with `sudo` for a system service, except `status`. */
 function commandOf(subject: Subject, child: ServiceChild): string {
   const command = commandWords(subject, child);
+  if (command === undefined) {
+    return throughHost(child);
+  }
   return subject.scope.kind === 'user' || child === 'status' ? command : `sudo ${command}`;
 }
 
 function serviceFromBuild(subject: Subject, build: string): Phrase {
-  return subject.scope.kind === 'user'
-    ? servicePhrase('serviceFromBuild', subject.name, build)
-    : servicePhrase(
-        'systemServiceFromBuild',
-        subject.name,
-        build,
-        commandWords(subject, 'install'),
-      );
+  if (subject.scope.kind === 'user') {
+    return servicePhrase('serviceFromBuild', subject.name, build);
+  }
+  const command = commandWords(subject, 'install');
+  return command === undefined
+    ? servicePhrase('systemBuildNeedsHost', subject.name, build)
+    : servicePhrase('systemServiceFromBuild', subject.name, build, command);
 }
 
 function unitChanged(subject: Subject, path: string): Phrase {

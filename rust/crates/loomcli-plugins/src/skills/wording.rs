@@ -107,11 +107,15 @@ pub(super) fn install_step(
     skill: &str,
     target: Option<SkillTarget>,
     options: &InstallSpellings,
-) -> String {
-    let agent = target.map_or_else(String::new, |target| {
-        format!(" {} {}", options.agent.spelling, target.as_str())
-    });
-    format!("{name} skills install {skill}{agent}")
+) -> Option<String> {
+    let agent = match target {
+        None => String::new(),
+        Some(target) if options.agent.cli => {
+            format!(" {} {}", options.agent.spelling, target.as_str())
+        }
+        Some(_) => return None,
+    };
+    Some(format!("{name} skills install {skill}{agent}"))
 }
 
 /// The step that removes a recorded skill at one target.
@@ -120,12 +124,14 @@ pub(super) fn uninstall_step(
     skill: &str,
     target: SkillTarget,
     agent: &OwnSpelling,
-) -> String {
-    format!(
-        "{name} skills uninstall {skill} {} {}",
-        agent.spelling,
-        target.as_str()
-    )
+) -> Option<String> {
+    agent.cli.then(|| {
+        format!(
+            "{name} skills uninstall {skill} {} {}",
+            agent.spelling,
+            target.as_str()
+        )
+    })
 }
 
 /// The skills whose folders refused at one target, in install order.
@@ -141,18 +147,21 @@ pub(super) fn force_steps(
     refused: &[RefusedSkills],
     options: &InstallSpellings,
 ) -> Vec<String> {
+    if !options.force.cli {
+        return Vec::new();
+    }
+    let step = |entry: &RefusedSkills, target| {
+        install_step(name, &entry.skills.join(" "), target, options)
+            .map(|install| format!("{install} {}", options.force.spelling))
+    };
     if let [first, second] = refused
         && first.skills == second.skills
     {
-        let install = install_step(name, &first.skills.join(" "), None, options);
-        return vec![format!("{install} {}", options.force.spelling)];
+        return step(first, None).into_iter().collect();
     }
     refused
         .iter()
-        .map(|entry| {
-            let install = install_step(name, &entry.skills.join(" "), Some(entry.target), options);
-            format!("{install} {}", options.force.spelling)
-        })
+        .filter_map(|entry| step(entry, Some(entry.target)))
         .collect()
 }
 

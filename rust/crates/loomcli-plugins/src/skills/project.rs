@@ -41,6 +41,13 @@ fn directory_problem(
 /// anything else.
 pub(super) fn directory_needs_project<R>(run: &ChildRun<'_, R>) -> InputError {
     let (directory, project) = (&run.options.directory, &run.options.project);
+    if !project.cli {
+        return directory_problem(
+            directory,
+            messages::directory_needs_project_install(&directory.spelling),
+            messages::leave_out_directory(&directory.spelling),
+        );
+    }
     directory_problem(
         directory,
         messages::directory_without_project(&directory.spelling, &project.spelling),
@@ -156,7 +163,9 @@ fn guard_global<R>(
         if let Some(clash) = clash_of(run, root, target, names)? {
             let project = &run.options.project.spelling;
             let directory = &run.options.directory.spelling;
-            let line = if status {
+            let line = if !run.options.directory.cli || !run.options.project.cli {
+                messages::global_folder(run.name, &clash)
+            } else if status {
                 messages::status_project_global(run.name, &clash, project, directory)
             } else {
                 messages::never_global(run.name, &clash, project, directory)

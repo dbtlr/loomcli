@@ -303,6 +303,7 @@ const plain: PlainText = {
   'external-commands/wording.ts': 'A field of a log event, which the log line escapes whole.',
   'format/messages.ts': {
     fieldsNeedEncoding: inputFailure,
+    fieldsWithoutSelector: inputFailure,
     formatIssue: inputFailure,
     shownNames: inputFailure,
     shownOption: inputFailure,
@@ -346,6 +347,8 @@ const plain: PlainText = {
   },
   'skills/messages.ts': {
     directoryMissing: inputFailure,
+    directoryUnavailable: inputFailure,
+    directoryUnavailableIssue: inputFailure,
     directoryWithoutProject: inputFailure,
     directoryWithoutProjectIssue: inputFailure,
     globalSkillModified: note,

@@ -281,7 +281,7 @@ fn long_forms(name: &str, polarity: Option<Polarity>) -> [Option<String>; 2] {
     ]
 }
 
-/// The long spellings an option of this declaration has under `name`, its aliases aside.
+/// The configured long spellings under `name`, even if the option has no CLI input.
 pub(crate) fn long_spellings(name: &str, decl: &OptionDecl) -> Vec<String> {
     if decl.facts().short_only {
         return Vec::new();
@@ -309,7 +309,7 @@ impl DistinctAlias<'_> {
 /// A name present in both lists is visible and keeps its first position.
 pub(crate) fn distinct_aliases<'a>(name: &str, decl: &'a OptionDecl) -> Vec<DistinctAlias<'a>> {
     let facts = decl.facts();
-    if facts.aliases.is_empty() && facts.visible_aliases.is_empty() {
+    if facts.no_cli || (facts.aliases.is_empty() && facts.visible_aliases.is_empty()) {
         return Vec::new();
     }
     let polarity = decl.polarity();
@@ -343,7 +343,7 @@ pub(crate) fn distinct_aliases<'a>(name: &str, decl: &'a OptionDecl) -> Vec<Dist
 }
 
 /// The form a positive spelling of `decl` reads.
-fn positive_form(decl: &OptionDecl) -> Form {
+pub(crate) fn positive_form(decl: &OptionDecl) -> Form {
     match decl {
         OptionDecl::String(option) => match (option.arity, &option.implied) {
             (Some(words), _) => Form::Arity {
@@ -497,6 +497,9 @@ impl<'a, 'b> Compiling<'a, 'b> {
         }
         self.names.push(option);
         let facts = option.decl.facts();
+        if facts.no_cli {
+            return Ok(());
+        }
         if !facts.short_only {
             self.add_long_forms(option, name, None)?;
             for alias in distinct_aliases(name, option.decl) {

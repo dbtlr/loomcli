@@ -36,6 +36,7 @@ import {
 import { dirname, join } from 'node:path';
 
 import { Application, Command, FatalError, plugin } from '@loomcli/core';
+import { mockProcess } from '@loomcli/testing';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 
 import type { LogPlaceContext } from '../src/logging/plugin.js';
@@ -54,6 +55,7 @@ import {
   runSystem,
   systemApplication,
   systemBox,
+  systemFields,
   uid,
 } from './fixtures/service-system.ts';
 import type { Platform, SystemBox, SystemScenario } from './fixtures/service-system.ts';
@@ -1653,6 +1655,34 @@ describe('commands in sentences', () => {
       'systemctl stop com.acme.notes.service exited with 1. Run systemctl status com.acme.notes.service to see why.',
     );
   });
+});
+
+describe('system service options supplied only by direct calls', () => {
+  it.each(platforms)(
+    'gives the native status command on %s and no CLI step for a different service',
+    async (platform) => {
+      const box = sandbox(platform);
+      const scenario = { hostSystem: true };
+      const path: readonly string[] = ['service', 'install'];
+      const outcome = await systemApplication(box, scenario).invoke(
+        path,
+        { options: { account: 'svc', system: true } },
+        { process: mockProcess(systemFields(box, ['install'])), view: 'json' },
+      );
+      expect(outcome.status).toBe('completed');
+      expect(JSON.parse(outcome.status === 'completed' ? outcome.output : 'null')).toHaveProperty(
+        'statusCommand',
+        platform === 'linux'
+          ? `systemctl status ${label}.service`
+          : `launchctl print system/${label}`,
+      );
+      await expect(runSystem(box, ['start'], { ...scenario, uid })).resolves.toEqual(
+        failure(
+          `${label} is installed as a system service. Use the system service manager to control it.`,
+        ),
+      );
+    },
+  );
 });
 
 describe('without --system', () => {

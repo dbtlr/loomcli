@@ -131,7 +131,7 @@ fn offered_command(command: &CommandNode) -> bool {
 }
 
 fn offered_option(option: &OptionNode) -> bool {
-    !option.hidden() && option.deprecated().is_none()
+    option.cli() && !option.hidden() && option.deprecated().is_none()
 }
 
 /// The canonical name of each child of the Command routing reached, in authoring order. A node

@@ -31,6 +31,14 @@ impl InputSubject {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum OptionFix {
+    /// Sources the host can use when the option accepts no command-line input.
+    #[non_exhaustive]
+    Host {
+        /// The first environment variable in declaration order, if any.
+        variable: Option<String>,
+        /// Whether the installed configuration source can supply it.
+        configuration: bool,
+    },
     /// The available spellings of an option that needs no value.
     Spellings(Vec<String>),
     /// A value, a collected value, or a group of words from one occurrence.
@@ -41,6 +49,18 @@ pub enum OptionFix {
         /// The words in one occurrence when the option takes a fixed arity.
         arity: Option<usize>,
     },
+}
+
+impl OptionFix {
+    pub(super) fn host(
+        option: &crate::commands::declaration::OptionInput,
+        binding: Option<&str>,
+    ) -> Self {
+        Self::Host {
+            variable: option.decl.facts().env.first().cloned(),
+            configuration: option.bound_to(binding),
+        }
+    }
 }
 
 /// The reported spellings and optional source labels of the options in a group sentence.

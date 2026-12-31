@@ -74,7 +74,8 @@ pub struct ServiceInstall {
     /// Where logs go, when the logging plugin provides its file fact, as `status` reads it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub logs: Option<ServiceLogs>,
-    /// The command that reports on the service, such as `notes service status`.
+    /// The command that reports on the service, such as `notes service status`. A system
+    /// service without CLI input for its system option uses the manager's own status command.
     #[serde(rename = "statusCommand")]
     pub status_command: String,
 }

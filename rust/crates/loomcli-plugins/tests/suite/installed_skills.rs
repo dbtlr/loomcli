@@ -180,3 +180,52 @@ async fn a_generated_command_reference_lists_the_installed_spelling_and_no_unadv
     assert!(!references.contains("--format"), "{references}");
     assert!(!references.contains("--encoding"), "{references}");
 }
+
+#[tokio::test]
+async fn skills_without_cli_input_omit_steps_the_operator_cannot_take() {
+    let box_ = repository();
+    let settings = skills(vec![skill_of(&notes(), &box_.loaded)]);
+    let app = Application::new("notes")
+        .plugins((settings.plugin().with_options(|edits| {
+            edits.named("agent").cli(false);
+            edits.named("force").cli(false);
+            edits.named("project").cli(false);
+        }),))
+        .command(Command::new("ping").action(|_: Context| async { Ok(()) }));
+    let scenario = Scenario::default();
+    let status = run_application(&app, &box_, &["skills", "status"], &scenario).await;
+    assert_eq!(status.status, 0, "{}", status.stderr);
+    assert!(status.stdout.contains("missing"), "{}", status.stdout);
+    assert!(
+        !status.stdout.contains("Run notes skills install"),
+        "{}",
+        status.stdout
+    );
+    let refused = run_application(
+        &app,
+        &box_,
+        &["skills", "install", "--directory", "."],
+        &scenario,
+    )
+    .await;
+    assert_eq!(refused.status, 2);
+    assert!(
+        refused.stderr.starts_with(
+            "notes: Option \"--directory\" needs a project install. Leave out --directory."
+        ),
+        "{}",
+        refused.stderr
+    );
+    let folder = crate::skills_support::folder_of(&box_, "claude", "notes");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("SKILL.md"), "Someone's own.\n").unwrap();
+    let blocked = run_application(&app, &box_, &["skills", "install"], &scenario).await;
+    assert_eq!(blocked.status, 1);
+    assert!(
+        blocked
+            .stderr
+            .ends_with("Copy any file you want to keep out of them, then remove them.\n"),
+        "{}",
+        blocked.stderr
+    );
+}

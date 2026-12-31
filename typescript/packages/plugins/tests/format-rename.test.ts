@@ -158,3 +158,13 @@ test('help, the graph, and the manifest list the new name beside the film filter
   const document = await runOnMock(reel(), { argv: ['--manifest'] });
   expect(document.stdout).toContain('"--output"');
 });
+
+test('the fields correction leaves out an encoding selector the operator cannot use', async () => {
+  const app = plain(format().withOptions({ format: { cli: false, name: 'encoding' } }));
+  await expect(runOnMock(app, { argv: ['shows', '--fields', 'start'] })).resolves.toEqual({
+    status: 2,
+    stderr:
+      'reel: Option "--fields" applies only to the json and jsonl output the formatter provides. Remove the option.\n',
+    stdout: '',
+  });
+});

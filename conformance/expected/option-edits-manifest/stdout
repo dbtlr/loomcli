@@ -685,6 +685,45 @@
       {
         "stdin": null,
         "passthrough": null,
+        "name": "connect",
+        "aliases": [],
+        "path": [
+          "connect"
+        ],
+        "description": "Show the selected profile.",
+        "details": [],
+        "examples": [],
+        "deprecated": null,
+        "hasAction": true,
+        "needsTerminal": false,
+        "result": null,
+        "failures": [],
+        "arguments": [],
+        "optionGroups": [],
+        "options": [
+          {
+            "type": "boolean",
+            "name": "remote",
+            "description": "Use the remote service.",
+            "deprecated": null,
+            "control": false,
+            "long": "--remote",
+            "short": null,
+            "negative": null,
+            "aliases": [],
+            "polarity": "positive",
+            "interaction": false,
+            "color": false,
+            "plain": false,
+            "schema": null,
+            "env": []
+          }
+        ],
+        "children": []
+      },
+      {
+        "stdin": null,
+        "passthrough": null,
         "name": "pack",
         "aliases": [],
         "path": [

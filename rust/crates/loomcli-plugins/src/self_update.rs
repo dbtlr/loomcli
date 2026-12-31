@@ -475,7 +475,13 @@ async fn run(context: Context<SelfUpdateInputs>, settings: Settings) -> Result<(
     let named = inputs.version.as_deref().and_then(version_of_argument);
     let outcome = if inputs.refresh_notice {
         let option = OwnSpelling::of(context.own_option("refresh-notice"), "refresh-notice");
-        refresh::refresh_notice(&name, &context.host, &client, &option.spelling).await
+        refresh::refresh_notice(
+            &name,
+            &context.host,
+            &client,
+            option.cli.then_some(option.spelling.as_str()),
+        )
+        .await
     } else {
         let request = update::Request {
             name: name.clone(),

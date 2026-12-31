@@ -88,7 +88,7 @@ A positional input a Command binds from plain words in declaration order. A scal
 _Avoid_: Positional, operand, parameter
 
 **Option**:
-A named input introduced by a hyphen spelling: a string, content, Boolean, or counted option. String options consume values, content options consume paths, Boolean options report their spelling's value, and counted options report how often they were supplied.
+A named input that normally has a hyphen spelling. An author can [turn off CLI input](core/options.md#options-supplied-by-the-host) and keep the name for direct calls and host bindings. An option can be a string, content, Boolean or counted option. String options consume values, content options consume paths, Boolean options report their spelling's value, and counted options report how often they were supplied.
 _Avoid_: Flag, switch, parameter
 
 **Content input**:
@@ -100,7 +100,7 @@ A lazy handle for one readable file source or stdin, with its kind, name, file p
 _Avoid_: File contents, payload, input stream (for the handle), buffered document
 
 **Stdin target**:
-The one input on a Command that claims available nonterminal stdin: a content input carrying `stdin: true`, or a stdin-only input. It places stdin among a content collection's sources, fills an absent scalar content input, or exposes stdin separately.
+The one input on a Command that claims available nonterminal stdin: a content input carrying `stdin: true`, or a stdin-only input. An option with CLI input off reserves its claim without reading stdin. Otherwise the target places stdin among a content collection's sources, fills an absent scalar content input, or exposes stdin separately.
 _Avoid_: Stdin owner, stdin binding, pipe input
 
 **Stdin-only input**:
@@ -124,11 +124,11 @@ The exact string an argument or option is declared under, which is the key its a
 _Avoid_: Key (when the spelling is meant), label
 
 **Public name**:
-The name an option has on a Command once every option edit has applied: its declared name unless an edit renamed it. The action, `inspect()`, every projection, an invocation by name, and what an operator reads use the public name, and its long spelling follows it. A declaration fault about a plugin's option names the declared name too. The plugin that contributed the option still reads it by its declared name, in its middleware, its Commands' actions, and the rest of [its own code](core/plugin-contract.md#a-plugins-own-names), so an application's rename never changes the plugin's code. A reference that says an application's code or a caller names an option by its declared name means the public name wherever the two differ.
+The name an option has on a Command once every option edit has applied: its declared name unless an edit renamed it. The action, `inspect()`, every projection, an invocation by name, and what an operator reads use the public name, and its long spelling follows it when it has one. A declaration fault about a plugin's option names the declared name too. The plugin that contributed the option still reads it by its declared name, in its middleware, its Commands' actions, and the rest of [its own code](core/plugin-contract.md#a-plugins-own-names), so an application's rename never changes the plugin's code. A reference that says an application's code or a caller names an option by its declared name means the public name wherever the two differ.
 _Avoid_: Effective name, final name, alias (a rename keeps no old spelling)
 
 **Option edit**:
-A change an application or a set's user makes to an option someone else declared, through `withOptions()` on an Option set or an installed plugin, keyed by the option's declared name. It states the option's name, its short spelling, its aliases, or its visible aliases, and leaves everything else about the option as declared. It returns a new value and leaves the receiver as it was.
+A change an application or a set's user makes to an option someone else declared, through `withOptions()` on an Option set or an installed plugin, keyed by the option's declared name. It states the option's name, whether it accepts CLI input, its short spelling, its aliases, or its visible aliases, and leaves everything else about the option as declared. It returns a new value and leaves the receiver as it was.
 _Avoid_: Override (a view's replacement), option setting, remap (an unknown-option hook's claim)
 
 **Spelling**:
@@ -136,7 +136,7 @@ A token form the parser accepts for an option: the long form, the short form, an
 _Avoid_: Flag name, syntax, alias (for the long form the declared name derives)
 
 **Reported spelling**:
-The one spelling every validation diagnostic and reported problem names an option by, whichever spelling the operator typed: its long form, else the negative form a negative-only Boolean option publishes, and otherwise its short form, which a short-only option alone publishes. An alias is never the reported spelling. A parser fault names the spelling typed instead. An invocation by name types no spelling, so there every problem names the option by its public name.
+The one spelling every validation diagnostic and reported problem names an option by, whichever spelling the operator typed: its long form, else the negative form a negative-only Boolean option publishes, and otherwise its short form, which a short-only option alone publishes. An option without CLI input reports its public name. An alias is never the reported spelling. A parser fault names the spelling typed instead. An invocation by name types no spelling, so there every problem names the option by its public name.
 _Avoid_: Display name, canonical spelling
 
 **Short alias**:
@@ -156,7 +156,7 @@ The way an option reads words: a Boolean option, a counted option, a string opti
 _Avoid_: Option shape, value kind
 
 **Command table**:
-The one spelling table graph build gives each Command after the lifecycle hooks have run: its local options and every global option, each entry referencing its one declaration. The routed Command's words are read against it.
+The one spelling table graph build gives each Command after the lifecycle hooks have run: the accepted CLI spellings of local and global options, each entry referencing its one declaration. An option without CLI input stays on the graph and has no entry in this table. The routed Command's words are read against it.
 _Avoid_: Globals table, merged options, copied globals
 
 **Polarity**:

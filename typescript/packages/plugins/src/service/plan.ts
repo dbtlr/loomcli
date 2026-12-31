@@ -53,7 +53,11 @@ function requireOwnHome({ run }: Prepared, home: string, settings: ServiceSettin
   if (settings.allowRootInstall === true || run.host.uid !== root || homeOwner(home) === root) {
     return;
   }
-  if (run.system === undefined) {
+  if (
+    run.system === undefined ||
+    run.spelled.system === undefined ||
+    run.spelled.account === undefined
+  ) {
     throw new FatalError(servicePhrase('rootInAnotherHome', run.name, home));
   }
   const command = commandOf(
@@ -84,7 +88,7 @@ async function planSystem(
   const named = service.scope.kind === 'system' ? (service.scope.account ?? '') : '';
   const account = await lookUpAccount(service.manager, backend.name, {
     name: named,
-    option: run.accountOption,
+    option: run.spelled.account,
   });
   const scope = { account: account.name, kind: 'system' } as const;
   const decision = await decide({

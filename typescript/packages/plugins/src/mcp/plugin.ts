@@ -116,8 +116,7 @@ interface McpSettings {
  */
 function mcpCommandTree(settings: McpSettings) {
   return new Command('mcp', {
-    description:
-      "Serve this application's tools to an MCP client, over stdin and stdout or, with --http, over HTTP.",
+    description: "Serve this application's tools to an MCP client.",
   })
     .option('http', {
       control: true,

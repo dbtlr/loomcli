@@ -159,6 +159,8 @@ async function runKit(
   fields: Parameters<typeof mockProcess>[0] = {},
 ) {
   const root = folder();
+  // Keep the project install's repository search inside this mock home.
+  mkdirSync(join(root, '.git'));
   mkdirSync(join(root, '.claude'));
   const mock = mockProcess({ argv, cwd: root, env: {}, home: root, ...fields });
   await new Application('kit', { plugins: [plugin] })
@@ -339,5 +341,41 @@ describe('every option a factory names is one its plugin contributes', () => {
     ],
   ])('%s', (_name, build) => {
     expect(faults(build())).toEqual([]);
+  });
+});
+
+describe('recovery steps with CLI input turned off', () => {
+  it('does not suggest a targeted install when agent selection is unavailable', async () => {
+    const hooks = agentHooks({ hooks: [{ event: 'Stop', run: ['pack'] }] }).withOptions({
+      agent: { cli: false },
+    });
+    const status = await runKit(hooks, ['hooks', 'status']);
+    expect(status.status).toBe(0);
+    expect(status.text).toContain('missing');
+    expect(status.text).not.toContain('Run kit hooks install');
+    const packed = packing().withOptions({ agent: { cli: false } });
+    const listing = await runKit(packed, ['skills', 'status']);
+    expect(listing.status).toBe(0);
+    expect(listing.text).toContain('missing');
+    expect(listing.text).not.toContain('Run kit skills install');
+  });
+
+  it('offers only the remaining remedy when skills cannot be installed into a project', async () => {
+    const packed = packing().withOptions({ project: { cli: false } });
+    const result = await runKit(packed, ['skills', 'install', '--x-directory', 'here']);
+    expect(result.status).toBe(2);
+    expect(result.text).toContain(
+      'Option "--x-directory" needs a project install. Leave out --x-directory.',
+    );
+  });
+
+  it('keeps the agent removal step but omits the disabled force option', async () => {
+    const edited = mcp().withOptions({ force: { cli: false } });
+    const held = await runKit(edited, ['mcp', 'install', '--agent', 'codex'], {
+      program: ['/bin/kit'],
+      programs: { codex: () => ({}) },
+    });
+    expect(held.text).toContain('Remove it with codex mcp remove kit.');
+    expect(held.text).not.toContain('or run kit mcp install');
   });
 });

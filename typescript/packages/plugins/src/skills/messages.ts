@@ -11,6 +11,10 @@ function skillsInTheWay(
   verb: 'install' | 'update',
   steps: readonly string[],
 ): string {
+  const [first] = steps;
+  if (first === undefined) {
+    return `${shown(name)} skills ${shown(verb)} changed nothing, because folders it did not install, or whose command references changed since it installed them, are in the way. Copy any file you want to keep out of them, then remove them.`;
+  }
   return `${shown(name)} skills ${shown(verb)} changed nothing, because folders it did not install, or whose command references changed since it installed them, are in the way. Copy any file you want to keep out of them, then remove them or run ${steps.map(shown).join(' and ')} to replace them.`;
 }
 
@@ -34,6 +38,18 @@ function projectIsGlobal(
 
 function recordUnreadable(name: string, record: string, verb: 'install' | 'uninstall'): string {
   return `${shownPath(record)} cannot be read, so ${shown(name)} will not change the folders it lists. Remove it and the folders it lists, then run ${shown(name)} skills ${shown(verb)} again.`;
+}
+
+function projectNeedsRepository(name: string, folder: string): string {
+  return `${shownPath(folder)} is the folder ${shown(name)} skills install keeps for your home folder. Run the command inside a repository.`;
+}
+
+function directoryUnavailableIssue(directory: string): string {
+  return `Leave out ${escapeControlCharacters(directory)}.`;
+}
+
+function directoryUnavailable(directory: string): string {
+  return `Option "${escapeControlCharacters(directory)}" needs a project install. ${directoryUnavailableIssue(directory)}`;
 }
 
 function directoryWithoutProjectIssue(directory: string, project: string): string {
@@ -75,6 +91,10 @@ function noSkillsToUpdate(name: string): string {
 /** The line `update` prints for a default skill no target it acts on records, with its install step. */
 function skillAlsoAvailable(name: string, skill: string, install: string): string {
   return `${shown(name)} also has the skill ${shown(skill)}, which is not installed. Run ${shown(install)} to install it.`;
+}
+
+function skillAvailableWithoutStep(name: string, skill: string): string {
+  return `${shown(name)} also has the skill ${shown(skill)}, which is not installed.`;
 }
 
 function skillNotUpdated(name: string, skill: string): string {
@@ -152,11 +172,18 @@ function modifiedKept(name: string, folder: string): string {
   return `${shownPath(folder)} was left in place, because command references in it changed since ${shown(name)} skills install wrote them. Copy what you want to keep, then remove the folder.`;
 }
 
-/** The line of a folder the other target uses, with the step that removes it there. */
+/** The line of a folder the other target uses, when no CLI step can select that target. */
+function sharedWithoutStep(folder: string, target: string): string {
+  return `${shownPath(folder)} was left in place, because it is the same folder as the skill installed for ${shown(target)}.`;
+}
 function sharedKept(folder: string, target: string, uninstall: string): string {
   return `${shownPath(folder)} was left in place, because it is the same folder as the skill installed for ${shown(target)}. Run ${shown(uninstall)} to remove it.`;
 }
 /** The line of such a folder whose command references changed. */
+function sharedModifiedWithoutStep(name: string, folder: string, target: string): string {
+  return `${shownPath(folder)} was left in place, because it is the same folder as the skill installed for ${shown(target)}, and command references in it changed since ${shown(name)} skills install wrote them.`;
+}
+
 function sharedModifiedKept(
   name: string,
   folder: string,
@@ -225,6 +252,9 @@ function statusSameFolder(name: string, agents: string, claude: string): string 
  * The line of a recorded skill the application no longer declares, with the step that removes one
  * whose command references did not change.
  */
+function obsoleteWithoutStep(name: string, folder: string): string {
+  return `${shown(name)} skills install recorded ${shownPath(folder)}, a skill this version no longer declares.`;
+}
 function obsoleteSkill(name: string, folder: string, modified: boolean, uninstall: string): string {
   return modified
     ? `${shown(name)} skills install recorded ${shownPath(folder)}, a skill this version no longer declares, and command references in it changed, so ${shown(name)} skills update will leave it in place. Copy what you want to keep, then remove the folder.`
@@ -254,6 +284,9 @@ export {
   directoryMissing,
   directoryMissingIssue,
   directoryWithoutProject,
+  directoryUnavailable,
+  directoryUnavailableIssue,
+  projectNeedsRepository,
   directoryWithoutProjectIssue,
   everySkillOptional,
   folderGone,
@@ -269,6 +302,7 @@ export {
   replacedFolder,
   sameSkillsFolder,
   skillAlsoAvailable,
+  skillAvailableWithoutStep,
   skillAvailable,
   skillFileLeftOut,
   skillNotRemoved,
@@ -284,7 +318,10 @@ export {
   replacedModified,
   modifiedKept,
   sharedKept,
+  sharedWithoutStep,
+  obsoleteWithoutStep,
   sharedModifiedKept,
+  sharedModifiedWithoutStep,
   sharedRecordUnreadable,
   globalSkillMissing,
   globalSkillModified,

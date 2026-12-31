@@ -13,6 +13,7 @@ import { singleLineOf } from '../lines.js';
 import { visibleOptionGroups } from '../option-groups.js';
 import { isPlainJson } from '../plain-data.js';
 import { failureCodeConflict } from '../rules.js';
+import { visible } from '../visibility.js';
 import { manifestCommand } from './extension.js';
 
 /**
@@ -273,11 +274,6 @@ function argumentEntry(node: ArgumentNode): ManifestArgument {
     schema: node.schema,
     default: defaultOf(node),
   };
-}
-
-/** A listing omits every hidden member, as each projection's listing does. */
-function visible<Member extends { readonly hidden: boolean }>(members: readonly Member[]) {
-  return members.filter((member) => !member.hidden);
 }
 
 /** Whether two declared failures are the same entry: one failure code, one exit code, one meaning. */

@@ -390,10 +390,11 @@ async fn report_not_installed(
                 .success(&messages::skill_not_updated(run.name, name))
                 .await?;
         } else if !declared.optional.contains(name) {
-            let install = install_step(run.name, name, target, &run.options.install);
-            run.out
-                .info(&messages::skill_also_available(run.name, name, install))
-                .await?;
+            let note = match install_step(run.name, name, target, &run.options.install) {
+                Some(step) => messages::skill_also_available(run.name, name, step),
+                None => messages::skill_not_installed(run.name, name),
+            };
+            run.out.info(&note).await?;
         }
     }
     Ok(())

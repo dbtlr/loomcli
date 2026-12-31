@@ -46,21 +46,22 @@ function requestedFields(value: unknown): string[] {
  */
 interface Spellings {
   readonly fields: string;
-  readonly format: string;
+  readonly format: string | undefined;
   /** The public name of `--fields`, which a problem's `input` carries on either run. */
   readonly name: string;
 }
 
 /** The names a run's refusal and warnings use for the two options. */
 function spellingsOf(context: Pick<MiddlewareContext, 'invokedBy' | 'ownOption'>): Spellings {
-  const named = (declared: 'fields' | 'format') => {
-    const node = context.ownOption(declared);
-    // The formatter attached both options wherever it reads `--fields`, so a node is always there.
-    const name = node?.name ?? declared;
-    return { name, shown: node && context.invokedBy === 'argv' ? reportedSpelling(node) : name };
+  const fields = context.ownOption('fields');
+  const format = context.ownOption('format');
+  const name = fields?.name ?? 'fields';
+  const cli = context.invokedBy === 'argv';
+  return {
+    fields: cli && fields ? reportedSpelling(fields) : name,
+    format: cli ? (format?.long ?? format?.short ?? undefined) : format?.name,
+    name,
   };
-  const fields = named('fields');
-  return { fields: fields.shown, format: named('format').shown, name: fields.name };
 }
 
 /**

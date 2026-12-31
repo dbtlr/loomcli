@@ -251,6 +251,13 @@ pub(crate) const OPTION_GROUP: DiagnosticRule = diagnostic_rule(
     "An option group relates already-declared local options. Its members must be distinct and its rules must permit those options to be used.",
 );
 
+/// `@loomcli/core/option-without-source`: Option has no source.
+pub(crate) const OPTION_WITHOUT_SOURCE: DiagnosticRule = diagnostic_rule(
+    "@loomcli/core/option-without-source",
+    "Option has no source",
+    "A required option or option group must have a way to receive a value when the Command runs from the command line.",
+);
+
 /// `@loomcli/core/optional-argument-last`: Required argument after optional.
 pub(crate) const OPTIONAL_ARGUMENT_LAST: DiagnosticRule = diagnostic_rule(
     "@loomcli/core/optional-argument-last",
@@ -537,6 +544,7 @@ pub(crate) const ALL: &[DiagnosticRule] = &[
     OPTION_EDIT_SPELLING,
     OPTION_EDIT_UNMATCHED,
     OPTION_GROUP,
+    OPTION_WITHOUT_SOURCE,
     OPTIONAL_ARGUMENT_LAST,
     PHRASEBOOK_LANGUAGE,
     PLAIN_MARK,

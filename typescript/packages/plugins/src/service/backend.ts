@@ -15,8 +15,8 @@ type Scope =
 
 /** The `--system` and `--account` of the `service` children, as a command line types them. */
 interface SystemSpellings {
-  readonly system: string;
-  readonly account: string;
+  readonly system: string | undefined;
+  readonly account: string | undefined;
 }
 
 /** One run's service: who runs it, its label, where its unit lives, and how its calls run. */

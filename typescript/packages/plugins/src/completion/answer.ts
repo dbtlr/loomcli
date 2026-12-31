@@ -5,6 +5,7 @@ import { aliasSpellings } from '../aliases.js';
 import { closedSet } from '../closed-set.js';
 import { singleLine } from '../lines.js';
 import { addsOccurrence, noOccurrence, oneOccurrence } from '../occurrences.js';
+import { offered } from '../visibility.js';
 import { completionArgument, completionInput } from './extension.js';
 import type { CompletionValueFacts } from './extension.js';
 import type { NamedAnswer } from './named.js';
@@ -81,11 +82,6 @@ function displayText(description: string | undefined): string {
   return singleLine(description ?? '').replaceAll(controls, '');
 }
 
-/** Whether a member is offered: hidden and deprecated members route but are never listed. */
-function isListed(member: { readonly hidden: boolean; readonly deprecated: string | undefined }) {
-  return !member.hidden && member.deprecated === undefined;
-}
-
 /**
  * The words one listed member offers in its place: its own words when one starts with the prefix,
  * and otherwise each word of its visible aliases that does. A visible alias is offered only where
@@ -106,7 +102,7 @@ function inPlace(
 /** The canonical names of a Command's listed children, or a child's visible alias in its place. */
 function childOffers(command: CommandNode, prefix: string): Offer[] {
   return command.children
-    .filter((child) => isListed(child))
+    .filter(offered)
     .flatMap((child) =>
       child.name === null
         ? []
@@ -155,7 +151,7 @@ function optionOffers(
     ),
   );
   return scope
-    .filter((option) => isListed(option) && !excluded.has(option.name))
+    .filter((option) => offered(option) && !excluded.has(option.name))
     .filter((option) => addsOccurrence(option, given(option, position)))
     .flatMap((option) => {
       const spellings = [

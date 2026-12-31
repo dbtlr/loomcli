@@ -2,17 +2,16 @@ import { reportedSpelling } from '@loomcli/core';
 import type { CommandNode, OptionGroup, Phrase } from '@loomcli/core';
 
 import { commonPhrase } from './phrases.js';
+import { isVisible } from './visibility.js';
 
 /** Every option a group names, in the order its call names them: a requirement's option first. */
 function groupMembers(group: OptionGroup): readonly string[] {
   return group.kind === 'requires' ? [group.option, ...group.requires] : group.options;
 }
 
-/** A listing never advertises a rule that would reveal a hidden member. */
+/** A listing never advertises a rule that would reveal a member left out of the listing. */
 function visibleOptionGroups(command: CommandNode): CommandNode['optionGroups'] {
-  const visible = new Set(
-    command.options.filter((option) => !option.hidden).map((option) => option.name),
-  );
+  const visible = new Set(command.options.filter(isVisible).map((option) => option.name));
   return command.optionGroups.filter((group) =>
     groupMembers(group).every((name) => visible.has(name)),
   );

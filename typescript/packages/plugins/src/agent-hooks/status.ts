@@ -21,7 +21,7 @@ interface Report {
 /** What a step repeats: the application, and `--agent` as `hooks install` takes it. */
 interface Naming {
   readonly name: string;
-  readonly option: string;
+  readonly option: string | undefined;
 }
 
 /** What the operator can do about an entry's state. */
@@ -30,6 +30,12 @@ function stateNotes(
   agent: AgentHookAgent,
   { recorded, state }: Declared,
 ): Phrase[] {
+  if (state === 'current') {
+    return recorded === undefined ? [hooksPhrase('unrecordedHookNote', name)] : [];
+  }
+  if (option === undefined) {
+    return [];
+  }
   switch (state) {
     case 'missing': {
       return [hooksPhrase('missingHookNote', name, agent, option)];
@@ -37,11 +43,8 @@ function stateNotes(
     case 'stale': {
       return [hooksPhrase('staleHookNote', name, agent, option)];
     }
-    case 'modified': {
-      return [hooksPhrase('modifiedHookNote', name, agent, option)];
-    }
     default: {
-      return recorded === undefined ? [hooksPhrase('unrecordedHookNote', name)] : [];
+      return [hooksPhrase('modifiedHookNote', name, agent, option)];
     }
   }
 }
@@ -69,7 +72,11 @@ function noticesOf({ name, option }: Naming, { agent, unwritten }: Survey): read
   return unwritten.flatMap(({ entry, held }) => {
     const file = entry.recorded.path;
     if (held === 'equal') {
-      return [hooksPhrase('unwrittenHook', name, entry, { agent: agent.name, file, option })];
+      return [
+        option === undefined
+          ? hooksPhrase('unwrittenHookWithoutStep', name, entry, file)
+          : hooksPhrase('unwrittenHook', name, entry, { agent: agent.name, file, option }),
+      ];
     }
     return held === 'changed' ? [hooksPhrase('unwrittenHookChanged', name, entry, file)] : [];
   });

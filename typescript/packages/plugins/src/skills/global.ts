@@ -414,6 +414,20 @@ async function reportNoDefault(
   }
 }
 
+/** An uninstalled skill may have no step that reaches just the target of this update. */
+async function offerInstall(
+  run: ChildRun,
+  skill: string,
+  target: Target | undefined,
+): Promise<void> {
+  const step = installStep(run.name, { skill, target }, installOptions(run.spell));
+  await run.info(
+    step === undefined
+      ? skillsPhrase('skillAvailableWithoutStep', run.name, skill)
+      : skillsPhrase('skillAlsoAvailable', run.name, skill, step),
+  );
+}
+
 /**
  * The lines an update ends with: each named skill no target records, or, when none was named, each
  * default skill none of the targets it acted on records.
@@ -434,16 +448,8 @@ async function reportNotInstalled(
   }
   const [only, ...others] = targets;
   const target = others.length === none ? only?.place.target : undefined;
-  const options = installOptions(run.spell);
   for (const name of absent.filter((skill) => !request.skills.optional.has(skill))) {
-    await run.info(
-      skillsPhrase(
-        'skillAlsoAvailable',
-        run.name,
-        name,
-        installStep(run.name, { skill: name, target }, options),
-      ),
-    );
+    await offerInstall(run, name, target);
   }
 }
 

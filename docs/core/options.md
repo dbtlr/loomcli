@@ -34,6 +34,28 @@ The long spelling uses the exact declared name. `dryRun` produces `--dryRun`; `d
 
 `shortOnly: true` requires `short` and suppresses every long spelling. For example, `.option('metric', { short: 'm', shortOnly: true, type: 'string' })` accepts `-m words` and rejects `--metric`.
 
+## Options supplied by the host
+
+A service can choose a connection for each run and let a person or an agent list records without offering a connection selector.
+
+```ts
+import { Command } from '@loomcli/core';
+
+export const list = new Command('list').option('connection', {
+  type: 'string',
+  cli: false,
+  env: 'APP_CONNECTION',
+  required: true,
+});
+```
+
+Every local and global option accepts `cli`, including options from sets, plugin Commands and attachment hooks. It defaults to `true`. With `cli: false`, the option keeps its public key and accepts values through [invocation by name](invocation.md#invocation-by-name) and [host bindings](input-sources.md#precedence). A process that controls the environment or configuration can still change those values. The application controls access to those sources.
+
+- **Parsing.** The option claims no long or short spelling, alias or generated negative form, even during early reads of marked options. A spelling is free for another option with a distinct key. A word no option claims follows the ordinary unknown-option rules. A hidden option with CLI input enabled still parses.
+- **Discovery.** Omit the option from help, usage, man pages, completion, suggestions, the manifest and generated instructions. Omit any group that would name it. A plugin uses [inspection](graph-inspection.md) to check for a spelling before recommending it. Author-written prose stays as written. [Linked questions](../libs/prompts.md) and [redirected stdin](validation.md#content-inputs) cannot supply the option. The [MCP plugin](../plugins/mcp.md) applies the same caller restriction.
+- **Requirements.** [Graph build](declaration-faults.md#at-build) checks local options after attachment and edits. For a CLI run, a restricted member can be supplied if it binds an environment variable or a configuration key of an installed source. A default does not count as supplied. Reject a restricted required option with no such route, including a non-interactive requirement or a positive content minimum. A direct call alone cannot make that Command usable from the CLI. Ordinary global options keep their presence rules.
+- **Groups.** Keep all members for runtime checks. Reject a one-required group when no member can be supplied, a required-together group when only some members can be supplied, and a requirement when its trigger can be supplied but a prerequisite cannot. A group with no possible trigger is inert. A binding is a possible source even when it has no value today. In that case, report a missing required input at runtime and name an available source. For a member without a spelling, identify it by public key in diagnostics and group problems, without adding hyphens.
+
 ## String values and token consumption
 
 | Form                                                                  | Result                        |
@@ -364,15 +386,17 @@ Other redundancy is allowed, and core performs no transitive constraint solving.
 
 Each failed group adds one problem to an exit-2 `InputError`, after individual input problems and in group declaration order.
 The problem carries `reason`, `inputs`, `spellings`, and `supplied`, with member order preserved and no artificial singular input.
+When a requirement lacks a member without CLI input, the correction points to the host and keeps the alternative of removing the trigger. For example, `Option "--remote" requires option "region". Remove "--remote", or have the host supply "region".` When every member of a one-required group lacks CLI input, the correction asks the host to supply at least one. For a requirement or a required-together group with missing members of both kinds, it names which the caller can supply and which the host can supply.
+For each missing member without CLI input, the message names a source that can supply it, as in `The host can supply "user" through the "KIT_USER" environment variable.` Each missing member with an available source gets one line in group order. An [excluded option](invocation.md#invocation-by-name) stays in the declared group but gets no source line. When deciding who can satisfy a one-required group, consider only the remaining options. Use the first bound variable, the configuration, or both, as for [a required option](interaction.md#missing-options-without-cli-input).
 A failure depending only on unanswered configuration requests is suppressed, because those members' presence is unknown.
 Existing held-fault precedence and middleware takeover rules remain unchanged across `run()`, `invoke()`, and MCP.
 
 Inspection publishes frozen `optionGroups` on every Command, including hidden members, or `[]`: `{ kind, options }` for an exclusive, one-required, or required-together group, and `{ kind: 'requires', option, requires }` for a requirement.
 Help and the man page state each visible group in one plain sentence and the manifest publishes the same facts.
-All three omit groups with hidden members. Help and the man page note when a group contains a stdin claim that piping does not count.
+All three omit groups with hidden members or members without CLI input. Help and the man page note when a group contains a stdin claim that piping does not count.
 Completion suppresses exclusive siblings after a member that claims the group appears in the line, an alias included, without reading environment or configuration. A spelling that gives a Boolean its absent value, such as `--no-json` on a `both` option, suppresses no sibling. A requirement changes no completion.
 
-MCP omits groups containing hidden or control options, and writes a group that holds an excluded option over its other members. Its schemas use named supplied-value predicates for Boolean polarity, positive counts, and nonempty lists. An exclusive constraint reads a Boolean member as claiming only when it differs from its absent value, `true` for a `positive` or `both` option and `false` for a `negative` one, so a call with `json: true` and `yaml: false` passes.
+MCP first removes explicitly excluded members from the schema rule. If any remaining member is hidden, is a control option or has no CLI input, the group stays a runtime check. Its schemas use named supplied-value predicates for Boolean polarity, positive counts, and nonempty lists. An exclusive constraint reads a Boolean member as claiming only when it differs from its absent value, `true` for a `positive` or `both` option and `false` for a `negative` one, so a call with `json: true` and `yaml: false` passes.
 Exclusive constraints remain sound when external sources fill other options. Positive requirements, a requirement included, are encoded only when every member has no environment binding or extensions.
 An extension might bind a configuration source, so uncertain groups remain runtime rules.
 The highest [input tier](input-sources.md#precedence) that supplies a member decides an exclusive group. An [option set](#sharing-options) carries groups over its own members, which `options(set)` declares on the Command.
@@ -407,7 +431,7 @@ const login = new Command('login', { description: 'Sign in to the server.' })
 
   The second line is a run with `LOGIN_PASSWORD` set and `--user` typed. Three or more lacking options read `"--user", "--host", and "--port"`.
 - **Declaration faults.** The call raises the group rules above under [`@loomcli/core/option-group`](diagnostics.md#loomclicoreoption-group): an undeclared local option, a global option and an argument included, a repeated name, and an option that requires itself, `Command "login" requires names option "password" as its own requirement.`, corrected by `Name only other local options after the first.` The call judges its names in order, each name in full before the next: a later name that repeats the first is the option requiring itself, so `.requires('password', 'user', 'password')` reads that sentence rather than the repeat's, another repeated name is the repeat, and then a name the Command does not declare is undeclared. A requirement and an exclusive group that share two or more members are `Command "login" exclusive and requires groups share at least two options.`, because the option could never be supplied with everything it needs. Two requirements that need each other, a requirement of a required option, and a requirement repeated are allowed.
-- **Projections.** Help and the man page print `Use --password only with --user and --host.`, and the manifest publishes the entry inspection publishes, each omitting a requirement with a hidden member. Under the conditions above, which `login`'s `LOGIN_PASSWORD` binding fails, so its requirement stays a rule the run checks, an MCP tool's schema writes JSON Schema's `dependentRequired`, such as `{ password: ['user', 'host'] }`, or the same rule with named-value predicates where presence alone does not state it, as for a Boolean option or a counted or multiple member. Completion offers every option a requirement holds.
+- **Projections.** Help and the man page print `Use --password only with --user and --host.`, and the manifest publishes the entry inspection publishes, each omitting a requirement with a hidden member or a member without CLI input. Under the conditions above, which `login`'s `LOGIN_PASSWORD` binding fails, so its requirement stays a rule the run checks, an MCP tool's schema writes JSON Schema's `dependentRequired`, such as `{ password: ['user', 'host'] }`, or the same rule with named-value predicates where presence alone does not state it, as for a Boolean option or a counted or multiple member. Completion offers every option a requirement holds.
 
 ## Sharing options
 
@@ -485,7 +509,7 @@ export const show = new Command('show', { description: 'Show one entry.' })
 
 ### Editing a set's options
 
-`set.withOptions(edits)` returns a new set in which some options have another name, another short spelling, or other aliases. The rest of each option's settings, its validator and default included, stay as they were, and the set's groups name a renamed option by its new name.
+`set.withOptions(edits)` returns a new set in which some options have another name, another short spelling, other aliases, or a different choice of CLI exposure. The rest of each option's settings, its validator and default included, stay as they were, and the set's groups name a renamed option by its new name.
 
 ```ts
 // src/stamp-options.ts
@@ -522,6 +546,7 @@ notes: Option "--log-group" requires option "--label". Supply it as well, or rem
 ```ts sketch
 type ShortLetter = NonNullable<StringOption['short']>; // one ASCII letter
 interface OptionEdit {
+  readonly cli?: boolean;
   readonly name?: string;
   readonly short?: ShortLetter | false; // false removes the short spelling
   readonly aliases?: readonly string[];
@@ -544,7 +569,7 @@ interface OptionSet<Configs = AnyConfigs, Names = Readonly<Record<string, string
 
 #### What an edit changes
 
-An edit states any of four properties. These rules hold for a set's edits and for [a plugin's](plugin-contract.md#editing-a-plugins-options).
+An edit states any of five properties. These rules hold for a set's edits and for [a plugin's](plugin-contract.md#editing-a-plugins-options).
 
 ```ts
 import { optionSet } from '@loomcli/core';
@@ -562,7 +587,8 @@ export const edited = limits.withOptions({
 export const longOnly = limits.withOptions({ 'min-bytes': { short: false } });
 ```
 
-- **`name`.** The option's public name, which is its key and its long spelling. A rename keeps no old spelling and adds no alias: the old name is free for another option, and typing it is an unknown option. To keep accepting it, state it in `aliases`.
+- **`cli`.** Set `false` to [turn off CLI input](#options-supplied-by-the-host). A rename leaves this choice alone. Edits still compose the configured letter and aliases. Setting `true` restores the resulting forms and checks them all for collisions.
+- **`name`.** The option's public name, which is its key and determines its long spelling when it has one. A rename keeps no old spelling and adds no alias: the old name is free for another option, and typing it is an unknown option. To keep accepting it, state it in `aliases`.
 - **`short`.** A letter replaces the short spelling, or adds one to an option that has none. `false` removes it, and changes nothing on an option without one. The name and the aliases stay, so a change of letter alone changes no key.
 - **`aliases` and `visibleAliases`.** Each list replaces the list of that kind whole, and leaves the other as it was. An empty list clears its own. The rules of [option aliases](#option-aliases) then apply to the lists that result: a name both hold is visible, and an alias that repeats the option's public name adds nothing. The option keeps its lists as stated, so an alias that a new name repeats counts again after a later rename. An alias is a spelling and never a key.
 - **One option still.** Every spelling the edit leaves binds the one option, under [Option aliases](#option-aliases): a count adds up across them, a list collects across them, a last-wins option takes the last, and any other option reports the second occurrence.

@@ -1,6 +1,12 @@
 {
   "description": "A plugin's global options and the options its Commands declare, which the application renames to take their names, and the help and formatter options it respells.",
   "cases": [
+    {"id":"option-edits-host-env","app":"option-edits","argv":["connect"],"env":{"KIT_PROFILE":"reader"},"note":"The host chooses a profile without advertising a CLI option."},
+    {"id":"option-edits-host-group","app":"option-edits","argv":["connect","--remote"],"env":{"KIT_PROFILE":"reader"},"note":"A missing requirement names the environment variable the host can set."},
+    {"id":"option-edits-host-missing","app":"option-edits","argv":["connect"],"note":"Name the variable the host can set."},
+    {"id":"option-edits-host-override","app":"option-edits","argv":["connect","--profile","writer"],"env":{"KIT_PROFILE":"reader"}},
+    {"id":"option-edits-host-help","app":"option-edits","argv":["connect","--usage"]},
+    {"id":"option-edits-host-completion","app":"option-edits","argv":["completion","__complete","--","connect","--pro"]},
     {"id":"option-edits-both","app":"option-edits","argv":["pack","--audit","Ada","--config","release","--trace","--detail","debug"],"note":"Two owners of one name, each value its own."},
     {"id":"option-edits-command","app":"option-edits","argv":["report","--layout","wide","--force"]},
     {"id":"option-edits-command-both","app":"option-edits","argv":["report","--config","release","--layout","wide"],"note":"The plugin's action reads its own config, never the application's."},

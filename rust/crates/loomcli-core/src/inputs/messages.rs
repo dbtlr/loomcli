@@ -60,6 +60,18 @@ mod sentences {
 
     fn option_fix(fix: &OptionFix) -> String {
         match fix {
+            OptionFix::Host {
+                variable,
+                configuration,
+            } => match (variable, configuration) {
+                (Some(variable), true) => format!(
+                    "Set {} in the environment or set the option in the configuration.",
+                    quoted(variable)
+                ),
+                (Some(variable), false) => format!("Set {} in the environment.", quoted(variable)),
+                (None, true) => "Set it in the configuration.".to_owned(),
+                (None, false) => "Supply it through the application.".to_owned(),
+            },
             OptionFix::Spellings(spellings) => {
                 let names: Vec<String> = spellings.iter().map(|name| quoted(name)).collect();
                 format!("Supply {}.", escape_control_characters(&names.join(" or ")))
@@ -100,7 +112,7 @@ mod sentences {
         format!(
             "{} is required{}. {}",
             input_subject(subject),
-            when_not_interactive(conditional),
+            when_not_interactive(conditional && !matches!(fix, OptionFix::Host { .. })),
             option_fix(fix)
         )
     }
@@ -164,40 +176,72 @@ mod sentences {
         }
     }
 
+    fn listed(members: &GroupMembers) -> String {
+        let names: Vec<String> = members
+            .iter()
+            .map(|(spelling, label)| group_member(spelling, label.as_deref()))
+            .collect();
+        joined_names(&names)
+    }
+
+    fn quoted_names(names: &[String]) -> String {
+        joined_names(&names.iter().map(|name| quoted(name)).collect::<Vec<_>>())
+    }
+
     /// Each member is its spelling and, when a source filled it, that source's label.
     /// For a requirement the first member is the trigger, followed by only the options still needed.
     pub(crate) fn group_sentence(kind: OptionGroupKind, members: &GroupMembers) -> String {
-        let listed = || {
-            let names: Vec<String> = members
-                .iter()
-                .map(|(spelling, label)| group_member(spelling, label.as_deref()))
-                .collect();
-            joined_names(&names)
-        };
         match kind {
             OptionGroupKind::Exclusive => {
                 format!(
                     "Options {} cannot be used together. Supply only one of them.",
-                    listed()
+                    listed(members)
                 )
             }
             OptionGroupKind::OneRequired => {
                 format!(
                     "One of options {} is required. Supply at least one of them.",
-                    listed()
+                    listed(members)
                 )
             }
             OptionGroupKind::RequiredTogether => {
                 format!(
                     "Options {} must be supplied together. Supply all of them, or none.",
-                    listed()
+                    listed(members)
                 )
             }
-            OptionGroupKind::Requires => requirement_sentence(members),
+            OptionGroupKind::Requires => requirement_sentence(members, &[], &[]),
         }
     }
 
-    fn requirement_sentence(members: &GroupMembers) -> String {
+    pub(super) fn host_group_sentence(
+        kind: OptionGroupKind,
+        members: &GroupMembers,
+        caller: &[String],
+        host: &[String],
+    ) -> String {
+        match kind {
+            OptionGroupKind::OneRequired => format!(
+                "One of options {} is required. Have the host supply at least one of them.",
+                listed(members)
+            ),
+            OptionGroupKind::RequiredTogether if caller.is_empty() => format!(
+                "Options {} must be supplied together. Have the host supply {}, or omit the whole group.",
+                listed(members),
+                quoted_names(host)
+            ),
+            OptionGroupKind::RequiredTogether => format!(
+                "Options {} must be supplied together. Supply {} and have the host supply {}, or omit the whole group.",
+                listed(members),
+                quoted_names(caller),
+                quoted_names(host)
+            ),
+            OptionGroupKind::Requires => requirement_sentence(members, caller, host),
+            OptionGroupKind::Exclusive => group_sentence(kind, members),
+        }
+    }
+
+    fn requirement_sentence(members: &GroupMembers, caller: &[String], host: &[String]) -> String {
         let Some(((spelling, label), needed)) = members.split_first() else {
             return String::new();
         };
@@ -207,9 +251,45 @@ mod sentences {
         let lacking = joined_names(&names);
         let singular = names.len() == 1;
         let noun = if singular { "option" } else { "options" };
+        if !host.is_empty() {
+            let source = quoted_names(host);
+            return if caller.is_empty() {
+                format!(
+                    "Option {trigger} requires {noun} {lacking}. Remove {remove}, or have the host supply {source}."
+                )
+            } else {
+                format!(
+                    "Option {trigger} requires {noun} {lacking}. Supply {} and have the host supply {source}, or remove {remove}.",
+                    quoted_names(caller)
+                )
+            };
+        }
         let pronoun = if singular { "it" } else { "them" };
         format!(
             "Option {trigger} requires {noun} {lacking}. Supply {pronoun} as well, or remove {remove}."
+        )
+    }
+
+    pub(super) fn group_host_environment(name: &str, variable: &str) -> String {
+        format!(
+            "The host can supply {} through the {} environment variable.",
+            quoted(name),
+            quoted(variable)
+        )
+    }
+
+    pub(super) fn group_host_configuration(name: &str) -> String {
+        format!(
+            "The host can supply {} through the configuration.",
+            quoted(name)
+        )
+    }
+
+    pub(super) fn group_host_environment_or_configuration(name: &str, variable: &str) -> String {
+        format!(
+            "The host can supply {} through the {} environment variable or the configuration.",
+            quoted(name),
+            quoted(variable)
         )
     }
 

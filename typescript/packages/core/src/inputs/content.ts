@@ -31,6 +31,7 @@ interface ContentReader {
 }
 
 interface ContentSettings {
+  readonly cli?: boolean;
   readonly stdin?: boolean;
   readonly required?: boolean;
   readonly min?: number;
@@ -39,7 +40,8 @@ interface ContentSettings {
 
 interface ContentScope {
   host: Host;
-  named: boolean;
+  /** Named calls and options without CLI input cannot read process stdin. */
+  disallowStdin: boolean;
   collected: boolean;
   signal?: AbortSignal;
 }
@@ -94,7 +96,7 @@ function openFile(path: string): Promise<number> {
 }
 
 /**
- * Whether a source may be read: a file, or a pipe or a device that is not, in a named call, the
+ * Whether a source may be read: a file, or a pipe or a device that, when stdin is unavailable, is not the
  * process's own stdin reached through a filesystem alias. A path reaches the real file system,
  * so the check applies whatever the run's process handle.
  */
@@ -102,7 +104,7 @@ function acceptsSource(source: BigIntStats, scope: ContentScope): boolean {
   return (
     source.isFile() ||
     ((source.isFIFO() || source.isCharacterDevice() || source.isBlockDevice()) &&
-      !(scope.named && aliasesProcessStdin(source)))
+      !(scope.disallowStdin && aliasesProcessStdin(source)))
   );
 }
 
@@ -178,7 +180,7 @@ function sourceTokens(
   const tokens = tokensOf(raw);
   if (
     config.stdin &&
-    !scope.named &&
+    !scope.disallowStdin &&
     !scope.host.terminal.stdin.isTTY &&
     !tokens.includes('-') &&
     (scope.collected || tokens.length === 0)
@@ -196,12 +198,12 @@ function sourceContent(
   if (token !== '-') {
     return fileContent(token, scope);
   }
-  if (!config.stdin) {
+  if (!config.stdin || config.cli === false) {
     return Promise.resolve({
       issues: [phrasedIssue(inputPhrase('filePathsOnly'))],
     });
   }
-  if (scope.named || scope.host.terminal.stdin.isTTY) {
+  if (scope.disallowStdin || scope.host.terminal.stdin.isTTY) {
     return Promise.resolve({ issues: [phrasedIssue(inputPhrase('pipedStdin'))] });
   }
   return Promise.resolve({ value: stdinContent(scope.host) });

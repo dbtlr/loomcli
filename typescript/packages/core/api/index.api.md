@@ -1347,6 +1347,7 @@ export type OptionConfig = StringOption | BooleanOption | CountOption | ContentO
 // @public
 export interface OptionEdit {
     readonly aliases?: readonly string[];
+    readonly cli?: boolean;
     readonly name?: string;
     readonly short?: NonNullable<StringOption['short']> | false;
     readonly visibleAliases?: readonly string[];
@@ -1375,6 +1376,7 @@ export type OptionNode = StringOptionNode | (Omit<StringOptionNode, 'type' | 'ar
     readonly hidden: boolean;
     readonly deprecated: string | undefined;
     readonly control: boolean;
+    readonly cli?: false;
     readonly long: string | null;
     readonly short: string | null;
     readonly negative: string | null;
@@ -1394,6 +1396,7 @@ export type OptionNode = StringOptionNode | (Omit<StringOptionNode, 'type' | 'ar
     readonly hidden: boolean;
     readonly deprecated: string | undefined;
     readonly control: boolean;
+    readonly cli?: false;
     readonly long: string | null;
     readonly short: string | null;
     readonly aliases: readonly string[];

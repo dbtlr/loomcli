@@ -39,12 +39,14 @@ fn require_own_home(
         return Ok(());
     }
     let name = prepared.unit.name;
-    Err(FatalError::new(if prepared.system.is_some() {
-        let command = system_command(name, Child::Install, &prepared.unit.flags);
-        messages::root_in_another_home_or_system(name, home, command)
-    } else {
-        messages::root_in_another_home(name, home)
-    }))
+    Err(FatalError::new(
+        if prepared.system.is_some() && prepared.unit.flags.system_cli {
+            let command = system_command(name, Child::Install, &prepared.unit.flags);
+            messages::root_in_another_home_or_system(name, home, command)
+        } else {
+            messages::root_in_another_home(name, home)
+        },
+    ))
 }
 
 fn plan_user<'a>(
@@ -88,7 +90,11 @@ async fn plan_system<'a>(
         &prepared.unit.manager,
         backend,
         named,
-        &prepared.unit.flags.account,
+        prepared
+            .unit
+            .flags
+            .system_cli
+            .then_some(prepared.unit.flags.account.as_str()),
     )
     .await?;
     prepared.unit.scope = Scope::System {

@@ -28,7 +28,9 @@ function requireAppendedView(
 ): void {
   if (!appended.includes(context.view ?? '')) {
     throw fieldsFailure(
-      formatPhrase('fieldsNeedEncoding', spellings.fields, spellings.format, appended),
+      spellings.format === undefined
+        ? formatPhrase('fieldsWithoutSelector', spellings.fields, appended)
+        : formatPhrase('fieldsNeedEncoding', spellings.fields, spellings.format, appended),
       spellings,
     );
   }

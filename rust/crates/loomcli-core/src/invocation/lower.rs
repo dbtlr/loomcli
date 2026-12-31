@@ -66,24 +66,34 @@ struct Lowered<'g> {
     implied: bool,
 }
 
-/// The entries of one declared option in the routed Command's table, its alias spellings left
-/// out, and the spelling a problem names it by: its long form, else its negative or short form.
-fn forms_of<'g>(command: &'g GrammarCommand, name: &str) -> Option<(Vec<&'g Entry>, String)> {
+/// A named option's value forms and its reported spelling, if any. Named calls never use aliases.
+fn forms_of<'g>(
+    command: &'g GrammarCommand,
+    name: &str,
+) -> Option<(Vec<&'g Entry>, Option<&'g str>)> {
     let forms: Vec<(&'g String, &'g Entry)> = command
         .table
         .iter()
         .filter(|(_, entry)| entry.name == name && !matches!(entry.role, Role::Alias { .. }))
         .map(|(spelling, entry)| (spelling, entry))
         .collect();
+    if forms.is_empty() {
+        let named: Vec<_> = command
+            .named_only
+            .iter()
+            .filter(|entry| entry.name == name)
+            .collect();
+        return (!named.is_empty()).then_some((named, None));
+    }
     let role = |wanted: Role| forms.iter().find(|(_, entry)| entry.role == wanted);
     let reported = role(Role::Long)
         .or_else(|| role(Role::Negative))
         .or_else(|| role(Role::Short))?
         .0
-        .clone();
+        .as_str();
     Some((
         forms.into_iter().map(|(_, entry)| entry).collect(),
-        reported,
+        Some(reported),
     ))
 }
 
@@ -262,7 +272,7 @@ pub(crate) fn lower_invocation<'g>(
     let mut values = ScopeValues::default();
     let mut unlowered: Vec<(InputIdentity, crate::MessageText)> = Vec::new();
     let mut args: Vec<(String, SuppliedValue)> = Vec::new();
-    // Each `options` key against the routed Command's table by declared name.
+    // Each `options` key must name one of the routed Command's options or a global option.
     for (name, value) in call.options {
         let forms = forms_of(command, name);
         let Some((entries, reported)) = forms.filter(|_| !call.exclude.contains(name)) else {
@@ -279,7 +289,7 @@ pub(crate) fn lower_invocation<'g>(
                     };
                     scope.supply(
                         occurrence.option,
-                        &reported,
+                        reported,
                         &occurrence.value,
                         occurrence.implied,
                     );
@@ -299,7 +309,7 @@ pub(crate) fn lower_invocation<'g>(
             }
         }
     }
-    // Each `exclude` name the routed Command's table does not hold is the unknown option.
+    // An `exclude` name absent from the routed Command and the globals is an unknown option.
     for name in call.exclude {
         if forms_of(command, name).is_none() {
             fault.get_or_insert_with(|| UnknownOptionError::by_name(name.clone()).into());

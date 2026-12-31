@@ -64,6 +64,7 @@ interface Question {
 
 /** A linked input as a question resolves it: its raw value, its validated value, and its fallback. */
 interface Linked<Value> {
+  readonly canAsk: boolean;
   readonly raw: unknown;
   readonly value: () => Value;
   readonly missing: () => Error;
@@ -99,6 +100,7 @@ function linkedArgument<Options, Args, Argument extends LinkKey<Args>>(
     );
   }
   return {
+    canAsk: true,
     fallback: argument.default?.value,
     missing: () => missingInputError(context, { argument: name }),
     raw: context.supplied.args[name],
@@ -131,6 +133,7 @@ function linkedOption<Options, Key extends LinkKey<Options>, Args>(
   }
   checkKind(option, kind, message);
   return {
+    canAsk: option.cli !== false,
     fallback: 'default' in option ? option.default?.value : undefined,
     missing: () => missingInputError(context, key),
     raw: context.supplied.options[key],
@@ -165,10 +168,11 @@ function resolveLink<Options, Key extends LinkKey<Options>, Args, Argument exten
   }
   const supplied =
     linked.raw !== undefined && (!Array.isArray(linked.raw) || linked.raw.length > 0);
-  if (supplied && (!context.interactive || settings.skipIfSupplied === true)) {
+  const ask = context.interactive && linked.canAsk;
+  if (supplied && (!ask || settings.skipIfSupplied === true)) {
     return { kind: 'answered', value: linked.value() };
   }
-  if (!context.interactive) {
+  if (!ask) {
     throw linked.missing();
   }
   return { kind: 'ask', prefill: supplied ? linked.raw : linked.fallback };

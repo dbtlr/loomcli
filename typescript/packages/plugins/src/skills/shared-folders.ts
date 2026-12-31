@@ -100,9 +100,21 @@ function leftTo(target: Target, pair: Pair): NonNullable<Releasing['say']> {
       skill: skillOf(pair.own),
       target,
     });
-  return isModified(pair)
-    ? (run) => run.warn(skillsPhrase('sharedModifiedKept', run.name, path, target, step(run)))
-    : (run) => run.info(skillsPhrase('sharedKept', path, target, step(run)));
+  return (run) => {
+    const uninstall = step(run);
+    if (isModified(pair)) {
+      return run.warn(
+        uninstall === undefined
+          ? skillsPhrase('sharedModifiedWithoutStep', run.name, path, target)
+          : skillsPhrase('sharedModifiedKept', run.name, path, target, uninstall),
+      );
+    }
+    return run.info(
+      uninstall === undefined
+        ? skillsPhrase('sharedWithoutStep', path, target)
+        : skillsPhrase('sharedKept', path, target, uninstall),
+    );
+  };
 }
 
 /**

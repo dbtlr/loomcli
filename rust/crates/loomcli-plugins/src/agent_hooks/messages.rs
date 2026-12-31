@@ -273,6 +273,20 @@ mod sentences {
         )
     }
 
+    pub(super) fn unwritten_hook_without_agent(
+        name: &str,
+        event: &str,
+        matcher: Option<&str>,
+        file: &Path,
+    ) -> String {
+        format!(
+            "{} added {} hook to {} that this version does not write.",
+            child_words(name, "install"),
+            an_entry(event, matcher),
+            shown_path(file),
+        )
+    }
+
     pub(super) fn unwritten_hook_changed(
         name: &str,
         event: &str,

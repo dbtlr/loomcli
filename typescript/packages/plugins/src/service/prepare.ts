@@ -32,8 +32,6 @@ interface ChildRun {
   readonly scope: Scope;
   /** The options a system service's Command takes, as a command line types them. */
   readonly spelled: SystemSpellings;
-  /** `--account` as a sentence of this run names it. */
-  readonly accountOption: string;
   /** Where a system service lives, when the author allows one. */
   readonly system: PlacesByManager | undefined;
   readonly host: Host;

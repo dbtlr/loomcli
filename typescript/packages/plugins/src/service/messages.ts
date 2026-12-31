@@ -84,6 +84,10 @@ function systemServiceFromBuild(name: string, build: string, command: string): s
   return `${shown(name)} is ${build === 'development' ? 'a development build' : 'a source build'}, so it cannot install a service that would outlive it. Build it with loom build, then run the built ${shown(command)} with sudo.`;
 }
 
+function systemBuildNeedsHost(name: string, build: string): string {
+  return `${shown(name)} is ${build === 'development' ? 'a development build' : 'a source build'}, so it cannot install a service that would outlive it. Build it with loom build, then use the built program to install the system service through the host.`;
+}
+
 function systemUnitChanged(name: string, path: string, command: string): string {
   return `${shownPath(path)} changed since ${shown(name)} service install wrote it, so install leaves it alone. Remove it, then run ${shown(command)} again.`;
 }
@@ -144,6 +148,10 @@ function accountMissing(account: string, option: string): string {
   return `There is no account ${shown(account)} that can run a service on this computer. Create the account, or name another one with ${shown(option)}.`;
 }
 
+function accountMissingFromHost(account: string): string {
+  return `There is no account ${shown(account)} that can run a service on this computer. Create the account, or choose another account through the host.`;
+}
+
 /** The first file of the program the account cannot execute, or cannot read. */
 function accountCannotRun(name: string, account: string, path: string): string {
   return `${shown(account)} cannot run ${shownPath(path)}. Install ${shown(name)} in a folder every account can open, such as /usr/local/bin, then run the command again.`;
@@ -170,6 +178,10 @@ function outputMissing(path: string, command: string): string {
 }
 
 /** A child run without `--system` when the system service is the one installed. */
+function installedAsSystemOnly(label: string): string {
+  return `${shown(label)} is installed as a system service. Use the system service manager to control it.`;
+}
+
 function installedAsSystem(label: string, command: string): string {
   return `${shown(label)} is installed as a system service. Run ${shown(command)}.`;
 }
@@ -506,8 +518,10 @@ export {
   accountCannotRun,
   accountLabel,
   accountMissing,
+  accountMissingFromHost,
   accountNameIssue,
   installedAsSystem,
+  installedAsSystemOnly,
   installedAsSystemNote,
   outputFolderChangeable,
   outputMissing,
@@ -527,6 +541,7 @@ export {
   systemOutputFolderUnwritable,
   systemRecordUnreadable,
   systemServiceFromBuild,
+  systemBuildNeedsHost,
   systemServiceNotInstalled,
   systemStartKeepsRestarting,
   systemUnitChanged,

@@ -156,19 +156,17 @@ function targetReport(
   const obsolete = choice.named.length === none ? (read.folders ?? []) : [];
   const notices = obsolete
     .filter((folder) => !names.includes(skillOf(folder)) && exists(folder.path))
-    .map((folder) =>
-      skillsPhrase(
-        'obsoleteSkill',
-        run.name,
-        folder.path,
-        changedReferences(folder).length > none,
-        uninstallStep(run.name, {
-          agent: run.spell.typed(['skills', 'uninstall'], 'agent'),
-          skill: skillOf(folder),
-          target: place.target,
-        }),
-      ),
-    );
+    .map((folder) => {
+      const modified = changedReferences(folder).length > none;
+      const uninstall = uninstallStep(run.name, {
+        agent: run.spell.typed(['skills', 'uninstall'], 'agent'),
+        skill: skillOf(folder),
+        target: place.target,
+      });
+      return uninstall === undefined && !modified
+        ? skillsPhrase('obsoleteWithoutStep', run.name, folder.path)
+        : skillsPhrase('obsoleteSkill', run.name, folder.path, modified, uninstall ?? '');
+    });
   return { notices, rows };
 }
 /** Checks the global locations before loading, then reads every selected target. */

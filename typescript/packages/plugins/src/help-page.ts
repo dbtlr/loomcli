@@ -34,19 +34,7 @@ import type { HelpPage, HelpVariant } from './help/views.js';
 import { singleLineOf } from './lines.js';
 import { groupPhrases } from './option-groups.js';
 import { continuation } from './text-lines.js';
-
-/**
- * The members one page shows. A member is visible when it is not hidden, and this is the one place
- * that filter lands. Every list the page prints, and every decision about whether it prints one,
- * runs through here. A question about a node's own shape, such as whether it is a group, reads the
- * raw list instead. `foldsGlobals` below reads the raw `graph.root.children` for that reason, so an
- * Application whose only children are hidden still prints GLOBAL OPTIONS as its own section.
- */
-function visible<Member extends { readonly hidden: boolean }>(
-  members: readonly Member[],
-): readonly Member[] {
-  return members.filter((member) => !member.hidden);
-}
+import { visible } from './visibility.js';
 
 /** The help facts one Command carries, read through the descriptor's typed accessor. */
 function commandHelp(command: CommandNode) {
@@ -204,7 +192,6 @@ function usageForms({ children, command, graph }: UsageSubject, writer: UsageWri
     const parts = [
       ...command.arguments.map((argument) => argumentForm(argument, writer)),
       ...requiredOptions(command).map((option) => optionForm(option, writer)),
-      // `[options]` is always present, because the help option is one.
       writer.word('[options]'),
       ...(command.passthrough ? [writer.word('[-- <args>...]')] : []),
     ];
@@ -684,5 +671,5 @@ export {
   usageForms,
   needsProducer,
   terminalNeed,
-  visible,
 };
+export { visible } from './visibility.js';

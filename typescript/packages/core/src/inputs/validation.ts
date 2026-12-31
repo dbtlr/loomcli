@@ -578,7 +578,9 @@ export async function validateValues(invocation: Invocation): Promise<Validation
     if (requires(input)) {
       // An omitted required argument arrives here too, so omission has one class.
       // One aggregated diagnostic covers an omitted argument and an omitted option alike.
-      omit(entry, spelling, [missingMessage(input, spelling, { collected })]);
+      omit(entry, spelling, [
+        missingMessage(input, spelling, { collected, configured: invocation.configured }),
+      ]);
     } else if (collected && !defaults.has(input)) {
       // No occurrence has no value to validate, so the action receives an empty array.
       values.set(input, []);
@@ -638,8 +640,10 @@ export async function validateValues(invocation: Invocation): Promise<Validation
         const prepare = async (from: typeof words) =>
           prepareContent(from, config, {
             collected,
+            disallowStdin:
+              invocation.named !== undefined ||
+              (input.kind === 'option' && input.config.cli === false),
             host: hostFor(entry),
-            named: invocation.named !== undefined,
             signal: invocation.signal,
           });
         const prepared = await prepare(words);
@@ -653,7 +657,11 @@ export async function validateValues(invocation: Invocation): Promise<Validation
         if (result.issues === undefined) {
           values.set(input, result.value);
         } else if (result.missing) {
-          omit(entry, spelling, messages(suppliedName(input, spelling), result.issues));
+          const lines =
+            input.kind === 'option' && input.config.cli === false
+              ? [missingMessage(input, spelling, { collected, configured: invocation.configured })]
+              : messages(suppliedName(input, spelling), result.issues);
+          omit(entry, spelling, lines);
         } else {
           const origin = dropped.has(input) ? undefined : originOf(input);
           reject(entry, result.issues, { ...suppliedName(input, spelling, origin), raw: words });
@@ -663,7 +671,11 @@ export async function validateValues(invocation: Invocation): Promise<Validation
       } else if (requires(input) && Array.isArray(raw) && raw.length === 0) {
         // A filled list satisfies the at-least-one rule by its length, so an empty one is missing.
         omit(entry, spelling, [
-          missingMessage(input, spelling, { collected, origin: originOf(input) }),
+          missingMessage(input, spelling, {
+            collected,
+            configured: invocation.configured,
+            origin: originOf(input),
+          }),
         ]);
       } else {
         await accept(entry, raw, { origin: originOf(input), spelling });
@@ -699,8 +711,8 @@ export async function validateValues(invocation: Invocation): Promise<Validation
       { ...invocation.stdin, stdin: true },
       {
         collected: false,
+        disallowStdin: invocation.named !== undefined,
         host: invocation.host,
-        named: invocation.named !== undefined,
         signal: invocation.signal,
       },
     );
@@ -732,8 +744,11 @@ export async function validateValues(invocation: Invocation): Promise<Validation
   found.push(
     ...groupReports({
       absent: absentBooleans(invocation.inputs.locals),
+      configured: invocation.configured,
+      excluded: invocation.excluded,
       groups: invocation.optionGroups,
       labels: sources.labels,
+      locals: invocation.inputs.locals,
       named: invocation.named !== undefined,
       table: invocation.table,
       unanswered,

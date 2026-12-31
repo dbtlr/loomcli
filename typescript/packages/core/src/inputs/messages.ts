@@ -71,6 +71,30 @@ function requiredOption(
   return `${inputSubject(subject)} is required${whenNotInteractive ? ' when input is not interactive' : ''}. ${optionFix(fix)}`;
 }
 
+function requiredHostOption(
+  subject: InputSubject,
+  variable: string | undefined,
+  configured: boolean,
+): string {
+  if (variable !== undefined) {
+    return configured
+      ? `${inputSubject(subject)} is required. Set ${quoted(variable)} in the environment or set the option in the configuration.`
+      : `${inputSubject(subject)} is required. Set ${quoted(variable)} in the environment.`;
+  }
+  return configured
+    ? `${inputSubject(subject)} is required. Set it in the configuration.`
+    : `${inputSubject(subject)} is required. Supply it through the application.`;
+}
+
+function groupSource(name: string, variable: string | undefined, configured: boolean): string {
+  if (variable === undefined) {
+    return `The host can supply ${quoted(name)} through the configuration.`;
+  }
+  return configured
+    ? `The host can supply ${quoted(name)} through the ${quoted(variable)} environment variable or the configuration.`
+    : `The host can supply ${quoted(name)} through the ${quoted(variable)} environment variable.`;
+}
+
 function requiredArgument(name: string, collected: boolean, whenNotInteractive: boolean): string {
   return `Argument ${quoted(name)} requires ${collected ? 'at least one value' : 'a value'}${whenNotInteractive ? ' when input is not interactive' : ''}. Supply a value for ${quoted(name)}.`;
 }
@@ -141,15 +165,48 @@ function groupSentence(
   }
 }
 
-/**
- * A requirement's sentence names its option and only the needed options it still lacks, then both
- * ways out. A lacking option was supplied by no tier, so only the option carries a source label.
- */
-function requirementSentence(option: GroupMember, lacking: readonly string[]): string {
+interface GroupSources {
+  /** Missing options the caller can supply, in group order. */
+  readonly caller: readonly string[];
+  /** Missing options without CLI input, in group order. */
+  readonly host: readonly string[];
+}
+
+function hostGroup(
+  kind: 'oneRequired' | 'requiredTogether',
+  members: readonly GroupMember[],
+  { caller, host }: GroupSources,
+): string {
+  if (kind === 'oneRequired') {
+    return `One of options ${groupMembers(members)} is required. Have the host supply at least one of them.`;
+  }
+  return caller.length === 0
+    ? `Options ${groupMembers(members)} must be supplied together. Have the host supply ${quotedNames(host)}, or omit the whole group.`
+    : `Options ${groupMembers(members)} must be supplied together. Supply ${quotedNames(caller)} and have the host supply ${quotedNames(host)}, or omit the whole group.`;
+}
+
+/** Only the trigger can have a source label, because every other member is missing. */
+function requirement(option: GroupMember, lacking: readonly string[]): string {
   const subject: InputSubject = { kind: 'option', origin: option.label, spelling: option.spelling };
   return lacking.length === 1
-    ? `${inputSubject(subject)} requires option ${quotedNames(lacking)}. Supply it as well, or remove ${quoted(option.spelling)}.`
-    : `${inputSubject(subject)} requires options ${quotedNames(lacking)}. Supply them as well, or remove ${quoted(option.spelling)}.`;
+    ? `${inputSubject(subject)} requires option ${quotedNames(lacking)}.`
+    : `${inputSubject(subject)} requires options ${quotedNames(lacking)}.`;
+}
+
+function requirementSentence(option: GroupMember, lacking: readonly string[]): string {
+  return lacking.length === 1
+    ? `${requirement(option, lacking)} Supply it as well, or remove ${quoted(option.spelling)}.`
+    : `${requirement(option, lacking)} Supply them as well, or remove ${quoted(option.spelling)}.`;
+}
+
+function hostRequirement(
+  option: GroupMember,
+  lacking: readonly string[],
+  { caller, host }: GroupSources,
+): string {
+  return caller.length === 0
+    ? `${requirement(option, lacking)} Remove ${quoted(option.spelling)}, or have the host supply ${quotedNames(host)}.`
+    : `${requirement(option, lacking)} Supply ${quotedNames(caller)} and have the host supply ${quotedNames(host)}, or remove ${quoted(option.spelling)}.`;
 }
 
 export type { GroupMember, OptionFix };
@@ -159,11 +216,15 @@ export {
   environmentTuple,
   filePathsOnly,
   groupSentence,
+  groupSource,
+  hostGroup,
+  hostRequirement,
   ignoredFill,
   ignoredFillAt,
   issueLine,
   pipedStdin,
   requiredArgument,
+  requiredHostOption,
   requiredOption,
   requirementSentence,
   silentRejection,

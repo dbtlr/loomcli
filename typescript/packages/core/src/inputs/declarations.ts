@@ -130,6 +130,8 @@ export function namedInput(input: Pick<OptionInput, 'authored' | 'declared' | 'n
 
 /** Everything one invocation validates: its declarations, its tokens, and where they were read. */
 export interface Invocation {
+  excluded: ReadonlySet<string>;
+  configured: ReadonlySet<string>;
   optionGroups: readonly OptionGroup[];
   interactive: boolean;
   stdin?: (StdinConfig & { readonly position: number }) | undefined;
@@ -226,11 +228,24 @@ function longNames({ config, name }: Pick<OptionInput, 'config' | 'name'>): read
     : [name, ...(config.aliases ?? []), ...(config.visibleAliases ?? [])];
 }
 
+/** The option's original spellings when a remap cannot use any of them. */
+function originalSpellings(input: OptionInput): TakenSpellings {
+  return { names: longNames(input), short: input.config.short };
+}
+
+/** A directly declared option without CLI input might never have been edited. */
+export function unavailableSpellings(input: OptionInput): TakenSpellings | undefined {
+  return input.taken ?? (input.config.cli === false ? originalSpellings(input) : undefined);
+}
+
 /** The spellings an option had and an edit left it without. */
 function takenSpellings(
   input: OptionInput,
   left: Pick<OptionInput, 'config' | 'name'>,
 ): TakenSpellings {
+  if (left.config.cli === false) {
+    return originalSpellings(input);
+  }
   const kept = new Set(longNames(left));
   const { short } = input.config;
   return {

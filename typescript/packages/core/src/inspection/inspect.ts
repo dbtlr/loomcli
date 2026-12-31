@@ -128,6 +128,8 @@ interface StringOptionNode {
   readonly deprecated: string | undefined;
   /** Whether the option controls the invocation rather than feeding the Command's work. */
   readonly control: boolean;
+  /** False for an option without CLI input. Omitted when the option accepts CLI input. */
+  readonly cli?: false;
   /** The long spelling the declared name derives, or `null` where the option has none. */
   readonly long: string | null;
   /** The short spelling the declaration gives, or `null` where the option has none. */
@@ -207,6 +209,8 @@ type OptionNode =
       readonly hidden: boolean;
       readonly deprecated: string | undefined;
       readonly control: boolean;
+      /** False for an option without CLI input. Omitted when the option accepts CLI input. */
+      readonly cli?: false;
       readonly long: string | null;
       readonly short: string | null;
       readonly negative: string | null;
@@ -228,6 +232,8 @@ type OptionNode =
       readonly hidden: boolean;
       readonly deprecated: string | undefined;
       readonly control: boolean;
+      /** False for an option without CLI input. Omitted when the option accepts CLI input. */
+      readonly cli?: false;
       readonly long: string | null;
       readonly short: string | null;
       readonly aliases: readonly string[];
@@ -366,6 +372,7 @@ interface ConfigurationNode {
  * The spelling every reported problem names one option by, the one core's own validation reports:
  * its long form, a negative-only Boolean option's negative form, and otherwise its short form. A
  * plugin that reports a problem for an option, such as an input source, names it this way too.
+ * An option without CLI input reports its public name.
  *
  * @example
  * ```ts
@@ -541,9 +548,10 @@ function optionNode(input: OptionInput, read: OptionScope): OptionNode {
   const { check, records, table } = read;
   const { config, name } = input;
   const { long, negative, short } = spellingsOf(table, name);
-  const aliases = distinctAliases(name, config);
+  const aliases = config.cli === false ? [] : distinctAliases(name, config);
   const shared = {
     aliases: Object.freeze(aliases.map(({ alias }) => alias)),
+    ...(config.cli === false ? { cli: false as const } : {}),
     control: config.control === true,
     deprecated: config.deprecated,
     description: config.description,

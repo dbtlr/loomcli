@@ -49,7 +49,13 @@ function directoryProblem(
 /** The refusal of `--directory` without `--project`, which the action throws before anything else. */
 function directoryNeedsProject({ spell }: ChildRun): InputError {
   const directory = spell.named('directory');
-  const project = spell.named('project').spelling;
+  const project = spell.typed(['skills', 'install'], 'project');
+  if (project === undefined) {
+    return directoryProblem(directory, {
+      issue: skillsPhrase('directoryUnavailableIssue', directory.spelling),
+      message: skillsPhrase('directoryUnavailable', directory.spelling),
+    });
+  }
   return directoryProblem(directory, {
     issue: skillsPhrase('directoryWithoutProjectIssue', directory.spelling, project),
     message: skillsPhrase('directoryWithoutProject', directory.spelling, project),
@@ -124,11 +130,16 @@ function guardGlobal(
     const clash = clashOf(run, root, { names, target });
     if (clash !== undefined) {
       const child = ['skills', status ? 'status' : 'install'];
+      const project = run.spell.typed(child, 'project');
+      const directory = run.spell.typed(child, 'directory');
+      if (project === undefined || directory === undefined) {
+        throw new FatalError(skillsPhrase('projectNeedsRepository', run.name, clash));
+      }
       throw new FatalError(
         skillsPhrase(status ? 'statusProjectIsGlobal' : 'projectIsGlobal', run.name, clash, {
-          directory: run.spell.named('directory').spelling,
-          project: run.spell.typed(child, 'project'),
-          without: run.spell.named('project').spelling,
+          directory,
+          project,
+          without: project,
         }),
       );
     }

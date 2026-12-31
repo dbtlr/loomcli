@@ -239,6 +239,10 @@ async fn notify(run: &Qualified, context: &MiddlewareContext<NoOptions>) {
     if reading.fresh {
         return;
     }
+    // A run that cannot start a refresh must not mark a stale cache as checked.
+    let Some(words) = refresh_words(context) else {
+        return;
+    };
     let entry = CacheEntry {
         lookup: &run.lookup,
         checked: now,
@@ -246,7 +250,7 @@ async fn notify(run: &Qualified, context: &MiddlewareContext<NoOptions>) {
     };
     if let Ok(path) = write_cache(&run.directory, &entry) {
         file_written(log, &path);
-        if refresh_words(context).is_some_and(|words| start_refresh(&context.host, run, &words)) {
+        if start_refresh(&context.host, run, &words) {
             log.debug(messages::STARTED_REFRESH, ());
         }
     }

@@ -56,7 +56,13 @@ const PLAIN: &[Plain<'_>] = &[
     ),
     Plain::new(
         "format/messages.rs",
-        &["fields_need_encoding", "format_issue", "joined", "quoted"],
+        &[
+            "fields_need_encoding",
+            "fields_without_selector",
+            "format_issue",
+            "joined",
+            "quoted",
+        ],
         INPUT_FAILURE,
     ),
     Plain::new("help/messages.rs", &["stdin_example"], PAGE_LINE),
@@ -141,6 +147,8 @@ const PLAIN: &[Plain<'_>] = &[
         "skills/messages.rs",
         &[
             "directory_missing",
+            "directory_needs_project_install",
+            "leave_out_directory",
             "directory_without_project",
             "directory_without_project_issue",
             "unknown_skill",
@@ -385,6 +393,13 @@ const PINS: &[Pin<'_>] = &[
     Pin::new(
         Check::Escaping,
         "skills/wording.rs",
+        "{install}",
+        1,
+        COMMAND_ESCAPE,
+    ),
+    Pin::new(
+        Check::Escaping,
+        "skills/wording.rs",
         "{skill}",
         2,
         COMMAND_ESCAPE,
@@ -421,7 +436,7 @@ const PINS: &[Pin<'_>] = &[
         Check::Escaping,
         "skills/wording.rs",
         "{} => options.force.spelling",
-        2,
+        1,
         COMMAND_ESCAPE,
     ),
     Pin::new(

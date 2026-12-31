@@ -16,6 +16,8 @@ import type { OptionConfig, StringOption } from './types.js';
  * @public
  */
 interface OptionEdit {
+  /** Whether to accept command-line input. Changing the name or aliases leaves this choice alone. */
+  readonly cli?: boolean;
   /** The option's new public name, a bare name such as `output`. No spelling of the old one stays. */
   readonly name?: string;
   /** The letter that replaces or adds the short spelling, or `false` to remove it. */
@@ -67,8 +69,9 @@ function checkEditAliases(finding: (mark: string) => Finding, declared: string, 
 }
 
 /** The properties one edit states, each alias list copied, so a later change to it changes nothing. */
-function statedProperties({ aliases, name, short, visibleAliases }: OptionEdit): OptionEdit {
+function statedProperties({ aliases, cli, name, short, visibleAliases }: OptionEdit): OptionEdit {
   return {
+    ...(cli === undefined ? {} : { cli }),
     ...(name === undefined ? {} : { name }),
     ...(short === undefined ? {} : { short }),
     ...(aliases === undefined ? {} : { aliases: [...aliases] }),
@@ -184,13 +187,18 @@ function patched<Config extends object, Patch extends object>(
 }
 
 /**
- * The config one option has once an edit has applied: the letter it states, or none where it states
- * `false`, and each alias list it states. The receiver stays as it was.
+ * The config after an edit states CLI exposure, a letter, or no letter with
+ * `false`, and the alias lists it replaces. The receiver stays as it was.
  */
 function editedConfig(config: OptionConfig, stated: StatedEdit, declared: string): OptionConfig {
   checkEditFits(config, stated, declared);
-  const { aliases, short, visibleAliases } = stated.edit;
-  if (short === undefined && aliases === undefined && visibleAliases === undefined) {
+  const { aliases, cli, short, visibleAliases } = stated.edit;
+  if (
+    cli === undefined &&
+    short === undefined &&
+    aliases === undefined &&
+    visibleAliases === undefined
+  ) {
     return config;
   }
   // A short-only option holds no list, and a marked option takes no letter: `checkEditFits` judged both.
@@ -200,7 +208,11 @@ function editedConfig(config: OptionConfig, stated: StatedEdit, declared: string
         ...(aliases === undefined ? {} : { aliases }),
         ...(visibleAliases === undefined ? {} : { visibleAliases }),
       };
-  const edited = patched(patched(config, lists), typeof short === 'string' ? { short } : {});
+  const edited = patched(config, {
+    ...lists,
+    ...(cli === undefined ? {} : { cli }),
+    ...(typeof short === 'string' ? { short } : {}),
+  });
   if (short === false) {
     delete edited.short;
   }

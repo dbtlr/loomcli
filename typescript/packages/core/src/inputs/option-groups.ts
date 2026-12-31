@@ -4,6 +4,7 @@ import { DeclarationError } from '../failures/errors.js';
 import type { InputProblem } from '../failures/errors.js';
 import { commandSentence, quoted } from '../failures/wording.js';
 import type { FailureLine } from '../localization/lines.js';
+import { envNames } from './bindings.js';
 import type { InputDeclaration } from './declarations.js';
 import type { GroupMember } from './messages.js';
 import { absentBoolean, isSupplied, reportedOf, spellingsOf } from './options.js';
@@ -285,6 +286,9 @@ function losersOf(group: MemberGroup, context: TierContext): string[] {
 }
 
 interface GroupContext {
+  readonly excluded: ReadonlySet<string>;
+  readonly locals: readonly InputDeclaration[];
+  readonly configured: ReadonlySet<string>;
   /** Each Boolean option's absent value, by name, at which a member claims no exclusive group. */
   readonly absent: ReadonlyMap<string, boolean>;
   readonly groups: readonly OptionGroup[];
@@ -369,6 +373,76 @@ function brokenGroup(group: OptionGroup, context: GroupContext): boolean {
   }
 }
 
+/** Only suggest supplying a missing member directly when the caller can do so. */
+function groupLines(
+  group: OptionGroup,
+  context: GroupContext,
+  member: (name: string) => GroupMember,
+): FailureLine[] {
+  const names = group.kind === 'requires' ? lackingOf(group, context) : group.options;
+  const options = names.map(member);
+  if (group.kind === 'exclusive') {
+    return [inputPhrase('groupSentence', group.kind, options)];
+  }
+  // Exclusion removes a way to satisfy a choice, but never changes the declared group.
+  const { sources, lines } = missingMembers(
+    group.kind === 'oneRequired' ? names.filter((name) => !context.excluded.has(name)) : names,
+    context,
+    member,
+  );
+  if (group.kind === 'requires') {
+    const needed = options.map(({ spelling }) => spelling);
+    return [
+      sources.host.length === 0
+        ? inputPhrase('requirementSentence', member(group.option), needed)
+        : inputPhrase('hostRequirement', member(group.option), needed, sources),
+      ...lines,
+    ];
+  }
+  const needsHost =
+    sources.host.length > 0 && (group.kind === 'requiredTogether' || sources.caller.length === 0);
+  return [
+    needsHost
+      ? inputPhrase('hostGroup', group.kind, options, sources)
+      : inputPhrase('groupSentence', group.kind, options),
+    ...lines,
+  ];
+}
+
+/** Preserve declaration order in both the correction and the lines naming sources. */
+function missingMembers(
+  names: readonly string[],
+  context: GroupContext,
+  member: (name: string) => GroupMember,
+) {
+  const sources: { caller: string[]; host: string[] } = { caller: [], host: [] };
+  const lines: FailureLine[] = [];
+  const missing = names.filter(
+    (name) => !context.unanswered.has(name) && !isSupplied(context.values, name),
+  );
+  for (const name of missing) {
+    const input = context.locals.find((entry) => entry.kind === 'option' && entry.name === name);
+    if (input?.kind === 'option' && input.config.cli === false) {
+      sources.host.push(name);
+      lines.push(...sourceLines(name, envNames(input.config)[0], context));
+    } else {
+      sources.caller.push(member(name).spelling);
+    }
+  }
+  return { lines, sources };
+}
+
+function sourceLines(
+  name: string,
+  variable: string | undefined,
+  context: GroupContext,
+): FailureLine[] {
+  const configured = context.configured.has(name);
+  return context.excluded.has(name) || (variable === undefined && !configured)
+    ? []
+    : [inputPhrase('groupSource', name, variable, configured)];
+}
+
 function reportGroup(
   group: OptionGroup,
   context: GroupContext,
@@ -381,15 +455,7 @@ function reportGroup(
     spelling: spelling(name),
   });
   return {
-    lines: [
-      group.kind === 'requires'
-        ? inputPhrase(
-            'requirementSentence',
-            member(group.option),
-            lackingOf(group, context).map(spelling),
-          )
-        : inputPhrase('groupSentence', group.kind, group.options.map(member)),
-    ],
+    lines: groupLines(group, context, member),
     problem: {
       inputs: members.map((name) => ({ global: false, kind: 'option', name })),
       reason: group.kind,
@@ -420,4 +486,5 @@ export {
   losingMembers,
   membersOf,
   renameGroup,
+  requiresPresence,
 };

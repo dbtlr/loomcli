@@ -67,15 +67,16 @@ pub(super) fn select_fields(
         .filter(|name| seen.insert(*name))
         .map(str::to_owned)
         .collect();
-    let (name, spelling) = named_option(context, "fields");
-    let (_, format) = named_option(context, "format");
+    let OwnSpelling { name, spelling, .. } = named_option(context, "fields");
     let appended = read_extension(&context.command, &PROVIDED_VIEWS)?.unwrap_or_default();
     if !context.view().is_some_and(|name| appended.contains(&name)) {
-        return Err(refusal(
-            &name,
-            &spelling,
-            messages::fields_need_encoding(&spelling, &format, &appended),
-        ));
+        let format = named_option(context, "format");
+        let sentence = if context.invoked_by == InvokedBy::Name || format.cli {
+            messages::fields_need_encoding(&spelling, &format.spelling, &appended)
+        } else {
+            messages::fields_without_selector(&spelling, &appended)
+        };
+        return Err(refusal(&name, &spelling, sentence));
     }
     let mut fields = Fields {
         names,
@@ -105,12 +106,12 @@ pub(super) fn select_fields(
 /// The public name of one of the formatter's own options and how this run's operator names it: by
 /// its spelling on argv, and by that name in an invocation by name. An application can rename
 /// either option.
-fn named_option(context: &MiddlewareContext<NoOptions>, declared: &str) -> (String, String) {
-    let OwnSpelling { name, spelling } = OwnSpelling::of(context.own_option(declared), declared);
-    match context.invoked_by {
-        InvokedBy::Argv => (name, spelling),
-        InvokedBy::Name => (name.clone(), name),
+fn named_option(context: &MiddlewareContext<NoOptions>, declared: &str) -> OwnSpelling {
+    let mut option = OwnSpelling::of(context.own_option(declared), declared);
+    if context.invoked_by == InvokedBy::Name {
+        option.spelling.clone_from(&option.name);
     }
+    option
 }
 
 /// The usage failure `--fields` raises before the action runs, with the sentence as the option's

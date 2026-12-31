@@ -26,8 +26,14 @@ fn command_words(name: &str, scope: &Scope, child: Child, flags: &Flags) -> Stri
     }
 }
 
-/// A `service` Command in the form that works: with `sudo` for a system service, except `status`.
+/// The step a diagnostic recommends. Direct callers may have no CLI route to a system service.
+/// A displayed command needs `sudo` for a system service except for `status`.
 pub(super) fn command_of(name: &str, scope: &Scope, child: Child, flags: &Flags) -> String {
+    if !scope.is_user() && !flags.system_cli {
+        return messages::system_through_host(child.word())
+            .text()
+            .to_owned();
+    }
     let command = command_words(name, scope, child, flags);
     if scope.is_user() || child == Child::Status {
         command
@@ -50,6 +56,9 @@ fn system_install(unit: &Unit<'_>) -> Option<String> {
 pub(super) fn build(unit: &Unit<'_>, development: bool) -> Phrase {
     match &unit.scope {
         Scope::User => messages::build(unit.name, development),
+        Scope::System { .. } if !unit.flags.system_cli => {
+            messages::build_through_host(unit.name, development)
+        }
         scope => messages::system_build(
             unit.name,
             development,

@@ -7,6 +7,7 @@
 
 pub(crate) mod attach;
 pub(crate) mod build;
+mod option_sources;
 
 use std::sync::Arc;
 
@@ -232,7 +233,12 @@ pub enum ContentType {
     Content,
 }
 
-/// A string option. Keys, in order: `aliases`, `control`, `deprecated`, `description`, `env`,
+// Keep ordinary option nodes unchanged on the wire.
+fn cli_enabled(enabled: &bool) -> bool {
+    *enabled
+}
+
+/// A string option. Keys, in order: `aliases`, `cli` (when false), `control`, `deprecated`, `description`, `env`,
 /// `extensions`, `hidden`, `long`, `name`, `short`, `visibleAliases`, `default`, `envDelimiter`, `implied`,
 /// `multiple`, `required`, `requiredWhen`, `schema`, `validateOmitted`, `validated`, `background`,
 /// `envAllowEmpty`, `type`.
@@ -243,6 +249,9 @@ pub struct StringOptionNode {
     /// All aliases as bare names: the unadvertised list, then the visible list, each in list
     /// order, without repeats.
     pub aliases: Vec<String>,
+    /// Whether the option accepts command-line input.
+    #[serde(skip_serializing_if = "cli_enabled")]
+    pub cli: bool,
     /// Whether it controls the invocation.
     pub control: bool,
     /// The migration message of a deprecated option.
@@ -313,6 +322,9 @@ pub struct ContentOptionNode {
     /// All aliases as bare names: the unadvertised list, then the visible list, each in list
     /// order, without repeats.
     pub aliases: Vec<String>,
+    /// Whether the option accepts command-line input.
+    #[serde(skip_serializing_if = "cli_enabled")]
+    pub cli: bool,
     /// Whether it controls the invocation.
     pub control: bool,
     /// The migration message of a deprecated option.
@@ -377,6 +389,9 @@ pub struct BooleanOptionNode {
     /// All aliases as bare names: the unadvertised list, then the visible list, each in list
     /// order, without repeats.
     pub aliases: Vec<String>,
+    /// Whether the option accepts command-line input.
+    #[serde(skip_serializing_if = "cli_enabled")]
+    pub cli: bool,
     /// Whether it controls the invocation.
     pub control: bool,
     /// The migration message of a deprecated option.
@@ -432,6 +447,9 @@ pub struct CountOptionNode {
     /// All aliases as bare names: the unadvertised list, then the visible list, each in list
     /// order, without repeats.
     pub aliases: Vec<String>,
+    /// Whether the option accepts command-line input.
+    #[serde(skip_serializing_if = "cli_enabled")]
+    pub cli: bool,
     /// Whether it controls the invocation.
     pub control: bool,
     /// The migration message of a deprecated option.
@@ -500,6 +518,12 @@ macro_rules! shared_field {
 }
 
 impl OptionNode {
+    /// Whether the option accepts command-line input. A hidden option still does by default.
+    #[must_use]
+    pub fn cli(&self) -> bool {
+        *shared_field!(self, cli)
+    }
+
     /// The count of words each arity occurrence takes.
     #[must_use]
     pub fn arity(&self) -> Option<usize> {
@@ -934,7 +958,7 @@ fn merge<T>(entries: &mut Vec<(String, T)>, name: &str, value: T) {
 }
 
 /// The spelling a problem names an option by: its long form, else a negative-only Boolean option's
-/// negative form, else its short form.
+/// negative form, else its short form. With CLI input off it reports its public name.
 #[must_use]
 pub fn reported_spelling(option: &OptionNode) -> String {
     let negative = match option {
@@ -945,7 +969,8 @@ pub fn reported_spelling(option: &OptionNode) -> String {
         .long()
         .or(negative)
         .or_else(|| option.short())
-        .map_or_else(|| format!("--{}", option.name()), str::to_owned)
+        .unwrap_or_else(|| option.name())
+        .to_owned()
 }
 
 #[cfg(test)]
