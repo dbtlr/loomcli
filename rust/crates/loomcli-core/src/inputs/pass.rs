@@ -941,6 +941,13 @@ pub(crate) fn validate_values(
     } else {
         &[]
     };
+    let host_fix = |name: &str| {
+        invocation
+            .routed?
+            .options()
+            .find(|option| option.name == name && option.decl.facts().no_cli)
+            .map(|option| super::OptionFix::host(option, invocation.sources.binding))
+    };
     for (lines, problem) in group_reports(&GroupContext {
         absent: &absent,
         groups,
@@ -949,6 +956,7 @@ pub(crate) fn validate_values(
         spelling: &spelling,
         labels: &invocation.sources.labels,
         unanswered: &invocation.sources.unanswered,
+        host_fix: &host_fix,
     }) {
         found.push(Report {
             lines,

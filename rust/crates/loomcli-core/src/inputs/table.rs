@@ -281,9 +281,9 @@ fn long_forms(name: &str, polarity: Option<Polarity>) -> [Option<String>; 2] {
     ]
 }
 
-/// The long spellings an option of this declaration has under `name`, its aliases aside.
+/// The configured long spellings under `name`, even if the option has no CLI input.
 pub(crate) fn long_spellings(name: &str, decl: &OptionDecl) -> Vec<String> {
-    if decl.facts().no_cli || decl.facts().short_only {
+    if decl.facts().short_only {
         return Vec::new();
     }
     long_forms(name, decl.polarity())

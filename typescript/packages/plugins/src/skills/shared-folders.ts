@@ -102,12 +102,18 @@ function leftTo(target: Target, pair: Pair): NonNullable<Releasing['say']> {
     });
   return (run) => {
     const uninstall = step(run);
-    if (uninstall === undefined) {
-      return run.info(skillsPhrase('sharedWithoutStep', path, target));
+    if (isModified(pair)) {
+      return run.warn(
+        uninstall === undefined
+          ? skillsPhrase('sharedModifiedWithoutStep', run.name, path, target)
+          : skillsPhrase('sharedModifiedKept', run.name, path, target, uninstall),
+      );
     }
-    return isModified(pair)
-      ? run.warn(skillsPhrase('sharedModifiedKept', run.name, path, target, uninstall))
-      : run.info(skillsPhrase('sharedKept', path, target, uninstall));
+    return run.info(
+      uninstall === undefined
+        ? skillsPhrase('sharedWithoutStep', path, target)
+        : skillsPhrase('sharedKept', path, target, uninstall),
+    );
   };
 }
 

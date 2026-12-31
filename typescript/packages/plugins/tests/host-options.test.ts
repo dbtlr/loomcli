@@ -20,8 +20,12 @@ import { runOnMock } from './fixtures/in-process.js';
 
 test('an MCP tool rejects an override before dispatch and keeps the server’s connection', async () => {
   const seen: string[] = [];
+  const remote = new Command('remote', { extensions: [mcpCommand({})] })
+    .option('read', { type: 'boolean' })
+    .option('profile', { cli: false, env: 'APP_PROFILE', type: 'string' });
   const app = new Application('list', { extensions: [mcpCommand({})], plugins: [mcp()] })
     .globalOption('region', { cli: false, env: 'REGION', type: 'string' })
+    .command(remote.requires('read', 'profile').action(() => undefined))
     .option('connection', { cli: false, env: 'CONNECTION', required: true, type: 'string' })
     .option('token', {
       cli: false,
@@ -78,6 +82,21 @@ test('an MCP tool rejects an override before dispatch and keeps the server’s c
       result: { content: [{ text: 'reader/west/omitted\n', type: 'text' }], isError: false },
     });
     expect(seen).toEqual(['reader']);
+    const missing = await ask(
+      request(3, 'tools/call', { arguments: { read: true }, name: 'remote' }),
+    );
+    expect(missing).toMatchObject({
+      result: {
+        content: [
+          {
+            text: expect.stringContaining(
+              'The host can supply "profile" through the "APP_PROFILE" environment variable.',
+            ),
+          },
+        ],
+        isError: true,
+      },
+    });
   } finally {
     stdin.end();
     lines.close();

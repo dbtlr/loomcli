@@ -1002,6 +1002,8 @@ declare function sharedKept(folder: string, target: string, uninstall: string): 
 
 declare function sharedModifiedKept(name: string, folder: string, target: string, uninstall: string): string;
 
+declare function sharedModifiedWithoutStep(name: string, folder: string, target: string): string;
+
 declare function sharedRecordUnreadable(name: string, record: string, target: string, folder: string): string;
 
 declare function sharedWithoutStep(folder: string, target: string): string;

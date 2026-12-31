@@ -307,11 +307,47 @@ test('checks a group against the environment and a named value without suggestin
     .action(({ options, out }) => out.print(options.tenant ?? 'local'));
   const missing = mockProcess();
   await expect(app.run({ process: missing })).resolves.toBe(2);
-  expect(missing.stderr.text).toContain('One of options "tenant" and "--local" is required.');
+  expect(missing.stderr.text).toBe(
+    'kit: One of options "tenant" and "--local" is required. Supply at least one of them.\n' +
+      'kit: The host can supply "tenant" through the "TENANT" environment variable.\n',
+  );
   const present = mockProcess({ env: { TENANT: 'abc' } });
   await expect(app.run({ process: present })).resolves.toBe(0);
   expect(present.stdout.text).toBe('abc\n');
   await expect(
     app.invoke([], { options: { tenant: 'xyz' } }, { process: mockProcess() }),
   ).resolves.toMatchObject({ output: 'xyz\n', status: 'completed' });
+});
+
+test('group errors name the available sources of missing members alone, in group order', async () => {
+  const app = new Application('kit', { plugins: [source] })
+    .option('user', { type: 'string' })
+    .option('profile', { cli: false, extensions: [key(true)], type: 'string' })
+    .option('token', {
+      cli: false,
+      env: ['TOKEN', 'OTHER'],
+      extensions: [key(true)],
+      type: 'string',
+    })
+    .requires('user', 'token', 'profile')
+    .action(() => undefined);
+  const hint =
+    'kit: The host can supply "token" through the "TOKEN" environment variable or the configuration.\n' +
+    'kit: The host can supply "profile" through the configuration.\n';
+  const process = mockProcess({ argv: ['--user', 'alice'] });
+  await expect(app.run({ process })).resolves.toBe(2);
+  expect(process.stderr.text).toContain(hint);
+  const result = await app.invoke([], { options: { user: 'alice' } }, { process: mockProcess() });
+  expect(result.status === 'failed' && result.messages).toContain(hint);
+  const together = new Application('kit')
+    .option('user', { cli: false, env: 'USER_NAME', type: 'string' })
+    .option('token', { cli: false, env: 'TOKEN', type: 'string' })
+    .requiredTogether('user', 'token')
+    .action(() => undefined);
+  const missing = mockProcess({ env: { USER_NAME: 'alice' } });
+  await expect(together.run({ process: missing })).resolves.toBe(2);
+  expect(missing.stderr.text).toContain(
+    'The host can supply "token" through the "TOKEN" environment variable.',
+  );
+  expect(missing.stderr.text).not.toContain('The host can supply "user"');
 });

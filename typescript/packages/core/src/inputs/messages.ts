@@ -86,6 +86,15 @@ function requiredHostOption(
     : `${inputSubject(subject)} is required. Supply it through the application.`;
 }
 
+function groupSource(name: string, variable: string | undefined, configured: boolean): string {
+  if (variable === undefined) {
+    return `The host can supply ${quoted(name)} through the configuration.`;
+  }
+  return configured
+    ? `The host can supply ${quoted(name)} through the ${quoted(variable)} environment variable or the configuration.`
+    : `The host can supply ${quoted(name)} through the ${quoted(variable)} environment variable.`;
+}
+
 function requiredArgument(name: string, collected: boolean, whenNotInteractive: boolean): string {
   return `Argument ${quoted(name)} requires ${collected ? 'at least one value' : 'a value'}${whenNotInteractive ? ' when input is not interactive' : ''}. Supply a value for ${quoted(name)}.`;
 }
@@ -174,6 +183,7 @@ export {
   environmentTuple,
   filePathsOnly,
   groupSentence,
+  groupSource,
   ignoredFill,
   ignoredFillAt,
   issueLine,

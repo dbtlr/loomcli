@@ -14,10 +14,17 @@ use loomcli_plugins::suggestions::suggestions;
 use audit::audit;
 
 #[derive(Inputs)]
+#[inputs(requires("remote", "region"))]
 struct Connect {
     /// Choose a connection profile.
     #[option(cli = false, env = "KIT_PROFILE")]
     profile: String,
+    /// Use the remote service.
+    #[option]
+    remote: bool,
+    /// Select the remote region.
+    #[option(cli = false, env = "KIT_REGION")]
+    region: Option<String>,
 }
 
 fn main() -> std::process::ExitCode {
@@ -111,9 +118,17 @@ fn main() -> std::process::ExitCode {
             Command::new("connect")
                 .description("Show the selected profile.")
                 .inputs::<Connect>()
-                .action(
-                    |ctx: Context<Connect>| async move { ctx.out.print(&ctx.inputs.profile).await },
-                ),
+                .action(|ctx: Context<Connect>| async move {
+                    if ctx.inputs.remote
+                        && let Some(region) = &ctx.inputs.region
+                    {
+                        return ctx
+                            .out
+                            .print(&format!("{} in {region}", ctx.inputs.profile))
+                            .await;
+                    }
+                    ctx.out.print(&ctx.inputs.profile).await
+                }),
         )
         .command(pack)
         .main()

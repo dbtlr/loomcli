@@ -225,6 +225,29 @@ mod sentences {
         )
     }
 
+    pub(super) fn group_host_environment(name: &str, variable: &str) -> String {
+        format!(
+            "The host can supply {} through the {} environment variable.",
+            quoted(name),
+            quoted(variable)
+        )
+    }
+
+    pub(super) fn group_host_configuration(name: &str) -> String {
+        format!(
+            "The host can supply {} through the configuration.",
+            quoted(name)
+        )
+    }
+
+    pub(super) fn group_host_environment_or_configuration(name: &str, variable: &str) -> String {
+        format!(
+            "The host can supply {} through the {} environment variable or the configuration.",
+            quoted(name),
+            quoted(variable)
+        )
+    }
+
     pub(crate) fn environment_arity(arity: usize, delimiter: &str) -> String {
         format!("Use {arity} values separated by {}.", quoted(delimiter))
     }

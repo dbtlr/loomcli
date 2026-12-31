@@ -329,9 +329,15 @@ fn filters() -> Plugin {
                 "--by-negative" => "--no-shiny",
                 "--by-set" => "--mark=s",
                 "--by-visible" => "--equals=v",
+                "--by-declared" => "--eq=5",
                 _ => return Ok(None),
             };
-            Ok(Some(OptionClaim::flag().remap([word])))
+            let claim = if option.spelling == "--by-declared" {
+                OptionClaim::string()
+            } else {
+                OptionClaim::flag()
+            };
+            Ok(Some(claim.remap([word])))
         })
 }
 
@@ -438,6 +444,79 @@ async fn a_remap_word_with_a_sets_name_means_the_plugins_option() {
     assert_eq!(
         run(&app, &["report", "--by-set"]).await,
         printed("mark=Some(\"s\")")
+    );
+}
+
+fn unknown_remap(spelling: &str) -> Ran {
+    usage(&format!(
+        "kit: Unknown option \"{spelling}\". Supply a declared option; prefix a hyphenated path with \"./\"."
+    ))
+}
+
+#[tokio::test]
+async fn restricted_remap_words_keep_their_original_long_owners() {
+    for reuse in [false, true] {
+        let plugin = filters().with_options(|edits| {
+            let eq = edits.named("eq").cli(false);
+            if !reuse {
+                eq.rename("match").aliases(["matching"]);
+            }
+            edits.named("gloss").cli(false).rename("finish");
+            edits.named("stamp").cli(false).rename("seal");
+        });
+        let app = Application::new("kit").plugins([plugin]);
+        let (app, pack) = if reuse {
+            (
+                app.global_option("mark", Opt::string()),
+                Command::new("pack")
+                    .option("archive", Opt::string().aliases(["eq", "where", "equals"]))
+                    .option("shiny", Opt::boolean().polarity(Polarity::Negative)),
+            )
+        } else {
+            (app, Command::new("pack"))
+        };
+        let app = app.command(pack.action(supplied));
+        for (command, word, original) in [
+            ("pack", "--by-declared=5", "--by-declared"),
+            ("pack", "--by-alias", "--by-alias"),
+            ("pack", "--by-visible", "--by-visible"),
+            ("pack", "--by-negative", "--by-negative"),
+            ("report", "--by-set", "--by-set"),
+        ] {
+            assert_eq!(run(&app, &[command, word]).await, unknown_remap(original));
+        }
+        if reuse {
+            assert_eq!(
+                run(&app, &["pack", "--eq=5"]).await,
+                printed(r#"{"archive":"5"}"#)
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_short_group_cannot_transfer_a_restricted_remap_letter() {
+    let plugin = Plugin::new("@acme/audit")
+        .option("quiet", Opt::boolean().short('q'))
+        .option("level", Opt::string().short('l'))
+        .on_unknown_option(|option| {
+            Ok((option.spelling == "--hush").then(|| OptionClaim::flag().remap(["-qlhigh"])))
+        })
+        .with_options(|edits| {
+            edits.named("level").cli(false).short('x');
+        });
+    let app = Application::new("kit").plugins([plugin]).command(
+        Command::new("pack")
+            .option("local", Opt::string().short('l'))
+            .action(supplied),
+    );
+    assert_eq!(
+        run(&app, &["pack", "--hush"]).await,
+        unknown_remap("--hush")
+    );
+    assert_eq!(
+        run(&app, &["pack", "-lhigh"]).await,
+        printed(r#"{"local":"high"}"#)
     );
 }
 

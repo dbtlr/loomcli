@@ -700,7 +700,25 @@
         "failures": [],
         "arguments": [],
         "optionGroups": [],
-        "options": [],
+        "options": [
+          {
+            "type": "boolean",
+            "name": "remote",
+            "description": "Use the remote service.",
+            "deprecated": null,
+            "control": false,
+            "long": "--remote",
+            "short": null,
+            "negative": null,
+            "aliases": [],
+            "polarity": "positive",
+            "interaction": false,
+            "color": false,
+            "plain": false,
+            "schema": null,
+            "env": []
+          }
+        ],
         "children": []
       },
       {

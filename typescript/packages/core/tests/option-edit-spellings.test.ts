@@ -632,3 +632,58 @@ describe("a plugin's options", () => {
     });
   });
 });
+
+describe('remapping to an option without CLI input', () => {
+  const words: Readonly<Record<string, string>> = {
+    '--group': '-vl5',
+    '--json': '--format=json',
+    '--legacy': '--style=json',
+    '--live': '-tlive',
+    '--near': '-l5',
+    '--off': '--no-colour',
+    '--original': '--color',
+    '--stamp-it': '--mark=value',
+  };
+  const restricted = plugin('@acme/report', {
+    localOptions: optionSet({ stamp: { type: 'string' } }).withOptions({ stamp: { name: 'mark' } }),
+    onUnknownOption: ({ spelling }) => {
+      const word = words[spelling];
+      return word === undefined ? undefined : { remap: [word], takesValue: spelling === '--near' };
+    },
+    options: {
+      color: { aliases: ['colour'], polarity: 'both', type: 'boolean' },
+      format: { aliases: ['style'], type: 'string' },
+      limit: { short: 'l', type: 'string' },
+      verbose: { short: 'v', type: 'boolean' },
+    },
+  }).withOptions({
+    color: { cli: false },
+    format: { cli: false, name: 'view' },
+    limit: { cli: false },
+    stamp: { cli: false, name: 'label' },
+  });
+
+  it('stops reading letters before an attached value that begins with a restricted letter', async () => {
+    const list = new Command('list')
+      .option('title', { short: 't', type: 'string' })
+      .action(({ options, out: writer }) => writer.print(options.title ?? 'none'));
+    await expect(out(installing(restricted, list), 'list', '--live')).resolves.toBe('live\n');
+  });
+
+  it.each(['--json', '--legacy', '--near=5', '--group', '--off', '--original', '--stamp-it'])(
+    'reports %s even when another option now accepts the replacement',
+    async (word) => {
+      const reclaimed = new Command('list')
+        .option('format', { aliases: ['style', 'mark'], type: 'string' })
+        .option('lines', { short: 'l', type: 'string' })
+        .option('paint', { aliases: ['color', 'colour'], polarity: 'both', type: 'boolean' })
+        .action(({ out: writer }) => writer.print('ran'));
+      for (const app of [installing(restricted), installing(restricted, reclaimed)]) {
+        const result = await run(app, 'list', word);
+        expect(result.status).toBe(2);
+        expect(result.stdout).toBe('');
+        expect(result.stderr).toContain(`Unknown option "${word.split('=')[0]}".`);
+      }
+    },
+  );
+});

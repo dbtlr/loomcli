@@ -1363,3 +1363,69 @@ async fn the_server_supplies_options_without_cli_input_and_rejects_caller_overri
     assert_eq!(seen.lines(), ["reader in east"]);
     session.close().await;
 }
+
+#[tokio::test]
+async fn a_tool_call_lists_host_sources_in_each_group_failure() {
+    let command = |name| {
+        Command::new(name)
+            .extend([opted()])
+            .option("local", Opt::boolean())
+            .option("user", Opt::string().cli(false).env(["KIT_USER"]))
+    };
+    let app = Application::new("kit")
+        .plugins([mcp()])
+        .command(
+            command("choose")
+                .one_required(&["local", "user"])
+                .action(|_: Context| async { Ok(()) }),
+        )
+        .command(
+            command("pair")
+                .required_together(&["local", "user"])
+                .action(|_: Context| async { Ok(()) }),
+        )
+        .command(
+            command("need")
+                .requires("local", &["user"])
+                .action(|_: Context| async { Ok(()) }),
+        );
+    let source = r#"The host can supply "user" through the "KIT_USER" environment variable."#;
+    for (tool, args, sentence) in [
+        (
+            "choose",
+            None,
+            r#"One of options "local" and "user" is required. Supply at least one of them."#,
+        ),
+        (
+            "pair",
+            Some(json!({ "local": true })),
+            r#"Options "local" and "user" must be supplied together. Supply all of them, or none."#,
+        ),
+        (
+            "need",
+            Some(json!({ "local": true })),
+            r#"Option "local" requires option "user". Supply it as well, or remove "local"."#,
+        ),
+    ] {
+        assert_eq!(
+            result_of(&app, tool, args).await,
+            json!({
+                "content": [{
+                    "type": "text",
+                    "text": format!("kit: {sentence}\nkit: {source}\n"),
+                }],
+                "isError": true,
+                "structuredContent": {
+                    "exitCode": 2,
+                    "failure": {
+                        "code": "invalid-input",
+                        "exitCode": 2,
+                        "hints": [],
+                        "message": format!("{sentence}\n{source}"),
+                    },
+                },
+            }),
+            "{tool}"
+        );
+    }
+}

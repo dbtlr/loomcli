@@ -11,6 +11,7 @@ use crate::commands::declaration::{
     ArgumentInput, CommandDeclaration, OptionInput, ResultCallKind,
 };
 use crate::failures::DeclarationError;
+use crate::inputs::option_edits::long_names;
 use crate::inputs::table::{self, Table, distinct_aliases};
 use crate::inputs::{ArgumentDecl, OptionDecl};
 use crate::invocation::parse::{
@@ -271,10 +272,8 @@ fn named_only(command: &CommandDeclaration, globals: &[OptionInput]) -> Vec<Entr
     entries
 }
 
-/// The spellings a plugin's remap words can use for its own options beside the ones the Command's
-/// table holds: the long spellings each renamed option would have under its declared name, and then
-/// each letter, name, and alias an edit took. The first match wins, so a declared name is meant
-/// before a spelling another of the plugin's options lost.
+/// The spellings a plugin's remap words mean as its own options, even when an edit leaves them
+/// without CLI input. A declared name wins over a spelling another of the plugin's options lost.
 fn own_spellings(command: &CommandDeclaration, globals: &[OptionInput]) -> Vec<OwnSpelling> {
     let mut declared = Vec::new();
     let mut taken = Vec::new();
@@ -282,10 +281,8 @@ fn own_spellings(command: &CommandDeclaration, globals: &[OptionInput]) -> Vec<O
         let Some(contributor) = &option.contributor else {
             continue;
         };
-        if option.decl.facts().no_cli {
-            continue;
-        }
-        let own = |declared: String, public: String| OwnSpelling {
+        let facts = option.decl.facts();
+        let own = |declared: String, public: Option<String>| OwnSpelling {
             identity: contributor.identity.to_string(),
             declared,
             public,
@@ -295,20 +292,30 @@ fn own_spellings(command: &CommandDeclaration, globals: &[OptionInput]) -> Vec<O
             table::long_spellings(name, &option.decl)
                 .into_iter()
                 .zip(public.iter().cloned())
-                .map(|(old, public)| own(old, public))
+                .map(|(old, public)| own(old, (!facts.no_cli).then_some(public)))
                 .collect::<Vec<_>>()
         };
-        if option.own_name() != option.name {
-            declared.extend(under(option.own_name()));
-        }
-        let short = option.decl.facts().short;
-        if let Some(Some(letter)) = option.respelled
-            && short != Some(letter)
-            && let Some(spelled) = short
+        declared.extend(under(option.own_name()));
+        if facts.no_cli {
+            if let Some(letter) = option.respelled.unwrap_or(facts.short) {
+                taken.push(own(format!("-{letter}"), None));
+            }
+            if option.taken.is_empty() {
+                // The declaration itself disabled CLI input and no application edit took spellings.
+                taken.extend(
+                    long_names(&option.given, &option.decl)
+                        .iter()
+                        .flat_map(|name| under(name)),
+                );
+            }
+        } else if let Some(Some(letter)) = option.respelled
+            && facts.short != Some(letter)
+            && let Some(spelled) = facts
+                .short
                 .map(|current| format!("-{current}"))
                 .or_else(|| public.first().cloned())
         {
-            taken.push(own(format!("-{letter}"), spelled));
+            taken.push(own(format!("-{letter}"), Some(spelled)));
         }
         taken.extend(option.taken.iter().flat_map(|name| under(name)));
     }

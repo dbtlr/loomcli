@@ -49,9 +49,11 @@ import { join } from 'node:path';
 
 import { Application, Command } from '@loomcli/core';
 import { skills } from '@loomcli/plugins/skills';
+import { mockProcess } from '@loomcli/testing';
 import { describe, expect, it } from 'vite-plus/test';
 
 import { runOnMock } from './fixtures/in-process.js';
+import { skillsDeclaration } from './fixtures/skills-declaration.mjs';
 import {
   folderOf,
   loaded,
@@ -779,6 +781,27 @@ describe('one folder both targets record', () => {
     const plain = await child(both, 'uninstall');
     expect(plain.lines).toEqual([sameFolder, 'HOME/.claude/skills/notes was already gone.']);
     expect(existsSync(recordPath(both, 'agents'))).toBe(false);
+  });
+
+  it('warns about edits when only a direct call can select the other target', async () => {
+    const entries = referenced(1);
+    const box = await shared(entries);
+    writeFileSync(notesReference(box), 'mine');
+    const app = new Application('notes', {
+      plugins: [skillsDeclaration(entries, box.loaded).withOptions({ agent: { cli: false } })],
+    }).command(new Command('ping').action(() => undefined));
+    const process = mockProcess({
+      cwd: box.repo,
+      env: { HOME: box.home, XDG_STATE_HOME: box.state },
+      home: box.home,
+    });
+    const path: readonly string[] = ['skills', 'uninstall'];
+    const result = await app.invoke(path, { options: { agent: 'claude' } }, { process });
+    expect(result.status).toBe('completed');
+    expect(result.status === 'completed' && result.messages.replaceAll(box.home, 'HOME')).toBe(
+      '⚠ HOME/.claude/skills/notes was left in place, because it is the same folder as the skill installed for agents, and command references in it changed since notes skills install wrote them.\n',
+    );
+    expect(readFileSync(notesReference(box), 'utf8')).toBe('mine');
   });
 
   it('says so when it leaves an edited folder to the other target', async () => {

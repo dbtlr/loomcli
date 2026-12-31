@@ -272,7 +272,7 @@ pub(crate) fn lower_invocation<'g>(
     let mut values = ScopeValues::default();
     let mut unlowered: Vec<(InputIdentity, crate::MessageText)> = Vec::new();
     let mut args: Vec<(String, SuppliedValue)> = Vec::new();
-    // Each `options` key against the routed Command's table by declared name.
+    // Each `options` key must name one of the routed Command's options or a global option.
     for (name, value) in call.options {
         let forms = forms_of(command, name);
         let Some((entries, reported)) = forms.filter(|_| !call.exclude.contains(name)) else {
@@ -309,7 +309,7 @@ pub(crate) fn lower_invocation<'g>(
             }
         }
     }
-    // Each `exclude` name the routed Command's table does not hold is the unknown option.
+    // An `exclude` name absent from the routed Command and the globals is an unknown option.
     for name in call.exclude {
         if forms_of(command, name).is_none() {
             fault.get_or_insert_with(|| UnknownOptionError::by_name(name.clone()).into());

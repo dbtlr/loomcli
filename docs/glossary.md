@@ -156,7 +156,7 @@ The way an option reads words: a Boolean option, a counted option, a string opti
 _Avoid_: Option shape, value kind
 
 **Command table**:
-The one spelling table graph build gives each Command after the lifecycle hooks have run: its local options and every global option, each entry referencing its one declaration. The routed Command's words are read against it.
+The one spelling table graph build gives each Command after the lifecycle hooks have run: the accepted CLI spellings of local and global options, each entry referencing its one declaration. An option without CLI input stays on the graph and has no entry in this table. The routed Command's words are read against it.
 _Avoid_: Globals table, merged options, copied globals
 
 **Polarity**:

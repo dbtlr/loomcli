@@ -82,7 +82,7 @@ The script uses the workspace's built applications and never rebuilds them. Repe
 
 ## Cases
 
-The shared set has 644 cases.
+The shared set has 645 cases.
 
 | Group file               | Cases | Covers |
 | ------------------------ | ----: | ------ |
@@ -92,7 +92,7 @@ The shared set has 644 cases.
 | `attached-options`       |    20 | The formatter's `--format` renamed `--output` beside an application's own `--format`: both together, a second Command, a group, an unknown command, held faults, `--fields`, help and the manifest; and a plugin's option set renamed and placed by default |
 | `group-options`          |    20 | An option a group declares, before and after a Command that does not take it, and before the group's own name: one and several Commands that do, a hidden Command, a hidden option, a group with an action, an option nobody on the path declares, a near miss, and the formatter's `--format` before the `agents` application's Commands |
 | `interrupted`            |     6 | A source yields one row and fails under piped output, list with and without forced color, table, JSON and JSON Lines |
-| `option-edits`           |    45 | A plugin's global options and the options its Command and child Command declare, renamed beside the application's own `--audit` and `--config`: both names together, the released names, letters replaced, removed and reused in short groups, replaced alias lists, repeats across spellings, activation from the environment and not from a default, held faults, an unknown option and command, and the manifest; and help renamed `--usage` with `-u`: both page variants, the hints a page and a failure print, the released `-h`, a near miss, completion, and `--fields` beside a renamed `--format` |
+| `option-edits`           |    46 | A plugin's global options and the options its Command and child Command declare, renamed beside the application's own `--audit` and `--config`: both names together, the released names, letters replaced, removed and reused in short groups, replaced alias lists, repeats across spellings, activation from the environment and not from a default, held faults, an unknown option and command, and the manifest; and help renamed `--usage` with `-u`: both page variants, the hints a page and a failure print, the released `-h`, a near miss, completion, and `--fields` beside a renamed `--format` |
 | `outcomes-usage`         |    95 | Every usage failure class, validation issues, option value forms, `--`, plain words such as `-5`, the layout set's range and exclusivity |
 | `outcomes-actions`       |    34 | Results over fixtures and stdin, `--compact` and `--indent`, exit 1 and exit 65 failures, the translator, `-v`, `-vv`, `-q` |
 | `outcomes-formats`       |    27 | `json`, `jsonl`, `ndjson`, `records`, `list`, `table`, a field the rows do not hold, failures under a format, a piped view and a failed piped run |
@@ -111,7 +111,7 @@ The agents application serves a fixed roster of three agents, so its cases prove
 
 `attached-options` declares `shows`, whose own `--format` keeps one film format, `halls`, and the group `days`. It installs help, the manifest, the formatter with its option renamed `output`, a private plugin whose `localOptions` set has `stamp` renamed `label`, and a second private plugin that contributes the Command `doctor`.
 
-`option-edits` is the application `kit`. It installs help, the manifest, completion, suggestions, the formatter, and the private plugin `@acme/audit`, which has no setting for a name. The plugin declares the global options `audit` and `level`, a middleware that `audit` activates, and the Command `report` with its child `send`, each with a `config` option, and its child `list`, which has rows. The application names them `trace`, `detail` and `layout`, names help `usage`, declares global options `audit` and `config` of its own, and adds the Command `pack`, which prints all four. Its `connect` Command takes a required profile from the environment and offers no CLI spelling for it.
+`option-edits` is the application `kit`. It installs help, the manifest, completion, suggestions, the formatter, and the private plugin `@acme/audit`, which has no setting for a name. The plugin declares the global options `audit` and `level`, a middleware that `audit` activates, and the Command `report` with its child `send`, each with a `config` option, and its child `list`, which has rows. The application names them `trace`, `detail` and `layout`, names help `usage`, declares global options `audit` and `config` of its own, and adds the Command `pack`, which prints all four. Its `connect` Command takes a required profile from the environment and offers no CLI spelling for it. With `--remote`, the command also needs the region from `KIT_REGION`.
 
 `group-options` declares the group `vault`, which hides the options it carries to its children, and the Command `note`, which has an action, children and a visible `--tag`. Its child `prune` hides `--trace`. It installs the suggestions plugin alone.
 

@@ -477,12 +477,13 @@ impl DeclaredEdit {
 pub(crate) struct Edited {
     pub(crate) name: String,
     pub(crate) respelled: Option<Option<char>>,
-    /// Each name and alias the option had and the edits left out.
+    /// Each name and alias the option had and the edits left out. Disabling CLI input removes all
+    /// of them from the option table.
     pub(crate) taken: Vec<String>,
 }
 
 /// Every name an option's long spellings come from: its own and its aliases'.
-fn long_names(name: &str, decl: &OptionDecl) -> Vec<String> {
+pub(crate) fn long_names(name: &str, decl: &OptionDecl) -> Vec<String> {
     let facts = decl.facts();
     std::iter::once(name)
         .chain(facts.aliases.iter().map(AsRef::as_ref))
@@ -517,8 +518,10 @@ pub(crate) fn apply_edit(
         edit.check_fits(plugin, decl)?;
     }
     let name = edit.edit.name.clone().unwrap_or_else(|| name.to_owned());
-    let kept = long_names(&name, decl);
-    taken.retain(|had| !kept.contains(had));
+    if !decl.facts().no_cli {
+        let kept = long_names(&name, decl);
+        taken.retain(|had| !kept.contains(had));
+    }
     Ok(Edited {
         name,
         respelled,

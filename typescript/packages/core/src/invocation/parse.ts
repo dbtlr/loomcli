@@ -11,6 +11,7 @@ import {
   UnknownOptionError,
   unknownOptionBeforeArguments,
 } from '../failures/errors.js';
+import { unavailableSpellings } from '../inputs/declarations.js';
 import type { InputDeclaration, OptionInput } from '../inputs/declarations.js';
 import { emptyValues, isDeclaredName, isSupplied, longSpellingsOf } from '../inputs/options.js';
 import type { OptionForm, OptionValues, SpellingTable, TableSpelling } from '../inputs/options.js';
@@ -1049,27 +1050,41 @@ function applyClaim(
 /**
  * A remap word as the routed Command's table reads it. A spelling the claiming plugin declared for
  * an option it contributed there, a global option included, means that option, whatever name or
- * letter the application gave it. Every other word reads as it stands.
+ * letter the application gave it. A restricted option returns `undefined` so its old spelling cannot
+ * reach a different owner. Every other word reads as it stands.
  */
-function publicWords(state: ReadState, identity: string, word: string): readonly string[] {
-  return word.startsWith('--')
-    ? [publicLong(state, identity, word)]
-    : publicGroup(state, identity, word);
+function publicWords(
+  state: ReadState,
+  identity: string,
+  word: string,
+): readonly string[] | undefined {
+  if (!word.startsWith('--')) {
+    return publicGroup(state, identity, word);
+  }
+  const replacement = publicLong(state, identity, word);
+  return replacement === undefined ? undefined : [replacement];
 }
 
 /**
  * A long remap word under the public name of the plugin's option it names: the option declared by
  * that name, or else the one an edit took that name from.
  */
-function publicLong(state: ReadState, identity: string, word: string): string {
+function publicLong(state: ReadState, identity: string, word: string): string | undefined {
   const [spelling = '', ...rest] = word.split('=');
-  const readings = [
+  for (const read of [
     (name: string) => contributed(state, identity, name),
     (name: string) => robbed(state, identity, ({ names }) => names.includes(name)),
-  ];
-  for (const read of readings) {
+  ]) {
     for (const prefix of ['--no-', '--']) {
       const own = spelling.startsWith(prefix) ? read(spelling.slice(prefix.length)) : undefined;
+      if (
+        own?.kind === 'option' &&
+        own.config.cli === false &&
+        !own.config.shortOnly &&
+        longSpellingsOf(spelling.slice(prefix.length), own.config).includes(spelling)
+      ) {
+        return undefined;
+      }
       const spelled = own && `${prefix}${own.name}`;
       if (own && spelled && state.command.table.get(spelled)?.name === own.name) {
         return [spelled, ...rest].join('=');
@@ -1084,23 +1099,45 @@ function publicLong(state: ReadState, identity: string, word: string): string {
  * spelling the option has now. The group becomes one word per letter, because a letter may now be a
  * long spelling. It ends where `readGroup` ends its walk, at a value or an unknown letter.
  */
-function publicGroup(state: ReadState, identity: string, word: string): readonly string[] {
+function publicGroup(
+  state: ReadState,
+  identity: string,
+  word: string,
+): readonly string[] | undefined {
+  const spellings: string[] = [];
   const letters = word.slice(1).match(/./gsu) ?? [];
-  const spellings = letters.map(
-    (letter) => releasedSpelling(state, identity, letter) ?? `-${letter}`,
-  );
-  if (spellings.join('') === letters.map((letter) => `-${letter}`).join('')) {
+  for (const [index, letter] of letters.entries()) {
+    const spelling = releasedSpelling(state, identity, letter);
+    if (spelling === undefined) {
+      return undefined;
+    }
+    spellings.push(spelling);
+    if (endsGroup(state.command.table.get(spelling), letters[index + 1])) {
+      break;
+    }
+  }
+  return finishGroup(word, spellings, letters);
+}
+
+function endsGroup(option: TableSpelling | undefined, next: string | undefined): boolean {
+  return option === undefined || option.type === 'string' || next === '=';
+}
+
+/** The tail of the last letter is its value, even when it contains a restricted letter. */
+function finishGroup(
+  word: string,
+  spellings: readonly string[],
+  letters: readonly string[],
+): readonly string[] {
+  const last = spellings.at(-1);
+  if (
+    last === undefined ||
+    spellings.every((spelling, index) => spelling === `-${letters[index]}`)
+  ) {
     return [word];
   }
-  const end = spellings.findIndex((spelling, index) => {
-    const option = state.command.table.get(spelling);
-    return option === undefined || option.type === 'string' || letters[index + 1] === '=';
-  });
-  const last = spellings[end];
-  const rest = letters.slice(end + 1).join('');
-  return last === undefined
-    ? spellings
-    : [...spellings.slice(0, end), `${last}${last.startsWith('--') ? attachedToLong(rest) : rest}`];
+  const rest = letters.slice(spellings.length).join('');
+  return [...spellings.slice(0, -1), last + (last.startsWith('--') ? attachedToLong(rest) : rest)];
 }
 
 /** What follows a value letter of a group, as a long spelling carries it. */
@@ -1112,9 +1149,12 @@ function attachedToLong(rest: string): string {
 function releasedSpelling(state: ReadState, identity: string, letter: string): string | undefined {
   const own = robbed(state, identity, ({ short }) => short === letter);
   if (own === undefined) {
-    return undefined;
+    return `-${letter}`;
   }
   const { config, name } = own;
+  if (config.cli === false) {
+    return undefined;
+  }
   return config.short === undefined ? longSpellingsOf(name, config)[0] : `-${config.short}`;
 }
 
@@ -1141,12 +1181,10 @@ function robbed(
 ): OptionInput | undefined {
   return [...(hooks?.globals.inputs ?? []), ...command.inputs]
     .filter((input) => input.kind === 'option')
-    .find(
-      (input) =>
-        input.taken !== undefined &&
-        took(input.taken) &&
-        hooks?.owners.get(input)?.identity === identity,
-    );
+    .find((input) => {
+      const unavailable = unavailableSpellings(input);
+      return unavailable && took(unavailable) && hooks?.owners.get(input)?.identity === identity;
+    });
 }
 
 /** Applies the words one claim remaps an occurrence to, each under the spellings its options have. */
@@ -1155,8 +1193,15 @@ function applyRemap(
   { identity, option }: { identity: string; option: UnknownOption },
   remap: readonly string[],
 ): void {
-  for (const word of remap.flatMap((own) => publicWords(state, identity, own))) {
-    applyReplacement(state, option.spelling, word);
+  for (const own of remap) {
+    const words = publicWords(state, identity, own);
+    if (words === undefined) {
+      hold(state, unknownOption(state.command, option.spelling), false);
+      return;
+    }
+    for (const word of words) {
+      applyReplacement(state, option.spelling, word);
+    }
   }
 }
 

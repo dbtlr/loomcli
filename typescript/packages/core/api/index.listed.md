@@ -1118,6 +1118,8 @@ declare const filePathsOnly = "This input accepts file paths only. Use ./- for a
 
 declare function groupSentence(kind: 'exclusive' | 'oneRequired' | 'requiredTogether', members: readonly GroupMember[]): string;
 
+declare function groupSource(name: string, variable: string | undefined, configured: boolean): string;
+
 declare const ignoredFill = "Ignored option \"{option}\" from {label}: {issue}";
 
 declare const ignoredFillAt = "Ignored option \"{option}\" at {position} from {label}: {issue}";

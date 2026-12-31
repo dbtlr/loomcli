@@ -71,7 +71,17 @@ await new Application('kit', {
         required: true,
         type: 'string',
       })
-      .action(({ options, out }) => out.print(options.profile)),
+      .option('remote', { description: 'Use the remote service.', type: 'boolean' })
+      .option('region', {
+        cli: false,
+        description: 'Select the remote region.',
+        env: 'KIT_REGION',
+        type: 'string',
+      })
+      .requires('remote', 'region')
+      .action(({ options, out }) =>
+        out.print(options.remote ? `${options.profile} in ${options.region}` : options.profile),
+      ),
   )
   .command(pack)
   .run();

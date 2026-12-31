@@ -172,7 +172,7 @@ function modifiedKept(name: string, folder: string): string {
   return `${shownPath(folder)} was left in place, because command references in it changed since ${shown(name)} skills install wrote them. Copy what you want to keep, then remove the folder.`;
 }
 
-/** The line of a folder the other target uses, with the step that removes it there. */
+/** The line of a folder the other target uses, when no CLI step can select that target. */
 function sharedWithoutStep(folder: string, target: string): string {
   return `${shownPath(folder)} was left in place, because it is the same folder as the skill installed for ${shown(target)}.`;
 }
@@ -180,6 +180,10 @@ function sharedKept(folder: string, target: string, uninstall: string): string {
   return `${shownPath(folder)} was left in place, because it is the same folder as the skill installed for ${shown(target)}. Run ${shown(uninstall)} to remove it.`;
 }
 /** The line of such a folder whose command references changed. */
+function sharedModifiedWithoutStep(name: string, folder: string, target: string): string {
+  return `${shownPath(folder)} was left in place, because it is the same folder as the skill installed for ${shown(target)}, and command references in it changed since ${shown(name)} skills install wrote them.`;
+}
+
 function sharedModifiedKept(
   name: string,
   folder: string,
@@ -317,6 +321,7 @@ export {
   sharedWithoutStep,
   obsoleteWithoutStep,
   sharedModifiedKept,
+  sharedModifiedWithoutStep,
   sharedRecordUnreadable,
   globalSkillMissing,
   globalSkillModified,

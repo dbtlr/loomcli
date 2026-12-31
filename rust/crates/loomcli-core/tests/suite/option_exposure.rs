@@ -420,7 +420,8 @@ async fn a_group_keeps_its_host_member_and_named_values_keep_the_highest_priorit
     assert_eq!(
         run(&app, &[]).await,
         usage(
-            r#"kit: One of options "connection" and "--region" is required. Supply at least one of them."#
+            r#"kit: One of options "connection" and "--region" is required. Supply at least one of them.
+kit: The host can supply "connection" through the "KIT_PROFILE" environment variable."#
         )
     );
     let InvocationOutcome::Completed { output, .. } = app
@@ -435,6 +436,104 @@ async fn a_group_keeps_its_host_member_and_named_values_keep_the_highest_priorit
         panic!("named call failed")
     };
     assert_eq!(output, "None Some(\"east\")\n");
+}
+
+#[tokio::test]
+async fn one_required_lists_available_host_sources_in_group_order() {
+    let app = Application::new("kit")
+        .plugins([config()])
+        .option(
+            "user",
+            Opt::string()
+                .cli(false)
+                .env(["KIT_USER", "KIT_FALLBACK"])
+                .extend([CONFIG.value("user".into())]),
+        )
+        .option("unused", Opt::string().cli(false))
+        .option("token", Opt::string().cli(false).env(["KIT_TOKEN"]))
+        .option(
+            "connection",
+            Opt::string()
+                .cli(false)
+                .extend([CONFIG.value("profile".into())]),
+        )
+        .one_required(&["token", "unused", "user", "connection"])
+        .action(|_: Context| async { Ok(()) });
+    let expected = r#"kit: One of options "token", "unused", "user", and "connection" is required. Supply at least one of them.
+kit: The host can supply "token" through the "KIT_TOKEN" environment variable.
+kit: The host can supply "user" through the "KIT_USER" environment variable or the configuration.
+kit: The host can supply "connection" through the configuration."#;
+    assert_eq!(run(&app, &[]).await, usage(expected));
+    let InvocationOutcome::Failed { messages, .. } = app
+        .invoke(
+            &[],
+            InvocationValues::new(),
+            InvokeOptions::new(),
+            Some(mock_process(fields(&[], &[]))),
+        )
+        .await
+    else {
+        panic!("no source supplied a group member")
+    };
+    assert_eq!(messages, format!("{expected}\n"));
+}
+
+#[tokio::test]
+async fn required_together_lists_host_sources_for_only_the_missing_members() {
+    let app = Application::new("kit")
+        .option("user", Opt::string().cli(false).env(["KIT_USER"]))
+        .option("token", Opt::string().cli(false).env(["KIT_TOKEN"]))
+        .required_together(&["user", "token"])
+        .action(|_: Context| async { Ok(()) });
+    let settings = || fields(&[], &[("KIT_USER", "reader")]);
+    let expected = r#"kit: Options "user" (from KIT_USER) and "token" must be supplied together. Supply all of them, or none.
+kit: The host can supply "token" through the "KIT_TOKEN" environment variable."#;
+    assert_eq!(run_with(&app, settings()).await, usage(expected));
+    let InvocationOutcome::Failed { messages, .. } = app
+        .invoke(
+            &[],
+            InvocationValues::new(),
+            InvokeOptions::new(),
+            Some(mock_process(settings())),
+        )
+        .await
+    else {
+        panic!("only one source supplied a group member")
+    };
+    assert_eq!(messages, format!("{expected}\n"));
+}
+
+#[tokio::test]
+async fn a_requirement_names_a_host_source_for_the_needed_option() {
+    let app = Application::new("kit")
+        .option("local", Opt::boolean())
+        .option("user", Opt::string().cli(false).env(["KIT_USER"]))
+        .requires("local", &["user"])
+        .action(|_: Context| async { Ok(()) });
+    let hint = r#"kit: The host can supply "user" through the "KIT_USER" environment variable."#;
+    assert_eq!(
+        run(&app, &["--local"]).await,
+        usage(&format!(
+            "kit: Option \"--local\" requires option \"user\". Supply it as well, or remove \"--local\".\n{hint}"
+        ))
+    );
+    let InvocationOutcome::Failed { messages, .. } = app
+        .invoke(
+            &[],
+            InvocationValues::new().option("local", true),
+            InvokeOptions::new(),
+            Some(mock_process(fields(&[], &[]))),
+        )
+        .await
+    else {
+        panic!("the required source is absent")
+    };
+    assert_eq!(
+        messages,
+        format!(
+            "kit: Option \"local\" requires option \"user\". Supply it as well, or remove \"local\".\n{hint}\n"
+        )
+    );
 }
 
 #[tokio::test]

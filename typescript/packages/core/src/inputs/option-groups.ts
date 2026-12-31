@@ -4,6 +4,7 @@ import { DeclarationError } from '../failures/errors.js';
 import type { InputProblem } from '../failures/errors.js';
 import { commandSentence, quoted } from '../failures/wording.js';
 import type { FailureLine } from '../localization/lines.js';
+import { envNames } from './bindings.js';
 import type { InputDeclaration } from './declarations.js';
 import type { GroupMember } from './messages.js';
 import { absentBoolean, isSupplied, reportedOf, spellingsOf } from './options.js';
@@ -285,6 +286,8 @@ function losersOf(group: MemberGroup, context: TierContext): string[] {
 }
 
 interface GroupContext {
+  readonly locals: readonly InputDeclaration[];
+  readonly configured: ReadonlySet<string>;
   /** Each Boolean option's absent value, by name, at which a member claims no exclusive group. */
   readonly absent: ReadonlyMap<string, boolean>;
   readonly groups: readonly OptionGroup[];
@@ -369,6 +372,28 @@ function brokenGroup(group: OptionGroup, context: GroupContext): boolean {
   }
 }
 
+/** Give a real route for each missing member a caller cannot supply on the command line. */
+function groupSources(group: OptionGroup, context: GroupContext): FailureLine[] {
+  if (group.kind === 'exclusive') {
+    return [];
+  }
+  const names = group.kind === 'requires' ? group.requires : group.options;
+  return names.flatMap((name) => {
+    if (context.unanswered.has(name) || isSupplied(context.values, name)) {
+      return [];
+    }
+    const input = context.locals.find((entry) => entry.kind === 'option' && entry.name === name);
+    if (input?.kind !== 'option' || input.config.cli !== false) {
+      return [];
+    }
+    const variable = envNames(input.config)[0];
+    const configured = context.configured.has(name);
+    return variable === undefined && !configured
+      ? []
+      : [inputPhrase('groupSource', name, variable, configured)];
+  });
+}
+
 function reportGroup(
   group: OptionGroup,
   context: GroupContext,
@@ -389,6 +414,7 @@ function reportGroup(
             lackingOf(group, context).map(spelling),
           )
         : inputPhrase('groupSentence', group.kind, group.options.map(member)),
+      ...groupSources(group, context),
     ],
     problem: {
       inputs: members.map((name) => ({ global: false, kind: 'option', name })),

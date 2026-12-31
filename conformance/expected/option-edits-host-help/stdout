@@ -3,6 +3,9 @@ kit connect · Show the selected profile.
 USAGE
   kit connect [options]
 
+OPTIONS
+      --remote  Use the remote service.
+
 GLOBAL OPTIONS
       --audit <audit>    Name the auditor.
   -a, --config <config>  Choose a build profile.  (env: KIT_CONFIG)
