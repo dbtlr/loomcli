@@ -155,11 +155,11 @@ fn sentence_members<'a>(
     broken.then(|| group.members().collect())
 }
 
-fn host_source_line(name: &str, context: &GroupContext<'_>) -> Option<crate::MessageText> {
+fn host_source_line(name: &str, fix: OptionFix) -> Option<crate::MessageText> {
     let OptionFix::Host {
         variable,
         configuration,
-    } = (context.host_fix)(name)?
+    } = fix
     else {
         return None;
     };
@@ -174,6 +174,38 @@ fn host_source_line(name: &str, context: &GroupContext<'_>) -> Option<crate::Mes
         }
         .into(),
     )
+}
+
+/// Separate the options a caller can supply from those that require a host value.
+/// Keep the labels and source lines in declaration order.
+fn group_lines(
+    group: &OptionGroup,
+    members: &super::GroupMembers,
+    context: &GroupContext<'_>,
+) -> Vec<crate::MessageText> {
+    let kind = group.kind();
+    let mut caller = Vec::new();
+    let mut host = Vec::new();
+    let mut sources = Vec::new();
+    if kind != OptionGroupKind::Exclusive {
+        for name in group.members().filter(|name| lacking(kind, name, context)) {
+            if let Some(fix) = (context.host_fix)(name) {
+                host.push(name.to_owned());
+                sources.extend(host_source_line(name, fix));
+            } else {
+                caller.push((context.spelling)(name));
+            }
+        }
+    }
+    let sentence =
+        if host.is_empty() || (kind == OptionGroupKind::OneRequired && !caller.is_empty()) {
+            messages::group_sentence(kind, members)
+        } else {
+            messages::host_group_sentence(kind, members, &caller, &host)
+        };
+    let mut lines = vec![sentence.into()];
+    lines.extend(sources);
+    lines
 }
 
 /// The reports of every broken group, each with its lines of text and its problem.
@@ -204,15 +236,7 @@ pub(crate) fn group_reports(
                 .filter(|(name, _)| counts_for(kind, name, context))
                 .map(|(_, spelling)| spelling.clone())
                 .collect();
-            let mut lines = vec![messages::group_sentence(kind, &members).into()];
-            if kind != OptionGroupKind::Exclusive {
-                lines.extend(
-                    group
-                        .members()
-                        .filter(|name| lacking(kind, name, context))
-                        .filter_map(|name| host_source_line(name, context)),
-                );
-            }
+            let lines = group_lines(group, &members, context);
             Some((
                 lines,
                 InputProblem::Group {

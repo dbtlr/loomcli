@@ -443,6 +443,11 @@ type GlobalsOf<Declared extends AnyProvider> = Declared[typeof providerTypes]['g
 
 type GlobalsParameter<Closure> = Closure extends AnyProvider ? (key: GlobalsOf<Closure>) => void : never;
 
+interface GroupSources {
+    readonly caller: readonly string[];
+    readonly host: readonly string[];
+}
+
 type HookNames<Returned> = typeof noInference extends keyof Returned ? never : NamesOf<Returned>;
 
 export type ImpliedConstraint<Config> = Config extends {
@@ -1119,6 +1124,10 @@ declare const filePathsOnly = "This input accepts file paths only. Use ./- for a
 declare function groupSentence(kind: 'exclusive' | 'oneRequired' | 'requiredTogether', members: readonly GroupMember[]): string;
 
 declare function groupSource(name: string, variable: string | undefined, configured: boolean): string;
+
+declare function hostGroup(kind: 'oneRequired' | 'requiredTogether', members: readonly GroupMember[], { caller, host }: GroupSources): string;
+
+declare function hostRequirement(option: GroupMember, lacking: readonly string[], { caller, host }: GroupSources): string;
 
 declare const ignoredFill = "Ignored option \"{option}\" from {label}: {issue}";
 

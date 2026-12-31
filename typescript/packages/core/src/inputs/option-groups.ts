@@ -372,26 +372,68 @@ function brokenGroup(group: OptionGroup, context: GroupContext): boolean {
   }
 }
 
-/** Give a real route for each missing member a caller cannot supply on the command line. */
-function groupSources(group: OptionGroup, context: GroupContext): FailureLine[] {
+/** Only suggest supplying a missing member directly when the caller can do so. */
+function groupLines(
+  group: OptionGroup,
+  context: GroupContext,
+  member: (name: string) => GroupMember,
+): FailureLine[] {
+  const names = group.kind === 'requires' ? lackingOf(group, context) : group.options;
+  const options = names.map(member);
   if (group.kind === 'exclusive') {
-    return [];
+    return [inputPhrase('groupSentence', group.kind, options)];
   }
-  const names = group.kind === 'requires' ? group.requires : group.options;
-  return names.flatMap((name) => {
-    if (context.unanswered.has(name) || isSupplied(context.values, name)) {
-      return [];
-    }
+  const { sources, lines } = missingMembers(names, context, member);
+  if (group.kind === 'requires') {
+    const needed = options.map(({ spelling }) => spelling);
+    return [
+      sources.host.length === 0
+        ? inputPhrase('requirementSentence', member(group.option), needed)
+        : inputPhrase('hostRequirement', member(group.option), needed, sources),
+      ...lines,
+    ];
+  }
+  const needsHost =
+    sources.host.length > 0 && (group.kind === 'requiredTogether' || sources.caller.length === 0);
+  return [
+    needsHost
+      ? inputPhrase('hostGroup', group.kind, options, sources)
+      : inputPhrase('groupSentence', group.kind, options),
+    ...lines,
+  ];
+}
+
+/** Preserve declaration order in both the correction and the lines naming sources. */
+function missingMembers(
+  names: readonly string[],
+  context: GroupContext,
+  member: (name: string) => GroupMember,
+) {
+  const sources: { caller: string[]; host: string[] } = { caller: [], host: [] };
+  const lines: FailureLine[] = [];
+  const missing = names.filter(
+    (name) => !context.unanswered.has(name) && !isSupplied(context.values, name),
+  );
+  for (const name of missing) {
     const input = context.locals.find((entry) => entry.kind === 'option' && entry.name === name);
-    if (input?.kind !== 'option' || input.config.cli !== false) {
-      return [];
+    if (input?.kind === 'option' && input.config.cli === false) {
+      sources.host.push(name);
+      lines.push(...sourceLines(name, envNames(input.config)[0], context.configured.has(name)));
+    } else {
+      sources.caller.push(member(name).spelling);
     }
-    const variable = envNames(input.config)[0];
-    const configured = context.configured.has(name);
-    return variable === undefined && !configured
-      ? []
-      : [inputPhrase('groupSource', name, variable, configured)];
-  });
+  }
+  return { lines, sources };
+}
+
+function sourceLines(
+  name: string,
+  variable: string | undefined,
+  configured: boolean,
+): FailureLine[] {
+  return variable === undefined && !configured
+    ? []
+    : [inputPhrase('groupSource', name, variable, configured)];
 }
 
 function reportGroup(
@@ -406,16 +448,7 @@ function reportGroup(
     spelling: spelling(name),
   });
   return {
-    lines: [
-      group.kind === 'requires'
-        ? inputPhrase(
-            'requirementSentence',
-            member(group.option),
-            lackingOf(group, context).map(spelling),
-          )
-        : inputPhrase('groupSentence', group.kind, group.options.map(member)),
-      ...groupSources(group, context),
-    ],
+    lines: groupLines(group, context, member),
     problem: {
       inputs: members.map((name) => ({ global: false, kind: 'option', name })),
       reason: group.kind,

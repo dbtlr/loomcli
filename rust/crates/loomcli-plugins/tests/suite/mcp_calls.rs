@@ -1399,12 +1399,12 @@ async fn a_tool_call_lists_host_sources_in_each_group_failure() {
         (
             "pair",
             Some(json!({ "local": true })),
-            r#"Options "local" and "user" must be supplied together. Supply all of them, or none."#,
+            r#"Options "local" and "user" must be supplied together. Have the host supply "user", or omit the whole group."#,
         ),
         (
             "need",
             Some(json!({ "local": true })),
-            r#"Option "local" requires option "user". Supply it as well, or remove "local"."#,
+            r#"Option "local" requires option "user". Remove "local", or have the host supply "user"."#,
         ),
     ] {
         assert_eq!(

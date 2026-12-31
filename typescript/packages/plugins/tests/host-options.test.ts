@@ -90,7 +90,7 @@ test('an MCP tool rejects an override before dispatch and keeps the server’s c
         content: [
           {
             text: expect.stringContaining(
-              'The host can supply "profile" through the "APP_PROFILE" environment variable.',
+              'Remove "read", or have the host supply "profile".\nlist: The host can supply "profile" through the "APP_PROFILE" environment variable.',
             ),
           },
         ],

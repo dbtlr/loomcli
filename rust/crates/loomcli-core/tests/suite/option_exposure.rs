@@ -459,7 +459,7 @@ async fn one_required_lists_available_host_sources_in_group_order() {
         )
         .one_required(&["token", "unused", "user", "connection"])
         .action(|_: Context| async { Ok(()) });
-    let expected = r#"kit: One of options "token", "unused", "user", and "connection" is required. Supply at least one of them.
+    let expected = r#"kit: One of options "token", "unused", "user", and "connection" is required. Have the host supply at least one of them.
 kit: The host can supply "token" through the "KIT_TOKEN" environment variable.
 kit: The host can supply "user" through the "KIT_USER" environment variable or the configuration.
 kit: The host can supply "connection" through the configuration."#;
@@ -486,7 +486,7 @@ async fn required_together_lists_host_sources_for_only_the_missing_members() {
         .required_together(&["user", "token"])
         .action(|_: Context| async { Ok(()) });
     let settings = || fields(&[], &[("KIT_USER", "reader")]);
-    let expected = r#"kit: Options "user" (from KIT_USER) and "token" must be supplied together. Supply all of them, or none.
+    let expected = r#"kit: Options "user" (from KIT_USER) and "token" must be supplied together. Have the host supply "token", or omit the whole group.
 kit: The host can supply "token" through the "KIT_TOKEN" environment variable."#;
     assert_eq!(run_with(&app, settings()).await, usage(expected));
     let InvocationOutcome::Failed { messages, .. } = app
@@ -514,7 +514,7 @@ async fn a_requirement_names_a_host_source_for_the_needed_option() {
     assert_eq!(
         run(&app, &["--local"]).await,
         usage(&format!(
-            "kit: Option \"--local\" requires option \"user\". Supply it as well, or remove \"--local\".\n{hint}"
+            "kit: Option \"--local\" requires option \"user\". Remove \"--local\", or have the host supply \"user\".\n{hint}"
         ))
     );
     let InvocationOutcome::Failed { messages, .. } = app
@@ -531,7 +531,7 @@ async fn a_requirement_names_a_host_source_for_the_needed_option() {
     assert_eq!(
         messages,
         format!(
-            "kit: Option \"local\" requires option \"user\". Supply it as well, or remove \"local\".\n{hint}\n"
+            "kit: Option \"local\" requires option \"user\". Remove \"local\", or have the host supply \"user\".\n{hint}\n"
         )
     );
 }
@@ -558,5 +558,22 @@ async fn a_configuration_binding_alone_is_a_route_to_a_required_option() {
     assert_eq!(
         run_with(&app, fields(&[], &[("KIT_SETTINGS", "on")])).await,
         printed("saved")
+    );
+}
+
+#[tokio::test]
+async fn a_requirement_distinguishes_cli_and_host_values() {
+    let app = Application::new("kit")
+        .option("remote", Opt::boolean())
+        .option("region", Opt::string().cli(false).env(["REGION"]))
+        .option("port", Opt::string())
+        .requires("remote", &["region", "port"])
+        .action(|_: Context| async { Ok(()) });
+    assert_eq!(
+        run(&app, &["--remote"]).await,
+        usage(
+            r#"kit: Option "--remote" requires options "region" and "--port". Supply "--port" and have the host supply "region", or remove "--remote".
+kit: The host can supply "region" through the "REGION" environment variable."#
+        )
     );
 }

@@ -1,3 +1,3 @@
-kit: Option "--remote" requires option "region". Supply it as well, or remove "--remote".
+kit: Option "--remote" requires option "region". Remove "--remote", or have the host supply "region".
 kit: The host can supply "region" through the "KIT_REGION" environment variable.
 Run "kit connect --usage" to see the usage.

@@ -350,4 +350,36 @@ test('group errors name the available sources of missing members alone, in group
     'The host can supply "token" through the "TOKEN" environment variable.',
   );
   expect(missing.stderr.text).not.toContain('The host can supply "user"');
+  expect(missing.stderr.text).toContain('Have the host supply "token", or omit the whole group.');
+});
+
+test('a group only asks callers to supply options they can pass', async () => {
+  const host = { cli: false, env: 'REGION', type: 'string' } as const;
+  const app = new Application('kit')
+    .option('remote', { type: 'boolean' })
+    .option('region', host)
+    .option('port', { type: 'string' })
+    .requires('remote', 'region', 'port')
+    .action(() => undefined);
+  const process = mockProcess({ argv: ['--remote'] });
+  await expect(app.run({ process })).resolves.toBe(2);
+  expect(process.stderr.text).toContain(
+    'Supply "--port" and have the host supply "region", or remove "--remote".',
+  );
+  const named = await app.invoke(
+    [],
+    { options: { port: '42', remote: true } },
+    { process: mockProcess() },
+  );
+  expect(named.status === 'failed' && named.messages).toContain(
+    'Remove "remote", or have the host supply "region".',
+  );
+  const one = new Application('kit')
+    .option('region', host)
+    .option('zone', { cli: false, env: 'ZONE', type: 'string' })
+    .oneRequired('zone', 'region')
+    .action(() => undefined);
+  const empty = mockProcess();
+  await expect(one.run({ process: empty })).resolves.toBe(2);
+  expect(empty.stderr.text).toContain('Have the host supply at least one of them.');
 });
