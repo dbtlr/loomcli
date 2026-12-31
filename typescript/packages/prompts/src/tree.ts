@@ -217,15 +217,13 @@ class Line {
   }
 
   /**
-   * Ends the line in `state`: it leaves the lines that share at its tree's next frame, its log
-   * closes, and its data freezes, its end line's elapsed time, rate, and time left with it.
+   * Ends the line in `state`: it leaves the lines that share, its log closes, and its data freezes,
+   * its end line's elapsed time, rate, and time left with it.
    */
   freeze(state: Finish): void {
     this.state = state;
-    if (this.place !== undefined) {
-      this.place.ended = true;
-      this.place = undefined;
-    }
+    this.place?.leave();
+    this.place = undefined;
     this.book.close();
     if (state === 'ended' || state === 'skipped') {
       // A success or a skip writes no kept line, so the finished line holds none while it shows.
@@ -713,7 +711,6 @@ function openRoot(context: ProgressContext, look: Look, settings: ProgressSettin
             void drawTree(root);
           }
         },
-        need: () => tree.held,
         redraw: () => {
           void drawTree(root);
         },

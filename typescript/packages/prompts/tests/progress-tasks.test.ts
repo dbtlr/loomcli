@@ -1919,3 +1919,107 @@ test('a large tree that fails right after tasks end writes the end each task too
     '  ✘ Task 3 · 0.1s',
   ]);
 });
+
+test.each<[string, (task: Progress) => Promise<void>]>([
+  ['end', (task) => task.end()],
+  ['clear', (task) => task.clear()],
+])(
+  "a line opened in another tree while a large tree's %s waits leaves no stale row",
+  async (_name, end) => {
+    const outcome = await grouped(
+      async (context, { mark, tick }) => {
+        const linking = progress(context, { label: 'Linking' });
+        const compiling = progress(context, { label: 'Compiling' });
+        const tasks = openTasks(compiling, 28);
+        tick();
+        await Promise.all(tasks.slice(0, 2).map((task) => end(task)));
+        linking.task({ label: 'Archive' });
+        const testing = progress(context, { label: 'Testing' });
+        await mark('opened');
+        tick();
+        await testing.end();
+        await linking.end();
+        await compiling.end();
+      },
+      { rows: 30 },
+    );
+    await expect(shown(outcome, 'opened')).resolves.toHaveLength(30);
+    await expect(shown(outcome)).resolves.toEqual([
+      '✔ Testing · 0.1s',
+      '✔ Linking · 0.2s',
+      '✔ Compiling · 0.2s',
+    ]);
+  },
+);
+
+/** The log rows and finished rows a second root shows on the screen. */
+function besideRows(rows: readonly string[]): string[] {
+  return rows.filter((row) => row.startsWith('  log ') || row.startsWith('  ✔ Step '));
+}
+
+test.each<[string, number, (group: Progress, tasks: readonly Progress[]) => Promise<void>]>([
+  [
+    'short tasks that open and end between two frames',
+    40,
+    async (group) => {
+      for (let index = 0; index < 20; index += 1) {
+        await group.task({ label: 'Short' }).clear();
+      }
+    },
+  ],
+  [
+    'ended tasks that new ones replace',
+    33,
+    async (group, tasks) => {
+      for (const task of tasks.slice(0, 4)) {
+        await task.clear();
+        group.task({ label: 'Next' });
+      }
+    },
+  ],
+])('in a large tree, %s take no log row from a second root', async (_name, rows, change) => {
+  const outcome = await grouped(
+    async (context, { mark, tick }) => {
+      const deploying = progress(context, { label: 'Deploying' });
+      const tasks = openTasks(deploying, 26);
+      const watching = progress(context, { label: 'Watching' });
+      await watching.log(numbered('log', 5));
+      tick();
+      tick();
+      await mark('before');
+      await change(deploying, tasks);
+      watching.update({});
+      await mark('between');
+      tick();
+      await mark('ticked');
+    },
+    { rows },
+  );
+  for (const name of ['before', 'between', 'ticked']) {
+    const screen = await shown(outcome, name);
+    expect(besideRows(screen)).toHaveLength(5);
+  }
+});
+
+test("in a large tree, an end that waits takes no finished row from a second root's tasks", async () => {
+  const outcome = await grouped(
+    async (context, { mark, tick }) => {
+      const tasks = openTasks(progress(context, { label: 'Deploying' }), 26);
+      const checking = progress(context, { label: 'Checking' });
+      for (const label of ['Step 1', 'Step 2', 'Step 3']) {
+        await checking.task({ label }).end();
+      }
+      tick();
+      tick();
+      await mark('before');
+      await tasks[0]?.end();
+      checking.update({});
+      await mark('between');
+    },
+    { rows: 31 },
+  );
+  const before = await shown(outcome, 'before');
+  expect(besideRows(before)).toHaveLength(3);
+  const between = await shown(outcome, 'between');
+  expect(besideRows(between)).toHaveLength(3);
+});
