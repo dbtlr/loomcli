@@ -127,6 +127,20 @@ async function runFixture(fixtureWords, fixtureOptions = {}) {
           mark('empty closed');
         },
       },
+      /** Closing a region that never drew and one whose last frame is empty, beside a drawn region. */
+      closeEmpty: {
+        action: async ({ out }) => {
+          const drawn = out.region();
+          const undrawn = out.region();
+          const emptied = out.region();
+          await drawn.draw('frame', text);
+          await emptied.draw('', text);
+          mark('drawn');
+          await undrawn.end();
+          await emptied.end();
+          mark('closed');
+        },
+      },
       /** Calls on a region that has closed. */
       closed: {
         action: async ({ out }) => {

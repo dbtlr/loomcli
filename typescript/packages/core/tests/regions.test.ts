@@ -9,7 +9,8 @@ import { Application, plugin } from '@loomcli/core';
  * - The stack. Two regions draw, a `log.debug` line at verbosity 1 and an `out.info` between their
  *   frames land above both, and the screen holds both frames below them in open order. A frame that
  *   grows by a row moves the region below it down. Closing the top region moves its last frame into
- *   scrollback above the other region, and a region whose last frame is empty leaves no row. An
+ *   scrollback above the other region, and a region whose last frame is empty leaves no row. Closing
+ *   a region that shows no rows beside a drawn one writes nothing. An
  *   `out.draw` that writes `partial` with no line break before the first region draws leaves
  *   `partial` on its own row above the frame.
  * - Stdout. With stdout a terminal too, a result written while a region is drawn lands above the
@@ -126,6 +127,12 @@ test('a region whose last frame is empty leaves no row when it closes', async ()
   );
   expect(shown.lines).toEqual(['first frame', 'second frame']);
   expect(shown.cursor).toEqual({ column: 'second frame'.length, row: 1 });
+});
+
+test('closing a region that shows no rows writes nothing while another region shows its frame', async () => {
+  const run = await regions('closeEmpty');
+  expect(until(run.events, 'closed')).toEqual(until(run.events, 'drawn'));
+  await expect(screen(run, 'closed')).resolves.toEqual(['frame']);
 });
 
 test('a partial line drawn before the first region draws stays on its own row above the frame', async () => {

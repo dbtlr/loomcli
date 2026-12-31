@@ -48,13 +48,11 @@ function heightOf(terminal: Terminal): number | undefined {
   return rows === undefined || !(rows > 0) ? undefined : rows;
 }
 
-/** What the shared height reads from one tree, its finished rows, and asks of it. */
+/** What the shared height asks of one tree: to draw again, and to draw what still waits. */
 interface TreeRows {
-  /** The finished rows the tree has to show now: the end lines of the finished tasks it holds. */
-  readonly need: () => number;
   /** Draws the tree's frame again, at its shares under the same rule. */
   readonly redraw: () => void;
-  /** Draws the tree's frame when an open or an update still waits for the frame timer. */
+  /** Draws the tree's frame when an open, an update, or an end still waits for the frame timer. */
   readonly catchUp: () => void;
 }
 
@@ -63,6 +61,29 @@ interface Registry {
   readonly terminal: Terminal;
   readonly seats: Seat[];
   readonly trees: TreePlace[];
+}
+
+/**
+ * The rows the open lines take for their own: for each tree, the lines that run, or the lines its
+ * latest frame drew when those are more, because a task that has ended keeps its row on the screen
+ * until its tree draws, and a task opened since then takes that row at the same frame.
+ */
+function lineRows(registry: Registry): number {
+  return registry.trees.reduce((sum, tree) => sum + Math.max(tree.running, tree.lines), 0);
+}
+
+/** The log rows on the screen: those of the running lines, and those ended tasks still show. */
+function loggedRows(registry: Registry): number {
+  return (
+    registry.seats.reduce((sum, seat) => sum + seat.drawn, 0) +
+    registry.trees.reduce((sum, tree) => sum + tree.endedLogs, 0)
+  );
+}
+
+/** The rows every tree takes: its lines' own, its log rows, and its finished rows. */
+function takenRows(registry: Registry): number {
+  const finished = registry.trees.reduce((sum, tree) => sum + tree.drawn, 0);
+  return lineRows(registry) + loggedRows(registry) + finished;
 }
 
 /** The rows the other trees' latest frames drew for their finished rows. */
@@ -97,21 +118,27 @@ class Seat {
       return need;
     }
     const { seats } = this.#registry;
+    const budget = rows - lineRows(this.#registry);
     const shares = logShares(
-      rows - seats.length,
+      budget,
       seats.map((other) => (other === this ? need : other.need())),
     );
-    const lines = seats.reduce((sum, other) => (other === this ? sum : sum + other.drawn), 0);
-    const left = rows - seats.length - lines - othersFinished(this.#registry, this.tree);
+    const others = loggedRows(this.#registry) - this.drawn;
+    const left = budget - others - othersFinished(this.#registry, this.tree);
     this.drawn = Math.max(0, Math.min(shares[seats.indexOf(this)] ?? 0, left));
     return this.drawn;
   }
 
-  /** Takes this line out of the lines that share, at its end or its region's close. */
+  /**
+   * Takes this line out of the lines that share, at its end or its region's close. The rows its
+   * tree's latest frame drew for it stay counted until the tree draws again.
+   */
   leave(): void {
     const index = this.#registry.seats.indexOf(this);
     if (index !== -1) {
       this.#registry.seats.splice(index, 1);
+      this.tree.running -= 1;
+      this.tree.endedLogs += this.drawn;
     }
   }
 }
@@ -120,6 +147,14 @@ class Seat {
 class TreePlace {
   /** The finished rows this tree drew in its latest frame. */
   drawn = 0;
+  /** The finished rows this tree had to show at its latest frame. */
+  need = 0;
+  /** The lines of this tree that run. */
+  running = 0;
+  /** The lines this tree drew as running in its latest frame. */
+  lines = 0;
+  /** The log rows on the screen of tasks that have ended since this tree's latest frame. */
+  endedLogs = 0;
   readonly tree: TreeRows;
   readonly #registry: Registry;
 
@@ -129,24 +164,41 @@ class TreePlace {
   }
 
   /**
+   * The rows the tree still holds for tasks that have ended, which its next frame gives up: their
+   * log rows, and their own rows that no task opened since has taken.
+   */
+  spare(): number {
+    return Math.max(0, this.lines - this.running) + this.endedLogs;
+  }
+
+  /**
    * Seats a line of this tree that opens live. A line adds its own row before the others' next
-   * frames, so when the stack has no row left for it, each other tree that draws log rows or
-   * finished rows draws again first, in the order the roots opened, before this tree draws the
-   * line's first frame.
+   * frames, so when the stack has no row left for it, trees draw again before this one draws the
+   * line's first frame. First come the other trees with rows to spare, which cost no line anything,
+   * in the order the roots opened, and then this tree, when the stack fits without its own spare
+   * rows. If that leaves no row, each other tree that draws log rows or finished rows follows, in
+   * the order the roots opened.
    */
   seat(need: () => number): Seat {
     const registry = this.#registry;
     const opened = new Seat(registry, this, need);
     registry.seats.push(opened);
+    this.running += 1;
     const rows = heightOf(registry.terminal);
-    const drawn =
-      registry.seats.reduce((sum, seat) => sum + seat.drawn, 0) +
-      registry.trees.reduce((sum, other) => sum + other.drawn, 0);
-    if (rows !== undefined && registry.seats.length + drawn > rows) {
-      const drawing = registry.trees.filter(
+    if (rows === undefined || takenRows(registry) <= rows) {
+      return opened;
+    }
+    const others = registry.trees.filter((other) => other !== this);
+    for (const other of others.filter((tree) => tree.spare() > 0)) {
+      other.tree.redraw();
+    }
+    if (this.spare() > 0 && takenRows(registry) - this.spare() <= rows) {
+      this.tree.redraw();
+    }
+    if (takenRows(registry) > rows) {
+      const drawing = others.filter(
         (other) =>
-          other !== this &&
-          (other.drawn > 0 || registry.seats.some((seat) => seat.tree === other && seat.drawn > 0)),
+          other.drawn > 0 || registry.seats.some((seat) => seat.tree === other && seat.drawn > 0),
       );
       for (const other of drawing) {
         other.tree.redraw();
@@ -163,25 +215,34 @@ class TreePlace {
    * drawn.
    */
   fit(need: number): number {
+    this.need = need;
     const rows = heightOf(this.#registry.terminal);
     if (rows === undefined) {
       this.drawn = need;
       return need;
     }
     const { trees, seats } = this.#registry;
-    const budget = rows - seats.length;
+    const budget = rows - lineRows(this.#registry);
     const logged = logShares(
       budget,
       seats.map((seat) => seat.need()),
     ).reduce((sum, share) => sum + share, 0);
     const shares = logShares(
       budget - logged,
-      trees.map((other) => (other === this ? need : other.tree.need())),
+      trees.map((other) => other.need),
     );
-    const lines = seats.reduce((sum, seat) => sum + seat.drawn, 0);
-    const left = budget - lines - othersFinished(this.#registry, this);
+    const left = budget - loggedRows(this.#registry) - othersFinished(this.#registry, this);
     this.drawn = Math.max(0, Math.min(shares[trees.indexOf(this)] ?? 0, left));
     return this.drawn;
+  }
+
+  /**
+   * Notes that the tree builds its next frame, which draws the lines that run now and gives up the
+   * rows of the tasks that have ended.
+   */
+  settle(): void {
+    this.lines = this.running;
+    this.endedLogs = 0;
   }
 
   /** Takes this tree out of the trees that share, at its root's end or its region's close. */

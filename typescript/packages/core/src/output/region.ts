@@ -48,6 +48,11 @@ function endsLine(frame: Frame): boolean {
   return endsWithLineBreak(frame.text);
 }
 
+/** Whether a region takes no rows: it has not drawn, or its frame is empty. */
+function takesNoRows(frame: Frame | undefined): boolean {
+  return frame === undefined || frame.text === '';
+}
+
 /** What one region shows on the screen and the frame it last drew. */
 interface Slot {
   readonly input: boolean;
@@ -424,6 +429,12 @@ class Screen {
       // The last frame is already the bottom of the screen, so it stays where it is.
       this.#opened = undefined;
       return endsLine(slot.shown) ? '' : '\n';
+    }
+    if (!slot.input && takesNoRows(slot.shown) && takesNoRows(slot.latest)) {
+      // The rows on the screen are other regions', and drawing them again costs a whole frame.
+      // Every task of a progress tree closes a region like this one.
+      this.#slots.splice(this.#slots.indexOf(slot), 1);
+      return '';
     }
     const before = this.#uncover();
     const leaving = slot.input ? [...this.#closedMeanwhile.splice(0), slot] : [slot];
