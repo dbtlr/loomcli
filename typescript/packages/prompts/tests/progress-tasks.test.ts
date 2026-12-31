@@ -2023,3 +2023,37 @@ test("in a large tree, an end that waits takes no finished row from a second roo
   const between = await shown(outcome, 'between');
   expect(besideRows(between)).toHaveLength(3);
 });
+
+test.each<[string, boolean]>([
+  ['its own tree', false],
+  ['a third root', true],
+])(
+  "a line opened in %s takes the rows of a large tree's ended tasks before another line's",
+  async (_name, third) => {
+    const outcome = await grouped(
+      async (context, { mark, tick }) => {
+        const watching = progress(context, { label: 'Watching' });
+        const deploying = progress(context, { label: 'Deploying' });
+        const tasks = openTasks(deploying, 26);
+        await watching.log(numbered('log', 3));
+        await tasks[0]?.log('step a\nstep b');
+        tick();
+        tick();
+        await mark('before');
+        await tasks[0]?.clear();
+        if (third) {
+          progress(context, { label: 'Testing' });
+        } else {
+          openTasks(deploying, 2);
+        }
+        await mark('opened');
+      },
+      { rows: 33 },
+    );
+    const before = await shown(outcome, 'before');
+    expect(before).toHaveLength(33);
+    expect(besideRows(before)).toHaveLength(3);
+    const opened = await shown(outcome, 'opened');
+    expect(besideRows(opened)).toHaveLength(3);
+  },
+);

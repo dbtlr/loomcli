@@ -48,7 +48,7 @@ function heightOf(terminal: Terminal): number | undefined {
   return rows === undefined || !(rows > 0) ? undefined : rows;
 }
 
-/** What the shared height reads from one tree, its finished rows, and asks of it. */
+/** What the shared height asks of one tree: to draw again, and to draw what still waits. */
 interface TreeRows {
   /** Draws the tree's frame again, at its shares under the same rule. */
   readonly redraw: () => void;
@@ -78,6 +78,12 @@ function loggedRows(registry: Registry): number {
     registry.seats.reduce((sum, seat) => sum + seat.drawn, 0) +
     registry.trees.reduce((sum, tree) => sum + tree.endedLogs, 0)
   );
+}
+
+/** The rows every tree takes: its lines' own, its log rows, and its finished rows. */
+function takenRows(registry: Registry): number {
+  const finished = registry.trees.reduce((sum, tree) => sum + tree.drawn, 0);
+  return lineRows(registry) + loggedRows(registry) + finished;
 }
 
 /** The rows the other trees' latest frames drew for their finished rows. */
@@ -158,10 +164,20 @@ class TreePlace {
   }
 
   /**
+   * The rows the tree still holds for tasks that have ended, which its next frame gives up: their
+   * log rows, and their own rows that no task opened since has taken.
+   */
+  spare(): number {
+    return Math.max(0, this.lines - this.running) + this.endedLogs;
+  }
+
+  /**
    * Seats a line of this tree that opens live. A line adds its own row before the others' next
-   * frames, so when the stack has no row left for it, each other tree that draws log rows or
-   * finished rows, or still shows tasks that have ended, draws again first, in the order the roots
-   * opened, before this tree draws the line's first frame.
+   * frames, so when the stack has no row left for it, trees draw again before this one draws the
+   * line's first frame. First come the other trees with rows to spare, which cost no line anything,
+   * in the order the roots opened, and then this tree, when the stack fits without its own spare
+   * rows. If that leaves no row, each other tree that draws log rows or finished rows follows, in
+   * the order the roots opened.
    */
   seat(need: () => number): Seat {
     const registry = this.#registry;
@@ -169,15 +185,20 @@ class TreePlace {
     registry.seats.push(opened);
     this.running += 1;
     const rows = heightOf(registry.terminal);
-    const finished = registry.trees.reduce((sum, other) => sum + other.drawn, 0);
-    if (rows !== undefined && lineRows(registry) + loggedRows(registry) + finished > rows) {
-      const drawing = registry.trees.filter(
+    if (rows === undefined || takenRows(registry) <= rows) {
+      return opened;
+    }
+    const others = registry.trees.filter((other) => other !== this);
+    for (const other of others.filter((tree) => tree.spare() > 0)) {
+      other.tree.redraw();
+    }
+    if (this.spare() > 0 && takenRows(registry) - this.spare() <= rows) {
+      this.tree.redraw();
+    }
+    if (takenRows(registry) > rows) {
+      const drawing = others.filter(
         (other) =>
-          other !== this &&
-          (other.drawn > 0 ||
-            other.endedLogs > 0 ||
-            other.lines > other.running ||
-            registry.seats.some((seat) => seat.tree === other && seat.drawn > 0)),
+          other.drawn > 0 || registry.seats.some((seat) => seat.tree === other && seat.drawn > 0),
       );
       for (const other of drawing) {
         other.tree.redraw();
