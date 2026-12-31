@@ -53,8 +53,8 @@ Every local and global option accepts `cli`, including options from sets, plugin
 
 - **Parsing.** The option claims no long or short spelling, alias or generated negative form, even during early reads of marked options. A spelling is free for another option with a distinct key. A word no option claims follows the ordinary unknown-option rules. A hidden option with CLI input enabled still parses.
 - **Discovery.** Omit the option from help, usage, man pages, completion, suggestions, the manifest and generated instructions. Omit any group that would name it. A plugin uses [inspection](graph-inspection.md) to check for a spelling before recommending it. Author-written prose stays as written. [Linked questions](../libs/prompts.md) and [redirected stdin](validation.md#content-inputs) cannot supply the option. The [MCP plugin](../plugins/mcp.md) applies the same caller restriction.
-- **Requirements.** At assembly, check local options after attachment and edits. For a CLI run, a restricted member can be supplied if it binds an environment variable or a configuration key of an installed source. A default does not count as supplied. Reject a restricted required option with no such route, including a non-interactive requirement or a positive content minimum. A direct call alone cannot make that Command usable from the CLI. Ordinary global options keep their presence rules.
-- **Groups.** Keep all members for runtime checks. Reject a one-required group with no supplyable member, a required-together group with only some members supplyable and a requirement with a supplyable trigger and an unsupplyable prerequisite. A group with no possible trigger is inert. A binding is a possible source even when it has no value today. In that case, report a missing required input at runtime and name an available source. For a member without a spelling, identify it by public key in diagnostics and group problems, without adding hyphens.
+- **Requirements.** [Graph build](declaration-faults.md#at-build) checks local options after attachment and edits. For a CLI run, a restricted member can be supplied if it binds an environment variable or a configuration key of an installed source. A default does not count as supplied. Reject a restricted required option with no such route, including a non-interactive requirement or a positive content minimum. A direct call alone cannot make that Command usable from the CLI. Ordinary global options keep their presence rules.
+- **Groups.** Keep all members for runtime checks. Reject a one-required group when no member can be supplied, a required-together group when only some members can be supplied, and a requirement when its trigger can be supplied but a prerequisite cannot. A group with no possible trigger is inert. A binding is a possible source even when it has no value today. In that case, report a missing required input at runtime and name an available source. For a member without a spelling, identify it by public key in diagnostics and group problems, without adding hyphens.
 
 ## String values and token consumption
 
@@ -394,7 +394,7 @@ Help and the man page state each visible group in one plain sentence and the man
 All three omit groups with hidden members or members without CLI input. Help and the man page note when a group contains a stdin claim that piping does not count.
 Completion suppresses exclusive siblings after a member that claims the group appears in the line, an alias included, without reading environment or configuration. A spelling that gives a Boolean its absent value, such as `--no-json` on a `both` option, suppresses no sibling. A requirement changes no completion.
 
-MCP omits groups containing hidden or control options or options without CLI input, and writes a group that holds an excluded option over its other members. Its schemas use named supplied-value predicates for Boolean polarity, positive counts, and nonempty lists. An exclusive constraint reads a Boolean member as claiming only when it differs from its absent value, `true` for a `positive` or `both` option and `false` for a `negative` one, so a call with `json: true` and `yaml: false` passes.
+MCP first removes explicitly excluded members from the schema rule. If any remaining member is hidden, is a control option or has no CLI input, the group stays a runtime check. Its schemas use named supplied-value predicates for Boolean polarity, positive counts, and nonempty lists. An exclusive constraint reads a Boolean member as claiming only when it differs from its absent value, `true` for a `positive` or `both` option and `false` for a `negative` one, so a call with `json: true` and `yaml: false` passes.
 Exclusive constraints remain sound when external sources fill other options. Positive requirements, a requirement included, are encoded only when every member has no environment binding or extensions.
 An extension might bind a configuration source, so uncertain groups remain runtime rules.
 The highest [input tier](input-sources.md#precedence) that supplies a member decides an exclusive group. An [option set](#sharing-options) carries groups over its own members, which `options(set)` declares on the Command.
@@ -567,7 +567,7 @@ interface OptionSet<Configs = AnyConfigs, Names = Readonly<Record<string, string
 
 #### What an edit changes
 
-An edit states any of four properties. These rules hold for a set's edits and for [a plugin's](plugin-contract.md#editing-a-plugins-options).
+An edit states any of five properties. These rules hold for a set's edits and for [a plugin's](plugin-contract.md#editing-a-plugins-options).
 
 ```ts
 import { optionSet } from '@loomcli/core';

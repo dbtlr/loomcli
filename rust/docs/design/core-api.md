@@ -116,6 +116,7 @@ The first bare `--` ends routing and option parsing. With passthrough enabled, e
 | --- | --- | --- |
 | `type` | the constructor | all |
 | `description` | `.description(text)` | all |
+| `cli` | `.cli(bool)` | all |
 | `hidden` | `.hidden()` | all |
 | `deprecated` | `.deprecated(message)` | all |
 | `control` | `.control()` | all |
@@ -320,11 +321,14 @@ let labels = stamp_options.with_options(|edits| {
 
 | `OptionEdit` method | Reference |
 | --- | --- |
+| `cli(bool)` | `cli` |
 | `rename(impl Into<String>)` | `name` |
 | `short(char)` | `short: 'l'` |
 | `remove_short()` | `short: false` |
 | `aliases(impl IntoIterator<Item = impl Into<String>>)` | `aliases`, an empty list included |
 | `visible_aliases(impl IntoIterator<Item = impl Into<String>>)` | `visibleAliases`, an empty list included |
+
+The builder and the edit both take a Boolean so an edit can restore [CLI input](../../../docs/core/options.md#options-supplied-by-the-host) with `.cli(true)` after an earlier `.cli(false)`.
 
 Of `short` and `remove_short` in one closure, the later call wins. A letter outside ASCII is the
 `option-config` fault of `Opt::short`, raised where the edit is judged.
@@ -388,7 +392,7 @@ Option "--password" requires option "--user". Supply it as well, or remove "--pa
 Inspection publishes `{ "kind": "requires", "option": "password", "requires": ["user"] }`.
 The manifest publishes the same entry, and help and the man page print
 `Use --password only with --user.` The manifest, help, and the man page omit a group that
-includes a hidden member. Inspection publishes every group.
+includes a hidden member or an option without CLI input. Inspection publishes every group.
 The man page prints the same group sentences as help, each in its own paragraph after the
 option entries, with the piped-stdin caveat when a member claims stdin. Completion continues
 to suppress siblings only for exclusive groups.
@@ -774,6 +778,7 @@ checked at `inputs::<I>()`, when options declared earlier or through a flattened
 | --- | --- | --- |
 | `name` | `name = "min-bytes"`; default: the field name with `_` as `-` | both |
 | `description` | `description = "…"`; default: the doc comment, lines joined by spaces. Use `description = "…"` when the help text holds `<…>` or `[…]`, which rustdoc reads as HTML or a link | both |
+| `cli` | `cli = false` or `cli = true` | option |
 | `short`, `short_only` | `short = 'f'`, `short_only` | option |
 | `aliases` | `aliases = ["minimum"]` | option |
 | `visible_aliases` | `visible_aliases = ["minimum"]` | option |
@@ -1643,7 +1648,7 @@ An edit whose name matches no option the plugin contributes, once every hook has
 | --- | --- | --- |
 | Global options | `.options::<O: GlobalInputs>()`, `.option(name, opt)` | global options in every respect |
 | Local options | `Plugin::typed(identity)` under a signature that names an option set; `command.attach_options(&set)` in a hook | default placement, or the hook's |
-| Option edits | `.with_options(\|edits\| …)` | change an option's name, short spelling, or aliases, by its struct's field or by `named(declared_name)` |
+| Option edits | `.with_options(\|edits\| …)` | change an option's name, CLI exposure, short spelling, or aliases, by its struct's field or by `named(declared_name)` |
 | Plugin settings | `.short(name, letter)`, `.env(name, variables)` | apply the factory's settings to a global option the plugin declared, typed or by name, beneath every option edit whatever the order of the calls; a local option has its settings where its set or the hook declares it |
 | Middleware | `.middleware(Activation, handler)` | `Activation::Always` or `Activation::options(["explain"])` |
 | Commands | `.commands(list)` | attach to the root first, in installation order |

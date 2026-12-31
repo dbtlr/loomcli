@@ -271,7 +271,7 @@ A skill that declares `commands` selects Commands, and the plugin generates a co
 
 ### The index
 
-`index.md` lists every Command that gets a file, in graph order, then the visible global options. With the application at the top of this page and the [example](#an-example) below, it holds this text:
+`index.md` lists every Command that gets a file, in graph order, then the visible global options. The index and command files follow [help’s visibility rule](help-page.md#the-help-page), so an option without CLI input and groups naming it are omitted. With the application at the top of this page and the [example](#an-example) below, it holds this text:
 
 ```markdown
 ---
