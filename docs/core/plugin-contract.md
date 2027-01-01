@@ -164,7 +164,7 @@ A factory judges its own settings: it fills each omitted setting with its defaul
 
 ### Editing a plugin's options
 
-An application can give an option that a plugin contributes another name, another short spelling, other aliases, or [turn off CLI input](options.md#options-supplied-by-the-host). `withOptions(edits)` is on every plugin value, so a plugin needs no setting for it:
+An application can give an option that a plugin contributes another name, another short spelling, other aliases, or more [extension values](options.md#what-an-edit-changes), [turn off its CLI input](options.md#options-supplied-by-the-host), or [remove it](#a-removed-option). `withOptions(edits)` is on every plugin value, so a plugin needs no setting for it:
 
 ```ts
 import { Application, Command } from '@loomcli/core';
@@ -205,18 +205,26 @@ interface OptionEdit {
   readonly short?: ShortLetter | false; // false removes the short spelling
   readonly aliases?: readonly string[]; // replaces the unadvertised aliases
   readonly visibleAliases?: readonly string[]; // replaces the advertised aliases
+  readonly extensions?: readonly ExtensionValue<'option'>[]; // one more layer of values
 }
 // `Attached` holds the declared names of the options the plugin attaches and of its Commands' options.
-// `Names` maps a global option's declared name to its public name, where an edit renamed it.
+// `Names` maps a global option's declared name to its public name, where an edit renamed it, and to
+// `false`, where an edit removed it. Such a key takes `false` alone.
 interface Plugin<Options, Theme = {}, Attached extends string = string, Names = {}> {
-  withOptions<const Edits extends { readonly [Name in (keyof Options & string) | Attached]?: OptionEdit }>(
+  withOptions<
+    const Edits extends {
+      readonly [Name in (keyof Options & string) | Attached]?: Name extends keyof Names
+        ? Names[Name] extends false ? false : OptionEdit | false
+        : OptionEdit | false;
+    },
+  >(
     edits: Edits, // a new name for a global option that is not one literal string does not compile
   ): Plugin<Options, Theme, Attached, RenamedGlobals<Options, Names, Edits>>;
 }
 ```
 
 - **Which options.** Every option the plugin contributes: its global options, the local options it attaches through `localOptions` or `onCommandAttach`, and the options its own [Commands](#plugin-commands) declare, at every depth. The plugin's identity and its Commands' names stay as they are.
-- **What an edit changes.** The [properties of an option edit](options.md#what-an-edit-changes): the name, CLI exposure, the short spelling, and the two alias lists. A factory's own setting, such as `format({ short: 'f' })`, applies first, then an attached set's edits, then the plugin's in the order of the calls. The last value stated for a property wins, and a property no edit states keeps the value it had. Everything else about the option stays: its type, validator, default, environment variables, and configuration key.
+- **What an edit changes.** The [properties of an option edit](options.md#what-an-edit-changes): the name, CLI exposure, the short spelling, the two alias lists, and extension values, or `false` to remove the option. A factory's own setting, such as `format({ short: 'f' })`, applies first, then an attached set's edits, then the plugin's in the order of the calls. The last value stated for a property wins, and a property no edit states keeps the value it had. Extension values add up in layers instead. Everything else about the option stays: its type, validator, default, and environment variables, and its configuration key unless an extension value the edit states binds another.
 - **One mapping, everywhere.** An edit applies wherever the plugin contributes an option under that declared name, a group's hidden one included. It never changes which Commands receive the option.
 - **Keyed by the declared name.** The key is the name in the plugin's code, or in the set's `optionSet()` call when the option comes from a set, whether the plugin attaches the set or one of its Commands applies it, and whether or not the set or an earlier `withOptions()` renamed it. So one edit reaches a set the plugin attaches and its own Command applies. An action on a plugin Command that applies a renamed set still reads the option under the name the set gave it, the name it compiled against. One call can swap two names or two short letters, because core judges the spellings that result and no step between.
 - **A new value.** `withOptions()` leaves its receiver as it was, so one plugin value can serve two applications under different names.
@@ -224,8 +232,31 @@ interface Plugin<Options, Theme = {}, Attached extends string = string, Names = 
 - **When an edit is judged.** `withOptions()` throws for a name or an alias that breaks the [declared-name rule](options.md). It judges no collision, because options on separate Commands may take one name, and a later call may change an edit. A global option's edits, and those of an option the plugin's Commands declare, apply when the Application is constructed, so a collision throws where the same collision of unedited options throws. An attached option's edits are judged at build, where the option meets its Command.
 - **Collisions.** Core judges public names and the spellings that result once every edit has applied. A name or a spelling something else holds is the collision error under [Plugin declaration errors](#plugin-declaration-errors), and names both owners. One plugin that attaches two options of one declared name to one Command, or one with the declared name of its own global option, is the same error whatever their public names, because its middleware could not tell them apart. A plugin's Command can still hold two options under one key when a set gave them different names: from two sets the Command applies, or from a set the Command applies renamed and the plugin attaches as declared. The application builds, and the plugin's code reads each under the name its set gave it, but an edit of that key is the same error, because it could mean either.
 - **Keys core knows.** On a plugin whose type states every option, a key outside them does not compile. That is a `plugin()` call with neither a hook nor `commands`, and a factory annotated with the third type argument, as `format()` returns `Plugin<{}, {}, 'fields' | 'format'>` and `help()` returns `Plugin<HelpOptions, {}, never>`. On any other plugin, editors complete the global options, the names in `localOptions`, and the names a hook's returned value carries, and any other key compiles too, because a hook that builds its value up in one variable carries only the names of the first assignment, and a list of Commands states no option. Build checks every key the types let through.
-- **Types.** An action that reads the plugin's options from the installed plugin tuple reads a renamed global option under its new name, with the option's own type, and the old name is not on its `options`. So a global option's new name is [one statically known name](application.md#authoring-order), as in `globalOption()`.
+- **Types.** An action that reads the plugin's options from the installed plugin tuple reads a renamed global option under its new name, with the option's own type, and the old name is not on its `options`. A removed global option is not on them either. So a global option's new name is [one statically known name](application.md#authoring-order), as in `globalOption()`.
 - **A key that matches nothing.** After every hook has run over the whole graph, an edit whose key names no option the plugin contributed is a declaration error: [`@loomcli/core/option-edit-unmatched`](diagnostics.md#loomclicoreoption-edit-unmatched). It names the plugin and the key, as `Plugin "@acme/stamp" has an edit for option "stmap", which it adds nowhere in this application.` A key in `localOptions` always matches. An edit of the formatter's `fields` fails in an application where the formatter adds `--fields` nowhere. Another owner's option of that name never satisfies it.
+
+### A removed option
+
+`withOptions({ fields: false })` [removes the option](options.md#removing-an-option) wherever the plugin contributes it, and leaves the rest of the plugin working: its other options, its middleware, its Commands, its views, and its hooks. This fits an option the application does not want to offer, or whose name it needs for a meaning of its own:
+
+```ts
+import { Application } from '@loomcli/core';
+import { format } from '@loomcli/plugins/format';
+
+// --format json still works, and --fields is free for the application's own Commands.
+export const notes = new Application('notes', {
+  plugins: [format().withOptions({ fields: false })],
+});
+```
+
+- **What the plugin reads.** [The plugin's own code](#a-plugins-own-names) reads the value an invocation that omits the option gives: its validated default, `undefined` for a string or scalar content option without one, no items for a list, `0` for a count, and a Boolean's [absent value](options.md#boolean-polarity), which is `true` for a `negative` one. An option that declares `validateOmitted` still passes its omission to its validator. The option is absent from `supplied` and `spellings`, and `ownOption()` and `routingOption()` find nothing.
+- **A question or a missing-input failure.** A [question](../libs/prompts.md) linked to a removed option, and [`missingInputError()`](interaction.md) for one, name an option the Command no longer has. They raise the fault of an undeclared option, [`@loomcli/prompts/link`](diagnostics.md#loomclipromptslink) and [`@loomcli/core/missing-input-name`](diagnostics.md#loomclicoremissing-input-name), and never read another owner's option of that name. So an application that removes an option a plugin Command asks for learns that the Command needs it.
+- **Another option of that name.** An application or another plugin can declare an option under the released name. The plugin never reads it: its own declared name still means its own, removed option.
+- **Activation.** A removed option never [activates](#activation) the middleware. A middleware that lists other options still activates by them, one that lists only removed options never runs, and an `'always'` middleware runs as before.
+- **Groups.** A hook's group call may name a removed option. The group [reduces](options.md#removing-an-option) as a set's does. Core judges the groups of an attached option at build, after every hook has run, and those of a plugin Command when the Application is constructed.
+- **A set the plugin attaches.** An option the plugin's author removed from a set before attaching it is not the plugin's option. `false` for that key changes nothing, and any other edit of it is the same [`option-already-removed`](diagnostics.md#loomclicoreoption-already-removed) fault, raised where core [judges an edit](#editing-a-plugins-options) of an option from that place. When the plugin also contributes a live option under that declared name, the edit is that option's, `false` included, and the set's removed key plays no part.
+- **An edit still has to match.** Apart from a key its author removed from a set, `false` under a key that names no option the plugin contributes is the [`option-edit-unmatched`](diagnostics.md#loomclicoreoption-edit-unmatched) fault, as any edit is.
+- **A plugin that prints the option.** A sentence or a command that needs the option is left out, because `ownOption()` returns `null`. Where another route gives the same result, the plugin names that one, as [help's hints](../plugins/help.md#help-variants) name the help Command.
 
 ### A plugin's own names
 
@@ -247,7 +278,7 @@ Everything else holds public names for everyone: `request`, `inspect()`, `graph`
 ownOption(name: string, command?: CommandNode): OptionNode | null;
 ```
 
-`ownOption(name)` returns the graph's node for the plugin's own option of that declared name: a global option, or an option of the routed Command. `ownOption(name, command)` looks on another Command of the run's `graph`, as `mcp uninstall` does to name an option of `mcp install`. It returns `null` when the plugin contributed no such option there. The node is there whether or not the invocation supplied the option, and its `name`, `long`, `short`, and `aliases` are the ones the application chose. A sentence names the option by [`reportedSpelling(node)`](failures.md), or by `node.name` where its context states that `invokedBy` is `'name'`. An action's context does not state how the run was started, so a plugin Command's sentences hold the spelling on every run. Leave out any command-line step that needs an absent option or one with `cli: false`. The public name that `reportedSpelling` returns for the latter identifies it in a diagnostic.
+`ownOption(name)` returns the graph's node for the plugin's own option of that declared name: a global option, or an option of the routed Command. `ownOption(name, command)` looks on another Command of the run's `graph`, as `mcp uninstall` does to name an option of `mcp install`. It returns `null` when the plugin contributed no such option there, and when the application [removed it](#a-removed-option). The node is there whether or not the invocation supplied the option, and its `name`, `long`, `short`, and `aliases` are the ones the application chose. A sentence names the option by [`reportedSpelling(node)`](failures.md), or by `node.name` where its context states that `invokedBy` is `'name'`. An action's context does not state how the run was started, so a plugin Command's sentences hold the spelling on every run. Leave out any command-line step that needs an absent option or one with `cli: false`. The public name that `reportedSpelling` returns for the latter identifies it in a diagnostic.
 
 In a plugin Command's action, `ownOption(name)` finds the plugin's options alone, each under the name the action reads it by, and returns `null` for another owner's. In an application's own action, it finds the option the action reads as `options[name]`, a plugin's global option under its public name included.
 
@@ -415,6 +446,7 @@ Each rule below is a `DeclarationError` with code 1 that throws at the moment [D
 - **Hook-declared input.** An option or an argument that a plugin's `onCommandAttach` hook declares, or an option its `localOptions` attached, never shares a name or a spelling with a local option, a global option, an option a plugin declares, an option or an argument another plugin's hook declared, or an argument. A collision carries a finding for the hook's input and one for the declaration that already holds the name or spelling, and reports under the rule the application's own collision of that pair breaks: two options under one key under [`@loomcli/core/option-declared-twice`](diagnostics.md#loomclicoreoption-declared-twice), two arguments under one name under [`@loomcli/core/argument-declared-twice`](diagnostics.md#loomclicoreargument-declared-twice), and a spelling under [`@loomcli/core/spelling-taken`](diagnostics.md#loomclicorespelling-taken). An argument and an option under one name report under [`@loomcli/core/name-shared-across-kinds`](diagnostics.md#loomclicorename-shared-across-kinds), which only a hook reaches, because an author's argument and option may share a name. A sentence about any plugin's option names it by its declared name and, after a rename, adds its public name, as `option "stamp", renamed "label"`. When a plugin's option meets another option by name or by spelling, the correction offers `withOptions()` first, and it offers renaming the other option when the application declared it. A name one plugin uses twice is judged first and gives the declared name alone, because no rename resolves it.
 - **An edit that matches nothing.** A plugin's option edit names an option the plugin contributes somewhere in the application, and a set's edit names an option the set declares: [`@loomcli/core/option-edit-unmatched`](diagnostics.md#loomclicoreoption-edit-unmatched), under [Editing a plugin's options](#editing-a-plugins-options).
 - **An edit an option cannot take.** An edit neither removes the short spelling of an option that has no long one, nor gives such an option an alias, nor gives a short spelling to an option marked `color`, `background`, or `plain`: [`@loomcli/core/option-edit-spelling`](diagnostics.md#loomclicoreoption-edit-spelling), under [What an edit changes](options.md#what-an-edit-changes).
+- **A removal the application cannot make.** An edit never removes an option that a required input or an option group still needs: [`@loomcli/core/option-still-needed`](diagnostics.md#loomclicoreoption-still-needed). No edit but another `false` names an option an earlier edit removed: [`@loomcli/core/option-already-removed`](diagnostics.md#loomclicoreoption-already-removed). Both are under [Removing an option](options.md#removing-an-option).
 
 A value an `onCommandAttach` hook returns that core did not build throws a `TypeError`, and a value an `onGraphBuilt` hook returns is ignored; the hook types reject both.
 

@@ -128,8 +128,12 @@ The name an option has on a Command once every option edit has applied: its decl
 _Avoid_: Effective name, final name, alias (a rename keeps no old spelling)
 
 **Option edit**:
-A change an application or a set's user makes to an option someone else declared, through `withOptions()` on an Option set or an installed plugin, keyed by the option's declared name. It states the option's name, whether it accepts CLI input, its short spelling, its aliases, or its visible aliases, and leaves everything else about the option as declared. It returns a new value and leaves the receiver as it was.
+A change an application or a set's user makes to an option someone else declared, through `withOptions()` on an Option set or an installed plugin, keyed by the option's declared name. It states the option's name, whether it accepts CLI input, its short spelling, its aliases, its visible aliases, or extension values, and leaves everything else about the option as declared. An edit can also remove the option. It returns a new value and leaves the receiver as it was.
 _Avoid_: Override (a view's replacement), option setting, remap (an unknown-option hook's claim)
+
+**Removed option**:
+An option that an option edit took out of an application or an option set. Nothing supplies it, and its name, spellings, and bindings are free for another option. The code of the plugin that declared it reads it as omitted. An option without CLI input is a different thing: the host still supplies it.
+_Avoid_: Disabled option, hidden option (which still parses), excluded option (which one call leaves out)
 
 **Spelling**:
 A token form the parser accepts for an option: the long form, the short form, an alias's long form, or a generated negative form. Diagnostics about supplied input name the spelling; diagnostics about a declaration name the option by its public name.

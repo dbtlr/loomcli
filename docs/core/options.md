@@ -52,7 +52,7 @@ export const list = new Command('list').option('connection', {
 Every local and global option accepts `cli`, including options from sets, plugin Commands and attachment hooks. It defaults to `true`. With `cli: false`, the option keeps its public key and accepts values through [invocation by name](invocation.md#invocation-by-name) and [host bindings](input-sources.md#precedence). A process that controls the environment or configuration can still change those values. The application controls access to those sources.
 
 - **Parsing.** The option claims no long or short spelling, alias or generated negative form, even during early reads of marked options. A spelling is free for another option with a distinct key. A word no option claims follows the ordinary unknown-option rules. A hidden option with CLI input enabled still parses.
-- **Discovery.** Omit the option from help, usage, man pages, completion, suggestions, the manifest and generated instructions. Omit any group that would name it. A plugin uses [inspection](graph-inspection.md) to check for a spelling before recommending it. Author-written prose stays as written. [Linked questions](../libs/prompts.md) and [redirected stdin](validation.md#content-inputs) cannot supply the option. The [MCP plugin](../plugins/mcp.md) applies the same caller restriction.
+- **Discovery.** Omit the option from help, usage, man pages, completion, suggestions, the manifest and generated instructions. Omit any group that would name it. A plugin uses [inspection](graph-inspection.md) to check for a spelling before recommending it. Author-written prose stays as written. [Linked questions](../libs/prompts.md) and [redirected stdin](validation.md#content-inputs) cannot supply the option. The [MCP plugin](../plugins/mcp.md) applies the same caller restriction unless the option [says otherwise](../plugins/mcp.md#who-may-supply-an-option).
 - **Requirements.** [Graph build](declaration-faults.md#at-build) checks local options after attachment and edits. For a CLI run, a restricted member can be supplied if it binds an environment variable or a configuration key of an installed source. A default does not count as supplied. Reject a restricted required option with no such route, including a non-interactive requirement or a positive content minimum. A direct call alone cannot make that Command usable from the CLI. Ordinary global options keep their presence rules.
 - **Groups.** Keep all members for runtime checks. Reject a one-required group when no member can be supplied, a required-together group when only some members can be supplied, and a requirement when its trigger can be supplied but a prerequisite cannot. A group with no possible trigger is inert. A binding is a possible source even when it has no value today. In that case, report a missing required input at runtime and name an available source. For a member without a spelling, identify it by public key in diagnostics and group problems, without adding hyphens.
 
@@ -377,9 +377,10 @@ The member that won an exclusive group replaced the withdrawn one in every other
 Automatically attached stdin does not count as a supplied option. For example, piping input does not satisfy `oneRequired('file', 'url')` on a stdin-claiming `file` option.
 An exclusive group limits supplied options, so stdin may still attach to an unsupplied content option beside a supplied sibling.
 
-Unknown names, repeated names, fewer than two members, globals, and arguments are declaration faults at the group call under `@loomcli/core/option-group`.
+Unknown names, repeated names, fewer than two members, globals, and arguments are declaration faults at the group call under `@loomcli/core/option-group`. Only [removing an option](#removing-an-option) leaves a group with one member.
 An exclusive group cannot contain an individually required member, including conditional requiredness and content with a positive minimum.
 A content stdin claim does not remove that conflict because named calls have no stdin.
+The one member that [a removal](#removing-an-option) left a `oneRequired` group counts as individually required here, so an exclusive group declared after the removal is the same `@loomcli/core/option-group` fault, and a removal after the exclusive group is `@loomcli/core/option-still-needed`.
 An exclusive group and a required-together group cannot share two or more members, in either declaration order, and neither can an exclusive group and a requirement.
 A requirement cannot name its option among the options it needs.
 Other redundancy is allowed, and core performs no transitive constraint solving.
@@ -396,9 +397,9 @@ Help and the man page state each visible group in one plain sentence and the man
 All three omit groups with hidden members or members without CLI input. Help and the man page note when a group contains a stdin claim that piping does not count.
 Completion suppresses exclusive siblings after a member that claims the group appears in the line, an alias included, without reading environment or configuration. A spelling that gives a Boolean its absent value, such as `--no-json` on a `both` option, suppresses no sibling. A requirement changes no completion.
 
-MCP first removes explicitly excluded members from the schema rule. If any remaining member is hidden, is a control option or has no CLI input, the group stays a runtime check. Its schemas use named supplied-value predicates for Boolean polarity, positive counts, and nonempty lists. An exclusive constraint reads a Boolean member as claiming only when it differs from its absent value, `true` for a `positive` or `both` option and `false` for a `negative` one, so a call with `json: true` and `yaml: false` passes.
-Exclusive constraints remain sound when external sources fill other options. Positive requirements, a requirement included, are encoded only when every member has no environment binding or extensions.
-An extension might bind a configuration source, so uncertain groups remain runtime rules.
+MCP first removes explicitly excluded members from the schema rule. If any remaining member is hidden, is a control option or is one the tool's caller [may not supply](../plugins/mcp.md#who-may-supply-an-option), the group stays a runtime check. Its schemas use named supplied-value predicates for Boolean polarity, positive counts, and nonempty lists. An exclusive constraint reads a Boolean member as claiming only when it differs from its absent value, `true` for a `positive` or `both` option and `false` for a `negative` one, so a call with `json: true` and `yaml: false` passes.
+Exclusive constraints remain sound when external sources fill other options. Positive requirements, a requirement included, are encoded only when every member has no environment binding and no extension but the MCP plugin's own and the completion plugin's value hint.
+Any other extension might bind a configuration source, so uncertain groups remain runtime rules.
 The highest [input tier](input-sources.md#precedence) that supplies a member decides an exclusive group. An [option set](#sharing-options) carries groups over its own members, which `options(set)` declares on the Command.
 
 ### A one-way requirement
@@ -509,7 +510,7 @@ export const show = new Command('show', { description: 'Show one entry.' })
 
 ### Editing a set's options
 
-`set.withOptions(edits)` returns a new set in which some options have another name, another short spelling, other aliases, or a different choice of CLI exposure. The rest of each option's settings, its validator and default included, stay as they were, and the set's groups name a renamed option by its new name.
+`set.withOptions(edits)` returns a new set in which some options have another name, another short spelling, other aliases, a different choice of CLI exposure, or more extension values, or are [removed](#removing-an-option). The rest of each option's settings, its validator and default included, stay as they were, and the set's groups name a renamed option by its new name.
 
 ```ts
 // src/stamp-options.ts
@@ -551,25 +552,31 @@ interface OptionEdit {
   readonly short?: ShortLetter | false; // false removes the short spelling
   readonly aliases?: readonly string[];
   readonly visibleAliases?: readonly string[];
+  readonly extensions?: readonly ExtensionValue<'option'>[];
 }
-// `Names` maps each option's declared name to its name in this set, which `Configs` is keyed by.
-// `optionSet()` states it, and a set annotated without it accepts any key.
-interface OptionSet<Configs = AnyConfigs, Names = Readonly<Record<string, string>>> {
-  withOptions<const Edits extends { readonly [Declared in keyof Names]?: OptionEdit }>(
+// `Names` maps each option's declared name to its name in this set, which `Configs` is keyed by, and
+// to `false` once an edit removed it. `optionSet()` states it, and a set annotated without it
+// accepts any key.
+interface OptionSet<Configs = AnyConfigs, Names = Readonly<Record<string, string | false>>> {
+  withOptions<
+    const Edits extends {
+      readonly [Declared in keyof Names]?: Names[Declared] extends false ? false : OptionEdit | false;
+    },
+  >(
     edits: Edits, // a key outside `Names`, or a name that is not one literal string, does not compile
   ): OptionSet<Renamed<Configs, Names, Edits>, RenamedNames<Names, Edits>>;
 }
 ```
 
 - **Keyed by the declared name.** An edit's key is the name the option has in `optionSet()`, after any number of renames, so `stampOptions.withOptions({ stamp: { name: 'tag' } }).withOptions({ stamp: { name: 'label' } })` names the option `label`. A key the set never declared fails to compile, and editors complete the declared names. On a set typed as the plain `OptionSet`, whose names no type holds, such a key is the [`@loomcli/core/option-edit-unmatched`](diagnostics.md#loomclicoreoption-edit-unmatched) fault at the call.
-- **The last value wins.** A later call replaces each property it states, and leaves every other as it was. An option no edit names stays as it was. Naming the option by its declared name restores it.
+- **The last value wins.** A later call replaces each property it states, and leaves every other as it was. `extensions` alone adds [a layer](#what-an-edit-changes) in place of replacing. An option no edit names stays as it was. Naming the option by its declared name restores it.
 - **One batch.** Every edit of one call applies at once, so `{ from: { name: 'to' }, to: { name: 'from' } }` swaps two names, and the same form swaps two short letters. Two options left with one name are the [`@loomcli/core/option-declared-twice`](diagnostics.md#loomclicoreoption-declared-twice) fault at the call, and a spelling two options are left with, a generated negative form included, is [`@loomcli/core/spelling-taken`](diagnostics.md#loomclicorespelling-taken). A new name or alias meets every rule an option's name or alias meets.
 - **Groups follow the option.** A group call after an edit names the set's options by their names at that call, as `labels.requiredTogether('label', 'log-group')` does.
 - **Types.** The action reads the new name with the option's own type, and the old name is not on its `options`. So a new name is [one statically known name](application.md#authoring-order), as in `option()`: a widened `string` and a union such as `'label' | 'tag'` do not compile. A set typed as the plain `OptionSet` types no names and takes any.
 
 #### What an edit changes
 
-An edit states any of five properties. These rules hold for a set's edits and for [a plugin's](plugin-contract.md#editing-a-plugins-options).
+An edit states any of six properties, or is `false`, which [removes the option](#removing-an-option). These rules hold for a set's edits and for [a plugin's](plugin-contract.md#editing-a-plugins-options).
 
 ```ts
 import { optionSet } from '@loomcli/core';
@@ -591,9 +598,63 @@ export const longOnly = limits.withOptions({ 'min-bytes': { short: false } });
 - **`name`.** The option's public name, which is its key and determines its long spelling when it has one. A rename keeps no old spelling and adds no alias: the old name is free for another option, and typing it is an unknown option. To keep accepting it, state it in `aliases`.
 - **`short`.** A letter replaces the short spelling, or adds one to an option that has none. `false` removes it, and changes nothing on an option without one. The name and the aliases stay, so a change of letter alone changes no key.
 - **`aliases` and `visibleAliases`.** Each list replaces the list of that kind whole, and leaves the other as it was. An empty list clears its own. The rules of [option aliases](#option-aliases) then apply to the lists that result: a name both hold is visible, and an alias that repeats the option's public name adds nothing. The option keeps its lists as stated, so an alias that a new name repeats counts again after a later rename. An alias is a spelling and never a key.
+- **`extensions`.** [Extension values](extensions.md) for the option, such as [`mcpInput({ exposure: 'deny' })`](../plugins/mcp.md#who-may-supply-an-option). Each call that states them adds one layer over the option's own values, in the order of the calls. An ordinary extension keeps the last value whole, so an edit that gives one restates what it wants to keep. A [collecting extension](extensions.md#collecting-extensions) keeps every layer. Each value is validated at the `withOptions()` call, and the edited option meets every rule a declaration that carries the values meets. A value may bind a source, as [`configInput`](../plugins/config.md#linking-an-option) does.
 - **One option still.** Every spelling the edit leaves binds the one option, under [Option aliases](#option-aliases): a count adds up across them, a list collects across them, a last-wins option takes the last, and any other option reports the second occurrence.
 - **A marked option.** An option marked [`color`](color.md), [`background`](background.md), or [`plain`](output.md) takes no short spelling, because core reads its long spellings from argv before it parses. An edit that gives it a letter is a declaration error: [`@loomcli/core/option-edit-spelling`](diagnostics.md#loomclicoreoption-edit-spelling). A new name or alias is read as the declared ones are.
 - **A short-only option.** `shortOnly` stays as declared, so such an option has its letter alone. An edit can replace the letter and the key. An edit that removes the letter, or that leaves an alias in either list, is a declaration error: [`@loomcli/core/option-edit-spelling`](diagnostics.md#loomclicoreoption-edit-spelling). A set raises it at the call, and a plugin's edit raises it where core [judges the edit](plugin-contract.md#editing-a-plugins-options).
+
+#### Removing an option
+
+An edit that is `false` removes the option. Nothing can supply it any more: no command-line word, [invocation by name](invocation.md#invocation-by-name), stdin, environment variable, configuration key, linked question, or MCP caller. To keep the option for the host and close it to the command line alone, [turn off CLI input](#options-supplied-by-the-host) instead.
+
+```ts
+import { Application, Command, optionSet } from '@loomcli/core';
+import { format } from '@loomcli/plugins/format';
+
+const paging = optionSet({
+  limit: { description: 'Print this many rows.', type: 'string' },
+  offset: { description: 'Skip this many rows.', type: 'string' },
+}).requires('offset', 'limit');
+
+// Declares --limit alone. The requirement left with its option.
+const list = new Command('list', { description: 'List the notes.' })
+  .options(paging.withOptions({ offset: false }))
+  // The name the formatter gave up is free for an option of the application's own.
+  .option('fields', { description: 'Search these fields.', type: 'string' })
+  .result<string>({ views: { text: { render: (value: string) => value } } })
+  .action(({ options, out }) => out.results(`${options.limit ?? 'all'} ${options.fields ?? ''}`));
+
+export const notes = new Application('notes', {
+  plugins: [format().withOptions({ fields: false })],
+}).command(list);
+```
+
+- **What is released.** The option's public name, every spelling, its environment variables, its configuration binding, its [stdin claim](validation.md#content-inputs), and its mark, such as `color` or `quiet`. Another option can take any of them, and it receives nothing from the removed one. [`inspect()`](graph-inspection.md) and every projection show no trace of the option.
+- **Set or plugin.** An option removed from a set is no longer in it. The types drop its key, and an action that applies the set does not read it. An option an application removes from a plugin stays in the plugin's own code, which [reads it as omitted](plugin-contract.md#a-removed-option).
+- **Final.** Removal holds on the value `withOptions()` returned and on every value derived from it. Removing the option again changes nothing. Any other edit of it is a declaration error at the call: [`@loomcli/core/option-already-removed`](diagnostics.md#loomclicoreoption-already-removed). On a set whose names its type holds, it does not compile. The receiver keeps the option, so an application that wants it back derives from an earlier value.
+- **Groups.** A removed member leaves its [groups](#declared-option-groups), which reduce to what the other members can still do:
+
+| Group | After a removal |
+| --- | --- |
+| `exclusive` | Holds over the members left, and goes away below two. |
+| `oneRequired` | Holds over the members left. With one left, that option must be supplied. |
+| `requiredTogether` | Goes away when every member is removed. |
+| `requires` | Goes away when its option is removed. |
+
+- **What cannot be removed.** A removal that leaves a rule nobody could satisfy is a declaration error: [`@loomcli/core/option-still-needed`](diagnostics.md#loomclicoreoption-still-needed). That is a required option, one required only when input is not interactive and a content option with a positive minimum included; every member of a `oneRequired` group; some members of a `requiredTogether` group and not all; an option that a [requirement](#a-one-way-requirement) needs while the requirement's own option stays; and a member of a `oneRequired` group whose one remaining member shares an `exclusive` group with another option, which could then never be supplied. All the edits of one call are judged together.
+
+The two faults read as below for the plugin `@acme/stamp`. For a set the subject is `An option set`, as in other edit faults, and the clause names no Command.
+
+| Case | Sentence | Correction |
+| --- | --- | --- |
+| A required option | `Plugin "@acme/stamp" has an edit that removes option "stamp", which Command "list" requires.` | `Keep the option, or turn off its CLI input and bind a source.` |
+| A group | `Plugin "@acme/stamp" has an edit that removes option "stamp", which a requires group of Command "list" still needs.`, with the group's `kind` | `Remove every option of the group that depends on it, or keep the option.` |
+| A later edit | `Plugin "@acme/stamp" has an edit for option "stamp", which an earlier edit removed.` | `Remove this edit, or derive from the value before the removal.` |
+
+In Rust the corrections are the same, because they name no call.
+- **Turning off CLI input reduces nothing.** An option without CLI input stays in its groups, because the host can still supply it.
+
+A `oneRequired` group of one member publishes that one name under `options`. Help and the man page state it as `Supply --json.`, and a run that lacks it reports that option alone: `Option "--json" is required. Supply "--json".` for a Boolean, with both spellings for one of `both` polarity, and `Supply a value.` or its list and arity forms for a string or content option. A counted option reads as a Boolean does, `Option "--verbose" is required. Supply "--verbose".` An [invocation by name](invocation.md#invocation-by-name) names the public name, and asks for `a value` for a Boolean and a count too. An option the caller cannot supply takes the sentence that [points to the host](interaction.md#missing-options-without-cli-input). The problem keeps the group's shape: `reason` is `'oneRequired'`, `inputs` and `spellings` hold the one option, and `supplied` is empty.
 
 A settings constant stays the form for one option. A set is for several options a group of Commands shares, and for the groups over them, which a constant cannot carry. The jsonkit example's Commands that print a JSON value each apply its `jsonLayout` set, `--compact` and `--indent` with an exclusive group over them, and keep `--file` a settings constant.
 

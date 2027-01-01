@@ -135,6 +135,10 @@ A [Developer Diagnostic](declaration-faults.md#developer-diagnostics) ends its b
 
 **Option declared twice.** An action reads the global options and its Command's own options from one options object, each under its declared name, and the global options, the application's and every installed plugin's, share every Command's one table of spellings. Two options with one name in either leave one of them unreadable.
 
+### @loomcli/core/option-already-removed
+
+**Option already removed.** Removing an option is final on the value the call returns and on every value derived from it. A later edit names an option that is no longer there, so nothing it states could take effect.
+
 ### @loomcli/core/option-edit-spelling
 
 **Option edit does not fit the option.** A short-only option has no long spelling, so its letter is the one way to supply it on a command line, and an alias would add the long spelling the option declares it does not have. An edit may replace the letter. It may not remove it or add an alias. An option marked for color, the background, or plain output has long spellings alone, because core reads them from argv before it parses, so an edit may not give it a letter.
@@ -146,6 +150,10 @@ A [Developer Diagnostic](declaration-faults.md#developer-diagnostics) ends its b
 ### @loomcli/core/option-group
 
 **Invalid option group.** An option group relates already-declared local options. Its members must be distinct and its rules must permit those options to be used.
+
+### @loomcli/core/option-still-needed
+
+**Removed option is still needed.** Nothing can supply a removed option. When the option is required, or an option group needs it while other members stay, the Command would fail on every run or whenever an operator supplies one of the others.
 
 ### @loomcli/core/option-without-source
 
@@ -305,13 +313,17 @@ A [Developer Diagnostic](declaration-faults.md#developer-diagnostics) ends its b
 
 **Broken MCP authorize hook.** The MCP plugin's HTTP server calls the authorize hook with each request's headers, and the hook answers true to serve the request or false to refuse it, without throwing. A throw is a defect in the hook: the server answered that request with 500 and kept serving, and it reports the first throw once, when it stops.
 
+### @loomcli/plugins/mcp/exposure-conflict
+
+**MCP exposure cannot hold.** An exposure of allow lets a tool's caller supply an option that has no CLI input. An option that is hidden, is a control option, or is excluded from every tool stays off the tool whatever its exposure says, so the exposure would promise an input no client can send.
+
 ### @loomcli/plugins/mcp/property-name-taken
 
 **MCP property name taken.** An MCP tool takes its arguments and options as one object keyed by declared name, so an argument and an option that share a name leave the client no way to supply each one.
 
 ### @loomcli/plugins/mcp/required-input-excluded
 
-**Required MCP input excluded.** An excluded option is off its Command's MCP tool, and a tool call reads no source for it, so a required option that is excluded, a one-required group whose every member is excluded, a required-together group that excludes some of its members, and a requirement that excludes an option it needs and not its option leave calls of the tool missing a value the Command needs.
+**Required MCP input excluded.** An excluded option is off its Command's MCP tool, and a tool call reads no source for it, so a required option that is excluded, a one-required group whose every member is excluded, a required-together group that excludes some of its members, and a requirement that excludes an option it needs and not its option leave calls of the tool missing a value the Command needs. An option the tool's caller may not supply, and that no variable or configuration key can supply either, leaves the same gap.
 
 ### @loomcli/plugins/mcp/tool-name-taken
 
